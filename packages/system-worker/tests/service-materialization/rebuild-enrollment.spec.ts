@@ -51,7 +51,8 @@ it.effect(
               ...command,
               actorAccess: { _tag: 'Authorized', access: {} },
               outcome: {
-                result: { _tag: 'Success', success: null },
+                _tag: 'Success',
+                success: null,
                 finalizedAt: new Date(0),
               },
               dispositionChainHash: 'a'.repeat(64),

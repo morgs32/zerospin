@@ -17,7 +17,7 @@ export const capabilityViewerV2 = upgradeActor({
           contractVersion: 1,
           payload: { reservationId: 'rsv_initialized', expiresAt: 60000 },
         });
-        if (outcome.result._tag === 'Failure') {
+        if (outcome._tag === 'Failure') {
           return yield* makeZerospinError('reservation-initialization-failed');
         }
       }),

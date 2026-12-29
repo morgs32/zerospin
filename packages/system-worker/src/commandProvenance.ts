@@ -79,8 +79,8 @@ export function validOriginalAccess(command: {
   if (!command.actorAccess) return false;
   return (
     command.actorAccess._tag === 'Authorized' ||
-    (command.outcome.result._tag === 'Failure' &&
-      command.outcome.result.failure.code === 'actor-access-denied' &&
+    (command.outcome._tag === 'Failure' &&
+      command.outcome.failure.code === 'actor-access-denied' &&
       command.operations.length === 0)
   );
 }

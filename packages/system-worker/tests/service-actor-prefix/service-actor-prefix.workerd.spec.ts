@@ -413,10 +413,8 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
       _tag: 'Success',
       success: {
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'operation-row-not-found' },
-          },
+          _tag: 'Failure',
+          failure: { code: 'operation-row-not-found' },
         },
       },
     });
@@ -689,7 +687,8 @@ it('bounds pending Actor publications before resource changes and drains them be
     const serviceIndex = offset + 1;
     const id = `cmd_pending_${String(serviceIndex).padStart(3, '0')}`;
     const outcome = {
-      result: { _tag: 'Success' as const, success: null },
+      _tag: 'Success' as const,
+      success: null,
       finalizedAt: new Date(1_000 + serviceIndex),
     };
     const dispositionChainHash = advanceDispositionChainHash({

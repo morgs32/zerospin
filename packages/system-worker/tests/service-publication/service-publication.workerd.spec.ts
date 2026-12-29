@@ -228,6 +228,25 @@ testV1(
       mapping: await rows('recordedCommandCheckpoints'),
     });
     const compacted = await admissionState();
+    await evictDurableObject(source);
+    const recovered = (await source.getServiceCommand(position)).result;
+    expect(recovered).toMatchObject({
+      _tag: 'Success',
+      success: {
+        id,
+        outcome: {
+          _tag: 'Success',
+          success: null,
+          finalizedAt: expect.any(Date),
+        },
+      },
+    });
+    if (retainedCommand._tag === 'Failure' || !retainedCommand.success) {
+      expect.fail('Expected the published Service command');
+    }
+    expect(recovered).toMatchObject({
+      success: { outcome: retainedCommand.success.outcome },
+    });
     expect(compacted.mapping).toEqual([
       {
         source: JSON.stringify([key.systemId, key.serviceName]),
@@ -404,7 +423,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     });
     const originalResult = { _tag: 'Success', success: null };
     expect(initial.result).toMatchObject({
-      success: { result: originalResult },
+      success: originalResult,
     });
     await expect
       .poll(async () => {
@@ -531,7 +550,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       serviceIndex: 1,
     });
     expect(inheritedCommand.result).toMatchObject({
-      success: { outcome: { result: originalResult } },
+      success: { outcome: originalResult },
     });
     expect(await subscriber()).toMatchObject({
       listed: false,
@@ -546,7 +565,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       },
     });
     expect(second.result).toMatchObject({
-      success: { result: originalResult },
+      success: originalResult,
     });
     await source.onAlarm();
     expect(await subscriber()).toMatchObject({
@@ -564,7 +583,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     const childResult = { _tag: 'Success', success: 'evaluated-by-v2' };
     expect(replayed.result).toMatchObject({
       _tag: 'Success',
-      success: { outcome: { result: childResult } },
+      success: { outcome: childResult },
     });
     const history = env.CUTOVER_SERVICE_VERSION_CHAIN.getByName(
       Effect.runSync(
@@ -681,7 +700,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     });
     expect(fresh.result).toMatchObject({
       _tag: 'Success',
-      success: { result: childResult },
+      success: childResult,
     });
   } finally {
     select(current);

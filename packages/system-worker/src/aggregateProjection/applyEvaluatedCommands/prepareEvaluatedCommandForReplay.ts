@@ -37,7 +37,7 @@ export const prepareEvaluatedCommandForReplay = makeFn(
     return yield* makeZerospinError('projection-command-invalid');
   }
   if (
-    evaluatedCommand.outcome.result._tag !== 'Success' &&
+    evaluatedCommand.outcome._tag !== 'Success' &&
     evaluatedCommand.operations.length > 0
   ) {
     return yield* makeZerospinError('projection-operation-invalid');

@@ -149,7 +149,7 @@ it('holds the emitting release through frozen command delivery after parent comp
       success: {
         ...child,
         serviceIndex: 1,
-        outcome: { result: { _tag: 'Success' } },
+        outcome: { _tag: 'Success' },
       },
     });
   expect((await catalog.retireRelease(reservations)).result).toEqual(pinned);
@@ -163,6 +163,6 @@ it('holds the emitting release through frozen command delivery after parent comp
     (await source.getServiceCommand({ serviceIndex: 1 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { ...parent.success, outcome: { result: { _tag: 'Success' } } },
+    success: { ...parent.success, outcome: { _tag: 'Success' } },
   });
 }, 30_000);

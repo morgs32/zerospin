@@ -134,7 +134,7 @@ afterEach(async () => {
 
 const recovery = { timeout: 5_000 };
 const release = { aggregateName: 'account', aggregateVersion: 1 };
-const success = { result: { _tag: 'Success' } };
+const success = { _tag: 'Success' };
 
 beforeEach(async () => {
   if (!isWorkerdProject('aggregate-adapter-failures-pinned')) {
@@ -371,10 +371,8 @@ testPinnedOwners.each([
       .toMatchObject({
         ...expected,
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'external-continuation-payload-failed' },
-          },
+          _tag: 'Failure',
+          failure: { code: 'external-continuation-payload-failed' },
         },
       });
     const child = await owners.readChain(2);
@@ -447,10 +445,8 @@ testPinnedOwners(
       .toMatchObject({
         commandName: 'reviewPayment',
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'aggregate-contract-unsupported' },
-          },
+          _tag: 'Failure',
+          failure: { code: 'aggregate-contract-unsupported' },
         },
       });
     await expect
@@ -734,7 +730,7 @@ testGameReplay(
             row: save,
           });
           assert(saved, 'Saved position skipped');
-          expect(saved.outcome.result._tag).toBe('Success');
+          expect(saved.outcome._tag).toBe('Success');
           expect(saved.operations).toMatchObject([
             {
               operationName: 'create',
@@ -790,7 +786,7 @@ testGameReplay(
             },
           });
           assert(restored && observed && moved, 'Game execution skipped');
-          expect(observed.outcome.result._tag).toBe('Success');
+          expect(observed.outcome._tag).toBe('Success');
           expect(moved.operations).toMatchObject([
             { operationName: 'update', operationIndex: 0 },
             {
@@ -883,7 +879,7 @@ testGameReplay(
     ).toEqual({ board: 'X........', turn: 'O' });
     const newSavedCommand = replayed.updated;
     assert(newSavedCommand);
-    expect(newSavedCommand.outcome.result._tag).toBe('Success');
+    expect(newSavedCommand.outcome._tag).toBe('Success');
     expect(replayed.positions).toMatchObject([
       {
         id: 'pos_retained',
@@ -914,7 +910,7 @@ testGameReplay(
           } as const;
           const reversed = yield* materializeCommandTx(db, replay);
           assert(reversed, 'Reverse save replay skipped');
-          expect(reversed.outcome.result._tag).toBe('Success');
+          expect(reversed.outcome._tag).toBe('Success');
           expect(reversed.operations).toMatchObject([
             {
               operationName: 'create',
@@ -1001,7 +997,7 @@ testFinishedGame(
             ...originalInput,
             row: create,
           });
-          expect(created?.outcome.result._tag).toBe('Success');
+          expect(created?.outcome._tag).toBe('Success');
           for (const { square, computerSquare } of [
             { square: 0, computerSquare: 3 },
             { square: 1, computerSquare: 4 },
@@ -1026,7 +1022,7 @@ testFinishedGame(
               },
             });
             assert(moved, 'Game move skipped');
-            expect(moved.outcome.result._tag).toBe('Success');
+            expect(moved.outcome._tag).toBe('Success');
             const external = moved.operations.find(
               operation => operation.operationName === 'external',
             );
@@ -1065,7 +1061,7 @@ testFinishedGame(
                 outcome: null,
               },
             });
-            expect(observed?.outcome.result._tag).toBe('Success');
+            expect(observed?.outcome._tag).toBe('Success');
           }
           expect(db.select().from(gameRows).get()).toMatchObject({
             board: 'XXXOO....',
@@ -1086,7 +1082,7 @@ testFinishedGame(
               }),
             },
           });
-          expect(saved?.outcome.result._tag).toBe('Success');
+          expect(saved?.outcome._tag).toBe('Success');
           const finished = db.select().from(positions).get();
           assert(finished, 'Finished saved position is missing');
           expect(
@@ -1121,7 +1117,7 @@ testFinishedGame(
                 payload: JSON.stringify({ gameId, positionId }),
               },
             });
-            expect(refused?.outcome.result).toMatchObject({
+            expect(refused?.outcome).toMatchObject({
               _tag: 'Failure',
               failure: { code },
             });
@@ -1136,7 +1132,8 @@ testFinishedGame(
 
 const replayOutcome = {
   finalizedAt: new Date(1_000),
-  result: { _tag: 'Success', success: null },
+  _tag: 'Success',
+  success: null,
 } as const;
 const replayInput = {
   id: 'cmd_replay',
@@ -1314,7 +1311,7 @@ testAccountV2(
     const loser = await Effect.runPromise(
       readRpcEnvelope(await repo.awaitEvaluatedCommand({ aggregateIndex: 2 })),
     );
-    expect(winner.outcome.result._tag).toBe('Success');
+    expect(winner.outcome._tag).toBe('Success');
     assert(
       winner.kind === 'actor' &&
         winner.origin === 'session' &&
@@ -1333,10 +1330,8 @@ testAccountV2(
     };
     expect(loser).toMatchObject({
       outcome: {
-        result: {
-          _tag: 'Failure',
-          failure: conflict,
-        },
+        _tag: 'Failure',
+        failure: conflict,
       },
       operations: [],
     });
@@ -1378,7 +1373,7 @@ testAccountV2(
       (await repo.awaitEvaluatedCommand({ aggregateIndex: 3 })).result,
     ).toMatchObject({
       _tag: 'Success',
-      success: { outcome: { result: { _tag: 'Success' } } },
+      success: { outcome: { _tag: 'Success' } },
     });
     for (const session of [first, second]) {
       await expect.poll(() => session.commands.length).toBe(3);
@@ -1428,7 +1423,7 @@ testAccountV2(
     const original = await Effect.runPromise(
       readRpcEnvelope(await source.getAggregateCommand(position)),
     );
-    expect(original?.outcome?.result._tag).toBe('Success');
+    expect(original?.outcome?._tag).toBe('Success');
 
     // 2 — V2 applies its own unique key when catching up.
     using replay = await repo.replayCommandsFanoutSubscriber(accountKey);
@@ -1441,10 +1436,8 @@ testAccountV2(
       operations: [],
       outcome: {
         finalizedAt: original?.outcome?.finalizedAt,
-        result: {
-          _tag: 'Failure',
-          failure: { code: 'operation-unique-conflict' },
-        },
+        _tag: 'Failure',
+        failure: { code: 'operation-unique-conflict' },
       },
     });
     expect(await readRows(repo, 'reservation')).toMatchObject([
@@ -1636,10 +1629,8 @@ testAccountV2.each([
       expect(refused.operations).toEqual([]);
       expect(refused.outcome).toMatchObject({
         finalizedAt: row.outcome.finalizedAt,
-        result: {
-          _tag: 'Failure',
-          failure: { code: 'aggregate-contract-unsupported' },
-        },
+        _tag: 'Failure',
+        failure: { code: 'aggregate-contract-unsupported' },
       });
       expect(readMaterialization(instance)).toMatchObject({
         head: [
@@ -1665,7 +1656,7 @@ testAccountV2.each([
           },
         }).pipe(Effect.provideService(System, localSystem)),
       );
-      expect(next?.outcome.result._tag).toBe('Success');
+      expect(next?.outcome._tag).toBe('Success');
       expect(replayProgram).toHaveBeenCalledOnce();
       expect(readMaterialization(instance).head).toMatchObject([
         { aggregateIndex: 2 },
@@ -1874,7 +1865,7 @@ testAccountV1(
           success: {
             externalOrigin: operationPosition(next),
             commandName: 'recordAggregateProbe',
-            outcome: { result: { _tag: 'Success' } },
+            outcome: { _tag: 'Success' },
           },
         });
       await expect
@@ -2026,13 +2017,13 @@ testAccountV1.each(['accept', 'refuse'] as const)(
       ),
     );
     if (admission === 'refuse') {
-      expect(result?.outcome.result).toMatchObject({
+      expect(result?.outcome).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'external-refused' },
       });
       expect(executions).toEqual(['guard']);
     } else {
-      expect(result?.outcome.result).toEqual({
+      expect(result?.outcome).toMatchObject({
         _tag: 'Success',
         success: null,
       });
@@ -2072,7 +2063,7 @@ testAccountV2.each(['guard', 'program'] as const)(
         }).pipe(Effect.provideService(System, localSystem)),
       ),
     );
-    expect(result?.outcome.result).toMatchObject({
+    expect(result?.outcome).toMatchObject({
       _tag: 'Failure',
       failure: {
         code: 'replay-refused',
@@ -2166,7 +2157,7 @@ for (const [name, adapter, code] of [
         expect(replayProgram).not.toHaveBeenCalled();
         if (name === 'refused' && mode === 'replay') {
           assert(Exit.isSuccess(exit) && exit.value);
-          expect(exit.value.outcome.result).toMatchObject({
+          expect(exit.value.outcome).toMatchObject({
             _tag: 'Failure',
             failure: { code: 'aggregate-contract-unsupported' },
           });
@@ -2186,7 +2177,7 @@ for (const [name, adapter, code] of [
               },
             }).pipe(Effect.provideService(System, localSystem)),
           );
-          expect(next?.outcome.result._tag).toBe('Success');
+          expect(next?.outcome._tag).toBe('Success');
           expect(replayProgram).toHaveBeenCalledOnce();
           expect(readMaterialization(instance).head).toMatchObject([
             { aggregateIndex: 2 },
@@ -2282,7 +2273,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         parentCommandId: parent.success.id,
         operationIndex: operation.operationIndex,
       };
-      expect(parent.success.outcome.result._tag).toBe('Success');
+      expect(parent.success.outcome._tag).toBe('Success');
       expect(call.result).toEqual({
         _tag: 'Success',
         success: parent.success.outcome,
@@ -2299,7 +2290,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           reservationId,
           observation: 'completed',
         }),
-        outcome: { result: childResult },
+        outcome: childResult,
       });
       await expect
         .poll(async () => (await repo.inspectInvocation(position)).result)
@@ -2517,7 +2508,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       const catalog = env.SYSTEM_REPO.getByName('system');
       expect(
         (await source.executeDirectCommand({ command: parent })).result,
-      ).toMatchObject({ success: { result: { _tag: 'Success' } } });
+      ).toMatchObject({ success: { _tag: 'Success' } });
       await expect
         .poll(
           () =>
@@ -2556,7 +2547,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         payload: null,
       });
       expect(payloadFailure.code).toBe('external-continuation-payload-failed');
-      expect(outcome?.result).toEqual({
+      expect(outcome).toMatchObject({
         _tag: 'Failure',
         failure: payloadFailure,
       });
@@ -2808,10 +2799,8 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         .toMatchObject({
           success: {
             outcome: {
-              result: {
-                _tag: 'Failure',
-                failure: { code: 'external-continuation-payload-failed' },
-              },
+              _tag: 'Failure',
+              failure: { code: 'external-continuation-payload-failed' },
             },
           },
         });
@@ -2896,7 +2885,8 @@ describeOutbox?.('Aggregate external operation outbox', () => {
             {
               outcome: {
                 ...outcome,
-                result: { _tag: 'Failure', failure: denied },
+                _tag: 'Failure',
+                failure: denied,
               },
             },
             'aggregate-original-output-invalid',
@@ -2995,7 +2985,7 @@ testAccountV2.each([
       );
       expect(evaluated).toMatchObject({
         ...row,
-        outcome: { result: { _tag: 'Success', success: sender } },
+        outcome: { _tag: 'Success', success: sender },
       });
       expect(readMaterialization(instance).head).toMatchObject([
         { aggregateIndex: 1 },
@@ -3104,7 +3094,7 @@ testAccountV1.each([
       expect(evaluated).toMatchObject({
         ...row,
         operations: [],
-        outcome: { result },
+        outcome: result,
       });
     });
   },
@@ -3202,10 +3192,8 @@ testAccountV2.each([
         claims: row.claims,
         operations: [],
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'aggregate-contract-unsupported' },
-          },
+          _tag: 'Failure',
+          failure: { code: 'aggregate-contract-unsupported' },
         },
       });
       expect(readMaterialization(instance).head).toMatchObject([

@@ -95,7 +95,7 @@ it('rechecks interrupted V2 originals but preserves committed and historical sen
             outcome: null,
           },
         });
-        expect(joined.outcome.result._tag).toBe('Success');
+        expect(joined.outcome._tag).toBe('Success');
         const command = {
           ...address,
           id: 'cmd_interrupted',
@@ -146,7 +146,7 @@ it('rechecks interrupted V2 originals but preserves committed and historical sen
         const denied = yield* finalizeCommand({ ...props, command });
         expect(denied).toMatchObject({
           actorAccess: { _tag: 'ActorAccessDenied' },
-          outcome: { result: { failure: { code: 'actor-access-denied' } } },
+          outcome: { failure: { code: 'actor-access-denied' } },
           operations: [],
         });
         expect(head()).toBe(2);
@@ -161,7 +161,7 @@ it('rechecks interrupted V2 originals but preserves committed and historical sen
         const committed = yield* finalizeCommand({ ...props, command: next });
         expect(committed).toMatchObject({
           actorAccess: { _tag: 'Authorized' },
-          outcome: { result: { _tag: 'Success' } },
+          outcome: { _tag: 'Success' },
           operations: [
             { resourceId: 'msg_alice' },
             { resourceId: 'mat_msg_alice-0' },

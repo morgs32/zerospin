@@ -151,7 +151,7 @@ it('rolls back a failed output insert and recovers the same command before and a
   assert.isDefined(evaluated);
   expect(evaluated).toMatchObject({
     ...command,
-    outcome: { result: { _tag: 'Success' } },
+    outcome: { _tag: 'Success' },
     operations: [
       { operationName: 'create', operationIndex: 0 },
       { operationName: 'external', operationIndex: 1 },
@@ -238,8 +238,8 @@ it('retains noop and extension refusal without effects and restores both positio
     });
   }
   expect(evaluated.map(row => row.operations)).toEqual([[], []]);
-  expect(evaluated[0]?.outcome.result._tag).toBe('Success');
-  expect(evaluated[1]?.outcome.result).toMatchObject({
+  expect(evaluated[0]?.outcome._tag).toBe('Success');
+  expect(evaluated[1]?.outcome).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'reservation-work-refused' },
   });
@@ -305,7 +305,8 @@ const published = {
   id: 'cmd_one',
   serviceIndex: 1,
   outcome: {
-    result: { _tag: 'Success', success: null },
+    _tag: 'Success',
+    success: null,
     finalizedAt: new Date(0),
   },
   dispositionChainHash: 'a'.repeat(64),
@@ -350,7 +351,11 @@ const failure = {
 const rejected = {
   ...published,
   operations: [early],
-  outcome: { ...published.outcome, result: { _tag: 'Failure', failure } },
+  outcome: {
+    _tag: 'Failure',
+    failure,
+    finalizedAt: published.outcome.finalizedAt,
+  },
 } as const;
 const badBinding = 'external-operation-definition-unavailable';
 const badModel = 'service-evaluated-command-model-invalid';

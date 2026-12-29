@@ -30,10 +30,7 @@ export const validateEvaluatedCommandPublication = Effect.fn(
   let tip = head.serviceIndex;
   let previousDispositionChainHash = head.dispositionChainHash;
   for (const command of commands) {
-    if (
-      command.outcome.result._tag === 'Failure' &&
-      command.operations.length > 0
-    ) {
+    if (command.outcome._tag === 'Failure' && command.operations.length > 0) {
       return yield* makeZerospinError(
         'service-evaluated-command-operations-invalid',
       );

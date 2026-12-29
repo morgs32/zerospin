@@ -83,7 +83,8 @@ it.effect(
         { highWaterMark: 0 },
       );
       const outcome = {
-        result: { _tag: 'Success', success: null },
+        _tag: 'Success',
+        success: null,
         finalizedAt: new Date(0),
       } as const;
       const result = yield* evaluateForegroundCommand(

@@ -6,8 +6,9 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Aggregate publication and Actor paging require their indexes from the first write. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'aggregate-recovery-v1';
+/** Aggregate recovery indexes and flat command outcomes must agree from the first write. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT =
+  'aggregate-recovery-v2-flat-outcome-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

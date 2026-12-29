@@ -104,7 +104,7 @@ test('a direct-only system command allocates no Actor projection or subscription
   });
   expect(created.result).toMatchObject({
     _tag: 'Success',
-    success: { result: { _tag: 'Success' } },
+    success: { _tag: 'Success' },
   });
   const history = await Effect.runPromise(
     getLocalServiceVersionChain({ key: release }),

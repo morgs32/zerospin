@@ -258,7 +258,7 @@ it('preserves a fresh ServiceChain grant when an older idle inspection replies',
     },
   });
   expect(completed.result).toMatchObject({
-    success: { result: { _tag: 'Success' } },
+    success: { _tag: 'Success' },
   });
 
   const sendReply = Promise.withResolvers<void>();
@@ -413,10 +413,8 @@ it('covers the admitted continuation and the next v1 assignment with the same re
     .poll(() => readCommand(3), window)
     .toMatchObject({
       outcome: {
-        result: {
-          _tag: 'Failure',
-          failure: { code: 'fixture-continuation-failed' },
-        },
+        _tag: 'Failure',
+        failure: { code: 'fixture-continuation-failed' },
       },
     });
   await expect
@@ -508,7 +506,7 @@ testDisconnect(
         },
       });
       expect(created.result).toMatchObject({
-        success: { result: { _tag: 'Success' } },
+        success: { _tag: 'Success' },
       });
     }
     const response = await SELF.fetch('https://instance.test', {
@@ -611,7 +609,7 @@ testDisconnect(
         command: { ...lookup, payload: JSON.stringify(second) },
       });
       expect(completed.result).toMatchObject({
-        success: { result: { _tag: 'Success' } },
+        success: { _tag: 'Success' },
       });
       const recovered = (await control.getEnqueueDeliveries()).slice(
         attemptsBeforeRecovery,
@@ -641,7 +639,7 @@ testDisconnect(
           reservationId: 'rsv_43',
           observation: 'rowan',
         }),
-        outcome: { result: { _tag: 'Success' } },
+        outcome: { _tag: 'Success' },
       });
       await scheduler.wait(45_000);
       await control.runInvocationAlarm();
@@ -685,7 +683,7 @@ testDisconnect(
           reservationId: 'rsv_42',
           observation: 'juniper',
         }),
-        outcome: { result: { _tag: 'Success' } },
+        outcome: { _tag: 'Success' },
       });
     await expect
       .poll(() => getRepoRows(repo, 'externalInvocations'), window)
@@ -767,7 +765,7 @@ it('admits the callback before its enqueue reply and cools down only the failed 
       },
     });
     expect(result).toMatchObject({
-      success: { result: { _tag: 'Success' } },
+      success: { _tag: 'Success' },
     });
     await expect
       .poll(
@@ -1022,7 +1020,7 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
     position = operationPosition(second);
     const original = await readCommand(1);
     expect(original).toMatchObject({
-      outcome: { result: { _tag: 'Success' } },
+      outcome: { _tag: 'Success' },
     });
     // 1. Admit different content before the provider can submit.
     const competingCommand = {
@@ -1103,7 +1101,7 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
         reservationId: 'rsv_sibling',
         observation: 'completed',
       }),
-      outcome: { result: { _tag: 'Success' } },
+      outcome: { _tag: 'Success' },
     });
   await expect
     .poll(rows, window)
@@ -1213,7 +1211,7 @@ it('redelivers the original mapper failure from published history after reservat
           ...command,
           serviceIndex,
           payloadFailure: failure,
-          outcome: { result: { _tag: 'Failure', failure } },
+          outcome: { _tag: 'Failure', failure },
         });
       await expect
         .poll(() => catalog().retireRelease(release), window)
@@ -1311,10 +1309,8 @@ it('interrupts only the HTTP wait while ServiceChain finishes the admitted desce
     expect(await control.getInspectionCount(position)).toBe(stopped + 1);
     expect(await readCommand(3)).toMatchObject({
       outcome: {
-        result: {
-          _tag: 'Failure',
-          failure: { code: 'fixture-continuation-failed' },
-        },
+        _tag: 'Failure',
+        failure: { code: 'fixture-continuation-failed' },
       },
     });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -1357,7 +1353,7 @@ it('waits through published descendants and returns the parent outcome when the 
 
   // 2. A refused grandchild cannot replace the original outcome.
   const parent = await readCommand(1);
-  expect(parent?.outcome).toMatchObject({ result: { _tag: 'Success' } });
+  expect(parent?.outcome).toMatchObject({ _tag: 'Success' });
   expect(outcome).toEqual(parent?.outcome);
   expect(fetch).toHaveBeenCalledTimes(1);
   const observation = await readCommand(2);
@@ -1371,10 +1367,8 @@ it('waits through published descendants and returns the parent outcome when the 
     commandName: 'rejectProbeObservation',
     payload: JSON.stringify({ reservationId: 'rsv_foreground_child' }),
     outcome: {
-      result: {
-        _tag: 'Failure',
-        failure: { code: 'fixture-continuation-failed' },
-      },
+      _tag: 'Failure',
+      failure: { code: 'fixture-continuation-failed' },
     },
   });
 
@@ -1434,7 +1428,7 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
   ).toBe('Success');
   await expect
     .poll(() => readCommand(2), window)
-    .toMatchObject({ outcome: { result: { _tag: 'Success' } } });
+    .toMatchObject({ outcome: { _tag: 'Success' } });
   const parent = await Effect.runPromise(
     readRpcEnvelope(await history.getEvaluatedCommand({ serviceIndex: 1 })),
   );
@@ -1456,7 +1450,8 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
     },
     payload: JSON.stringify({ reservationId, observation: 'Failure' }),
     outcome: {
-      result: { _tag: 'Success', success: 'Failure' },
+      _tag: 'Success',
+      success: 'Failure',
       finalizedAt: expect.any(Date),
     },
   });
@@ -1620,7 +1615,7 @@ testPinnedReleases(
           ...callback,
           serviceVersion: 2,
           payload: sourceResult === mappingFailure ? null : expect.any(String),
-          outcome: { result: sourceResult },
+          outcome: sourceResult,
         });
         return command;
       }, window);
@@ -1635,7 +1630,7 @@ testPinnedReleases(
               payload: result.payload,
               operations: [],
               outcome: {
-                result: replayedResult,
+                ...replayedResult,
                 finalizedAt: result.outcome.finalizedAt,
               },
             },
@@ -1668,7 +1663,7 @@ testPinnedReleases(
       expect(
         (await newer.awaitEvaluatedCommand({ serviceIndex })).result,
       ).toMatchObject({
-        success: { outcome: { result: success } },
+        success: { outcome: success },
       });
       await expect
         .poll(() => olderHistory.getEvaluatedCommand({ serviceIndex }), window)
@@ -1677,7 +1672,7 @@ testPinnedReleases(
             success: {
               ...command,
               operations: [],
-              outcome: { result: unsupported },
+              outcome: unsupported,
             },
           },
         });

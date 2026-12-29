@@ -54,7 +54,7 @@ const admitCommandContinuationTx = makeTx(
       kind: 'continuation' as const,
       origin: 'command' as const,
       branch:
-        delivery.destinationOutcome.result._tag === 'Success'
+        delivery.destinationOutcome._tag === 'Success'
           ? ('onSuccess' as const)
           : ('onFailure' as const),
       declaration: delivery.command.continuation.declaration,

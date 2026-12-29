@@ -37,7 +37,8 @@ describe('Original Session resolution ownership', () => {
           operations: [],
           dispositionChainHash: 'a'.repeat(64),
           outcome: {
-            result: { _tag: 'Success', success: null },
+            _tag: 'Success',
+            success: null,
             finalizedAt: new Date(1),
           },
         } as const;
@@ -73,7 +74,8 @@ describe('Original Session resolution ownership', () => {
           extra: null,
         } as const;
         const outcome = {
-          result: { _tag: 'Failure', failure },
+          _tag: 'Failure',
+          failure,
           finalizedAt: new Date(2),
         } as const;
         expect(

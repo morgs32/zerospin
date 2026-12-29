@@ -278,7 +278,7 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
       payload: JSON.stringify({ reservationId: 'rsv_provider' }),
     },
   });
-  expect(direct.result).toMatchObject({ success: { result: success } });
+  expect(direct.result).toMatchObject({ success });
   expect((await chain.admitFromAggregateChain(recorded)).result).toEqual(first);
   expect(
     (await chain.admitFromAggregateNode({ commands: [original] })).result,
@@ -368,7 +368,7 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
     const result = await source().executeDirectCommand({
       command: { ...change, payload },
     });
-    expect(result.result).toMatchObject({ success: { result: success } });
+    expect(result.result).toMatchObject({ success });
     if (i === 64) {
       await expect.poll(ownerTip).toBe(64);
       await expect
@@ -616,7 +616,7 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
         commandName: 'expireScheduledReservation',
         payload: JSON.stringify({ resourceId, dueAt: reservation.expiresAt }),
         pushIndex: index + 1,
-        outcome: { result: { _tag: 'Success' } },
+        outcome: { _tag: 'Success' },
       })),
       lastIndex: 4,
     },
@@ -1099,7 +1099,8 @@ it.each([...otherOwners, ['Agent version', { agentVersion: 2 }]] as const)(
 );
 
 const outcome = {
-  result: { _tag: 'Success' as const, success: null },
+  _tag: 'Success' as const,
+  success: null,
   finalizedAt: new Date(now),
 };
 const decodeEvaluated = Schema.decodeUnknownSync(
@@ -1771,10 +1772,8 @@ it('admits the local expiry during publication lag and refuses it after cancella
           ...expiry,
           pushIndex: 1,
           outcome: {
-            result: {
-              _tag: 'Failure',
-              failure: { code: 'reservation-not-selected' },
-            },
+            _tag: 'Failure',
+            failure: { code: 'reservation-not-selected' },
           },
           operations: [],
         },
@@ -1915,7 +1914,7 @@ it.each(['returned', 'lost'])(
             command: { ...change, aggregateId, payload: createPayload },
           })
         ).result,
-      ).toMatchObject({ success: { result: success } });
+      ).toMatchObject({ success });
       const history = await Effect.runPromise(
         getAggregateVersionChain({ key: { ...ownerKey, aggregateId } }),
       );
@@ -1953,7 +1952,7 @@ it.each(['returned', 'lost'])(
           command: { ...change, aggregateId: second, payload },
         })
       ).result,
-    ).toMatchObject({ success: { result: success } });
+    ).toMatchObject({ success });
     const fault = chainControl + 'lose-activation-reply/' + second;
     await env.BUCKET.put(fault, '');
     const initialize = AggregateAgentRepo.prototype.initialize;
@@ -1986,7 +1985,7 @@ it.each(['returned', 'lost'])(
           command: { ...change, payload },
         })
       ).result,
-    ).toMatchObject({ success: { result: success } });
+    ).toMatchObject({ success });
     await expect.poll(ownerTip).toBe(2);
     await env.BUCKET.delete(fault);
     await evictDurableObject(agentRepo());

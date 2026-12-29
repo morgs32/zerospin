@@ -83,7 +83,8 @@ const command = {
   serviceIndex: 1,
   outcome: {
     finalizedAt: new Date(1000),
-    result: { _tag: 'Success', success: null },
+    _tag: 'Success',
+    success: null,
   },
 } as const satisfies IServiceCommandOccurrence;
 const actor = {
@@ -158,7 +159,8 @@ it.each([
         operations: [],
         outcome: {
           finalizedAt: command.outcome.finalizedAt,
-          result: { _tag: 'Failure', failure },
+          _tag: 'Failure',
+          failure,
         },
       });
       expect(reservationWorkEvaluations).toBe(0);
@@ -187,7 +189,7 @@ it.each([
           },
         }),
       );
-      expect(next?.outcome.result._tag).toBe('Success');
+      expect(next?.outcome._tag).toBe('Success');
       expect(readMaterialization(instance)).toMatchObject({
         resources: [{ id: 'rsv_replay' }],
         head: [{ serviceIndex: 2 }],
@@ -439,10 +441,8 @@ testV1(
       expect(result).toMatchObject({
         operations: [],
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'service-contract-unsupported' },
-          },
+          _tag: 'Failure',
+          failure: { code: 'service-contract-unsupported' },
         },
       });
       expect(reservationWorkEvaluations).toBe(0);
@@ -461,7 +461,7 @@ testV1(
           },
         }).pipe(Effect.provideService(System, workHistory)),
       );
-      expect(next?.outcome.result._tag).toBe('Success');
+      expect(next?.outcome._tag).toBe('Success');
       expect(reservationWorkEvaluations).toBe(1);
       expect(readMaterialization(instance)).toMatchObject({
         resources: [{ id: 'rsv_replay', expiresAt: 60_001 }],

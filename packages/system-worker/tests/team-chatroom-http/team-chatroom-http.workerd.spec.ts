@@ -199,12 +199,11 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
   const team = instance.getAggregateApi(teamV2, teamId);
   const owner = team.actors.system();
   const userId = 'user_alice';
+  expect((await Effect.runPromise(owner.addTeamMember({ userId })))._tag).toBe(
+    'Success',
+  );
   expect(
-    (await Effect.runPromise(owner.addTeamMember({ userId }))).result._tag,
-  ).toBe('Success');
-  expect(
-    (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))
-      .result._tag,
+    (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))._tag,
   ).toBe('Success');
   const {
     team: key,
@@ -258,7 +257,7 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
       role: 'member',
     }),
   );
-  expect(offered.result._tag).toBe('Success');
+  expect(offered._tag).toBe('Success');
   await expect.poll(() => attempts.length, { timeout: 12_000 }).toBe(2);
   expect(attempts[1]).toEqual(attempts[0]);
 
@@ -386,8 +385,7 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
 
   // 4 — A later authorized change still reaches the same offer.
   expect(
-    (await Effect.runPromise(admin.revokeInvitation({ invitationId }))).result
-      ._tag,
+    (await Effect.runPromise(admin.revokeInvitation({ invitationId })))._tag,
   ).toBe('Success');
   await expect
     .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
@@ -405,7 +403,7 @@ it('serves ready copies only to current members of the addressed Team', async ()
         .actors.system()
         .addTeamMember({ userId }),
     );
-    expect(outcome.result._tag).toBe('Success');
+    expect(outcome._tag).toBe('Success');
   }
   const longId = 'b'.repeat(128);
   for (const [assetId, cookie] of [
@@ -430,7 +428,7 @@ it('serves ready copies only to current members of the addressed Team', async ()
       attachments: [{ assetId: 'alice.txt' }, { assetId: longId }],
     }),
   );
-  expect(sent.result._tag).toBe('Success');
+  expect(sent._tag).toBe('Success');
   const ready = 'mat_msg_mixed-0';
   const failed = 'mat_msg_mixed-1';
   const rows = await Effect.runPromise(
@@ -477,7 +475,7 @@ it('serves ready copies only to current members of the addressed Team', async ()
   const removed = await Effect.runPromise(
     team.actors.system().removeTeamMember({ userId: 'user_alice' }),
   );
-  expect(removed.result._tag).toBe('Success');
+  expect(removed._tag).toBe('Success');
   const chain = Effect.runSync(
     AggregateChain.getRepo({
       key: {
@@ -554,7 +552,7 @@ it('leaves the first HTTP send uncertain and creates no second message on explic
   const joined = await Effect.runPromise(
     team.actors.system().addTeamMember({ userId: 'user_alice' }),
   );
-  expect(joined.result._tag).toBe('Success');
+  expect(joined._tag).toBe('Success');
   const member = team.actors.member(aliceFacts);
   const message = {
     messageId: 'msg_lost',
@@ -584,12 +582,12 @@ it('leaves the first HTTP send uncertain and creates no second message on explic
   expect(http).toHaveBeenCalledTimes(1);
   // 2 — The retry gets a fresh command ID and creates no second message.
   const retried = await Effect.runPromise(member.sendMessage(message));
-  expect(retried.result._tag).toBe('Success');
+  expect(retried._tag).toBe('Success');
   const sends = await readAfterMembership(aggregateId);
   expect(sends).toMatchObject([
     {
       operations: [{ resourceId: 'msg_lost' }],
-      outcome: { result: { _tag: 'Success' } },
+      outcome: { _tag: 'Success' },
     },
     { operations: [], outcome: retried },
   ]);
@@ -626,7 +624,7 @@ it('continues a committed Team copy after the foreground caller disconnects', as
   const joined = await Effect.runPromise(
     team.actors.system().addTeamMember({ userId }),
   );
-  expect(joined.result._tag).toBe('Success');
+  expect(joined._tag).toBe('Success');
   const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
   expect(upload.status).toBe(201);
   const response = await SELF.fetch(apiUrl, {
@@ -717,7 +715,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
   const joined = await Effect.runPromise(
     team.actors.system().addTeamMember({ userId }),
   );
-  expect(joined.result._tag).toBe('Success');
+  expect(joined._tag).toBe('Success');
   const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
   expect(upload.status).toBe(201);
 
@@ -740,11 +738,11 @@ it('finishes a committed message copy after the sender leaves the Team', async (
     const removed = await Effect.runPromise(
       team.actors.system().removeTeamMember({ userId }),
     );
-    expect(removed.result._tag).toBe('Success');
+    expect(removed._tag).toBe('Success');
   } finally {
     release();
   }
-  expect((await sent).result._tag).toBe('Success');
+  expect((await sent)._tag).toBe('Success');
   const result = await Effect.runPromise(
     team.queries.welcomeAttachments({ messageId }),
   );
@@ -816,7 +814,7 @@ it('reports the failed welcome file after foreground continuations and retains t
     expect(sent).toMatchObject({
       actorName: 'system',
       contractVersion: 2,
-      outcome: { result: { _tag: 'Success' } },
+      outcome: { _tag: 'Success' },
     });
   } finally {
     vi.doUnmock('node:fs');
@@ -890,7 +888,7 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
       .actors.system()
       .addTeamMember({ userId: 'user_alice' }),
   );
-  expect(membership.result._tag).toBe('Success');
+  expect(membership._tag).toBe('Success');
   const access = await memberApi.authenticate({
     aggregateId,
     credentials: credentials(alice),
@@ -1101,9 +1099,9 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
   const actors = instance.getAggregateApi(teamV2, team.aggregateId).actors;
   const owner = actors.system();
   const userId = aliceFacts.identity.userId;
-  expect(
-    (await Effect.runPromise(owner.addTeamMember({ userId }))).result._tag,
-  ).toBe('Success');
+  expect((await Effect.runPromise(owner.addTeamMember({ userId })))._tag).toBe(
+    'Success',
+  );
 
   // Registration completed before the enrollment alarm could run.
   const source = await Effect.runPromise(
@@ -1126,8 +1124,7 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
 
   // 3 — The same subscription delivers subsequent changes.
   expect(
-    (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))
-      .result._tag,
+    (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))._tag,
   ).toBe('Success');
   const invitationId = 'inv_new_team';
   const offered = await Effect.runPromise(
@@ -1138,7 +1135,7 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
       role: 'member',
     }),
   );
-  expect(offered.result._tag).toBe('Success');
+  expect(offered._tag).toBe('Success');
   const users = system.services.users.releases[1];
   const db = makeQueryDbVersion({ models: users.models });
   const offers = api.executeServiceQuery({

@@ -487,7 +487,7 @@ it('delivers a recorded command to another release of the same Aggregate', async
     success: {
       commandName: 'receiveCommand',
       aggregateVersion: 2,
-      outcome: { result: { _tag: 'Success' } },
+      outcome: { _tag: 'Success' },
     },
   });
 }, 20_000);
@@ -581,7 +581,7 @@ it.each([
         },
       }),
     );
-    expect(recorded.result._tag).toBe(expected);
+    expect(recorded._tag).toBe(expected);
     await expect
       .poll(
         async () =>
@@ -644,10 +644,9 @@ it.each([
         contractVersion: 1,
         serviceVersion: 1,
         outcome: {
-          result:
-            mapperFailureCode === undefined
-              ? { _tag: 'Success' }
-              : { _tag: 'Failure', failure: { code: mapperFailureCode } },
+          ...(mapperFailureCode === undefined
+            ? { _tag: 'Success' }
+            : { _tag: 'Failure', failure: { code: mapperFailureCode } }),
           finalizedAt: expect.any(Date),
         },
       },
@@ -848,7 +847,7 @@ it.each([
       _tag: 'Success',
       success: {
         id: expect.stringMatching(/^cmd_reservations_/u),
-        outcome: { result: { _tag: 'Success' } },
+        outcome: { _tag: 'Success' },
       },
     });
     const payload =
@@ -863,10 +862,8 @@ it.each([
         aggregateVersion: 1,
         payload,
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: failureCode },
-          },
+          _tag: 'Failure',
+          failure: { code: failureCode },
           finalizedAt: expect.any(Date),
         },
       },
@@ -972,7 +969,8 @@ it('resolves concurrent retries across compaction and leaves an execution defect
     _tag: 'Success',
     success: {
       outcome: {
-        result: { _tag: 'Failure', failure: { code: 'actor-command-refused' } },
+        _tag: 'Failure',
+        failure: { code: 'actor-command-refused' },
       },
     },
   });
@@ -1557,11 +1555,11 @@ it.each(dispatchers)(
     ) {
       expect.fail('Expected both admitted commands in published history');
     }
-    expect(serviceCommand.success.outcome?.result).toMatchObject({
+    expect(serviceCommand.success.outcome).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'reservation-create-refused' },
     });
-    expect(aggregateCommand.success.outcome?.result._tag).toBe('Success');
+    expect(aggregateCommand.success.outcome?._tag).toBe('Success');
     // Every attempt, including the first whose reply was lost, must match published history.
     for (const [attempts, operationIndex, command, id] of [
       [serviceReplies.attempts, 0, first.command, serviceCommand.success.id],
@@ -1592,7 +1590,7 @@ it.each(dispatchers)(
     const parentResult = await read(1);
     expect(parentResult.result).toMatchObject({
       _tag: 'Success',
-      success: { outcome: { result: { _tag: 'Success' } } },
+      success: { outcome: { _tag: 'Success' } },
     });
     const child = await read(2);
     expect(child.result).toEqual({ _tag: 'Success', success: null });
@@ -1650,10 +1648,8 @@ it.each(dispatchers)(
       _tag: 'Success',
       success: {
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'dispatch-work-refused' },
-          },
+          _tag: 'Failure',
+          failure: { code: 'dispatch-work-refused' },
         },
       },
     });

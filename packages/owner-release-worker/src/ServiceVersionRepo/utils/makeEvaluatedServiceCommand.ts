@@ -17,10 +17,9 @@ export const makeEvaluatedServiceCommand = makeFn(
 ) {
   const { command, finalizedAt } = occurrence;
   const outcome = {
-    result:
-      execution.kind === 'failure'
-        ? { _tag: 'Failure' as const, failure: execution.failure }
-        : { _tag: 'Success' as const, success: execution.result },
+    ...(execution.kind === 'failure'
+      ? { _tag: 'Failure' as const, failure: execution.failure }
+      : { _tag: 'Success' as const, success: execution.result }),
     finalizedAt,
   };
   const dispositionChainHash = advanceDispositionChainHash({

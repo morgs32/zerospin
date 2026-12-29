@@ -262,7 +262,7 @@ it('skips the Session initializer on a granted Service call and rechecks access 
   });
   expect(http).not.toHaveBeenCalled();
   const outcome = await Effect.runPromise(create);
-  expect(outcome.result._tag).toBe('Success');
+  expect(outcome._tag).toBe('Success');
   const { result } = await source.getServiceCommand({ serviceIndex: 1 });
   if (result._tag === 'Failure' || !result.success) {
     expect.fail('Missing Service command');
@@ -693,7 +693,7 @@ it('withholds protected Service operations, fresh admissions and live frames aft
   });
   expect(revoked.result).toMatchObject({
     _tag: 'Success',
-    success: { result: { _tag: 'Success' } },
+    success: { _tag: 'Success' },
   });
   const denied = {
     _tag: 'Failure',
@@ -985,10 +985,8 @@ it('withholds the ticket when the Service System grant returns a failure', async
     success: {
       origin: 'system',
       outcome: {
-        result: {
-          _tag: 'Failure',
-          failure: { code: 'reservation-create-refused' },
-        },
+        _tag: 'Failure',
+        failure: { code: 'reservation-create-refused' },
       },
     },
   });
@@ -1637,7 +1635,7 @@ it('retains original Service submissions after compaction across sparse owner po
       expect.fail('Missing original outcome');
     }
     const { id, outcome } = result.success;
-    expect(outcome.result._tag).toBe(tag);
+    expect(outcome._tag).toBe(tag);
     expected.push({
       id,
       serviceIndex,
@@ -1651,8 +1649,7 @@ it('retains original Service submissions after compaction across sparse owner po
       payload,
       outcome: {
         phase: 'execution',
-        ...outcome.result,
-        finalizedAt: outcome.finalizedAt,
+        ...outcome,
       },
     });
   }
@@ -1731,7 +1728,7 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
     (await source.getServiceCommand({ serviceIndex: 4 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { actorName: 'system', outcome: { result: { _tag: 'Success' } } },
+    success: { actorName: 'system', outcome: { _tag: 'Success' } },
   });
   for (const client of [reader, editor, ...peers, empty]) {
     await expect
@@ -1850,7 +1847,7 @@ it('rejects nonportable authenticated facts before a ticket or Service position 
   const outcome = await Effect.runPromise(
     alice.rejectProbeObservation({ reservationId: 'rsv_red' }),
   );
-  expect(outcome.result).toMatchObject({
+  expect(outcome).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'fixture-continuation-failed' },
   });
@@ -2063,7 +2060,7 @@ it('keeps separate Service projections for employees in the same organization', 
   });
   expect(created.result).toMatchObject({
     _tag: 'Success',
-    success: { result: { _tag: 'Success' } },
+    success: { _tag: 'Success' },
   });
   for (const { employee, session, socket } of readers) {
     if (employee !== 'bob') {

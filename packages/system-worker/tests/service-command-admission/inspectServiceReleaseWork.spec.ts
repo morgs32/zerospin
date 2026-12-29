@@ -121,7 +121,8 @@ describe('Service release work', () => {
         db.update(table)
           .set({
             destinationOutcome: JSON.stringify({
-              result: { _tag: 'Success', success: null },
+              _tag: 'Success',
+              success: null,
               finalizedAt: '2026-12-04T00:00:00.000Z',
             }),
           })

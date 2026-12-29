@@ -3,6 +3,7 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { sha256 } from '@zerospin/core/utils/sha256';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import { executeCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/executeCommand/executeCommand';
 import { readEvaluatedCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/readEvaluatedCommand';
@@ -25,7 +26,6 @@ import { appendServiceCommand } from '../../src/ServiceChain/appendServiceComman
 import { readReplayCommandsPage } from '../../src/ServiceChain/readReplayCommandsPage.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
 import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
-import { advanceDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { directory } from '../declarations/aggregates/directoryV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
@@ -193,10 +193,9 @@ describe('Service original execution', () => {
           actorAccess: { _tag: 'ActorAccessDenied' },
           operations: [],
           outcome: {
-            result: {
-              _tag: 'Failure',
-              failure: { code: 'actor-access-denied' },
-            },
+            _tag: 'Failure',
+            failure: { code: 'actor-access-denied' },
+            finalizedAt: new Date(10),
           },
         });
         recordOriginalCommandOutcomeTx(chain, [1], [denied], key);
@@ -215,10 +214,8 @@ describe('Service original execution', () => {
           },
           operations: [],
           outcome: {
-            result: {
-              _tag: 'Failure',
-              failure: { code: 'actor-guard-failed' },
-            },
+            _tag: 'Failure',
+            failure: { code: 'actor-guard-failed' },
           },
         });
         recordOriginalCommandOutcomeTx(chain, [2], [refused], key);
@@ -238,7 +235,11 @@ describe('Service original execution', () => {
         role = 'writer';
         const last = { ...third, outcome: null };
         const committed = yield* executeCommand({ ...props, command: last });
-        expect(committed.outcome.result._tag).toBe('Success');
+        expect(committed.outcome).toEqual({
+          _tag: 'Success',
+          success: null,
+          finalizedAt: new Date(10),
+        });
         expect(committed.operations).toHaveLength(1);
         role = 'removed';
         yield* TestClock.adjust(100);
@@ -250,12 +251,14 @@ describe('Service original execution', () => {
         );
         expect(head()).toMatchObject({
           serviceIndex: 3,
-          dispositionChainHash: advanceDispositionChainHash({
-            previousDispositionChainHash: refused.dispositionChainHash,
-            commandId: third.id,
-            serviceIndex: 3,
-            outcome: committed.outcome,
-          }),
+          dispositionChainHash: sha256(
+            JSON.stringify([
+              refused.dispositionChainHash,
+              3,
+              third.id,
+              'Success',
+            ]),
+          ),
         });
         const { actorAccess: _access, ...missingDecision } = recovered;
         expect(() =>
@@ -301,10 +304,8 @@ describe('Service original execution', () => {
         );
         const unsupported = {
           outcome: {
-            result: {
-              _tag: 'Failure',
-              failure: { code: 'service-contract-unsupported' },
-            },
+            _tag: 'Failure',
+            failure: { code: 'service-contract-unsupported' },
           },
           operations: [],
         };
@@ -313,15 +314,13 @@ describe('Service original execution', () => {
             serviceRelease: reservationsV2,
             expected: [
               {
-                outcome: { result: { _tag: 'Success' } },
+                outcome: { _tag: 'Success' },
                 operations: [{ operationName: 'create' }],
               },
               {
                 outcome: {
-                  result: {
-                    _tag: 'Failure',
-                    failure: { code: 'actor-guard-failed' },
-                  },
+                  _tag: 'Failure',
+                  failure: { code: 'actor-guard-failed' },
                 },
                 operations: [],
               },
@@ -456,10 +455,8 @@ describe('Service original execution', () => {
         ).toMatchObject({
           operations: [],
           outcome: {
-            result: {
-              _tag: 'Failure',
-              failure: { code: 'actor-guard-failed' },
-            },
+            _tag: 'Failure',
+            failure: { code: 'actor-guard-failed' },
           },
         });
         expect(readServiceMaterializationHead(branch).serviceIndex).toBe(3);

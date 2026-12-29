@@ -164,7 +164,8 @@ const reservationChange = {
   commandName: 'changeAggregateReservation',
   contractVersion: 1,
   outcome: {
-    result: { _tag: 'Success', success: null },
+    _tag: 'Success',
+    success: null,
     finalizedAt: new Date(100),
   },
 } as const;

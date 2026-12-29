@@ -4,12 +4,15 @@ import {
   makeResourceDbConfig,
 } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
+import { provisionDbTables } from '@zerospin/core/drizzle/provisionDb/provisionDbTables';
 import { validateDbSchema } from '@zerospin/core/drizzle/provisionDb/validateDbSchema';
 import type {
   IDb,
   IDbConfig,
   ISqliteClient,
+  ITx,
 } from '@zerospin/core/drizzle/types';
 import { makeResourceFromEncodedRow } from '@zerospin/core/Node/resourceEnvelope';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -44,6 +47,10 @@ import { nativeSqliteExists, openNativeSqlite } from './openNativeSqlite.ts';
 
 const { commandProgress, replaySubscribers } = aggregateChainDbConfig.schema;
 
+// The catalog covers every Aggregate file, including Chains provisioned after startup.
+// Version 1 stores flat command outcomes in the Chain, publication outbox and Archive.
+const systemStorageVersion = 1;
+
 const systemDbConfig = makeDbConfig({
   tables: {
     systemMetadata: makeTable({
@@ -65,6 +72,18 @@ const systemDbConfig = makeDbConfig({
       },
     }),
   },
+});
+
+/** Create the catalog, identity and layout marker in one commit under the directory lease. */
+const provisionCatalog = makeTx('NativeSystem.provisionCatalog')(function* (
+  tx: ITx<typeof systemDbConfig>,
+  metadata: typeof systemDbConfig.tables.systemMetadata.codec.Type,
+) {
+  yield* provisionDbTables(tx, { definition: systemDbConfig.definition });
+  tx.insert(systemDbConfig.schema.systemMetadata)
+    .values(yield* systemDbConfig.tables.systemMetadata.encodeRow(metadata))
+    .run();
+  tx.run(sql.raw(`PRAGMA user_version = ${systemStorageVersion}`));
 });
 
 type IOpenedDb<CONFIG extends IDbConfig> = {
@@ -251,6 +270,10 @@ export function createNativeSystem(system: ISystem) {
     db: IDb<typeof systemDbConfig>,
     id: string,
   ) {
+    const version = db.values<[number]>(sql`PRAGMA user_version`)[0]?.[0];
+    if (version !== systemStorageVersion) {
+      throw new Error('Native System command outcome storage is incompatible');
+    }
     const rows = db.select().from(systemDbConfig.schema.systemMetadata).all();
     const retained = rows[0];
     if (
@@ -566,24 +589,19 @@ export function createNativeSystem(system: ISystem) {
         if (props.requireExistingStorage && opened.empty) {
           throw new Error('Native System storage is missing');
         }
-        if (!opened.empty) {
-          validateRetainedIdentity(opened.db, props.systemId);
-        }
-        Effect.runSync(
-          provisionDb({ db: opened.db, definition: systemDbConfig.definition }),
-        );
         if (opened.empty) {
-          opened.db
-            .insert(systemDbConfig.schema.systemMetadata)
-            .values({
+          Effect.runSync(
+            provisionCatalog(opened.db, {
               singleton: 1,
               systemId: props.systemId,
               systemName: system.name,
               systemSpecHash: systemSpec.hash,
               aggregateName,
               aggregateVersion,
-            })
-            .run();
+            }),
+          );
+        } else {
+          validateRetainedIdentity(opened.db, props.systemId);
         }
         systemDb = opened;
         systemId = props.systemId;

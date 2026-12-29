@@ -124,7 +124,7 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
       const outcome = yield* Schema.decodeUnknownEffect(
         Schema.toType(CommandOutcomeSchema),
       )(command.outcome).pipe(invalidEvidence);
-      if (outcome.result._tag !== 'Success') {
+      if (outcome._tag !== 'Success') {
         return yield* makeZerospinError('selection-outcome-failed');
       }
       previous = assignment;
