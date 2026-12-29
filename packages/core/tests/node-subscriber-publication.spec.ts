@@ -309,7 +309,7 @@ describe('Node subscriber publication', () => {
       state,
       state,
     ]);
-    const blocked = { ...service.state, blockedWork: true };
+    const blocked = { ...service.state, blockedWork: true, admissionBlocked: true };
     for (const { views } of [peer, recovering]) {
       expect(views.map(view => view.state)).toEqual([
         blocked,
