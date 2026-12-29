@@ -19,9 +19,9 @@ export const readRpcEnvelope = Effect.fn('readRpcEnvelope')(function* <
 >(
   envelope: Readonly<{ result: IResult<A, E>; telemetry: ITelemetryBatch }>,
 ): Effect.fn.Return<A, E | IZerospinError<'rpc-envelope-invalid'>> {
-  if (!Schema.is(InternalRpcEnvelopeSchema)(envelope)) {
-    return yield* Effect.fail(makeZerospinError('rpc-envelope-invalid'));
-  }
+  yield* Schema.decodeUnknownEffect(InternalRpcEnvelopeSchema)(envelope, {
+    onExcessProperty: 'error',
+  }).pipe(Effect.mapError(() => makeZerospinError('rpc-envelope-invalid')));
   const collector = yield* Effect.serviceOption(TelemetryCollector);
   if (Option.isSome(collector)) collector.value.merge(envelope.telemetry);
   return yield* envelope.result._tag === 'Failure'

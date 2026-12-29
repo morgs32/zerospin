@@ -68,7 +68,7 @@ describe('Recorded Service command acknowledgements', () => {
 
   it.effect.each([
     {
-      field: 'destination',
+      field: 'destination system ID',
       changed: { destination: { ...refusal.destination, systemId: 'other' } },
     },
     {
@@ -83,7 +83,7 @@ describe('Recorded Service command acknowledgements', () => {
       changed: { position: { ...refusal.position, sourceIndex: 6 } },
     },
     {
-      field: 'position',
+      field: 'operation index',
       changed: { position: { ...refusal.position, operationIndex: 1 } },
     },
     {
@@ -278,6 +278,10 @@ describe('Recorded Service command acknowledgements', () => {
       changed: { operationIndex: 1 },
       code: 'command-delivery-result-conflict',
     },
+    {
+      changed: { actorAccess: { _tag: 'Authorized', access: {} } },
+      code: 'command-delivery-outcome-invalid',
+    },
     { changed: { outcome: null }, code: 'command-delivery-outcome-invalid' },
     { changed: { operations: null }, code: 'command-delivery-outcome-invalid' },
   ])(
@@ -329,6 +333,7 @@ describe('Recorded Service command acknowledgements', () => {
   );
 
   it.effect.each([
+    { actorAccess: { _tag: 'Authorized', access: {} } },
     { aggregateId: 'acc_wrong' },
     { aggregateName: 'other' },
     { aggregateVersion: 2 },
@@ -373,7 +378,12 @@ describe('Recorded Service command acknowledgements', () => {
         }),
       );
       expect(Exit.findError(rejected)).toMatchObject({
-        success: { code: 'command-delivery-result-conflict' },
+        success: {
+          code:
+            'actorAccess' in changed
+              ? 'command-delivery-outcome-invalid'
+              : 'command-delivery-result-conflict',
+        },
       });
       expect(executeCommand).toHaveBeenCalledExactlyOnceWith({
         aggregateIndex: 9,

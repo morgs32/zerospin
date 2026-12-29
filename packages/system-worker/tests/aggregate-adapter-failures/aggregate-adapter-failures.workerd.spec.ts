@@ -1270,6 +1270,7 @@ const sameSlot = JSON.stringify({ reservationId: 'rsv_b', expiresAt: 7 });
 
 testAccountV2.each([
   ['missing authorization decision', {}],
+  ['contradictory agent provenance', { agentName: 'scheduler' }],
   ['command ID', { id: 'cmd_other' }],
   ['position', { aggregateIndex: 2 }],
   ['name', { aggregateName: 'another' }],
@@ -1326,7 +1327,8 @@ testAccountV2.each([
       _tag: 'Failure',
       failure: {
         code:
-          field === 'missing authorization decision'
+          field === 'missing authorization decision' ||
+          field === 'contradictory agent provenance'
             ? 'aggregate-evaluated-command-invalid'
             : 'aggregate-command-identity-mismatch',
       },

@@ -1,3 +1,4 @@
+import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
@@ -7,7 +8,7 @@ import {
   type IAnyError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
-import { InternalRpcEnvelopeSchema } from '@zerospin/logger';
+import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
@@ -51,7 +52,7 @@ const DestinationEvaluation = Schema.toType(
  */
 const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
   function* (props: {
-    reply: unknown;
+    reply: IRpcEnvelope<unknown, IZerospinErrorJson>;
     delivery: ICommandDelivery;
     destination: IRecordedAdmissionBinding['destination'];
     source: string;
@@ -60,15 +61,13 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     ) => Effect.Effect<unknown, IAnyError | IZerospinErrorJson>;
   }) {
     const { reply, delivery, destination, source, readOriginal } = props;
-    const envelope = yield* Schema.decodeUnknownEffect(
-      InternalRpcEnvelopeSchema,
-    )(reply, { onExcessProperty: 'error' }).pipe(
-      mapParseError({
-        code: 'command-delivery-admission-invalid',
-        prefix: 'Invalid recorded admission reply',
-      }),
+    const value = yield* readRpcEnvelope(reply).pipe(
+      Effect.mapError(error =>
+        error.code === 'rpc-envelope-invalid'
+          ? makeZerospinError('command-delivery-admission-invalid')
+          : error,
+      ),
     );
-    const value = yield* readRpcEnvelope(envelope);
     const decision = yield* Schema.decodeUnknownEffect(RecordedAdmissionSchema)(
       value,
       { onExcessProperty: 'error' },
@@ -115,6 +114,9 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
         prefix: 'Invalid destination evaluation',
       }),
     );
+    if (!validOriginalAccess(evaluated)) {
+      return yield* makeZerospinError('command-delivery-outcome-invalid');
+    }
     const matches =
       recorded.type === 'aggregate'
         ? 'aggregateIndex' in evaluated &&
@@ -143,6 +145,18 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     return { outcome: evaluated.outcome };
   },
 );
+
+const readAggregateOriginal =
+  (repo: Pick<AggregateChain, 'executeCommand'>) => (aggregateIndex: number) =>
+    Effect.promise(() => repo.executeCommand({ aggregateIndex })).pipe(
+      Effect.flatMap(readRpcEnvelope),
+    );
+
+const readServiceOriginal =
+  (repo: Pick<ServiceChain, 'executeCommand'>) => (serviceIndex: number) =>
+    Effect.promise(() => repo.executeCommand({ serviceIndex })).pipe(
+      Effect.flatMap(readRpcEnvelope),
+    );
 
 export const admitRecordedCommandFromAggregateChain: (
   props: IAggregateChainDelivery,
@@ -175,10 +189,7 @@ export const admitRecordedCommandFromAggregateChain: (
         delivery,
         source: aggregateCommandProducer.address(source),
         destination,
-        readOriginal: aggregateIndex =>
-          Effect.promise(() => repo.executeCommand({ aggregateIndex })).pipe(
-            Effect.flatMap(readRpcEnvelope),
-          ),
+        readOriginal: readAggregateOriginal(repo),
       });
     }
     const destination = {
@@ -198,10 +209,7 @@ export const admitRecordedCommandFromAggregateChain: (
       delivery,
       source: aggregateCommandProducer.address(source),
       destination,
-      readOriginal: serviceIndex =>
-        Effect.promise(() => repo.executeCommand({ serviceIndex })).pipe(
-          Effect.flatMap(readRpcEnvelope),
-        ),
+      readOriginal: readServiceOriginal(repo),
     });
   });
 
@@ -236,10 +244,7 @@ export const admitRecordedCommandFromServiceChain: (
         delivery,
         source: serviceCommandProducer.address(source),
         destination,
-        readOriginal: aggregateIndex =>
-          Effect.promise(() => repo.executeCommand({ aggregateIndex })).pipe(
-            Effect.flatMap(readRpcEnvelope),
-          ),
+        readOriginal: readAggregateOriginal(repo),
       });
     }
     const destination = {
@@ -259,9 +264,6 @@ export const admitRecordedCommandFromServiceChain: (
       delivery,
       source: serviceCommandProducer.address(source),
       destination,
-      readOriginal: serviceIndex =>
-        Effect.promise(() => repo.executeCommand({ serviceIndex })).pipe(
-          Effect.flatMap(readRpcEnvelope),
-        ),
+      readOriginal: readServiceOriginal(repo),
     });
   });

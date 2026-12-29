@@ -61,7 +61,7 @@ export const findEvaluatedCommand = Effect.fn(
   }
   const evaluatedCommand = yield* Schema.decodeUnknownEffect(
     Schema.toType(EvaluatedAggregateCommandSchema),
-  )(retained).pipe(
+  )(retained, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'aggregate-evaluated-command-invalid',
       prefix: 'Invalid retained evaluated command',

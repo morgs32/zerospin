@@ -60,7 +60,7 @@ export const findEvaluatedCommand = Effect.fn(
   }
   const evaluatedCommand = yield* Schema.decodeUnknownEffect(
     Schema.toType(EvaluatedServiceCommandSchema),
-  )(retained).pipe(
+  )(retained, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'service-evaluated-command-invalid',
       prefix: 'Invalid retained evaluated Service command',

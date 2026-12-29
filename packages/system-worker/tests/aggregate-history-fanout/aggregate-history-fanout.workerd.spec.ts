@@ -830,41 +830,41 @@ it('recovers the committed Aggregate command after eviction while its Archive is
   expect(await snapshot()).toEqual(retained);
 });
 
-it.each([
-  ['an unaccepted SystemSpec', 'system-spec-not-accepted'],
-  ['unstamped storage', 'migratable-do-repo-storage-reset-required'],
-] as const)(
-  'refuses a cold evaluation read with %s before changing storage or registration',
-  async (_, code) => {
-    const catalog = env.SYSTEM_REPO.getByName('system');
-    const repo = versionRepo('acc_layout');
-    if (code === 'migratable-do-repo-storage-reset-required') {
-      await registerAccount();
-      await runInDurableObject(repo, (_, { storage }) => {
-        storage.sql.exec('CREATE TABLE legacy (id INTEGER PRIMARY KEY)');
-      });
-    }
-    const tables = () =>
-      runInDurableObject(repo, (_, { storage }) =>
-        storage.sql
-          .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
-          .toArray(),
-      );
-    const before = await tables();
-    const registrations = await catalog.getRepoTableRows({
-      tableName: 'repos',
-    });
-    expect(registrations.result._tag).toBe('Success');
-    await evictDurableObject(repo);
-    expect(
-      (await repo.readEvaluatedCommand({ aggregateIndex: 1 })).result,
-    ).toMatchObject({ _tag: 'Failure', failure: { code } });
-    expect(await tables()).toEqual(before);
-    expect(
-      (await catalog.getRepoTableRows({ tableName: 'repos' })).result,
-    ).toEqual(registrations.result);
-  },
-);
+async function checkColdRefusal(code: string) {
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const repo = versionRepo('acc_layout');
+  const tables = () =>
+    runInDurableObject(repo, (_, { storage }) =>
+      storage.sql
+        .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .toArray(),
+    );
+  const before = await tables();
+  const registrations = await catalog.getRepoTableRows({
+    tableName: 'repos',
+  });
+  expect(registrations.result._tag).toBe('Success');
+  await evictDurableObject(repo);
+  expect(
+    (await repo.readEvaluatedCommand({ aggregateIndex: 1 })).result,
+  ).toMatchObject({ _tag: 'Failure', failure: { code } });
+  expect(await tables()).toEqual(before);
+  expect(
+    (await catalog.getRepoTableRows({ tableName: 'repos' })).result,
+  ).toEqual(registrations.result);
+}
+
+it('refuses a cold read before accepting the SystemSpec without changing tables or registration', async () => {
+  await checkColdRefusal('system-spec-not-accepted');
+});
+
+it('refuses a cold read of unstamped tables without changing tables or registration', async () => {
+  await registerAccount();
+  await runInDurableObject(versionRepo('acc_layout'), (_, { storage }) => {
+    storage.sql.exec('CREATE TABLE legacy (id INTEGER PRIMARY KEY)');
+  });
+  await checkColdRefusal('migratable-do-repo-storage-reset-required');
+});
 
 it('compacts Aggregate commands only after acknowledged VersionChain publication', async () => {
   await registerAccount();

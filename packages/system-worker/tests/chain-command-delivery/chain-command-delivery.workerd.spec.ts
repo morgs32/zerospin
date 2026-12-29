@@ -2075,7 +2075,7 @@ it('proves an ungranted Aggregate operation only for the addressed producer', as
         aggregateName: 'account',
         aggregateId: receive.aggregateId,
       },
-      source: serviceCommandProducer.address(source),
+      source: JSON.stringify([systemId, 'dispatcher']),
       position: delivery.position,
       command: delivery.command,
       diagnostic: 'command-admission-grant-invalid',

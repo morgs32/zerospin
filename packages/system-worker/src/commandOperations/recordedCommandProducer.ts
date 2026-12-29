@@ -50,8 +50,6 @@ const ProducerAcknowledgementSchema = Schema.Struct({
   acknowledgedOperationIndex: Schema.Number,
   destinationIndex: Schema.Number,
 });
-export type IProducerAcknowledgement =
-  typeof ProducerAcknowledgementSchema.Type;
 
 const RecordedAdmissionBindingSchema = Schema.Struct({
   destination: Schema.Union([AggregateProducerSchema, ServiceProducerSchema]),
@@ -106,42 +104,6 @@ export const checkRecordedGrant = Effect.fn('checkRecordedGrant')(function* <
   const { evidence, binding } = props;
   const { command, source, position } = binding;
   const registered = 'unchecked' in evidence ? evidence.unchecked : evidence;
-  const { name, version, owner } =
-    'aggregateName' in command
-      ? {
-          name: command.aggregateName,
-          version: command.aggregateVersion,
-          owner: registered.aggregates[command.aggregateName],
-        }
-      : {
-          name: command.serviceName,
-          version: command.serviceVersion,
-          owner: registered.services[command.serviceName],
-        };
-  const release = owner?.releases[version];
-  const actorVersion = release?.actors.system;
-  const actor =
-    actorVersion === undefined
-      ? undefined
-      : owner?.actorVersions.system?.[actorVersion];
-  const contractVersion = release?.contracts[command.commandName];
-  const contract =
-    contractVersion === undefined
-      ? undefined
-      : owner?.contractVersions[command.commandName]?.[contractVersion];
-  // A missing declaration cannot prove that the release withheld a grant.
-  if (
-    release?.name !== name ||
-    release.version !== version ||
-    contract?.commandName !== command.commandName ||
-    contract.version !== contractVersion ||
-    (actorVersion !== undefined &&
-      (actor?.name !== 'system' ||
-        actor.version !== actorVersion ||
-        actor.authentication !== undefined))
-  ) {
-    return yield* makeZerospinError('command-admission-contract-unavailable');
-  }
   const recorded = {
     ...command,
     source,

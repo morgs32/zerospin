@@ -609,52 +609,70 @@ describe('ServiceChain admission', () => {
   });
   const quotePosition = { sourceIndex: 4, operationIndex: 2 };
 
-  it('refuses a registered Shopping command without the Promotion system grant', async () => {
-    const missingGrant = structuredClone(shoppingSpec);
-    const grants =
-      missingGrant.services.promotion!.actorVersions.system![1]!.contracts;
-    expect(Reflect.deleteProperty(grants, 'commitPromotion')).toBe(true);
+  const request = {
+    ...promotionAddress,
+    commandName: 'commitPromotion',
+    contractVersion: 1,
+    payload: JSON.stringify(commitment),
+  };
+  const checkPromotionAdmission = async (
+    run: (
+      admit: (evidence: typeof shoppingSpec) => Promise<unknown>,
+      command: typeof request,
+    ) => Promise<void>,
+  ) => {
     const chain = promotionChain();
     await chain.awaitStartup();
     await runInDurableObject(chain, async instance => {
       const { db, key, repoAlarms } = instance;
       const delivery = {
         key,
-        command: {
-          ...promotionAddress,
-          commandName: 'commitPromotion',
-          contractVersion: 1,
-          payload: JSON.stringify(commitment),
-        },
+        command: request,
         source: quoteSource,
         position: quotePosition,
         commitWithRecovery: repoAlarms.commitWithRecovery,
       };
       const before = readAdmission(instance);
-      const refused = await config.managedRuntime.runPromise(
-        admitRecordedServiceCommand(db, delivery, missingGrant),
+      await run(
+        evidence =>
+          config.managedRuntime.runPromise(
+            admitRecordedServiceCommand(db, delivery, evidence),
+          ),
+        request,
       );
+      expect(readAdmission(instance)).toEqual(before);
+    });
+  };
+
+  it('refuses a registered Shopping command without the Promotion system grant', async () => {
+    const missingGrant = structuredClone(shoppingSpec);
+    const grants =
+      missingGrant.services.promotion!.actorVersions.system![1]!.contracts;
+    expect(Reflect.deleteProperty(grants, 'commitPromotion')).toBe(true);
+    await checkPromotionAdmission(async (admit, command) => {
+      const refused = await admit(missingGrant);
       expect(refused).toEqual({
         _tag: 'AdmissionRefused',
-        destination: key,
+        destination: {
+          serviceName: 'promotion',
+          systemId: getInstanceSystemId(),
+        },
         source: quoteSource,
         position: quotePosition,
-        command: delivery.command,
+        command,
         diagnostic: 'command-admission-grant-invalid',
       });
-      expect(readAdmission(instance)).toEqual(before);
+    });
+  });
 
-      const incomplete = structuredClone(shoppingSpec);
-      const actors = incomplete.services.promotion!.actorVersions.system!;
-      expect(Reflect.deleteProperty(actors, '1')).toBe(true);
-      await expect(
-        config.managedRuntime.runPromise(
-          admitRecordedServiceCommand(db, delivery, incomplete),
-        ),
-      ).rejects.toMatchObject({
+  it('keeps the Promotion operation pending when the Actor declaration is missing', async () => {
+    const incomplete = structuredClone(shoppingSpec);
+    const actors = incomplete.services.promotion!.actorVersions.system!;
+    expect(Reflect.deleteProperty(actors, '1')).toBe(true);
+    await checkPromotionAdmission(async admit => {
+      await expect(admit(incomplete)).rejects.toMatchObject({
         code: 'command-admission-contract-unavailable',
       });
-      expect(readAdmission(instance)).toEqual(before);
     });
   });
 
@@ -833,7 +851,7 @@ describe('ServiceChain admission', () => {
       success: {
         _tag: 'AdmissionRefused',
         destination: { systemId, serviceName: 'reservations' },
-        source: serviceCommandProducer.address(delivery.source),
+        source: JSON.stringify([systemId, 'origin']),
         position: delivery.position,
         command: delivery.command,
         diagnostic: 'command-admission-grant-invalid',
@@ -912,6 +930,7 @@ describe('ServiceChain admission', () => {
     });
   });
 
+  // 1. Pause the refusal. 2. Admit the same operation. 3. Resume the refusal and retry.
   it('recovers a concurrent assignment before deciding a changed grant', async () => {
     const chain = reservations();
     await chain.awaitStartup();
@@ -931,6 +950,7 @@ describe('ServiceChain admission', () => {
         command: work,
         commitWithRecovery: repoAlarms.commitWithRecovery,
       };
+      // 1 — Pause just before the destination transaction.
       const readyToRefuse = Promise.withResolvers<void>();
       const resume = Promise.withResolvers<void>();
       const paused = config.managedRuntime.runPromise(
@@ -949,10 +969,12 @@ describe('ServiceChain admission', () => {
           denied,
         ),
       );
+      // 2 — A concurrent admission commits the assignment first.
       await readyToRefuse.promise;
       const assigned = await config.managedRuntime.runPromise(
         admitRecordedServiceCommand(db, delivery, spec),
       );
+      // 3 — Both the paused attempt and the next retry recover this assignment.
       resume.resolve();
       expect(assigned).toMatchObject({
         destinationIndex: 1,
