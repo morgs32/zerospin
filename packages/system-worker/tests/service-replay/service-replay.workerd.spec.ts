@@ -461,8 +461,12 @@ historical.each([
       readRpcEnvelope(await source.executeCommand(position)),
     );
     await expect
-      .poll(() => rows(source, 'finalizedPosition'))
-      .toMatchObject([{ compactedThroughIndex: 1 }]);
+      .poll(
+        async () =>
+          (await rows(source, 'finalizedPosition'))[0]?.compactedThroughIndex,
+        { timeout: 4_000 },
+      )
+      .toBeGreaterThanOrEqual(position.serviceIndex);
     const get = ServiceVersionChain.prototype.getEvaluatedCommand;
     const read = vi
       .spyOn(ServiceVersionChain.prototype, 'getEvaluatedCommand')

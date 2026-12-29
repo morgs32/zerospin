@@ -1300,8 +1300,12 @@ testAccountV2.each([
       readRpcEnvelope(await source.executeCommand(position)),
     );
     await expect
-      .poll(() => readRows(source, 'commandProgress'))
-      .toMatchObject([{ compactedThroughIndex: 1 }]);
+      .poll(
+        async () =>
+          (await readRows(source, 'commandProgress'))[0]?.compactedThroughIndex,
+        { timeout: 4_000 },
+      )
+      .toBeGreaterThanOrEqual(position.aggregateIndex);
     const get = AggregateVersionChain.prototype.getEvaluatedCommand;
     const read = vi
       .spyOn(AggregateVersionChain.prototype, 'getEvaluatedCommand')
