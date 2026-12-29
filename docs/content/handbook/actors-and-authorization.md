@@ -132,7 +132,7 @@ authorize: props => Effect.gen(function* () {
 
 Omit `accessSchema` for a policy that succeeds with `void`. To return private
 access facts, declare their JSON fields in `accessSchema`. Use nonempty
-structs and refinements with a JSON Schema representation. Zerospin validates
+structs and refinements with a serializable Effect schema representation. Zerospin validates
 the result, including refinements, and discards extra fields before guards
 run or execution records the facts. Invalid output withholds the operation
 for retry. The schema is part of the Actor version even without pinned reads.

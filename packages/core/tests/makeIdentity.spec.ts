@@ -10,8 +10,12 @@ import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggreg
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
-import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
+import {
+  ActorSpecSchema,
+  ReleaseSpecSchema,
+} from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -796,6 +800,103 @@ describe('makeIdentity', () => {
       }),
   );
 
+  const accessSession = Effect.gen(function* () {
+    const roles: string[] = [];
+    let initialized = false;
+    const claimsSchema = Schema.Struct({ role: Schema.String });
+    const post = makeContract({
+      definition: defineAggregateContract('post'),
+      version: 1,
+      payload: { author: chat.userId },
+      program: () => Effect.void,
+    });
+    const moderator = makeActor({
+      definition: defineAggregateActor({ name: 'moderator' }),
+      version: 1,
+      authentication: {
+        identity: chat,
+        credentialsSchema: Schema.String,
+        claimsSchema,
+        authenticate: props => {
+          const { credentials } = props;
+          return Effect.succeed({
+            identity: { userId: credentials },
+            claims: { role: 'editor' },
+          });
+        },
+      },
+      db: makeQueryDbVersion({ models: {} }),
+      exposedModels: {},
+      session: {
+        initialize: () =>
+          Effect.sync(() => {
+            initialized = true;
+          }),
+      },
+      selections: {},
+      accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),
+      authorize: props => {
+        const { claims } = props;
+        return Effect.succeed({ role: claims.role, ignored: 'private' });
+      },
+      guards: {
+        post: props => {
+          const { access, claims } = props;
+          return Effect.gen(function* () {
+            expect(claims.role).toBe('editor');
+            expect(Object.keys(access)).toEqual(['role']);
+            roles.push(yield* access.role);
+          });
+        },
+      },
+      contracts: { post },
+    });
+    const board = makeAggregate({
+      definition: { name: 'board' },
+      version: 1,
+      actors: { moderator },
+    });
+    const system = makeSystem({
+      name: 'discussion',
+      aggregates: { board: { releases: { 1: board } } },
+    });
+    const definition = makeAggregateSessionDefinition<typeof system>()({
+      identity: chat,
+      systemName: 'discussion',
+      aggregateName: 'board',
+      aggregateVersion: 1,
+      actorName: 'moderator',
+      actorVersion: 1,
+      sessionName: 'edit',
+      models: {},
+      contracts: { post },
+    });
+    const harness = yield* makeSystemHarness({ system });
+    const input = {
+      definition,
+      aggregateId: 'red',
+      claims: {
+        aggregateId: 'red',
+        identity: { userId: 'alice' },
+        claims: { role: 'editor' },
+        projection: {},
+        identityBindings: {
+          post: {
+            contractVersion: 1,
+            identityBindings: { author: 'userId' },
+          },
+        },
+      },
+    } as const;
+    return {
+      harness,
+      moderator,
+      input,
+      roles,
+      isInitialized: () => initialized,
+    };
+  });
+
   it.effect.each([
     {
       name: 'missing output',
@@ -817,113 +918,55 @@ describe('makeIdentity', () => {
       policy: () => Effect.fail(new ActorAccessDenied()),
       code: 'session-access-revoked',
     },
-    { name: 'declared access only', policy: undefined, code: undefined },
   ])(
     'checks Actor access before Session initialization and guards for $name',
     ({ policy, code }) =>
       Effect.gen(function* () {
-        const roles: string[] = [];
-        let initialized = false;
-        const claimsSchema = Schema.Struct({ role: Schema.String });
-        const post = makeContract({
-          definition: defineAggregateContract('post'),
-          version: 1,
-          payload: { author: chat.userId },
-          program: () => Effect.void,
+        const { harness, moderator, input, roles, isInitialized } =
+          yield* accessSession;
+        Reflect.set(moderator, 'authorize', policy);
+        const opened = yield* Effect.exit(harness.openAggregateSession(input));
+        expect(opened).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ error: { code } }] },
         });
-        const moderator = makeActor({
-          definition: defineAggregateActor({ name: 'moderator' }),
-          version: 1,
-          authentication: {
-            identity: chat,
-            credentialsSchema: Schema.String,
-            claimsSchema,
-            authenticate: ({ credentials }) =>
-              Effect.succeed({
-                identity: { userId: credentials },
-                claims: { role: 'editor' },
-              }),
-          },
-          db: makeQueryDbVersion({ models: {} }),
-          exposedModels: {},
-          session: {
-            initialize: () =>
-              Effect.sync(() => {
-                initialized = true;
-              }),
-          },
-          selections: {},
-          accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),
-          authorize: ({ claims }) =>
-            Effect.succeed({ role: claims.role, ignored: 'private' }),
-          guards: {
-            post: ({ access, claims }) =>
-              Effect.gen(function* () {
-                expect(claims.role).toBe('editor');
-                expect(Object.keys(access)).toEqual(['role']);
-                roles.push(yield* access.role);
-              }),
-          },
-          contracts: { post },
-        });
-        const board = makeAggregate({
-          definition: { name: 'board' },
-          version: 1,
-          actors: { moderator },
-        });
-        const system = makeSystem({
-          name: 'discussion',
-          aggregates: { board: { releases: { 1: board } } },
-        });
-        const definition = makeAggregateSessionDefinition<typeof system>()({
-          identity: chat,
-          systemName: 'discussion',
-          aggregateName: 'board',
-          aggregateVersion: 1,
-          actorName: 'moderator',
-          actorVersion: 1,
-          sessionName: 'edit',
-          models: {},
-          contracts: { post },
-        });
-        const harness = yield* makeSystemHarness({ system });
-        if (policy) Reflect.set(moderator, 'authorize', policy);
-        const opened = yield* Effect.exit(
-          harness.openAggregateSession({
-            definition,
-            aggregateId: 'red',
-            claims: {
-              aggregateId: 'red',
-              identity: { userId: 'alice' },
-              claims: { role: 'editor' },
-              projection: {},
-              identityBindings: {
-                post: {
-                  contractVersion: 1,
-                  identityBindings: { author: 'userId' },
-                },
-              },
-            },
-          }),
-        );
-        if (code) {
-          expect(opened).toMatchObject({
-            _tag: 'Failure',
-            cause: { reasons: [{ error: { code } }] },
-          });
-          expect(initialized).toBe(false);
-          expect(roles).toEqual([]);
-          return;
-        }
-        if (opened._tag === 'Failure') expect.fail('Expected a Session');
-        expect(initialized).toBe(true);
+        expect(isInitialized()).toBe(false);
+        expect(roles).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    'gives the guard only declared access after Session initialization',
+    () =>
+      Effect.gen(function* () {
+        const { harness, input, roles, isInitialized } = yield* accessSession;
+        const session = yield* harness.openAggregateSession(input);
+        expect(isInitialized()).toBe(true);
         yield* executeAggregateSessionCommand({
-          session: opened.value,
+          session,
           contractName: 'post',
           payload: {},
         });
         expect(roles).toEqual(['editor']);
       }),
+  );
+
+  it.each(
+    [
+      null,
+      false,
+      [],
+      {},
+      { representation: { _tag: 'String' }, references: {} },
+    ].map(accessSchema => ({ accessSchema })),
+  )(
+    'refuses a malformed retained Actor access schema $accessSchema',
+    ({ accessSchema }) => {
+      const actor = makeActorSpec(member);
+      expect(Schema.is(ActorSpecSchema)({ ...actor, accessSchema })).toBe(
+        false,
+      );
+    },
   );
 
   it('rejects an access schema without an authenticated authorization policy', () => {
@@ -947,7 +990,7 @@ describe('makeIdentity', () => {
 
   it('retains the access schema and protects inherited guard inputs', () => {
     const accessSchema = Schema.Struct({
-      role: Schema.String.check(Schema.isMinLength(1)),
+      role: Schema.String,
     });
     const reader = upgradeActor({
       from: member,
@@ -961,6 +1004,23 @@ describe('makeIdentity', () => {
     expect(inherited.accessSchema).toBe(accessSchema);
     expect(inherited.authorize).toBe(reader.authorize);
     expect(inherited.guards.send).toBe(reader.guards.send);
+    const nonEmpty = upgradeActor({
+      from: reader,
+      accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),
+      authorize: () => Effect.succeed({ role: 'reader' }),
+    });
+    expect(nonEmpty.guards.send).toBe(reader.guards.send);
+    const narrowed = upgradeActor({
+      from: nonEmpty,
+      accessSchema: Schema.Struct({
+        role: Schema.String.check(Schema.isMinLength(2)),
+      }),
+      authorize: () => Effect.succeed({ role: 'reader' }),
+    });
+    expect(narrowed.guards.send).toBe(reader.guards.send);
+    expect(makeActorSpec(narrowed).accessSchema).not.toEqual(
+      makeActorSpec(nonEmpty).accessSchema,
+    );
     const extended = upgradeActor({
       from: reader,
       accessSchema: Schema.Struct({

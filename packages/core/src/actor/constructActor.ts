@@ -28,7 +28,7 @@ import {
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
-import { validateAccessSchema } from './ActorAccessSchema.ts';
+import { serializeAccessSchema } from './ActorAccessSchema.ts';
 import { isSubscriptionActor } from './isSubscriptionActor.ts';
 import type { IAccessSchema } from './types.ts';
 
@@ -255,7 +255,7 @@ function captureActor(props: {
   if (decoded.accessSchema && (!authorize || authorize === allow)) {
     throw new Error('An accessSchema requires an authorize policy');
   }
-  if (decoded.accessSchema) validateAccessSchema(decoded.accessSchema);
+  if (decoded.accessSchema) serializeAccessSchema(decoded.accessSchema);
   if (decoded.aggregateApis && !authorize) {
     throw new Error(
       'Declare the authorization policy with its pinned Aggregate APIs',

@@ -8,7 +8,6 @@ export function isSubscriptionActor<
     session?: unknown;
     authorize?: unknown;
     accessSchema?: unknown;
-    accessJsonSchema?: unknown;
     aggregateApis?: unknown;
     identityBindings?: unknown;
     contracts: object;
@@ -28,8 +27,7 @@ export function isSubscriptionActor<
     !actor.authentication &&
     !actor.session &&
     !actor.authorize &&
-    !actor.accessSchema &&
-    !actor.accessJsonSchema &&
+    actor.accessSchema === undefined &&
     !actor.aggregateApis &&
     !actor.identityBindings &&
     !Object.keys(actor.contracts).length &&

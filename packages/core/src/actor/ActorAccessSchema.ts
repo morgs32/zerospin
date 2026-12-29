@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import type * as SchemaRepresentation from 'effect/SchemaRepresentation';
+import * as SchemaRepresentation from 'effect/SchemaRepresentation';
 import { mapValues } from 'es-toolkit';
 
 import type { IAccessSchema } from './types.ts';
@@ -8,9 +8,9 @@ import type { IAccessSchema } from './types.ts';
 function checkRefinement(check: SchemaRepresentation.Check): void {
   if (check._tag === 'FilterGroup') {
     check.checks.forEach(checkRefinement);
-  } else if (!check.annotations?.toJsonSchema) {
+  } else if (!check.representation) {
     throw new Error(
-      'Every accessSchema refinement must declare its JSON Schema',
+      'Every accessSchema refinement must have a serializable representation',
     );
   }
 }
@@ -52,13 +52,29 @@ function checkFields(node: SchemaRepresentation.Representation): void {
 }
 
 /** A deployment must retain the checks that decide which facts can be recorded. */
-export function validateAccessSchema(schema: IAccessSchema): void {
-  const { representation, references } = Schema.toRepresentation(
-    Schema.toType(schema),
-  );
-  checkFields(representation);
-  Object.values(references).forEach(checkFields);
+export function serializeAccessSchema(schema: IAccessSchema) {
+  const document = Schema.toRepresentation(Schema.toType(schema));
+  checkFields(document.representation);
+  Object.values(document.references).forEach(checkFields);
+  return SchemaRepresentation.toJson(document);
 }
+
+export const AccessDeclarationSchema = Schema.Json.check(
+  Schema.makeFilter(value => {
+    try {
+      const { representation, references } =
+        SchemaRepresentation.fromJson(value);
+      if (representation._tag !== 'Objects') {
+        return 'Expected Actor access fields';
+      }
+      checkFields(representation);
+      Object.values(references).forEach(checkFields);
+      return true;
+    } catch {
+      return 'Invalid Actor access schema';
+    }
+  }),
+);
 
 /** Original execution evidence stays separate from the admitted identity and claims. */
 export const ActorAccessSchema = Schema.Union([

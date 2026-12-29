@@ -342,6 +342,8 @@ export function actorGrantExamples() {
   upgradeActor({
     from: member,
     // @ts-expect-error Execution facts must be serializable even when no guard reads them.
+    accessSchema: Schema.Struct({ permissions: Schema.BigInt }),
+    // @ts-expect-error A bigint field cannot be recorded in private JSON access.
     authorize: () => Effect.succeed({ permissions: 1n }),
     guards: { post: () => Effect.void },
   });
@@ -434,10 +436,13 @@ export function serviceActorAuthorizationExamples() {
   const withAccess = upgradeActor({
     from: actor,
     accessSchema: Schema.Struct({ canRead: Schema.Boolean }),
-    authorize: ({ claims }) =>
-      Effect.succeed({ canRead: claims.department === 'books' }),
+    authorize: props => {
+      const { claims } = props;
+      return Effect.succeed({ canRead: claims.department === 'books' });
+    },
     guards: {
-      read: ({ access }) => {
+      read: props => {
+        const { access } = props;
         assert<Equals<typeof access.canRead, Effect.Effect<boolean>>>();
         return Effect.void;
       },

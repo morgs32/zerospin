@@ -1,3 +1,4 @@
+import { serializeAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
@@ -111,6 +112,10 @@ import { testIn } from '../workerdProject.ts';
 
 import { readRepoStorage } from './readRepoStorage.ts';
 import config, { system } from './system.ts';
+import { unpinnedAccountV1 } from './unpinnedAccountV1.ts';
+import { unpinnedAccountV2 } from './unpinnedAccountV2.ts';
+import { unpinnedReservationsV1 } from './unpinnedReservationsV1.ts';
+import { unpinnedReservationsV2 } from './unpinnedReservationsV2.ts';
 
 const systemId = getInstanceSystemId();
 const catalogSpec = makeSystemSpec({ system });
@@ -2033,7 +2038,7 @@ aggregateTest(
     ).toBe('Success');
     const drift = { ...structuredClone(catalogSpec) };
     Object.assign(drift.aggregates.account!.actorVersions.viewer![1]!, {
-      accessJsonSchema: changedAccess,
+      accessSchema: changedAccess,
     });
     drift.hash = hashSystemSpec(drift);
     expect((await catalog.preflightDeployment(drift)).result).toMatchObject({
@@ -2138,7 +2143,7 @@ serviceTest(
     ).toBe('Success');
     const drift = { ...structuredClone(catalogSpec) };
     Object.assign(drift.services.reservations!.actorVersions.operator![1]!, {
-      accessJsonSchema: changedAccess,
+      accessSchema: changedAccess,
     });
     drift.hash = hashSystemSpec(drift);
     expect((await catalog.preflightDeployment(drift)).result).toMatchObject({
@@ -3218,7 +3223,27 @@ const upgradedAccessCatalog = makeSystemSpec({
     },
   }),
 });
-const changedAccess = Schema.toJsonSchemaDocument(
+const unpinnedAccessCatalog = makeSystemSpec({
+  system: makeSystem({
+    name: system.name,
+    aggregates: { account: { releases: { 1: unpinnedAccountV1 } } },
+    services: { reservations: { releases: { 1: unpinnedReservationsV1 } } },
+  }),
+});
+const upgradedUnpinnedCatalog = makeSystemSpec({
+  system: makeSystem({
+    name: system.name,
+    aggregates: {
+      account: { releases: { 1: unpinnedAccountV1, 2: unpinnedAccountV2 } },
+    },
+    services: {
+      reservations: {
+        releases: { 1: unpinnedReservationsV1, 2: unpinnedReservationsV2 },
+      },
+    },
+  }),
+});
+const changedAccess = serializeAccessSchema(
   Schema.Struct({ role: Schema.String, canRead: Schema.Boolean }),
 );
 
@@ -3240,14 +3265,14 @@ it.each(
 )(
   'rejects same-version $owner access schema drift with pinned APIs = $pinned',
   async ({ owner, actor, release, pinned }) => {
-    const incumbent = structuredClone(accessCatalog);
-    const current = actor(incumbent, 1);
-    expect(current.accessJsonSchema).toBeDefined();
-    expect(current.authorize?.aggregateApis.directory).toBeDefined();
-    if (!pinned) Reflect.deleteProperty(current, 'authorize');
-    const spec = { ...incumbent, hash: hashSystemSpec(incumbent) };
-    const candidate = structuredClone(spec);
-    Object.assign(actor(candidate, 1), { accessJsonSchema: changedAccess });
+    const spec = pinned ? accessCatalog : unpinnedAccessCatalog;
+    const current = actor(spec, 1);
+    expect(current.accessSchema).toBeDefined();
+    expect(current.authorize?.aggregateApis.directory !== undefined).toBe(
+      pinned,
+    );
+    const candidate = { ...structuredClone(spec) };
+    Object.assign(actor(candidate, 1), { accessSchema: changedAccess });
     candidate.hash = hashSystemSpec(candidate);
 
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
@@ -3281,13 +3306,8 @@ it.each(
       success: spec,
     });
 
-    const upgraded = { ...structuredClone(upgradedAccessCatalog) };
-    if (!pinned) {
-      Reflect.deleteProperty(actor(upgraded, 1), 'authorize');
-      Reflect.deleteProperty(actor(upgraded, 2), 'authorize');
-    }
-    Object.assign(actor(upgraded, 2), { accessJsonSchema: changedAccess });
-    upgraded.hash = hashSystemSpec(upgraded);
+    const upgraded = pinned ? upgradedAccessCatalog : upgradedUnpinnedCatalog;
+    expect(actor(upgraded, 2).accessSchema).toBeDefined();
     expect((await repo.preflightDeployment(upgraded)).result._tag).toBe(
       'Success',
     );
@@ -3300,7 +3320,7 @@ it.each(
 it('rechecks access schemas after a concurrent catalog acceptance under the write guard', async () => {
   const candidate = { ...structuredClone(upgradedAccessCatalog) };
   Object.assign(candidate.aggregates.account!.actorVersions.member![2]!, {
-    accessJsonSchema: changedAccess,
+    accessSchema: changedAccess,
   });
   candidate.hash = hashSystemSpec(candidate);
   const concurrent = upgradedAccessCatalog;

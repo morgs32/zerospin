@@ -2,6 +2,7 @@ import { encodedShapeSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
+import { AccessDeclarationSchema } from '../actor/ActorAccessSchema.ts';
 import { isSubscriptionActor } from '../actor/isSubscriptionActor.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { CommandOperationSpecSchema } from '../contracts/ContractOperationsSchema.ts';
@@ -25,7 +26,7 @@ const jsonSchema = Schema.Unknown.check(
 );
 
 export const ActorSpecSchema = Schema.Struct({
-  accessJsonSchema: Schema.optionalKey(jsonSchema),
+  accessSchema: Schema.optionalKey(AccessDeclarationSchema),
   authorize: Schema.optionalKey(
     Schema.Struct({
       aggregateApis: Schema.Record(
@@ -307,7 +308,7 @@ export function checkActorSpec(
   if (actor.name === 'system') {
     return actor.authentication ||
       actor.session ||
-      actor.accessJsonSchema ||
+      actor.accessSchema !== undefined ||
       actor.authorize ||
       actor.identityBindings
       ? 'System Actor cannot declare authentication, authorization or a Session'

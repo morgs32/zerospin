@@ -1,6 +1,7 @@
 import { encodeShape } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
+import { serializeAccessSchema } from '../actor/ActorAccessSchema.ts';
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IContractRelease } from '../contracts/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
@@ -18,9 +19,7 @@ export function makeActorSpec(
     version: actor.version,
     ...(actor.accessSchema
       ? {
-          accessJsonSchema: Schema.toJsonSchemaDocument(
-            Schema.toType(actor.accessSchema),
-          ),
+          accessSchema: serializeAccessSchema(actor.accessSchema),
         }
       : {}),
     ...(actor.aggregateApis

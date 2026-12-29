@@ -88,13 +88,15 @@ export function assertInheritedGuardInputs(
     if (previous.accessSchema && previous.accessSchema !== next.accessSchema) {
       mapValues(previous.accessSchema.fields, (field, name) => {
         const replacement = next.accessSchema?.fields[name];
-        if (
-          !replacement ||
-          !isEqual(
-            Schema.toJsonSchemaDocument(Schema.toType(field)),
-            Schema.toJsonSchemaDocument(Schema.toType(replacement)),
-          )
-        ) {
+        const before = Schema.toType(field).ast;
+        const after = replacement && Schema.toType(replacement).ast;
+        // Checks can narrow a primitive without changing what a guard reads.
+        const samePrimitive =
+          before._tag === after?._tag &&
+          (before._tag === 'String' ||
+            before._tag === 'Number' ||
+            before._tag === 'Boolean');
+        if (!samePrimitive && !isEqual(before, after)) {
           throw new Error(
             `${context} requires its original access field ${name}`,
           );
