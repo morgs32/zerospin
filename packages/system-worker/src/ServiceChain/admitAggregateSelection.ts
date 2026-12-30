@@ -120,7 +120,7 @@ export const admitAggregateSelection = Effect.fn(
     key,
     registered,
   }).pipe(commitWithRecovery);
-  if (retry && delivery.input._tag === 'Delta') {
+  if (retry) {
     const retained = yield* readServiceCommand({
       db,
       key,

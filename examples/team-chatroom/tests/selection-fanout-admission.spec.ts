@@ -41,6 +41,22 @@ const localHistory = {
   getRepo: () => Effect.die('unexpected compacted history'),
 };
 
+const invitation = {
+  modelName: 'teamInvitation',
+  version: 1,
+  id: 'inv_offer',
+  requestedByUserId: 'alice',
+  targetUserId: 'bob',
+  targetEmail: null,
+  role: 'member',
+  status: 'pending',
+  expiresAt: 100,
+  respondedByUserId: null,
+  responseActionId: null,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+};
+
 const openUsers = Effect.gen(function* () {
   const source = {
     systemId: 'chatroom',
@@ -62,7 +78,7 @@ const openUsers = Effect.gen(function* () {
   const { commands, selectionAssignments } = serviceChainDbConfig.schema;
   return {
     binding,
-    modelName: 'teamInvitation',
+    resource: invitation,
     reopen: store.reopen,
     assignments: () => store.db.select().from(selectionAssignments).all(),
     covered: (through: number, requested = binding) =>
@@ -129,7 +145,14 @@ const openOrganization = Effect.gen(function* () {
     .run();
   return {
     binding,
-    modelName: 'profile',
+    resource: {
+      modelName: 'profile',
+      version: 1,
+      id: 'pro_alice',
+      username: 'alice',
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    },
     reopen: store.reopen,
     assignments: () => store.db.select().from(selectionAssignments).all(),
     covered: (through: number, requested = binding) =>
@@ -166,15 +189,93 @@ const changes = { upserted: [], deleted: [] };
 const initial = { _tag: 'Initial', sourceIndex: 42, changes } as const;
 const later = { ...initial, sourceIndex: 43 };
 
+it.effect(
+  'ServiceChain rejects incomplete or misaddressed Team changes before admission',
+  () =>
+    Effect.gen(function* () {
+      const { admit, history, assignments } = yield* openUsers;
+      yield* admit({ input: initial });
+      const before = history();
+      const retained = assignments();
+      const { responseActionId: _omitted, ...incomplete } = invitation;
+      for (const { name, upserted = [], deleted = [] } of [
+        { name: 'missing nullable attribute', upserted: [incomplete] },
+        {
+          name: 'null required attribute',
+          upserted: [{ ...invitation, requestedByUserId: null }],
+        },
+        {
+          name: 'undeclared attribute',
+          upserted: [{ ...invitation, private: true }],
+        },
+        {
+          name: 'foreign upsert ID',
+          upserted: [{ ...invitation, id: 'mem_offer' }],
+        },
+        {
+          name: 'foreign deletion ID',
+          deleted: [{ modelName: 'teamInvitation', id: 'mem_offer' }],
+        },
+      ]) {
+        const result = yield* Effect.exit(
+          admit({
+            input: {
+              _tag: 'Delta',
+              previousSourceIndex: 42,
+              sourceIndex: 43,
+              changes: { upserted, deleted },
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(result), name).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
+        expect(history(), name).toEqual(before);
+        expect(assignments(), name).toEqual(retained);
+      }
+    }),
+);
+
+it.effect('ServiceChain recovers only the exact Team enrollment snapshot', () =>
+  Effect.gen(function* () {
+    const { admit, history, assignments, reopen } = yield* openUsers;
+    const baseline = {
+      ...initial,
+      changes: { upserted: [invitation], deleted: [] },
+    };
+    const first = yield* admit({ input: baseline });
+    const before = history();
+    const retained = assignments();
+    yield* reopen;
+    const revoked = { ...invitation, status: 'revoked' };
+    for (const { name, input } of [
+      { name: 'different position', input: { ...baseline, sourceIndex: 43 } },
+      {
+        name: 'different content',
+        input: { ...baseline, changes: { upserted: [revoked], deleted: [] } },
+      },
+    ]) {
+      const result = yield* Effect.exit(admit({ input }));
+      expect(Exit.findErrorOption(result), name).toMatchObject({
+        value: { code: 'selection-initial-conflict' },
+      });
+      expect(history(), name).toEqual(before);
+      expect(assignments(), name).toEqual(retained);
+    }
+    expect(yield* admit({ input: baseline })).toEqual(first);
+  }),
+);
+
 describe.each([
-  { name: 'ServiceChain', open: openUsers },
-  { name: 'AggregateChain', open: openOrganization },
-])('$name selection admission', ({ open }) => {
+  { name: 'ServiceChain', open: openUsers, retry: initial },
+  { name: 'AggregateChain', open: openOrganization, retry: later },
+])('$name selection admission', ({ open, retry }) => {
   it.effect(
     'keeps the first assignment after a lost reply and admits the intervening delta once',
     () =>
       Effect.gen(function* () {
-        const { admit, binding, history, modelName, covered } = yield* open;
+        const { admit, binding, history, resource, covered } = yield* open;
+        const { modelName, id } = resource;
         const committed = yield* Deferred.make<void>();
         const inFlight = yield* Effect.forkChild(
           admit({
@@ -190,7 +291,7 @@ describe.each([
         yield* Fiber.interrupt(inFlight);
         const [original] = history();
         expect(original).toMatchObject({ sourceIndex: 42 });
-        const first = yield* admit({ input: later });
+        const first = yield* admit({ input: retry });
         expect(first).toMatchObject({
           id: original?.id,
           binding,
@@ -201,7 +302,7 @@ describe.each([
           _tag: 'Delta',
           sourceIndex: 43,
           previousSourceIndex: 42,
-          changes: { upserted: [], deleted: [{ modelName, id: 'one' }] },
+          changes: { upserted: [], deleted: [{ modelName, id }] },
         } as const;
         const next = yield* admit({ input: delta });
         expect(next).toMatchObject({
@@ -226,7 +327,7 @@ describe.each([
   );
 
   it.effect(
-    'admits 43 when 42 has not arrived and preserves it when 42 resumes',
+    'keeps the winning assignment when a delayed initial offer resumes',
     () =>
       Effect.gen(function* () {
         const { admit, binding, history } = yield* open;
@@ -243,15 +344,17 @@ describe.each([
           }),
         );
         yield* Deferred.await(paused);
-        const first = yield* admit({ input: later });
+        const first = yield* admit({ input: retry });
         expect(first).toMatchObject({
           binding,
-          sourceIndex: 43,
+          sourceIndex: retry.sourceIndex,
           destinationIndex: 1,
         });
         yield* Deferred.succeed(resume, undefined);
         expect(yield* Fiber.join(delayed)).toEqual(first);
-        expect(history()).toMatchObject([{ id: first.id, sourceIndex: 43 }]);
+        expect(history()).toMatchObject([
+          { id: first.id, sourceIndex: retry.sourceIndex },
+        ]);
       }),
   );
 
@@ -263,12 +366,14 @@ describe.each([
           admit,
           binding,
           history,
-          modelName,
+          resource,
           reopen,
           assignments,
           covered,
         } = yield* open;
-        const zero = yield* admit({ input: { ...initial, sourceIndex: 0 } });
+        const { modelName, id } = resource;
+        const baseline = { ...initial, sourceIndex: 0 };
+        const zero = yield* admit({ input: baseline });
         expect(zero).toMatchObject({
           binding,
           sourceIndex: 0,
@@ -278,7 +383,7 @@ describe.each([
           _tag: 'Delta',
           sourceIndex: 40,
           previousSourceIndex: 0,
-          changes: { upserted: [], deleted: [{ modelName, id: 'one' }] },
+          changes: { upserted: [], deleted: [{ modelName, id }] },
         } as const;
         const next = yield* admit({ input: delta });
         const retained = assignments();
@@ -287,7 +392,7 @@ describe.each([
           { id: next.id, sourceIndex: 40, destinationIndex: 2 },
         ]);
         yield* reopen;
-        expect(yield* admit({ input: later })).toEqual(zero);
+        expect(yield* admit({ input: baseline })).toEqual(zero);
         expect(assignments()).toEqual(retained);
         expect(covered(0)).toEqual([
           { id: zero.id, sourceIndex: 0, destinationIndex: 1 },
@@ -301,7 +406,7 @@ describe.each([
           yield* Schema.decodeUnknownEffect(
             makeCommandPayloadCodec(selectionCommandPayload),
           )(before[0]?.payload),
-        ).toEqual({ binding, input: { ...initial, sourceIndex: 0 } });
+        ).toEqual({ binding, input: baseline });
         expect(
           Schema.is(CommandSchema)({
             ...before[0],
@@ -315,13 +420,7 @@ describe.each([
           sourceIndex: 42,
           previousSourceIndex: 40,
         };
-        const wrongVersion = {
-          modelName,
-          id: 'one',
-          version: 2,
-          createdAt: new Date(0),
-          updatedAt: new Date(0),
-        };
+        const wrongVersion = { ...resource, version: 2 };
         for (const { name, offer, code } of [
           {
             name: 'foreign source System',
@@ -361,7 +460,7 @@ describe.each([
                 ...successor,
                 changes: {
                   upserted: [],
-                  deleted: [{ modelName: 'private', id: 'one' }],
+                  deleted: [{ modelName: 'private', id }],
                 },
               },
             },
@@ -373,13 +472,18 @@ describe.each([
             code: 'selection-predecessor-mismatch',
           },
           {
-            name: 'conflicting retry',
+            name: 'delta retry with changed predecessor',
+            offer: { input: { ...delta, previousSourceIndex: 39 } },
+            code: 'selection-delta-conflict',
+          },
+          {
+            name: 'delta retry with changed content',
             offer: {
               input: {
                 ...delta,
                 changes: {
                   upserted: [],
-                  deleted: [{ modelName, id: 'two' }],
+                  deleted: [{ modelName, id: `${id}_two` }],
                 },
               },
             },

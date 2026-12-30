@@ -13,6 +13,7 @@ import {
   SelectionPositionSchema,
   type ISelectionInput,
 } from '@zerospin/core/models/selectionInput';
+import type { IRef } from '@zerospin/core/models/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -57,19 +58,31 @@ export function matchesActorSelection(
   if (!isSubscriptionActor(actor)) return false;
   const exposed = actor.exposedModels;
   const { upserted, deleted } = input.changes;
-  return (
-    upserted.every(row => {
-      const model = exposed[row.modelName];
-      // The Chain retains the full payload, even when execution later fails.
-      // Reject private fields before assigning a destination position.
-      return (
-        model?.version === row.version &&
-        Object.keys(row).every(field =>
-          Object.hasOwn(model.propertiesShape, field),
-        )
-      );
-    }) && deleted.every(row => Object.hasOwn(exposed, row.modelName))
-  );
+  const selectedModel = ({ modelName, id }: IRef) => {
+    const model = exposed[modelName];
+    if (!model || !Object.hasOwn(exposed, modelName)) return;
+    if (actor.subscribable && !id.startsWith(`${model.abbreviation}_`)) return;
+    return model;
+  };
+  if (!deleted.every(selectedModel)) return false;
+  return upserted.every(row => {
+    const model = selectedModel(row);
+    if (!model || model.version !== row.version) return false;
+    // The Chain retains the full payload, even when execution later fails.
+    // Reject private fields before assigning a destination position.
+    const shape = model.propertiesShape;
+    if (!Object.keys(row).every(field => Object.hasOwn(shape, field))) {
+      return false;
+    }
+    // Aggregate publishers deliver complete source rows, including nulls.
+    if (!actor.subscribable) return true;
+    return Object.keys(shape).every(
+      field =>
+        Object.hasOwn(row, field) &&
+        row[field] !== undefined &&
+        (row[field] !== null || shape[field]?.nullable),
+    );
+  });
 }
 
 // Only a fresh admission needs the consuming release's generated System grant.
@@ -109,7 +122,7 @@ export function encodeSelectionPayload(
   );
 }
 
-/** A compacted delta may require a VersionChain read. Check the actual
+/** A compacted command may require a VersionChain read. Check the actual
  * retained input after releasing the synchronous admission transaction. */
 export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
   function* (props: {
@@ -121,20 +134,24 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
       | null;
   }) {
     const { retained, id, binding, input } = props;
+    const code =
+      input._tag === 'Initial'
+        ? 'selection-initial-conflict'
+        : 'selection-delta-conflict';
     if (
       retained?.kind !== 'actor' ||
       retained.origin !== 'selection' ||
       retained.sourceIndex !== input.sourceIndex ||
       retained.id !== id
     ) {
-      return yield* makeZerospinError('selection-delta-conflict');
+      return yield* makeZerospinError(code);
     }
     const original = yield* Schema.decodeUnknownEffect(SelectionPayloadSchema)(
       retained.payload,
       { onExcessProperty: 'error' },
     ).pipe(
       mapParseError({
-        code: 'selection-delta-conflict',
+        code,
         prefix: 'Invalid retained selection input',
       }),
     );
@@ -142,7 +159,7 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
       !isEqual(original.binding, binding) ||
       !isEqual(original.input, input)
     ) {
-      return yield* makeZerospinError('selection-delta-conflict');
+      return yield* makeZerospinError(code);
     }
   },
 );

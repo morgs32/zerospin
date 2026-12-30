@@ -61,8 +61,9 @@ export function readSelectionAssignments(props: {
     : assignments(db).where(where).orderBy(asc(sourceIndex)).limit(1).all();
 }
 
-/** The first admitted input wins even when a later offer carries a newer
- * snapshot. Only deltas are keyed by the offered position. */
+/** A binding can have only one initial command. ServiceChain checks that
+ * retry against the pinned baseline. AggregateChain allows a newer Service
+ * snapshot to recover the first assignment. */
 export const readSelectionPosition = Effect.fn('readSelectionPosition')(
   function* (props: {
     tx: ITx;
