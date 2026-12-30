@@ -13,6 +13,7 @@ import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
+import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -32,6 +33,7 @@ import {
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import shopping from '../../../examples/shopping/zerospin.config.ts';
+import { profileSpec } from '../../../examples/team-chatroom/tests/selectionFixtures.ts';
 import { deployWranglerFn } from '../dist/deploy/deployWranglerFn.js';
 import { bootstrapRecord } from '../dist/deploy/utils/bootstrapRecord.js';
 import type {
@@ -130,6 +132,8 @@ const system = makeSystem({
   services: { ...original.services, audit: { releases: { 1: audit } } },
 });
 const spec = makeSystemSpec({ system });
+const catalog = (...specs: string[]) =>
+  Effect.succeed({ rows: specs.map(spec => ({ spec })) });
 const pin = {
   systemId: 'sys_recovery_test' as const,
   release,
@@ -259,6 +263,9 @@ beforeEach(async () => {
     Effect.succeed('https://binding.example'),
   );
   preflightDeployment.mockReturnValue(Effect.succeed(preflight));
+  systemApi.getRepoTableRows.mockReturnValue(
+    catalog(JSON.stringify(olderSpec), JSON.stringify(spec)),
+  );
   systemApi.makeSystemSpec.mockReturnValue(Effect.succeed(spec));
 });
 
@@ -1396,10 +1403,8 @@ layer(noProcesses)('serving System preflight', it => {
   const empty = makeSystemSpec({
     system: makeSystem({ name: 'recovery-test', aggregates: {} }),
   });
-  const catalog = (spec: string) => Effect.succeed({ rows: [{ spec }] });
   beforeEach(() => {
     wrangler.mockReturnValue(wranglerJson(promoted));
-    systemApi.getRepoTableRows.mockReturnValue(catalog(JSON.stringify(spec)));
     systemApi.getRepoRegistrations.mockReturnValue(Effect.succeed([]));
   });
 
@@ -1424,6 +1429,7 @@ layer(noProcesses)('serving System preflight', it => {
         expect(Exit.findErrorOption(failure)).toMatchObject({
           value: { code: 'zerospin-agent-worker-namespace-unverified' },
         });
+        expect(systemApi.getRepoTableRows).not.toHaveBeenCalled();
         expect(commands()).toEqual([
           status,
           status,
@@ -1567,6 +1573,52 @@ layer(noProcesses)('deployWranglerFn', it => {
       .mockReturnValueOnce(Effect.succeed(serving))
       .mockReturnValueOnce(Effect.succeed(serving));
   });
+
+  it.effect.each(['preparation', 'promotion'] as const)(
+    'rejects a retired subscription missing publisher timestamps before %s',
+    phase =>
+      Effect.gen(function* () {
+        const retained = {
+          ...globalThis.structuredClone(profileSpec),
+          systemName: spec.systemName,
+        };
+        const fields =
+          retained.aggregates.organization?.contractVersions
+            .importSelection_memberProfilePublisher?.[1]?.models.profile
+            ?.fields;
+        if (!fields || !Object.hasOwn(fields, 'createdAt')) {
+          expect.fail('Missing Organization profile timestamp');
+        }
+        Reflect.deleteProperty(fields, 'createdAt');
+        retained.hash = hashSystemSpec(retained);
+        const currentSpec = JSON.stringify(olderSpec);
+        if (phase === 'promotion') {
+          systemApi.getRepoTableRows.mockReturnValueOnce(catalog(currentSpec));
+        }
+        systemApi.getRepoTableRows.mockReturnValue(
+          catalog(currentSpec, JSON.stringify(retained)),
+        );
+
+        const failure = yield* Effect.exit(deployWranglerFn());
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: {
+            code: 'zerospin-deployment-preflight-rejected',
+            cause: expect.stringContaining('system-spec-invalid'),
+          },
+        });
+        if (phase === 'preparation') {
+          expect(commands()).toEqual([status]);
+          expect(request).not.toHaveBeenCalled();
+          expect(publish).not.toHaveBeenCalled();
+        } else {
+          const traffic = yield* trafficRecord;
+          expect(current.versions).toEqual([candidate, incumbent]);
+          expect((yield* traffic.read)?.phase).toBe('stage');
+        }
+        expect(acceptSystemSpec).not.toHaveBeenCalled();
+        expect(initialize).not.toHaveBeenCalled();
+      }),
+  );
 
   it.effect.each([
     ['System identity', { systemId: 'sys_other' }],
