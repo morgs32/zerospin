@@ -10,15 +10,15 @@ import type { ISubscriptionGroups } from './selectionModels.ts';
 import type { IAnyModels } from './types.ts';
 
 export function selectionGroups(props: {
-  subscriptions: ISubscriptionGroups;
+  modelsByPublisher: ISubscriptionGroups;
   system:
     | IAnyAggregateRelease['actors'][string]
     | IAnyServiceRelease['actors'][string]
     | undefined;
 }) {
-  const { subscriptions, system } = props;
+  const { modelsByPublisher, system } = props;
   const groups: Record<string, IAnyModels> = Object.create(null);
-  mapValues(subscriptions, (models, actorName) => {
+  mapValues(modelsByPublisher, (models, actorName) => {
     const command = selectionCommandName(actorName);
     if (Object.hasOwn(system?.guards ?? {}, command)) {
       throw new Error(`Subscription reserves command ${command}`);
@@ -45,12 +45,12 @@ export function selectionGroups(props: {
 // Removing the final subscription can restore an authored System Actor. The
 // earlier augmented Actor already occupies the original version in the registry.
 export function needsSelectionActor(
-  subscriptions: ISubscriptionGroups,
+  modelsByPublisher: ISubscriptionGroups,
   system: object | undefined,
   previous: IAnyAggregateRelease | IAnyServiceRelease | undefined,
 ) {
   return (
-    Object.keys(subscriptions).length > 0 ||
+    Object.keys(modelsByPublisher).length > 0 ||
     (system !== undefined &&
       previous !== undefined &&
       Object.keys(previous.subscriptions).length > 0)

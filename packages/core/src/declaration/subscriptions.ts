@@ -51,26 +51,11 @@ export type IServiceSubscriptions = Readonly<
   Record<string, typeof ServiceSubscriptionSchema.Type & { actor: IPublisher }>
 >;
 
-// Retain exact source references for composition and the authored declarations
-// for upgrades. Generated System grants are rebuilt after applying each patch.
-type IDeclarations<ACTORS, SOURCE> = {
-  actors: ACTORS;
-  models: IAnyModels;
-  sources: Readonly<Record<string, SOURCE>>;
-};
-export const aggregateDeclarations = new WeakMap<
+// Upgrades patch the authored models and Actors before regenerating the
+// System grants and subscribed tables of the new release.
+export const authoredDeclarations = new WeakMap<
   object,
-  IDeclarations<
-    IAnyAggregateRelease['actors'],
-    typeof ServiceSubscriptionSchema.Type
-  >
->();
-export const serviceDeclarations = new WeakMap<
-  object,
-  IDeclarations<
-    IAnyServiceRelease['actors'],
-    typeof AggregateSubscriptionSchema.Type
-  >
+  Pick<IAnyAggregateRelease | IAnyServiceRelease, 'actors' | 'models'>
 >();
 
 export function bindSubscriptions(
@@ -83,7 +68,8 @@ export function bindSubscriptions(
   >,
 ) {
   return Object.freeze(
-    mapValues(sources, ({ actor }, name) => {
+    mapValues(sources, (source, name) => {
+      const { actor } = Object.freeze(source);
       if (isSubscriptionActor(actor)) {
         if (name !== actor.name) {
           throw new Error(
@@ -104,10 +90,10 @@ export function bindSubscriptions(
   );
 }
 
-export function subscriptionModels(subscriptions: ISubscriptionGroups) {
+export function subscriptionModels(modelsByPublisher: ISubscriptionGroups) {
   const models: Record<string, IModel> = Object.create(null);
   const names = new Set<string>();
-  mapValues(subscriptions, (group, actor) => {
+  mapValues(modelsByPublisher, (group, actor) => {
     mapValues(group, (model, key) => {
       if (key !== model.modelName) {
         throw new Error(
@@ -160,13 +146,18 @@ export function inheritedSelectionGrants<
   ACTOR extends { contracts: IAnyContracts },
 >(
   sources: Readonly<Record<string, SOURCE>>,
-  previous: IDeclarations<Readonly<Record<string, ACTOR>>, SOURCE> | undefined,
+  previous:
+    | {
+        subscriptions: Readonly<Record<string, NoInfer<SOURCE>>>;
+        actors: Readonly<Record<string, ACTOR>>;
+      }
+    | undefined,
   definition: (source: SOURCE) => object,
   system: ACTOR | undefined,
-  predecessor: ACTOR | undefined,
 ) {
+  const predecessor = previous?.actors.system;
   const inherited = mapValues(sources, (source, name) => {
-    const prior = previous?.sources[name];
+    const prior = previous?.subscriptions[name];
     return prior?.actor === source.actor &&
       prior.version === source.version &&
       definition(source) === definition(prior)
@@ -177,8 +168,9 @@ export function inheritedSelectionGrants<
     contracts: mapKeys(inherited, (_, name) => selectionCommandName(name)),
     system:
       previous &&
-      previous.actors.system === system &&
-      Object.keys(previous.sources).length === Object.keys(sources).length &&
+      authoredDeclarations.get(previous)?.actors.system === system &&
+      Object.keys(previous.subscriptions).length ===
+        Object.keys(sources).length &&
       Object.values(inherited).every(Boolean)
         ? predecessor
         : undefined,

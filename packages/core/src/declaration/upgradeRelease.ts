@@ -171,7 +171,9 @@ export function upgradeRelease<A extends IActor>(
   // An Actor's query scope cannot turn previously or newly subscribed rows
   // into owned models when a release is upgraded.
   const subscribedNames = new Set([
-    ...Object.values(from.subscriptions).flatMap(group => Object.keys(group)),
+    ...Object.values(from.subscriptions).flatMap(({ actor }) =>
+      Object.keys(actor.exposedModels),
+    ),
     ...Object.values(sources).flatMap(({ actor }) =>
       Object.keys(actor.exposedModels ?? {}),
     ),

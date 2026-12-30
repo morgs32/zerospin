@@ -1,5 +1,9 @@
 import { describe, expect, expectTypeOf, it } from '@effect/vitest';
 import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
+import {
+  makeAggregateSpec,
+  makeServiceSpec,
+} from '@zerospin/core/declaration/makeReleaseSpecs';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
@@ -27,6 +31,7 @@ import {
   organizationAggregate,
   usersService,
 } from './selection/mutualDefinitions.ts';
+import { organization } from './selection/organizationV1.ts';
 import {
   profileService,
   users as registeredUsers,
@@ -35,6 +40,52 @@ import { subscribedOrganizationV3 } from './selection/subscribedOrganizationV3.t
 import { subscribedUsersV1 } from './selection/subscribedUsersV1.ts';
 
 describe('Whole Actor subscriptions', () => {
+  it.each([
+    { change: 'copy', release: { ...organization } },
+    {
+      change: 'unchanged upgrade',
+      release: server.upgradeAggregate({
+        branchFrom: organization,
+        version: 2,
+      }),
+    },
+  ])('preserves the Users pin in an Organization $change', ({ release }) => {
+    expect(makeAggregateSpec(release).subscriptions).toEqual({
+      memberProfilePublisher: {
+        serviceName: 'users',
+        serviceVersion: 1,
+        actorName: 'memberProfilePublisher',
+        actorVersion: 1,
+      },
+    });
+    const source = release.subscriptions.memberProfilePublisher;
+    expect(source.service).toBe(registeredUsers);
+    expect(source.actor).toBe(memberProfilePublisherV1);
+  });
+
+  it.each([
+    { change: 'copy', release: { ...directorySearchV1 } },
+    {
+      change: 'unchanged upgrade',
+      release: server.upgradeService({
+        branchFrom: directorySearchV1,
+        version: 2,
+      }),
+    },
+  ])('preserves the Team pin in a Search $change', ({ release }) => {
+    expect(makeServiceSpec(release).subscriptions).toEqual({
+      directoryPublisher: {
+        aggregateName: 'team',
+        aggregateVersion: 2,
+        actorName: 'directoryPublisher',
+        actorVersion: 1,
+      },
+    });
+    const source = release.subscriptions.directoryPublisher;
+    expect(source.aggregate).toBe(team);
+    expect(source.actor).toBe(directoryPublisherV1);
+  });
+
   it('composes mutually subscribed releases from standalone Actors', () => {
     const system = server.makeSystem({
       name: 'chatroom',
@@ -198,6 +249,28 @@ describe('Whole Actor subscriptions', () => {
       }),
     ).toThrow(
       'Subscription key profiles must match Actor memberProfilePublisher',
+    );
+  });
+
+  it('requires the exposed model key to match the original model name', () => {
+    const actor = server.upgradeActor({
+      from: memberProfilePublisherV1,
+      exposedModels: { profile: null, alias: exposed },
+    });
+    expect(() =>
+      server.upgradeAggregate({
+        rebuildFrom: organization,
+        version: 2,
+        subscriptions: {
+          memberProfilePublisher: {
+            service: registeredUsers,
+            version: 2,
+            actor,
+          },
+        },
+      }),
+    ).toThrow(
+      'Expected a canonical exposed model for memberProfilePublisher.alias',
     );
   });
 

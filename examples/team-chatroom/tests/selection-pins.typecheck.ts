@@ -1,4 +1,5 @@
 import { makeSystem, upgradeActor } from '@zerospin/sdk/server';
+import { expectTypeOf } from 'vitest';
 
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directorySearchV2 } from './selection/directorySearchV2.ts';
@@ -10,6 +11,13 @@ import { profileService } from './selection/profileServiceV1.ts';
 import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 
 export function checkSubscriptionPins() {
+  expectTypeOf(
+    organization.subscriptions.memberProfilePublisher.actor,
+  ).toEqualTypeOf(memberProfilePublisherV1);
+  expectTypeOf(
+    directorySearchV2.subscriptions.directoryPublisher.version,
+  ).toEqualTypeOf<3>();
+
   makeSystem({
     name: 'chatroom',
     // @ts-expect-error Organization needs Users even when services is omitted.
