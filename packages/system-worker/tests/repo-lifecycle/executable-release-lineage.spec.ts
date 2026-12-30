@@ -1,23 +1,14 @@
-import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import {
-  makeAggregate,
-  upgradeAggregate,
-} from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { isContractFinalized } from '@zerospin/core/contracts/make/constructContractRelease';
-import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
-import { defineService } from '@zerospin/core/service/defineService';
-import {
-  makeService,
-  upgradeService,
-} from '@zerospin/core/service/make/makeService';
 import { makeAggregateReleaseWorker } from '@zerospin/owner-release-worker/AggregateReleaseWorker';
 import { makeServiceReleaseWorker } from '@zerospin/owner-release-worker/ServiceReleaseWorker';
-import * as Effect from 'effect/Effect';
 import { expect, it, vi } from 'vitest';
+
+import { aggregateFinishV1 } from './isolated-lineage/aggregateFinishV1.ts';
+import { aggregateShopV2 } from './isolated-lineage/aggregateShopV2.ts';
+import { makeServiceCheckoutV1 } from './isolated-lineage/serviceCheckoutV1.ts';
+import { makeServiceFinishV1 } from './isolated-lineage/serviceFinishV1.ts';
+import { makeServiceShopV1 } from './isolated-lineage/serviceShopV1.ts';
+import { makeServiceShopV2 } from './isolated-lineage/serviceShopV2.ts';
 
 vi.mock('partyserver', () => ({ Server: class {} }));
 vi.mock('cloudflare:workers', () => ({
@@ -28,50 +19,11 @@ vi.mock('cloudflare:workers', () => ({
 }));
 
 const config = { systemName: 'store', systemSpecHash: undefined };
-const destination = { service: defineService({ name: 'orders' }), version: 1 };
-const order = makeContract({
-  definition: defineServiceContract('order'),
-  version: 1,
-  payload: {},
-});
 
 it('finalizes a retained continuation in an isolated Aggregate release', () => {
-  const finish = makeContinuation({
-    definition: defineAggregateContract('finish'),
-    version: 1,
-    continues: order,
-    models: {},
-    operations: {},
-    program: () => Effect.void,
-  });
-  const checkout = makeContract({
-    definition: defineAggregateContract('checkout'),
-    version: 1,
-    payload: {},
-    operations: {
-      submit: makeCommandOperation({
-        destination,
-        contract: order,
-        continuation: finish,
-      }),
-    },
-  });
-  const shopV1 = makeAggregate({
-    definition: defineAggregate({ name: 'shop' }),
-    version: 1,
-    models: {},
-    actors: {},
-    contracts: { checkout },
-  });
-  const shopV2 = upgradeAggregate({
-    branchFrom: shopV1,
-    version: 2,
-    contracts: { checkout: null },
-  });
-
-  expect(isContractFinalized(finish)).toBe(false);
-  makeAggregateReleaseWorker(shopV2, config);
-  expect(isContractFinalized(finish)).toBe(true);
+  expect(isContractFinalized(aggregateFinishV1)).toBe(false);
+  makeAggregateReleaseWorker(aggregateShopV2, config);
+  expect(isContractFinalized(aggregateFinishV1)).toBe(true);
 });
 
 it('finalizes retained continuations in an isolated Service release and its independent build', () => {
@@ -89,36 +41,7 @@ it('finalizes retained continuations in an isolated Service release and its inde
 
 // Each build imports independent declarations with the same portable identity.
 function makeCheckoutServiceBuild() {
-  const finish = makeContinuation({
-    definition: defineServiceContract('finish'),
-    version: 1,
-    continues: order,
-    models: {},
-    operations: {},
-    program: () => Effect.void,
-  });
-  const checkout = makeContract({
-    definition: defineServiceContract('checkout'),
-    version: 1,
-    payload: {},
-    operations: {
-      submit: makeCommandOperation({
-        destination,
-        contract: order,
-        continuation: finish,
-      }),
-    },
-  });
-  const shopV1 = makeService({
-    definition: defineService({ name: 'shop' }),
-    version: 1,
-    models: {},
-    contracts: { checkout },
-  });
-  const release = upgradeService({
-    rebuildFrom: shopV1,
-    version: 2,
-    contracts: { checkout: null },
-  });
-  return { release, finish };
+  const finish = makeServiceFinishV1();
+  const checkout = makeServiceCheckoutV1(finish);
+  return { release: makeServiceShopV2(makeServiceShopV1(checkout)), finish };
 }
