@@ -65,7 +65,9 @@ export const validateCommandIdentity = Effect.fn(
     retained.outcome !== null &&
     (!isEqual(input.actorAccess, retained.actorAccess) ||
       input.outcome.finalizedAt.getTime() !==
-        retained.outcome.finalizedAt.getTime())
+        retained.outcome.finalizedAt.getTime() ||
+      (input.actorAccess?._tag === 'ActorAccessDenied' &&
+        !isEqual(input.outcome, retained.outcome)))
   ) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }

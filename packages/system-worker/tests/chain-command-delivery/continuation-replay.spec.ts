@@ -15,7 +15,6 @@ describe('Service replay provenance', () => {
     const request = {
       receivingActorVersion: null,
       receivingContractVersion: 1,
-      finalizedAt: new Date(1000),
       command: {
         id: 'cmd_child',
         kind: 'continuation',
@@ -24,6 +23,12 @@ describe('Service replay provenance', () => {
         contractVersion: 1,
         serviceName: 'dispatcher',
         serviceVersion: 1,
+        serviceIndex: 2,
+        outcome: {
+          _tag: 'Success',
+          success: null,
+          finalizedAt: new Date(1000),
+        },
         sourceIndex: 1,
         operationIndex: 0,
         declaration: {

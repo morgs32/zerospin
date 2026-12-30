@@ -22,7 +22,10 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     contract: IServiceContractRelease;
     db: Readonly<Pick<IDb, 'query'>>;
     payload: unknown;
-    actorAccess?: IActorAccess | undefined;
+    actorAccess?:
+      | Exclude<IActorAccess, { _tag: 'Authorized' }>
+      | { _tag: 'Authorized'; access: Readonly<Record<string, unknown>> }
+      | undefined;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
     const {

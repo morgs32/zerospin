@@ -396,6 +396,52 @@ describe('Service original execution', () => {
         expect(reservationsV2.actors.reader.contracts).not.toHaveProperty(
           'reserve',
         );
+        const denial = rows[0]!.row;
+        const { actorAccess: _decision, ...missingReplayDecision } = denial;
+        const denialReplay = yield* provisionRelease;
+        for (const { reason, command, code } of [
+          {
+            reason: 'missing decision',
+            command: missingReplayDecision,
+            code: 'service-replay-original-decision-invalid',
+          },
+          {
+            reason: 'denial with a successful outcome',
+            command: { ...denial, outcome: created.outcome },
+            code: 'service-replay-original-decision-invalid',
+          },
+          {
+            reason: 'authorization with a denial outcome',
+            command: { ...denial, actorAccess: refused.actorAccess! },
+            code: 'service-replay-original-decision-invalid',
+          },
+          {
+            reason: 'contract version absent from the original grant',
+            command: { ...denial, contractVersion: 2 },
+            code: 'command-admission-grant-invalid',
+          },
+          {
+            reason: 'malformed original payload',
+            command: { ...denial, payload: 'null' },
+            code: 'decode-command-payload-failed',
+          },
+        ]) {
+          expect(
+            yield* Effect.exit(
+              replayCommand({
+                ...props,
+                key: { ...key, serviceVersion: reservationsV2.version },
+                db: denialReplay,
+                source: 'pull',
+                command,
+              }),
+            ),
+            reason,
+          ).toMatchObject({ cause: { reasons: [{ error: { code } }] } });
+          expect(
+            readServiceMaterializationHead(denialReplay).serviceIndex,
+          ).toBe(0);
+        }
         const unsupported = {
           outcome: {
             _tag: 'Failure',
@@ -469,10 +515,10 @@ describe('Service original execution', () => {
               replayCommand({
                 ...replay,
                 command: {
-                  ...rows[0]!.row,
+                  ...rows[1]!.row,
                   actorAccess: {
                     _tag: 'Authorized',
-                    access: { role: 'reader' },
+                    access: { role: 'writer', permissions: ['writer'] },
                   },
                 },
               }),
@@ -500,6 +546,21 @@ describe('Service original execution', () => {
 
           // Reconstruct from this release's distinct output in a fresh database.
           const restored = yield* provisionRelease;
+          history = [
+            { ...evaluated[0]!, operations: evaluated[3]!.operations },
+          ];
+          expect(
+            yield* Effect.exit(
+              replayCommand({ ...replay, db: restored, command: denial }),
+            ),
+          ).toMatchObject({
+            cause: {
+              reasons: [
+                { error: { code: 'service-evaluated-command-invalid' } },
+              ],
+            },
+          });
+          expect(readServiceMaterializationHead(restored).serviceIndex).toBe(0);
           history = evaluated;
           for (const { row } of rows) {
             yield* replayCommand({ ...replay, db: restored, command: row });
@@ -564,9 +625,9 @@ describe('Service original execution', () => {
         expect(authenticateSource).not.toHaveBeenCalled();
         expect(authenticateReplay).not.toHaveBeenCalled();
         expect(replayGuard.mock.calls).toEqual([
-          [input.claims.identity, input.claims.claims, 'reader'],
-          [input.claims.identity, input.claims.claims, 'writer'],
-          [input.claims.identity, input.claims.claims, 'writer'],
+          [input.claims.identity, input.claims.claims, 'historical-reader'],
+          [input.claims.identity, input.claims.claims, 'historical-writer'],
+          [input.claims.identity, input.claims.claims, 'historical-writer'],
         ]);
 
         // Recover each result after the release outbox has handed off its last copy.

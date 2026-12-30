@@ -64,6 +64,25 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
       });
     }
 
+    const denied = row.actorAccess?._tag === 'ActorAccessDenied';
+    if (
+      mode === 'replay' &&
+      denied !== (props.preparedReplayInput?._tag === 'Denied')
+    ) {
+      return yield* makeZerospinError('service-replay-prepared-input-invalid');
+    }
+    if (denied) {
+      const failure =
+        row.outcome?._tag === 'Failure'
+          ? row.outcome.failure
+          : yield* encodeError(makeZerospinError('actor-access-denied'));
+      const command = yield* makeEvaluatedServiceCommand(occurrence, {
+        kind: 'failure',
+        failure,
+      });
+      return yield* retainEvaluatedCommandTx(tx, command);
+    }
+
     // 2 — The evaluation savepoint can roll back a refusal while the outer
     // transaction retains the failure and advances through this position.
     const retainChanges = yield* captureSelectionChanges({
@@ -71,22 +90,14 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
       release: serviceRelease,
       sourceIndex: row.serviceIndex,
     });
-    const execution =
-      row.actorAccess?._tag === 'ActorAccessDenied'
-        ? {
-            kind: 'failure' as const,
-            failure: yield* encodeError(
-              makeZerospinError('actor-access-denied'),
-            ),
-          }
-        : yield* executeServiceOccurrence(
-            tx,
-            occurrence,
-            serviceRelease,
-            mode,
-            props.preparedReplayInput,
-            props.originalActorClaims,
-          );
+    const execution = yield* executeServiceOccurrence(
+      tx,
+      occurrence,
+      serviceRelease,
+      mode,
+      props.preparedReplayInput,
+      props.originalActorClaims,
+    );
 
     // 3 — An advanced cursor without the complete evaluated command would
     // leave no way to publish after a restart.

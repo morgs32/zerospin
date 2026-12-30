@@ -422,7 +422,6 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
   const prepareServiceReplayInput = vi.fn(async () => {
     const prepared = prepareServiceReplaySource(reservationsV1, {
       command,
-      finalizedAt: command.outcome.finalizedAt,
       receivingActorVersion: reservationsMemberV1.version,
       receivingContractVersion: createReservationV1.version,
     });

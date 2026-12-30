@@ -9,13 +9,19 @@ import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
+import { emptyTelemetryBatch } from '@zerospin/logger';
 import { materializeCommandTx as materializeService } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
+import { readEvaluatedCommand as readServiceEvaluation } from '@zerospin/owner-release-worker/ServiceVersionRepo/readEvaluatedCommand';
+import { readServiceMaterializationHead } from '@zerospin/owner-release-worker/ServiceVersionRepo/readServiceMaterializationHead';
+import { replayCommand as replayServiceCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/replayCommands/replayCommand';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
-import { afterAll } from 'vitest';
+import * as Semaphore from 'effect/Semaphore';
+import * as TestClock from 'effect/testing/TestClock';
+import { afterAll, vi } from 'vitest';
 
 import { openMemory } from '../../../../tests/support/openTestDb.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
@@ -29,7 +35,12 @@ import { applyEvaluatedCommandsTx as projectAggregate } from '../../src/aggregat
 import { resolveAggregateProjectionView } from '../../src/aggregateProjection/resolveAggregateProjectionView.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx as materializeAggregate } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
+import { ServiceVersionChains } from '../../src/repoServices/ServiceVersionChains.ts';
 import { admitService } from '../../src/ServiceApi/admit/admitService/admitService.ts';
+import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
+import { readReplayCommandsPage } from '../../src/ServiceChain/readReplayCommandsPage.ts';
+import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
+import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
 import { genesisDispositionChainHash as genesisServiceDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { applyEvaluatedCommandsTx as projectService } from '../../src/serviceProjection/applyEvaluatedCommandsTx.ts';
 import { serviceProjectionDbConfig } from '../../src/serviceProjection/serviceProjectionDbConfig.ts';
@@ -38,14 +49,20 @@ import { repositoryV1 } from '../declarations/models/repositoryV1.ts';
 
 import { accountV1 as account } from './actor-selections/accountV1.ts';
 import { hostingV1 as hosting } from './actor-selections/hostingV1.ts';
+import { hostingV2 } from './actor-selections/hostingV2.ts';
+import { hostingV3 } from './actor-selections/hostingV3.ts';
 import { organizationExportV1 } from './actor-selections/organizationExportV1.ts';
 import { repositorySession } from './actor-selections/repositorySession.ts';
+
+vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const aggregateModels: IAnyModels = account.models;
 const serviceModels: IAnyModels = hosting.models;
 const serviceAddress = { serviceName: 'hosting', serviceVersion: 1 };
 const system = makeSystem({
-  services: { hosting: { releases: { 1: hosting } } },
+  services: {
+    hosting: { releases: { 1: hosting, 2: hostingV2, 3: hostingV3 } },
+  },
   name: 'actor-selections',
   aggregates: { account: { releases: { 1: account } } },
 });
@@ -896,6 +913,168 @@ describe('Actor selections during command execution', () => {
             publication!,
           );
         expect(delta).toEqual(transferDelta);
+      }).pipe(Effect.provide(runtime)),
+  );
+
+  it.effect.each([
+    {
+      scenario: 'the shared rename before the trusted move',
+      commandName: 'transfer',
+      source: hosting,
+      operations: [
+        { operationName: 'update', operationIndex: 0 },
+        { operationName: 'move', operationIndex: 2 },
+      ],
+      ownerId: 'org_destination',
+    },
+    {
+      scenario: 'the extension-only move',
+      commandName: 'transferOwnership',
+      source: hosting,
+      operations: [{ operationName: 'move', operationIndex: 0 }],
+      ownerId: 'org_destination',
+    },
+    {
+      scenario: 'the rename from a release without the transfer extension',
+      commandName: 'transfer',
+      source: hostingV3,
+      operations: [{ operationName: 'update', operationIndex: 0 }],
+      ownerId: 'org_source',
+    },
+  ] as const)(
+    'Service replays $scenario at the original time and restores the retained transfer',
+    ({ commandName, source, operations, ownerId }) =>
+      Effect.gen(function* () {
+        const originalDb = yield* openService;
+        const replayDb = yield* openService;
+        const restoredDb = yield* openService;
+        for (const db of [originalDb, replayDb, restoredDb]) {
+          yield* seed({ db, admin: 'alice' });
+        }
+        const chain = yield* openHarnessDb(serviceChainDbConfig);
+        const allowed = permitted[commandName];
+        const sourceKey = {
+          ...serviceExecution.key,
+          serviceVersion: source.version,
+        };
+        const admitted = chain.transaction(tx =>
+          Effect.runSync(
+            appendServiceCommand(tx, {
+              ...direct,
+              commandName,
+              serviceName: source.name,
+              serviceVersion: source.version,
+              claims: { identity: { userId: allowed.userId }, claims: {} },
+              payload: JSON.stringify(allowed.payload),
+            }),
+          ),
+        );
+        yield* TestClock.adjust('5 seconds');
+        const original = yield* materializeService(originalDb, {
+          ...serviceExecution,
+          row: {
+            ...admitted,
+            actorAccess: { _tag: 'Authorized', access: {} },
+            outcome: null,
+          },
+          serviceRelease: source,
+          key: sourceKey,
+        });
+        if (!original)
+          return expect.fail('Missing original Service evaluation');
+        expect(original.outcome).toMatchObject({
+          _tag: 'Success',
+          success: allowed.result,
+        });
+        recordOriginalCommandOutcomeTx(
+          chain,
+          [admitted.serviceIndex],
+          [original],
+          sourceKey,
+        );
+        const { rows } = yield* readReplayCommandsPage(chain, sourceKey, {
+          afterIndex: 0,
+        });
+        const command = rows[0]!.row;
+
+        const key = { ...sourceKey, serviceVersion: hostingV2.version };
+        const replay = {
+          key,
+          command,
+          source: 'pull' as const,
+          execution: yield* Semaphore.make(1),
+          commitWithRecovery: identity,
+        };
+        let retainedCommand: Effect.Success<
+          ReturnType<typeof readServiceEvaluation>
+        > | null = null;
+        const history = {
+          getRepo: vi.fn().mockReturnValue(
+            Effect.succeed({
+              getEvaluatedCommand: async () => ({
+                result: { _tag: 'Success' as const, success: retainedCommand },
+                telemetry: emptyTelemetryBatch(),
+              }),
+            }),
+          ),
+        };
+        const receivingGuard = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi.spyOn(hostingV2.actors.member.guards, commandName),
+          ),
+          spy => Effect.sync(() => spy.mockRestore()),
+        );
+        yield* TestClock.adjust('5 seconds');
+        yield* replayServiceCommand({ ...replay, db: replayDb }).pipe(
+          Effect.provideService(ServiceVersionChains, history),
+        );
+        retainedCommand = yield* readServiceEvaluation({
+          ...replay,
+          db: replayDb,
+          serviceIndex: admitted.serviceIndex,
+        });
+        expect(retainedCommand).toMatchObject({
+          id: admitted.id,
+          serviceIndex: admitted.serviceIndex,
+          actorAccess: original.actorAccess,
+          outcome: original.outcome,
+        });
+        expect(
+          retainedCommand.operations.map(
+            ({ operationName, operationIndex }) => ({
+              operationName,
+              operationIndex,
+            }),
+          ),
+        ).toEqual(operations);
+        const resource = replayDb
+          .select()
+          .from(repositoryV1.drizzleSchema)
+          .get();
+        expect(resource).toMatchObject({
+          ownerId,
+          name: allowed.name,
+          updatedAt: original.outcome.finalizedAt,
+        });
+
+        yield* replayServiceCommand({ ...replay, db: restoredDb }).pipe(
+          Effect.provideService(ServiceVersionChains, history),
+        );
+        expect(receivingGuard).toHaveBeenCalledTimes(1);
+        expect(
+          yield* readServiceEvaluation({
+            ...replay,
+            db: restoredDb,
+            serviceIndex: admitted.serviceIndex,
+          }),
+        ).toEqual(retainedCommand);
+        expect(readServiceMaterializationHead(restoredDb)).toEqual({
+          serviceIndex: admitted.serviceIndex,
+          dispositionChainHash: retainedCommand.dispositionChainHash,
+        });
+        expect(
+          restoredDb.select().from(repositoryV1.drizzleSchema).get(),
+        ).toEqual(resource);
       }).pipe(Effect.provide(runtime)),
   );
 

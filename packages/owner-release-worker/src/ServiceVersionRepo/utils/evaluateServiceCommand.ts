@@ -19,7 +19,12 @@ export const evaluateServiceCommand = makeFn(
   executionRelease: Parameters<typeof resolveServiceExecution>[1],
   execution: Effect.Success<ReturnType<typeof resolveServiceExecution>>,
 ) {
-  const { executionContract: contract, actorClaims, invocation } = execution;
+  const {
+    executionContract: contract,
+    actorClaims,
+    access,
+    invocation,
+  } = execution;
   const selection = yield* validateServiceCommand({
     serviceRelease: executionRelease,
     command,
@@ -27,7 +32,8 @@ export const evaluateServiceCommand = makeFn(
     db: tx,
     payload: invocation.payload,
     claims: actorClaims,
-    actorAccess: command.actorAccess,
+    actorAccess:
+      access === undefined ? undefined : { _tag: 'Authorized', access },
   });
   const db =
     selection === undefined

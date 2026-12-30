@@ -2,7 +2,7 @@ import {
   DownFactsSchema,
   prepareDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
-import { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -13,7 +13,6 @@ import { resolveContractVersion } from '@zerospin/core/contracts/resolveContract
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError } from '@zerospin/error';
 import { runSynchronousExit } from '@zerospin/shapes';
@@ -22,13 +21,21 @@ import * as Schema from 'effect/Schema';
 
 import { validateContinuationGrant } from '../commandOperations/validateContinuationGrant.js';
 import { findOriginalSystemContract } from '../ownerOperations/findOriginalSystemContract.js';
-import { decodeAndValidateActorClaims } from '../ServiceVersionRepo/utils/decodeAndValidateActorClaims.js';
+
+import {
+  validateServiceReplayActor,
+  validateServiceReplayDecision,
+} from './validateServiceReplayOriginal.js';
+
+export {
+  validateServiceReplayActor,
+  validateServiceReplayDecision,
+} from './validateServiceReplayOriginal.js';
 
 export const ServiceReplaySourceRequestSchema = Schema.Struct({
-  command: EncodedServiceCommandSchema,
+  command: Schema.toType(AdmittedServiceCommandSchema),
   receivingActorVersion: Schema.NullOr(VersionSchema),
   receivingContractVersion: Schema.NullOr(VersionSchema),
-  finalizedAt: Schema.Date,
 });
 
 export const PreparedServiceReplayInputSchema = Schema.Union([
@@ -41,6 +48,11 @@ export const PreparedServiceReplayInputSchema = Schema.Union([
     actorClaims: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   }),
   Schema.Struct({ _tag: Schema.Literal('Unsupported') }),
+  Schema.Struct({
+    _tag: Schema.Literal('ActorAdapterRefused'),
+    actorVersion: VersionSchema,
+  }),
+  Schema.Struct({ _tag: Schema.Literal('Denied') }),
 ]);
 
 export type IPreparedServiceReplayInput =
@@ -51,25 +63,20 @@ export function prepareServiceReplaySource(
   release: IAnyServiceRelease,
   request: typeof ServiceReplaySourceRequestSchema.Type,
 ) {
-  const {
-    command,
-    receivingContractVersion,
-    receivingActorVersion,
-    finalizedAt,
-  } = request;
+  const { command, receivingContractVersion, receivingActorVersion } = request;
   const preparation = Effect.gen(function* () {
+    yield* validateServiceReplayDecision(command);
     yield* validateContinuationGrant({ release, command });
-    const actor =
-      command.kind === 'actor' ? release.actors[command.actorName] : undefined;
+    const actorReplay =
+      command.kind === 'actor'
+        ? yield* validateServiceReplayActor(release, command)
+        : undefined;
     // The stable ServiceChain already validated the Agent grant at admission.
     const contract =
-      command.kind === 'actor'
-        ? actor?.version === command.actorVersion
-          ? actor.contracts[command.commandName]
-          : undefined
-        : command.kind === 'system'
-          ? findOriginalSystemContract(release, command)
-          : executionContracts(release)[command.commandName];
+      actorReplay?.contract ??
+      (command.kind === 'system'
+        ? findOriginalSystemContract(release, command)
+        : executionContracts(release)[command.commandName]);
     if (
       command.serviceName !== release.name ||
       command.serviceVersion !== release.version ||
@@ -79,17 +86,14 @@ export function prepareServiceReplaySource(
     ) {
       return yield* makeZerospinError('service-replay-adapter-source-invalid');
     }
-    const actorClaims = yield* decodeAndValidateActorClaims(command, actor);
-    const sourcePayload = yield* decodeAndAdaptPayload(contract, { command });
-    if (actor && actorClaims) {
-      yield* validateIdentityPayload({
-        actor,
-        contract,
-        claims: actorClaims,
-        payload: sourcePayload,
-        requireBindings: false,
-      });
+    if (command.actorAccess?._tag === 'ActorAccessDenied') {
+      return { _tag: 'Denied' } as const;
     }
+    const actorClaims = actorReplay?.actorClaims;
+    const sourcePayload =
+      actorReplay === undefined
+        ? yield* decodeAndAdaptPayload(contract, { command })
+        : actorReplay.sourcePayload;
     let adaptedPayload = command.payload;
     if (
       receivingContractVersion !== null &&
@@ -111,6 +115,27 @@ export function prepareServiceReplaySource(
         payload: adapted,
       });
     }
+    const downFacts = yield* Effect.result(
+      prepareDownFacts({
+        actor: actorReplay?.actor,
+        original: actorClaims,
+        originalAccess: actorReplay?.originalAccess,
+        receivingActorVersion:
+          receivingContractVersion === null ? null : receivingActorVersion,
+      }),
+    );
+    if (downFacts._tag === 'Failure') {
+      if (
+        downFacts.failure === DownAdapterRefused &&
+        receivingActorVersion !== null
+      ) {
+        return {
+          _tag: 'ActorAdapterRefused',
+          actorVersion: receivingActorVersion,
+        } as const;
+      }
+      return yield* Effect.fail(downFacts.failure);
+    }
     return {
       _tag: 'Prepared',
       sourceHasExtension: release.extensions[command.commandName] !== undefined,
@@ -124,12 +149,7 @@ export function prepareServiceReplaySource(
           : sourcePayload,
       adaptedPayload,
       actorClaims: actorClaims ?? null,
-      downFacts: yield* prepareDownFacts({
-        actor,
-        original: actorClaims,
-        receivingActorVersion:
-          receivingContractVersion === null ? null : receivingActorVersion,
-      }),
+      downFacts: downFacts.success,
     } satisfies IPreparedServiceReplayInput;
   }).pipe(
     Effect.catchIf(
@@ -138,7 +158,9 @@ export function prepareServiceReplaySource(
     ),
   );
   return runSynchronousExit(
-    withCommandEvaluationClock(preparation, finalizedAt),
+    command.outcome === null
+      ? preparation
+      : withCommandEvaluationClock(preparation, command.outcome.finalizedAt),
     Effect.runSyncExit,
   );
 }

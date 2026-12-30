@@ -45,6 +45,7 @@ import { reservationV1 as reservation } from '../declarations/models/reservation
 import { observeSessionCommands } from '../observeSessionCommands.ts';
 import { testIn } from '../workerdProject.ts';
 
+import { resetBookingClerkPolicy } from './bookingClerkV1.ts';
 import { authenticate, authorize } from './employeeV2.ts';
 import { extendedReservationsV1 } from './extendedReservationsV1.ts';
 import { extendedReservationsV2 } from './extendedReservationsV2.ts';
@@ -111,6 +112,7 @@ beforeEach(async () => {
       await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }),
     ),
   );
+  resetBookingClerkPolicy();
   resetReservationWorkEvaluations();
   extensionInputs.length = 0;
   resetRecordReservationWork();
@@ -334,6 +336,186 @@ it('restores remote retained output without evaluation and evaluates a parallel 
       success: { lastIndex: 2, rows: [{ serviceIndex: 2, id: pending.id }] },
     },
   );
+}, 20_000);
+
+historical(
+  'replays private Actor access and records an Actor-only reverse refusal',
+  async () => {
+    const { source } = await openServiceReservations();
+    const older = Effect.runSync(
+      getServiceVersionRepo({ key: { ...serviceKey, serviceVersion: 1 } }),
+    );
+    const model = getTableName(reservation.drizzleSchema);
+    for (const [reservationId, station] of [
+      ['rsv_remote', 'remote'],
+      ['rsv_clerk', null],
+    ] as const) {
+      const claims = { identity: { selectionId: reservationId }, claims: {} };
+      const admitted = await Effect.runPromise(
+        readRpcEnvelope(
+          await source.admitDirectCommand({
+            command: {
+              kind: 'actor',
+              origin: 'direct',
+              actorName: 'bookingClerk',
+              actorVersion: 3,
+              claims,
+              commandName: 'bookClerkReservation',
+              contractVersion: 1,
+              serviceName: serviceKey.serviceName,
+              serviceVersion: 2,
+              payload: JSON.stringify({ reservationId, holdMillis: 7 }),
+            },
+          }),
+        ),
+      );
+      const position = { serviceIndex: admitted.serviceIndex };
+      const original = await Effect.runPromise(
+        readRpcEnvelope(await source.executeCommand(position)),
+      );
+      const actorAccess = {
+        _tag: 'Authorized',
+        access: { station, note: null },
+      };
+      expect(original).toMatchObject({
+        actorAccess,
+        outcome: { _tag: 'Success' },
+      });
+      expect(
+        (await older.catchupCommands(position.serviceIndex)).result._tag,
+      ).toBe('Success');
+      const { finalizedAt } = original.outcome;
+      expect((await older.readEvaluatedCommand(position)).result).toMatchObject(
+        {
+          _tag: 'Success',
+          success: {
+            id: original.id,
+            ...position,
+            actorAccess,
+            claims,
+            operations: station
+              ? []
+              : [{ operationName: 'create', modelName: 'reservation' }],
+            outcome: station
+              ? {
+                  _tag: 'Failure',
+                  failure: { code: 'service-contract-unsupported' },
+                  finalizedAt,
+                }
+              : original.outcome,
+          },
+        },
+      );
+      expect(await rows(older, model)).toMatchObject(
+        station
+          ? []
+          : [{ id: reservationId, expiresAt: finalizedAt.getTime() + 7 }],
+      );
+      expect((await source.executeCommand(position)).result).toEqual({
+        _tag: 'Success',
+        success: original,
+      });
+    }
+  },
+  20_000,
+);
+
+it('replays private Actor access and a recorded denial from the pinned older Service release', async () => {
+  expect(
+    (await env.SYSTEM_REPO.getByName('system').initialize()).result._tag,
+  ).toBe('Success');
+  const source = Effect.runSync(getServiceChain({ key: serviceKey }));
+  const worker = env.REPLAY_PARALLEL_RELEASE;
+  for (const [reservationId, denied] of [
+    ['rsv_denied', true],
+    ['rsv_legacy', false],
+  ] as const) {
+    const admitted = await Effect.runPromise(
+      readRpcEnvelope(
+        await source.admitDirectCommand({
+          command: {
+            kind: 'actor',
+            origin: 'direct',
+            actorName: 'bookingClerk',
+            actorVersion: 1,
+            claims: { identity: { reservationId }, claims: {} },
+            commandName: 'bookClerkReservation',
+            contractVersion: 1,
+            serviceName: serviceKey.serviceName,
+            serviceVersion: 1,
+            payload: JSON.stringify({ reservationId, holdMillis: 7 }),
+          },
+        }),
+      ),
+    );
+    const position = { serviceIndex: admitted.serviceIndex };
+    const original = await Effect.runPromise(
+      readRpcEnvelope(await source.executeCommand(position)),
+    );
+    expect(original).toMatchObject(
+      denied
+        ? {
+            actorAccess: { _tag: 'ActorAccessDenied' },
+            operations: [],
+            outcome: {
+              _tag: 'Failure',
+              failure: { code: 'actor-access-denied' },
+            },
+          }
+        : {
+            actorAccess: { _tag: 'Authorized', access: { desk: null } },
+            operations: [expect.objectContaining({ operationName: 'create' })],
+            outcome: { _tag: 'Success' },
+          },
+    );
+    if (denied) {
+      expect(
+        (
+          await source.prepareServiceReplayInput({
+            ...serviceKey,
+            ...position,
+            commandId: original.id,
+            receivingServiceVersion: 2,
+          })
+        ).result,
+      ).toEqual({ _tag: 'Success', success: { _tag: 'Denied' } });
+    }
+    expect(
+      (await worker.catchupServiceCommands(serviceV2, position.serviceIndex))
+        .result._tag,
+    ).toBe('Success');
+    await expect
+      .poll(
+        async () =>
+          (await worker.getServiceEvaluatedCommand(serviceV2, position)).result,
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          id: original.id,
+          ...position,
+          actorAccess: original.actorAccess,
+          operations: original.operations,
+          outcome: original.outcome,
+        },
+      });
+    const result = await worker.getServiceVersionRepoTableRows(serviceV2, {
+      tableName: getTableName(reservation.drizzleSchema),
+    });
+    expect(result.result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        rows: denied
+          ? []
+          : [
+              {
+                id: reservationId,
+                expiresAt: original.outcome.finalizedAt.getTime() + 7,
+              },
+            ],
+      },
+    });
+  }
 }, 20_000);
 
 const actor = {
@@ -845,7 +1027,6 @@ const historicalInput = prepareServiceReplaySource(historicalReservationsV1, {
   command: retained,
   receivingActorVersion: 2,
   receivingContractVersion: 3,
-  finalizedAt: retained.outcome.finalizedAt,
 });
 if (historicalInput._tag === 'Failure') {
   throw new Error(Cause.pretty(historicalInput.cause));
@@ -988,7 +1169,6 @@ historical.each([
     command: retained,
     receivingActorVersion: 2,
     receivingContractVersion: 3,
-    finalizedAt: retained.outcome.finalizedAt,
   });
   if (prepared._tag === 'Failure') {
     expect.fail(Cause.pretty(prepared.cause));
@@ -1105,12 +1285,20 @@ historical.each([
     { commandName: 'recordReservationWork' },
     invalidSource,
   ],
-  ['Actor name', { ...actor, actorName: 'auditor' }, invalidSource],
-  ['Actor version', { ...actor, actorVersion: 2 }, invalidSource],
+  [
+    'Actor name',
+    { ...actor, actorName: 'auditor' },
+    'command-admission-grant-invalid',
+  ],
+  [
+    'Actor version',
+    { ...actor, actorVersion: 2 },
+    'command-admission-grant-invalid',
+  ],
   [
     'Actor grant',
     { ...actor, commandName: 'recordReservationObservation' },
-    invalidSource,
+    'command-admission-grant-invalid',
   ],
   ['Actor claims', { ...actor, claims: {} }, 'service-command-claims-invalid'],
   ['payload', { payload: '{' }, 'decode-command-payload-failed'],
@@ -1118,17 +1306,29 @@ historical.each([
   const prepared = prepareServiceReplaySource(historicalReservationsV1, {
     command:
       'nodeId' in change
-        ? { ...retained, ...change, origin: 'session' }
+        ? {
+            ...retained,
+            ...change,
+            origin: 'session',
+            actorAccess: { _tag: 'Authorized', access: {} },
+          }
         : { ...retained, ...change },
     receivingActorVersion: 2,
     receivingContractVersion: 3,
-    finalizedAt: retained.outcome.finalizedAt,
   });
   expect(prepared).toMatchObject({
     _tag: 'Failure',
     cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
   });
 });
+
+const employee = {
+  kind: 'actor',
+  origin: 'direct',
+  actorName: 'employee',
+  actorVersion: 1,
+  claims: actor.claims,
+} as const;
 
 const preferenceSystem = makeSystem({
   name: 'preferences',
@@ -1167,7 +1367,7 @@ historical.each([
     supported: false,
   },
   {
-    name: 'guard claim',
+    name: 'guard access field',
     local: false,
     showReservations: false,
     showName: true,
@@ -1178,10 +1378,8 @@ historical.each([
   async ({ local, book = false, showReservations, showName, supported }) => {
     const row = {
       ...retained,
-      ...actor,
-      actorName: 'employee',
-      origin: 'session',
-      actorAccess: { _tag: 'Authorized', access: {} },
+      ...employee,
+      actorAccess: { _tag: 'Authorized', access: { department: 'billing' } },
       commandName: 'preferences',
       payload: JSON.stringify({ book, showReservations, showName }),
     } as const;
@@ -1189,7 +1387,6 @@ historical.each([
       command: row,
       receivingContractVersion: 2,
       receivingActorVersion: 3,
-      finalizedAt: row.outcome.finalizedAt,
     });
     assert(prepared._tag === 'Success');
     const requests = recordReservationWorkRequests.length;
@@ -1238,13 +1435,14 @@ historical(
   async () => {
     const row = {
       ...retained,
-      ...actor,
-      actorName: 'employee',
-      origin: 'session',
+      ...employee,
       actorVersion: 3,
       serviceVersion: 2,
       contractVersion: 2,
-      actorAccess: { _tag: 'Authorized', access: {} },
+      actorAccess: {
+        _tag: 'Authorized',
+        access: { team: 'billing', name: 'Alice' },
+      },
       claims: {
         identity: { employeeId: 'one', organizationId: 'rsv_red' },
         claims: { team: 'billing', name: 'Alice' },
@@ -1261,7 +1459,6 @@ historical(
       command: row,
       receivingContractVersion: 1,
       receivingActorVersion: 1,
-      finalizedAt: row.outcome.finalizedAt,
     });
     assert(prepared._tag === 'Success' && prepared.value._tag === 'Prepared');
     assert(prepared.value.downFacts);
@@ -1301,11 +1498,8 @@ historical(
   async () => {
     const row = {
       ...retained,
-      ...actor,
-      actorName: 'employee',
-      origin: 'session',
-      actorAccess: { _tag: 'Authorized', access: {} },
-      claims: { ...actor.claims, claims: { department: '' } },
+      ...employee,
+      actorAccess: { _tag: 'Authorized', access: { department: '' } },
       commandName: 'preferences',
       payload: JSON.stringify({
         book: false,

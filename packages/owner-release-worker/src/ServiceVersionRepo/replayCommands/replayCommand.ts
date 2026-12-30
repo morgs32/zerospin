@@ -16,6 +16,7 @@ import {
   PreparedServiceReplayInputSchema,
   prepareServiceReplaySource,
   type IPreparedServiceReplayInput,
+  validateServiceReplayDecision,
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { findServiceExecutionContract } from '@zerospin/system-worker/ServiceVersionRepo/utils/findServiceExecutionContract';
 import type * as Context from 'effect/Context';
@@ -58,6 +59,7 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     if (command.outcome === null) {
       return yield* makeZerospinError('service-replay-command-pending');
     }
+    yield* validateServiceReplayDecision(command);
     if (source !== 'pull') {
       yield* validateCommandIdentity(undefined, command, key);
     }
@@ -108,15 +110,26 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
       serviceRelease,
       command.serviceVersion,
     );
+    const localSource =
+      sourceRelease !== undefined &&
+      (command.kind !== 'actor' ||
+        sourceRelease.actors[command.actorName]?.version ===
+          command.actorVersion);
     if (
       retainedCommand === null &&
-      command.actorAccess?._tag !== 'ActorAccessDenied' &&
+      localSource &&
+      command.actorAccess?._tag === 'ActorAccessDenied'
+    ) {
+      preparedReplayInput = yield* prepareServiceReplaySource(sourceRelease, {
+        command,
+        receivingActorVersion: null,
+        receivingContractVersion: null,
+      });
+    } else if (
+      retainedCommand === null &&
       // The child's original operation and codec are available in this build.
       (command.kind !== 'continuation' || predecessor === undefined) &&
-      (sourceRelease === undefined ||
-        (command.kind === 'actor' &&
-          sourceRelease.actors[command.actorName]?.version !==
-            command.actorVersion))
+      !localSource
     ) {
       if (
         sourceRelease === undefined &&
@@ -130,7 +143,6 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
           receivingContractVersion:
             findServiceExecutionContract(serviceRelease, command)?.version ??
             null,
-          finalizedAt: command.outcome.finalizedAt,
         });
       } else {
         const chain = yield* (yield* ServiceChains).getRepo({ key });
