@@ -17,7 +17,6 @@ import {
 } from '../declaration/AuthoredNameSchema.ts';
 import {
   checkSubscriptionGrants,
-  matchesSelectedAggregateModel,
   matchesSelectedModel,
 } from '../declaration/checkSubscriptionGrants.ts';
 import {
@@ -572,10 +571,8 @@ function matchesSubscription(props: {
   source: NonNullable<IRelease['subscriptions']>[string];
   provider: IOwner | undefined;
   version: number;
-  matchesModel: typeof matchesSelectedAggregateModel;
 }) {
-  const { consumer, owner, name, source, provider, version, matchesModel } =
-    props;
+  const { consumer, owner, name, source, provider, version } = props;
   const { actorName, actorVersion } = source;
   const release = provider?.releases[version];
   const actor = provider?.actorVersions[actorName]?.[actorVersion];
@@ -609,7 +606,7 @@ function matchesSubscription(props: {
         Object.hasOwn(grant.models, key) &&
         selected?.modelName === key &&
         consumer.models[key] === model.version &&
-        matchesModel(model, selected)
+        matchesSelectedModel(model, selected)
       );
     })
   );
@@ -637,7 +634,6 @@ function validateReferences(spec: typeof bodySchema.Type) {
             source,
             provider: spec.services[source.serviceName],
             version: source.serviceVersion,
-            matchesModel: matchesSelectedModel,
           })
         ) {
           failure ??= `Aggregate subscription ${name} must match its exact Service Actor`;
@@ -686,7 +682,6 @@ function validateReferences(spec: typeof bodySchema.Type) {
             source,
             provider: spec.aggregates[source.aggregateName],
             version: source.aggregateVersion,
-            matchesModel: matchesSelectedAggregateModel,
           })
         ) {
           failure ??= `Service subscription ${name} must match its exact Aggregate Actor`;

@@ -428,9 +428,6 @@ function constructAggregate(
         version,
         definition: defineAggregateContract(command),
         selection,
-        // Each Aggregate has its own tables, so the Service row ID is already unique.
-        initialWhere: () => ({}),
-        address: (_model, resourceId) => ({ resourceId, fields: {} }),
       }),
   );
   const actors = { ...declaredActors };

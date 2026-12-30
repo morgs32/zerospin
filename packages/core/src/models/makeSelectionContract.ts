@@ -10,6 +10,10 @@ import { modelOperationDefinitions } from '../contracts/modelOperationDefinition
 
 import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
 import { selectionCommandPayload } from './selectionInput.ts';
+import {
+  aggregateSelectionRange,
+  isAggregateSelectionModel,
+} from './selectionModels.ts';
 import type { IModel, IModelOperations } from './types.ts';
 
 type ISelectionOperations = Record<
@@ -31,6 +35,16 @@ function hasModelPrefix(
   return typeof id === 'string' && id.startsWith(`${model.abbreviation}_`);
 }
 
+function selectionKey(
+  model: IModel,
+  aggregateId: string,
+  id: IInferIdFromAbbreviation,
+) {
+  return isAggregateSelectionModel(model)
+    ? model.whereSource({ aggregateId, id }).id.eq
+    : id;
+}
+
 /** A namespace owns one System command. All recorded model operations
  * therefore share the VersionRepo evaluation savepoint and outcome. */
 export function makeSelectionContract<
@@ -39,17 +53,8 @@ export function makeSelectionContract<
   definition: DEFINITION;
   version: number;
   selection: Record<string, ISelectionModel>;
-  initialWhere: (aggregateId: string) => { aggregateId?: { eq: string } };
-  address: (
-    model: IModel,
-    id: IInferIdFromAbbreviation,
-    aggregateId: string,
-  ) => {
-    resourceId: IInferIdFromAbbreviation;
-    fields: Record<string, string>;
-  };
 }) {
-  const { definition, selection, initialWhere, address } = props;
+  const { definition, selection } = props;
   const operations: ISelectionOperations = Object.create(null);
   const models = mapValues(
     mapKeys(selection, ({ model }) => model.modelName),
@@ -59,7 +64,10 @@ export function makeSelectionContract<
       operations[`create_${name}`] = definitions.create;
       operations[`update_${name}`] = definitions.update;
       operations[`remove_${name}`] = definitions.delete;
-      return { model, fields: Object.keys(model.attributes) };
+      const fields = Object.keys(model.attributes);
+      if (isAggregateSelectionModel(model))
+        fields.push('createdAt', 'updatedAt');
+      return { model, fields };
     },
   );
   return makeContract({
@@ -87,7 +95,7 @@ export function makeSelectionContract<
         }
         if (retained) continue;
         const { model } = entry;
-        const { resourceId } = address(model, id, aggregateId);
+        const resourceId = selectionKey(model, aggregateId, id);
         if (yield* db.findFirst(model, { where: { id: { eq: resourceId } } })) {
           yield* operations[`remove_${model.modelName}`]!({ resourceId });
         }
@@ -114,33 +122,33 @@ export function makeSelectionContract<
             prefix: 'Invalid selected resource',
           }),
         );
-        const { resourceId, fields } = address(model, id, aggregateId);
+        const resourceId = selectionKey(model, aggregateId, id);
         retained?.[modelName]!.add(resourceId);
-        const attributes = {
-          ...pick(decoded, Object.keys(exposed.attributes)),
-          ...fields,
-        };
+        const attributes = pick(decoded, Object.keys(exposed.attributes));
+        const write = { resourceId, attributes };
+        const sourceTime = isAggregateSelectionModel(model)
+          ? { createdAt: decoded.createdAt, updatedAt: decoded.updatedAt }
+          : undefined;
+        const operation = sourceTime ? { ...write, sourceTime } : write;
         const current = yield* db.findFirst(model, {
           where: { id: { eq: resourceId } },
         });
         if (!current) {
-          yield* operations[`create_${model.modelName}`]!({
-            resourceId,
-            attributes,
-          });
+          yield* operations[`create_${model.modelName}`]!(operation);
         } else if (
-          !isEqual(pick(current, Object.keys(model.attributes)), attributes)
+          !isEqual(pick(current, Object.keys(model.attributes)), attributes) ||
+          (sourceTime &&
+            !isEqual(pick(current, ['createdAt', 'updatedAt']), sourceTime))
         ) {
-          yield* operations[`update_${model.modelName}`]!({
-            resourceId,
-            attributes,
-          });
+          yield* operations[`update_${model.modelName}`]!(operation);
         }
       }
       if (!retained) return;
       for (const { model, exposed } of Object.values(selection)) {
         const rows = yield* db.findMany(model, {
-          where: initialWhere(aggregateId),
+          where: isAggregateSelectionModel(model)
+            ? aggregateSelectionRange(model, aggregateId)
+            : {},
           columns: { id: true },
           orderBy: { id: 'asc' },
         });

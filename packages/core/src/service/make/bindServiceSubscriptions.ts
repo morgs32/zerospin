@@ -9,7 +9,6 @@ import { defineServiceContract } from '../../contracts/defineServiceContract.ts'
 import type { IAnyContracts } from '../../contracts/types.ts';
 import { validateSubscriptionModels } from '../../declaration/subscriptions.ts';
 import { makeSelectionContract } from '../../models/makeSelectionContract.ts';
-import { prefixId } from '../../models/prefixId.ts';
 import {
   needsSelectionActor,
   selectionActorProps,
@@ -64,15 +63,6 @@ export function bindServiceSubscriptions(props: {
         version,
         definition: defineServiceContract(command),
         selection,
-        // Identical IDs from two different Aggregates must never overlap.
-        initialWhere: aggregateId => ({ aggregateId: { eq: aggregateId } }),
-        address: (model, id, aggregateId) => ({
-          resourceId: prefixId(
-            model,
-            `${aggregateId.length}:${aggregateId}${id}`,
-          ),
-          fields: { aggregateId, resourceId: id },
-        }),
       }),
   );
   return {

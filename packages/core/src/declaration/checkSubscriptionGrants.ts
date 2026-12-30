@@ -8,26 +8,12 @@ import {
   selectionCommandName,
   selectionCommandPayload,
 } from '../models/selectionInput.ts';
-import { aggregateSelectionAddress } from '../models/selectionModels.ts';
 import type { IModelSpec } from '../models/types.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 
 import type { IActorSpec } from './ReleaseSpecSchemas.ts';
 
-/** A subscription flattens Aggregate-local relationships and adds the original row address. */
-export function matchesSelectedAggregateModel(
-  source: IModelSpec,
-  selected: IModelSpec,
-) {
-  const address = encodeShape(aggregateSelectionAddress(source.abbreviation));
-  return matchesSelectedModel(source, selected, address);
-}
-
-export function matchesSelectedModel(
-  source: IModelSpec,
-  selected: IModelSpec,
-  address: ReturnType<typeof encodeShape> = {},
-) {
+export function matchesSelectedModel(source: IModelSpec, selected: IModelSpec) {
   const { abbreviation, attributesShape, propertiesShape } = source;
   const framework = pick(propertiesShape, [
     'id',
@@ -36,18 +22,14 @@ export function matchesSelectedModel(
     'createdAt',
     'updatedAt',
   ]);
-  const attributes = {
-    ...mapValues(attributesShape, descriptor => {
-      const column = { ...descriptor, unique: false };
-      if ('references' in column) delete column.references;
-      return column;
-    }),
-    ...address,
-  };
+  const attributes = mapValues(attributesShape, descriptor => {
+    const column = { ...descriptor, unique: false };
+    if ('references' in column) delete column.references;
+    return column;
+  });
   return (
     source.version === selected.version &&
     abbreviation === selected.abbreviation &&
-    !Object.keys(address).some(name => Object.hasOwn(attributesShape, name)) &&
     isEqual(Object.keys(attributes).sort(), selected.attributes) &&
     isEqual(selected.attributesShape, attributes) &&
     isEqual(selected.propertiesShape, { ...framework, ...attributes }) &&
