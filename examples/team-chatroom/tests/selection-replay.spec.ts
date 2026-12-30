@@ -1,8 +1,13 @@
 import { assert, describe, expect, it } from '@effect/vitest';
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
-import type { IAnyModels } from '@zerospin/core/models/types';
+import type {
+  IAnyModels,
+  IEncodedResourceShape,
+} from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
+import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import {
   makeSystem,
@@ -16,9 +21,12 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
+import * as Semaphore from 'effect/Semaphore';
 import { afterAll, vi } from 'vitest';
 
-/* oxlint-disable eslint/no-restricted-imports -- Exercise the Team release with the production replay transaction. */
+/* oxlint-disable eslint/no-restricted-imports -- Exercise the Team and Search releases with their production replay transactions. */
+import { readEvaluatedCommand } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readEvaluatedCommand.ts';
+import { replayCommands } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommands.ts';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import {
@@ -26,10 +34,16 @@ import {
   enrollAggregateSelectionTx,
   selectionDbConfig,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { ServiceChains } from '../../../packages/system-worker/src/repoServices/ServiceChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
+import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
+import { readReplayCommandsPage } from '../../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
+import type { IServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/types.ts';
+import type { IEvaluatedServiceCommand } from '../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts';
+import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
@@ -37,8 +51,13 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import { directorySearchV1 } from './selection/directorySearchV1.ts';
+import { directorySearchV2 } from './selection/directorySearchV2.ts';
+import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
+import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { directory } from './selection/directoryV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
+import { selectionExecution } from './selection/selectionExecution.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
@@ -404,5 +423,206 @@ describe('Invitation selection during replay', () => {
       }).pipe(
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
+  );
+});
+
+describe('Search directory replay after repinning Team', () => {
+  const system = makeSystem({
+    name: 'chatroom',
+    aggregates: {
+      team: { releases: { 2: directoryTeamV2, 3: directoryTeamV3 } },
+    },
+    services: {
+      search: { releases: { 1: directorySearchV1, 2: directorySearchV2 } },
+    },
+  });
+  const registered = makeSystemSpec({ system });
+  const { managedRuntime } = makeConfig({ system });
+  afterAll(() => managedRuntime.dispose());
+  const models: IAnyModels = directorySearchV1.models;
+  const openSearch = openHarnessDb(
+    makeResourceDbConfig({
+      models,
+      otherTables: serviceVersionRepoDbConfig.tables,
+    }),
+  );
+  const readOffers = (db: Effect.Success<typeof openSearch>) =>
+    makeContractReadDb({ db, models: directorySearchV1.models }).findMany(
+      directorySearchV1.subscriptions.directory.teamInvitation,
+      { orderBy: { id: 'asc' } },
+    );
+
+  it.effect(
+    'keeps delayed updates, removals and reappearances on Search V1 through replay and recovery',
+    () => {
+      const histories = new Map<number, IEvaluatedServiceCommand[]>();
+      return Effect.gen(function* () {
+        const db = yield* openHarnessDb(serviceChainDbConfig);
+        const key = { systemId: system.name, serviceName: 'search' };
+        const team = {
+          systemId: system.name,
+          aggregateName: 'team',
+          aggregateId: 'red',
+        };
+        const openRelease = Effect.fn(function* (
+          serviceRelease: typeof directorySearchV1 | typeof directorySearchV2,
+          aggregateVersion: number,
+        ) {
+          const source = { ...team, aggregateVersion };
+          const [binding] = getAggregateSelectionSubscriptions(
+            registered,
+            source,
+          );
+          assert.isDefined(binding);
+          return {
+            source,
+            binding,
+            serviceRelease,
+            repo: yield* openSearch,
+            key: { ...key, serviceVersion: serviceRelease.version },
+          };
+        });
+        const earlier = yield* openRelease(directorySearchV1, 2);
+        const current = yield* openRelease(directorySearchV2, 3);
+        const original = { ...offer, modelName: 'teamInvitation', version: 1 };
+        const omitted = { ...original, id: 'inv_omitted' };
+        const kept = { ...original, id: 'inv_saved' };
+        const updated = { ...original, role: 'admin' };
+        const late = { ...original, status: 'revoked' };
+        const returned = { ...omitted, expiresAt: 200 };
+        const replacement = [updated, kept];
+        const baseline = (
+          sourceIndex: number,
+          upserted: readonly IEncodedResourceShape[],
+        ) => [
+          {
+            _tag: 'Initial' as const,
+            sourceIndex,
+            changes: { upserted, deleted: [] },
+          },
+        ];
+        const delayed = [
+          {
+            _tag: 'Delta',
+            previousSourceIndex: 5,
+            sourceIndex: 7,
+            changes: {
+              upserted: [late],
+              deleted: [{ modelName: kept.modelName, id: kept.id }],
+            },
+          },
+          {
+            _tag: 'Delta',
+            previousSourceIndex: 7,
+            sourceIndex: 8,
+            changes: { upserted: [returned], deleted: [] },
+          },
+        ] as const;
+        const replay = {
+          execution: yield* Semaphore.make(1),
+          commitWithRecovery: identity,
+          source: 'pull' as const,
+        };
+        const chain = { db, key, registered, commitWithRecovery: identity };
+
+        // Both Search releases follow every finalized ServiceChain position.
+        const rows: IServiceCommandOccurrence[] = [];
+        for (const [owner, peer, inputs, currentOffers] of [
+          [earlier, current, baseline(5, [original, kept, omitted]), []],
+          [current, earlier, baseline(9, replacement), replacement],
+          [earlier, current, delayed, replacement],
+        ] as const) {
+          const { source, binding, repo, serviceRelease } = owner;
+          const { executeCommandOutbox } = selectionExecution({
+            db,
+            key,
+            repo,
+            serviceRelease,
+            managedRuntime,
+          });
+          yield* applyAggregateSelectionBatch({
+            ...chain,
+            executeCommandOutbox,
+            delivery: { binding, source, inputs },
+          });
+          const page = yield* readReplayCommandsPage(db, key, {
+            afterIndex: rows.length,
+          });
+          const admitted = page.rows.map(({ row }) => row);
+          expect(admitted).toHaveLength(inputs.length);
+          rows.push(...admitted);
+          yield* replayCommands({
+            ...replay,
+            db: peer.repo,
+            key: peer.key,
+            rows: admitted,
+          });
+          expect(yield* readOffers(current.repo)).toEqual(
+            currentOffers.map(resource => ({ aggregateId: 'red', resource })),
+          );
+        }
+
+        // Each ServiceVersionChain retains its own evaluation of those inputs.
+        expect(rows.map(row => row.serviceVersion)).toEqual([1, 2, 1, 1]);
+        for (const { key, repo } of [earlier, current]) {
+          const history = [];
+          for (const command of rows) {
+            const evaluated = yield* readEvaluatedCommand({
+              db: repo,
+              key,
+              serviceIndex: command.serviceIndex,
+              command,
+            });
+            if (command.serviceVersion !== key.serviceVersion) {
+              expect(evaluated).toMatchObject({
+                operations: [],
+                outcome: {
+                  _tag: 'Failure',
+                  finalizedAt: command.outcome?.finalizedAt,
+                  failure: { code: 'service-contract-unsupported' },
+                },
+              });
+            }
+            history.push(evaluated);
+          }
+          histories.set(key.serviceVersion, history);
+        }
+        for (const [release, expected] of [
+          [earlier, [late, returned]],
+          [current, replacement],
+        ] as const) {
+          const db = yield* openSearch;
+          yield* replayCommands({ ...replay, db, key: release.key, rows });
+          for (const actual of [release.repo, db]) {
+            expect(yield* readOffers(actual)).toEqual(
+              expected.map(resource => ({ aggregateId: 'red', resource })),
+            );
+          }
+        }
+      }).pipe(
+        Effect.provideService(ServiceChains, {
+          getRepo: () => Effect.die('Unexpected ServiceChain lookup'),
+        }),
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: ({ key }) =>
+            Effect.succeed({
+              getEvaluatedCommand: async ({ serviceIndex }) => ({
+                result: {
+                  _tag: 'Success',
+                  success:
+                    histories.get(key.serviceVersion)?.[serviceIndex - 1] ??
+                    null,
+                },
+                telemetry: { logs: [], spans: [], links: [] },
+              }),
+              getEvaluatedCommandPage: () =>
+                Promise.reject(new Error('Unexpected history page')),
+              getRepoTableRows: () =>
+                Promise.reject(new Error('Unexpected table read')),
+            }),
+        }),
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      );
+    },
   );
 });
