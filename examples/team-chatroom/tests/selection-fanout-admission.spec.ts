@@ -38,7 +38,7 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
-import { profileSpec } from './selectionFixtures.ts';
+import { profileSystem } from './selectionFixtures.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
@@ -92,6 +92,8 @@ const openUsers = Effect.gen(function* () {
     binding,
     source,
     registered,
+    publisher:
+      registered.aggregates.team?.actorVersions.invitationPublisher?.[1],
     key,
     store,
     resource: invitation,
@@ -146,6 +148,7 @@ const openOrganization = Effect.gen(function* () {
     actorVersion: 1,
     namespace: 'members',
   };
+  const registered = makeSystemSpec({ system: profileSystem });
   const store = yield* openSelectionStorage(aggregateChainDbConfig);
   const { commands, selectionAssignments } = aggregateChainDbConfig.schema;
   store.db
@@ -161,6 +164,8 @@ const openOrganization = Effect.gen(function* () {
     .run();
   return {
     binding,
+    publisher:
+      registered.services.users?.actorVersions.memberProfilePublisher?.[1],
     resource: {
       modelName: 'profile',
       version: 1,
@@ -187,7 +192,7 @@ const openOrganization = Effect.gen(function* () {
       return admitServiceSelection({
         db: store.db,
         key,
-        registered: profileSpec,
+        registered,
         commitWithRecovery,
         delivery: {
           source: { ...source, systemId: sourceSystemId },
@@ -421,10 +426,6 @@ describe('ServiceChain application of Team selections', () => {
             upserted: [{ ...invitation, requestedByUserId: null }],
           },
           {
-            name: 'undeclared attribute',
-            upserted: [{ ...invitation, private: true }],
-          },
-          {
             name: 'foreign upsert ID',
             upserted: [{ ...invitation, id: 'mem_offer' }],
           },
@@ -456,10 +457,8 @@ describe('ServiceChain application of Team selections', () => {
     'ServiceChain checks date and JSON columns before assigning the Team position',
     () =>
       Effect.gen(function* () {
-        const { registered, admit, history, assignments } = yield* openUsers;
-        const actor =
-          registered.aggregates.team?.actorVersions.invitationPublisher?.[1];
-        const model = actor?.exposedModels?.teamInvitation;
+        const { publisher, admit, history, assignments } = yield* openUsers;
+        const model = publisher?.exposedModels?.teamInvitation;
         assert.isDefined(model);
         // Extend this admission fixture with the wire forms retained by the source.
         Object.assign(
@@ -556,6 +555,22 @@ describe.each([
     laterInitial: true,
   },
 ])('$name selection admission', ({ open, retry, laterInitial }) => {
+  it.effect('refuses an initial selection without publisher opt-in', () =>
+    Effect.gen(function* () {
+      const { publisher, admit, history, assignments } = yield* open;
+      assert.isDefined(publisher);
+      Reflect.deleteProperty(publisher, 'subscribable');
+      const refusal = yield* Effect.exit<unknown, unknown, never>(
+        admit({ input: initial }),
+      );
+      expect(Exit.findErrorOption(refusal)).toMatchObject({
+        value: { code: 'selection-binding-mismatch' },
+      });
+      expect(history()).toEqual([]);
+      expect(assignments()).toEqual([]);
+    }),
+  );
+
   it.effect(
     'keeps the first assignment after a lost reply and admits the intervening delta once',
     () =>
@@ -734,6 +749,19 @@ describe.each([
               input: {
                 ...successor,
                 changes: { upserted: [wrongVersion], deleted: [] },
+              },
+            },
+            code: 'selection-binding-mismatch',
+          },
+          {
+            name: 'upsert with an unexposed attribute',
+            offer: {
+              input: {
+                ...successor,
+                changes: {
+                  upserted: [{ ...resource, private: true }],
+                  deleted: [],
+                },
               },
             },
             code: 'selection-binding-mismatch',

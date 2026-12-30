@@ -9,6 +9,7 @@ const db = sdk.makeQueryDbVersion({ models: { profile } });
 export const memberProfilePublisherV1 = server.makeActor({
   definition: server.defineServiceActor({ name: 'memberProfilePublisher' }),
   version: 1,
+  subscribable: true,
   db,
   exposedModels: { profile: exposed },
   selections: {

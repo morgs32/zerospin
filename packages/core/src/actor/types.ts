@@ -174,7 +174,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly guards: Readonly<Record<string, IAnyOwnerGuard | undefined>>;
   readonly __contractRequirements?: unknown;
   readonly exposedModels?: IAnyModels;
-  readonly subscribable?: K extends 'aggregate' ? true : never;
+  readonly subscribable?: true;
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,

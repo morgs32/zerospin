@@ -1,6 +1,6 @@
 ## Unreleased
 
-Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. To publish an Aggregate selection, declare `subscribable: true` on a read-only Actor and expose the exact source models. A Service pins the Aggregate definition, release and Actor under a namespace in `subscriptions`.
+Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. Both Aggregate and Service publishers now require `subscribable: true` on the read-only source Actor. Aggregate publishers expose the original models. Service publishers can limit fields and filter rows by the subscribing Aggregate ID. Pin the exact source definition, release and Actor under a namespace in `subscriptions`.
 
 Each Aggregate instance supplies its selection at enrollment and every subsequent change in commit order. The source retains each change until every subscriber that needs it has applied it successfully. Full Service reads return `{ aggregateId, resource }` with the original model name, version, ID, timestamps and attributes. Use `model.whereSource({ aggregateId, id })` to address one copy.
 

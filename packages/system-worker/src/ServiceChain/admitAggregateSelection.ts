@@ -13,7 +13,7 @@ import { readSelectionPosition } from '../commandOperations/selectionAssignments
 import {
   checkSelectionRetry,
   encodeSelectionPayload,
-  matchesActorSelection,
+  matchesAggregateSelection,
   resolveSelectionGrant,
   type AggregateSelectionAssignmentsSchema,
   type AggregateSelectionBatchSchema,
@@ -64,7 +64,7 @@ export const requireAggregateSelection = Effect.fn(
       registered.aggregates[binding.aggregateName]?.actorVersions[
         binding.actorName
       ]?.[binding.actorVersion];
-    if (!matchesActorSelection(actor, delivery.input)) {
+    if (!matchesAggregateSelection(actor, delivery.input)) {
       return yield* makeZerospinError('selection-binding-mismatch');
     }
   }

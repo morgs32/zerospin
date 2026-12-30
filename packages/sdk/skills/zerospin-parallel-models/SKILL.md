@@ -66,8 +66,12 @@ their recorded model operations. External observations become model data only
 through a recorded command continuation; running a provider request is not a
 model write.
 
-Declare `exposedModels` and `selections` on a read-only Actor without a
-Session, authentication, authorization or grants. On a consuming Service,
+For either subscription direction, set `subscribable: true` on the publishing
+Actor in `makeActor` or `upgradeActor`. Later Actor versions inherit the opt-in.
+Use a `*Publisher` name and declare `exposedModels` and `selections` without a
+Session, authentication, authorization, guards or grants. Aggregate publishers
+must expose the exact source model objects. Service publishers can use
+`makeLimitedModel` to expose fewer fields. On a consuming Service,
 declare `subscriptions: { organizations: { aggregate: organizationAggregate, version: 3, actor: directoryPublisherV1 } }`.
 On a consuming Aggregate, use
 `subscriptions: { profiles: { service: usersService, version: 1, actor: memberProfilePublisherV1 } }`.

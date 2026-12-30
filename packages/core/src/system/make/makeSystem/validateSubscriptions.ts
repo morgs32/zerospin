@@ -4,6 +4,7 @@ import { isSubscriptionActor } from '../../../actor/isSubscriptionActor.ts';
 import {
   aggregateDeclarations,
   serviceDeclarations,
+  type IPublisher,
 } from '../../../declaration/subscriptions.ts';
 import type { ISystem } from '../../types.ts';
 
@@ -18,7 +19,7 @@ type IRegisteredSubscription<
         [V in keyof RELEASES]: RELEASES[V] extends { actors: infer ACTORS }
           ? Record<FIELD, { name: N }> & {
               version: V;
-              actor: ACTORS[keyof ACTORS];
+              actor: Extract<ACTORS[keyof ACTORS], IPublisher>;
             }
           : never;
       }[keyof RELEASES]
@@ -57,11 +58,6 @@ export function validateSubscriptions(system: ISystem) {
           ) {
             throw new Error(
               `Service subscription ${name} requires the exact Actor ${aggregate.name}@${version}.${actor.name}@${actor.version}`,
-            );
-          }
-          if (actor.subscribable !== true) {
-            throw new Error(
-              `Service subscription ${name} requires subscribable: true on ${aggregate.name}@${version}.${actor.name}@${actor.version}`,
             );
           }
         },

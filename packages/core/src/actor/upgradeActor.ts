@@ -164,7 +164,6 @@ export function upgradeActor<
     from: ACTOR;
     version?: VERSION;
     subscribable?: ACTOR extends {
-      kind: 'aggregate';
       exposedModels: IAnyModels;
       authentication?: never;
     }

@@ -131,6 +131,7 @@ Suppose Users owns profiles and each Organization should see only its members. T
 export const memberProfilePublisherV1 = server.makeActor({
   definition: server.defineServiceActor({ name: 'memberProfilePublisher' }),
   version: 1,
+  subscribable: true,
   db,
   exposedModels: { profile: exposedProfile },
   selections: {

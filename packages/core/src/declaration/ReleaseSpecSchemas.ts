@@ -3,7 +3,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import { AccessDeclarationSchema } from '../actor/ActorAccessSchema.ts';
-import { isSubscriptionActor } from '../actor/isSubscriptionActor.ts';
+import { isBackgroundActor } from '../actor/isSubscriptionActor.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { CommandOperationSpecSchema } from '../contracts/ContractOperationsSchema.ts';
 import {
@@ -190,11 +190,10 @@ export function checkActorSpec(
   addressFields: readonly string[],
 ) {
   const fields = new Set(addressFields);
-  if (actor.subscribable && !fields.has('aggregateId')) {
-    return 'Only an Aggregate Actor can declare subscribable';
-  }
-  const subscription = isSubscriptionActor(actor);
-  if (subscription) fields.add('aggregateId');
+  const aggregatePublisher =
+    actor.subscribable && addressFields.includes('aggregateId');
+  const background = isBackgroundActor(actor);
+  if (background) fields.add('aggregateId');
   const identity = actor.authentication?.identity;
   if (
     fields.has('aggregateId') &&
@@ -210,7 +209,7 @@ export function checkActorSpec(
   });
   const all = { ...actor.contracts, ...actor.deprecated.contracts };
   if (
-    !subscription &&
+    !background &&
     (actor.subscribable ||
       (actor.exposedModels && !(actor.authentication && actor.session)))
   ) {
@@ -285,7 +284,7 @@ export function checkActorSpec(
       return 'Actor model is unavailable';
     }
     const exposed = exposedModels[name];
-    if (actor.subscribable && exposed && !isEqual(exposed, model)) {
+    if (aggregatePublisher && exposed && !isEqual(exposed, model)) {
       return 'A subscribable Actor must expose the exact Aggregate model';
     }
     if (exposed && !validProjection(exposed, model)) {
@@ -311,7 +310,7 @@ export function checkActorSpec(
   ) {
     return 'Invalid Actor selection';
   }
-  if (subscription) return true;
+  if (background) return true;
   if (actor.name === 'system') {
     return actor.authentication ||
       actor.session ||

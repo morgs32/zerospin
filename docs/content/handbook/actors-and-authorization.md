@@ -31,7 +31,9 @@ We recommend the `*Publisher` suffix for Aggregate and Service Actors that other
 | Team           | `actors.invitationPublisher`    | Users        | `subscriptions.teamInvitations` |
 | Users          | `actors.memberProfilePublisher` | Organization | `subscriptions.profiles`        |
 
-An Aggregate Actor with `subscribable: true` lets any Service release in the same System [subscribe to its selection](/reference/sdk#actor-subscriptions). The Service must declare the exact Aggregate release and Actor. Each Aggregate instance supplies the selected rows with every source field. Check that all those fields can be shared before opting in. The publisher has no user identity, Session or command authority and cannot be called through the direct or credential APIs.
+Set `subscribable: true` on the Aggregate or Service Actor to [publish its selection](/reference/sdk#actor-subscriptions). The consumer pins the exact source release and Actor in the same System. A publisher has no user identity, Session or command authority and cannot be called through the direct or credential APIs.
+
+An Aggregate publisher shares the selected rows from every instance with any subscribing Service. Check that every field on those rows can be shared before opting in.
 
 [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) separates three decisions.
 
@@ -39,7 +41,7 @@ An Aggregate Actor with `subscribable: true` lets any Service release in the sam
 2. The authenticated `account@1` Actor on Users selects invitations addressed to the user, invitations they answered and pending offers matching one of their verified email addresses. This selection controls the inbox and scopes the invitation reads in `respondToInvitation@1`.
 3. The caller chooses a Team and invitation from the inbox. Those IDs [address the offer](/reference/sdk#read-an-aggregate-subscription). The Actor binds `userId` from verified identity. Team’s `applyInvitationAction@1` checks the recipient, status and expiry against the current invitation before granting membership.
 
-In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), a Service Actor can expose a limited set of fields. Its selection can bind `sql.placeholder('aggregateId')` to the verified subscribing Aggregate instance. Neither direction needs a user token for background delivery.
+In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), a Service publisher can expose a limited set of fields. Its selection can bind `sql.placeholder('aggregateId')` to the verified subscribing Aggregate instance. Neither direction needs a user token for background delivery.
 
 ## Authenticate credentials on the server
 
@@ -293,7 +295,7 @@ Declare scoped error schemas at their actual use sites: `ContractError` for cont
 
 Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and `actors.system` may grant the same claims-free ordinary command. System callers supply every payload field. External implementations belong in the owner’s `external` map. An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate Agent-only command.
 
-Give every shared read and mutation an explicit selection, including write-only models, private models and deprecated commands. Use `db.findMany(model)` for all rows. Placeholders may reference string fields from the declared identity and, for Aggregates, `aggregateId`. The query for a public model may depend on a private relation. That relation stays private.
+Give every shared read and mutation an explicit selection, including write-only models, private models and deprecated commands. Use `db.findMany(model)` for all rows. Placeholders may reference string fields from the declared identity. Aggregate Actors and Service publishers can also use `aggregateId`. The query for a public model may depend on a private relation. That relation stays private.
 
 A Session can choose any subset of active grants, including none. Each chosen command must be able to read its declared fields and mutate its exact models within the selected public models. For example, a Session can select `sendMessage` while `reportAbuse` writes a private report and remains direct-only. Registration and Session locks carry exact versions and the protected field mapping.
 

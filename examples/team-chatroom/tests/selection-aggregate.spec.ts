@@ -106,23 +106,18 @@ describe('Team invitation subscriptions', () => {
           models,
           actors: { unpublished },
         });
-        const consumer = server.makeService({
-          definition: usersService,
-          version: 1,
-          models: {},
-          subscriptions: {
-            // @ts-expect-error An Aggregate Actor must opt in before a Service can subscribe.
-            invitations: { aggregate, version: 2, actor: unpublished },
-          },
-        });
         expect(() =>
-          server.makeSystem({
-            name: 'chatroom',
-            aggregates: { team: { releases: { 2: team } } },
-            services: { users: { releases: { 1: consumer } } },
+          server.makeService({
+            definition: usersService,
+            version: 1,
+            models: {},
+            subscriptions: {
+              // @ts-expect-error An Aggregate Actor must opt in before a Service can subscribe.
+              invitations: { aggregate, version: 2, actor: unpublished },
+            },
           }),
         ).toThrow(
-          'Service subscription invitations requires subscribable: true on team@2.unpublished@1',
+          'Subscription invitations requires subscribable: true on unpublished@1',
         );
         const refusal = yield* Effect.exit(
           readEnrolledSelection({

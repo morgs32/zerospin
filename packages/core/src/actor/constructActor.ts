@@ -29,7 +29,7 @@ import {
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
 import { serializeAccessSchema } from './ActorAccessSchema.ts';
-import { isSubscriptionActor } from './isSubscriptionActor.ts';
+import { isBackgroundActor } from './isSubscriptionActor.ts';
 import type { IAccessSchema } from './types.ts';
 
 class ActorRelease {
@@ -94,10 +94,10 @@ const ActorFields = {
     Schema.Record(Schema.NonEmptyString, AggregateReleaseSchema),
   ),
   exposedModels: Schema.optionalKey(ExposedModelsSchema),
+  subscribable: Schema.optionalKey(Schema.Literal(true)),
 };
 const AggregateProps = Schema.Struct({
   ...ActorFields,
-  subscribable: Schema.optionalKey(Schema.Literal(true)),
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isAggregateContract)),
   ),
@@ -231,7 +231,7 @@ function captureActor(props: {
     'subscribable' in decoded ||
     (decoded.exposedModels && !(authentication && session))
   ) {
-    if (!isSubscriptionActor(captured)) {
+    if (!isBackgroundActor(captured)) {
       throw new Error('Subscription requires a read-only Actor');
     }
     return captured;

@@ -56,7 +56,6 @@ export const readEnrolledSelection = Effect.fn('readEnrolledSelection')(
     const actor = release.actors[selection.actorName];
     if (
       !isSubscriptionActor(actor) ||
-      (actor.kind === 'aggregate' && actor.subscribable !== true) ||
       actor.version !== selection.actorVersion
     ) {
       return yield* makeZerospinError('selection-binding-mismatch');

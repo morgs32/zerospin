@@ -36,7 +36,11 @@ export function validateDeclarationMetadata(system: ISystem): void {
       canonicalModels: actor.db.models,
     });
     mapValues(exposedModels, (model, name) => {
-      if (actor.subscribable && model !== actor.db.models[name]) {
+      if (
+        actor.kind === 'aggregate' &&
+        actor.subscribable &&
+        model !== actor.db.models[name]
+      ) {
         throw new Error(
           `Actor ${actor.name} must expose the exact Aggregate model ${name}`,
         );

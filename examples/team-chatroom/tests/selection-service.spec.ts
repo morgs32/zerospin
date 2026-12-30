@@ -1,37 +1,74 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeAggregateSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
+import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 
+import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
+import { memberProfilePublisherV2 } from './selection/memberProfilePublisherV2.ts';
+import { organization } from './selection/organizationV1.ts';
+import { users } from './selection/profileServiceV1.ts';
 import { profileSpec } from './selectionFixtures.ts';
 
-const users = sdk.defineService({ name: 'users' });
 const team = sdk.defineAggregate({ name: 'team' });
-const source = sdk.makeLimitedModel({
-  definition: { name: 'profile', abbreviation: 'pro' },
-  version: 1,
-  attributes: { username: sdk.primitives.text({ unique: true }) },
-  indexes: [],
-});
-const db = sdk.makeQueryDbVersion({ models: { profile: source } });
-const memberProfilePublisherV3 = server.makeActor({
-  definition: server.defineServiceActor({ name: 'memberProfilePublisher' }),
-  version: 3,
-  db,
-  exposedModels: db.models,
-  selections: { profile: db.findMany(source) },
-});
-const first = server.makeAggregate({
-  definition: team,
-  version: 1,
-  actors: {},
-  subscriptions: {
-    members: { service: users, version: 2, actor: memberProfilePublisherV3 },
-  },
-});
 
 describe('Service selection subscriptions', () => {
+  it('inherits the Service publisher opt-in on upgrade', () => {
+    const next = server.upgradeActor({ from: memberProfilePublisherV1 });
+    expect(next.subscribable).toBe(true);
+  });
+
+  it('refuses a read-only Service Actor without opt-in', () => {
+    expect(() =>
+      server.makeAggregate({
+        definition: team,
+        version: 1,
+        actors: {},
+        subscriptions: {
+          members: {
+            service: users,
+            version: 2,
+            // @ts-expect-error A Service Actor must opt in before an Aggregate can subscribe.
+            actor: memberProfilePublisherV2,
+          },
+        },
+      }),
+    ).toThrow(
+      'Subscription members requires subscribable: true on memberProfilePublisher@2',
+    );
+  });
+
+  it.effect('refuses a retained selection on the unpublished version', () =>
+    Effect.gen(function* () {
+      const { models } = memberProfilePublisherV2.db;
+      const release = server.makeService({
+        definition: users,
+        version: 2,
+        models,
+        actors: { memberProfilePublisher: memberProfilePublisherV2 },
+      });
+      const refusal = yield* Effect.exit(
+        readEnrolledSelection({
+          db: yield* openHarnessDb(makeResourceDbConfig({ models })),
+          release,
+          selection: {
+            aggregateId: 'red',
+            actorName: 'memberProfilePublisher',
+            actorVersion: 2,
+          },
+        }),
+      );
+      expect(Exit.findErrorOption(refusal)).toMatchObject({
+        value: { code: 'selection-binding-mismatch' },
+      });
+    }),
+  );
+
   it('pins the Aggregate grant as a dependency of the source Service', () => {
     expect(
       getReleaseDependencies(profileSpec, {
@@ -49,7 +86,24 @@ describe('Service selection subscriptions', () => {
     ]);
   });
 
-  it('keeps the bound Service selection read-only through Aggregate upgrades', () => {
+  it('opts in on Service Actor upgrade and keeps the selection read-only through Aggregate upgrades', () => {
+    const memberProfilePublisherV3 = server.upgradeActor({
+      from: memberProfilePublisherV2,
+      subscribable: true,
+    });
+    expect(memberProfilePublisherV3.subscribable).toBe(true);
+    const first = server.makeAggregate({
+      definition: team,
+      version: 1,
+      actors: {},
+      subscriptions: {
+        members: {
+          service: users,
+          version: 2,
+          actor: memberProfilePublisherV3,
+        },
+      },
+    });
     const { profile } = sdk.serviceSelectionModels(
       'members',
       memberProfilePublisherV3.exposedModels,
@@ -88,8 +142,8 @@ describe('Service selection subscriptions', () => {
   it('refuses a caller-selected Aggregate ID and using a subscribed model as a source', () => {
     const forged = {
       service: users,
-      version: 2,
-      actor: memberProfilePublisherV3,
+      version: 1,
+      actor: memberProfilePublisherV1,
       aggregateId: 'beacon',
     };
     expect(() =>
@@ -100,7 +154,7 @@ describe('Service selection subscriptions', () => {
         subscriptions: { members: forged },
       }),
     ).toThrow('aggregateId');
-    const { profile } = first.subscriptions.members;
+    const { profile } = organization.subscriptions.members;
     expect(() =>
       sdk.serviceSelectionModels('copy', { members_profile: profile }),
     ).toThrow('Expected a canonical exposed model');
@@ -127,8 +181,8 @@ describe('Service selection subscriptions', () => {
         subscriptions: {
           members: {
             service: users,
-            version: 2,
-            actor: memberProfilePublisherV3,
+            version: 1,
+            actor: memberProfilePublisherV1,
           },
         },
         contracts: { write },

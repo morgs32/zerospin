@@ -12,7 +12,7 @@ import { readSelectionPosition } from '../commandOperations/selectionAssignments
 import {
   checkSelectionRetry,
   encodeSelectionPayload,
-  matchesActorSelection,
+  matchesServiceSelection,
   resolveSelectionGrant,
   type ServiceSelectionAssignmentsSchema,
   type ServiceSelectionDeliverySchema,
@@ -62,7 +62,7 @@ export const requireServiceSelection = Effect.fn(
       registered.services[binding.serviceName]?.actorVersions[
         binding.actorName
       ]?.[binding.actorVersion];
-    if (!matchesActorSelection(actor, delivery.input)) {
+    if (!matchesServiceSelection(actor, delivery.input)) {
       return yield* makeZerospinError('selection-binding-mismatch');
     }
   }

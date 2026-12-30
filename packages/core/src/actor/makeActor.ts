@@ -107,7 +107,7 @@ export function makeActor<
     :
         | (IUnauthenticated & {
             exposedModels: IAnyModels;
-            subscribable?: K extends 'aggregate' ? SUBSCRIBABLE : never;
+            subscribable?: SUBSCRIBABLE;
             contracts?: never;
             deprecated?: never;
             guards?: never;

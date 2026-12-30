@@ -93,9 +93,11 @@ version in that release. External implementations belong only in
 
 ## Actor subscriptions
 
-A subscription gives one release read-only access to every model exposed by a [background Actor](/handbook/actors-and-authorization#publish-to-other-releases) in the same System. Choose a name other than `system`. Declare at least one `exposedModels` entry and a whole-row `db.findMany` selection for each exposed model. Omit `authentication`, `authorize`, `accessSchema`, `aggregateApis`, `session`, guards and active or deprecated command grants.
+A subscription gives one release read-only access to every model exposed by a [background Actor](/handbook/actors-and-authorization#publish-to-other-releases) in the same System. Set `subscribable: true` on the publishing Actor in `server.makeActor` for either direction. You can also opt in with `server.upgradeActor`. Later Actor versions inherit the opt-in.
 
-**Aggregate to Service.** Set `subscribable: true` in `server.makeActor` on the Aggregate. `upgradeActor` inherits the opt-in. Use the exact Aggregate model object in both `db` and `exposedModels`. You can filter which rows the Actor selects. Substituting a `makeLimitedModel` projection or a separately constructed copy of the original model fails `makeSystem` validation.
+Choose a name other than `system`. Declare at least one `exposedModels` entry and a whole-row `db.findMany` selection for each exposed model. Omit `authentication`, `authorize`, `accessSchema`, `aggregateApis`, `session`, guards and active or deprecated command grants.
+
+**Aggregate to Service.** Use the exact Aggregate model object in both `db` and `exposedModels`. You can filter which rows the Actor selects. Substituting a `makeLimitedModel` projection or a separately constructed copy of the original model fails `makeSystem` validation.
 
 In [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection), Team release 2 registers `invitationPublisherV1` as `actors.invitationPublisher`. Users release 1 subscribes to every instance of that Team release through `server.makeService`.
 
@@ -105,7 +107,7 @@ subscriptions: {
 },
 ```
 
-**Service to Aggregate.** Omit `subscribable` on the Service Actor. It can use `makeLimitedModel` to expose fewer fields and `sql.placeholder('aggregateId')` to select rows for the verified subscribing Aggregate instance. For example, [Organization](/handbook/aggregates-and-services#subscribe-to-a-service-selection) declares this entry in `server.makeAggregate`.
+**Service to Aggregate.** A Service publisher can use `makeLimitedModel` to expose fewer fields and `sql.placeholder('aggregateId')` to select rows for the verified subscribing Aggregate instance. For example, [Organization](/handbook/aggregates-and-services#subscribe-to-a-service-selection) declares this entry in `server.makeAggregate`.
 
 ```ts
 subscriptions: {

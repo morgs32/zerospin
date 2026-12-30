@@ -101,7 +101,7 @@ function matchesPublisherRow(shape: IEncodedShape, row: unknown) {
   return matches(row);
 }
 
-export function matchesActorSelection(
+export function matchesAggregateSelection(
   actor: IActorSpec | undefined,
   input: ISelectionInput,
 ) {
@@ -111,17 +111,37 @@ export function matchesActorSelection(
   const selectedModel = ({ modelName, id }: IRef) => {
     const model = exposed[modelName];
     if (!model || !Object.hasOwn(exposed, modelName)) return;
-    if (actor.subscribable && !id.startsWith(`${model.abbreviation}_`)) return;
+    if (!id.startsWith(`${model.abbreviation}_`)) return;
     return model;
   };
   if (!deleted.every(selectedModel)) return false;
   return upserted.every(row => {
     const model = selectedModel(row);
     if (!model || model.version !== row.version) return false;
-    const shape = model.propertiesShape;
-    if (actor.subscribable) return matchesPublisherRow(shape, row);
-    // A Service Actor may expose a limited projection.
-    return Object.keys(row).every(field => Object.hasOwn(shape, field));
+    return matchesPublisherRow(model.propertiesShape, row);
+  });
+}
+
+export function matchesServiceSelection(
+  actor: IActorSpec | undefined,
+  input: ISelectionInput,
+) {
+  if (!isSubscriptionActor(actor)) return false;
+  const exposed = actor.exposedModels;
+  const { upserted, deleted } = input.changes;
+  if (!deleted.every(ref => Object.hasOwn(exposed, ref.modelName))) {
+    return false;
+  }
+  return upserted.every(row => {
+    // Service publishers can project a subset of the source fields.
+    const model = exposed[row.modelName];
+    return (
+      Object.hasOwn(exposed, row.modelName) &&
+      model?.version === row.version &&
+      Object.keys(row).every(field =>
+        Object.hasOwn(model.propertiesShape, field),
+      )
+    );
   });
 }
 

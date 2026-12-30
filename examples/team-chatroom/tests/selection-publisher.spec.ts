@@ -11,29 +11,57 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-describe('Portable invitation publisher', () => {
-  it('requires the publisher opt-in on the registered Team Actor', () => {
-    const spec = server.makeSystemSpec({ system });
-    const actor = spec.aggregates.team?.actorVersions.invitationPublisher?.[1];
-    assert(actor);
-    const decode = Schema.decodeUnknownSync(SystemSpecSchema);
-    expect(() => decode(spec)).not.toThrow();
-    Reflect.deleteProperty(actor, 'subscribable');
-    expect(() => decode(spec)).toThrow(
-      'Service subscription teamInvitations must match its exact Aggregate Actor',
+import { profileService } from './selection/profileServiceV1.ts';
+import { profileSystem } from './selectionFixtures.ts';
+
+describe('Portable subscription publishers', () => {
+  const teamSpec = server.makeSystemSpec({ system });
+  const usersSpec = server.makeSystemSpec({ system: profileSystem });
+  it.each([
+    {
+      publisher: 'Team',
+      spec: teamSpec,
+      actor: teamSpec.aggregates.team?.actorVersions.invitationPublisher?.[1],
+      reason:
+        'Service subscription teamInvitations must match its exact Aggregate Actor',
+    },
+    {
+      publisher: 'Users',
+      spec: usersSpec,
+      actor:
+        usersSpec.services.users?.actorVersions.memberProfilePublisher?.[1],
+      reason:
+        'Aggregate subscription members must match its exact Service Actor',
+    },
+  ])(
+    'requires the opt-in on the registered $publisher Actor',
+    ({ spec, actor, reason }) => {
+      assert(actor);
+      expect(actor.subscribable).toBe(true);
+      const decode = Schema.decodeUnknownSync(SystemSpecSchema);
+      expect(() => decode(spec)).not.toThrow();
+      Reflect.deleteProperty(actor, 'subscribable');
+      expect(() => decode(spec)).toThrow(reason);
+    },
+  );
+
+  it('allows a Service publisher to expose a limited profile', () => {
+    expect(Schema.is(ReleaseSpecSchema)(makeReleaseSpec(profileService))).toBe(
+      true,
     );
   });
 
   it.each([
-    ['admin', teamV2, 'Subscription requires a read-only Actor'],
-    ['account', usersV1, 'Only an Aggregate Actor can declare subscribable'],
-  ] as const)('rejects publisher opt-in on %s', (name, release, reason) => {
+    ['admin', teamV2],
+    ['account', usersV1],
+    ['system', profileService],
+  ] as const)('rejects publisher opt-in on %s', (name, release) => {
     const spec = makeReleaseSpec(release);
     const actor = spec.actors[name];
     assert(actor);
     Object.assign(actor, { subscribable: true });
     expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(spec)).toThrow(
-      reason,
+      'Subscription requires a read-only Actor',
     );
   });
 

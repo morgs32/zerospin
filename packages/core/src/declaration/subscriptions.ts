@@ -5,7 +5,10 @@ import {
   AggregateActorReleaseSchema,
   ServiceActorReleaseSchema,
 } from '../actor/constructActor.ts';
-import { isSubscriptionActor } from '../actor/isSubscriptionActor.ts';
+import {
+  isBackgroundActor,
+  isSubscriptionActor,
+} from '../actor/isSubscriptionActor.ts';
 import { isAggregateDefinition } from '../aggregate/defineAggregate.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
@@ -36,23 +39,19 @@ export const ServiceSubscriptionSchema = Schema.Struct({
   actor: ServiceActorReleaseSchema,
 });
 
-type IBackgroundActor = {
+export type IPublisher = {
+  readonly subscribable: true;
   readonly exposedModels: IAnyModels;
   readonly authentication?: never;
 };
 export type IAggregateSubscriptions = Readonly<
   Record<
     string,
-    typeof AggregateSubscriptionSchema.Type & {
-      actor: IBackgroundActor & { readonly subscribable: true };
-    }
+    typeof AggregateSubscriptionSchema.Type & { actor: IPublisher }
   >
 >;
 export type IServiceSubscriptions = Readonly<
-  Record<
-    string,
-    typeof ServiceSubscriptionSchema.Type & { actor: IBackgroundActor }
-  >
+  Record<string, typeof ServiceSubscriptionSchema.Type & { actor: IPublisher }>
 >;
 
 // Retain exact source references for composition and the authored declarations
@@ -89,12 +88,15 @@ export function bindSubscriptions(
 ) {
   return Object.freeze(
     mapValues(sources, ({ actor }, name) => {
-      if (!isSubscriptionActor(actor)) {
+      if (isSubscriptionActor(actor)) return select(name, actor.exposedModels);
+      if (!isBackgroundActor(actor)) {
         throw new Error(
           `Subscription ${name} requires a read-only Actor without user authentication`,
         );
       }
-      return select(name, actor.exposedModels);
+      throw new Error(
+        `Subscription ${name} requires subscribable: true on ${actor.name}@${actor.version}`,
+      );
     }),
   );
 }

@@ -578,8 +578,7 @@ function matchesSubscription(props: {
   const actor = provider?.actorVersions[actorName]?.[actorVersion];
   if (
     release?.actors[actorName] !== actorVersion ||
-    !isSubscriptionActor(actor) ||
-    ('aggregateName' in source && !actor.subscribable)
+    !isSubscriptionActor(actor)
   ) {
     return false;
   }
