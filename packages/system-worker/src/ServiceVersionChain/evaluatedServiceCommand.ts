@@ -1,7 +1,7 @@
 import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { RetainedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
-import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeAppliedOperation';
+import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeOperation';
 import { PublicFailureSchema } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';

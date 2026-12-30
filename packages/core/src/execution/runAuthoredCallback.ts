@@ -6,6 +6,10 @@ import {
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 
+import { UnrecordedFact } from '../actor/Unrecorded.ts';
+import { commandCallbackFailureCodes } from '../contracts/commandRefusalCodes.ts';
+import { isStoredReadFailure } from '../drizzle/fenceTransaction.ts';
+
 /** A Cause with no Fail reasons carries no typed callback error. */
 export function isNonFailureCause<E>(
   cause: Cause.Cause<E>,
@@ -33,7 +37,7 @@ export function runAuthoredCallback<
   ) => Effect.Effect<BUSINESS, VALIDATION_ERROR>;
 }): Effect.Effect<A, E | IZerospinError<CODE> | BUSINESS | VALIDATION_ERROR, R>;
 
-/** Normalize one authored framework refusal; business codecs and complete non-failure Causes retain their owners. */
+/** Normalize one authored refusal or command callback exception. Preserve composite and interrupted causes. */
 export function runAuthoredCallback<
   A,
   E,
@@ -62,28 +66,35 @@ export function runAuthoredCallback<
         never,
         E | IZerospinError<CODE> | BUSINESS | VALIDATION_ERROR
       > => {
-        if (isNonFailureCause(cause)) {
-          return Effect.failCause(cause);
-        }
         // A composite cannot identify one business refusal. Propagate every reason
         // unchanged so the enclosing execution policy retains the complete Cause.
         if (cause.reasons.length !== 1) {
           return Effect.failCause(cause);
         }
         const reason = cause.reasons[0];
-        if (reason === undefined || !Cause.isFailReason(reason)) {
-          return Effect.failCause(cause);
-        }
-        const failure = reason.error;
-        if (
-          validateBusinessFailure !== undefined &&
-          typeof failure === 'object' &&
-          failure !== null &&
-          'scope' in failure
+        if (reason === undefined) return Effect.failCause(cause);
+        if (Cause.isFailReason(reason)) {
+          const failure = reason.error;
+          if (
+            validateBusinessFailure !== undefined &&
+            typeof failure === 'object' &&
+            failure !== null &&
+            'scope' in failure
+          ) {
+            return validateBusinessFailure(failure).pipe(
+              Effect.flatMap(Effect.fail),
+            );
+          }
+        } else if (
+          !Cause.isDieReason(reason) ||
+          !commandCallbackFailureCodes.includes(code) ||
+          isStoredReadFailure(reason) ||
+          reason.defect instanceof UnrecordedFact ||
+          Cause.isAsyncFiberError(reason.defect)
         ) {
-          return validateBusinessFailure(failure).pipe(
-            Effect.flatMap(Effect.fail),
-          );
+          // Adapters and authorization have their own recovery policy. The
+          // enclosing evaluation classifies missing facts and suspension.
+          return Effect.failCause(cause);
         }
         return Effect.fail(
           makeZerospinError({

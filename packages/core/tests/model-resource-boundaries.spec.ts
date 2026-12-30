@@ -23,7 +23,10 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActorContractReadDb';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { scopeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
+import {
+  makeContractReadDb,
+  scopeContractReadDb,
+} from '@zerospin/core/contracts/make/makeContractReadDb';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
@@ -524,6 +527,40 @@ describe('Persisted model references', () => {
         Parameters<typeof db.query.cartItem.findMany>[0]
       >;
       assert<Equals<Extract<keyof IQuery, 'with'>, never>>();
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  it('keeps same-ID items from separate Aggregates distinct in a mock Service Session', async () => {
+    allowOnlyLocalSqliteWasm();
+    const definition = makeServiceSessionDefinition({
+      identity: makeIdentity({ userId: primitives.text() }),
+      ...guest,
+      ...service,
+      models: {},
+      aggregateModels: incomplete,
+    });
+    const items = ['one', 'two'].map(aggregateId => ({
+      aggregateId,
+      resource: {
+        ...resources.cartItem[0]!,
+        modelName: 'cartItem',
+        version: 1,
+      } as const,
+    }));
+    const session = makeMockServiceSession({
+      definition,
+      identity: { userId: 'reader' },
+      resources: { cartItem: items },
+    });
+    try {
+      await session.initialize();
+      const { db } = session.store.getState().initialized!;
+      const reads = makeContractReadDb({ db, ...definition });
+      const rows = Effect.runSync(reads.findMany(cartItemV1));
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(expect.arrayContaining(items));
     } finally {
       await session.dispose();
     }
@@ -1539,7 +1576,7 @@ describe('Scheduled Agent commands', () => {
           models: { folder: { model: folderV1, fields: ['label'] } },
           operations: { update: folderV1.operations.update },
           program: Effect.fn(function* ({ payload, db, operations }) {
-            if (!available) throw new Error('temporarily unavailable');
+            if (!available) return yield* Effect.interrupt;
             evaluated.push(payload);
             const row = yield* db.findFirst(folderV1, {
               where: { id: { eq: payload.resourceId } },
@@ -1633,8 +1670,9 @@ describe('Scheduled Agent commands', () => {
         available = false;
         const interrupted = yield* Effect.exit(harness.flush());
         expect(
-          Exit.isFailure(interrupted) && Cause.squash(interrupted.cause),
-        ).toMatchObject({ message: 'temporarily unavailable' });
+          Exit.isFailure(interrupted) &&
+            Cause.hasInterruptsOnly(interrupted.cause),
+        ).toBe(true);
         available = true;
         const conflict = yield* Effect.flip(
           harness.push({

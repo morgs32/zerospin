@@ -171,8 +171,8 @@ export const executeStandaloneCommand = makeFn(
     };
   }).pipe(Effect.scoped);
 
-  // 3 — Only declared refusals and recognized model conflicts close this
-  // position. Storage failures must abort the outer transaction for retry.
+  // 3 — Authored failures and model conflicts close this position after rollback.
+  // Storage failures must abort the outer transaction for retry.
   const exit = yield* Effect.exit(execution);
   let failure: IFailure | null = null;
   if (Exit.isFailure(exit)) {

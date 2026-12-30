@@ -86,6 +86,8 @@ export type IAppliedOperation = IAnyOperation &
   Readonly<{
     appliedAt: Date;
     previousUpdatedAt: Date | null;
+    encodedAttributes: Readonly<Record<string, unknown>> | null;
+    encodedBefore: Readonly<Record<string, unknown>> | null;
     inverseOperation: IInverseOperation | null;
   }>;
 export type IAnyContracts = Readonly<Record<string, IContractRelease>>;
@@ -166,19 +168,6 @@ export type IEncodedOperation = Readonly<{
   resourceId: string;
   operationName: IOperationName;
   body: string;
-}>;
-/** Encoded applied operation at persistence, ledger, and rollback boundaries. */
-export type IEncodedAppliedOperation = Readonly<{
-  commandId: string;
-  operationIndex: number;
-  modelName: string;
-  modelVersion: number;
-  resourceId: string;
-  operationName: IOperationName;
-  body: string;
-  appliedAt: Date;
-  previousUpdatedAt: Date | null;
-  inverseOperation: string;
 }>;
 type IContractOwnerScope<OWNER_SCOPE> = OWNER_SCOPE extends {
   aggregateId?: never;

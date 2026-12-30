@@ -3,7 +3,6 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { encodeOperation } from '@zerospin/core/contracts/encodeAppliedOperation';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
@@ -32,7 +31,6 @@ import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
-import * as Struct from 'effect/Struct';
 import {
   afterEach,
   assert,
@@ -645,17 +643,6 @@ testGameReplay(
               square: 0,
             }),
           };
-          const modelOperation = yield* encodeOperation({
-            commandId: x.id,
-            operationIndex: 0,
-            operation: {
-              operationName: 'update',
-              model: release.models.game,
-              modelVersion: 1,
-              resourceId: 'gam_replay',
-              body: { attributes: { board: 'X........' } },
-            },
-          });
           const frozen = yield* playExternalOMoveDefinitionV1.externalOperation
             .make({ payload: { id: 'gam_replay', board: 'X........' } })
             .pipe(
@@ -672,7 +659,14 @@ testGameReplay(
             ...x,
             outcome,
             operations: [
-              Struct.omit(modelOperation, ['commandId']),
+              {
+                operationIndex: 0,
+                operationName: 'update',
+                modelName: 'game',
+                modelVersion: 1,
+                resourceId: 'gam_replay',
+                body: JSON.stringify({ attributes: { board: 'X........' } }),
+              },
               {
                 operationName: 'external',
                 ...frozen,
@@ -1291,7 +1285,7 @@ testAccountV2.each([
   'rejects a conflicting original Aggregate %s after compaction',
   async (field, change) => {
     const { source, repo } = await openAggregateReservations();
-    using session = await observeBooker(booker.nodeId);
+    using _session = await observeBooker(booker.nodeId);
     const admission = await source.admitFromAggregateNode({
       commands: [{ ...reserveInput, payload: firstSlot }],
     });

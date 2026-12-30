@@ -1,5 +1,5 @@
 import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
-import { encodeOperation } from '@zerospin/core/contracts/encodeAppliedOperation';
+import { encodeOperation } from '@zerospin/core/contracts/encodeOperation';
 import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
 import * as Struct from 'effect/Struct';
@@ -23,11 +23,8 @@ export const applyAggregateOperationsTx = makeFn(
   const operations: IEvaluatedAggregateOperation[] = [];
   for (const prepared of output) {
     if (prepared.kind === 'command') {
-      operations.push({
-        operationName: 'command',
-        operationIndex: prepared.operationIndex,
-        command: prepared.command,
-      });
+      const { kind: _kind, ...recorded } = prepared;
+      operations.push({ operationName: 'command', ...recorded });
       continue;
     }
     if (prepared.kind === 'external') {
@@ -38,13 +35,13 @@ export const applyAggregateOperationsTx = makeFn(
       continue;
     }
     const { operation, operationIndex } = prepared;
-    yield* applyOperationTx({
+    const applied = yield* applyOperationTx({
       tx,
       operation,
       appliedAt: finalizedAt,
     });
     const encoded = yield* encodeOperation({
-      operation,
+      operation: applied,
       commandId: command.id,
       operationIndex,
     });

@@ -1,4 +1,3 @@
-import { mapParseError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
@@ -225,14 +224,10 @@ const netChanges = Effect.fn('nodePredictionChanges')(function* (props: {
       if (typeof id !== 'string') throw new Error('Missing Node resource ID');
       const key = rowKey({ modelName, id });
       if (prior.has(key)) continue;
-      const row = change.before
-        ? yield* model.table.encodeRow(change.before).pipe(
-            mapParseError({
-              code: 'node-resource-invalid',
-              prefix: 'Invalid resource before Node prediction',
-            }),
-          )
-        : undefined;
+      const row = change.encodedBefore;
+      if (change.before && !row) {
+        throw new Error('Missing prior encoded Node resource');
+      }
       prior.set(key, {
         ref: { modelName, id },
         previous: row && makeResourceFromEncodedRow(row, model),

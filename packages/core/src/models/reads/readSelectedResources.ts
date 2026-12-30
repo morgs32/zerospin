@@ -10,7 +10,7 @@ import type { ISelectionDb } from '../makeSelection.ts';
 import { ResourceEnvelopeJsonCodec } from '../ResourceEnvelopeJsonCodec.ts';
 import type { IAnyModels, IEncodedResourceShape } from '../types.ts';
 
-/** Read and encode the selected resources from the current resource tables. */
+/** Validate only the exposed columns and forward their stored encodings. */
 export const readSelectedResources = Effect.fn('readSelectedResources')(
   function* ({
     db,
@@ -37,27 +37,18 @@ export const readSelectedResources = Effect.fn('readSelectedResources')(
         key: resource.modelName,
         recordKind: 'actor exposed models',
       });
-      const decodedResource = yield* Schema.decodeUnknownEffect(
+      const encoded = mapValues(
+        model.propertiesShape,
+        (_descriptor, field) => resource[String(field)],
+      );
+      yield* Schema.decodeUnknownEffect(
         makeEffectSchema(model.propertiesShape),
-      )(
-        mapValues(
-          model.propertiesShape,
-          (_descriptor, field) => resource[String(field)],
-        ),
-      ).pipe(
+      )(encoded).pipe(
         Effect.flatMap(row =>
           Schema.decodeUnknownEffect(Schema.toType(model.resourceJsonCodec))(
             row,
           ),
         ),
-        mapParseError({
-          code: 'projection-projected-resource-invalid',
-          prefix: 'Invalid selected resource',
-        }),
-      );
-      const encoded = yield* Schema.encodeEffect(
-        makeEffectSchema(model.propertiesShape),
-      )(decodedResource).pipe(
         mapParseError({
           code: 'projection-projected-resource-invalid',
           prefix: 'Invalid selected resource',

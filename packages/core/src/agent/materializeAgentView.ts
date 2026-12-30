@@ -1,11 +1,10 @@
-import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { and, asc, eq, lte, ne, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues, pick } from 'es-toolkit';
 
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
-import { boundOperationCodecs } from '../contracts/operationCodecs.ts';
 import { prepareBoundReplayAppliedOperation } from '../contracts/prepareReplayAppliedOperation.ts';
 import type { IEncodedOperation, IServiceCommand } from '../contracts/types.ts';
 import { makeDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
@@ -66,9 +65,10 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
         [
           projection.modelName,
           {
-            validate: Schema.decodeUnknownSync(
-              Schema.toEncoded(projection.table.codec),
-            ),
+            validate(row: Record<string, unknown>) {
+              Schema.decodeUnknownSync(projection.table.codec)(row);
+              return row;
+            },
             model: projection.model,
             table: config.schema[projection.modelName]!,
             fields: Object.keys(projection.table.shape),
@@ -191,18 +191,10 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
         return true;
       }
 
-      const attributes =
+      const patch =
         operation.operationName === 'move'
           ? { [operation.body.property]: operation.body.nextId }
-          : operation.body.attributes;
-      const patch = yield* Schema.encodeUnknownEffect(
-        boundOperationCodecs(operation).rowPatch,
-      )(attributes).pipe(
-        mapParseError({
-          code: 'failed-to-encode-update-attributes',
-          prefix: 'Invalid Agent projection attributes',
-        }),
-      );
+          : operation.encodedAttributes;
       const row: Record<string, unknown> = {
         ...patch,
         updatedAt: finalizedAt,
@@ -238,8 +230,7 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
     function* (props: { tx: ITx; command: IAgentEvaluation }) {
       const { tx, command } = props;
       const { operations, outcome, origin } = command;
-      // Agent Workers receive the published evaluation without its owner
-      // executable. Only an imported selection supplies publisher timestamps.
+      // Agent Workers receive the published evaluation without its owner executable.
       const preserveSourceTime = origin === 'selection';
       const touched = new Map<string, Set<string>>();
       let previousIndex = -1;

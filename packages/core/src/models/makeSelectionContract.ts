@@ -9,6 +9,7 @@ import { makeContract } from '../contracts/make/makeContract.ts';
 import { modelOperationDefinitions } from '../contracts/modelOperationDefinitions.ts';
 
 import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
+import { restoreEncodedFields } from './restoreEncodedFields.ts';
 import { selectionCommandPayload } from './selectionInput.ts';
 import { aggregateSelectionRange, whereSource } from './selectionModels.ts';
 import type { IAnyModels, IModel, IModelOperations } from './types.ts';
@@ -136,6 +137,10 @@ export function makeSelectionContract<
         const operation = {
           resourceId,
           attributes,
+          encodedAttributes: restoreEncodedFields(model, {
+            encoded: resource,
+            decoded: attributes,
+          }),
           sourceTime: pick(decoded, ['createdAt', 'updatedAt']),
         };
         const current = yield* db.findFirst(model, { where });

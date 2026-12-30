@@ -1,9 +1,9 @@
 import { UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
 import { checkActorWrites } from '@zerospin/core/contracts/checkActorWrites';
+import { commandRefusalCodes } from '@zerospin/core/contracts/commandRefusalCodes';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeBusinessFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { modelOperationConflictCodes } from '@zerospin/core/contracts/modelOperationConflictCodes';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { resolveModels } from '@zerospin/core/models/selectionModels';
@@ -179,6 +179,15 @@ export const executeServiceOccurrence = makeFn(
   }
   const unsupportedReplayCommand =
     mode === 'replay' && failure.code === 'service-contract-unsupported';
+  // A required subscription update cannot be skipped. A replay for a
+  // different publisher still records that this release lacks support.
+  if (
+    command.kind === 'actor' &&
+    command.origin === 'selection' &&
+    !unsupportedReplayCommand
+  ) {
+    return yield* Effect.failCause(exit.cause);
+  }
   if (
     mode === 'replay' &&
     executionContract === undefined &&
@@ -195,11 +204,10 @@ export const executeServiceOccurrence = makeFn(
       'contract-result-encoding-invalid',
       'program-must-be-synchronous',
       'contract-guard-result-invalid',
-      ...modelOperationConflictCodes,
+      ...commandRefusalCodes,
       'contract-payload-version-unsupported',
       'service-contract-unsupported',
       'service-contract-lineage-unsupported',
-      'actor-guard-failed',
     ].includes(failure.code)
   ) {
     return yield* Effect.failCause(exit.cause);

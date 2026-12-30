@@ -1,4 +1,5 @@
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
+import type { IReadRow } from '@zerospin/core/models/reads/aggregateSelectionResult';
 import type { IInferResource } from '@zerospin/core/models/types';
 import type { IServiceSessionDefinition } from '@zerospin/core/serviceSession/types';
 import type {
@@ -21,8 +22,9 @@ export type IMockBrowserSessionInputs<
   identity: IInferDecodedRow<DEFINITION['identity']>;
   claims?: never;
   resources?: Partial<{
-    [K in keyof DEFINITION['models']]: readonly IInferResource<
-      DEFINITION['models'][K]
+    [K in keyof DEFINITION['models']]: readonly IReadRow<
+      DEFINITION['models'][K],
+      IInferResource<DEFINITION['models'][K]>
     >[];
   }>;
 };

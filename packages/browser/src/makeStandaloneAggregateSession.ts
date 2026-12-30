@@ -6,7 +6,6 @@ import type {
   IStandaloneAggregateSessionDefinition,
 } from '@zerospin/core/aggregateSession/types';
 import { assertValidModels } from '@zerospin/core/models/assertValidModels';
-import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type { IAggregateSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
 import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
 import { encodeRpcOutcome } from '@zerospin/core/utils/encodeRpcOutcome';
@@ -20,6 +19,7 @@ import { mapValues } from 'es-toolkit';
 
 import { applicationLayer as getApplicationLayer } from './browserSession/applicationLayer.ts';
 import { captureLocalAggregateInputs } from './browserSession/decodeSessionInputs.ts';
+import { encodeSeedResources } from './browserSession/encodeSeedResources.ts';
 import type { IStandaloneSessionInitialization } from './browserSession/types.ts';
 import { makeAggregateCommandHistory } from './commandHistory/makeAggregateCommandHistory.ts';
 import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
@@ -142,17 +142,16 @@ export function makeStandaloneAggregateSession<
         const key = yield* Effect.promise(() =>
           standaloneStorageKey(definition, path),
         );
-        const models = definition.models;
-        const resources: IEncodedResourceShape[] = [];
-        mapValues(boundInitialization.resources ?? {}, (rows, name) => {
-          const model = models[name];
-          if (model === undefined) {
-            throw makeZerospinError('standalone-resource-model-invalid');
-          }
-          for (const row of rows ?? []) {
-            resources.push(Schema.encodeSync(model.resourceJsonCodec)(row));
-          }
+        const seeds = yield* encodeSeedResources({
+          sessionDefinition: definition,
+          resources: boundInitialization.resources,
+          invalidModelCode: 'standalone-resource-model-invalid',
         });
+        const resources = seeds.map(({ resource }) =>
+          mapValues(resource, value =>
+            value instanceof Date ? value.toISOString() : value,
+          ),
+        );
         const attachment = {
           sessionName: definition.sessionName,
           pattern: pattern.source,

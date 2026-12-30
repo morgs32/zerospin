@@ -227,6 +227,9 @@ export function makeHarnessExecutor(props: {
       };
       resultExit = exit;
     } else {
+      if (command.kind === 'actor' && command.origin === 'selection') {
+        return yield* Effect.failCause(exit.cause);
+      }
       const failure = yield* encodeCommandRefusal({
         contract,
         cause: exit.cause,

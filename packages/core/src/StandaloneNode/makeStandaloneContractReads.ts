@@ -38,6 +38,7 @@ export function makeStandaloneContractReads(props: {
         Effect.runSyncExitWith(context),
         reads.close,
       );
+      reads.verifyReads();
     } finally {
       reads.close();
     }

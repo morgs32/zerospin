@@ -205,7 +205,9 @@ and completed payload from the tab that staged it.
    its original sender against committed rows. `makeCommittedContractReads` keeps
    a synchronous copy because the durable SQLite connection is asynchronous.
 4. The Node commits resource changes, resolution and checkpoint together.
-   A declared refusal or a model conflict rolls back every write in the command.
+   A declared refusal, a model conflict or an [authored evaluation
+   failure](/handbook/command-lifecycle#execute-the-oldest-pending-original)
+   rolls back every write in the command.
    The Node recognizes `operation-row-not-found`,
    `operation-referential-integrity-failed`, `operation-unique-conflict` and
    `operation-move-precondition-failed` as model conflicts. For example, a move

@@ -191,7 +191,7 @@ function sourcePrefix<const A extends string>(
   return prefixId(model, `${aggregateId.length}:${aggregateId}`);
 }
 
-function aggregateSelectionKey<const A extends string>(
+export function aggregateSelectionKey<const A extends string>(
   model: { abbreviation: A },
   aggregateId: string,
   id: string,

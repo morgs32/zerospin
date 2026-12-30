@@ -2,7 +2,14 @@ import { type IAnyTables } from '@zerospin/shapes';
 import * as Brand from 'effect/Brand';
 import { mapValues } from 'es-toolkit';
 
-import { resolveModels, resourceTable, type IModelDeclarations, type IModelSources, type ISubscriptionSources, type IVisibleModels } from '../../../models/selectionModels.ts';
+import {
+  resolveModels,
+  resourceTable,
+  type IModelDeclarations,
+  type IModelSources,
+  type ISubscriptionSources,
+  type IVisibleModels,
+} from '../../../models/selectionModels.ts';
 import type { IAnyModels } from '../../../models/types.ts';
 import { bindDatabaseDefinition, type IDatabaseBindingOptions } from '../../definition/bindDatabaseDefinition.ts';
 import { compileSqliteTableDefinition } from '../../definition/compileSqliteTableDefinition.ts';
@@ -42,9 +49,24 @@ export function composeResourceTables<MODELS extends IAnyModels, OTHER_TABLES ex
   return { ...modelTables, ...otherTables } as { [KEY in keyof MODELS]: MODELS[KEY]['table'] } & OTHER_TABLES;
 }
 
-export function makeResourceDbConfig<MODELS extends IAnyModels, PROJECTED extends boolean = false, SOURCES extends ISubscriptionSources = {}>(props: IModelDeclarations<MODELS, SOURCES> & { projected?: PROJECTED; otherTables?: undefined }): IResourceDbConfig<IVisibleModels<MODELS, SOURCES>, Record<never, never>, PROJECTED>;
-export function makeResourceDbConfig<MODELS extends IAnyModels, OTHER_TABLES extends IAnyTables, PROJECTED extends boolean = false, SOURCES extends ISubscriptionSources = {}>(props: IModelDeclarations<MODELS, SOURCES> & { projected?: PROJECTED; otherTables: OTHER_TABLES }): IResourceDbConfig<IVisibleModels<MODELS, SOURCES>, OTHER_TABLES, PROJECTED>;
-export function makeResourceDbConfig<MODELS extends IAnyModels, OTHER_TABLES extends IAnyTables>(props: IModelDeclarations<MODELS> & { projected?: boolean; otherTables?: OTHER_TABLES }) {
+export function makeResourceDbConfig<
+  MODELS extends IAnyModels,
+  PROJECTED extends boolean = false,
+  SOURCES extends ISubscriptionSources = {},
+>(
+  props: IModelDeclarations<MODELS, SOURCES> & { projected?: PROJECTED; otherTables?: undefined },
+): IResourceDbConfig<IVisibleModels<MODELS, SOURCES>, Record<never, never>, PROJECTED>;
+export function makeResourceDbConfig<
+  MODELS extends IAnyModels,
+  OTHER_TABLES extends IAnyTables,
+  PROJECTED extends boolean = false,
+  SOURCES extends ISubscriptionSources = {},
+>(
+  props: IModelDeclarations<MODELS, SOURCES> & { projected?: PROJECTED; otherTables: OTHER_TABLES },
+): IResourceDbConfig<IVisibleModels<MODELS, SOURCES>, OTHER_TABLES, PROJECTED>;
+export function makeResourceDbConfig<MODELS extends IAnyModels, OTHER_TABLES extends IAnyTables>(
+  props: IModelDeclarations<MODELS> & { projected?: boolean; otherTables?: OTHER_TABLES },
+) {
   const { otherTables, projected } = props;
   const sources = resolveModels(props);
   const { models } = sources;

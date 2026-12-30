@@ -39,6 +39,29 @@ for export. Create operations provide attributes and a resource ID.
 Primitive descriptors determine runtime validation and storage encoding.
 Declare nullability and defaults using each primitive's options.
 
+## Preserve JSON model values
+
+Use a deterministic codec for `primitives.json({ schema })`. Each newly
+authored JSON value must survive `decode(encode(value))` with the same structure.
+Array order matters even if the schema declares a looser equivalence. Two
+`Date` instances representing the same instant compare equal. Normalize values
+before recording an operation if a guard or query should see the normalized form.
+
+On create, Core checks every JSON attribute. On update, it checks only the
+attributes left after applying the mask and removing `undefined`. Move and
+delete never invoke the encoder. Core encodes each written JSON value once,
+checks its round trip and uses the same JSON string in SQLite and the retained
+operation. A release evaluating a command for the first time during replay
+performs the same checks.
+
+Restoring that release’s committed output starts with an existing encoding.
+The release validates the recorded values and writes the original JSON strings.
+Publishers validate exposed fields and subscribers check them independently.
+A subscriber compares decoded values and keeps the received encoding when it
+writes. Projections, branch copies, snapshots and optimistic undo also preserve
+existing encodings. See [command execution and recovery](/handbook/command-lifecycle#execute-the-oldest-pending-original)
+for which failures advance the release and which stop it.
+
 ## Choose a local reference or a typed ID
 
 Use `modelRef({ model, relation, inverse })` for a local relationship. Each

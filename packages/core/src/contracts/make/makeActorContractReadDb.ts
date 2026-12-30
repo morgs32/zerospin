@@ -6,7 +6,6 @@ import {
   type SQLiteRelationalQueryHKT,
 } from 'drizzle-orm/sqlite-core/query-builders/query';
 import { SQLiteSession } from 'drizzle-orm/sqlite-core/session';
-import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
 
 import { bindDatabaseDefinition } from '../../drizzle/definition/bindDatabaseDefinition.ts';
@@ -48,7 +47,7 @@ class ActorReadQuery extends SQLiteRelationalQuery<
     this.queryMode = args[7];
   }
 
-  read(db: Pick<IDb, '_'>, visible: Query) {
+  prepareRead(db: Pick<IDb, '_'>, visible: Query) {
     const { query, builtQuery } = this._toSQL();
     const compiled: Query = {
       ...builtQuery,
@@ -63,9 +62,14 @@ class ActorReadQuery extends SQLiteRelationalQuery<
       selection: query.selection,
       arrayModeRoot: true,
     });
-    return db._.session
-      .prepareQuery(compiled, 'arrays', false, 'all', mapper)
-      .all();
+    const prepared = db._.session.prepareQuery(
+      compiled,
+      'arrays',
+      false,
+      'all',
+      mapper,
+    );
+    return () => prepared.all();
   }
 }
 
@@ -129,27 +133,29 @@ export function makeActorContractReadDb(
   }
   return scopeContractReadDb(
     {
-      read: (model, options, first, related) =>
-        Effect.sync(() => {
-          const relation = relations[model.modelName];
-          if (relation === undefined) {
-            throw new Error(`Missing actor model query ${model.modelName}`);
-          }
-          return new ActorReadQuery(
-            'sync',
-            relations,
-            relation.table,
-            relation,
-            dialect,
-            session,
-            options,
-            first ? 'first' : 'many',
-            true,
-          ).read(db, visibleRows(model.modelName, related));
-        }),
+      db,
       aggregateModels,
       serviceModels,
       projected: true,
+      prepareRead: (model, options, first, related) => {
+        const relation = relations[model.modelName];
+        if (relation === undefined) {
+          throw new Error(`Missing actor model query ${model.modelName}`);
+        }
+        const query = new ActorReadQuery(
+          'sync',
+          relations,
+          relation.table,
+          relation,
+          dialect,
+          session,
+          options,
+          first ? 'first' : 'many',
+          true,
+        );
+        const visible = visibleRows(model.modelName, related);
+        return query.prepareRead(db, visible);
+      },
     },
     projected,
   );

@@ -15,7 +15,7 @@ import { isSubscribed } from '../models/selectionModels.ts';
 import { applyOptimisticOperationsTx } from './applyOptimisticOperationsTx.ts';
 import { evaluateSynchronousSavepoint } from './evaluateSynchronousSavepoint.ts';
 
-/** A replay refusal leaves input pending; defects and unexpected failures escape. */
+/** A replay refusal hides the prediction and leaves the original pending. */
 export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
   function* <R>(props: {
     tx: ITx;
@@ -57,7 +57,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
     }).pipe(Effect.exit);
     if (Exit.isSuccess(replayed)) return replayed.value;
 
-    // Only a single declared refusal or model conflict can hide a prediction.
+    // Only a single command refusal can hide a prediction.
     // An accompanying defect must abort installation with the complete cause.
     yield* encodeCommandRefusal({ contract, cause: replayed.cause });
     return null;

@@ -1,5 +1,5 @@
 import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
-import { encodeOperation } from '@zerospin/core/contracts/encodeAppliedOperation';
+import { encodeOperation } from '@zerospin/core/contracts/encodeOperation';
 import { makeFn } from '@zerospin/logger';
 import type { IEvaluatedServiceOperation } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import type * as Effect from 'effect/Effect';
@@ -22,11 +22,8 @@ export const applyServiceOutputTx = makeFn(
   const operations: IEvaluatedServiceOperation[] = [];
   for (const prepared of output) {
     if (prepared.kind === 'command') {
-      operations.push({
-        operationName: 'command',
-        operationIndex: prepared.operationIndex,
-        command: prepared.command,
-      });
+      const { kind: _kind, ...recorded } = prepared;
+      operations.push({ operationName: 'command', ...recorded });
       continue;
     }
     if (prepared.kind === 'external') {
@@ -37,13 +34,13 @@ export const applyServiceOutputTx = makeFn(
       continue;
     }
     const { operation, operationIndex } = prepared;
-    yield* applyOperationTx({
+    const applied = yield* applyOperationTx({
       tx,
       operation,
       appliedAt: finalizedAt,
     });
     const encoded = yield* encodeOperation({
-      operation,
+      operation: applied,
       commandId: command.id,
       operationIndex,
     });

@@ -11,6 +11,8 @@ const ResourcesSchema = Schema.optional(
   ),
 );
 
+export type ILocalSessionResources = typeof ResourcesSchema.Type;
+
 /** Local hosts capture decoded values before acquiring a replica. Only the definition supplies bindings. */
 export function captureLocalAggregateInputs(
   definition: IAggregateSessionDefinition,

@@ -1,3 +1,4 @@
+import { makeEffectSchema } from '@zerospin/shapes';
 import {
   fillPlaceholders,
   getColumns,
@@ -20,7 +21,6 @@ import type {
 import { SQLiteAsyncPreparedQuery } from 'drizzle-orm/sqlite-core/async/session';
 import { SQLiteDialect } from 'drizzle-orm/sqlite-core/dialect';
 import type { SQLiteDBQueryConfigRoot } from 'drizzle-orm/sqlite-core/query-builders/query';
-import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isPlainObject, mapValues } from 'es-toolkit';
 
@@ -37,7 +37,6 @@ import {
   captureSelectionDefinition,
   trustedIdentityEncoder,
 } from '../captureSelectionDefinition.ts';
-import { encodeRowAsResource } from '../encodeRowAsResource.ts';
 import { assertSelectionQueryModels } from '../makeSelection.ts';
 import {
   aggregateSelectionResult,
@@ -541,12 +540,23 @@ export function captureProjectionSource(
       return value instanceof Uint8Array ? new Uint8Array(value) : value;
     }),
   };
+  // Selection predicates use the query columns. Publication reads the stored
+  // columns so two equivalent JSON spellings never become a spurious delta.
+  const columns: Record<string, Column> = getColumns(model.drizzleSchema);
+  const readStored = Schema.decodeUnknownSync(
+    Schema.toEncoded(makeEffectSchema(model.propertiesShape)),
+  );
   const mapper = dialect.mapperGenerators.relationalRows({
     isFirst: false,
     parseJson: true,
     parseJsonIfString: false,
     rootJsonMappers: false,
-    selection: query.selection,
+    selection: query.selection.map(field => {
+      if (field.fieldType !== 'Column') {
+        throw new Error('Actor selections must return model columns');
+      }
+      return { ...field, field: columns[field.key]! };
+    }),
     arrayModeRoot: true,
   });
   const definition: ISelectionQuery = { sql: compiled.sql, bindings };
@@ -583,14 +593,14 @@ export function captureProjectionSource(
       const rows = db._.session
         .prepareQuery(bind(identity), 'arrays', false, 'all', mapper)
         .all();
-      return Schema.decodeUnknownSync(Schema.Array(Schema.Unknown))(rows).map(
-        row =>
-          Effect.runSync(
-            encodeRowAsResource(
-              model,
-              Schema.decodeUnknownSync(Schema.toType(model.table.codec))(row),
-            ),
-          ),
+      return Schema.decodeUnknownSync(
+        Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+      )(rows).map(row =>
+        readStored({
+          ...row,
+          modelName: model.modelName,
+          version: model.version,
+        }),
       );
     },
   };

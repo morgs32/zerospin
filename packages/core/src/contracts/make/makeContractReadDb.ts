@@ -5,6 +5,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
+import { readStoredRows } from '../../drizzle/fenceTransaction.ts';
 import type { IDb, IProjectedRelations } from '../../drizzle/types.ts';
 import {
   aggregateSelectionResult,
@@ -204,14 +205,15 @@ export interface IContractReadDb<M extends IReadModels = IReadModels> {
 }
 
 type IReadSource = IModelSources & {
+  db: object;
   projected: boolean;
   dependencies?: IPredicateDependencies | undefined;
-  read(
+  prepareRead(
     model: IReadModel,
     options: Record<string, unknown>,
     first: boolean,
     related: ReadonlySet<string>,
-  ): Effect.Effect<unknown>;
+  ): () => unknown;
 };
 
 export function scopeContractReadDb<M extends IReadModels>(
@@ -223,15 +225,14 @@ export function scopeContractReadDb(
   declaredModels: IReadModels,
 ): unknown {
   const models = Object.freeze({ ...declaredModels });
-  const aggregateModels = 'read' in source ? source.aggregateModels : undefined;
   const relations: Record<string, Record<string, string>> = Object.fromEntries(
     Object.keys(models).map(name => [name, {}]),
   );
   mapValues(models, (model, name) => {
     const modelName = String(name);
-    if ('read' in source && isSubscribed(source, modelName)) return;
     for (const descriptor of Object.values(model.table.shape)) {
       if (
+        ('prepareRead' in source && isSubscribed(source, modelName)) ||
         !isAttributeDescriptor(descriptor) ||
         descriptor.references === undefined ||
         !Object.hasOwn(models, descriptor.references.tableName)
@@ -303,9 +304,9 @@ export function scopeContractReadDb(
           return;
         }
         if (field === 'where' && Object.hasOwn(config.table.shape, key)) {
-          if (key === 'id') {
+          if (key === 'id' && 'prepareRead' in source) {
             assertSelectionIdFilter(
-              aggregateSourceModel(aggregateModels, name),
+              aggregateSourceModel(source.aggregateModels, name),
               value,
             );
           }
@@ -443,34 +444,37 @@ export function scopeContractReadDb(
       if (!matchesReadModel(models[name], model)) {
         throw makeZerospinError('contract-read-model-out-of-scope');
       }
-      const dependencies = 'read' in source ? source.dependencies : undefined;
+      const dependencies =
+        'prepareRead' in source ? source.dependencies : undefined;
       const related = new Set<string>();
       check(name, options, related);
       dependencies?.record(name, options.where, related);
       const scopedOptions = limitOptions(name, options);
-      let result: Effect.Effect<unknown>;
-      if ('read' in source) {
-        result = source.read(model, scopedOptions, first, related);
-      } else {
-        const sourceModel = source.models[name];
-        if (sourceModel === undefined) {
-          throw makeZerospinError('contract-read-model-out-of-scope');
-        }
-        // These options were checked against the narrower projection above.
-        result = first
-          ? source.findFirst<IReadModel, {}>(sourceModel, scopedOptions)
-          : source.findMany<IReadModel, {}>(sourceModel, scopedOptions);
-      }
-      return Effect.map(result, rows => {
-        const visible = limitResult(name, options, rows);
-        // A nested projection already received decoded IDs from the owning read.
-        if (!('read' in source)) return visible;
-        return aggregateSelectionResult(
-          aggregateSourceModel(aggregateModels, name),
-          visible,
-          'columns' in options || source.projected,
+      if ('prepareRead' in source) {
+        // Resolve Actor facts and encode predicates before reading stored rows.
+        const execute = source.prepareRead(
+          model,
+          scopedOptions,
+          first,
+          related,
         );
-      });
+        return readStoredRows(source.db, () =>
+          aggregateSelectionResult(
+            aggregateSourceModel(source.aggregateModels, name),
+            limitResult(name, options, execute()),
+            'columns' in options || source.projected,
+          ),
+        );
+      }
+      const sourceModel = source.models[name];
+      if (sourceModel === undefined) {
+        throw makeZerospinError('contract-read-model-out-of-scope');
+      }
+      // The owning read already decoded IDs. Apply only the narrower projection.
+      const result: Effect.Effect<unknown> = first
+        ? source.findFirst<IReadModel, {}>(sourceModel, scopedOptions)
+        : source.findMany<IReadModel, {}>(sourceModel, scopedOptions);
+      return Effect.map(result, rows => limitResult(name, options, rows));
     });
   }
   return Object.freeze({
@@ -508,24 +512,22 @@ export function makeContractReadDb<M extends IAnyModels>(
 
   return scopeContractReadDb(
     {
+      db,
       dependencies,
-      read: (model, options, first) =>
-        Effect.sync(() => {
-          const query = db.query[model.modelName];
-          if (query === undefined) {
-            throw new Error(`Missing model query ${model.modelName}`);
-          }
-          return first
-            ? query
-                .findFirst(options as Parameters<typeof query.findFirst>[0])
-                .sync()
-            : query
-                .findMany(options as Parameters<typeof query.findMany>[0])
-                .sync();
-        }),
       aggregateModels,
       serviceModels,
       projected,
+      prepareRead: (model, options, first) => {
+        const query = db.query[model.modelName];
+        if (query === undefined) {
+          throw new Error(`Missing model query ${model.modelName}`);
+        }
+        const statement = first
+          ? query.findFirst(options as Parameters<typeof query.findFirst>[0])
+          : query.findMany(options as Parameters<typeof query.findMany>[0]);
+        const prepared = statement.prepare();
+        return () => prepared.all();
+      },
     },
     models,
   );

@@ -15,6 +15,7 @@ import {
 } from '@zerospin/system-worker/nativeAggregateSystem';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll, vi } from 'vitest';
@@ -42,44 +43,103 @@ const system = makeSystem({
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
 
+const key = {
+  systemId: system.name,
+  aggregateName: 'organization',
+  aggregateId: 'acme',
+};
+const registered = makeSystemSpec({ system });
+const address = { ...key, aggregateVersion: 1 };
+const source = {
+  systemId: key.systemId,
+  serviceName: 'users',
+  serviceVersion: 1,
+};
+const { commandProgress, commands } = aggregateChainDbConfig.schema;
+const models: IAnyModels = organization.models;
+const open = openHarnessDb(
+  makeResourceDbConfig({
+    ...organization,
+    models,
+    otherTables: aggregateVersionRepoDbConfig.tables,
+  }),
+);
+const openHistory = Effect.fn('openHistory')(function* (index: number) {
+  const chain = yield* openHarnessDb(aggregateChainDbConfig);
+  const [binding] = getServiceSelectionSubscriptions(registered, address);
+  assert.isDefined(binding);
+  chain
+    .insert(commandProgress)
+    .values({
+      singleton: 1,
+      aggregateName: key.aggregateName,
+      admittedThroughIndex: index,
+      lastUuidV7: null,
+      finalizedThroughIndex: index,
+      compactedThroughIndex: index,
+    })
+    .run();
+  return {
+    chain,
+    binding,
+    admission: { db: chain, key, registered, commitWithRecovery: identity },
+  };
+});
+
 describe('Organization profile history', () => {
+  it.effect(
+    'keeps the checkpoint before a required update that cannot apply',
+    () =>
+      Effect.gen(function* () {
+        const { chain, binding, admission } = yield* openHistory(0);
+        const jo = {
+          modelName: 'profile',
+          version: 1,
+          id: 'pro_jo',
+          username: '@jo',
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        };
+        yield* admitServiceSelection({
+          ...admission,
+          delivery: {
+            source,
+            binding,
+            input: {
+              _tag: 'Initial',
+              sourceIndex: 7,
+              changes: { upserted: [jo, jo], deleted: [] },
+            },
+          },
+        });
+        const admitted = chain.select().from(commands).get();
+        assert.isDefined(admitted);
+        const db = yield* open;
+        const exit = yield* materializeCommandTx(db, {
+          key: address,
+          aggregateRelease: organization,
+          mode: 'original',
+          commitWithRecovery: identity,
+          row: readAdmittedAggregateCommand(admitted, key),
+        }).pipe(Effect.exit);
+        expect(Exit.findErrorOption(exit)).toMatchObject({
+          value: { code: 'operation-unique-conflict' },
+        });
+        const { materializationHead, aggregateVersionChainOutbox } =
+          aggregateVersionRepoDbConfig.schema;
+        expect(db.select().from(materializationHead).get()).toBeUndefined();
+        expect(db.select().from(aggregateVersionChainOutbox).all()).toEqual([]);
+        expect(db.select().from(profile.drizzleSchema).all()).toEqual([]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
   it.effect(
     'requires Jo’s profile at the send position and restores only her successful message',
     () =>
       Effect.gen(function* () {
-        const chain = yield* openHarnessDb(aggregateChainDbConfig);
-        const { commandProgress, commands } = aggregateChainDbConfig.schema;
-        const key = {
-          systemId: system.name,
-          aggregateName: 'organization',
-          aggregateId: 'acme',
-        };
-        const registered = makeSystemSpec({ system });
-        const address = { ...key, aggregateVersion: 1 };
-        const source = {
-          systemId: key.systemId,
-          serviceName: 'users',
-          serviceVersion: 1,
-        };
-        const [binding] = getServiceSelectionSubscriptions(registered, address);
-        assert.isDefined(binding);
-        chain
-          .insert(commandProgress)
-          .values({
-            singleton: 1,
-            aggregateName: key.aggregateName,
-            admittedThroughIndex: 39,
-            lastUuidV7: null,
-            finalizedThroughIndex: 39,
-            compactedThroughIndex: 39,
-          })
-          .run();
-        const admission = {
-          db: chain,
-          key,
-          registered,
-          commitWithRecovery: identity,
-        };
+        const { chain, binding, admission } = yield* openHistory(39);
         yield* admitServiceSelection({
           ...admission,
           delivery: {
@@ -144,14 +204,6 @@ describe('Organization profile history', () => {
             },
           });
         }
-        const models: IAnyModels = organization.models;
-        const open = openHarnessDb(
-          makeResourceDbConfig({
-            ...organization,
-            models,
-            otherTables: aggregateVersionRepoDbConfig.tables,
-          }),
-        );
         const original = yield* open;
         const replay = yield* open;
         const restored = yield* open;

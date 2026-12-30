@@ -5,7 +5,10 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
-import { visibleModels } from '@zerospin/core/models/selectionModels';
+import {
+  resolveModels,
+  visibleModels,
+} from '@zerospin/core/models/selectionModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
@@ -206,21 +209,21 @@ describe('Users directory history', () => {
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                ...directoryUsersV2,
+                ...resolveModels(directoryUsers),
                 selection: query.findMany(membershipV1),
               }),
             ).toEqual([{ aggregateId: 'red', resource: member }]);
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                ...directoryUsersV2,
+                ...resolveModels(directoryUsers),
                 selection: query.findMany(teamInvitationV1),
               }),
             ).toEqual([{ aggregateId: 'red', resource: invitation }]);
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                ...directoryUsersV2,
+                ...resolveModels(directoryUsers),
                 selection: query.findFirst(teamInvitationV1, {
                   where: whereSource(teamInvitationV1, {
                     aggregateId: 'red',
@@ -263,7 +266,7 @@ describe('Users directory history', () => {
         expect(
           yield* executeQuerySelection({
             db: inherited,
-            ...directoryUsersV2,
+            ...resolveModels(directoryUsers),
             selection: query.findMany(teamInvitationV1),
           }),
         ).toEqual([
@@ -307,7 +310,7 @@ describe('Users directory history', () => {
           managedRuntime,
           afterApply: executeQuerySelection({
             db: users,
-            ...directoryUsers,
+            ...resolveModels(directoryUsers),
             selection: query.findMany(teamInvitationV1),
           }).pipe(Effect.map(offers => void visible.push(offers))),
         });
@@ -513,7 +516,7 @@ describe('Users directory history', () => {
       const [binding] = getAggregateSelectionSubscriptions(registered, source);
       assert.isDefined(binding);
       // The two creates for Alice contend for one ID after the invitation write.
-      const assignment = yield* admitAggregateSelection({
+      yield* admitAggregateSelection({
         db,
         key,
         registered,
@@ -543,23 +546,17 @@ describe('Users directory history', () => {
         mode: 'original',
         commitWithRecovery: identity,
         row: readServiceCommandOccurrence(admitted, key),
-      });
-      expect(result).toMatchObject({
-        id: assignment.id,
-        serviceIndex: assignment.destinationIndex,
-        operations: [],
-        outcome: {
-          _tag: 'Failure',
-          finalizedAt: expect.any(Date),
-          failure: {
-            code: 'operation-unique-conflict',
-            extra: {
-              modelName: 'membership',
-              operationName: 'create',
-            },
-          },
+      }).pipe(Effect.exit);
+      expect(Exit.findErrorOption(result)).toMatchObject({
+        value: {
+          code: 'operation-unique-conflict',
+          extra: { modelName: 'membership', operationName: 'create' },
         },
       });
+      const { materializationHead, serviceVersionChainOutbox } =
+        serviceVersionRepoDbConfig.schema;
+      expect(users.select().from(materializationHead).get()).toBeUndefined();
+      expect(users.select().from(serviceVersionChainOutbox).all()).toEqual([]);
       expect(users.select().from(membershipV1.drizzleSchema).all()).toEqual([]);
       expect(users.select().from(teamInvitationV1.drizzleSchema).all()).toEqual(
         [],
