@@ -8,7 +8,7 @@ import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Drive ServiceChain and ServiceVersionRepo with the Team release. */
 import { materializeCommandTx } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
@@ -25,6 +25,8 @@ import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryUsers } from './selection/directoryUsersV1.ts';
 import { directoryUsersV2 } from './selection/directoryUsersV2.ts';
+
+vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const system = makeSystem({
   name: 'chatroom',

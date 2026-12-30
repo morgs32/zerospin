@@ -12,6 +12,7 @@ import {
 import { makeSystemSpec } from '@zerospin/sdk/server';
 import { Deferred, Effect, Exit, Fiber, Schema } from 'effect';
 import { identity } from 'effect/Function';
+import { vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise production Chain admission and retained command reads. */
 import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
@@ -29,6 +30,8 @@ import { system } from '../src/zerospin/system.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
 import { profileSpec } from './selectionFixtures.ts';
+
+vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const SQLITE_DESERIALIZE_FREEONCLOSE = 1;
 const SQLITE_DESERIALIZE_RESIZEABLE = 2;

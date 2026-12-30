@@ -15,7 +15,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the Team release with the production replay transaction. */
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
@@ -36,6 +36,8 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directory } from './selection/directoryV1.ts';
+
+vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());

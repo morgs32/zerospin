@@ -8,7 +8,7 @@ import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Drive AggregateChain and AggregateVersionRepo with the same admitted command. */
 import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
@@ -22,6 +22,8 @@ import { AggregateVersionChains } from '../../../packages/system-worker/src/repo
 import { organization } from './selection/organizationV1.ts';
 import { rebuiltOrganizationV2 } from './selection/rebuiltOrganizationV2.ts';
 import { profileSystem } from './selectionFixtures.ts';
+
+vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const system = makeSystem({
   name: profileSystem.name,

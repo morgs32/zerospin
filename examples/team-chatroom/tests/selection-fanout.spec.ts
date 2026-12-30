@@ -9,7 +9,7 @@ import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionF
 import { eq } from 'drizzle-orm';
 import { Deferred, Effect, Exit, Fiber, Layer } from 'effect';
 import { identity } from 'effect/Function';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the source transactions using the Team Chatroom release. */
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
@@ -29,6 +29,8 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { profileService } from './selection/profileServiceV1.ts';
+
+vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
