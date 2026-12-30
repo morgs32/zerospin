@@ -15,6 +15,7 @@ export type ICreateOperation<
   readonly operationName: 'create';
   readonly resourceId: IInferIdFromAbbreviation<MODEL['abbreviation']>;
   readonly body: {
+    readonly sourceTime?: Readonly<{ createdAt: Date; updatedAt: Date }>;
     readonly attributes: IInferDecodedRow<ATTRIBUTES>;
   };
 };

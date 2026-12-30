@@ -6,6 +6,10 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import type { IDb, IProjectedRelations } from '../../drizzle/types.ts';
+import {
+  aggregateSelectionResult,
+  type IReadRow,
+} from '../../models/reads/aggregateSelectionResult.ts';
 import type { IPredicateDependencies } from '../../models/reads/predicateDependencies.ts';
 import type { IAnyModels } from '../../models/types.ts';
 import {
@@ -143,7 +147,12 @@ export type IContractReadResult<
   M extends IReadModels,
   K extends keyof M & string,
   Q extends Record<string, unknown>,
-> = BuildQueryResult<IProjectedRelations<M>, IProjectedRelations<M>[K], Q>;
+> = 'columns' extends keyof Q
+  ? BuildQueryResult<IProjectedRelations<M>, IProjectedRelations<M>[K], Q>
+  : IReadRow<
+      M[K],
+      BuildQueryResult<IProjectedRelations<M>, IProjectedRelations<M>[K], Q>
+    >;
 
 type IFindResults<ROW> = {
   first: Effect.Effect<ROW | undefined>;
@@ -431,7 +440,12 @@ export function scopeContractReadDb(
           ? source.findFirst<IReadModel, {}>(sourceModel, scopedOptions)
           : source.findMany<IReadModel, {}>(sourceModel, scopedOptions);
       }
-      return Effect.map(result, rows => limitResult(name, options, rows));
+      return Effect.map(result, rows => {
+        const visible = limitResult(name, options, rows);
+        return 'columns' in options
+          ? visible
+          : aggregateSelectionResult(models[name], visible);
+      });
     });
   }
   return Object.freeze({

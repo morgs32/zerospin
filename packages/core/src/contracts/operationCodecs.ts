@@ -57,11 +57,25 @@ function makeOperationCodecs(model: IModel) {
       Schema.optionalKey(compileDescriptor(descriptor).rowCodec),
     ),
   );
+  // The Service must replay the source timestamps, even when the same row
+  // is applied on a different release much later. Ordinary operations cannot
+  // override their release's own clock.
+  const sourceTime = Schema.Struct({
+    createdAt: Schema.DateFromString,
+    updatedAt: Schema.DateFromString,
+  });
   const create = Schema.fromJsonString(
-    Schema.Struct({ attributes: attributes.portableCompleteCodec }),
+    'aggregateSource' in model
+      ? Schema.Struct({
+          attributes: attributes.portableCompleteCodec,
+          sourceTime,
+        })
+      : Schema.Struct({ attributes: attributes.portableCompleteCodec }),
   );
   const update = Schema.fromJsonString(
-    Schema.Struct({ attributes: attributes.portablePatchCodec }),
+    'aggregateSource' in model
+      ? Schema.Struct({ attributes: attributes.portablePatchCodec, sourceTime })
+      : Schema.Struct({ attributes: attributes.portablePatchCodec }),
   );
   const remove = Schema.fromJsonString(
     Schema.Struct({}).check(

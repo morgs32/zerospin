@@ -15,6 +15,7 @@ export type IUpdateOperation<
   readonly operationName: 'update';
   readonly resourceId: IInferIdFromAbbreviation<MODEL['abbreviation']>;
   readonly body: {
+    readonly sourceTime?: Readonly<{ createdAt: Date; updatedAt: Date }>;
     readonly attributes: Partial<IInferDecodedRow<ATTRIBUTES>>;
   };
 };

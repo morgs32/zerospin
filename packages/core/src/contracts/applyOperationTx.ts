@@ -178,13 +178,16 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             prefix: `Failed to encode attributes for model "${model.modelName}"`,
           }),
         );
+        const time = operation.body.sourceTime ?? {
+          createdAt: appliedAt,
+          updatedAt: appliedAt,
+        };
         yield* write(() =>
           tx
             .insert(table)
             .values({
               id: resourceId,
-              createdAt: appliedAt,
-              updatedAt: appliedAt,
+              ...time,
               ...encodedAttributes,
             })
             .run(),
@@ -192,8 +195,7 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
         changes?.append(tableName, {
           after: {
             id: resourceId,
-            createdAt: appliedAt,
-            updatedAt: appliedAt,
+            ...time,
             ...operation.body.attributes,
           },
         });
@@ -239,11 +241,12 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             prefix: `Failed to encode changed attributes for "${model.modelName}"`,
           }),
         );
+        const time = operation.body.sourceTime ?? { updatedAt: appliedAt };
         yield* write(() =>
           tx
             .update(table)
             .set({
-              updatedAt: appliedAt,
+              ...time,
               ...encodedAttributes,
             })
             .where(eq(table.id, resourceId))
@@ -251,7 +254,7 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
         );
         changes?.append(tableName, {
           before: resourceRow,
-          after: { ...resourceRow, ...attributes, updatedAt: appliedAt },
+          after: { ...resourceRow, ...attributes, ...time },
         });
         break;
       }

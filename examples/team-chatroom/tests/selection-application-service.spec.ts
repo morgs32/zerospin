@@ -1,5 +1,7 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
@@ -45,6 +47,7 @@ const source = {
 const key = { systemId: system.name, serviceName: 'users' };
 const current = { ...key, serviceVersion: 1 };
 const { membership, teamInvitation } = directoryUsers.subscriptions.directory;
+const query = makeQueryDbVersion({ models: directoryUsers.models });
 const models: IAnyModels = directoryUsers.models;
 const openUsers = openHarnessDb(
   makeResourceDbConfig({
@@ -128,7 +131,13 @@ describe('Users directory history', () => {
               previousSourceIndex: 7,
               sourceIndex: 9,
               changes: {
-                upserted: [{ ...invitation, status: 'revoked' }],
+                upserted: [
+                  {
+                    ...invitation,
+                    status: 'revoked',
+                    updatedAt: new Date(120),
+                  },
+                ],
                 deleted: [{ modelName: member.modelName, id: member.id }],
               },
             },
@@ -175,15 +184,19 @@ describe('Users directory history', () => {
                 .serviceIndex,
             );
             expect(
-              inherited.select().from(membership.drizzleSchema).all(),
-            ).toMatchObject([
-              { aggregateId: 'red', resourceId: 'mem_alice', userId: 'alice' },
-            ]);
+              yield* executeQuerySelection({
+                db: inherited,
+                models,
+                selection: query.findMany(membership),
+              }),
+            ).toEqual([{ aggregateId: 'red', resource: member }]);
             expect(
-              inherited.select().from(teamInvitation.drizzleSchema).all(),
-            ).toMatchObject([
-              { aggregateId: 'red', resourceId: 'inv_bob', status: 'pending' },
-            ]);
+              yield* executeQuerySelection({
+                db: inherited,
+                models,
+                selection: query.findMany(teamInvitation),
+              }),
+            ).toEqual([{ aggregateId: 'red', resource: invitation }]);
           } else {
             executed.push(result);
           }
@@ -215,8 +228,21 @@ describe('Users directory history', () => {
           expect(replayed.outcome._tag).toBe('Success');
         }
         expect(
-          inherited.select().from(teamInvitation.drizzleSchema).all(),
-        ).toMatchObject([{ status: 'revoked' }]);
+          yield* executeQuerySelection({
+            db: inherited,
+            models,
+            selection: query.findMany(teamInvitation),
+          }),
+        ).toEqual([
+          {
+            aggregateId: 'red',
+            resource: {
+              ...invitation,
+              status: 'revoked',
+              updatedAt: new Date(120),
+            },
+          },
+        ]);
         expect(inherited.select().from(membership.drizzleSchema).all()).toEqual(
           [],
         );

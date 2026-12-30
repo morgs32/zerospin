@@ -40,6 +40,10 @@ import {
 import { encodeRowAsResource } from '../encodeRowAsResource.ts';
 import { assertSelectionQueryModels } from '../makeSelection.ts';
 import {
+  aggregateSelectionResult,
+  type IReadRow,
+} from '../reads/aggregateSelectionResult.ts';
+import {
   compileReadQuery,
   prepareReadRequest,
   sqliteReadConfig,
@@ -109,7 +113,12 @@ export function describeModelRead<
 export type IProjectionDescription<
   MODEL extends IModel = IModel,
   PORTABLE extends boolean = boolean,
-> = ReadDescription<MODEL['table']['codec']['Type'][], MODEL, 'many', PORTABLE>;
+> = ReadDescription<
+  IReadRow<MODEL, MODEL['table']['codec']['Type']>[],
+  MODEL,
+  'many',
+  PORTABLE
+>;
 
 export function isProjectionDescription(
   value: unknown,
@@ -393,7 +402,10 @@ export function prepareReadQuery<RESULT>(
           get: unavailable,
         },
         compiled.builtQuery,
-        mapper,
+        mapper && !('columns' in description.options)
+          ? values =>
+              aggregateSelectionResult(description.model, mapper(values))
+          : mapper,
         'arrays',
         new NoopLogger(),
         undefined,
@@ -587,7 +599,9 @@ type IFindRead<M extends IAnyModels, MODE extends 'first' | 'many'> = <
 ) => [IReadShapeOptions<Q>] extends [never]
   ? MODE extends 'many'
     ? IProjectionDescription<MODEL, true>
-    : ReadDescription<MODEL['table']['codec']['Type'] | undefined>
+    : ReadDescription<
+        IReadRow<MODEL, MODEL['table']['codec']['Type']> | undefined
+      >
   : ReadDescription<
       MODE extends 'many'
         ? IContractReadResult<M, IModelName<M, MODEL>, Q>[]

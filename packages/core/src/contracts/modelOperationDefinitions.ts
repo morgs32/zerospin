@@ -131,7 +131,10 @@ function bindModelOperation<
             modelVersion: model.version,
             operationName,
             resourceId,
-            body: makeBody(props),
+            body:
+              'sourceTime' in props
+                ? { ...makeBody(props), sourceTime: props.sourceTime }
+                : makeBody(props),
           },
           { onExcessProperty: 'error' },
         ).pipe(
