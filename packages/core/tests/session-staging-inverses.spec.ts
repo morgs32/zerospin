@@ -1790,7 +1790,6 @@ describe('Fresh harness commands', () => {
             ...input,
             id,
             serviceVersion,
-            actorVersion: serviceVersion,
           }),
         ).toBe(expected);
       }

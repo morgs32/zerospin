@@ -496,8 +496,7 @@ describe('Scheduled Agent harness admission', () => {
       version: 1,
       models: { letter },
       actors,
-      contracts: { archive: contracts.archive },
-      scheduled: { expire, unscheduled },
+      contracts: { archive: contracts.archive, expire, unscheduled },
     });
     const second = upgradeAggregate({ version: 2, branchFrom: first });
     const expiry = makeAggregateAgentRelease({

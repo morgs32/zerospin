@@ -434,12 +434,13 @@ describe('Private continuations', () => {
           request: () => Effect.succeed({ reference: 'mail_one' }),
           continuation: recordReceiptDelivery,
         });
-        const { models, actors } = receiptsServiceReleaseV1;
+        const { models, actors, contracts } = receiptsServiceReleaseV1;
         const release = makeService({
           definition: receiptsService,
           version: 1,
           models,
           actors,
+          contracts,
           external: { sendExternalReceipt },
         });
         const harness = yield* makeSystemHarness({
@@ -461,7 +462,6 @@ describe('Private continuations', () => {
             ...address,
             kind: 'system',
             origin: 'system',
-
             commandName: 'requestReceipt',
             contractVersion: 1,
             id: `cmd_${receiptId}`,

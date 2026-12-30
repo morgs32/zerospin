@@ -903,7 +903,7 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
   type ICatalog = typeof catalogSessionDefinition;
   type IMarketplace = typeof marketplaceSessionDefinition;
   assert<Equals<keyof ICatalog['contracts'], never>>();
-  assert<Equals<keyof IMarketplace['contracts'], never>>();
+  assert<Equals<keyof IMarketplace['contracts'], 'retryPayment'>>();
   assert<Equals<IServiceSessionReplayRequirements<ICatalog>, never>>();
   assert<Equals<IServiceSessionReplayRequirements<IMarketplace>, never>>();
 

@@ -16,7 +16,6 @@ import { updateCartItemQuantityV1 } from '../src/zerospin/aggregates/user/contra
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
 import { userAggregateReleaseV3 } from '../src/zerospin/aggregates/user/userAggregateReleaseV3.ts';
 import { seeds } from '../src/zerospin/seeds.ts';
-import { expireReservationV1 } from '../src/zerospin/services/marketplace/ExpireReservationV1.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
 import { checkout as checkoutModel } from '../src/zerospin/services/marketplace/models/checkout/checkout.ts';
 import { checkoutV1 as marketplaceCheckoutV1 } from '../src/zerospin/services/marketplace/models/checkout/CheckoutV1.ts';
@@ -676,7 +675,10 @@ describe('Shopping checkout quantities', () => {
                   layer: ShoppingProvidersLive,
                   models: marketplaceServiceReleaseV1.models,
                   actors: marketplaceServiceReleaseV1.actors,
-                  contracts: { expireReservation: expireReservationV1 },
+                  contracts: {
+                    ...marketplaceServiceReleaseV1.contracts,
+                    ...marketplaceServiceReleaseV1.scheduled,
+                  },
                   external: marketplaceServiceReleaseV1.external,
                   extensions: { placeOrder: placement },
                 }),

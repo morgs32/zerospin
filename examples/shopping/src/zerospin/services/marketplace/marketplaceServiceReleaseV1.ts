@@ -37,10 +37,10 @@ export const marketplaceServiceReleaseV1 = server.makeService({
     placeOrder,
     reservePromotion,
     releasePromotion,
+    expireReservation: expireReservationV1,
     createTrackingLabel: createTrackingLabelV1,
     updateTrackingInfo: updateTrackingInfoV1,
   },
-  scheduled: { expireReservation: expireReservationV1 },
   extensions: {
     placeOrder: placeOrderExtensionV1,
     retryPayment: retryPaymentExtensionV1,
