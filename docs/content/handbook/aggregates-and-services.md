@@ -53,58 +53,75 @@ A service uses `defineService({ name })` and `makeService({ definition, version,
 
 ## Subscribe to an Aggregate selection
 
-In Team Chatroom, Users needs one inbox for invitations from every Team. Each Team owns its invitations. Users subscribes to the Team Actor that selects invitations, then its own account Actor decides which rows a signed-in user can see.
+In Team Chatroom, Red and Blue can each invite the same person using the ID `inv_offer`. Users needs to show both offers in one inbox and send the response to the right Team. Each Team owns its invitations and membership.
 
-Team version 2 registers `invitationDirectoryV1` under `actors.invitationDirectory`. It selects every invitation. The [limited model](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/models/invitationDirectoryModels.ts) exposes the recipient email or user ID, role, expiry, status and responder. The requesting administrator and response action ID stay in Team.
+Team release 2 registers `invitationPublisherV1` under `actors.invitationPublisher`. The [publisher](/handbook/actors-and-authorization#publish-to-other-releases) opts in to subscriptions from Services in the same System. It selects every invitation, including answered and revoked offers.
 
-```ts title="src/zerospin/actors/invitationDirectoryV1.ts"
+```ts title="src/zerospin/actors/invitationPublisherV1.ts"
+import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
+
+import { teamInvitationV1 } from '../models/teamInvitationV1.ts';
+
 const db = sdk.makeQueryDbVersion({
   models: { teamInvitation: teamInvitationV1 },
 });
 
-export const invitationDirectoryV1 = server.makeActor({
-  definition: server.defineAggregateActor({ name: 'invitationDirectory' }),
+export const invitationPublisherV1 = server.makeActor({
+  definition: server.defineAggregateActor({ name: 'invitationPublisher' }),
   version: 1,
+  subscribable: true,
   db,
-  exposedModels: invitationDirectoryModels,
+  exposedModels: { teamInvitation: teamInvitationV1 },
   selections: { teamInvitation: db.findMany(teamInvitationV1) },
 });
 ```
 
-The [Users release](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersV1.ts) chooses the namespace `teamInvitations`. It passes the Team definition, the Team release version and the standalone Actor to `makeService`.
+[Users release 1](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersV1.ts) pins `subscriptions.teamInvitations` to `{ aggregate: team, version: 2, actor: invitationPublisherV1 }`. Zerospin automatically [enrolls existing and newly registered Teams](/handbook/system-runtime#deliver-an-actor-selection).
 
-```ts title="src/zerospin/usersV1.ts"
-subscriptions: {
-  teamInvitations: {
-    aggregate: team,
-    version: 2,
-    actor: invitationDirectoryV1,
+The read-only model is `usersV1.subscriptions.teamInvitations.teamInvitation`. The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/accountV1.ts), its response contract and its [browser Session](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersSession.ts) need this model before Users is assembled. They use the [shared declaration](/reference/sdk#read-an-aggregate-subscription) `subscribedTeamInvitation` under the key `teamInvitations_teamInvitation`.
+
+### Route a response to the right Team
+
+After Team commits `admin.inviteMember`, Users receives the complete invitation, including `requestedByUserId` and `responseActionId`. The `account@1` Actor selects direct invitations for the signed-in user, invitations they answered and pending invitations matching one of their verified addresses. Verifying an address can reveal an existing offer without another Team command.
+
+The [inbox](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/InvitationInbox.tsx) reads the account’s selection.
+
+```ts title="src/InvitationInbox.tsx"
+const session = useSession(usersSession);
+const { data: invitations } = useLiveQuery({
+  session,
+  query: db =>
+    db.findMany(subscribedTeamInvitation, {
+      orderBy: { createdAt: 'desc' },
+    }),
+});
+```
+
+Each result pairs `aggregateId` with `resource`. Both invitations keep `resource.id === 'inv_offer'`, their original attributes and their Team timestamps. The inbox keys each row by both IDs. When the recipient accepts an `offer`, the click handler passes both IDs to `users.respondToInvitation@1`.
+
+```ts title="src/InvitationInbox.tsx"
+const { aggregateId, resource: invitation } = offer;
+stageServiceSessionCommand({
+  session,
+  contractName: 'respondToInvitation',
+  payload: {
+    teamId: aggregateId,
+    invitationId: invitation.id,
+    actionId: makeServiceSessionModelId({
+      session,
+      model: invitationActionV1,
+    }),
+    action: 'accept',
   },
-},
+});
 ```
 
-`usersV1.subscriptions.teamInvitations.teamInvitation` is the read-only model. Two Teams can both issue `inv_offer`. Each row in Users has a distinct local `id`. Together, `aggregateId` and `resourceId` identify the original invitation.
+[Users looks up the offer](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/contracts/respondToInvitationV1.ts) with `subscribedTeamInvitation.whereSource({ aggregateId: teamId, id: invitationId })`, checks the recipient and requests fresh verification for an email invitation.
 
-The account Actor, its contracts and the browser Session need this model before the Users release is assembled. They can share the same model value using only the browser-safe SDK and the exposed model map.
+Delivery is asynchronous, so the inbox can still show an offer that Team has revoked. `Team.applyInvitationAction` rechecks the recipient, status and expiry before granting membership. Accepting Red’s offer leaves Blue’s offer pending. `Users.finishInvitationAction` records the result for that attempt, including a refusal.
 
-```ts title="src/zerospin/models/teamInvitations.ts"
-import { aggregateSelectionModels } from '@zerospin/sdk';
-
-import { invitationDirectoryModels } from './invitationDirectoryModels.ts';
-
-export const teamInvitations = aggregateSelectionModels(
-  'teamInvitations',
-  invitationDirectoryModels,
-);
-```
-
-The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/accountV1.ts) and its [Session](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersSession.ts) list `teamInvitations_teamInvitation: teamInvitations.teamInvitation` in their model maps. The Actor selects direct invitations, the user’s previous decisions and pending invitations matching a verified email address. An address verified later can reveal an existing invitation without another Team command.
-
-Other Services can subscribe independently to the same Actor. Each receives the complete selection first and then [ordered changes across every exposed model](/handbook/system-runtime#deliver-an-actor-selection). If a row leaves the selection, Zerospin removes it from that namespace.
-
-Delivery is asynchronous, so an invitation can remain visible briefly after revocation. `Users.respondToInvitation` takes the original Team and invitation IDs and obtains fresh verification for email recipients. `Team.applyInvitationAction` checks the recipient, current status and expiry before granting access. `Users.finishInvitationAction` records the Team’s decision for that attempt, including refusals that leave the invitation unchanged.
-
-See the [SDK reference](/reference/sdk#actor-subscriptions) for declaration rules and [try the invitation flow](/guides/media-library#invite-someone-to-read-team-attachments) in the example.
+[Try the invitation flow](/guides/media-library#invite-someone-to-read-team-attachments) in the example or see the [SDK declaration rules](/reference/sdk#actor-subscriptions).
 
 ## Subscribe to a Service selection
 
