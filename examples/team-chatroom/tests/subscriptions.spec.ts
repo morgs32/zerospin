@@ -255,6 +255,7 @@ describe('Whole Actor subscriptions', () => {
   it('requires the exposed model key to match the original model name', () => {
     const actor = server.upgradeActor({
       from: memberProfilePublisherV1,
+      db: memberProfilePublisherV1.db,
       exposedModels: { profile: null, alias: exposed },
     });
     expect(() =>
