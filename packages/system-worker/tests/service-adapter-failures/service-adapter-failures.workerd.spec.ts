@@ -131,7 +131,6 @@ it.each([
     },
     unsupportedContract,
   ],
-  ['missing local Actor grant', actor, unsupportedContract],
   ['disconnected lineage', work, unsupportedContract],
   ['guard', guard, { ...createRefused, message: 'Guard refused replay' }],
   [
@@ -196,6 +195,55 @@ it.each([
     });
   },
 );
+
+it('replays the exact withdrawn Actor grant while System uses its new contract', async () => {
+  await runInDurableObject(await openRepo(2), async instance => {
+    const { db, key, repoAlarms } = instance;
+    const replay = {
+      key,
+      commitWithRecovery: repoAlarms.commitWithRecovery,
+      serviceRelease: reservationsV2,
+      mode: 'replay',
+      retainedCommand: null,
+    } as const;
+    // The System's V2 guard rejects the payload. The originating Actor's V1
+    // grant still runs its own contract and creates the reservation.
+    const original = { ...command, ...guard };
+    const systemEvaluation = await runtime.runPromise(
+      materializeCommandTx(db, { ...replay, row: original }),
+    );
+    expect(systemEvaluation).toMatchObject({
+      operations: [],
+      outcome: {
+        _tag: 'Failure',
+        failure: {
+          code: 'reservation-create-refused',
+          message: 'Guard refused replay',
+        },
+      },
+    });
+    const actorEvaluation = await runtime.runPromise(
+      materializeCommandTx(db, {
+        ...replay,
+        row: {
+          ...original,
+          ...actor,
+          id: 'cmd_actor',
+          serviceIndex: 2,
+          actorAccess: { _tag: 'Authorized', access: {} },
+        },
+      }),
+    );
+    expect(actorEvaluation).toMatchObject({
+      operations: [{ operationName: 'create' }],
+      outcome: { _tag: 'Success' },
+    });
+    expect(readMaterialization(instance)).toMatchObject({
+      resources: [{ id: 'rsv_replay' }],
+      head: [{ serviceIndex: 2 }],
+    });
+  });
+});
 
 const prepared = {
   _tag: 'Prepared',

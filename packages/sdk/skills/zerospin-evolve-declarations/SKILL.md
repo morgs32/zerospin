@@ -66,10 +66,10 @@ changing `system.ts`.
    contract object; update all three registrations together when that binding
    changes.
 4. Use `upgradeActor({ from, ... })` to change the database, exposed models,
-   selections, guards or grants. Move an active grant into `deprecated.contracts`.
-   Only a later upgrade can set that deprecated entry to `null`. Adopt the Actor with
-   `upgradeAggregate` or `upgradeService` and exactly one predecessor, named
-   by `branchFrom` or `rebuildFrom`. Grant removal preserves owner inventory.
+   selections, guards or grants. Set a grant to `null` to withdraw it.
+   Adopt the Actor with `upgradeAggregate` or `upgradeService` and exactly one
+   predecessor, named by `branchFrom` or `rebuildFrom`. Withdrawn grants remain
+   executable for replay until the release names them in `endSupport`.
    Rebuild selections against the chosen query database and preserve exact
    canonical objects and valid exposed schemas. Register a **new owner release**
    for changed bindings; evaluate existing releases separately before retiring

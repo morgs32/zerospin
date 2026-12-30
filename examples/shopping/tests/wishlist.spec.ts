@@ -22,7 +22,7 @@ it('patches Wishlist without changing the previous descriptor', () => {
   expect(Object.keys(wishlistV2.attributes)).toEqual(['product', 'note']);
 });
 
-it('adopts Wishlist once, then withdraws the grant without deleting inventory', () => {
+it('keeps Wishlist executable after grant withdrawal until the release ends support', () => {
   const userWithWishlist = upgradeActor({
     from: userActorV1,
     exposedModels: { wishlist: wishlistV1 },
@@ -87,7 +87,8 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
 
   const reader = upgradeActor({
     from: userV4.actors.user,
-    deprecated: { contracts: { addToWishlist: addToWishlistV1 } },
+    contracts: { addToWishlist: null },
+    exposedModels: { wishlist: null },
   });
   const userV5 = upgradeAggregate({
     branchFrom: userV4,
@@ -100,20 +101,27 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
   );
   expect(userV5.actors.user.contracts).not.toHaveProperty('addToWishlist');
   expect(userV4.actors.user.contracts.addToWishlist).toBe(addToWishlistV1);
-  expect(userV5.actors.user.deprecated.contracts.addToWishlist).toBe(
-    addToWishlistV1,
+  expect(userV5.actors.user.exposedModels).not.toHaveProperty('wishlist');
+  expect(userV5.actors.user.capturedSelections.wishlist).toBe(
+    userV4.actors.user.capturedSelections.wishlist,
   );
-  const removed = upgradeActor({
-    from: reader,
-    deprecated: { contracts: { addToWishlist: null } },
-    guards: { addToWishlist: null },
-  });
-  expect(removed.deprecated.contracts).not.toHaveProperty('addToWishlist');
-  expect(userV5.contracts).not.toHaveProperty('addToWishlist');
   const spec = makeAggregateSpec(userV5);
   expect(spec.contracts.addToWishlist).toBe(addToWishlistV1.version);
   expect(spec.trustedContracts).not.toHaveProperty('addToWishlist');
+  expect(spec.deprecatedContracts ?? []).not.toContain('addToWishlist');
   expect(userV5.models.wishlist).toBe(wishlistV1);
+
+  const userV6 = upgradeAggregate({
+    rebuildFrom: userV5,
+    version: 6,
+    endSupport: ['addToWishlist'],
+  });
+  expect(makeAggregateSpec(userV6).contracts).not.toHaveProperty(
+    'addToWishlist',
+  );
+  expect(makeAggregateSpec(userV5).contracts.addToWishlist).toBe(
+    addToWishlistV1.version,
+  );
 });
 
 it('changes one guard without dropping the other guards on the same Actor', () => {

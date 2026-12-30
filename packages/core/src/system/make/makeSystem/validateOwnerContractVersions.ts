@@ -1,8 +1,8 @@
-import { isEqual, mapValues } from 'es-toolkit';
+import { isEqual } from 'es-toolkit';
 
 import type { IContractRelease } from '../../../contracts/types.ts';
 import {
-  executionContracts,
+  releaseContractDefinitions,
   type IExecutionDeclarations,
 } from '../../../declaration/executionContracts.ts';
 
@@ -48,7 +48,9 @@ export function validateOwnerContractVersions(
     }
     if (contract.next !== undefined) validate(contract.next);
   };
-  mapValues(releases, release =>
-    mapValues(executionContracts(release), validate),
-  );
+  for (const release of Object.values(releases)) {
+    for (const contract of releaseContractDefinitions(release)) {
+      validate(contract);
+    }
+  }
 }

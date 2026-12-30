@@ -160,25 +160,33 @@ composition. `upgradeService` uses the same rules.
 
 ### Withdraw an Actor grant
 
-First move the command to `deprecated.contracts`. This withdraws the inherited active grant. Adopt the new Actor in the release that should refuse fresh calls. Keep the selections and guard needed for [replay](/handbook/version-history#replay-a-finalized-command), even if the Session no longer exposes the model.
+Patch the Actor grant with `null` and adopt the upgraded Actor on the release
+that should refuse fresh calls. Earlier releases and other Actors keep their
+own grants. Commands admitted through the original Actor can still replay
+using the receiving Actor's guard, selections and identity bindings. Removing
+a Session leaves the Actor's private selections available for replay.
 
 ```ts
 const reader = upgradeActor({
   from: userV4.actors.user,
-  deprecated: { contracts: { addToWishlist: addToWishlistV1 } },
+  contracts: { addToWishlist: null },
+});
+const userV5 = upgradeAggregate({
+  branchFrom: userV4,
+  version: 5,
+  actors: { user: reader },
 });
 ```
 
-A later Actor upgrade can explicitly remove that grant. If the Actor has a guard for this command, also pass `guards: { addToWishlist: null }` in that upgrade.
+Set `deprecatedContracts: ['addToWishlist']` on a release to publish planned
+retirement while the command remains supported there.
 
-```ts
-const withoutWishlist = upgradeActor({
-  from: reader,
-  deprecated: { contracts: { addToWishlist: null } },
-});
-```
-
-The owner retains its executable contract and model until you separately remove them and their dependencies. Other Actors and earlier releases keep their own grants. You can remove the deprecated grant while an earlier release still admits commands. Release retirement has its own checks.
+Use `endSupport: ['addToWishlist']` in an owner upgrade to stop replaying the
+command. Remove any remaining fresh grants in that same upgrade. A valid,
+authorized command then records an unsupported outcome with zero operations
+and advances replay. The upgrade can remove the Actor once no supported
+command needs it. Trusted grants and private continuations also retain
+replay support until the owner release explicitly ends it.
 
 ## Adopt and retire a release
 

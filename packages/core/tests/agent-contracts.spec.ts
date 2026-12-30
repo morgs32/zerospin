@@ -665,19 +665,16 @@ describe('Agent-only owner declarations', () => {
         scheduled,
       }),
     ).toThrow('Contract "release" cannot be both trusted and scheduled');
-    const second = upgradeService({
-      branchFrom: first,
-      version: 2,
-      contracts: { release: null },
-      scheduled,
-    });
     expect(() =>
-      makeSystem({
-        name: 'shop',
-        aggregates: {},
-        services: { promotion: { releases: { 1: first, 2: second } } },
+      upgradeService({
+        branchFrom: first,
+        version: 2,
+        contracts: { release: null },
+        scheduled,
       }),
-    ).toThrow(/new contract name/);
+    ).toThrow(
+      'Cannot replace replay contract release with a different execution kind',
+    );
     expect(ordinary.next).toBeUndefined();
   });
 
@@ -876,7 +873,7 @@ it('requires replacement callbacks before withdrawing a failure', () => {
   expect(next.failures).toEqual({});
 });
 
-it('rejects an inherited Service guard after removing its grant or a required failure', () => {
+it('checks inherited Service guard inputs and retains the guard after withdrawal', () => {
   const stale = ContractError.schema({ code: 'stale' });
   const reserve = makeContract({
     definition: defineServiceContract('reserve'),
@@ -911,24 +908,13 @@ it('rejects an inherited Service guard after removing its grant or a required fa
   ).toThrow(
     'Inherited guard reader.reserve requires its original failure stale',
   );
-  const deprecated = upgradeActor({
-    from: reader,
-    deprecated: { contracts: { reserve } },
-  });
-  expect(deprecated.guards.reserve).toBe(guard);
-  expect(() =>
-    upgradeActor({
-      from: deprecated,
-      deprecated: { contracts: { reserve: null } },
-    }),
-  ).toThrow('Inherited guard reader.reserve requires its original grant');
   const withdrawn = upgradeActor({
-    from: deprecated,
-    deprecated: { contracts: { reserve: null } },
-    guards: { reserve: null },
+    from: reader,
+    contracts: { reserve: null },
   });
-  expect(withdrawn.guards).toEqual({});
+  expect(withdrawn.guards.reserve).toBe(guard);
   expect(withdrawn.contracts).toEqual({});
+  expect(withdrawn.historicalContracts.reserve).toBe(reserve);
   expect(reader.guards.reserve).toBe(guard);
   expect(reader.contracts.reserve).toBe(reserve);
 });

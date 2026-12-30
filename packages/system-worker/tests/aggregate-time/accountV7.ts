@@ -6,4 +6,5 @@ export const accountV7 = upgradeAggregate({
   version: 7,
   branchFrom: accountV2,
   actors: { reservationManager: null },
+  endSupport: ['reserveBatch'],
 });

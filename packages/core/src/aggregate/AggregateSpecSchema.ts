@@ -28,6 +28,8 @@ export const AggregateSpecSchema = Schema.Struct({
   models: Schema.Record(Schema.String, VersionSchema),
   contracts: Schema.Record(Schema.String, VersionSchema),
   trustedContracts: Schema.Record(Schema.String, VersionSchema),
+  deprecatedContracts: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  endSupport: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   external: Schema.Record(Schema.String, VersionSchema),
   actors: Schema.Record(Schema.String, VersionSchema),
   extensions: Schema.optionalKey(ContractExtensionsSpecSchema),

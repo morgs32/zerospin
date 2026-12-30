@@ -11,5 +11,5 @@ export const limitedV2 = upgradeActor({
   db,
   selections: { reservation: db.findMany(reservationV1) },
   session: null,
-  deprecated: { contracts: limitedV1.contracts },
+  contracts: { readReservation: null },
 });

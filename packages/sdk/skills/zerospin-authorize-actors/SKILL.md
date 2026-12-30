@@ -44,16 +44,15 @@ apply its model-data invariant throughout this task.
    [admission and visibility](references/admission-and-visibility.md).
 5. Put canonical write policy in `actor.guards[commandName]` for both families.
    Check the complete payload against verified identity, claims and any private
-   facts from `authorize` such as `yield* access.role`. A `system` guard has no
-   identity or claims. Keep business rules in shared guards and programs.
+   facts from `authorize` such as `yield* access.role`. Keep business rules in
+   shared guards and programs.
    Neither shared callbacks nor extensions receive `kind` or `claims`. Extensions
    retain `commandId`. Freeze any business identity needed later in payload.
 6. Use `upgradeActor({ from, ... })` for changes to `db`, selections,
-   `exposedModels`, guards or grants. Move an active grant into
-   `deprecated.contracts` to withdraw it while retaining replay support.
-   A later upgrade can set that deprecated entry to `null`. Adopt the Actor
-   with `upgradeAggregate` or `upgradeService`. Other releases and the owner’s
-   executable contract remain independent.
+   `exposedModels`, guards or grants. Use `contracts: { commandName: null }` to
+   withdraw a grant while retaining it for replay. Adopt the Actor with
+   `upgradeAggregate` or `upgradeService`. Only an owner upgrade with
+   `endSupport` can end replay support for the command.
 7. Register exact actors/contracts/releases and run existing type/build checks
    plus relevant accepted/denied behavior. Report missing runtime evidence.
 

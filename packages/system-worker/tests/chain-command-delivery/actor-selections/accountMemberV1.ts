@@ -18,7 +18,6 @@ export const accountMemberV1 = makeActor({
   session: {},
   contracts: { transfer: aggregateTransferV1 },
   guards: { transfer: checkTransfer },
-  deprecated: { contracts: {} },
   selections: {
     repository: db.findMany(repositoryV1, {
       where: {

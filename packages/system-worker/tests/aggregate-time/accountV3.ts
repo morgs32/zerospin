@@ -40,6 +40,7 @@ export const accountV3 = upgradeAggregate({
   actors: {
     reservationManager: null,
   },
+  endSupport: ['reserveBatch'],
   contracts: { createCounter },
   extensions: { createCounter: extendCounter },
 });

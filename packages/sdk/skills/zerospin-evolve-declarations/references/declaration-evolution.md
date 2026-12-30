@@ -158,9 +158,7 @@ fixing that index. Rebind operation definitions to the new model and upgrade
 contracts when their mutation or projected read requirements change. Then update
 Actor databases and selections. Both families select canonical rows through `db`. A Session chooses from the Actor’s `exposedModels` and the active grants that fit those models.
 
-In `upgradeActor`, omitted entries survive. Deprecate a grant with `deprecated: { contracts: { sendMessage: sendMessageV2 } }`. This withdraws it from active use while preserving its guard and selections for replay. In a subsequent Actor version, remove it with `deprecated: { contracts: { sendMessage: null } }`. Adopt the new Actor through `upgradeAggregate` or `upgradeService`, naming one predecessor with `branchFrom` or `rebuildFrom`. The owner retains its executable contract.
-Owner and actor versions used by a live session are fixed; initialize a new
-instance for changed bindings using the application's session-lifetime owner.
+In `upgradeActor`, omitted entries survive. Use `contracts: { sendMessage: null }` to close fresh calls through the Actor and retain its historical grant for replay. Adopt the new Actor through `upgradeAggregate` or `upgradeService`, naming one predecessor with `branchFrom` or `rebuildFrom`. Use `deprecatedContracts: ['sendMessage']` to publish planned retirement on a release. Use `endSupport: ['sendMessage']` on an owner upgrade once all fresh grants are removed and the release should stop replaying the command.
 
 Ordinary command operation definitions retain the exact `defineAggregate` or `defineService`
 object, explicit destination release version and exact claims-free ordinary

@@ -1143,10 +1143,10 @@ describe('SystemSpec bindings', () => {
       'Operation continuation must match its exact source and release inventory',
     ],
     [
-      'contract binding',
+      'Actor grant binding',
       release,
       { contracts: { ...release.contracts, createReservation: 999 } },
-      'Release must select its exact contract declaration',
+      'Actor grant contract must match its release binding',
     ],
   ] as const)('refuses a mismatched %s', (_name, section, change, error) => {
     // Clone the selected section with the spec so every case mutates only its own copy.

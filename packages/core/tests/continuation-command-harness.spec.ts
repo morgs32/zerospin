@@ -429,7 +429,9 @@ describe('Aggregate operation inventory', () => {
     expect(successor.contracts).not.toHaveProperty('followUp');
     expect(spec.aggregates.sender!.releases[2]!.contracts).toEqual({
       followUp: 1,
+      send: 1,
     });
+    expect(spec.aggregates.sender!.releases[2]!.trustedContracts).toEqual({});
 
     const continuationBinding =
       spec.aggregates.sender!.contractVersions.followUp![1]!.continues!;

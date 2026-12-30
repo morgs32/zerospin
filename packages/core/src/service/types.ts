@@ -52,6 +52,8 @@ export type IServiceRelease<
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
   readonly scheduled: Readonly<SCHEDULED>;
+  readonly endSupport: readonly string[];
+  readonly deprecatedContracts: readonly string[];
   readonly selectionContracts: IServiceContracts;
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
@@ -68,6 +70,8 @@ export type IAnyServiceRelease = {
   readonly models: IAnyModels;
   readonly contracts: IServiceContracts;
   readonly scheduled: IServiceContracts;
+  readonly endSupport: readonly string[];
+  readonly deprecatedContracts: readonly string[];
   readonly selectionContracts: IServiceContracts;
   readonly external: IServiceContracts;
 } & IServiceReleaseHistory<IServiceReleaseIdentity & IExecutionDeclarations>;

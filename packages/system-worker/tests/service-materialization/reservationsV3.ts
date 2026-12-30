@@ -7,4 +7,5 @@ export const reservationsV3 = upgradeService({
   rebuildFrom: reservationsV2,
   version: 3,
   actors: { reader: readerV3 },
+  endSupport: ['reserve'],
 });

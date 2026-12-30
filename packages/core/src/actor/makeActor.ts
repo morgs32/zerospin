@@ -67,7 +67,6 @@ export function makeActor<
   const K extends 'aggregate' | 'service' =
     DEFINITION extends AggregateActorDefinition ? 'aggregate' : 'service',
   const CONTRACTS extends IActorContracts<K> = {},
-  const DEPRECATED extends IActorContracts<K> = {},
   const MODELS extends IAnyModels | undefined = undefined,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = IIdentityShape,
@@ -89,26 +88,21 @@ export function makeActor<
     selections: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS &
       IValidActorContracts<NoInfer<CONTRACTS>, DB['models']>;
-    deprecated?: {
-      contracts: DEPRECATED &
-        IValidActorContracts<NoInfer<DEPRECATED>, DB['models']>;
-    };
     guards?: GUARDS &
       IOwnerGuards<
-        CONTRACTS & DEPRECATED,
+        CONTRACTS,
         DB['models'],
         EXTRA['Type'],
         K,
         IDENTITY,
         IAccessFacts<NoInfer<ACCESS>>
       > &
-      Record<Exclude<keyof GUARDS, keyof CONTRACTS | keyof DEPRECATED>, never>;
+      Record<Exclude<keyof GUARDS, keyof CONTRACTS>, never>;
   } & (
     | (IUnauthenticated & {
         exposedModels: IAnyModels;
         subscribable?: SUBSCRIBABLE;
         contracts?: never;
-        deprecated?: never;
         guards?: never;
       })
     | ({
@@ -153,7 +147,7 @@ export function makeActor<
     MODELS,
     SELECTIONS,
     CONTRACTS,
-    DEPRECATED,
+    {},
     GUARDS,
     CREDENTIALS,
     IDENTITY,

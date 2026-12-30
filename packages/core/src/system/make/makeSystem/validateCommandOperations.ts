@@ -3,7 +3,7 @@ import { mapValues } from 'es-toolkit';
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import { isOrdinaryContract } from '../../../contracts/make/constructContractRelease.ts';
 import { getReleaseCommandOperations } from '../../../contracts/operationSchema.ts';
-import { executionContracts } from '../../../declaration/executionContracts.ts';
+import { declaredExecutionContracts } from '../../../declaration/executionContracts.ts';
 import { isSelectionCommand } from '../../../models/selectionInput.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
@@ -14,7 +14,7 @@ export function validateCommandOperations(system: ISystem): void {
     release: IAnyAggregateRelease | IAnyServiceRelease,
   ): void => {
     for (const leaf of getReleaseCommandOperations(
-      executionContracts(release),
+      declaredExecutionContracts(release),
       release.extensions,
     )) {
       const { destination, contract } = leaf;

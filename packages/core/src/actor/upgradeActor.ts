@@ -108,9 +108,9 @@ type IAccessPolicyChanges<
           : { guards: Record<keyof ACTOR['guards'], unknown> }
         : unknown)
   : unknown;
-type IUpdatedGrants<ACTOR extends IActor, CONTRACTS, DEPRECATED> = Omit<
-  IPatched<ACTOR['contracts'], CONTRACTS>,
-  keyof IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>
+type IHistoricalGrants<ACTOR extends IActor, CONTRACTS> = Omit<
+  ACTOR['contracts'] & ACTOR['historicalContracts'],
+  keyof IPatched<ACTOR['contracts'], CONTRACTS>
 >;
 
 // Default authorization and a Session without an initializer impose no
@@ -140,8 +140,7 @@ export function upgradeActor<
   const MODELS extends IPatch<IAnyModels> = {},
   const DB extends IAnyQueryDbVersion = IUpdatedDb<ACTOR, MODELS>,
   const SELECTIONS extends IPatch<IQuerySelections> = {},
-  const CONTRACTS extends IActorContracts<ACTOR['kind']> = {},
-  const DEPRECATED extends IPatch<IActorContracts<ACTOR['kind']>> = {},
+  const CONTRACTS extends IPatch<IActorContracts<ACTOR['kind']>> = {},
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = ILogin<ACTOR>['identity'],
@@ -158,79 +157,78 @@ export function upgradeActor<
     ? NonNullable<ILogin<ACTOR>['claimsSchema']>
     : EXTRA,
 >(
-  props: { [K in keyof CHANGES]: CHANGES[K] } & {
-    from: ACTOR;
-    version?: VERSION;
-    subscribable?: ACTOR extends {
-      exposedModels: IAnyModels;
-      authentication?: never;
-    }
-      ? true
-      : never;
-    db?: DB;
-    selections?: SELECTIONS &
-      IExistingRemovals<ACTOR['selections'], SELECTIONS>;
-    contracts?: CONTRACTS &
-      IValidActorContracts<NoInfer<CONTRACTS>, DB['models']>;
-    deprecated?: {
-      contracts: DEPRECATED &
-        IExistingRemovals<ACTOR['deprecated']['contracts'], DEPRECATED> &
-        IValidActorContracts<NoInfer<IPatched<{}, DEPRECATED>>, DB['models']>;
-    };
-    up?: (
-      facts: IPreviousFacts<ACTOR>,
-    ) => IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>;
-    down?: (
-      facts: IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>,
-    ) => IPreviousFacts<ACTOR>;
-    authentication?: IAuthentication<
-      IAddress<ACTOR['kind']>,
-      CREDENTIALS,
-      EXTRA,
-      IDENTITY
-    >;
-    accessSchema?: ACCESS;
-    authorize?: IAuthorization<
-      ACTOR['kind'],
-      DB['models'],
-      IDENTITY,
-      CLAIMS['Type'],
-      IAccessFacts<NoInfer<ACCESS>>,
-      R,
-      DEPENDENCIES
-    >;
-    aggregateApis?: DEPENDENCIES;
-    exposedModels?: MODELS & IExistingRemovals<IExposed<ACTOR>, MODELS>;
-    session?: null | {
-      initialize?: IInitialization<
+  props: { [K in keyof CHANGES]: CHANGES[K] } & Record<
+    Exclude<keyof CHANGES, keyof typeof ActorChangesSchema.fields | 'from'>,
+    never
+  > & {
+      from: ACTOR;
+      version?: VERSION;
+      subscribable?: ACTOR extends {
+        exposedModels: IAnyModels;
+        authentication?: never;
+      }
+        ? true
+        : never;
+      db?: DB;
+      selections?: SELECTIONS &
+        IExistingRemovals<ACTOR['selections'], SELECTIONS>;
+      contracts?: CONTRACTS &
+        IExistingRemovals<ACTOR['contracts'], CONTRACTS> &
+        IValidActorContracts<NoInfer<IPatched<{}, CONTRACTS>>, DB['models']>;
+      up?: (
+        facts: IPreviousFacts<ACTOR>,
+      ) => IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>;
+      down?: (
+        facts: IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>,
+      ) => IPreviousFacts<ACTOR>;
+      authentication?: IAuthentication<
+        IAddress<ACTOR['kind']>,
+        CREDENTIALS,
+        EXTRA,
+        IDENTITY
+      >;
+      accessSchema?: ACCESS;
+      authorize?: IAuthorization<
         ACTOR['kind'],
         DB['models'],
         IDENTITY,
-        CLAIMS['Type']
+        CLAIMS['Type'],
+        IAccessFacts<NoInfer<ACCESS>>,
+        R,
+        DEPENDENCIES
       >;
-    };
-    guards?: GUARDS &
-      Record<
-        Exclude<
-          keyof GUARDS,
-          | keyof ACTOR['guards']
-          | keyof IUpdatedGrants<ACTOR, CONTRACTS, DEPRECATED>
-          | keyof IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>
-        >,
-        never
-      > &
-      IKeyedChanges<
-        IOwnerGuards<
-          IUpdatedGrants<ACTOR, CONTRACTS, DEPRECATED> &
-            IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>,
-          DB['models'],
-          CLAIMS['Type'],
+      aggregateApis?: DEPENDENCIES;
+      exposedModels?: MODELS & IExistingRemovals<IExposed<ACTOR>, MODELS>;
+      session?: null | {
+        initialize?: IInitialization<
           ACTOR['kind'],
+          DB['models'],
           IDENTITY,
-          IAccessFacts<NoInfer<ACCESS>>
-        >
-      >;
-  } & (ACTOR extends { authentication: unknown }
+          CLAIMS['Type']
+        >;
+      };
+      guards?: GUARDS &
+        Record<
+          Exclude<
+            keyof GUARDS,
+            | keyof ACTOR['guards']
+            | keyof IPatched<ACTOR['contracts'], CONTRACTS>
+            | keyof IHistoricalGrants<ACTOR, CONTRACTS>
+          >,
+          never
+        > &
+        IKeyedChanges<
+          IOwnerGuards<
+            IPatched<ACTOR['contracts'], CONTRACTS> &
+              IHistoricalGrants<ACTOR, CONTRACTS>,
+            DB['models'],
+            CLAIMS['Type'],
+            ACTOR['kind'],
+            IDENTITY,
+            IAccessFacts<NoInfer<ACCESS>>
+          >
+        >;
+    } & (ACTOR extends { authentication: unknown }
       ? unknown
       : {
           up?: never;
@@ -241,7 +239,6 @@ export function upgradeActor<
           aggregateApis?: never;
           session?: never;
           contracts?: never;
-          deprecated?: never;
           guards?: never;
         }) &
     NoInfer<IRequiredPolicyChanges<ACTOR, IDENTITY, CLAIMS>> &
@@ -265,8 +262,8 @@ export function upgradeActor<
         ? IPatched<{}, MODELS>
         : undefined,
   IPatched<ACTOR['selections'], SELECTIONS>,
-  IUpdatedGrants<ACTOR, CONTRACTS, DEPRECATED>,
-  IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>,
+  IPatched<ACTOR['contracts'], CONTRACTS>,
+  IHistoricalGrants<ACTOR, CONTRACTS>,
   IPatched<ACTOR['guards'], GUARDS>,
   ACTOR extends { authentication: unknown }
     ? [CREDENTIALS] extends [never]
@@ -313,43 +310,11 @@ const ActorChangesSchema = Schema.Struct({
   authentication: Schema.optionalKey(Schema.Unknown),
   selections: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),
-  deprecated: Schema.optionalKey(Schema.Struct({ contracts: PatchSchema })),
   accessSchema: Schema.optionalKey(Schema.Unknown),
   authorize: Schema.optionalKey(Schema.Unknown),
   aggregateApis: Schema.optionalKey(Schema.Unknown),
   guards: Schema.optionalKey(PatchSchema),
 });
-
-// A release can adopt multiple Actor upgrades at once. Only the upgrades
-// from its own predecessor prove that a missing grant passed through deprecation.
-export function assertActorGrantTransition(
-  from: IActor,
-  next: IActor | undefined,
-) {
-  for (let actor = next; actor; actor = actorUpgrades.get(actor)?.previous) {
-    if (actor === from) return;
-  }
-  const retained = (name: string) =>
-    next &&
-    (Object.hasOwn(next.contracts, name) ||
-      Object.hasOwn(next.deprecated.contracts, name));
-  mapValues(from.contracts, (_, name) => {
-    if (!retained(name)) {
-      throw new Error(
-        `Deprecate ${from.name}.${name} before removing its grant`,
-      );
-    }
-  });
-  // Removing the Actor explicitly also removes all of its replay-only grants.
-  if (!next) return;
-  mapValues(from.deprecated.contracts, (_, name) => {
-    if (!retained(name)) {
-      throw new Error(
-        `Explicitly remove deprecated grant ${from.name}.${name}`,
-      );
-    }
-  });
-}
 
 export function applyActorChanges(from: IActor, changes: unknown): unknown {
   const actor = Schema.decodeUnknownSync(
@@ -361,7 +326,6 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     session,
     selections,
     contracts,
-    deprecated,
     guards,
     up,
     down,
@@ -401,21 +365,6 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
       : session === undefined
         ? actor.session
         : { ...actor.session, ...session };
-  mapValues(contracts ?? {}, (contract, name) => {
-    if (contract === null) {
-      throw new Error(
-        `Deprecate ${actor.name}.${name} before removing its grant`,
-      );
-    }
-  });
-  const active = patchRecord<unknown>(actor.contracts, contracts);
-  const withdrawn = patchRecord<unknown>(
-    actor.deprecated.contracts,
-    deprecated?.contracts,
-  );
-  mapValues(withdrawn, (_, name) => {
-    if (!Object.hasOwn(contracts ?? {}, name)) delete active[name];
-  });
   const updated = {
     version,
     db,
@@ -434,8 +383,7 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     ...(nextSession ? { session: nextSession } : {}),
     ...fields,
     selections: patchRecord<unknown>(actor.selections, selections),
-    contracts: active,
-    deprecated: { contracts: withdrawn },
+    contracts: patchRecord<unknown>(actor.contracts, contracts),
     guards: patchRecord<unknown>(actor.guards, guards),
   };
   const next = Schema.is(AggregateActorReleaseSchema)(actor)

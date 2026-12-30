@@ -1,4 +1,4 @@
-import { mapValues } from 'es-toolkit';
+import { mapValues, pick } from 'es-toolkit';
 
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import type { IAnyAggregateActorRelease } from '../../../aggregateActor/types.ts';
@@ -6,7 +6,10 @@ import {
   isAggregateContract,
   isServiceContract,
 } from '../../../contracts/make/constructContractRelease.ts';
-import { executionContracts } from '../../../declaration/executionContracts.ts';
+import {
+  declaredExecutionContracts,
+  executionContracts,
+} from '../../../declaration/executionContracts.ts';
 import {
   validateActorContracts,
   validateContractExternalOperations,
@@ -26,12 +29,12 @@ import type { ISystem } from '../../types.ts';
 
 /** Check native declaration relationships once after the complete System is assembled. */
 export function validateDeclarationMetadata(system: ISystem): void {
-  const actors = new Set<IAnyAggregateActorRelease | IAnyServiceActorRelease>();
   const releases = new Set<IAnyAggregateRelease | IAnyServiceRelease>();
 
   const validateActor = (
     actor: IAnyAggregateActorRelease | IAnyServiceActorRelease,
     sources: IModelSources,
+    inventory: ReturnType<typeof executionContracts>,
   ): void => {
     const exposedModels = actor.exposedModels ?? {};
     // An Actor can be reused in a release that subscribes to a previously owned model.
@@ -41,8 +44,6 @@ export function validateDeclarationMetadata(system: ISystem): void {
       canonicalModels: actor.db.models,
       ...sources,
     });
-    if (actors.has(actor)) return;
-    actors.add(actor);
     mapValues(exposedModels, (model, name) => {
       if (
         actor.kind === 'aggregate' &&
@@ -60,16 +61,24 @@ export function validateDeclarationMetadata(system: ISystem): void {
     mapValues(actor.capturedSelections, selection =>
       assertSelectionQueryModels({ selection, models: actor.db.models }),
     );
-    const contracts = { ...actor.contracts, ...actor.deprecated.contracts };
+    const contracts = {
+      ...actor.contracts,
+      ...pick(actor.historicalContracts, Object.keys(inventory)),
+    };
     validateActorContracts({
       actorName: actor.name,
       exposedModels: actor.db.models,
       contracts,
       selections: actor.selections,
-      identityBindings: actor.identityBindings,
+      identityBindings: actor.identityBindings
+        ? pick(actor.identityBindings, Object.keys(contracts))
+        : undefined,
     });
     mapValues(actor.guards, (_guard, commandName) => {
-      if (!Object.hasOwn(contracts, commandName)) {
+      if (
+        !Object.hasOwn(actor.contracts, commandName) &&
+        !Object.hasOwn(actor.historicalContracts, commandName)
+      ) {
         throw new Error(
           `Unknown ${actor.kind} actor guard command ${actor.name}.${commandName}`,
         );
@@ -88,7 +97,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
     validateReleaseContractGrants(release, contracts);
     assertValidModels({ models, ...sources, context });
     validateContractExternalOperations({
-      contracts,
+      contracts: declaredExecutionContracts(release),
       context,
       external: release.external,
       extensions: release.extensions,
@@ -105,7 +114,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
       if (actorName !== actor.name) {
         throw new Error(`Actor key ${actorName} must match ${actor.name}`);
       }
-      validateActor(actor, sources);
+      validateActor(actor, sources, contracts);
       mapValues(actor.db.models, (model, modelName) => {
         if (models[modelName] !== model) {
           throw new Error(

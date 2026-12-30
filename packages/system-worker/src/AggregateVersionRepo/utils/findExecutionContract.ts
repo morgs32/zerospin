@@ -14,17 +14,19 @@ export function findExecutionContract(
   command: IAggregateCommand,
 ) {
   const original = command.aggregateVersion === release.version;
+  const { commandName } = command;
   const contract =
     command.kind === 'actor'
       ? original
-        ? release.actors[command.actorName]?.contracts[command.commandName]
+        ? release.actors[command.actorName]?.contracts[commandName]
         : findActorReplayGrant(
             release.actors[command.actorName],
-            command.commandName,
+            executionContracts(release),
+            commandName,
           )
       : command.kind === 'system' && original
         ? findOriginalSystemContract(release, command)
-        : executionContracts(release)[command.commandName];
+        : executionContracts(release)[commandName];
   return isAggregateContract(contract) && isNonExternalContract(contract)
     ? contract
     : undefined;

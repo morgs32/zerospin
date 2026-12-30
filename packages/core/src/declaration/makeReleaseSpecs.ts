@@ -23,6 +23,8 @@ type IAggregateSpecDeclaration = Pick<
   | 'api'
   | 'name'
   | 'version'
+  | 'deprecatedContracts'
+  | 'endSupport'
   | 'branchFrom'
   | 'rebuildFrom'
   | 'models'
@@ -40,6 +42,8 @@ type IServiceSpecDeclaration = Pick<
   | 'api'
   | 'name'
   | 'version'
+  | 'deprecatedContracts'
+  | 'endSupport'
   | 'branchFrom'
   | 'rebuildFrom'
   | 'models'
@@ -71,6 +75,7 @@ export function makeAggregateSpec(
   return {
     ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
     ...projectReleaseApi(release),
+    ...projectContractStatus(release),
     name: release.name,
     version: release.version,
     ...(release.branchFrom === undefined
@@ -109,6 +114,7 @@ export function makeServiceSpec(
   return {
     ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
     ...projectReleaseApi(release),
+    ...projectContractStatus(release),
     name: release.name,
     version: release.version,
     ...(release.branchFrom === undefined
@@ -132,6 +138,19 @@ export function makeServiceSpec(
     ),
     actors: projectSortedRecord(release.actors, actor => actor.version),
     ...projectExtensions(release.extensions),
+  };
+}
+
+function projectContractStatus(
+  release: IAggregateSpecDeclaration | IServiceSpecDeclaration,
+) {
+  return {
+    ...(release.deprecatedContracts.length
+      ? { deprecatedContracts: release.deprecatedContracts.toSorted() }
+      : {}),
+    ...(release.endSupport.length
+      ? { endSupport: release.endSupport.toSorted() }
+      : {}),
   };
 }
 

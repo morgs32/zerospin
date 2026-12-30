@@ -8,7 +8,7 @@ type IActor = {
   aggregateApis?: unknown;
   identityBindings?: unknown;
   contracts: object;
-  deprecated: { contracts: object };
+  historicalContracts: object;
   guards: object;
   subscribable?: true;
 };
@@ -31,7 +31,7 @@ export function isBackgroundActor<ACTOR extends IActor>(
     !actor.aggregateApis &&
     !actor.identityBindings &&
     !Object.keys(actor.contracts).length &&
-    !Object.keys(actor.deprecated.contracts).length &&
+    !Object.keys(actor.historicalContracts).length &&
     !Object.keys(actor.guards).length
   );
 }

@@ -114,7 +114,7 @@ export function validateActorContracts(props: {
       protectedKeys(contract.payload).length
     ) {
       throw new Error(
-        `Actor ${actorName} contract ${contractName} requires an authenticated identity`,
+        `Actor ${actorName} contract ${contractName} requires protected identity bindings`,
       );
     }
   });
@@ -124,12 +124,13 @@ export function validateActorContracts(props: {
 export function compileIdentityBindings(props: {
   actorName: string;
   contracts: IAnyContracts;
+  historicalContracts?: IAnyContracts;
   identity: IIdentityShape;
 }): IIdentityBindings {
-  const { actorName, contracts, identity } = props;
+  const { actorName, contracts, historicalContracts, identity } = props;
   const sources = Object.keys(identity);
   const grants: Record<string, IIdentityBindings[string]> = Object.create(null);
-  mapValues(contracts, (contract, name) => {
+  mapValues({ ...historicalContracts, ...contracts }, (contract, name) => {
     const keys = protectedKeys(contract.payload);
     if (!keys.length) return;
     const bindings: Record<string, string> = Object.create(null);
@@ -139,6 +140,8 @@ export function compileIdentityBindings(props: {
       );
       const [source] = matches;
       if (source === undefined || matches.length !== 1) {
+        // An owner release can end support while the Actor keeps other grants.
+        if (!Object.hasOwn(contracts, name)) return;
         throw new Error(
           `Actor ${actorName} contract ${name}@${contract.version} field ${key} requires exactly one identity source`,
         );

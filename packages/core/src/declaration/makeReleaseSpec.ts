@@ -2,13 +2,12 @@ import * as Schema from 'effect/Schema';
 
 import { AggregateReleaseSchema } from '../aggregate/AggregateReleaseSchema.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
-import type { IContractRelease } from '../contracts/types.ts';
 import { visibleModels } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectModelAndContractVersions } from '../system/make/makeSystemSpec.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
-import { executionContracts } from './executionContracts.ts';
+import { releaseContractDefinitions } from './executionContracts.ts';
 import { makeActorSpec } from './makeActorSpec.ts';
 import { makeAggregateSpec, makeServiceSpec } from './makeReleaseSpecs.ts';
 import type { ReleaseSpecSchema } from './ReleaseSpecSchemas.ts';
@@ -19,9 +18,7 @@ export function makeReleaseSpec(
 ): typeof ReleaseSpecSchema.Type {
   // A bound codec can adapt to its authored predecessors. Its reverse link
   // can be populated by importing another release anywhere in the process.
-  const lineage = new Set<IContractRelease>(
-    Object.values(executionContracts(release)),
-  );
+  const lineage = releaseContractDefinitions(release);
   for (const contract of lineage) {
     if (contract.previous !== undefined) lineage.add(contract.previous);
   }

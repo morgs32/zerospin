@@ -22,6 +22,7 @@ import {
   makeService,
   upgradeService,
 } from '@zerospin/core/service/make/makeService';
+import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -283,8 +284,29 @@ describe('Command continuation declarations', () => {
       finish: 1,
       paid: 1,
     });
-    expect(shopFacts.releases[2]?.contracts).not.toHaveProperty('checkout');
+    expect(shopFacts.releases[2]?.contracts).toMatchObject({ checkout: 1 });
+    expect(shopFacts.releases[2]?.trustedContracts).not.toHaveProperty(
+      'checkout',
+    );
     expect(shopFacts.releases[2]?.external).toEqual({});
+    expect(
+      getReleaseDependencies(system, {
+        aggregateName: 'shop',
+        aggregateVersion: 1,
+      }),
+    ).toContainEqual({
+      caller: 'checkout',
+      binding: 'command',
+      release: { serviceName: 'orders', serviceVersion: 1 },
+      contractName: 'reserve',
+      contractVersion: 1,
+    });
+    expect(
+      getReleaseDependencies(system, {
+        aggregateName: 'shop',
+        aggregateVersion: 2,
+      }),
+    ).toEqual([]);
     const orderFacts = system.services.orders!;
     expect(
       orderFacts.releases[1]?.extensions?.reserve?.commandOperations.confirm
@@ -292,6 +314,46 @@ describe('Command continuation declarations', () => {
     ).toEqual({ commandName: 'confirmed', version: 1 });
     expect(orderFacts.releases[2]?.contracts).toMatchObject({ confirmed: 1 });
     expect(orderFacts.releases[2]?.extensions).toBeUndefined();
+  });
+
+  it('rejects replacing retained trusted replay with a same-name external implementation', () => {
+    const definition = defineAggregateExternalContract({
+      name: 'checkout',
+      version: 2,
+      payload: {},
+      response: Schema.String,
+    });
+    expect(() =>
+      upgradeAggregate({
+        branchFrom: nextShop,
+        version: 3,
+        external: {
+          checkout: makeExternalContract({
+            definition,
+            request: () => Effect.succeed('external checkout'),
+          }),
+        },
+      }),
+    ).toThrow(
+      'Cannot replace replay contract checkout with a different execution kind',
+    );
+  });
+
+  it('can end private continuation support after withdrawing its trusted parent', () => {
+    const ended = upgradeAggregate({
+      branchFrom: nextShop,
+      version: 3,
+      endSupport: ['finish'],
+    });
+    const portable = makeReleaseSpec(ended);
+    expect(decodeRelease(portable)).toEqual(portable);
+    expect(portable).toMatchObject({
+      aggregate: {
+        contracts: { checkout: 1, paid: 1 },
+        endSupport: ['finish'],
+      },
+    });
+    expect(portable.contracts).not.toHaveProperty('finish');
   });
 
   it.each([

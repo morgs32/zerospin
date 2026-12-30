@@ -115,12 +115,14 @@ export type IExecutionDeclarations = {
   readonly contracts: IAnyContracts;
   readonly scheduled: IAnyContracts;
   readonly selectionContracts: IAnyContracts;
+  readonly endSupport: readonly string[];
+  readonly deprecatedContracts: readonly string[];
   readonly actors: Readonly<
     Record<
       string,
       {
         readonly contracts: IAnyContracts;
-        readonly deprecated: { readonly contracts: IAnyContracts };
+        readonly historicalContracts: IAnyContracts;
       }
     >
   >;
@@ -150,7 +152,7 @@ export function findExecutionPredecessor(
 }
 
 /** Collect implementations declared by this release and its Actors. */
-function declaredExecutionContracts(
+export function declaredExecutionContracts(
   release: IExecutionDeclarations,
 ): IAnyContracts {
   const { actors, contracts, scheduled, selectionContracts, external } =
@@ -164,9 +166,7 @@ function declaredExecutionContracts(
       throw new Error('A continuation cannot have an external grant');
     }
   });
-  mapValues(actors, actor =>
-    Object.assign(current, actor.contracts, actor.deprecated.contracts),
-  );
+  mapValues(actors, actor => Object.assign(current, actor.contracts));
   return Object.assign(current, scheduled, contracts, selectionContracts);
 }
 
@@ -183,6 +183,38 @@ export function getCommandOperationDeclarations(
     : undefined;
 }
 
+export function includesContractVersion(
+  canonical: IContractRelease,
+  contract: IContractRelease,
+): boolean {
+  for (
+    let version: IContractRelease | undefined = canonical;
+    version !== undefined;
+    version = version.previous
+  ) {
+    if (version === contract) return true;
+  }
+  return false;
+}
+
+function supportsRetirement(name: string, contract: IContractRelease): boolean {
+  return (
+    !isSelectionCommand(name) &&
+    (isOrdinaryContract(contract) || contract.continues !== undefined)
+  );
+}
+
+function endedSupport(release: IExecutionDeclarations, name: string): boolean {
+  for (
+    let version: IExecutionDeclarations | undefined = release;
+    version !== undefined;
+    version = version.branchFrom ?? version.rebuildFrom
+  ) {
+    if (version.endSupport.includes(name)) return true;
+  }
+  return false;
+}
+
 /** Derive the release's complete execution inventory, including retained programs. */
 export function executionContracts(
   release: IExecutionDeclarations,
@@ -193,26 +225,54 @@ export function executionContracts(
     current,
   );
   const previous = release.branchFrom ?? release.rebuildFrom;
-  if (previous) {
-    mapValues(executionContracts(previous), (contract, name) => {
+  const previousInventory = previous ? executionContracts(previous) : {};
+  const ended = new Set(release.endSupport);
+  const deprecated = new Set(release.deprecatedContracts);
+  if (
+    ended.size !== release.endSupport.length ||
+    deprecated.size !== release.deprecatedContracts.length
+  ) {
+    throw new Error(
+      'Contract support declarations must name each contract once',
+    );
+  }
+  for (const name of ended) {
+    const contract = previousInventory[name];
+    if (!contract || !supportsRetirement(name, contract)) {
+      throw new Error(`Cannot end support for unknown replay contract ${name}`);
+    }
+    if (Object.hasOwn(current, name)) {
+      throw new Error(`Cannot end support for a declared contract ${name}`);
+    }
+  }
+  mapValues(previousInventory, (contract, name) => {
+    if (ended.has(name) || !supportsRetirement(name, contract)) return;
+    const declared = current[name];
+    if (declared !== undefined) {
       if (contract.continues !== undefined) {
-        if (Object.hasOwn(inventory, name)) {
-          throw new Error(
-            'A continuation cannot have another invocation grant',
-          );
-        }
-        inventory[name] = contract;
-      } else if (
-        isOrdinaryContract(contract) &&
-        !isSelectionCommand(name) &&
-        !Object.hasOwn(previous.contracts, name) &&
-        !Object.hasOwn(inventory, name)
+        throw new Error('A continuation cannot have another invocation grant');
+      }
+      if (!isOrdinaryContract(declared)) {
+        throw new Error(
+          `Cannot replace replay contract ${name} with a different execution kind`,
+        );
+      }
+    }
+    inventory[name] ??= contract;
+  });
+  mapValues(release.actors, actor =>
+    mapValues(actor.historicalContracts, (contract, name) => {
+      const canonical = inventory[name];
+      if (canonical === undefined && endedSupport(release, name)) return;
+      if (
+        canonical === undefined ||
+        (!Object.hasOwn(current, name) &&
+          includesContractVersion(contract, canonical))
       ) {
-        // Removing an Actor grant does not remove the release implementation.
         inventory[name] = contract;
       }
-    });
-  }
+    }),
+  );
   const bound = new Set<string>();
   const register = (
     continuation: IContinuationRelease | undefined,
@@ -231,6 +291,11 @@ export function executionContracts(
       );
     }
     const { commandName } = continuation;
+    if (ended.has(commandName)) {
+      throw new Error(
+        `Cannot end support for a declared contract ${commandName}`,
+      );
+    }
     const existing = inventory[commandName];
     if (existing !== undefined && existing !== continuation) {
       throw new Error(
@@ -263,5 +328,22 @@ export function executionContracts(
       contract,
     );
   });
+  for (const name of deprecated) {
+    const contract = inventory[name];
+    if (!contract || !supportsRetirement(name, contract)) {
+      throw new Error(`Cannot deprecate unsupported replay contract ${name}`);
+    }
+  }
   return inventory;
+}
+
+/** Release metadata also references Actor contracts after executable support ends. */
+export function releaseContractDefinitions(release: IExecutionDeclarations) {
+  const contracts = new Set(Object.values(executionContracts(release)));
+  for (const actor of Object.values(release.actors)) {
+    for (const contract of Object.values(actor.historicalContracts)) {
+      contracts.add(contract);
+    }
+  }
+  return contracts;
 }

@@ -174,7 +174,6 @@ describe('Team invitation subscription', () => {
     ['a command guard', { guards: { inviteMember: () => Effect.void } }],
     ['Session', { session: adminV1.session }],
     ['grants', { contracts: adminV1.contracts }],
-    ['deprecated grants', { deprecated: { contracts: adminV1.contracts } }],
   ] as const)('refuses an unauthenticated selection with %s', (_, fields) => {
     expect(() =>
       constructAggregateActor(name, { ...declaration, ...fields }),

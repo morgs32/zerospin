@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
+import { resolveActorAdmission } from '@zerospin/core/actor/resolveActorAdmission';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
@@ -114,6 +115,24 @@ describe('Service original execution', () => {
             expiresAt: 5,
           },
         } as const;
+        const fresh = { ...input, origin: 'direct' } as const;
+        expect(
+          yield* Effect.exit(
+            resolveActorAdmission({ release: reservations, command: fresh }),
+          ),
+        ).toMatchObject({ _tag: 'Success' });
+        expect(
+          yield* Effect.exit(
+            resolveActorAdmission({
+              release: reservationsV2,
+              command: { ...fresh, serviceVersion: 2, actorVersion: 2 },
+            }),
+          ),
+        ).toMatchObject({
+          cause: {
+            reasons: [{ error: { code: 'command-admission-grant-invalid' } }],
+          },
+        });
         const [first, second, third] = chain.transaction(
           tx =>
             [
@@ -279,6 +298,25 @@ describe('Service original execution', () => {
           (yield* readReplayCommandsPage(chain, key, { afterIndex: 0 })).rows,
         ).toHaveLength(2);
         recordOriginalCommandOutcomeTx(chain, [3], [recovered], key);
+        const admittedNext = chain.transaction(tx =>
+          Effect.runSync(
+            appendServiceCommand(tx, {
+              serviceName: key.serviceName,
+              serviceVersion: 1,
+              kind: 'system',
+              origin: 'system',
+              commandName: 'createReservation',
+              contractVersion: 1,
+              payload: '{"reservationId":"rsv_next","expiresAt":750}',
+            }),
+          ),
+        );
+        const created = yield* executeCommand({
+          ...props,
+          command: { ...admittedNext, outcome: null },
+        });
+        expect(created.outcome._tag).toBe('Success');
+        recordOriginalCommandOutcomeTx(chain, [4], [created], key);
         const { rows } = yield* readReplayCommandsPage(chain, key, {
           afterIndex: 0,
         });
@@ -286,10 +324,10 @@ describe('Service original execution', () => {
           denied.actorAccess,
           refused.actorAccess,
           committed.actorAccess,
+          undefined,
         ]);
 
-        // V2 keeps the private selection and admits readers in its new guard.
-        // V3 keeps the executable but no longer grants it to this Actor.
+        // V2 replays with the private selection and its new guard. V3 ends support.
         let history: readonly IEvaluatedServiceCommand[] = [];
         Object.assign(env, {
           SERVICE_VERSION_CHAIN: {
@@ -310,10 +348,10 @@ describe('Service original execution', () => {
             }),
           },
         });
-        expect(reservationsV3.contracts).not.toHaveProperty('reserve');
-        expect(
-          reservationsV3.actors.reader.deprecated.contracts,
-        ).not.toHaveProperty('reserve');
+        expect(reservationsV2.actors.reader.session).toBeUndefined();
+        expect(reservationsV2.actors.reader.contracts).not.toHaveProperty(
+          'reserve',
+        );
         const unsupported = {
           outcome: {
             _tag: 'Failure',
@@ -337,12 +375,12 @@ describe('Service original execution', () => {
                 operations: [],
               },
             ],
-            reservationsCreated: 1,
+            reservationsCreated: 2,
           },
           {
             serviceRelease: reservationsV3,
             expected: [unsupported, unsupported],
-            reservationsCreated: 0,
+            reservationsCreated: 1,
           },
         ]) {
           const parallel = yield* provisionRelease;
@@ -372,7 +410,11 @@ describe('Service original execution', () => {
             outcome: denied.outcome,
             operations: [],
           });
-          expect(evaluated.slice(1)).toMatchObject(expected);
+          expect(evaluated.slice(1, 3)).toMatchObject(expected);
+          expect(evaluated[3]).toMatchObject({
+            operations: [{ operationName: 'create' }],
+            outcome: { _tag: 'Success' },
+          });
           const resources = parallel
             .select()
             .from(reservation.drizzleSchema)
@@ -407,7 +449,7 @@ describe('Service original execution', () => {
             }),
           ).toEqual(evaluated[0]);
           const materialized = readServiceMaterializationHead(parallel);
-          expect(materialized.serviceIndex).toBe(3);
+          expect(materialized.serviceIndex).toBe(4);
           expect(
             parallel.select().from(reservation.drizzleSchema).all(),
           ).toEqual(resources);
@@ -497,7 +539,7 @@ describe('Service original execution', () => {
         );
         expect(readNamedAggregateApi).toHaveBeenCalledTimes(5);
         expect(db.select().from(reservation.drizzleSchema).all()).toHaveLength(
-          1,
+          2,
         );
       }).pipe(
         Effect.provide([

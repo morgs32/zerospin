@@ -39,12 +39,10 @@ export function makeActorSpec(
     ...(actor.identityBindings
       ? { identityBindings: actor.identityBindings }
       : {}),
-    deprecated: {
-      contracts: projectSortedRecord(
-        actor.deprecated.contracts,
-        (contract: IContractRelease) => contract.version,
-      ),
-    },
+    historicalContracts: projectSortedRecord(
+      actor.historicalContracts,
+      (contract: IContractRelease) => contract.version,
+    ),
     models: projectSortedRecord(actor.db.models, model => model.version),
     guards: Object.keys(actor.guards).sort(),
     contracts: projectSortedRecord(

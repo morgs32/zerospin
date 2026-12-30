@@ -9,4 +9,5 @@ export const teamV3 = upgradeAggregate({
   rebuildFrom: teamV2,
   version: 3,
   actors: { member: memberV3 },
+  deprecatedContracts: ['sendMessage'],
 });

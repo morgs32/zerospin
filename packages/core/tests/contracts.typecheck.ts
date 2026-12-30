@@ -342,11 +342,17 @@ export function actorGrantExamples() {
   });
   const withdrawn = upgradeActor({
     from: member,
+    contracts: { post: null },
+  });
+  // @ts-expect-error A withdrawn grant is no longer active.
+  void withdrawn.contracts.post;
+  // @ts-expect-error An Actor has no deprecation declaration.
+  void withdrawn.deprecated;
+  upgradeActor({
+    from: member,
+    // @ts-expect-error Actor grant withdrawal uses a null patch.
     deprecated: { contracts: { post } },
   });
-  // @ts-expect-error A deprecated grant is no longer active.
-  void withdrawn.contracts.post;
-  assert<Equals<typeof withdrawn.deprecated.contracts.post.version, 3>>();
 }
 
 export function serviceActorAuthorizationExamples() {

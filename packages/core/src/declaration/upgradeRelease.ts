@@ -1,10 +1,8 @@
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import {
-  applyActorChanges,
-  assertActorGrantTransition,
-} from '../actor/upgradeActor.ts';
+import { actorUpgrades } from '../actor/adaptActorFacts.ts';
+import { applyActorChanges } from '../actor/upgradeActor.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type {
@@ -15,6 +13,7 @@ import type {
 import type { IAnyServiceRelease } from '../service/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
+import { executionContracts } from './executionContracts.ts';
 import { patchRecord, type IPatched } from './patchRecord.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
@@ -70,6 +69,8 @@ const ChangesSchema = Schema.Struct({
   layer: Schema.optionalKey(Schema.Unknown),
   actors: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),
+  endSupport: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  deprecatedContracts: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   scheduled: Schema.optionalKey(PatchSchema),
   models: Schema.optionalKey(PatchSchema),
   external: Schema.optionalKey(PatchSchema),
@@ -101,6 +102,7 @@ export function upgradeRelease<A extends IActor>(
     models,
     actors,
     contracts,
+    endSupport = [],
     scheduled,
     external,
     api,
@@ -135,8 +137,28 @@ export function upgradeRelease<A extends IActor>(
   });
   const current = from.actors;
   const nextActors = patchRecord<IActor>(current, replacements);
+  const previousInventory = executionContracts(from);
   mapValues(current, (actor, name) => {
-    assertActorGrantTransition(actor, nextActors[name]);
+    const next = nextActors[name];
+    if (next === actor) return;
+    let ancestor = next;
+    while (ancestor && ancestor !== actor) {
+      ancestor = actorUpgrades.get(ancestor)?.previous;
+    }
+    for (const commandName of [
+      ...Object.keys(actor.contracts),
+      ...Object.keys(actor.historicalContracts),
+    ]) {
+      if (
+        Object.hasOwn(previousInventory, commandName) &&
+        !endSupport.includes(commandName) &&
+        (!ancestor ||
+          (!Object.hasOwn(next?.contracts ?? {}, commandName) &&
+            !Object.hasOwn(next?.historicalContracts ?? {}, commandName)))
+      ) {
+        throw new Error(`Actor ${name} is required to replay ${commandName}`);
+      }
+    }
   });
   return {
     ...(from.layer === undefined ? {} : { layer: from.layer }),
@@ -144,6 +166,7 @@ export function upgradeRelease<A extends IActor>(
       ? {}
       : { aggregateApiGrants: from.aggregateApiGrants }),
     ...fields,
+    endSupport,
     actors: nextActors,
     contracts: patchRecord<unknown>(from.contracts, contracts),
     scheduled: patchRecord<unknown>(from.scheduled, scheduled),

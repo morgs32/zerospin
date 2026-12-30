@@ -23,7 +23,6 @@ export const hostingMemberV1 = makeActor({
     listOrganizations: listOrganizationsV1,
   },
   guards: { transfer: checkTransfer },
-  deprecated: { contracts: {} },
   selections: {
     repository: db.findMany(repositoryV1, {
       where: {

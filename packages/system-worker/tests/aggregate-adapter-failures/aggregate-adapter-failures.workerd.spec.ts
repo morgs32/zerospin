@@ -1870,7 +1870,7 @@ testAccountV2.each([
     },
   },
   {
-    name: 'removed Actor contract',
+    name: 'Actor grant withdrawn and support ended in the same release',
     source: { ...viewer, commandName: 'afterRefusal' },
   },
   {
@@ -1931,7 +1931,8 @@ testAccountV2.each([
             origin: 'system',
             id: 'cmd_next',
             aggregateIndex: 2,
-            commandName: 'afterRefusal',
+            commandName: 'adaptPayload',
+            payload: '{"value":0}',
           },
         }).pipe(Effect.provideService(System, localSystem)),
       );
@@ -2255,8 +2256,18 @@ testAccountV2(
       },
     });
     expect(accountV2.external.probeAggregateReservationWork.version).toBe(2);
+    expect(accountV2.contracts).not.toHaveProperty('requestProbe');
     expect(accountV2.contracts).not.toHaveProperty('recordAggregateProbe');
     expect((await repo.catchupCommands(2)).result._tag).toBe('Success');
+    expect(
+      (await repo.readEvaluatedCommand({ aggregateIndex: 1 })).result,
+    ).toMatchObject({
+      success: {
+        id: parentCommand.id,
+        outcome: parentCommand.outcome,
+        operations: [],
+      },
+    });
     expect(
       (await repo.readEvaluatedCommand({ aggregateIndex: 2 })).result,
     ).toMatchObject({
@@ -2444,6 +2455,7 @@ for (const [name, adapter, code] of [
               row: {
                 ...row,
                 id: 'cmd_after_refusal',
+                aggregateVersion: 1,
                 commandName: 'afterRefusal',
                 payload: '{}',
                 contractVersion: 1,

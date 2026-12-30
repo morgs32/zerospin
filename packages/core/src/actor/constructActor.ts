@@ -38,7 +38,7 @@ class ActorRelease {
     readonly kind: 'aggregate' | 'service',
     readonly name: string,
     readonly contracts: IAnyContracts,
-    readonly deprecated: { contracts: IAnyContracts },
+    readonly historicalContracts: IAnyContracts,
   ) {}
   declare readonly authentication?: typeof AuthenticationPolicySchema.Type;
   #bindings?: ReturnType<typeof compileIdentityBindings>;
@@ -47,7 +47,8 @@ class ActorRelease {
     if (!this.authentication) return undefined;
     return (this.#bindings ??= compileIdentityBindings({
       actorName: this.name,
-      contracts: { ...this.contracts, ...this.deprecated.contracts },
+      contracts: this.contracts,
+      historicalContracts: this.historicalContracts,
       identity: this.authentication.identity,
     }));
   }
@@ -102,27 +103,11 @@ const AggregateProps = Schema.Struct({
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isAggregateContract)),
   ),
-  deprecated: Schema.optionalKey(
-    Schema.Struct({
-      contracts: Schema.Record(
-        Schema.String,
-        Schema.declare(isAggregateContract),
-      ),
-    }),
-  ),
 });
 const ServiceProps = Schema.Struct({
   ...ActorFields,
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isServiceContract)),
-  ),
-  deprecated: Schema.optionalKey(
-    Schema.Struct({
-      contracts: Schema.Record(
-        Schema.String,
-        Schema.declare(isServiceContract),
-      ),
-    }),
   ),
 });
 const allow = () => Effect.void;
@@ -145,7 +130,7 @@ export function constructAggregateActor(
       'aggregate',
       name,
       decoded.contracts ?? {},
-      decoded.deprecated ?? { contracts: {} },
+      inheritHistoricalContracts(previous, decoded.contracts ?? {}),
     ),
     decoded,
     previous,
@@ -165,7 +150,7 @@ export function constructServiceActor(
       'service',
       name,
       decoded.contracts ?? {},
-      decoded.deprecated ?? { contracts: {} },
+      inheritHistoricalContracts(previous, decoded.contracts ?? {}),
     ),
     decoded,
     previous,
@@ -177,6 +162,20 @@ export function constructServiceActor(
   });
 }
 
+function inheritHistoricalContracts(
+  previous: IAnyAggregateActorRelease | IAnyServiceActorRelease | undefined,
+  contracts: IAnyContracts,
+): IAnyContracts {
+  if (!previous) return {};
+  const history: Record<string, IAnyContracts[string]> = Object.assign(
+    Object.create(null),
+    previous.historicalContracts,
+    previous.contracts,
+  );
+  for (const name of Object.keys(contracts)) delete history[name];
+  return Object.freeze(history);
+}
+
 /** Capture the query once. A reused query must still bind against the new identity. */
 function captureActor(props: {
   actor: ActorRelease;
@@ -186,10 +185,9 @@ function captureActor(props: {
   makeClaims: typeof aggregateIdentityClaims | typeof actorIdentityClaims;
 }) {
   const { actor, decoded, previous, address, makeClaims } = props;
-  const { name, contracts, deprecated } = actor;
+  const { name, contracts } = actor;
   if (name === 'system') throw new Error('Reserved Actor name system');
   assertOrdinaryContracts(contracts, `Actor ${name}`);
-  assertOrdinaryContracts(deprecated.contracts, `Deprecated Actor ${name}`);
   const {
     db,
     selections,
@@ -219,13 +217,6 @@ function captureActor(props: {
       }
     });
   }
-  mapValues(deprecated.contracts, (_, key) => {
-    if (Object.hasOwn(contracts, key)) {
-      throw new Error(
-        `Actor grant ${key} cannot be both active and deprecated`,
-      );
-    }
-  });
   const captured = Object.assign(actor, {
     ...decoded,
     guards,

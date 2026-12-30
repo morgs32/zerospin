@@ -96,12 +96,17 @@ export const executeAggregateCommandTx = makeFn(
         yield* checkActorWrites({ ...shared, phase: 'after' });
 
         // 2 — The trusted extension can now move rows outside the selection.
-        // Replay cannot add an extension absent from the source.
+        // A retained Actor grant can use an older contract than this release's
+        // extension. Replay requires an extension on both exact contracts.
         const extension =
           executionAggregateRelease.extensions[
             execution.executionContract.commandName
           ];
-        if (extension === undefined) {
+        if (
+          extension === undefined ||
+          (mode === 'replay' &&
+            extension.source !== execution.executionContract)
+        ) {
           return { result: evaluated.encodedResult, ...applied };
         }
         if (mode === 'replay') {

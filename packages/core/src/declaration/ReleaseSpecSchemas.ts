@@ -43,9 +43,7 @@ export const ActorSpecSchema = Schema.Struct({
     }),
   ),
   contracts: Schema.Record(Schema.String, VersionSchema),
-  deprecated: Schema.Struct({
-    contracts: Schema.Record(Schema.String, VersionSchema),
-  }),
+  historicalContracts: Schema.Record(Schema.String, VersionSchema),
   models: Schema.Record(Schema.String, VersionSchema),
   guards: Schema.Array(Schema.String),
   identityBindings: Schema.optionalKey(IdentityBindingsSchema),
@@ -72,6 +70,13 @@ export const ActorSpecSchema = Schema.Struct({
   ),
 });
 export type IActorSpec = typeof ActorSpecSchema.Type;
+
+type IOwnerSpec =
+  | typeof AggregateSpecSchema.Type
+  | typeof ServiceSpecSchema.Type;
+type IContractVersions = Readonly<
+  Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
+>;
 
 export const AgentReleaseSpecFields = {
   name: AuthoredNameSchema,
@@ -204,7 +209,7 @@ export function checkActorSpec(
       fields.add(name);
     }
   });
-  const all = { ...actor.contracts, ...actor.deprecated.contracts };
+  const all = { ...actor.contracts, ...actor.historicalContracts };
   if (
     !background &&
     (actor.subscribable ||
@@ -217,7 +222,7 @@ export function checkActorSpec(
   }
   if (
     Object.keys(actor.contracts).some(name =>
-      Object.hasOwn(actor.deprecated.contracts, name),
+      Object.hasOwn(actor.historicalContracts, name),
     ) ||
     actor.guards.some(name => !Object.hasOwn(all, name))
   ) {
@@ -238,41 +243,9 @@ export function checkActorSpec(
     ) {
       return 'Invalid Actor contract version';
     }
-    for (const model of [
-      ...Object.keys(contract.models),
-      ...contract.operations.flatMap(operation =>
-        'model' in operation ? [operation.model.modelName] : [],
-      ),
-    ]) {
-      if (!Object.hasOwn(actor.selections, model)) {
-        return 'Actor grant requires a selection for every shared model';
-      }
-    }
-    const reads = new Set(Object.keys(contract.models));
-    for (const name of reads) {
-      const read = contract.models[name];
-      const version = actor.models[name];
-      const model = version === undefined ? undefined : models[name]?.[version];
-      if (!read || !model || model.abbreviation !== read.abbreviation) {
-        return 'Actor read model is unavailable';
-      }
-      for (const field of Object.keys(read.fields)) {
-        const descriptor = model.propertiesShape[field];
-        if (
-          !descriptor ||
-          !isEqual(normalizeReadField(descriptor, reads), read.fields[field])
-        ) {
-          return `Actor read field ${name}.${field} is incompatible`;
-        }
-      }
-    }
-    for (const operation of contract.operations) {
-      if (
-        'model' in operation &&
-        actor.models[operation.model.modelName] !== operation.model.version
-      ) {
-        return 'Actor mutation must match its database';
-      }
+    if (Object.hasOwn(actor.contracts, name)) {
+      const checked = checkActorContractModels(actor, contract, models);
+      if (checked !== true) return checked;
     }
   }
   const exposedModels = actor.exposedModels ?? {};
@@ -324,28 +297,174 @@ export function checkActorSpec(
     return 'Invalid Actor identity declaration';
   }
   for (const name of Object.keys(all)) {
-    const version = all[name];
-    if (version === undefined) return 'Missing Actor grant version';
-    const contract = contracts[name]?.[version];
-    const keys = contract?.protectedKeys;
-    const grant = grants?.[name];
-    if (!keys && !grant) continue;
-    if (
-      !keys ||
-      !contract ||
-      !grant ||
-      grant.contractVersion !== version ||
-      !isEqual(Object.keys(grant.identityBindings).sort(), keys)
-    ) {
-      return 'Identity bindings must match the protected contract version and keys';
+    if (!Object.hasOwn(actor.contracts, name) && !Object.hasOwn(grants, name)) {
+      continue;
     }
-    for (const key of keys) {
-      const source = grant.identityBindings[key];
-      const field = contract.payloadShape[key];
-      if (!field || !source || !isEqual(identity?.[source], field)) {
-        return 'Protected field must match its required identity source';
+    const version = all[name];
+    const contract =
+      version === undefined ? undefined : contracts[name]?.[version];
+    if (contract === undefined) return 'Missing Actor grant version';
+    const checked = checkActorContractBindings(actor, contract);
+    if (checked !== true) return checked;
+  }
+  return true;
+}
+
+function checkActorContractBindings(
+  actor: IActorSpec,
+  contract: typeof ContractSpecSchema.Type,
+) {
+  const keys = contract.protectedKeys;
+  const grants = actor.identityBindings ?? {};
+  const grant = Object.hasOwn(grants, contract.commandName)
+    ? grants[contract.commandName]
+    : undefined;
+  if (keys === undefined && grant === undefined) return true;
+  if (
+    keys === undefined ||
+    grant === undefined ||
+    grant.contractVersion !== contract.version ||
+    !isEqual(Object.keys(grant.identityBindings).sort(), keys)
+  ) {
+    return 'Identity bindings must match the protected contract version and keys';
+  }
+  const identity = actor.authentication?.identity;
+  for (const key of keys) {
+    const source = grant.identityBindings[key];
+    const field = contract.payloadShape[key];
+    if (!field || !source || !isEqual(identity?.[source], field)) {
+      return 'Protected field must match its required identity source';
+    }
+  }
+  return true;
+}
+
+function checkActorContractModels(
+  actor: IActorSpec,
+  contract: typeof ContractSpecSchema.Type,
+  models: Readonly<
+    Record<string, Readonly<Record<number, typeof ModelSpecSchema.Type>>>
+  >,
+) {
+  for (const model of [
+    ...Object.keys(contract.models),
+    ...contract.operations.flatMap(operation =>
+      'model' in operation ? [operation.model.modelName] : [],
+    ),
+  ]) {
+    if (!Object.hasOwn(actor.selections, model)) {
+      return 'Actor grant requires a selection for every shared model';
+    }
+  }
+  const reads = new Set(Object.keys(contract.models));
+  for (const name of reads) {
+    const read = contract.models[name];
+    const version = actor.models[name];
+    const model = version === undefined ? undefined : models[name]?.[version];
+    if (!read || !model || model.abbreviation !== read.abbreviation) {
+      return 'Actor read model is unavailable';
+    }
+    for (const field of Object.keys(read.fields)) {
+      const descriptor = model.propertiesShape[field];
+      if (
+        !descriptor ||
+        !isEqual(normalizeReadField(descriptor, reads), read.fields[field])
+      ) {
+        return `Actor read field ${name}.${field} is incompatible`;
       }
     }
+  }
+  for (const operation of contract.operations) {
+    if (
+      'model' in operation &&
+      actor.models[operation.model.modelName] !== operation.model.version
+    ) {
+      return 'Actor mutation must match its database';
+    }
+  }
+  return true;
+}
+
+/** Only executable ordinary contracts and continuations have published support status. */
+export function hasVersionedSupport(
+  name: string,
+  contract: typeof ContractSpecSchema.Type | undefined,
+) {
+  return (
+    contract !== undefined &&
+    !isSelectionCommand(name) &&
+    contract.agentResource === undefined &&
+    contract.external === undefined
+  );
+}
+
+export function checkReleaseContractStatus(
+  release: IOwnerSpec,
+  contracts: IContractVersions,
+) {
+  const { deprecatedContracts = [], endSupport = [] } = release;
+  if (
+    new Set(deprecatedContracts).size !== deprecatedContracts.length ||
+    new Set(endSupport).size !== endSupport.length
+  ) {
+    return 'Contract support declarations must have distinct command names';
+  }
+  for (const name of deprecatedContracts) {
+    const version = release.contracts[name];
+    if (
+      version === undefined ||
+      !hasVersionedSupport(name, contracts[name]?.[version])
+    ) {
+      return 'Contract deprecation requires a supported command in this release';
+    }
+  }
+  if (
+    endSupport.length > 0 &&
+    release.branchFrom === undefined &&
+    release.rebuildFrom === undefined
+  ) {
+    return 'Ending contract support requires a predecessor release';
+  }
+  for (const name of endSupport) {
+    if (Object.hasOwn(release.contracts, name)) {
+      return 'An ended command cannot remain supported in this release';
+    }
+  }
+  return true;
+}
+
+/** A historical Actor grant can use an older implementation in the supported contract lineage. */
+export function checkHistoricalActorGrants(
+  actor: IActorSpec,
+  release: IOwnerSpec,
+  contracts: IContractVersions,
+  models: Readonly<
+    Record<string, Readonly<Record<number, typeof ModelSpecSchema.Type>>>
+  >,
+) {
+  for (const name of Object.keys(actor.historicalContracts)) {
+    if (!Object.hasOwn(release.contracts, name)) continue;
+    const canonicalVersion = release.contracts[name];
+    const canonical =
+      canonicalVersion === undefined
+        ? undefined
+        : contracts[name]?.[canonicalVersion];
+    const version = actor.historicalContracts[name];
+    const grant =
+      version === undefined ? undefined : contracts[name]?.[version];
+    if (
+      canonical === undefined ||
+      !hasVersionedSupport(name, canonical) ||
+      canonical.continues !== undefined ||
+      grant === undefined ||
+      grant.version > canonical.version
+    ) {
+      return 'Historical Actor grant must be a supported contract version';
+    }
+    const checked = checkActorContractModels(actor, grant, models);
+    if (checked !== true) return checked;
+    const bindings = checkActorContractBindings(actor, grant);
+    if (bindings !== true) return bindings;
   }
   return true;
 }
@@ -379,14 +498,38 @@ export function checkTrustedContractGrants(
   return failure ?? true;
 }
 
+/** Only fresh invocation paths can dispatch declared outbound operations. */
+export function getFreshOperationContractNames(
+  release: IOwnerSpec,
+  contracts: IContractVersions,
+  actors: readonly IActorSpec[],
+) {
+  const grants = new Set([
+    ...Object.keys(release.trustedContracts),
+    ...Object.keys(release.external),
+    ...actors.flatMap(actor => Object.keys(actor.contracts)),
+  ]);
+  return new Set(
+    Object.keys(release.contracts).filter(name => {
+      const version = release.contracts[name];
+      return (
+        grants.has(name) ||
+        isSelectionCommand(name) ||
+        (version !== undefined &&
+          contracts[name]?.[version]?.agentResource !== undefined)
+      );
+    }),
+  );
+}
+
 /** Resolve the executable declarations shared by a SystemSpec and an independent ReleaseSpec. */
 export function checkReleaseOperations(
-  release: typeof AggregateSpecSchema.Type | typeof ServiceSpecSchema.Type,
-  contracts: Readonly<
-    Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
-  >,
+  release: IOwnerSpec,
+  contracts: IContractVersions,
+  actors: readonly IActorSpec[],
   externalFamily: 'aggregate' | 'service',
 ) {
+  const fresh = getFreshOperationContractNames(release, contracts, actors);
   let failure: string | undefined;
   const bound = new Set<string>();
   const checkContinuation = (
@@ -480,7 +623,7 @@ export function checkReleaseOperations(
       missingContract = true;
       return;
     }
-    checkOperations(contract);
+    if (fresh.has(commandName)) checkOperations(contract);
     if (contract.continues && Object.hasOwn(release.external, commandName)) {
       failure ??= 'A continuation cannot have an external grant';
     }
@@ -533,15 +676,19 @@ export const ReleaseSpecSchema = Schema.Union([
         Object.keys(actor.contracts).some(
           name => release.contracts[name] !== actor.contracts[name],
         ) ||
-        Object.keys(actor.deprecated.contracts).some(
-          name => release.contracts[name] !== actor.deprecated.contracts[name],
-        ) ||
         Object.keys(actor.models).some(
           name => release.models[name] !== actor.models[name],
         )
       ) {
         return 'Actor must match its release and contract versions';
       }
+      const historical = checkHistoricalActorGrants(
+        actor,
+        release,
+        spec.contracts,
+        spec.models,
+      );
+      if (historical !== true) return historical;
       const valid = checkActorSpec(
         actor,
         spec.contracts,
@@ -562,7 +709,14 @@ export const ReleaseSpecSchema = Schema.Union([
     checkReleaseOperations(
       'aggregate' in spec ? spec.aggregate : spec.service,
       spec.contracts,
+      Object.values(spec.actors),
       'aggregate' in spec ? 'aggregate' : 'service',
+    ),
+  ),
+  Schema.makeFilter(spec =>
+    checkReleaseContractStatus(
+      'aggregate' in spec ? spec.aggregate : spec.service,
+      spec.contracts,
     ),
   ),
   Schema.makeFilter(spec =>

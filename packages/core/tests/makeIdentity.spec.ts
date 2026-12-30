@@ -204,40 +204,43 @@ describe('makeIdentity', () => {
     ).toThrow('Inherited Actor policy requires its original claims checks');
   });
 
-  it('requires a deprecation step before removing an active grant', () => {
-    expect(() =>
-      // @ts-expect-error Only a previously deprecated grant may be removed.
-      upgradeActor({ from: member, contracts: { send: null } }),
-    ).toThrow('Deprecate member.send before removing its grant');
+  it('withdraws the active grant and retains its guard and protected identity binding', () => {
+    const withdrawn = upgradeActor({
+      from: protectedMember,
+      contracts: { send: null },
+      session: null,
+    });
+    expect(withdrawn.contracts).toEqual({});
+    expect(withdrawn.historicalContracts.send).toBe(send);
+    expect(withdrawn.guards.send).toBe(protectedMember.guards.send);
+    expect(withdrawn.session).toBeUndefined();
+    expect(withdrawn.identityBindings?.send?.identityBindings).toEqual({
+      sender: 'chatUserId',
+    });
+    expect(member.contracts.send).toBe(send);
   });
 
-  const otherMember = makeActor({
-    definition: defineAggregateActor({ name: 'member' }),
-    version: 3,
-    db: member.db,
-    authentication: member.authentication,
-    selections: {},
-    contracts: {},
-  });
-  const otherWithdrawal = upgradeActor({
-    from: otherMember,
-    deprecated: { contracts: { send } },
-  });
-  it.each([
-    { change: 'dropping', replacement: null },
-    { change: 'replacing', replacement: otherMember },
-    {
-      change: 'using another lineage to replace',
-      replacement: upgradeActor({
-        from: otherWithdrawal,
-        deprecated: { contracts: { send: null } },
-      }),
-    },
-  ])('rejects $change an Actor with an active grant', ({ replacement }) => {
+  it('requires the exact Actor until the release explicitly ends support', () => {
+    const admin = makeActor({
+      definition: defineAggregateActor({ name: 'admin' }),
+      version: 1,
+      db: member.db,
+      authentication: member.authentication,
+      selections: {},
+      contracts: { send },
+    });
     const team = makeAggregate({
       definition: { name: 'team' },
       version: 1,
-      actors: { member },
+      actors: { member, admin },
+    });
+    const replacement = makeActor({
+      definition: defineAggregateActor({ name: 'member' }),
+      version: 2,
+      db: member.db,
+      authentication: member.authentication,
+      selections: {},
+      contracts: { send },
     });
     expect(() =>
       upgradeAggregate({
@@ -245,92 +248,126 @@ describe('makeIdentity', () => {
         version: 2,
         actors: { member: replacement },
       }),
-    ).toThrow('Deprecate member.send before removing its grant');
-  });
-
-  it('requires explicit removal when replacing a replay-only Actor', () => {
-    const team = makeAggregate({
-      definition: { name: 'team' },
-      version: 1,
-      actors: { member: otherWithdrawal },
-    });
-    const replacement = upgradeActor({ from: otherMember, version: 5 });
-    expect(() =>
-      upgradeAggregate({
-        branchFrom: team,
-        version: 2,
-        actors: { member: replacement },
-      }),
-    ).toThrow('Explicitly remove deprecated grant member.send');
-    const retired = upgradeAggregate({
+    ).toThrow('Actor member is required to replay send');
+    const withdrawn = upgradeActor({ from: member, contracts: { send: null } });
+    const teamV2 = upgradeAggregate({
       branchFrom: team,
       version: 2,
-      actors: { member: null },
+      actors: { member: withdrawn },
+    });
+    expect(teamV2.actors.admin.contracts.send).toBe(send);
+    expect(() =>
+      upgradeAggregate({
+        branchFrom: teamV2,
+        version: 3,
+        actors: { member: null },
+      }),
+    ).toThrow('Actor member is required to replay send');
+    expect(() =>
+      upgradeAggregate({
+        branchFrom: teamV2,
+        version: 3,
+        actors: { member: null },
+        endSupport: ['send'],
+      }),
+    ).toThrow('Cannot end support for a declared contract send');
+
+    const retired = upgradeAggregate({
+      rebuildFrom: teamV2,
+      version: 3,
+      actors: {
+        member: null,
+        admin: upgradeActor({
+          from: admin,
+          contracts: { send: null },
+        }),
+      },
+      endSupport: ['send'],
     });
     expect(retired.actors).not.toHaveProperty('member');
-    expect(retired.contracts).toEqual({});
     const spec = Schema.decodeUnknownSync(ReleaseSpecSchema)(
       makeReleaseSpec(retired),
     );
     assert('aggregate' in spec);
-    expect(spec.aggregate.trustedContracts).toEqual({});
-    expect(spec.aggregate.contracts).toEqual({ send: 2 });
+    expect(spec.aggregate.contracts).toEqual({});
+    expect(spec.aggregate.endSupport).toEqual(['send']);
     expect(spec.contracts.send?.[2]?.protectedKeys).toEqual(['sender']);
+
+    const system = makeSystem({
+      name: 'chat',
+      aggregates: { team: { releases: { 1: team, 2: teamV2, 3: retired } } },
+    });
+    const decode = Schema.decodeUnknownSync(SystemSpecSchema);
+    const published = makeSystemSpec({ system });
+    expect(decode(published)).toEqual(published);
+
+    const missingActor = structuredClone(published);
+    Reflect.deleteProperty(
+      missingActor.aggregates.team!.releases[2]!.actors,
+      'member',
+    );
+    expect(() => decode(missingActor)).toThrow(
+      'Release must retain Actor member for supported command send',
+    );
+    const unmarkedEnd = structuredClone(published);
+    Reflect.deleteProperty(
+      unmarkedEnd.aggregates.team!.releases[3]!,
+      'endSupport',
+    );
+    expect(() => decode(unmarkedEnd)).toThrow(
+      'Release must explicitly end support for a predecessor command',
+    );
   });
 
-  it('requires a new deprecation after reactivating a grant on a different branch', () => {
-    const deprecated = upgradeActor({
-      from: member,
-      deprecated: { contracts: { send } },
+  it('can change a surviving Actor identity after the release ends its protected command', () => {
+    const ping = makeContract({
+      definition: defineAggregateContract('ping'),
+      version: 1,
+      payload: {},
     });
-    const removed = upgradeActor({
-      from: deprecated,
-      deprecated: { contracts: { send: null } },
-    });
-    const reactivated = upgradeActor({ from: removed, contracts: { send } });
-    const fork = upgradeActor({ from: removed, version: 6 });
+    const sender = upgradeActor({ from: member, contracts: { ping } });
     const team = makeAggregate({
       definition: { name: 'team' },
       version: 1,
-      actors: { member: reactivated },
+      actors: { member: sender },
+    });
+    const differentIdentity = upgradeActor({
+      from: sender,
+      contracts: { send: null },
+      authentication: {
+        identity: makeIdentity({ accountId: primitives.text() }),
+        credentialsSchema: Schema.String,
+        authenticate: () => Effect.die('unused'),
+      },
+      authorize: policy,
+    });
+    const supported = upgradeAggregate({
+      branchFrom: team,
+      version: 2,
+      actors: { member: differentIdentity },
     });
     expect(() =>
-      upgradeAggregate({
-        rebuildFrom: team,
-        version: 2,
-        actors: { member: fork },
+      makeSystem({
+        name: 'chat',
+        aggregates: { team: { releases: { 1: team, 2: supported } } },
       }),
-    ).toThrow('Deprecate member.send before removing its grant');
-  });
+    ).toThrow(
+      'Actor member contract send requires protected identity bindings',
+    );
 
-  it('withdraws only the inherited grant and keeps protected bindings until explicit removal', () => {
-    const deprecated = upgradeActor({
-      from: member,
-      deprecated: { contracts: { send } },
+    const ended = upgradeAggregate({
+      branchFrom: team,
+      version: 2,
+      actors: { member: differentIdentity },
+      endSupport: ['send'],
     });
-    expect(deprecated.contracts).toEqual({});
-    expect(deprecated.deprecated.contracts.send).toBe(send);
-    expect(deprecated.identityBindings?.send?.identityBindings).toEqual({
-      sender: 'chatUserId',
+    const system = makeSystem({
+      name: 'chat',
+      aggregates: { team: { releases: { 1: team, 2: ended } } },
     });
-    const removed = upgradeActor({
-      from: deprecated,
-      deprecated: { contracts: { send: null } },
-      session: null,
-    });
-    expect(removed.deprecated.contracts).toEqual({});
-    expect(removed.session).toBeUndefined();
-    expect(removed).not.toHaveProperty('exposedModels');
-    expect(removed.identityBindings).toEqual({});
-    expect(() =>
-      upgradeActor({
-        from: member,
-        contracts: { send },
-        deprecated: { contracts: { send } },
-      }),
-    ).toThrow('both active and deprecated');
-    expect(member.contracts.send).toBe(send);
-    expect(member.exposedModels).toEqual({});
+    const spec = makeSystemSpec({ system });
+    expect(Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toEqual(spec);
+    expect(spec.aggregates.team?.releases[2]?.contracts).toEqual({ ping: 1 });
   });
 
   it('compiles a renamed source into both portable inventories and checks the grant version', () => {
@@ -560,12 +597,12 @@ describe('makeIdentity', () => {
     });
     const reader = upgradeActor({
       from: reporter,
-      deprecated: { contracts: { reportAbuse } },
+      contracts: { reportAbuse: null },
     });
     return { db, reporter, reader };
   }
 
-  it('registers private write-only grants through deprecation', () => {
+  it('registers private write-only grants after withdrawal', () => {
     const { db, reader } = privateGrants();
     const team = makeAggregate({
       definition: { name: 'team' },
@@ -582,7 +619,7 @@ describe('makeIdentity', () => {
     );
     const registered = spec.aggregates.team?.actorVersions.member?.[4];
     expect(registered?.contracts).toEqual({ send: 2 });
-    expect(registered?.deprecated.contracts).toEqual({ reportAbuse: 1 });
+    expect(registered?.historicalContracts).toEqual({ reportAbuse: 1 });
     expect(registered?.identityBindings?.reportAbuse?.contractVersion).toBe(1);
     expect(registered?.exposedModels).toEqual({});
     const unselected = structuredClone(spec);
@@ -603,7 +640,7 @@ describe('makeIdentity', () => {
 
   it.each([
     ['active', 'reporter'],
-    ['deprecated', 'reader'],
+    ['withdrawn', 'reader'],
   ] as const)('rejects an unselected %s write-only grant', (_, actor) => {
     const grants = privateGrants();
     const { db } = grants;

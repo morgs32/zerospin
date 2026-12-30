@@ -4,13 +4,13 @@ import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
 
 import { createReservationV2 } from './createReservationV2.ts';
 import { independentReservationWorkV4 } from './independentReservationWorkV4.ts';
-import { operatorV3 } from './operatorV3.ts';
+import { operatorV2 } from './operatorV2.ts';
 
 export const reservationsV2 = upgradeService({
   version: 2,
   rebuildFrom: reservationsV1,
   actors: {
-    operator: operatorV3,
+    operator: operatorV2,
   },
 
   external: { recordReservationWork: null },

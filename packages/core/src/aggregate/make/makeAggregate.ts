@@ -105,6 +105,8 @@ const AggregateReleasePropsSchema = Schema.Struct({
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
+  endSupport: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  deprecatedContracts: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   scheduled: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
@@ -157,6 +159,7 @@ export function makeAggregate<
     branchFrom?: never;
     rebuildFrom?: never;
     version: VERSION;
+    deprecatedContracts?: readonly string[];
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     api?: IReleaseApiDefinition<IVisibleModels<MODELS, SOURCES>, API>;
     contracts?: CONTRACTS & IExplicitContracts<NoInfer<CONTRACTS>>;
@@ -266,6 +269,8 @@ export function upgradeAggregate<
     | { rebuildFrom: REBUILD; branchFrom?: never }
   ) & {
     version: VERSION;
+    endSupport?: readonly string[];
+    deprecatedContracts?: readonly string[];
     definition?: never;
     layer?: LAYER;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
@@ -389,6 +394,8 @@ function constructAggregate(
     scheduled: declaredScheduled,
     external = {},
     extensions = {},
+    endSupport = [],
+    deprecatedContracts = [],
   } = decodedRelease;
   const modelsByPublisher = bindSubscriptions(sources);
   const selected = subscriptionModels(modelsByPublisher);
@@ -402,6 +409,8 @@ function constructAggregate(
     contracts,
     scheduled,
     selectionContracts: {},
+    endSupport,
+    deprecatedContracts,
     actors: declaredActors,
     external,
     extensions,
@@ -450,6 +459,8 @@ function constructAggregate(
     contracts,
     scheduled,
     selectionContracts,
+    endSupport: Object.freeze([...endSupport]),
+    deprecatedContracts: Object.freeze([...deprecatedContracts]),
     external: externalGrants,
     extensions: { ...extensions },
     actors: { ...declaredActors },

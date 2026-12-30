@@ -17,7 +17,7 @@ import { teamV4 } from './grants/teamV4.ts';
 
 describe('Team member grants', () => {
   it.effect(
-    'replays a deprecated sendMessage until the member grant is removed',
+    'withdraws the member grant immediately and replays until the Team release ends support',
     () =>
       Effect.gen(function* () {
         const systemSpec = makeSystemSpec({
@@ -48,6 +48,18 @@ describe('Team member grants', () => {
             attachments: [],
           }),
         } as const;
+        const predecessor = { ...send, aggregateVersion: 2, actorVersion: 2 };
+        expect(
+          yield* resolveAdmissionGrant({ systemSpec, command: predecessor }),
+        ).toMatchObject({
+          identityBindings: { senderUserId: 'userId' },
+        });
+        expect(
+          yield* resolveActorAdmission({
+            release: teamV2,
+            command: predecessor,
+          }),
+        ).toMatchObject({ contract: { version: 2 } });
         const command = { ...send, aggregateVersion: 3, actorVersion: 3 };
         const denied = { value: { code: 'command-admission-grant-invalid' } };
         const chain = yield* Effect.exit(
@@ -60,22 +72,26 @@ describe('Team member grants', () => {
         expect(Exit.findErrorOption(native)).toMatchObject(denied);
 
         const admitted = {
-          ...send,
-          aggregateVersion: 2,
-          actorVersion: 2,
+          ...predecessor,
           id: 'cmd_hello',
           aggregateIndex: 1,
           actorAccess: { _tag: 'Authorized', access: {} },
           outcome: { _tag: 'Success', success: null, finalizedAt: new Date(1) },
         } as const;
         const { team } = systemSpec.aggregates;
-        assert(team?.releases[3] && team.releases[4]);
+        assert(team?.releases[2] && team.releases[3] && team.releases[4]);
+        expect(team.actorVersions.member?.[3]).toMatchObject({
+          identityBindings: {
+            sendMessage: { identityBindings: { senderUserId: 'userId' } },
+          },
+        });
         expect(
           findReplayContractVersion(team, team.releases[3], admitted),
         ).toBe(2);
-        expect(teamV4.contracts.sendMessage).toBe(
-          teamV2.actors.member.contracts.sendMessage,
-        );
+        expect(team.releases[2].deprecatedContracts).toBeUndefined();
+        expect(team.releases[3].deprecatedContracts).toEqual(['sendMessage']);
+        expect(team.releases[4].deprecatedContracts).toBeUndefined();
+        expect(team.releases[4].endSupport).toEqual(['sendMessage']);
         expect(
           findReplayContractVersion(team, team.releases[4], admitted),
         ).toBeNull();

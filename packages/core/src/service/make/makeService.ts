@@ -108,6 +108,8 @@ const ServiceReleasePropsSchema = Schema.Struct({
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
+  endSupport: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  deprecatedContracts: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   scheduled: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
@@ -160,6 +162,7 @@ export function makeService<
     rebuildFrom?: never;
     layer?: LAYER;
     version: VERSION;
+    deprecatedContracts?: readonly string[];
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     api?: IReleaseApiDefinition<IVisibleModels<MODELS, SOURCES>, API>;
     contracts?: CONTRACTS & IExplicitContracts<NoInfer<CONTRACTS>>;
@@ -261,6 +264,8 @@ export function upgradeService<
     | { rebuildFrom: REBUILD; branchFrom?: never }
   ) & {
     version: VERSION;
+    endSupport?: readonly string[];
+    deprecatedContracts?: readonly string[];
     definition?: never;
     layer?: LAYER;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
@@ -374,6 +379,8 @@ function constructService(
     subscriptions: sources = {},
     external = {},
     extensions = {},
+    endSupport = [],
+    deprecatedContracts = [],
     actors: declaredActors = {},
     contracts: declaredContracts = {},
     scheduled: declaredScheduled,
@@ -401,6 +408,8 @@ function constructService(
     contracts,
     scheduled,
     selectionContracts: {},
+    endSupport,
+    deprecatedContracts,
     actors: declaredActors,
     external,
     extensions,
@@ -458,6 +467,8 @@ function constructService(
     contracts,
     scheduled,
     selectionContracts,
+    endSupport: Object.freeze([...endSupport]),
+    deprecatedContracts: Object.freeze([...deprecatedContracts]),
     external: externalGrants,
   };
   return Object.assign(new ServiceRelease(), fields);

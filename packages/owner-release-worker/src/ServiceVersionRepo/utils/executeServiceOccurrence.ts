@@ -93,11 +93,13 @@ export const executeServiceOccurrence = makeFn(
         yield* checkActorWrites({ ...shared, phase: 'after' });
 
         // 2 — The trusted extension can now move rows outside the selection.
-        // Replay cannot add an extension absent from the source.
+        // Replay requires an extension on both exact contracts.
         const extension = executionRelease.extensions[command.commandName];
         if (
           extension &&
-          (mode === 'original' || execution.sourceHasExtension)
+          (mode === 'original' ||
+            (execution.sourceHasExtension &&
+              extension.source === execution.executionContract))
         ) {
           if (extension.source !== execution.executionContract) {
             return yield* makeZerospinError(

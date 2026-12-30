@@ -13,4 +13,5 @@ export const accountV2 = upgradeAggregate({
   contracts: {
     dispatchWithContinuation: null,
   },
+  endSupport: ['dispatchWithContinuation'],
 });

@@ -4,7 +4,10 @@ import { isOrdinaryContract } from '../contracts/make/constructContractRelease.t
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
 import { isSelectionCommand } from '../models/selectionInput.ts';
 
-import type { IExecutionDeclarations } from './executionContracts.ts';
+import {
+  includesContractVersion,
+  type IExecutionDeclarations,
+} from './executionContracts.ts';
 import { isTrustedCommandName } from './trustedCommandName.ts';
 
 /** Every release and Actor binding must select the same canonical implementation. */
@@ -63,11 +66,13 @@ export function validateReleaseContractGrants(
   );
   mapValues(release.actors, (actor, name) => {
     validate(actor.contracts, `Actor ${name}`, 'ordinary', isOrdinaryContract);
-    validate(
-      actor.deprecated.contracts,
-      `Actor ${name}`,
-      'ordinary',
-      isOrdinaryContract,
-    );
+    mapValues(actor.historicalContracts, (contract, commandName) => {
+      const canonical = inventory[commandName];
+      if (canonical && !includesContractVersion(canonical, contract)) {
+        throw new Error(
+          `Conflicting historical Actor contract ${name}.${commandName}`,
+        );
+      }
+    });
   });
 }

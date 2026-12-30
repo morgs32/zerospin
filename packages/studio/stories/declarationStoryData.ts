@@ -176,7 +176,7 @@ const mentorV1 = {
   },
   identityBindings: {},
   guards: [],
-  deprecated: { contracts: {} },
+  historicalContracts: {},
   models: { roster: 1 },
   session: { initialize: false },
   exposedModels: {

@@ -3,13 +3,12 @@ import * as Effect from 'effect/Effect';
 import { vi } from 'vitest';
 
 import { member } from './memberV1.ts';
-import { update } from './updateV1.ts';
 
 export const replayGuard = vi.fn();
 export const memberV2 = upgradeActor({
   from: member,
   session: null,
-  deprecated: { contracts: { update } },
+  contracts: { update: null },
   guards: {
     update: ({ identity, claims, access }) =>
       Effect.gen(function* () {

@@ -62,7 +62,7 @@ type IGuardActor = {
   readonly name: string;
   readonly accessSchema?: IAccessSchema | undefined;
   readonly contracts: IAnyContracts;
-  readonly deprecated: { contracts: IAnyContracts };
+  readonly historicalContracts: IAnyContracts;
 };
 
 /** Guards can still use every access field, payload field and failure they were authored against. */
@@ -75,8 +75,8 @@ export function assertInheritedGuardInputs(
   mapValues(guards, (guard, command) => {
     if (!guard || updated[command] !== guard) return;
     const before =
-      previous.contracts[command] ?? previous.deprecated.contracts[command];
-    const after = next.contracts[command] ?? next.deprecated.contracts[command];
+      previous.contracts[command] ?? previous.historicalContracts[command];
+    const after = next.contracts[command] ?? next.historicalContracts[command];
     const context = `Inherited guard ${previous.name}.${command}`;
     if (!before || !after) {
       throw new Error(`${context} requires its original grant`);

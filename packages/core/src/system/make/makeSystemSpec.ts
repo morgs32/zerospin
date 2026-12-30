@@ -8,7 +8,7 @@ import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import { isContractFinalized } from '../../contracts/make/constructContractRelease.ts';
 import { getOperationLeaves } from '../../contracts/operationSchema.ts';
 import type { IContractRelease, IContractSpec } from '../../contracts/types.ts';
-import { executionContracts } from '../../declaration/executionContracts.ts';
+import { releaseContractDefinitions } from '../../declaration/executionContracts.ts';
 import { makeActorSpec } from '../../declaration/makeActorSpec.ts';
 import { makeContractSpec } from '../../declaration/makeContractSpec.ts';
 import {
@@ -55,9 +55,9 @@ function projectVersionRegistry<VALUE>(
 function collectContracts(
   releases: Readonly<Record<number, IAnyAggregateRelease | IAnyServiceRelease>>,
 ) {
-  const pending = Object.values(releases).flatMap(release =>
-    Object.values(executionContracts(release)),
-  );
+  const pending = Object.values(releases).flatMap(release => [
+    ...releaseContractDefinitions(release),
+  ]);
   const visited = new Set<IContractRelease>();
   while (pending.length > 0) {
     const contract = pending.pop();
