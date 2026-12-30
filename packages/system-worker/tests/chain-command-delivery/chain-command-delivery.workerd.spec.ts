@@ -1841,6 +1841,364 @@ it('evaluates the frozen Shopping checkout after a denied reservation', async ()
   ]);
 }, 20_000);
 
+function marketplaceAdmissionRefusal(
+  destination: ServiceChain['key'],
+  delivery: Parameters<ServiceChain['admitFromAggregateChain']>[0],
+) {
+  return {
+    result: {
+      _tag: 'Success',
+      success: {
+        _tag: 'AdmissionRefused',
+        destination,
+        source: aggregateCommandProducer.address(delivery.source),
+        position: delivery.position,
+        command: delivery.command,
+        diagnostic: 'command-admission-grant-invalid',
+      },
+    },
+    telemetry: emptyTelemetryBatch(),
+  } as const;
+}
+
+it('resolves a definitive Shopping reservation admission refusal before placement', async () => {
+  const { api, source, destination, session, readCheckouts, readReservations } =
+    await openShoppingShopper();
+  const cartId = 'crt_orders';
+  const cartItemId = 'cit_socks';
+  const submissionId = 'csb_socks';
+  const product = { id: 'prd_socks', name: 'Socks', price: 4000 } as const;
+  const promotion = { promotion: 'half-off', reservationId: 'prv_socks' };
+  const createdProduct = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'createProduct',
+      payload: { ...product, description: 'A pair of socks' },
+    }),
+  );
+  expect(createdProduct._tag).toBe('Success');
+
+  const releaseReservation = Promise.withResolvers<void>();
+  const releasePlacement = Promise.withResolvers<void>();
+  const deliveries: Parameters<ServiceChain['admitFromAggregateChain']>[0][] =
+    [];
+  const refusals = captureAdmissionRefusals();
+  const admit = ServiceChain.prototype.admitFromAggregateChain;
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitFromAggregateChain',
+  ).mockImplementation(async function (this: ServiceChain, delivery) {
+    if (this.key.serviceName === 'marketplace') {
+      deliveries.push(delivery);
+      const { sourceIndex, operationIndex } = delivery.position;
+      if (
+        delivery.command.commandName === 'reservePromotion' &&
+        sourceIndex === 2 &&
+        operationIndex === 1
+      ) {
+        await releaseReservation.promise;
+        return marketplaceAdmissionRefusal(this.key, delivery);
+      }
+      if (delivery.command.commandName === 'placeOrder') {
+        // Hold admission while the test observes the preceding settlement.
+        await releasePlacement.promise;
+      }
+    }
+    return admit.call(this, delivery);
+  });
+
+  try {
+    const admission = await source.admitFromAggregateNode({
+      commands: [
+        {
+          commandName: 'addToCart',
+          payload: {
+            newCartId: cartId,
+            newCartItemId: cartItemId,
+            product: JSON.stringify(product),
+            quantity: 1,
+          },
+        },
+        { commandName: 'applyPromotion', payload: { cartId, ...promotion } },
+        {
+          commandName: 'checkout',
+          payload: {
+            cartId,
+            submissionId,
+            attempt: JSON.stringify({
+              items: [{ cartItemId, productId: product.id, quantity: 1 }],
+              promotion,
+              maximumTotal: 1500,
+            }),
+          },
+        },
+      ].map(({ commandName, payload }, index) => ({
+        ...session,
+        commandName,
+        payload: JSON.stringify(payload),
+        sessionIndex: index + 1,
+        pushIndex: index + 1,
+      })),
+    });
+    expect(admission.result._tag).toBe('Success');
+    expect(
+      (await source.executeCommand({ aggregateIndex: 3 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { outcome: { _tag: 'Success' } },
+    });
+    await expect.poll(() => deliveries.length).toBeGreaterThan(0);
+    expect(await runInDurableObject(source, readOperations)).toMatchObject([
+      { aggregateIndex: 2, operationIndex: 1, destinationOutcome: null },
+      { aggregateIndex: 3, operationIndex: 2, destinationOutcome: null },
+    ]);
+    expect(await Effect.runPromise(readCheckouts)).toEqual([]);
+
+    await runInDurableObject(destination, () => {
+      expect(deliveries).toMatchObject([
+        {
+          position: { sourceIndex: 2, operationIndex: 1 },
+          command: { commandName: 'reservePromotion' },
+        },
+      ]);
+      releaseReservation.resolve();
+    });
+    await expect.poll(() => deliveries.length).toBe(2);
+    expect(deliveries[1]).toMatchObject({
+      position: { sourceIndex: 3, operationIndex: 2 },
+      command: { commandName: 'placeOrder' },
+    });
+    const operations = await runInDurableObject(source, readOperations);
+    const reservation = operations.find(
+      ({ operationIndex }) => operationIndex === 1,
+    );
+    expect([undefined, JSON.stringify({ _tag: 'AdmissionRefused' })]).toContain(
+      reservation?.destinationOutcome,
+    );
+    expect(operations.at(-1)).toMatchObject({
+      aggregateIndex: 3,
+      operationIndex: 2,
+      destinationOutcome: null,
+    });
+  } finally {
+    await runInDurableObject(destination, () => {
+      releaseReservation.resolve();
+      releasePlacement.resolve();
+    });
+  }
+
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(source);
+      return runInDurableObject(source, readOperations);
+    })
+    .toEqual([]);
+  expect(refusals).toMatchObject([
+    {
+      payload: {
+        sourceIndex: 2,
+        operationIndex: 1,
+        destinationCommandName: 'reservePromotion',
+        refusalCode: 'command-admission-grant-invalid',
+      },
+    },
+  ]);
+  expect(await Effect.runPromise(readReservations)).toEqual([]);
+  const placement = (await destination.executeCommand({ serviceIndex: 2 }))
+    .result;
+  expect(placement).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'placeOrder',
+      sourceIndex: 3,
+      operationIndex: 2,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  if (placement._tag !== 'Success') expect.fail('Missing placement evaluation');
+  expect(await Effect.runPromise(readCheckouts)).toMatchObject([
+    { submissionId, decisionId: placement.success.id, state: 'refused' },
+  ]);
+}, 20_000);
+
+it('retains a retryable Shopping batch after a definitive placement admission refusal', async () => {
+  const {
+    api,
+    source,
+    destination,
+    session,
+    readBatches,
+    readCheckouts,
+    readOrders,
+  } = await openShoppingShopper();
+  const cartId = 'crt_orders';
+  const cartItemId = 'cit_socks';
+  const submissionId = 'csb_socks';
+  const product = { id: 'prd_socks', name: 'Socks', price: 4000 } as const;
+  const attempt = {
+    items: [{ cartItemId, productId: product.id, quantity: 1 }],
+    promotion: null,
+    maximumTotal: 1500,
+  };
+  const createdProduct = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'createProduct',
+      payload: { ...product, description: 'A pair of socks' },
+    }),
+  );
+  expect(createdProduct._tag).toBe('Success');
+
+  const placements: Parameters<ServiceChain['admitFromAggregateChain']>[0][] =
+    [];
+  const admit = ServiceChain.prototype.admitFromAggregateChain;
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitFromAggregateChain',
+  ).mockImplementation(async function (this: ServiceChain, delivery) {
+    if (
+      this.key.serviceName === 'marketplace' &&
+      delivery.command.commandName === 'placeOrder'
+    ) {
+      placements.push(delivery);
+      const { sourceIndex, operationIndex } = delivery.position;
+      if (sourceIndex === 2 && operationIndex === 2) {
+        return marketplaceAdmissionRefusal(this.key, delivery);
+      }
+    }
+    return admit.call(this, delivery);
+  });
+
+  const admission = await source.admitFromAggregateNode({
+    commands: [
+      {
+        commandName: 'addToCart',
+        payload: {
+          newCartId: cartId,
+          newCartItemId: cartItemId,
+          product: JSON.stringify(product),
+          quantity: 1,
+        },
+      },
+      {
+        commandName: 'checkout',
+        payload: { cartId, submissionId, attempt: JSON.stringify(attempt) },
+      },
+    ].map(({ commandName, payload }, index) => ({
+      ...session,
+      commandName,
+      payload: JSON.stringify(payload),
+      sessionIndex: index + 1,
+      pushIndex: index + 1,
+    })),
+  });
+  expect(admission.result._tag).toBe('Success');
+  const checkout = (await source.executeCommand({ aggregateIndex: 2 })).result;
+  if (checkout._tag !== 'Success') expect.fail('Missing checkout evaluation');
+  expect(checkout.success.outcome._tag).toBe('Success');
+
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(source);
+      return runInDurableObject(source, readOperations);
+    })
+    .toEqual([]);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(3);
+  const continuation = (await source.executeCommand({ aggregateIndex: 3 }))
+    .result;
+  expect(continuation).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'finishCartSubmission',
+      kind: 'continuation',
+      origin: 'command',
+      sourceIndex: 2,
+      operationIndex: 2,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  if (continuation._tag !== 'Success') {
+    expect.fail('Missing User failure continuation');
+  }
+  const failureId = continuation.success.id;
+  expect(failureId).not.toBe(checkout.success.id);
+  expect(JSON.parse(continuation.success.payload!)).toEqual({
+    payload: {
+      userId: session.aggregateId,
+      cartId,
+      submissionId,
+      ...attempt,
+      items: JSON.stringify(attempt.items),
+    },
+    outcome: { _tag: 'AdmissionRefused' },
+  });
+  const failedBatches = await Effect.runPromise(readBatches);
+  expect(failedBatches).toMatchObject([
+    { id: submissionId, cartId, submissionFailureId: failureId },
+  ]);
+  expect(failedBatches[0]?.batch).toEqual(attempt);
+  expect(placements).toMatchObject([
+    { position: { sourceIndex: 2, operationIndex: 2 } },
+  ]);
+  expect(await runInDurableObject(destination, serviceIndex)).toBe(1);
+  expect(await Effect.runPromise(readCheckouts)).toEqual([]);
+  expect(await Effect.runPromise(readOrders)).toEqual([]);
+  expect(
+    await runInDurableObject(destination, ({ db, schema }) => ({
+      pending: db.select().from(schema.pendingExternalOperations).all(),
+      outbox: db.select().from(schema.externalOperationOutbox).all(),
+      progress: db.select().from(schema.externalInvocationProgress).all(),
+    })),
+  ).toEqual({ pending: [], outbox: [], progress: [] });
+
+  const retry = await source.admitFromAggregateNode({
+    commands: [
+      {
+        ...session,
+        commandName: 'checkout',
+        sessionIndex: 3,
+        pushIndex: 3,
+        payload: JSON.stringify({
+          cartId,
+          submissionId,
+          attempt: JSON.stringify({ retryOf: failureId }),
+        }),
+      },
+    ],
+  });
+  expect(retry.result._tag).toBe('Success');
+  expect(
+    (await source.executeCommand({ aggregateIndex: 4 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { outcome: { _tag: 'Success' } },
+  });
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(source);
+      return runInDurableObject(source, aggregateIndex);
+    })
+    .toBe(5);
+  expect(await Effect.runPromise(readCheckouts)).toMatchObject([
+    { submissionId, state: 'refused', refusalReason: 'maximum-total-exceeded' },
+  ]);
+  expect(placements).toMatchObject([
+    { position: { sourceIndex: 2, operationIndex: 2 } },
+    { position: { sourceIndex: 4, operationIndex: 1 } },
+  ]);
+  expect(placements[1]?.command.payload).toBe(placements[0]?.command.payload);
+  expect(
+    (await source.executeCommand({ aggregateIndex: 5 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'finishCartSubmission',
+      outcome: { _tag: 'Success' },
+    },
+  });
+  expect(await Effect.runPromise(readBatches)).toMatchObject([
+    { id: submissionId, batch: null, submissionFailureId: null },
+  ]);
+}, 20_000);
+
 // 1. Pause two submissions after validation. 2. Admit and compact a competing push.
 // 3. Resolve the exact retry and roll back the conflicting page. 4. Leave a defect pending.
 it('resolves concurrent retries across compaction and leaves an execution defect pending', async () => {
