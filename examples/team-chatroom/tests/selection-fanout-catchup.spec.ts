@@ -26,7 +26,7 @@ const users = {
   aggregateId: 'acme',
   serviceName: 'users',
   serviceVersion: 1,
-  actorName: 'invitationDirectory',
+  actorName: 'invitationPublisher',
   actorVersion: 1,
   namespace: 'teamInvitations',
 };

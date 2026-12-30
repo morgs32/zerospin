@@ -19,8 +19,8 @@ import * as Schema from 'effect/Schema';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the Team’s own selection and grants. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
-import { invitationDirectoryV1 } from '../src/zerospin/actors/invitationDirectoryV1.ts';
-import { invitationDirectoryModels } from '../src/zerospin/models/invitationDirectoryModels.ts';
+import { invitationPublisherV1 } from '../src/zerospin/actors/invitationPublisherV1.ts';
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { team } from '../src/zerospin/team.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
@@ -34,7 +34,7 @@ import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 
 describe('Team invitation subscription', () => {
   const { name, version, db, selections, exposedModels } =
-    invitationDirectoryV1;
+    invitationPublisherV1;
   const declaration = { version, db, selections, exposedModels };
   const key = {
     systemId: 'sys_chatroom',
@@ -45,11 +45,10 @@ describe('Team invitation subscription', () => {
     serviceVersion: 1,
   };
 
-  it('shares a directory across independent consumers without pinning either on the Actor', () => {
-    const next = server.upgradeActor({ from: invitationDirectoryV1 });
-    expect(next.exposedModels.teamInvitation).toBe(
-      invitationDirectoryModels.teamInvitation,
-    );
+  it('shares a publisher across independent consumers without pinning either on the Actor', () => {
+    const next = server.upgradeActor({ from: invitationPublisherV1 });
+    expect(next.exposedModels.teamInvitation).toBe(teamInvitationV1);
+    expect(next.subscribable).toBe(true);
     expect(next).not.toHaveProperty('authentication');
     expect(next).not.toHaveProperty('session');
     expect(next.contracts).toEqual({});
@@ -83,7 +82,7 @@ describe('Team invitation subscription', () => {
       const actors = api.getAggregateApi(teamV2, 'red').actors;
       expect(actors).toHaveProperty('admin');
       // @ts-expect-error The selection Actor is absent from both APIs.
-      expect(actors.invitationDirectory).toBeUndefined();
+      expect(actors.invitationPublisher).toBeUndefined();
     }
     const service = direct.getServiceApi(usersV1);
     const systemActor = Reflect.get(service.actors, 'system');
@@ -133,7 +132,7 @@ describe('Team invitation subscription', () => {
     ).toThrow('Subscription requires a read-only Actor');
   });
 
-  it('keeps the portable release limited to the exposed invitation fields', () => {
+  it('keeps every Team invitation attribute on the portable release', () => {
     const spec = makeReleaseSpec(teamV2);
     const actor = spec.actors[name];
     assert(actor?.exposedModels);
@@ -141,9 +140,7 @@ describe('Team invitation subscription', () => {
     expect(actor).toMatchObject({
       exposedModels: {
         teamInvitation: {
-          attributes: Object.keys(
-            invitationDirectoryModels.teamInvitation.attributes,
-          ).sort(),
+          attributes: Object.keys(teamInvitationV1.attributes).sort(),
         },
       },
     });
@@ -307,7 +304,7 @@ describe('Team invitation subscription', () => {
     expect(() => decode(spec)).toThrow(mismatch);
     Object.assign(subscription, { actorVersion: 1 });
     Object.assign(model, {
-      attributes: [...model.attributes, 'requestedByUserId'],
+      attributes: [...model.attributes, 'undeclared'],
     });
     expect(() => decode(spec)).toThrow(mismatch);
   });

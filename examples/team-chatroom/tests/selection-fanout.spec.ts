@@ -44,7 +44,7 @@ const users = {
   ...source,
   serviceName: 'users',
   serviceVersion: 1,
-  actorName: 'invitationDirectory',
+  actorName: 'invitationPublisher',
   actorVersion: 1,
   namespace: 'teamInvitations',
 };
@@ -103,14 +103,11 @@ describe('Whole Actor selection delivery', () => {
             _tag: 'Initial',
             sourceIndex: 0,
             changes: {
-              upserted: [{ id: offer.id, targetUserId: 'bob' }],
+              upserted: [offer],
               deleted: [],
             },
           },
         ]);
-        expect(received[0]!.changes.upserted[0]).not.toHaveProperty(
-          'requestedByUserId',
-        );
         expect(db.select().from(subscriptions).get()?.acknowledgedIndex).toBe(
           0,
         );

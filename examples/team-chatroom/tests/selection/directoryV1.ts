@@ -3,7 +3,6 @@ import { defineAggregateActor, makeActor } from '@zerospin/sdk/server';
 import { sql } from 'drizzle-orm';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom's exposed invitation and membership models. */
-import { invitationDirectoryModels } from '../../src/zerospin/models/invitationDirectoryModels.ts';
 import { membershipV1 } from '../../src/zerospin/models/membershipV1.ts';
 import { teamInvitationV1 } from '../../src/zerospin/models/teamInvitationV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
@@ -18,9 +17,10 @@ const member = directoryDb.config.relations.membership.table;
 export const directory = makeActor({
   definition: defineAggregateActor({ name: 'directory' }),
   version: 1,
+  subscribable: true,
   db: directoryDb,
   exposedModels: {
-    teamInvitation: invitationDirectoryModels.teamInvitation,
+    teamInvitation: teamInvitationV1,
     membership: membershipV1,
   },
   selections: {

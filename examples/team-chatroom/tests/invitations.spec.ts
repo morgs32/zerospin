@@ -147,10 +147,10 @@ it.effect(
         aggregateId: 'red',
         resourceId: 'inv_offer',
         targetEmail: 'bob@example.org',
+        requestedByUserId: 'alice',
+        responseActionId: null,
         status: 'pending',
       });
-      expect(row).not.toHaveProperty('requestedByUserId');
-      expect(row).not.toHaveProperty('responseActionId');
       expect(yield* systemApi.executeServiceQuery(addresses)).toEqual([]);
       emails.push('BOB@example.org');
       yield* push(refresh);

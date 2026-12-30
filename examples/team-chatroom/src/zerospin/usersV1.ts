@@ -1,7 +1,7 @@
 import * as server from '@zerospin/sdk/server';
 
 import { accountV1 } from './actors/accountV1.ts';
-import { invitationDirectoryV1 } from './actors/invitationDirectoryV1.ts';
+import { invitationPublisherV1 } from './actors/invitationPublisherV1.ts';
 import { applyVerifiedEmailsV1 } from './contracts/applyVerifiedEmailsV1.ts';
 import { finishInvitationActionV1 } from './contracts/finishInvitationActionV1.ts';
 import {
@@ -26,7 +26,7 @@ export const usersV1 = server.makeService({
     teamInvitations: {
       aggregate: team,
       version: 2,
-      actor: invitationDirectoryV1,
+      actor: invitationPublisherV1,
     },
   },
   actors: { account: accountV1 },

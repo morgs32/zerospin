@@ -62,6 +62,8 @@ const invitation = {
   modelName: 'teamInvitation',
   version: 1,
   id: 'inv_bob',
+  requestedByUserId: 'alice',
+  responseActionId: null,
   targetEmail: null,
   targetUserId: 'bob',
   role: 'member',

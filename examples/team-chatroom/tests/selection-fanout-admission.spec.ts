@@ -87,7 +87,7 @@ const openUsers = Effect.gen(function* () {
     ...source,
     ...key,
     serviceVersion: 1,
-    actorName: 'invitationDirectory',
+    actorName: 'invitationPublisher',
     actorVersion: 1,
     namespace: 'teamInvitations',
   };

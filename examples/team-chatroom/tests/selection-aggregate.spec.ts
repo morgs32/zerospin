@@ -8,7 +8,35 @@ import * as server from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
+/* oxlint-disable eslint/no-restricted-imports -- Exercise the bundled invitation subscription. */
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
+import { system } from '../src/zerospin/system.ts';
+/* oxlint-enable eslint/no-restricted-imports */
+
 describe('Team invitation subscriptions', () => {
+  it('pins Users to the opted-in Team publisher and its complete invitation model', () => {
+    const team = system.aggregates.team.releases[2];
+    const users = system.services.users.releases[1];
+    expect(makeServiceSpec(users).subscriptions).toEqual({
+      teamInvitations: {
+        aggregateName: 'team',
+        aggregateVersion: 2,
+        actorName: 'invitationPublisher',
+        actorVersion: 1,
+      },
+    });
+    expect(team.actors.invitationPublisher.subscribable).toBe(true);
+    expect(team.actors.invitationPublisher.exposedModels.teamInvitation).toBe(
+      teamInvitationV1,
+    );
+    expect(
+      users.subscriptions.teamInvitations.teamInvitation.attributes,
+    ).toMatchObject(teamInvitationV1.attributes);
+    expect(
+      () => users.subscriptions.teamInvitations.teamInvitation.operations,
+    ).toThrow('read-only');
+  });
+
   const aggregate = sdk.defineAggregate({ name: 'team' });
   const definition = sdk.defineModel({
     name: 'invitation',
@@ -26,27 +54,17 @@ describe('Team invitation subscriptions', () => {
   });
   const models = { invitation: local };
   const db = sdk.makeQueryDbVersion({ models });
-  const exposedModels = {
-    invitation: sdk.makeLimitedModel({
-      definition,
-      version: 1,
-      attributes: { email: local.attributes.email },
-      indexes: [],
-    }),
-  };
   const directory = server.makeActor({
     definition: server.defineAggregateActor({ name: 'directory' }),
     version: 1,
     db,
+    subscribable: true,
     selections: {
       invitation: db.findMany(local, { where: { visible: { eq: true } } }),
     },
-    exposedModels,
+    exposedModels: models,
   });
-  const { invitation } = sdk.aggregateSelectionModels(
-    'invitations',
-    exposedModels,
-  );
+  const { invitation } = sdk.aggregateSelectionModels('invitations', models);
   const usersService = sdk.defineService({ name: 'users' });
   const users = server.makeService({
     definition: usersService,
@@ -63,10 +81,93 @@ describe('Team invitation subscriptions', () => {
     payload: {},
   });
 
+  it('requires explicit opt-in even for an otherwise eligible Actor', () => {
+    const unpublished = server.makeActor({
+      definition: server.defineAggregateActor({ name: 'unpublished' }),
+      version: 1,
+      db,
+      exposedModels: models,
+      selections: directory.selections,
+    });
+    const team = server.makeAggregate({
+      definition: aggregate,
+      version: 2,
+      models,
+      actors: { unpublished },
+    });
+    const consumer = server.makeService({
+      definition: usersService,
+      version: 1,
+      models: {},
+      subscriptions: {
+        // @ts-expect-error An Aggregate Actor must opt in before a Service can subscribe.
+        invitations: { aggregate, version: 2, actor: unpublished },
+      },
+    });
+    expect(() =>
+      server.makeSystem({
+        name: 'chatroom',
+        aggregates: { team: { releases: { 2: team } } },
+        services: { users: { releases: { 1: consumer } } },
+      }),
+    ).toThrow(
+      'Service subscription invitations requires subscribable: true on team@2.unpublished@1',
+    );
+  });
+
+  it.each([
+    [
+      'partial',
+      sdk.makeLimitedModel({
+        definition,
+        version: 1,
+        attributes: { email: local.attributes.email },
+        indexes: [],
+      }),
+    ],
+    [
+      'substituted',
+      sdk.makeModel({
+        definition,
+        version: 1,
+        attributes: local.attributes,
+        indexes: [],
+      }),
+    ],
+  ] as const)(
+    'rejects a publisher exposing a %s source model',
+    (_, invitation) => {
+      const publisher = server.makeActor({
+        definition: server.defineAggregateActor({ name: 'publisher' }),
+        version: 1,
+        db,
+        subscribable: true,
+        exposedModels: { invitation },
+        selections: directory.selections,
+      });
+      const team = server.makeAggregate({
+        definition: aggregate,
+        version: 2,
+        models,
+        actors: { publisher },
+      });
+      expect(() =>
+        server.makeSystem({
+          name: 'chatroom',
+          aggregates: { team: { releases: { 2: team } } },
+        }),
+      ).toThrow(
+        'Actor publisher must expose the exact Aggregate model invitation',
+      );
+    },
+  );
+
   it('exposes source addresses without granting application writes or global uniqueness', () => {
     expect(users.subscriptions.invitations.invitation).toBe(invitation);
     expect(invitation.attributes).toEqual({
       email: sdk.primitives.text(),
+      visible: local.attributes.visible,
+      note: local.attributes.note,
       aggregateId: sdk.primitives.text(),
       resourceId: sdk.primitives.id({ abbreviation: 'inv' }),
     });
@@ -286,7 +387,7 @@ describe('Team invitation subscriptions', () => {
   });
 
   it.effect(
-    'delivers only selected fields to Users and Search and retracts rows from both',
+    'delivers complete matching rows to Users and Search and retracts rows from both',
     () =>
       Effect.gen(function* () {
         const save = sdk.makeContract({
@@ -366,7 +467,7 @@ describe('Team invitation subscriptions', () => {
             aggregateId: 'red',
             commandName: 'save',
             contractVersion: 1,
-            payload: { invitationId, visible, email, note: 'private' },
+            payload: { invitationId, visible, email, note: 'welcome' },
           });
           yield* harness.flush();
           const offers = yield* harness.systemApi.executeServiceQuery({
@@ -393,9 +494,9 @@ describe('Team invitation subscriptions', () => {
             aggregateId: 'red',
             resourceId: invitationId,
             email,
+            note: 'welcome',
+            visible,
           });
-          expect(row).not.toHaveProperty('note');
-          expect(row).not.toHaveProperty('visible');
         }
       }),
   );

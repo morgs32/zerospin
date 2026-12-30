@@ -55,7 +55,7 @@ describe('Whole Actor subscriptions', () => {
       'membership' | 'teamInvitation'
     >();
     expectTypeOf<typeof organizations.teamInvitation.operations>().toBeNever();
-    expectTypeOf(organizations.teamInvitation.attributes).not.toHaveProperty(
+    expectTypeOf(organizations.teamInvitation.attributes).toHaveProperty(
       'requestedByUserId',
     );
     expectTypeOf(organizations.teamInvitation.attributes).toHaveProperty(
@@ -67,7 +67,7 @@ describe('Whole Actor subscriptions', () => {
     expect(organizations.membership).toBe(
       subscribedUsersV1.models.organizations_membership,
     );
-    expect(organizations.teamInvitation.attributes).not.toHaveProperty(
+    expect(organizations.teamInvitation.attributes).toHaveProperty(
       'requestedByUserId',
     );
     const { profiles } = subscribedOrganizationV3.subscriptions;

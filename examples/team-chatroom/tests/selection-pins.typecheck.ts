@@ -1,8 +1,14 @@
-import { makeSystem, upgradeActor } from '@zerospin/sdk/server';
+import {
+  makeActor,
+  defineServiceActor,
+  makeSystem,
+  upgradeActor,
+} from '@zerospin/sdk/server';
 
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directorySearchV2 } from './selection/directorySearchV2.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
+import { directory } from './selection/directoryV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { memberProfiles } from './selection/memberProfilesV1.ts';
 import { organization } from './selection/organizationV1.ts';
@@ -19,7 +25,7 @@ export function checkSubscriptionPins() {
   makeSystem({
     name: 'chatroom',
     aggregates,
-    // @ts-expect-error Team lacks invitationDirectory.
+    // @ts-expect-error Team lacks invitationPublisher.
     services: { search: { releases: { 1: invitationSearchV1 } } },
   });
   makeSystem({
@@ -29,6 +35,16 @@ export function checkSubscriptionPins() {
       // @ts-expect-error The upgraded Search subscription requires Team version 3.
       search: { releases: { 1: directorySearchV1, 2: directorySearchV2 } },
     },
+  });
+
+  makeActor({
+    definition: defineServiceActor({ name: 'directory' }),
+    version: 1,
+    db: directory.db,
+    selections: directory.selections,
+    exposedModels: directory.exposedModels,
+    // @ts-expect-error Only Aggregate Actors declare publisher opt-in.
+    subscribable: true,
   });
 
   const memberProfilesV2 = upgradeActor({ from: memberProfiles });

@@ -48,7 +48,7 @@ const invitations = {
   aggregateId: 'red',
   serviceName: 'users',
   serviceVersion: 1,
-  actorName: 'invitationDirectory',
+  actorName: 'invitationPublisher',
   actorVersion: 1,
   namespace: 'teamInvitations',
 };
@@ -109,7 +109,7 @@ describe('Invitation selection during replay', () => {
               source,
               binding: {
                 ...source,
-                actorName: 'invitationDirectory',
+                actorName: 'invitationPublisher',
                 actorVersion: 1,
                 namespace: 'teamInvitations',
                 serviceName: 'users',
