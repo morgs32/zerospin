@@ -265,28 +265,33 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
   const { props: first, destinationIndex } = attempts[0]!;
   const users = system.services.users.releases[1];
   const db = makeQueryDbVersion({ models: users.models });
+  const { teamInvitation } = users.subscriptions.teamInvitations;
+  const where = teamInvitation.whereSource({
+    aggregateId: teamId,
+    id: invitationId,
+  });
   const offers = api.executeServiceQuery({
     serviceName: 'users',
     serviceVersion: 1,
-    query: db.findMany(users.subscriptions.teamInvitations.teamInvitation, {
-      where: { aggregateId: { eq: teamId } },
-    }),
+    query: db.findMany(teamInvitation, { where }),
   });
   await expect
     .poll(() => Effect.runPromise(offers))
     .toMatchObject([
       {
-        resourceId: invitationId,
         aggregateId: teamId,
-        status: 'pending',
-        targetUserId: 'user_bob',
+        resource: {
+          id: invitationId,
+          modelName: 'teamInvitation',
+          version: 1,
+          status: 'pending',
+          targetUserId: 'user_bob',
+          requestedByUserId: userId,
+          responseActionId: null,
+        },
       },
     ]);
-  const [row] = await Effect.runPromise(offers);
-  expect(row).toMatchObject({
-    requestedByUserId: userId,
-    responseActionId: null,
-  });
+  const before = await Effect.runPromise(offers);
   const repo = await Effect.runPromise(
     getServiceVersionRepo({
       key: {
@@ -299,8 +304,8 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
   const selection = {
     actorName: 'account',
     actorVersion: 1,
-    modelName: 'teamInvitations_teamInvitation',
-    id: row!.id,
+    modelName: teamInvitation.modelName,
+    id: where.id.eq,
   };
   expect(
     (
@@ -309,7 +314,7 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
         projection: { userId: 'user_bob' },
       })
     ).result,
-  ).toMatchObject({ _tag: 'Success', success: { id: row!.id } });
+  ).toMatchObject({ _tag: 'Success', success: { id: selection.id } });
   expect(
     (
       await repo.readActorResource({
@@ -383,7 +388,7 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
     (await chain.getServiceCommand({ serviceIndex: destinationIndex + 1 }))
       .result,
   ).toEqual({ _tag: 'Success', success: null });
-  expect(await Effect.runPromise(offers)).toEqual([row]);
+  expect(await Effect.runPromise(offers)).toEqual(before);
 
   // 4 — A later authorized change still reaches the same offer.
   expect(
@@ -391,7 +396,12 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
   ).toBe('Success');
   await expect
     .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
-    .toMatchObject([{ id: row!.id, status: 'revoked' }]);
+    .toMatchObject([
+      {
+        aggregateId: teamId,
+        resource: { id: invitationId, status: 'revoked' },
+      },
+    ]);
 }, 30_000);
 
 it('serves ready copies only to current members of the addressed Team', async () => {
@@ -585,6 +595,8 @@ it('leaves the first HTTP send uncertain and creates no second message on explic
   // 2 — The retry gets a fresh command ID and creates no second message.
   const retried = await Effect.runPromise(member.sendMessage(message));
   expect(retried._tag).toBe('Success');
+  // Direct execution can return the outcome while its publication is still pending.
+  await expect.poll(() => readAfterMembership(aggregateId)).toHaveLength(2);
   const sends = await readAfterMembership(aggregateId);
   expect(sends).toMatchObject([
     {
@@ -1140,16 +1152,25 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
   expect(offered._tag).toBe('Success');
   const users = system.services.users.releases[1];
   const db = makeQueryDbVersion({ models: users.models });
+  const { teamInvitation } = users.subscriptions.teamInvitations;
   const offers = api.executeServiceQuery({
     serviceName: 'users',
     serviceVersion: 1,
-    query: db.findMany(users.subscriptions.teamInvitations.teamInvitation, {
-      where: { aggregateId: { eq: team.aggregateId } },
+    query: db.findMany(teamInvitation, {
+      where: teamInvitation.whereSource({
+        aggregateId: team.aggregateId,
+        id: invitationId,
+      }),
     }),
   });
   await expect
     .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
-    .toMatchObject([{ resourceId: invitationId, status: 'pending' }]);
+    .toMatchObject([
+      {
+        aggregateId: team.aggregateId,
+        resource: { id: invitationId, status: 'pending' },
+      },
+    ]);
 }, 25_000);
 
 function invitationSubscription(aggregateId: string) {

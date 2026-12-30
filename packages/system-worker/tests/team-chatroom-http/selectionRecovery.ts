@@ -48,7 +48,6 @@ const orderBy = {
   selectionAssignments: 'destinationIndex',
   pendingChanges: 'sourceIndex',
   members_profile: undefined,
-  teamInvitations_teamInvitation: undefined,
 };
 
 export async function rows(

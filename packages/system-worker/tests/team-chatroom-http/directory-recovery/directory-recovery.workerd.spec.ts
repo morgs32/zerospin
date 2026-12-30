@@ -1,9 +1,10 @@
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
+import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
-import { getServiceVersionRepo } from '@zerospin/system-worker/ServiceVersionRepo/getServiceVersionRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { runDurableObjectAlarm } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -95,18 +96,29 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   };
   const key = { systemId, ...team };
   const bindings = getAggregateSelectionSubscriptions(spec, key);
-  const directory = async (serviceName: string) => {
+  const api = getNativeSystemApi(systemId);
+  const directory = (serviceName: 'users' | 'search') => {
     const binding = bindings.find(item => item.serviceName === serviceName)!;
     const subscriber = { systemId, serviceName, serviceVersion: 1 };
     const chain = Effect.runSync(getServiceChain({ key: subscriber }));
-    const repo = await Effect.runPromise(
-      getServiceVersionRepo({ key: subscriber }),
-    );
+    const release = system.services[serviceName].releases[1];
+    const db = makeQueryDbVersion({ models: release.models });
+    const { teamInvitation } = release.subscriptions.teamInvitations;
+    const offers = api.executeServiceQuery({
+      serviceName,
+      serviceVersion: 1,
+      query: db.findMany(teamInvitation, {
+        where: teamInvitation.whereSource({
+          aggregateId: team.aggregateId,
+          id: 'inv_acme',
+        }),
+      }),
+    });
     return {
       subscription: { subscriber, binding },
       binding,
       assignments: () => rows(chain, 'selectionAssignments'),
-      invitations: () => rows(repo, 'teamInvitations_teamInvitation'),
+      invitations: () => Effect.runPromise(offers),
       async command(serviceIndex: number) {
         const { result } = await chain.getServiceCommand({ serviceIndex });
         if (result._tag === 'Failure') {
@@ -119,8 +131,8 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
       },
     };
   };
-  const users = await directory('users');
-  const search = await directory('search');
+  const users = directory('users');
+  const search = directory('search');
   const source = Effect.runSync(AggregateVersionRepo.getRepo({ key }));
   const subscriptions = () => rows(source, 'subscriptions');
 
@@ -244,8 +256,16 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   expect(await rows(source, 'pendingChanges')).toEqual([]);
   const pending = {
     aggregateId: 'acme',
-    resourceId: 'inv_acme',
-    status: 'pending',
+    resource: {
+      id: 'inv_acme',
+      requestedByUserId: userId,
+      status: 'pending',
+      responseActionId: null,
+    },
+  };
+  const revokedInvitation = {
+    ...pending,
+    resource: { ...pending.resource, status: 'revoked' },
   };
   await expect.poll(users.invitations).toMatchObject([pending]);
   await expect
@@ -297,9 +317,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
       { ...users.binding, acknowledgedIndex: 43 },
       { ...search.binding, enrolledAt: 42, acknowledgedIndex: null },
     ]);
-    await expect
-      .poll(users.invitations)
-      .toMatchObject([{ ...pending, status: 'revoked' }]);
+    await expect.poll(users.invitations).toMatchObject([revokedInvitation]);
     expect(await search.invitations()).toMatchObject([pending]);
   } finally {
     await env.BUCKET.delete(initial + '/hold');
@@ -411,7 +429,5 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   expect(await search.command(2)).toEqual(second);
   expect(await search.command(3)).toBeNull();
   expect(await users.command(4)).toBeNull();
-  expect(await search.invitations()).toMatchObject([
-    { ...pending, status: 'revoked' },
-  ]);
+  expect(await search.invitations()).toMatchObject([revokedInvitation]);
 }, 30_000);
