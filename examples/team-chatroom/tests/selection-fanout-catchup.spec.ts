@@ -67,7 +67,7 @@ function advance(db: IDb, previousSourceIndex: number, sourceIndex: number) {
 describe('Bounded selection catch-up', () => {
   // 1. Reject an unknown binding before delivery.
   // 2. Hold the initial reply while two callers and the alarm join.
-  // 3. Cancel one caller and admit zero for the other.
+  // 3. Cancel one caller and apply the baseline at zero for the other.
   it.effect(
     'waits at zero, isolates cancellation and shares the active delivery with the alarm',
     () =>
@@ -75,7 +75,7 @@ describe('Bounded selection catch-up', () => {
         const db = yield* openTeam;
         const { alarms, recoveryRegistry } = yield* openSelectionAlarms;
         const entered = yield* Deferred.make<void>();
-        const admitted = yield* Deferred.make<void>();
+        const applied = yield* Deferred.make<void>();
         let attempts = 0;
         const queue = makeSelectionFanoutQueue({
           db,
@@ -85,9 +85,10 @@ describe('Bounded selection catch-up', () => {
             Effect.gen(function* () {
               attempts++;
               yield* Deferred.succeed(entered, undefined);
-              yield* Deferred.await(admitted);
+              yield* Deferred.await(applied);
               return {
                 binding,
+                applied: true,
                 id: 'cmd_initial',
                 destinationIndex: 1,
                 sourceIndex: input.sourceIndex,
@@ -115,11 +116,11 @@ describe('Bounded selection catch-up', () => {
           .pipe(Effect.forkChild({ startImmediately: true }));
         yield* alarms.run();
 
-        // 3 — The Repo keeps the single in-flight admission alive.
+        // 3 — The Repo keeps the single in-flight delivery alive.
         yield* Fiber.interrupt(cancelled);
         expect(Exit.hasInterrupts(yield* Fiber.await(cancelled))).toBe(true);
         expect(waiting.pollUnsafe()).toBeUndefined();
-        yield* Deferred.succeed(admitted, undefined);
+        yield* Deferred.succeed(applied, undefined);
         expect(yield* Fiber.join(waiting)).toBe(0);
         expect(yield* queue.catchup(users)).toBe(0);
         expect(attempts).toBe(1);
@@ -158,8 +159,8 @@ describe('Bounded selection catch-up', () => {
         }
 
         const full = yield* Deferred.make<void>();
-        const admit41 = yield* Deferred.make<void>();
-        const admitRest = yield* Deferred.make<void>();
+        const apply41 = yield* Deferred.make<void>();
+        const applyRest = yield* Deferred.make<void>();
         const search42 = yield* Deferred.make<void>();
         const observed: [serviceName: string, sourceIndex: number][] = [];
         const queue = makeSelectionFanoutQueue({
@@ -178,11 +179,12 @@ describe('Bounded selection catch-up', () => {
               }
               if (serviceName !== 'users' && serviceName !== 'feed') {
                 yield* Deferred.await(
-                  input.sourceIndex === 41 ? admit41 : admitRest,
+                  input.sourceIndex === 41 ? apply41 : applyRest,
                 );
               }
               return {
                 binding,
+                applied: true,
                 id: 'cmd_initial',
                 destinationIndex: 1,
                 sourceIndex: input.sourceIndex,
@@ -206,7 +208,7 @@ describe('Bounded selection catch-up', () => {
         );
 
         // 2 — Both healthy subscribers must advance before Search gets another turn.
-        yield* Deferred.succeed(admit41, undefined);
+        yield* Deferred.succeed(apply41, undefined);
         yield* Deferred.await(search42);
         expect(yield* Fiber.join(healthy)).toBe(42);
         expect(yield* queue.catchup(feed)).toBe(42);
@@ -220,7 +222,7 @@ describe('Bounded selection catch-up', () => {
         expect(waiting.pollUnsafe()).toBeUndefined();
 
         // 3 — The remaining waits can now reach 42.
-        yield* Deferred.succeed(admitRest, undefined);
+        yield* Deferred.succeed(applyRest, undefined);
         expect(yield* Fiber.join(waiting)).toBe(42);
         for (const binding of stalled) {
           expect(yield* queue.catchup(binding)).toBe(42);
@@ -271,6 +273,7 @@ describe('Bounded selection catch-up', () => {
               }
               return {
                 binding,
+                applied: true,
                 id: 'cmd_initial',
                 destinationIndex: 1,
                 sourceIndex: input.sourceIndex,
@@ -308,12 +311,15 @@ describe('Bounded selection catch-up', () => {
       }),
   );
 
-  // 1. Fail Search while Users succeeds.
+  // 1. Search cannot confirm application while Users applies its baseline.
   // 2. Dispatch the alarm and request catch-up just before cooldown ends.
   // 3. Let the alarm retry Search without a caller.
-  it.effect(
-    'keeps a failed Search visible to the alarm while Users succeeds and recovers Search after cooldown',
-    () =>
+  it.effect.each([
+    { reason: 'admission alone', code: 'selection-acknowledgement-invalid' },
+    { reason: 'an outage', code: 'search-offline' },
+  ])(
+    'retains the Search baseline after $reason until the alarm recovers its application',
+    ({ reason, code }) =>
       Effect.gen(function* () {
         const db = yield* openTeam;
         const { alarms, recoveryRegistry, wakeAt, settled } =
@@ -339,15 +345,18 @@ describe('Bounded selection catch-up', () => {
           getRelease: () => teamV2,
           recoveryRegistry,
           admit: ({ binding, input }) => {
-            if (binding.serviceName === 'search' && ++attempts === 1) {
-              return Effect.fail('search offline');
-            }
-            return Effect.succeed({
+            const assignment = {
               binding,
               id: 'cmd_initial',
               destinationIndex: 1,
               sourceIndex: input.sourceIndex,
-            });
+            };
+            if (binding.serviceName === 'search' && ++attempts === 1) {
+              return reason === 'an outage'
+                ? Effect.fail({ code: 'search-offline' })
+                : Effect.succeed(assignment);
+            }
+            return Effect.succeed({ ...assignment, applied: true });
           },
         });
 
@@ -355,9 +364,13 @@ describe('Bounded selection catch-up', () => {
         const [searchId] = queue.due();
         const failure = yield* Effect.exit(queue.catchup(search));
         expect(Exit.findErrorOption(failure)).toMatchObject({
-          value: 'search offline',
+          value: { code },
         });
         expect(yield* queue.catchup(users)).toBe(0);
+        const { pendingBaselines } = aggregateSelectionDbConfig.schema;
+        expect(db.select().from(pendingBaselines).all()).toMatchObject([
+          { subscriberId: searchId },
+        ]);
 
         // 2 — The alarm stays armed while the caller sees the cached failure.
         yield* TestClock.adjust('999 millis');
@@ -368,7 +381,7 @@ describe('Bounded selection catch-up', () => {
         expect(attempts).toBe(1);
         const cooling = yield* Effect.exit(queue.catchup(search));
         expect(Exit.findErrorOption(cooling)).toMatchObject({
-          value: 'search offline',
+          value: { code },
         });
 
         // 3 — Retry at the deadline and retire the idle alarm.
@@ -377,6 +390,7 @@ describe('Bounded selection catch-up', () => {
         yield* settled;
         expect(attempts).toBe(2);
         expect(queue.due()).toEqual([]);
+        expect(db.select().from(pendingBaselines).all()).toEqual([]);
         yield* alarms.run();
         expect(wakeAt()).toBeNull();
       }),
@@ -384,7 +398,7 @@ describe('Bounded selection catch-up', () => {
 
   // 1. Capture 42 and hold the initial reply.
   // 2. Advance the selection and attach a wait through 43.
-  // 3. Return the first assignment and hold the delivery of 43.
+  // 3. Acknowledge the baseline and hold the delivery of 43.
   it.effect('releases 42 while delivery of 43 is blocked', () =>
     Effect.gen(function* () {
       const db = yield* openTeam;
@@ -392,7 +406,7 @@ describe('Bounded selection catch-up', () => {
       const offered = yield* Deferred.make<void>();
       const reply = yield* Deferred.make<void>();
       const delta = yield* Deferred.make<void>();
-      const admitDelta = yield* Deferred.make<void>();
+      const applyDelta = yield* Deferred.make<void>();
       const queue = makeSelectionFanoutQueue({
         db,
         getRelease: () => teamV2,
@@ -405,15 +419,17 @@ describe('Bounded selection catch-up', () => {
               yield* Deferred.await(reply);
               return {
                 binding,
+                applied: true,
                 id: 'cmd_initial',
                 destinationIndex: 1,
                 sourceIndex: input.sourceIndex,
               };
             }
             yield* Deferred.succeed(delta, undefined);
-            yield* Deferred.await(admitDelta);
+            yield* Deferred.await(applyDelta);
             return {
               binding,
+              applied: true,
               id: 'cmd_delta',
               destinationIndex: 2,
               sourceIndex: input.sourceIndex,
@@ -436,7 +452,7 @@ describe('Bounded selection catch-up', () => {
       const first = yield* Effect.forkChild(queue.catchup(users));
       yield* Deferred.await(offered);
 
-      // 2 — Both waits now share the outstanding admission.
+      // 2 — Both waits now share the outstanding delivery.
       yield* advance(db, 42, 43);
       const later = yield* queue
         .catchup(users)
@@ -447,7 +463,7 @@ describe('Bounded selection catch-up', () => {
       expect(yield* Fiber.join(first)).toBe(42);
       yield* Deferred.await(delta);
       expect(later.pollUnsafe()).toBeUndefined();
-      yield* Deferred.succeed(admitDelta, undefined);
+      yield* Deferred.succeed(applyDelta, undefined);
       expect(yield* Fiber.join(later)).toBe(43);
       expect(queue.due()).toEqual([]);
     }),

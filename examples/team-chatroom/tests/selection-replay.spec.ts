@@ -10,6 +10,7 @@ import {
   upgradeAggregate,
   upgradeService,
 } from '@zerospin/sdk/server';
+import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -37,6 +38,7 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directory } from './selection/directoryV1.ts';
+import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
@@ -193,7 +195,7 @@ describe('Invitation selection during replay', () => {
     }),
   );
   it.effect(
-    'retains a shared multi-model delta on first replay and never resends a restored evaluation',
+    'retains replay deltas from the first failed application and never resends a restored evaluation',
     () =>
       Effect.gen(function* () {
         const release = upgradeAggregate({
@@ -209,11 +211,8 @@ describe('Invitation selection during replay', () => {
           namespace: 'directory',
         };
         yield* enrollAggregateSelectionTx(db, binding, release);
-        yield* enrollAggregateSelectionTx(
-          db,
-          { ...binding, serviceName: 'search' },
-          release,
-        );
+        const search = { ...binding, serviceName: 'search' };
+        yield* enrollAggregateSelectionTx(db, search, release);
         const team = {
           aggregateName: 'team',
           aggregateVersion: 2,
@@ -343,6 +342,49 @@ describe('Invitation selection during replay', () => {
             deleted: [{ modelName: 'membership', id: 'mem_bob' }],
           },
         });
+
+        // Users reaches 2, but Search still needs the failed delta and its successor.
+        const offered: number[] = [];
+        const queue = makeSelectionFanoutQueue({
+          db,
+          getRelease: () => release,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+          admit: ({ binding, input }) => {
+            const { sourceIndex } = input;
+            if (binding.serviceName === 'search') {
+              offered.push(sourceIndex);
+              if (sourceIndex === 1) {
+                return Effect.fail({ code: 'selection-outcome-failed' });
+              }
+            }
+            return Effect.succeed({
+              binding,
+              sourceIndex,
+              destinationIndex: sourceIndex + 1,
+              id: `cmd_${sourceIndex}`,
+              applied: true,
+            });
+          },
+        });
+        const failed = yield* Effect.exit(queue.catchup(search));
+        expect(Exit.findErrorOption(failed)).toMatchObject({
+          value: { code: 'selection-outcome-failed' },
+        });
+        expect(yield* queue.catchup(binding)).toBe(2);
+        const [subscriber] = queue.due();
+        assert.isDefined(subscriber);
+        const retry = yield* Effect.exit(queue.deliver(subscriber));
+        expect(Exit.findErrorOption(retry)).toMatchObject({
+          value: { code: 'selection-outcome-failed' },
+        });
+        expect(offered).toEqual([0, 1, 1]);
+        expect(
+          db
+            .select()
+            .from(pendingChanges)
+            .orderBy(pendingChanges.sourceIndex)
+            .all(),
+        ).toEqual(pending);
 
         const restored = yield* openTeam;
         yield* enrollAggregateSelectionTx(restored, binding, release);

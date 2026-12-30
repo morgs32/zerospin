@@ -39,6 +39,10 @@ const AssignmentSchema = Schema.Struct({
   destinationIndex: Schema.Int.check(Schema.isGreaterThan(0)),
   id: makeAbbreviationIdSchema('cmd'),
 });
+const AppliedAssignmentSchema = Schema.Struct({
+  ...AssignmentSchema.fields,
+  applied: Schema.Literal(true),
+});
 type IRelease = IAnyAggregateRelease | IAnyServiceRelease;
 type ISelectionDelivery = {
   binding: ISelectionBinding;
@@ -275,13 +279,18 @@ export function makeSelectionFanoutQueue(props: {
           Effect.fail(makeZerospinError('selection-admission-timeout')),
       }),
     );
-    const assignment = yield* Schema.decodeUnknownEffect(AssignmentSchema)(
+    // An Aggregate keeps its input until ServiceChain verifies application
+    // on the pinned ServiceVersionRepo. Service sources stop at admission.
+    const Acknowledgement = Schema.is(AggregateReleaseSchema)(release)
+      ? AppliedAssignmentSchema
+      : AssignmentSchema;
+    const assignment = yield* Schema.decodeUnknownEffect(Acknowledgement)(
       reply,
       { onExcessProperty: 'error' },
     ).pipe(
       mapParseError({
         code: 'selection-acknowledgement-invalid',
-        prefix: 'Invalid selection admission assignment',
+        prefix: 'Invalid selection acknowledgement',
       }),
     );
     yield* acknowledgeTx(db, { subscriberId, release, delivery, assignment });
