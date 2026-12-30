@@ -159,8 +159,9 @@ export function makeSelectionContract<
               'projection-projected-resource-invalid',
             );
           }
-          if (!retained[exposed.modelName]!.has(id)) {
-            yield* operations[`remove_${model.modelName}`]!({ resourceId: id });
+          const resourceId = selectionKey(model, aggregateId, id);
+          if (!retained[exposed.modelName]!.has(resourceId)) {
+            yield* operations[`remove_${model.modelName}`]!({ resourceId });
           }
         }
       }

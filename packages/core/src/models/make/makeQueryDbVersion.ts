@@ -402,9 +402,13 @@ export function prepareReadQuery<RESULT>(
           get: unavailable,
         },
         compiled.builtQuery,
-        mapper && !('columns' in description.options)
+        mapper
           ? values =>
-              aggregateSelectionResult(description.model, mapper(values))
+              aggregateSelectionResult(
+                description.model,
+                mapper(values),
+                'columns' in description.options,
+              )
           : mapper,
         'arrays',
         new NoopLogger(),

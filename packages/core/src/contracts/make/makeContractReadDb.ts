@@ -14,6 +14,7 @@ import type { IPredicateDependencies } from '../../models/reads/predicateDepende
 import type { IAnyModels } from '../../models/types.ts';
 import {
   matchesReadModel,
+  readModelDeclaration,
   type IReadModel,
   type IReadModels,
 } from '../readProjection.ts';
@@ -184,7 +185,9 @@ type IFindRows<
 /** Contract and Actor reads are closed over the declared models. */
 export interface IContractReadDb<M extends IReadModels = IReadModels> {
   readonly models: {
-    readonly [K in keyof M]: Readonly<Pick<M[K], 'modelName' | 'table'>>;
+    readonly [K in keyof M]: Readonly<
+      Pick<M[K], 'modelName' | 'table' | ('aggregateSource' & keyof M[K])>
+    >;
   };
   readonly findFirst: IFindRows<this['models'], 'first'>;
   readonly findFirstOrThrow: IFindRows<this['models'], 'required'>;
@@ -442,9 +445,14 @@ export function scopeContractReadDb(
       }
       return Effect.map(result, rows => {
         const visible = limitResult(name, options, rows);
-        return 'columns' in options
-          ? visible
-          : aggregateSelectionResult(models[name], visible);
+        // A nested projection already received decoded IDs from the owning read.
+        if (!('read' in source)) return visible;
+        const declared = models[name]!;
+        return aggregateSelectionResult(
+          readModelDeclaration(declared),
+          visible,
+          'columns' in options || readModelDeclaration(declared) !== declared,
+        );
       });
     });
   }

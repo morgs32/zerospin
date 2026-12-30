@@ -197,6 +197,19 @@ describe('Users directory history', () => {
                 selection: query.findMany(teamInvitation),
               }),
             ).toEqual([{ aggregateId: 'red', resource: invitation }]);
+            expect(
+              yield* executeQuerySelection({
+                db: inherited,
+                models,
+                selection: query.findFirst(teamInvitation, {
+                  where: teamInvitation.whereSource({
+                    aggregateId: 'red',
+                    id: 'inv_bob',
+                  }),
+                  columns: { id: true },
+                }),
+              }),
+            ).toEqual({ id: 'inv_bob' });
           } else {
             executed.push(result);
           }
