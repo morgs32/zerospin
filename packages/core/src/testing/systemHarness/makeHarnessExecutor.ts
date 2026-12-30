@@ -39,6 +39,7 @@ import type {
   IServiceCommand,
 } from '../../contracts/types.ts';
 import type { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
+import { validateIdentityPayload } from '../../identity/validateIdentityPayload.ts';
 import type { ISystem } from '../../system/types.ts';
 
 import {
@@ -116,32 +117,14 @@ export function makeHarnessExecutor(props: {
 
   const executeAtStore = Effect.fn('systemHarness.execute')(function* (props: {
     store: IHarnessOwnerStore;
-    inputCommand: ISystemHarnessCommand;
+    command: ISystemHarnessCommand;
+    encoded: IEncodedHarnessCommand;
     scheduled: boolean;
     principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
     access: Effect.Effect<IActorAccess, IAnyError> | undefined;
   }) {
-    const { store, inputCommand, principal, access } = props;
+    const { store, command, encoded, principal, access } = props;
     const { contract } = principal;
-    const encoded = {
-      ...inputCommand,
-      payload: yield* encodePayload(contract, {
-        version: inputCommand.contractVersion,
-        payload: inputCommand.payload,
-      }),
-    };
-    const command = {
-      ...inputCommand,
-      payload: yield* decodeAndAdaptPayload(contract, {
-        command: encoded,
-      }).pipe(
-        Effect.mapError(error =>
-          error === DownAdapterRefused
-            ? makeZerospinError('contract-down-adapter-refused')
-            : error,
-        ),
-      ),
-    };
     const key = commandKey(store, command.id);
     const previous = cache.get(key);
     if (previous !== undefined && !isEqual(previous.command, encoded)) {
@@ -264,23 +247,52 @@ export function makeHarnessExecutor(props: {
   });
 
   const execute = (
-    command: ISystemHarnessCommand,
+    inputCommand: ISystemHarnessCommand,
     source: 'original' | 'push' | 'continuation' | 'scheduled' = 'original',
   ) =>
     Effect.gen(function* () {
-      const store = yield* stores.forCommand(command);
+      const store = yield* stores.forCommand(inputCommand);
       const principal = yield* resolveHarnessPrincipal({
         store,
-        command,
+        command: inputCommand,
         system,
         framework: source === 'continuation',
       });
-      const { actor, claims } = principal;
+      const { actor, claims, contract } = principal;
+      const encoded = {
+        ...inputCommand,
+        payload: yield* encodePayload(contract, {
+          version: inputCommand.contractVersion,
+          payload: inputCommand.payload,
+        }),
+      };
+      const command = {
+        ...encoded,
+        payload: yield* decodeAndAdaptPayload(contract, {
+          command: encoded,
+        }).pipe(
+          Effect.mapError(error =>
+            error === DownAdapterRefused
+              ? makeZerospinError('contract-down-adapter-refused')
+              : error,
+          ),
+        ),
+      };
       let access: Effect.Effect<IActorAccess, IAnyError> | undefined;
       if (actor?.authentication) {
         if (!claims) {
           return yield* makeZerospinError('command-claims-unsupported');
         }
+        yield* validateIdentityPayload({
+          actor,
+          contract,
+          claims,
+          payload: command.payload,
+          requireBindings:
+            command.kind === 'actor' &&
+            command.origin === 'session' &&
+            actor.kind === 'aggregate',
+        });
         const policy = {
           readAggregateApi,
           db: store.db,
@@ -321,7 +333,8 @@ export function makeHarnessExecutor(props: {
         Effect.uninterruptibleMask(restore =>
           executeAtStore({
             store,
-            inputCommand: command,
+            command,
+            encoded,
             scheduled: source === 'scheduled',
             principal,
             access: access && restore(access),

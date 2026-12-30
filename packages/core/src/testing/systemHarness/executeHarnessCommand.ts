@@ -33,7 +33,6 @@ import { validateServiceCommand } from '../../contracts/validateServiceCommand.t
 import { validateContractModels } from '../../declaration/validateActorContracts.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
-import { validateIdentityPayload } from '../../identity/validateIdentityPayload.ts';
 import { makeSelectedResourceDelta } from '../../models/reads/makeSelectedResourceDelta.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
 import { isSelectionCommand } from '../../models/selectionInput.ts';
@@ -97,14 +96,6 @@ export const resolveHarnessPrincipal = Effect.fn(
     ) {
       return yield* makeZerospinError('aggregate-command-scope-mismatch');
     }
-    yield* validateIdentityPayload({
-      actor,
-      contract,
-      claims,
-      payload: command.payload,
-      requireBindings:
-        command.origin === 'session' && actor.kind === 'aggregate',
-    });
     return { actor, claims, contract };
   }
 

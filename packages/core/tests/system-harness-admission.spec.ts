@@ -78,7 +78,7 @@ describe('Service harness admission', () => {
     const api = yield* Deferred.await(boundApi);
     return { props, release, api, commandIds, harness };
   });
-  it.effect.each([
+  const origins = [
     { origin: 'direct' },
     {
       origin: 'session',
@@ -88,7 +88,8 @@ describe('Service harness admission', () => {
       sessionIndex: 1,
       pushIndex: 1,
     },
-  ] as const)('checks the $origin grant before the Service payload', origin =>
+  ] as const;
+  it.effect.each(origins)('checks $origin grant before payload', origin =>
     Effect.gen(function* () {
       const { harness, commandIds } = yield* setup;
       const command = {
@@ -120,6 +121,76 @@ describe('Service harness admission', () => {
       expect(result).toBe('executed');
       expect(commandIds).toEqual(['cmd_read']);
     }),
+  );
+
+  it.effect.each(origins)(
+    'checks the $origin payload before comparing the protected author',
+    origin =>
+      Effect.gen(function* () {
+        const calls: string[] = [];
+        const recordAuthor = makeContract({
+          definition: defineServiceContract('recordAuthor'),
+          version: 1,
+          payload: { authorId: readerV1.authentication.identity.userId },
+          program: ({ payload }) =>
+            Effect.sync(() => {
+              calls.push(payload.authorId);
+            }),
+        });
+        const author = makeActor({
+          definition: defineServiceActor({ name: 'author' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          exposedModels: {},
+          session: {},
+          authentication: readerV1.authentication,
+          authorize: () =>
+            Effect.sync(() => {
+              calls.push('authorize');
+            }),
+          contracts: { recordAuthor },
+        });
+        const release = makeService({
+          definition: orders,
+          version: 1,
+          actors: { author },
+          models: {},
+        });
+        const harness = yield* makeSystemHarness({
+          system: makeSystem({
+            name: 'shop',
+            aggregates: {},
+            services: { orders: { releases: { 1: release } } },
+          }),
+        });
+        const command = {
+          ...origin,
+          id: 'cmd_author',
+          kind: 'actor',
+          serviceName: 'orders',
+          serviceVersion: 1,
+          actorName: 'author',
+          actorVersion: 1,
+          claims: facts,
+          commandName: 'recordAuthor',
+          contractVersion: 1,
+        } as const;
+        for (const [payload, code] of [
+          [{}, 'encode-command-payload-failed'],
+          [{ authorId: 'other' }, 'command-payload-identity-mismatch'],
+        ] as const) {
+          const refused = yield* Effect.exit(
+            harness.push({ ...command, payload }),
+          );
+          expect(Exit.findErrorOption(refused)).toMatchObject({
+            value: { code },
+          });
+          expect(calls).toEqual([]);
+        }
+        yield* harness.push({ ...command, payload: { authorId: 'bob' } });
+        expect(calls).toEqual(['authorize', 'authorize', 'bob']);
+      }),
   );
 
   it.effect('refuses a lookalike release before the extension runs', () =>
