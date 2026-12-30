@@ -118,6 +118,18 @@ total. If the hold expired, Marketplace checks capacity again. When all uses
 are held, committed or redeemed, Marketplace keeps the cancelled Order in
 history and saves the cancellation decision on the frozen Checkout.
 
+### Authorize another checkout
+
+After a refusal or cancellation, the shopper can select a promotion or choose
+none and enter a new maximum in Checkout history, even offline. The form stages
+`Marketplace.retryCheckout` with the synchronized Checkout's current decision
+ID. Marketplace verifies ownership and that exact decision, then reprices the
+frozen items under the new terms in the same transaction. It checks for a live
+hold for the Checkout's shopper, cart and chosen promotion. Another refusal
+replaces the decision ID, so a queued approval from another device expires.
+A successful placement creates a new Order and payment request. Earlier
+cancelled Orders remain visible in the same Checkout's history.
+
 ## Portless
 
 ```sh

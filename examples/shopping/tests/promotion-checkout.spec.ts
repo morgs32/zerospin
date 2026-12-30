@@ -1,4 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeMockServiceSession } from '@zerospin/browser';
+import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
@@ -9,7 +11,9 @@ import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 
+import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { marketplaceSessionDefinition } from '../src/zerospin/marketplaceSessionDefinition.ts';
 import { marketplaceService } from '../src/zerospin/services/marketplace/marketplaceService.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
 import { checkoutV1 } from '../src/zerospin/services/marketplace/models/checkout/CheckoutV1.ts';
@@ -67,19 +71,26 @@ const reservePromotion = {
   commandName: 'reservePromotion',
 } as const;
 
-const retryPayment = {
+const marketplaceShopper = {
   ...marketplace,
   kind: 'actor',
   origin: 'session',
   actorName: 'shopper',
   actorVersion: 1,
   contractVersion: 1,
-  commandName: 'retryPayment',
   sessionName: 'marketplaceSession',
   claims: {
     identity: { userId: user.aggregateId },
     claims: {},
   },
+} as const;
+const retryPayment = {
+  ...marketplaceShopper,
+  commandName: 'retryPayment',
+} as const;
+const retryCheckout = {
+  ...marketplaceShopper,
+  commandName: 'retryCheckout',
 } as const;
 const firstDevice = { nodeId: 'node_one', sessionId: 'sesn_one' } as const;
 const secondDevice = { nodeId: 'node_two', sessionId: 'sesn_two' } as const;
@@ -525,6 +536,237 @@ describe('Marketplace checkout', () => {
         expect(pay).toHaveBeenCalledTimes(2);
       }),
   );
+  it.effect(
+    'uses only the latest refused checkout authorization across two offline devices',
+    () =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* pricingCheckoutHarness;
+        allowOnlyLocalSqliteWasm();
+        yield* push({
+          ...createProduct,
+          id: 'cmd_create',
+          payload: { ...product, description: 'Cotton', price: 11000 },
+        });
+        yield* push({ ...addToCart, ...positions[1], payload: cartItem });
+        yield* push({ ...applyPromotion, ...positions[2], payload: selection });
+        yield* push({ ...checkout, ...positions[3], payload: submitAttempt });
+        yield* flush();
+
+        const original = yield* read;
+        expect(original.carts).toMatchObject([
+          { id: submit.cartId, items: [] },
+        ]);
+        expect(original.checkouts).toMatchObject([
+          {
+            state: 'refused',
+            refusalReason: 'maximum-total-exceeded',
+            maximumTotal: 5000,
+            total: 5500,
+          },
+        ]);
+        const [refused] = original.checkouts;
+        if (!refused) expect.fail('Expected the original refusal.');
+
+        const approval = {
+          checkoutId: refused.id,
+          retryOf: refused.decisionId,
+          authorizedTerms: {
+            promotion: selection.promotion,
+            maximumTotal: 5500,
+          },
+        };
+        const staged = [];
+        for (const device of [firstDevice, secondDevice]) {
+          const session = yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              makeMockServiceSession({
+                definition: marketplaceSessionDefinition,
+                identity: retryCheckout.claims.identity,
+                resources: {
+                  checkout: [
+                    {
+                      ...refused,
+                      modelName: checkoutV1.modelName,
+                      version: checkoutV1.version,
+                    },
+                  ],
+                },
+              }),
+            ),
+            session => Effect.promise(() => session.dispose()),
+          );
+          yield* Effect.promise(() => session.initialize());
+          const submission = sdk.stageServiceSessionCommand({
+            session,
+            contractName: 'retryCheckout',
+            payload: approval,
+          });
+          if (submission._tag !== 'Success') {
+            expect.fail('Each disconnected device must stage its approval.');
+          }
+          expect(submission.success).toMatchObject({
+            commandName: 'retryCheckout',
+            sessionId: session.sessionId,
+            sessionIndex: 1,
+          });
+          // The harness accepts decoded payloads. Preserve the staged command
+          // fields when handing off each disconnected Session's approval.
+          const payload = yield* decodeAndAdaptPayload(
+            marketplaceSessionDefinition.contracts.retryCheckout,
+            { command: submission.success },
+          );
+          staged.push({
+            ...retryCheckout,
+            nodeId: device.nodeId,
+            sessionId: submission.success.sessionId,
+            sessionIndex: submission.success.sessionIndex,
+            pushIndex: 1,
+            payload,
+          });
+        }
+        const [firstApproval, staleApproval] = staged;
+        if (!firstApproval || !staleApproval) {
+          expect.fail('Expected both staged approvals.');
+        }
+        expect(firstApproval.sessionId).not.toBe(staleApproval.sessionId);
+        expect(firstApproval.payload).toEqual({
+          ...approval,
+          userId: user.aggregateId,
+        });
+        expect(staleApproval.payload).toEqual(firstApproval.payload);
+        expect(yield* read).toEqual(original);
+
+        yield* push({
+          ...createProduct,
+          commandName: 'changeCatalogPrice',
+          id: 'cmd_raise_price',
+          payload: { productId: product.id, price: 12000 },
+        });
+        yield* push({ ...firstApproval, id: 'cmd_first_approval' });
+        const repriced = yield* read;
+        expect(repriced.checkouts).toMatchObject([
+          {
+            id: refused.id,
+            items: refused.items,
+            state: 'refused',
+            decisionId: 'cmd_first_approval',
+            refusalReason: 'maximum-total-exceeded',
+            maximumTotal: 5500,
+            promotion: submit.promotion,
+            total: 6000,
+          },
+        ]);
+        expect(repriced.checkouts[0]?.decisionId).not.toBe(refused.decisionId);
+        yield* flush();
+        expect(yield* read).toEqual(repriced);
+
+        yield* push({
+          ...createProduct,
+          commandName: 'changeCatalogPrice',
+          id: 'cmd_drop_price',
+          payload: { productId: product.id, price: 5200 },
+        });
+        const stale = yield* Effect.exit(
+          push({ ...staleApproval, id: 'cmd_stale_approval' }),
+        );
+        expect(Exit.findErrorOption(stale)).toMatchObject({
+          value: { code: 'checkout-decision-not-current' },
+        });
+        expect(yield* read).toEqual(repriced);
+        yield* flush();
+        expect(yield* read).toEqual(repriced);
+        expect(repriced.orders).toEqual([]);
+        expect(repriced.reservations).toEqual(original.reservations);
+        expect(pay).not.toHaveBeenCalled();
+
+        yield* push({
+          ...addToCart,
+          ...positions[4],
+          payload: { ...cartItem, newCartItemId: 'cit_later', quantity: 3 },
+        });
+        const freshAuthorization = {
+          userId: user.aggregateId,
+          checkoutId: refused.id,
+          retryOf: 'cmd_first_approval',
+          authorizedTerms: { promotion: null, maximumTotal: 5300 },
+        };
+        const beforePurchase = yield* read;
+        const foreign = yield* Effect.exit(
+          push({
+            ...retryCheckout,
+            ...positions[1],
+            id: 'cmd_foreign_approval',
+            nodeId: 'node_outsider',
+            sessionId: 'sesn_outsider',
+            claims: { identity: { userId: 'user_other' }, claims: {} },
+            payload: { ...freshAuthorization, userId: 'user_other' },
+          }),
+        );
+        expect(Exit.findErrorOption(foreign)).toMatchObject({
+          value: { code: 'checkout-unavailable' },
+        });
+        expect(yield* read).toEqual(beforePurchase);
+        yield* flush();
+        expect(yield* read).toEqual(beforePurchase);
+        expect(pay).not.toHaveBeenCalled();
+
+        yield* push({
+          ...firstApproval,
+          ...positions[2],
+          payload: freshAuthorization,
+        });
+        const placed = yield* read;
+        expect(placed.carts).toEqual(beforePurchase.carts);
+        expect(placed.carts).toMatchObject([
+          { items: [{ id: 'cit_later', quantity: 3 }] },
+        ]);
+        expect(placed.checkouts).toMatchObject([
+          {
+            id: refused.id,
+            state: 'placed',
+            items: [item],
+            decisionId: positions[2].id,
+            promotion: null,
+            maximumTotal: 5300,
+            discount: 0,
+            total: 5200,
+          },
+        ]);
+        expect(placed.orders).toMatchObject([
+          {
+            checkoutId: refused.id,
+            items: [{ ...item, name: product.name, price: 5200 }],
+            total: 5200,
+            reservationId: null,
+            paymentState: 'pending',
+          },
+        ]);
+        expect(placed.reservations).toEqual(original.reservations);
+        expect(pay).not.toHaveBeenCalled();
+        yield* flush();
+        const paid = yield* read;
+        expect(paid.orders).toMatchObject([{ paymentState: 'paid' }]);
+        expect(pay).toHaveBeenCalledExactlyOnceWith({
+          key: paid.orders[0]?.paymentKey,
+          total: 5200,
+        });
+
+        const ineligible = yield* Effect.exit(
+          push({
+            ...firstApproval,
+            ...positions[3],
+            payload: { ...freshAuthorization, retryOf: positions[2].id },
+          }),
+        );
+        expect(Exit.findErrorOption(ineligible)).toMatchObject({
+          value: { code: 'checkout-unavailable' },
+        });
+        expect(yield* read).toEqual(paid);
+        yield* flush();
+        expect(yield* read).toEqual(paid);
+        expect(pay).toHaveBeenCalledTimes(1);
+      }),
+  );
 });
 
 describe('Marketplace payment', () => {
@@ -911,7 +1153,7 @@ describe('Marketplace payment', () => {
   );
 
   it.effect.each(['redeem', 'cancel'] as const)(
-    'serializes the last promotion use and can %s after another shopper competes for it',
+    'can %s when shoppers compete for the last promotion use',
     mode =>
       Effect.gen(function* () {
         const { push, flush, read, pay } = yield* checkoutHarness;
@@ -1054,6 +1296,83 @@ describe('Marketplace payment', () => {
           },
         ]);
         expect(pay).toHaveBeenCalledTimes(1);
+
+        const [closedCheckout] = cancelled.checkouts;
+        const [closedOrder] = cancelled.orders;
+        if (!closedCheckout || !closedOrder) {
+          expect.fail('Expected the cancelled Checkout and Order.');
+        }
+        yield* push({
+          ...releasePromotion,
+          id: 'cmd_release_last_hold',
+          payload: {
+            ...selection,
+            userId: other.userId,
+            cartId: other.cartId,
+            reservationId: 'prv_last',
+          },
+        });
+        yield* push({
+          ...retryCheckout,
+          ...secondDevice,
+          ...positions[1],
+          id: 'cmd_retry_cancelled_checkout',
+          payload: {
+            userId: user.aggregateId,
+            checkoutId: closedCheckout.id,
+            retryOf: closedCheckout.decisionId,
+            authorizedTerms: {
+              promotion: selection.promotion,
+              maximumTotal: 1100,
+            },
+          },
+        });
+        const replacement = yield* read;
+        expect(replacement.checkouts).toMatchObject([
+          {
+            id: closedCheckout.id,
+            state: 'placed',
+            decisionId: 'cmd_retry_cancelled_checkout',
+            refusalReason: null,
+            maximumTotal: 1100,
+            total: 1001,
+          },
+        ]);
+        expect(replacement.orders).toHaveLength(2);
+        const newOrder = replacement.orders.find(row => row.id !== order.id);
+        expect(newOrder).toMatchObject({
+          checkoutId: closedCheckout.id,
+          items: order.items,
+          total: 1001,
+          paymentState: 'pending',
+        });
+        expect(replacement.orders).toContainEqual(closedOrder);
+        expect(replacement.reservations).toContainEqual(
+          expect.objectContaining({
+            id: newOrder?.reservationId,
+            status: 'committed',
+          }),
+        );
+        expect(pay).toHaveBeenCalledTimes(1);
+
+        yield* flush();
+        const paid = yield* read;
+        expect(paid.orders).toHaveLength(2);
+        expect(paid.orders).toContainEqual(closedOrder);
+        expect(paid.orders).toContainEqual(
+          expect.objectContaining({ id: newOrder?.id, paymentState: 'paid' }),
+        );
+        expect(paid.reservations).toContainEqual(
+          expect.objectContaining({
+            id: newOrder?.reservationId,
+            status: 'redeemed',
+          }),
+        );
+        expect(pay).toHaveBeenCalledTimes(2);
+        expect(pay).toHaveBeenLastCalledWith({
+          key: newOrder?.paymentKey,
+          total: 1001,
+        });
       }),
   );
 });

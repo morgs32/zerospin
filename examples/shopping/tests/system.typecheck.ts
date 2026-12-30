@@ -58,7 +58,10 @@ export function checkoutAuthority(api: ISystemApi) {
     identity: { userId: 'user_one' },
     claims: {},
   });
-  expectTypeOf<keyof typeof shopper>().toEqualTypeOf<'retryPayment'>();
+  expectTypeOf<keyof typeof shopper>().toEqualTypeOf<
+    'retryCheckout' | 'retryPayment'
+  >();
+  expectTypeOf<typeof service>().not.toHaveProperty('retryCheckout');
   expectTypeOf<typeof service>().not.toHaveProperty('retryPayment');
   expectTypeOf<typeof service>().not.toHaveProperty('finishPayment');
   type IMarketplaceSession = typeof marketplaceSessionDefinition;
@@ -71,9 +74,9 @@ export function checkoutAuthority(api: ISystemApi) {
   expectTypeOf<
     IMarketplaceSession['models']['promotionReservation']
   >().toEqualTypeOf<typeof promotionReservationV1>();
-  expectTypeOf<
-    keyof IMarketplaceSession['contracts']
-  >().toEqualTypeOf<'retryPayment'>();
+  expectTypeOf<keyof IMarketplaceSession['contracts']>().toEqualTypeOf<
+    'retryCheckout' | 'retryPayment'
+  >();
   const user = api.getAggregateApi(
     system.aggregates.user.releases[3],
     'user_one',
@@ -161,6 +164,15 @@ export function shopperSessionDefinitionExamples() {
 export function useReadySessionExamples() {
   const shopper = useSession(shopperSessionDefinition);
   const market = useSession(marketplaceSessionDefinition);
+  stageServiceSessionCommand({
+    session: market,
+    contractName: 'retryCheckout',
+    payload: {
+      checkoutId: 'chk_one',
+      retryOf: 'cmd_refusal',
+      authorizedTerms: { promotion: null, maximumTotal: 5500 },
+    },
+  });
   stageServiceSessionCommand({
     session: market,
     contractName: 'retryPayment',

@@ -6,6 +6,7 @@ import { shoppingLogin } from '../../../verifyClerkIdentity';
 import { checkoutV1 } from '../models/checkout/CheckoutV1';
 import { orderV1 } from '../models/order/OrderV1';
 import { promotionReservationV1 } from '../models/promotionReservation/PromotionReservationV1';
+import { retryCheckout } from '../RetryCheckoutV1';
 import { retryPayment } from '../RetryPaymentV1';
 
 const db = sdk.makeQueryDbVersion({
@@ -23,7 +24,7 @@ export const shopperActorV1 = server.makeActor({
   exposedModels: db.models,
   session: {},
   authentication: shoppingLogin,
-  contracts: { retryPayment },
+  contracts: { retryCheckout, retryPayment },
   selections: {
     checkout: db.findMany(checkoutV1, {
       where: { userId: { eq: sql.placeholder('userId') } },

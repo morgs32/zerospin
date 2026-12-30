@@ -18,7 +18,7 @@ import { marketplaceSessionDefinition } from '@/zerospin/marketplaceSessionDefin
 
 vi.mock('@zerospin/react', { spy: true });
 
-it('shows synchronized payment states and stages the current decline on two offline devices', async () => {
+it('shows synchronized decisions and stages checkout and payment retries on two offline devices', async () => {
   vi.stubGlobal('crypto', webcrypto);
   allowOnlyLocalSqliteWasm();
   const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
@@ -130,6 +130,8 @@ it('shows synchronized payment states and stages the current decline on two offl
 
   const firstDevice = document.createElement('div');
   const secondDevice = document.createElement('div');
+  document.body.appendChild(firstDevice);
+  document.body.appendChild(secondDevice);
   const roots = [createRoot(firstDevice), createRoot(secondDevice)];
   try {
     for (const root of roots) root.render(<Shopper />);
@@ -144,11 +146,16 @@ it('shows synchronized payment states and stages the current decline on two offl
       expect(refused?.textContent).toContain(
         'The current total exceeds your authorized maximum.',
       );
+      expect(refused?.querySelector('form')).not.toBeNull();
       for (const { state, status } of payments) {
         const card = cards.find(card => card.textContent.includes(status));
         expect(card?.textContent).toContain('Order total $45.00');
         expect(card?.querySelector('button')?.textContent).toBe(
-          state === 'declined' ? 'Retry payment' : undefined,
+          state === 'declined'
+            ? 'Retry payment'
+            : state === 'cancelled'
+              ? 'Authorize checkout'
+              : undefined,
         );
         if (state === 'cancelled') {
           expect(card?.textContent).toContain('Checkout cancelled');
@@ -156,47 +163,96 @@ it('shows synchronized payment states and stages the current decline on two offl
             'The selected promotion is unavailable.',
           );
           expect(card?.textContent).toContain('1 × T-shirt · $90.00 each');
+          expect(card?.textContent).toContain('Total at cancellation $45.00');
         }
       }
     });
 
     for (const device of [firstDevice, secondDevice]) {
-      await vi.waitFor(() => {
-        expect(device.querySelector('button')?.textContent).toBe(
-          'Retry payment',
+      const refused = await vi.waitFor(() => {
+        const card = [...device.querySelectorAll('[data-slot="card"]')].find(
+          entry => entry.textContent.includes('Checkout refused'),
         );
+        expect(card).toBeDefined();
+        return card!;
       });
-      device.querySelector('button')!.click();
+      const form = refused.querySelector('form')!;
+      const promotion = form.querySelector<HTMLElement>(
+        '[role="radio"][aria-label="No promotion"]',
+      )!;
+      const maximum = form.querySelector<HTMLInputElement>(
+        'input[name="maximumTotal"]',
+      )!;
+      expect(promotion.getAttribute('aria-checked')).toBe('false');
+      expect(maximum.value).toBe('');
+      maximum.value = '55.00';
+      const submitCheckout = form.querySelector<HTMLButtonElement>(
+        'button[type="submit"]',
+      )!;
+      expect(form.checkValidity()).toBe(false);
+      promotion.click();
+      await vi.waitFor(() => {
+        expect(promotion.getAttribute('aria-checked')).toBe('true');
+      });
+      submitCheckout.click();
+      await vi.waitFor(() => {
+        expect(refused.textContent).toContain(
+          'A checkout retry was queued on this device.',
+        );
+        expect(refused.textContent).toContain('Checkout refused');
+        expect(refused.textContent).toContain('Revised total $55.00');
+      });
+    }
+
+    for (const device of [firstDevice, secondDevice]) {
+      const retry = [...device.querySelectorAll('button')].find(
+        button => button.textContent === 'Retry payment',
+      )!;
+      retry.click();
       await vi.waitFor(() => {
         expect(device.textContent).toContain(
           'A payment retry was queued on this device.',
         );
         expect(device.textContent).toContain('Payment declined.');
-        const retry = device.querySelector('button');
-        expect(retry?.textContent).toBe('Retry payment');
-        expect(retry?.disabled).toBe(false);
+        expect(retry.disabled).toBe(false);
       });
     }
 
     const staged = vi.mocked(stageServiceSessionCommand).mock;
     const submissions = staged.calls.map(([submission]) => submission);
-    const retry = {
+    const retryCheckout = {
+      session: expect.anything(),
+      contractName: 'retryCheckout',
+      payload: {
+        checkoutId: 'chk_refused',
+        retryOf: 'cmd_refused',
+        authorizedTerms: { promotion: null, maximumTotal: 5_500 },
+      },
+    };
+    const retryPayment = {
       session: expect.anything(),
       contractName: 'retryPayment',
       payload: { orderId: 'ord_declined', retryOf: 'cmd_current_decline' },
     };
-    expect(submissions).toEqual([retry, retry]);
+    expect(submissions).toEqual([
+      retryCheckout,
+      retryCheckout,
+      retryPayment,
+      retryPayment,
+    ]);
     expect(new Set(submissions.map(({ session }) => session)).size).toBe(2);
     const sessionIds = submissions.map(({ session }) => session.sessionId);
     expect(new Set(sessionIds).size).toBe(2);
     expect(staged.results.map(({ value }) => value)).toMatchObject(
-      sessionIds.map(sessionId => ({
+      sessionIds.map((sessionId, index) => ({
         _tag: 'Success',
-        success: { sessionId, sessionIndex: 1 },
+        success: { sessionId, sessionIndex: index < 2 ? 1 : 2 },
       })),
     );
   } finally {
     for (const root of roots) root.unmount();
+    firstDevice.remove();
+    secondDevice.remove();
     online.mockRestore();
     vi.unstubAllGlobals();
   }

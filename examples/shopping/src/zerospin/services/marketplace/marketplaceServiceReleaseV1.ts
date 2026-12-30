@@ -20,6 +20,7 @@ import { placeOrderExtensionV1 } from './PlaceOrderExtensionV1';
 import { placeOrder } from './PlaceOrderV1';
 import { releasePromotion } from './ReleasePromotionV1';
 import { reservePromotion } from './ReservePromotionV1';
+import { retryCheckoutExtensionV1 } from './RetryCheckoutExtensionV1';
 import { retryPaymentExtensionV1 } from './RetryPaymentExtensionV1';
 
 export const marketplaceServiceReleaseV1 = server.makeService({
@@ -43,6 +44,7 @@ export const marketplaceServiceReleaseV1 = server.makeService({
   },
   extensions: {
     placeOrder: placeOrderExtensionV1,
+    retryCheckout: retryCheckoutExtensionV1,
     retryPayment: retryPaymentExtensionV1,
   },
   external: {
