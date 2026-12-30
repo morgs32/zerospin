@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from '@effect/vitest';
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
 import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
@@ -9,7 +9,6 @@ import {
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { makeQueryDbVersion } from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
@@ -244,12 +243,12 @@ describe('Initial selection replacement across source versions', () => {
         assert.isDefined(result);
         expect(result.outcome._tag).toBe('Success');
         expect(result.operations).toMatchObject([{ operationName: 'delete' }]);
-        const members = yield* executeQuerySelection({
+        const reads = makeContractReadDb({
           db,
-          models,
-          selection: makeQueryDbVersion({
-            models: directorySearchV1.models,
-          }).findMany(membership),
+          models: directorySearchV1.models,
+        });
+        const members = yield* reads.findMany(membership, {
+          orderBy: { createdAt: 'desc' },
         });
         expect(
           members
@@ -260,6 +259,15 @@ describe('Initial selection replacement across source versions', () => {
           ['blue', 'mem_bob'],
           ['red', 'mem_alice'],
         ]);
+        expect(
+          yield* reads.findFirst(membership, {
+            where: membership.whereSource({
+              aggregateId: 'blue',
+              id: 'mem_bob',
+            }),
+            columns: { id: true },
+          }),
+        ).toEqual({ id: 'mem_bob' });
 
         const rebuilt = yield* open;
         const replayed = yield* materializeService(rebuilt, {
