@@ -120,14 +120,13 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     ) {
       if (
         sourceRelease === undefined &&
-        command.kind === 'actor' &&
+        command.kind === 'system' &&
         command.origin === 'system' &&
         Schema.is(ServiceReleaseSchema)(predecessor)
       ) {
         preparedReplayInput = yield* prepareServiceReplaySource(predecessor, {
           command,
-          receivingActorVersion:
-            serviceRelease.actors[command.actorName]?.version ?? null,
+          receivingActorVersion: null,
           receivingContractVersion:
             findServiceExecutionContract(serviceRelease, command)?.version ??
             null,
