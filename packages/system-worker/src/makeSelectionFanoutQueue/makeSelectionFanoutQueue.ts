@@ -1,24 +1,24 @@
-import { AggregateReleaseSchema } from '@zerospin/core/aggregate/AggregateReleaseSchema';
-import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
-import {
-  SelectionBindingSchema,
-  type ISelectionBinding,
-} from '@zerospin/core/models/selectionBinding';
-import {
-  SelectionPositionSchema,
-  type ISelectionInput,
-} from '@zerospin/core/models/selectionInput';
+import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
+import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import { and, asc, eq, gt, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual, pick } from 'es-toolkit';
 
+import {
+  AssignmentSchema,
+  validateAppliedSelectionPrefix,
+} from '../commandOperations/selectionAssignments.js';
+import {
+  aggregateSelectionBatchLimit,
+  type AggregateSelectionBatchSchema,
+  type ServiceSelectionDeliverySchema,
+} from '../commandOperations/selectionDelivery.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
 import { makeSelectionDeliveryDrain } from './makeSelectionDeliveryDrain.js';
@@ -33,29 +33,28 @@ import {
 
 const { subscriptions, selections, pendingChanges } = selectionDbConfig.schema;
 const { pendingBaselines } = aggregateSelectionDbConfig.schema;
-const AssignmentSchema = Schema.Struct({
-  binding: SelectionBindingSchema,
-  sourceIndex: SelectionPositionSchema,
-  destinationIndex: Schema.Int.check(Schema.isGreaterThan(0)),
-  id: makeAbbreviationIdSchema('cmd'),
-});
-const AppliedAssignmentSchema = Schema.Struct({
-  ...AssignmentSchema.fields,
-  applied: Schema.Literal(true),
-});
-type IRelease = IAnyAggregateRelease | IAnyServiceRelease;
-type ISelectionDelivery = {
-  binding: ISelectionBinding;
-  input: ISelectionInput;
-};
+
+type ISelectionSource =
+  | {
+      admitAggregateSelection: (
+        delivery: Omit<typeof AggregateSelectionBatchSchema.Type, 'source'>,
+      ) => Effect.Effect<unknown, unknown>;
+    }
+  | {
+      getRelease: () => IAnyServiceRelease;
+      admitServiceSelection: (
+        delivery: Omit<typeof ServiceSelectionDeliverySchema.Type, 'source'>,
+      ) => Effect.Effect<unknown, unknown>;
+    };
 
 // Close the read transaction before calling the Chain. Concurrent writes
 // may advance the tip, but cannot replace a pending Aggregate baseline.
 const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   tx: ITx,
-  props: { subscriberId: number; release: IRelease },
+  props: { subscriberId: number; source: ISelectionSource },
 ) {
-  const { subscriberId, release } = props;
+  const { subscriberId, source } = props;
+  const aggregate = 'admitAggregateSelection' in source;
   const row = tx
     .select({ subscription: subscriptions, selection: selections })
     .from(subscriptions)
@@ -78,7 +77,7 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   const { acknowledgedIndex, selectionId } = subscription;
   if (acknowledgedIndex !== null) {
     if (acknowledgedIndex === selection.tip) return { acknowledgedIndex };
-    const row = tx
+    const rows = tx
       .select()
       .from(pendingChanges)
       .where(
@@ -88,33 +87,36 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
         ),
       )
       .orderBy(asc(pendingChanges.sourceIndex))
-      .limit(1)
-      .get();
-    if (
-      !row ||
-      row.sourceIndex > selection.tip ||
-      row.previousSourceIndex !== acknowledgedIndex
-    ) {
+      .limit(aggregate ? aggregateSelectionBatchLimit : 1)
+      .all();
+    // Unrelated commits can leave gaps. Only the selected predecessor links
+    // this change to the subscriber's cursor or the preceding batch entry.
+    const inputs: ISelectionInput[] = [];
+    let previousSourceIndex = acknowledgedIndex;
+    for (const change of rows) {
+      if (
+        change.sourceIndex > selection.tip ||
+        change.previousSourceIndex !== previousSourceIndex
+      ) {
+        // Deliver the linked prefix first. The next turn reports the gap.
+        break;
+      }
+      const { sourceIndex, changes } =
+        yield* selectionDbConfig.tables.pendingChanges.decodeRow(change).pipe(
+          mapParseError({
+            code: 'selection-change-invalid',
+            prefix: 'Invalid pending selection change',
+          }),
+        );
+      inputs.push({ _tag: 'Delta', sourceIndex, previousSourceIndex, changes });
+      previousSourceIndex = sourceIndex;
+    }
+    if (!inputs.length) {
       return yield* makeZerospinError('selection-predecessor-mismatch');
     }
-    const { sourceIndex, previousSourceIndex, changes } =
-      yield* selectionDbConfig.tables.pendingChanges.decodeRow(row).pipe(
-        mapParseError({
-          code: 'selection-change-invalid',
-          prefix: 'Invalid pending selection change',
-        }),
-      );
-    return {
-      binding,
-      input: {
-        _tag: 'Delta' as const,
-        sourceIndex,
-        previousSourceIndex,
-        changes,
-      },
-    };
+    return { binding, inputs };
   }
-  if (Schema.is(AggregateReleaseSchema)(release)) {
+  if (aggregate) {
     const baseline = tx
       .select()
       .from(pendingBaselines)
@@ -132,20 +134,26 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
         );
     return {
       binding,
-      input: {
-        _tag: 'Initial' as const,
-        sourceIndex: subscription.enrolledAt,
-        changes: { upserted: resources, deleted: [] },
-      },
+      inputs: [
+        {
+          _tag: 'Initial' as const,
+          sourceIndex: subscription.enrolledAt,
+          changes: { upserted: resources, deleted: [] },
+        },
+      ],
     };
   }
-  const upserted = yield* readEnrolledSelection({ db: tx, release, selection });
+  const upserted = yield* readEnrolledSelection({
+    db: tx,
+    release: source.getRelease(),
+    selection,
+  });
   const input: ISelectionInput = {
     _tag: 'Initial',
     sourceIndex: selection.tip,
     changes: { upserted, deleted: [] },
   };
-  return { binding, input };
+  return { binding, inputs: [input] };
 });
 
 // A Service source can recover a previous initial assignment. An Aggregate
@@ -154,13 +162,12 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
   tx: ITx,
   props: {
     subscriberId: number;
-    release: IRelease;
-    delivery: ISelectionDelivery;
-    assignment: typeof AssignmentSchema.Type;
+    binding: ISelectionBinding;
+    firstInput: ISelectionInput;
+    assignment: typeof AssignmentSchema.Type & { applied?: true };
   },
 ) {
-  const { subscriberId, release, delivery, assignment } = props;
-  const { binding, input } = delivery;
+  const { subscriberId, binding, firstInput, assignment } = props;
   const { sourceIndex } = assignment;
   const row = tx
     .select({ subscription: subscriptions, tip: selections.tip })
@@ -180,18 +187,18 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     return yield* makeZerospinError('selection-acknowledgement-mismatch');
   }
   const { selectionId, enrolledAt, acknowledgedIndex } = row.subscription;
-  if (input._tag === 'Initial' && Schema.is(AggregateReleaseSchema)(release)) {
+  if (firstInput._tag === 'Initial' && assignment.applied) {
     if (
       acknowledgedIndex !== null ||
       sourceIndex !== enrolledAt ||
-      sourceIndex !== input.sourceIndex
+      sourceIndex !== firstInput.sourceIndex
     ) {
       return yield* makeZerospinError('selection-acknowledgement-mismatch');
     }
     tx.delete(pendingBaselines)
       .where(eq(pendingBaselines.subscriberId, subscriberId))
       .run();
-  } else if (input._tag === 'Initial') {
+  } else if (firstInput._tag === 'Initial') {
     if (
       acknowledgedIndex !== null ||
       sourceIndex < enrolledAt ||
@@ -210,8 +217,10 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
       return yield* makeZerospinError('selection-acknowledgement-mismatch');
     }
   } else if (
-    acknowledgedIndex !== input.previousSourceIndex ||
-    sourceIndex !== input.sourceIndex
+    // The first predecessor must still match after the RPC. The applied
+    // prefix can end at any offered position, a Service delta only at its own.
+    acknowledgedIndex !== firstInput.previousSourceIndex ||
+    (!assignment.applied && sourceIndex !== firstInput.sourceIndex)
   ) {
     return yield* makeZerospinError('selection-acknowledgement-mismatch');
   }
@@ -238,13 +247,14 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     .run();
 });
 
-export function makeSelectionFanoutQueue(props: {
-  db: IDb;
-  getRelease: () => IRelease;
-  recoveryRegistry: IRecoveryRegistry;
-  admit: (delivery: ISelectionDelivery) => Effect.Effect<unknown, unknown>;
-}) {
-  const { db, getRelease, recoveryRegistry, admit } = props;
+export function makeSelectionFanoutQueue(
+  props: ISelectionSource & {
+    db: IDb;
+    recoveryRegistry: IRecoveryRegistry;
+  },
+) {
+  const { db, recoveryRegistry, ...source } = props;
+  const aggregate = 'admitAggregateSelection' in source;
   const due = (limit = -1) =>
     db
       .select({ subscriberId: subscriptions.subscriberId })
@@ -266,13 +276,17 @@ export function makeSelectionFanoutQueue(props: {
   const deliver = Effect.fn('SelectionFanout.deliver')(function* (
     subscriberId: number,
   ) {
-    const release = getRelease();
-    const delivery = yield* readDeliveryTx(db, { subscriberId, release });
+    const delivery = yield* readDeliveryTx(db, { subscriberId, source });
     if ('acknowledgedIndex' in delivery) return delivery.acknowledgedIndex;
+    const { binding, inputs } = delivery;
+    const firstInput = inputs[0]!;
+    const admit = aggregate
+      ? source.admitAggregateSelection({ binding, inputs })
+      : source.admitServiceSelection({ binding, input: firstInput });
     // One stalled Chain can occupy every slot through different subscriptions.
     // Treat a missing reply like a lost reply. The durable assignment makes
     // retry safe even if the Chain commits after this local deadline.
-    const reply = yield* admit(delivery).pipe(
+    const reply = yield* admit.pipe(
       Effect.timeoutOrElse({
         duration: '30 seconds',
         orElse: () =>
@@ -281,19 +295,17 @@ export function makeSelectionFanoutQueue(props: {
     );
     // An Aggregate keeps its input until ServiceChain verifies application
     // on the pinned ServiceVersionRepo. Service sources stop at admission.
-    const Acknowledgement = Schema.is(AggregateReleaseSchema)(release)
-      ? AppliedAssignmentSchema
-      : AssignmentSchema;
-    const assignment = yield* Schema.decodeUnknownEffect(Acknowledgement)(
-      reply,
-      { onExcessProperty: 'error' },
-    ).pipe(
-      mapParseError({
-        code: 'selection-acknowledgement-invalid',
-        prefix: 'Invalid selection acknowledgement',
-      }),
-    );
-    yield* acknowledgeTx(db, { subscriberId, release, delivery, assignment });
+    const assignment = aggregate
+      ? yield* validateAppliedSelectionPrefix({ binding, inputs, reply })
+      : yield* Schema.decodeUnknownEffect(AssignmentSchema)(reply, {
+          onExcessProperty: 'error',
+        }).pipe(
+          mapParseError({
+            code: 'selection-acknowledgement-invalid',
+            prefix: 'Invalid selection acknowledgement',
+          }),
+        );
+    yield* acknowledgeTx(db, { subscriberId, binding, firstInput, assignment });
     return assignment.sourceIndex;
   });
   const catchup = makeSelectionDeliveryDrain({

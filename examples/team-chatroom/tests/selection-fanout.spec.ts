@@ -114,18 +114,19 @@ describe('Whole Actor selection delivery', () => {
         const received: ISelectionInput[] = [];
         const queue = makeSelectionFanoutQueue({
           db,
-          getRelease: () => teamV2,
           recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-          admit: ({ binding, input }) => {
+          admitAggregateSelection: ({ binding, inputs }) => {
             expect(binding).toEqual(users);
-            received.push(input);
-            return Effect.succeed({
-              binding,
-              applied: true,
-              id: 'cmd_initial',
-              destinationIndex: 1,
-              sourceIndex: input.sourceIndex,
-            });
+            received.push(...inputs);
+            return Effect.succeed([
+              {
+                binding,
+                applied: true,
+                id: 'cmd_initial',
+                destinationIndex: 1,
+                sourceIndex: inputs[0]!.sourceIndex,
+              },
+            ]);
           },
         });
         const [id] = queue.due();
@@ -216,22 +217,23 @@ describe('Whole Actor selection delivery', () => {
           expect(result?.outcome._tag, commandName).toBe('Success');
         }
 
-        const observed: ISelectionInput[] = [];
+        const batches: (readonly ISelectionInput[])[] = [];
         for (const attempt of [1, 2]) {
           const queue = makeSelectionFanoutQueue({
             db: store.db,
-            getRelease: () => release,
             recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-            admit: ({ input, binding }) => {
-              observed.push(input);
+            admitAggregateSelection: ({ inputs, binding }) => {
+              batches.push(inputs);
               if (attempt === 1) return Effect.fail('lost reply');
-              return Effect.succeed({
-                binding,
-                applied: true,
-                id: `cmd_${input.sourceIndex}`,
-                sourceIndex: input.sourceIndex,
-                destinationIndex: observed.length - 1,
-              });
+              return Effect.succeed(
+                inputs.map(({ sourceIndex }) => ({
+                  binding,
+                  applied: true,
+                  id: `cmd_${sourceIndex}`,
+                  sourceIndex,
+                  destinationIndex: sourceIndex + 1,
+                })),
+              );
             },
           });
           const [subscriber] = queue.due();
@@ -248,6 +250,10 @@ describe('Whole Actor selection delivery', () => {
             expect(queue.due()).toEqual([]);
           }
         }
+        expect(
+          batches.map(inputs => inputs.map(input => input.sourceIndex)),
+        ).toEqual([[0], [0], [1, 3]]);
+        const observed = batches.flat();
         expect(observed[1]).toEqual(observed[0]);
         expect(observed[0]?.changes.upserted).toHaveLength(2);
         expect(observed.slice(1)).toMatchObject([
@@ -307,67 +313,67 @@ describe('Whole Actor selection delivery', () => {
         const usersOffers: ISelectionInput[] = [];
         const queue = makeSelectionFanoutQueue({
           db,
-          getRelease: () => teamV2,
           recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-          admit: delivery =>
-            Effect.gen(function* () {
-              const { binding, input } = delivery;
-              const isSearch = binding.serviceName === 'search';
-              const chain = isSearch ? searchChain.db : usersChain;
-              const repo = isSearch ? searchRepo.db : usersRepo.db;
-              const key = {
-                systemId: source.systemId,
-                serviceName: binding.serviceName,
-              };
-              (isSearch ? searchOffers : usersOffers).push(input);
-              const assignment = yield* admitAggregateSelection({
-                db: chain,
-                key,
-                registered,
-                delivery: { source, ...delivery },
-                commitWithRecovery: identity,
-              });
-              if (isSearch && searchOffers.length === 1) {
-                yield* Deferred.succeed(admitted, undefined);
-                yield* Deferred.await(applyBaseline);
-              }
-              const serviceIndex = assignment.destinationIndex;
-              const command = yield* readServiceCommand({
-                db: chain,
-                key,
-                serviceIndex,
-              });
-              assert.isNotNull(command);
-              const releaseKey = {
-                ...key,
-                serviceVersion: binding.serviceVersion,
-              };
-              const committed = yield* materializeServiceCommandTx(repo, {
-                key: releaseKey,
-                serviceRelease: isSearch ? invitationSearchV1 : usersV1,
-                mode: 'original',
-                commitWithRecovery: identity,
-                row: command,
-              });
-              const evaluated =
-                committed ??
-                (yield* readEvaluatedCommand({
-                  db: repo,
-                  key: releaseKey,
-                  command,
+          admitAggregateSelection: ({ binding, inputs }) =>
+            Effect.forEach(inputs, input =>
+              Effect.gen(function* () {
+                const isSearch = binding.serviceName === 'search';
+                const chain = isSearch ? searchChain.db : usersChain;
+                const repo = isSearch ? searchRepo.db : usersRepo.db;
+                const key = {
+                  systemId: source.systemId,
+                  serviceName: binding.serviceName,
+                };
+                (isSearch ? searchOffers : usersOffers).push(input);
+                const assignment = yield* admitAggregateSelection({
+                  db: chain,
+                  key,
+                  registered,
+                  delivery: { source, binding, input },
+                  commitWithRecovery: identity,
+                });
+                if (isSearch && searchOffers.length === 1) {
+                  yield* Deferred.succeed(admitted, undefined);
+                  yield* Deferred.await(applyBaseline);
+                }
+                const serviceIndex = assignment.destinationIndex;
+                const command = yield* readServiceCommand({
+                  db: chain,
+                  key,
                   serviceIndex,
-                }));
-              expect(evaluated).toMatchObject({
-                id: assignment.id,
-                serviceIndex,
-                sourceIndex: input.sourceIndex,
-                outcome: { _tag: 'Success' },
-              });
-              if (isSearch && committed) {
-                return yield* Effect.fail('lost application reply');
-              }
-              return { ...assignment, applied: true };
-            }).pipe(
+                });
+                assert.isNotNull(command);
+                const releaseKey = {
+                  ...key,
+                  serviceVersion: binding.serviceVersion,
+                };
+                const committed = yield* materializeServiceCommandTx(repo, {
+                  key: releaseKey,
+                  serviceRelease: isSearch ? invitationSearchV1 : usersV1,
+                  mode: 'original',
+                  commitWithRecovery: identity,
+                  row: command,
+                });
+                const evaluated =
+                  committed ??
+                  (yield* readEvaluatedCommand({
+                    db: repo,
+                    key: releaseKey,
+                    command,
+                    serviceIndex,
+                  }));
+                expect(evaluated).toMatchObject({
+                  id: assignment.id,
+                  serviceIndex,
+                  sourceIndex: input.sourceIndex,
+                  outcome: { _tag: 'Success' },
+                });
+                if (isSearch && committed) {
+                  return yield* Effect.fail('lost application reply');
+                }
+                return { ...assignment, applied: true };
+              }),
+            ).pipe(
               Effect.provideService(ServiceVersionChains, {
                 getRepo: () => Effect.die('Unexpected compacted history'),
               }),
@@ -472,8 +478,7 @@ describe('Whole Actor selection delivery', () => {
         expect(result?.outcome._tag).toBe('Success');
         expect(progress()).toEqual([41, null]);
         expect(pending()).toEqual([42, 43]);
-        yield* queue.deliver(usersId!);
-        yield* queue.deliver(usersId!);
+        expect(yield* queue.deliver(usersId!)).toBe(43);
         expect(progress()).toEqual([43, null]);
         expect(pending()).toEqual([43]);
         yield* Deferred.succeed(applyBaseline, undefined);
@@ -538,9 +543,8 @@ describe('Whole Actor selection delivery', () => {
       db.delete(aggregateSelectionDbConfig.schema.pendingBaselines).run();
       const queue = makeSelectionFanoutQueue({
         db,
-        getRelease: () => teamV2,
         recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-        admit: () => Effect.die('Unexpected delivery'),
+        admitAggregateSelection: () => Effect.die('Unexpected delivery'),
       });
       const [subscriber] = queue.due();
       const lost = yield* Effect.exit(queue.deliver(subscriber!));
@@ -552,31 +556,98 @@ describe('Whole Actor selection delivery', () => {
   );
   const invalid = 'selection-acknowledgement-invalid';
   const mismatch = 'selection-acknowledgement-mismatch';
+  const baseline = {
+    binding: users,
+    applied: true,
+    id: 'cmd_initial',
+    destinationIndex: 1,
+    sourceIndex: 40,
+  };
+  const first = {
+    ...baseline,
+    sourceIndex: 42,
+    id: 'cmd_a',
+    destinationIndex: 2,
+  };
+  const second = {
+    ...baseline,
+    sourceIndex: 44,
+    id: 'cmd_b',
+    destinationIndex: 4,
+  };
   for (const [name, acknowledgedIndex, reply, code, concurrentProgress] of [
-    ['a malformed assignment', null, { destinationIndex: 0 }, invalid],
-    ['an unapplied delta', 40, { applied: false }, invalid],
+    [
+      'a malformed assignment',
+      null,
+      [{ ...baseline, destinationIndex: 0 }],
+      invalid,
+    ],
+    ['an empty reply', 40, [], invalid],
+    ['an unapplied delta', 40, [first, { ...second, applied: false }], invalid],
     [
       'application on another Service release',
       null,
-      { binding: { ...users, serviceVersion: 2 } },
+      [{ ...baseline, binding: { ...users, serviceVersion: 2 } }],
       mismatch,
     ],
     [
       'an initial position before enrollment',
       null,
-      { sourceIndex: 39 },
+      [{ ...baseline, sourceIndex: 39 }],
       mismatch,
     ],
-    ['an initial position beyond the tip', null, { sourceIndex: 43 }, mismatch],
     [
-      'an initial position after enrollment',
+      'an initial position beyond the tip',
       null,
-      { sourceIndex: 42 },
+      [{ ...baseline, sourceIndex: 45 }],
       mismatch,
     ],
-    ['a different delta position', 40, { sourceIndex: 41 }, mismatch],
-    ['a delta after progress changed in flight', 40, {}, mismatch, 42],
-    ['an initial after progress changed in flight', null, {}, mismatch, 40],
+    ['an initial position after enrollment', null, [first], mismatch],
+    [
+      'a different delta position',
+      40,
+      [{ ...first, sourceIndex: 41 }],
+      mismatch,
+    ],
+    ['a missing first assignment', 40, [second], mismatch],
+    [
+      'a prefix shared across Teams',
+      40,
+      [{ ...first, binding: { ...users, aggregateId: 'beacon' } }, second],
+      mismatch,
+    ],
+    [
+      'an unoffered assignment',
+      40,
+      [first, second, { ...baseline, sourceIndex: 46, destinationIndex: 5 }],
+      mismatch,
+    ],
+    [
+      'a repeated command ID',
+      40,
+      [first, { ...second, id: first.id }],
+      mismatch,
+    ],
+    [
+      'a repeated Service position',
+      40,
+      [first, { ...second, destinationIndex: 2 }],
+      mismatch,
+    ],
+    [
+      'a delta after progress changed in flight',
+      40,
+      [first, second],
+      mismatch,
+      42,
+    ],
+    [
+      'an initial after progress changed in flight',
+      null,
+      [baseline],
+      mismatch,
+      40,
+    ],
   ] as const) {
     it.effect(
       `refuses ${name} without advancing or deleting pending changes`,
@@ -584,44 +655,38 @@ describe('Whole Actor selection delivery', () => {
         Effect.gen(function* () {
           const db = yield* openTeam;
           yield* enrollAggregateSelectionTx(db, users, teamV2);
-          db.update(selections).set({ tip: 42 }).run();
+          db.update(selections).set({ tip: 44 }).run();
           const before = db
             .update(subscriptions)
             .set({ enrolledAt: 40, acknowledgedIndex })
             .returning()
             .get()!;
-          db.insert(pendingChanges)
-            .values(
-              yield* selectionDbConfig.tables.pendingChanges.encodeRow({
-                selectionId: before.selectionId,
-                sourceIndex: 42,
-                previousSourceIndex: 40,
-                changes: {
-                  upserted: [],
-                  deleted: [{ modelName: 'teamInvitation', id: 'inv_old' }],
-                },
-              }),
-            )
-            .run();
+          for (const sourceIndex of [42, 44]) {
+            db.insert(pendingChanges)
+              .values(
+                yield* selectionDbConfig.tables.pendingChanges.encodeRow({
+                  selectionId: before.selectionId,
+                  sourceIndex,
+                  previousSourceIndex: sourceIndex - 2,
+                  changes: {
+                    upserted: [],
+                    deleted: [{ modelName: 'teamInvitation', id: 'inv_old' }],
+                  },
+                }),
+              )
+              .run();
+          }
           const pending = db.select().from(pendingChanges).all();
           const queue = makeSelectionFanoutQueue({
             db,
-            getRelease: () => teamV2,
             recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-            admit: ({ binding, input }) => {
+            admitAggregateSelection: () => {
               if (concurrentProgress !== undefined) {
                 db.update(subscriptions)
                   .set({ acknowledgedIndex: concurrentProgress })
                   .run();
               }
-              return Effect.succeed({
-                binding,
-                applied: true,
-                id: 'cmd_admission',
-                destinationIndex: 1,
-                sourceIndex: input.sourceIndex,
-                ...reply,
-              });
+              return Effect.succeed(reply);
             },
           });
           const refused = yield* Effect.exit(
@@ -664,7 +729,7 @@ describe('Whole Actor selection delivery', () => {
           db,
           getRelease: () => profileService,
           recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-          admit: delivery => {
+          admitServiceSelection: delivery => {
             const { input, binding } = delivery;
             observed.push(binding.aggregateId);
             return Effect.succeed({

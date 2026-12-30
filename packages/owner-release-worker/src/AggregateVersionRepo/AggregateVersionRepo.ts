@@ -387,8 +387,7 @@ export class AggregateVersionRepo
   readonly #selectionFanout = makeSelectionFanoutQueue({
     recoveryRegistry: this.recoveryRegistry,
     db: this.db,
-    getRelease: () => this.#getRelease(),
-    admit: delivery =>
+    admitAggregateSelection: delivery =>
       Effect.gen({ self: this }, function* () {
         const { binding } = delivery;
         const chain = yield* getServiceChain({

@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
+import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
@@ -18,6 +20,7 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
+import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 
 const users = {
   systemId: 'chatroom',
@@ -31,15 +34,27 @@ const users = {
   namespace: 'teamInvitations',
 };
 const models: IAnyModels = teamV2.models;
-const openTeam = openHarnessDb(
-  makeResourceDbConfig({
-    models,
-    otherTables: aggregateSelectionDbConfig.tables,
-  }),
-);
+const teamDb = makeResourceDbConfig({
+  models,
+  otherTables: aggregateSelectionDbConfig.tables,
+});
+const openTeam = openHarnessDb(teamDb);
 
 const { subscriptions, selections, pendingChanges } =
   aggregateSelectionDbConfig.schema;
+
+function appliedAssignments(
+  binding: ISelectionBinding,
+  inputs: readonly ISelectionInput[],
+) {
+  return inputs.map(({ sourceIndex }) => ({
+    binding,
+    applied: true,
+    id: `cmd_${sourceIndex}`,
+    sourceIndex,
+    destinationIndex: sourceIndex + 1,
+  }));
+}
 
 function advance(db: IDb, previousSourceIndex: number, sourceIndex: number) {
   return Effect.gen(function* () {
@@ -79,20 +94,13 @@ describe('Bounded selection catch-up', () => {
         let attempts = 0;
         const queue = makeSelectionFanoutQueue({
           db,
-          getRelease: () => teamV2,
           recoveryRegistry,
-          admit: ({ binding, input }) =>
+          admitAggregateSelection: ({ binding, inputs }) =>
             Effect.gen(function* () {
               attempts++;
               yield* Deferred.succeed(entered, undefined);
               yield* Deferred.await(applied);
-              return {
-                binding,
-                applied: true,
-                id: 'cmd_initial',
-                destinationIndex: 1,
-                sourceIndex: input.sourceIndex,
-              };
+              return appliedAssignments(binding, inputs);
             }),
         });
         yield* alarms.commitWithRecovery(
@@ -147,11 +155,12 @@ describe('Bounded selection catch-up', () => {
           enrollAggregateSelectionTx(db, search, teamV2),
         );
         db.update(subscriptions)
-          .set({ acknowledgedIndex: 40 })
+          .set({ acknowledgedIndex: 25 })
           .where(eq(subscriptions.serviceName, 'search'))
           .run();
-        yield* advance(db, 40, 41);
-        yield* advance(db, 41, 42);
+        for (let index = 26; index <= 42; index++) {
+          yield* advance(db, index - 1, index);
+        }
         for (const binding of [...stalled, users, feed]) {
           yield* alarms.commitWithRecovery(
             enrollAggregateSelectionTx(db, binding, teamV2),
@@ -162,33 +171,29 @@ describe('Bounded selection catch-up', () => {
         const apply41 = yield* Deferred.make<void>();
         const applyRest = yield* Deferred.make<void>();
         const search42 = yield* Deferred.make<void>();
-        const observed: [serviceName: string, sourceIndex: number][] = [];
+        const observed: [serviceName: string, through: number][] = [];
+        const searchBatches: number[][] = [];
         const queue = makeSelectionFanoutQueue({
           db,
-          getRelease: () => teamV2,
           recoveryRegistry,
-          admit: ({ binding, input }) =>
+          admitAggregateSelection: ({ binding, inputs }) =>
             Effect.gen(function* () {
               const { serviceName } = binding;
-              observed.push([serviceName, input.sourceIndex]);
+              const through = inputs.at(-1)!.sourceIndex;
+              observed.push([serviceName, through]);
+              if (serviceName === 'search') {
+                searchBatches.push(inputs.map(input => input.sourceIndex));
+              }
               if (observed.length === 4) {
                 yield* Deferred.succeed(full, undefined);
               }
-              if (serviceName === 'search' && input.sourceIndex === 42) {
+              if (serviceName === 'search' && through === 42) {
                 yield* Deferred.succeed(search42, undefined);
               }
               if (serviceName !== 'users' && serviceName !== 'feed') {
-                yield* Deferred.await(
-                  input.sourceIndex === 41 ? apply41 : applyRest,
-                );
+                yield* Deferred.await(through === 41 ? apply41 : applyRest);
               }
-              return {
-                binding,
-                applied: true,
-                id: 'cmd_initial',
-                destinationIndex: 1,
-                sourceIndex: input.sourceIndex,
-              };
+              return appliedAssignments(binding, inputs);
             }),
         });
 
@@ -219,6 +224,10 @@ describe('Bounded selection catch-up', () => {
           ]),
         );
         expect(observed.slice(6)).toEqual([['search', 42]]);
+        expect(searchBatches).toEqual([
+          [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41],
+          [42],
+        ]);
         expect(waiting.pollUnsafe()).toBeUndefined();
 
         // 3 — The remaining waits can now reach 42.
@@ -228,6 +237,99 @@ describe('Bounded selection catch-up', () => {
           expect(yield* queue.catchup(binding)).toBe(42);
         }
         expect(queue.due()).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    'stops at a missing predecessor while a later subscriber advances',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const search = { ...users, serviceName: 'search' };
+        const positions: number[] = [];
+        const queue = makeSelectionFanoutQueue({
+          db,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) => {
+            if (binding.serviceName === 'users') {
+              positions.push(...inputs.map(input => input.sourceIndex));
+            }
+            return Effect.succeed(appliedAssignments(binding, inputs));
+          },
+        });
+        yield* enrollAggregateSelectionTx(db, users, teamV2);
+        yield* advance(db, 0, 1);
+        yield* advance(db, 2, 3);
+        yield* enrollAggregateSelectionTx(db, search, teamV2);
+        yield* advance(db, 3, 4);
+
+        const failed = yield* Effect.exit(queue.catchup(users));
+        expect(Exit.findErrorOption(failed)).toMatchObject({
+          value: { code: 'selection-predecessor-mismatch' },
+        });
+        expect(yield* queue.catchup(search)).toBe(4);
+        expect(positions).toEqual([0, 1]);
+        expect(
+          db
+            .select()
+            .from(pendingChanges)
+            .orderBy(pendingChanges.sourceIndex)
+            .all(),
+        ).toMatchObject([{ sourceIndex: 3 }, { sourceIndex: 4 }]);
+      }),
+  );
+
+  it.effect(
+    'reopens at the first unacknowledged change after partial and lost replies',
+    () =>
+      Effect.gen(function* () {
+        const store = yield* openSelectionStorage(teamDb);
+        yield* enrollAggregateSelectionTx(store.db, users, teamV2);
+        yield* advance(store.db, 0, 1);
+        yield* advance(store.db, 1, 3);
+        yield* advance(store.db, 3, 4);
+        const offers: number[][] = [];
+        for (const reply of ['prefix', 'lost', 'complete']) {
+          const { db } = store;
+          const queue = makeSelectionFanoutQueue({
+            db,
+            recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+            admitAggregateSelection: ({ binding, inputs }) => {
+              offers.push(inputs.map(input => input.sourceIndex));
+              if (reply === 'lost') return Effect.fail('lost reply');
+              const applied = appliedAssignments(binding, inputs);
+              return Effect.succeed(
+                reply === 'prefix' ? applied.slice(0, 1) : applied,
+              );
+            },
+          });
+          const [id] = queue.due();
+          if (reply === 'prefix') {
+            expect(yield* queue.deliver(id!)).toBe(0);
+            expect(yield* queue.deliver(id!)).toBe(1);
+          } else if (reply === 'lost') {
+            const lost = yield* Effect.exit(queue.deliver(id!));
+            expect(Exit.findErrorOption(lost)).toMatchObject({
+              value: 'lost reply',
+            });
+          } else {
+            expect(yield* queue.catchup(users)).toBe(4);
+            expect(db.select().from(pendingChanges).all()).toEqual([]);
+            break;
+          }
+          expect(db.select().from(subscriptions).get()?.acknowledgedIndex).toBe(
+            1,
+          );
+          expect(
+            db
+              .select()
+              .from(pendingChanges)
+              .orderBy(pendingChanges.sourceIndex)
+              .all(),
+          ).toMatchObject([{ sourceIndex: 3 }, { sourceIndex: 4 }]);
+          yield* store.reopen;
+        }
+        expect(offers).toEqual([[0], [1, 3, 4], [3, 4], [3, 4]]);
       }),
   );
 
@@ -255,9 +357,8 @@ describe('Bounded selection catch-up', () => {
         let active = 0;
         const queue = makeSelectionFanoutQueue({
           db,
-          getRelease: () => teamV2,
           recoveryRegistry,
-          admit: ({ binding, input }) =>
+          admitAggregateSelection: ({ binding, inputs }) =>
             Effect.gen(function* () {
               observed.push(binding.serviceName);
               if (binding.serviceName === 'search') {
@@ -271,13 +372,7 @@ describe('Bounded selection catch-up', () => {
                   ),
                 );
               }
-              return {
-                binding,
-                applied: true,
-                id: 'cmd_initial',
-                destinationIndex: 1,
-                sourceIndex: input.sourceIndex,
-              };
+              return appliedAssignments(binding, inputs);
             }),
         });
 
@@ -342,21 +437,20 @@ describe('Bounded selection catch-up', () => {
         let attempts = 0;
         const queue = makeSelectionFanoutQueue({
           db,
-          getRelease: () => teamV2,
           recoveryRegistry,
-          admit: ({ binding, input }) => {
+          admitAggregateSelection: ({ binding, inputs }) => {
             const assignment = {
               binding,
               id: 'cmd_initial',
               destinationIndex: 1,
-              sourceIndex: input.sourceIndex,
+              sourceIndex: inputs[0]!.sourceIndex,
             };
             if (binding.serviceName === 'search' && ++attempts === 1) {
               return reason === 'an outage'
                 ? Effect.fail({ code: 'search-offline' })
-                : Effect.succeed(assignment);
+                : Effect.succeed([assignment]);
             }
-            return Effect.succeed({ ...assignment, applied: true });
+            return Effect.succeed([{ ...assignment, applied: true }]);
           },
         });
 
@@ -398,74 +492,82 @@ describe('Bounded selection catch-up', () => {
 
   // 1. Capture 42 and hold the initial reply.
   // 2. Advance the selection and attach a wait through 43.
-  // 3. Acknowledge the baseline and hold the delivery of 43.
-  it.effect('releases 42 while delivery of 43 is blocked', () =>
-    Effect.gen(function* () {
-      const db = yield* openTeam;
-      const { alarms, recoveryRegistry } = yield* openSelectionAlarms;
-      const offered = yield* Deferred.make<void>();
-      const reply = yield* Deferred.make<void>();
-      const delta = yield* Deferred.make<void>();
-      const applyDelta = yield* Deferred.make<void>();
-      const queue = makeSelectionFanoutQueue({
-        db,
-        getRelease: () => teamV2,
-        recoveryRegistry,
-        admit: ({ binding, input }) =>
-          Effect.gen(function* () {
-            if (input._tag === 'Initial') {
-              expect(input.sourceIndex).toBe(42);
-              yield* Deferred.succeed(offered, undefined);
-              yield* Deferred.await(reply);
-              return {
-                binding,
-                applied: true,
-                id: 'cmd_initial',
-                destinationIndex: 1,
-                sourceIndex: input.sourceIndex,
-              };
-            }
-            yield* Deferred.succeed(delta, undefined);
-            yield* Deferred.await(applyDelta);
-            return {
-              binding,
-              applied: true,
-              id: 'cmd_delta',
-              destinationIndex: 2,
-              sourceIndex: input.sourceIndex,
-            };
-          }),
-      });
-      // 1 — The first wait captures its own bound before the next write.
-      db.insert(selections)
-        .values({
-          selectionId: 1,
-          actorName: users.actorName,
-          actorVersion: users.actorVersion,
-          aggregateId: users.aggregateId,
-          tip: 42,
-        })
-        .run();
-      yield* alarms.commitWithRecovery(
-        enrollAggregateSelectionTx(db, users, teamV2),
-      );
-      const first = yield* Effect.forkChild(queue.catchup(users));
-      yield* Deferred.await(offered);
+  // 3. Hold Acme at 43 while its first wait and Beacon can both finish.
+  it.effect(
+    'releases Acme at 42 and lets Beacon reach its tip while Acme stalls at 43',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { alarms, recoveryRegistry } = yield* openSelectionAlarms;
+        const offered = yield* Deferred.make<void>();
+        const reply = yield* Deferred.make<void>();
+        const delta = yield* Deferred.make<void>();
+        const applyDelta = yield* Deferred.make<void>();
+        const queue = makeSelectionFanoutQueue({
+          db,
+          recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) =>
+            Effect.gen(function* () {
+              expect(inputs).toHaveLength(1);
+              const input = inputs[0]!;
+              if (input._tag === 'Initial') {
+                expect(input.sourceIndex).toBe(42);
+                yield* Deferred.succeed(offered, undefined);
+                yield* Deferred.await(reply);
+                return appliedAssignments(binding, inputs);
+              }
+              expect(input).toMatchObject({
+                previousSourceIndex: 42,
+                sourceIndex: 43,
+              });
+              yield* Deferred.succeed(delta, undefined);
+              yield* Deferred.await(applyDelta);
+              return appliedAssignments(binding, inputs);
+            }),
+        });
+        // 1 — The first wait captures its own bound before the next write.
+        db.insert(selections)
+          .values({
+            selectionId: 1,
+            actorName: users.actorName,
+            actorVersion: users.actorVersion,
+            aggregateId: users.aggregateId,
+            tip: 42,
+          })
+          .run();
+        yield* alarms.commitWithRecovery(
+          enrollAggregateSelectionTx(db, users, teamV2),
+        );
+        const first = yield* Effect.forkChild(queue.catchup(users));
+        yield* Deferred.await(offered);
 
-      // 2 — Both waits now share the outstanding delivery.
-      yield* advance(db, 42, 43);
-      const later = yield* queue
-        .catchup(users)
-        .pipe(Effect.forkChild({ startImmediately: true }));
+        // 2 — Both waits now share the outstanding delivery.
+        yield* advance(db, 42, 43);
+        const later = yield* queue
+          .catchup(users)
+          .pipe(Effect.forkChild({ startImmediately: true }));
 
-      // 3 — The baseline can release only the first wait.
-      yield* Deferred.succeed(reply, undefined);
-      expect(yield* Fiber.join(first)).toBe(42);
-      yield* Deferred.await(delta);
-      expect(later.pollUnsafe()).toBeUndefined();
-      yield* Deferred.succeed(applyDelta, undefined);
-      expect(yield* Fiber.join(later)).toBe(43);
-      expect(queue.due()).toEqual([]);
-    }),
+        // 3 — The baseline can release only the first wait.
+        yield* Deferred.succeed(reply, undefined);
+        expect(yield* Fiber.join(first)).toBe(42);
+        yield* Deferred.await(delta);
+
+        const beacon = { ...users, aggregateId: 'beacon' };
+        const beaconDb = yield* openTeam;
+        yield* enrollAggregateSelectionTx(beaconDb, beacon, teamV2);
+        yield* advance(beaconDb, 0, 8);
+        const beaconQueue = makeSelectionFanoutQueue({
+          db: beaconDb,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) =>
+            Effect.succeed(appliedAssignments(binding, inputs)),
+        });
+        expect(yield* beaconQueue.catchup(beacon)).toBe(8);
+        expect(beaconQueue.due()).toEqual([]);
+        expect(later.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(applyDelta, undefined);
+        expect(yield* Fiber.join(later)).toBe(43);
+        expect(queue.due()).toEqual([]);
+      }),
   );
 });

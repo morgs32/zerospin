@@ -344,26 +344,26 @@ describe('Invitation selection during replay', () => {
         });
 
         // Users reaches 2, but Search still needs the failed delta and its successor.
-        const offered: number[] = [];
+        const offered: number[][] = [];
         const queue = makeSelectionFanoutQueue({
           db,
-          getRelease: () => release,
           recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-          admit: ({ binding, input }) => {
-            const { sourceIndex } = input;
+          admitAggregateSelection: ({ binding, inputs }) => {
             if (binding.serviceName === 'search') {
-              offered.push(sourceIndex);
-              if (sourceIndex === 1) {
+              offered.push(inputs.map(input => input.sourceIndex));
+              if (inputs[0]!.sourceIndex === 1) {
                 return Effect.fail({ code: 'selection-outcome-failed' });
               }
             }
-            return Effect.succeed({
-              binding,
-              sourceIndex,
-              destinationIndex: sourceIndex + 1,
-              id: `cmd_${sourceIndex}`,
-              applied: true,
-            });
+            return Effect.succeed(
+              inputs.map(({ sourceIndex }) => ({
+                binding,
+                sourceIndex,
+                destinationIndex: sourceIndex + 1,
+                id: `cmd_${sourceIndex}`,
+                applied: true,
+              })),
+            );
           },
         });
         const failed = yield* Effect.exit(queue.catchup(search));
@@ -377,7 +377,7 @@ describe('Invitation selection during replay', () => {
         expect(Exit.findErrorOption(retry)).toMatchObject({
           value: { code: 'selection-outcome-failed' },
         });
-        expect(offered).toEqual([0, 1, 1]);
+        expect(offered).toEqual([[0], [1, 2], [1, 2]]);
         expect(
           db
             .select()
