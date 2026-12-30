@@ -4,6 +4,7 @@ import * as Schema from 'effect/Schema';
 
 import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
 import { guardFacts } from '../actor/Unrecorded.ts';
+import { authoredSystemActors } from '../declaration/subscriptions.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
 import { resolveModels } from '../models/selectionModels.ts';
@@ -50,15 +51,17 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     if (!Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity)) {
       return yield* makeZerospinError('service-command-claims-invalid');
     }
+    // Subscription grants augment the System Actor, but its guards keep their declared query shape.
+    const guardDb = authoredSystemActors.get(actor)?.db ?? actor.db;
     yield* runAuthoredCallback({
       program: Effect.suspend(
         () =>
           actor.guards[contract.commandName]?.({
             db: makeContractReadDb({
               db,
-              models: actor.db.models,
+              models: guardDb.models,
               aggregateModels,
-              queryDb: actor.db,
+              queryDb: guardDb,
             }),
             payload,
             ...(actor.authentication

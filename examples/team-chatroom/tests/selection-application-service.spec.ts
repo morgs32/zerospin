@@ -104,7 +104,7 @@ const invitation = {
 
 describe('Users directory history', () => {
   it.effect(
-    'applies one multi-model command per input and replays a read at its original position after branching',
+    'applies one multi-model command per input and replays the read at its original position with a flat System guard',
     () =>
       Effect.gen(function* () {
         const db = yield* openHarnessDb(serviceChainDbConfig);
