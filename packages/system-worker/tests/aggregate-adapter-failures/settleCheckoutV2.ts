@@ -2,8 +2,8 @@ import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { prefixId } from '@zerospin/core/models/prefixId';
 import * as Effect from 'effect/Effect';
 
-import { stableOlderRelease } from './checkoutV1.ts';
 import { checkoutStatusV1 } from './checkoutStatusV1.ts';
+import { stableOlderRelease } from './checkoutV1.ts';
 
 export const settleCheckoutV2 = upgradeContract({
   from: stableOlderRelease.contracts.settleCheckout,

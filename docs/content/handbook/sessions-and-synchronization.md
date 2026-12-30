@@ -39,15 +39,15 @@ The following sequence applies to connected Sessions. In [Standalone browser
 Sessions](/handbook/session-hosts#execute-in-a-standalone-worker),
 `StandaloneAggregateNode.executeNext` commits the result locally without a Chain.
 
-| Boundary                     | Durable or local fact                                                                                                                            | What remains                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously | Node retention, canonical admission and execution                                           |
-| Node retention               | The Session installed a matching `nodeId`, `nodeIndex` and `pushIndex` for the original `sessionId` and `sessionIndex`                           | AggregateChain or ServiceChain admission and canonical execution                            |
-| Canonical admission          | AggregateChain or ServiceChain retained the admitted command at its assigned `aggregateIndex` or `serviceIndex`                                  | AggregateVersionRepo or ServiceVersionRepo execution                                        |
-| Execution commit             | AggregateVersionRepo or ServiceVersionRepo committed model changes and complete pending publication                                              | Publication to the VersionChain and return of the original `outcome` to the admitting Chain |
+| Boundary                     | Durable or local fact                                                                                                                                              | What remains                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously                   | Node retention, canonical admission and execution                                           |
+| Node retention               | The Session installed a matching `nodeId`, `nodeIndex` and `pushIndex` for the original `sessionId` and `sessionIndex`                                             | AggregateChain or ServiceChain admission and canonical execution                            |
+| Canonical admission          | AggregateChain or ServiceChain retained the admitted command at its assigned `aggregateIndex` or `serviceIndex`                                                    | AggregateVersionRepo or ServiceVersionRepo execution                                        |
+| Execution commit             | AggregateVersionRepo or ServiceVersionRepo committed model changes and complete pending publication                                                                | Publication to the VersionChain and return of the original `outcome` to the admitting Chain |
 | Evaluated history            | AggregateVersionChain or ServiceVersionChain retained the evaluated command with `outcome._tag`, `outcome.success` or `outcome.failure`, and `outcome.finalizedAt` | Each release can record a different replay result                                           |
-| Original `outcome` retention | AggregateChain or ServiceChain retained the original execution's `outcome`                                                                       | Each continuation or destination command has its own later `outcome`                        |
-| Selected view installation   | The session installed a coherent Node view with applicable same-ID final resolutions                                                             | The UI still interprets explicit domain progress                                            |
+| Original `outcome` retention | AggregateChain or ServiceChain retained the original execution's `outcome`                                                                                         | Each continuation or destination command has its own later `outcome`                        |
+| Selected view installation   | The session installed a coherent Node view with applicable same-ID final resolutions                                                                               | The UI still interprets explicit domain progress                                            |
 
 After execution commits, publication to the VersionChain and acknowledgement
 to the admitting Chain can happen in either order. Only the original execution's
@@ -66,10 +66,10 @@ The admitting Chain assigns `id` on first admission. The row keeps its Session
 pair when the ID arrives and when another Session reads it. A direct command
 has an ID and no Session pair.
 
-| What the row shows   | What it proves                                                                                                                      |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `outcome: null`      | The reader has no definitive result yet. A retry or missing reply can leave the row here.                                           |
-| `phase: 'admission'` | The Node retained a terminal refusal locally. The producer blocks further staging. There is no Chain position or finalization time. |
+| What the row shows   | What it proves                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `outcome: null`      | The reader has no definitive result yet. A retry or missing reply can leave the row here.                                                                     |
+| `phase: 'admission'` | The Node retained a terminal refusal locally. The producer blocks further staging. There is no Chain position or finalization time.                           |
 | `phase: 'execution'` | The addressed release executed the command. Read `finalizedAt` and check `_tag` for `success` or `failure`. A business decline can be a successful execution. |
 
 Connected Sessions share [original executions](/handbook/command-lifecycle#publish-private-command-history)

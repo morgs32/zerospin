@@ -354,6 +354,8 @@ describe('Aggregate selection backlog', () => {
         }),
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
+    // Filling the full 64-commit window can take over five seconds in CI.
+    15000,
   );
 
   it.effect(

@@ -129,7 +129,9 @@ describe('Initial selection replacement across source versions', () => {
           aggregateRelease: isolatedOrganization,
           row: {
             ...initialCommand,
-            ...key,
+            aggregateName: key.aggregateName,
+            aggregateId: key.aggregateId,
+            aggregateVersion: key.aggregateVersion,
             aggregateIndex: 1,
             commandName: selectionCommandName(binding.namespace),
             payload: yield* encodeSelectionPayload(
@@ -197,7 +199,9 @@ describe('Initial selection replacement across source versions', () => {
               commitWithRecovery: identity,
               row: {
                 ...initial,
-                ...key,
+                aggregateName: key.aggregateName,
+                aggregateId: key.aggregateId,
+                aggregateVersion: key.aggregateVersion,
                 id: previous ? 'cmd_first' : 'cmd_second',
                 aggregateIndex: release.version,
                 contractVersion: binding.aggregateVersion,
@@ -229,11 +233,16 @@ describe('Initial selection replacement across source versions', () => {
             ).toMatchObject([{ id: 'pro_alice' }]);
           } else {
             // Organization V1 shares the command history but still reads Users V1.
+            const {
+              dispositionChainHash: _hash,
+              operations: _ops,
+              ...admitted
+            } = result;
             const replayed = yield* materializeAggregate(original, {
               key: { ...key, aggregateVersion: 1 },
               aggregateRelease: organization,
               ...replay,
-              row: result,
+              row: admitted,
             });
             expect(replayed?.outcome).toMatchObject({
               _tag: 'Failure',
@@ -328,7 +337,8 @@ describe('Initial selection replacement across source versions', () => {
           serviceRelease: isolatedUsers,
           row: {
             ...initialCommand,
-            ...key,
+            serviceName: key.serviceName,
+            serviceVersion: key.serviceVersion,
             serviceIndex: 1,
             commandName: selectionCommandName(binding.namespace),
             payload: yield* encodeSelectionPayload(
@@ -541,7 +551,9 @@ describe('Initial selection replacement across source versions', () => {
             mode: 'original',
             commitWithRecovery: identity,
             row: {
-              ...red.source,
+              aggregateName: red.source.aggregateName,
+              aggregateId: red.source.aggregateId,
+              aggregateVersion: red.source.aggregateVersion,
               id: `cmd_${userId}`,
               aggregateIndex,
               ...inviteeSession(red.source.aggregateId, userId),

@@ -773,12 +773,7 @@ describe('Game ownership', () => {
   it.effect.each([
     {
       name: 'System',
-      principal: {
-        kind: 'actor' as const,
-        actorName: 'system' as const,
-        actorVersion: 1,
-        origin: 'system' as const,
-      },
+      principal: { kind: 'system' as const, origin: 'system' as const },
       code: denied,
     },
     { name: 'Agent', principal: agent, code: denied },

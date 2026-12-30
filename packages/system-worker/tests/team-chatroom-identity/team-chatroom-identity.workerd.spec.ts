@@ -612,21 +612,23 @@ it('refuses to open when the welcome conflicts with an existing message', async 
     failure: { code: 'aggregate-authorization-failed' },
   });
   const history = await teamHistory(aggregateId);
-  const command = await history.getEvaluatedCommand({ aggregateIndex: 3 });
-  expect(command.result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      commandName: 'sendMessage',
-      kind: 'system',
-      origin: 'system',
-      operations: [],
-      outcome: {
-        _tag: 'Failure',
-        failure: { code: 'message-id-conflict' },
-      },
+  // The refusal can return while the evaluated command is still in the outbox.
+  const command = await vi.waitUntil(async () => {
+    const { result } = await history.getEvaluatedCommand({ aggregateIndex: 3 });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    return result.success;
+  }, 5000);
+  expect(command).toMatchObject({
+    commandName: 'sendMessage',
+    kind: 'system',
+    origin: 'system',
+    operations: [],
+    outcome: {
+      _tag: 'Failure',
+      failure: { code: 'message-id-conflict' },
     },
   });
-});
+}, 10000);
 
 /*
  * 1. Give Alice and Bob different originals with the same filename.
@@ -997,14 +999,20 @@ it('binds Session and direct Team senders and copies only from the verified owne
 
   // 4 — Neither a peer's position nor a direct send resolves a Session command.
   const history = await teamHistory(aggregateId);
-  const { result } = await history.getEvaluatedCommandPage({ afterIndex: 0 });
-  if (result._tag === 'Failure') expect.fail(result.failure.message);
-  const sends = result.success.rows.filter(
-    row => row.commandName === 'sendMessage',
-  );
+  const rows = await vi.waitUntil(async () => {
+    const { result } = await history.getEvaluatedCommandPage({ afterIndex: 0 });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    const rows = result.success.rows;
+    if (
+      rows.filter(row => row.commandName === 'finishAttachment').length >= 5
+    ) {
+      return rows;
+    }
+  }, 5000);
+  const sends = rows.filter(row => row.commandName === 'sendMessage');
   expect(sends).toHaveLength(5);
   expect(
-    result.success.rows.filter(row => row.commandName === 'finishAttachment'),
+    rows.filter(row => row.commandName === 'finishAttachment'),
   ).toHaveLength(5);
   const snapshots = await Promise.all(
     readers.map(({ session, nodeId }) => readTeamSnapshot(session, nodeId)),

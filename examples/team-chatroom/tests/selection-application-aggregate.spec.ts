@@ -279,6 +279,7 @@ describe('Organization profile history', () => {
           } else {
             expect(executed.outcome._tag).toBe('Success');
           }
+          const finalized = { ...row, outcome: executed.outcome };
           // A rebuild re-evaluates the guard at this position. Restoring
           // the original release applies its retained operations instead.
           const evaluated = yield* materializeCommandTx(replay, {
@@ -286,7 +287,7 @@ describe('Organization profile history', () => {
             aggregateRelease: rebuiltOrganizationV2,
             mode: 'replay',
             commitWithRecovery: identity,
-            row: executed,
+            row: finalized,
             retainedCommand: null,
           });
           expect(evaluated?.outcome).toEqual(executed.outcome);
@@ -295,7 +296,7 @@ describe('Organization profile history', () => {
             aggregateRelease: organization,
             mode: 'replay',
             commitWithRecovery: identity,
-            row: executed,
+            row: finalized,
             retainedCommand: executed,
           });
           for (const db of [original, replay, restored]) {
