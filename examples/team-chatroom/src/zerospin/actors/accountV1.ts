@@ -8,12 +8,12 @@ import { respondToInvitationV1 } from '../contracts/respondToInvitationV1.ts';
 import { addressV1 } from '../models/addressV1.ts';
 import { emailCheckV1 } from '../models/emailCheckV1.ts';
 import { invitationActionV1 } from '../models/invitationActionV1.ts';
-import { teamInvitations } from '../models/teamInvitations.ts';
+import { subscribedTeamInvitation } from '../models/subscribedTeamInvitation.ts';
 
 const db = sdk.makeQueryDbVersion({
   models: {
     address: addressV1,
-    teamInvitations_teamInvitation: teamInvitations.teamInvitation,
+    teamInvitations_teamInvitation: subscribedTeamInvitation,
     emailCheck: emailCheckV1,
     invitationAction: invitationActionV1,
   },
@@ -41,20 +41,17 @@ export const accountV1 = server.makeActor({
     invitationAction: db.findMany(invitationActionV1, {
       where: { userId: { eq: userId } },
     }),
-    teamInvitations_teamInvitation: db.findMany(
-      teamInvitations.teamInvitation,
-      {
-        where: {
-          OR: [
-            { targetUserId: { eq: userId } },
-            { respondedByUserId: { eq: userId } },
-            {
-              status: { eq: 'pending' },
-              RAW: row => sql`${row.targetEmail} in (${verifiedEmails})`,
-            },
-          ],
-        },
+    teamInvitations_teamInvitation: db.findMany(subscribedTeamInvitation, {
+      where: {
+        OR: [
+          { targetUserId: { eq: userId } },
+          { respondedByUserId: { eq: userId } },
+          {
+            status: { eq: 'pending' },
+            RAW: row => sql`${row.targetEmail} in (${verifiedEmails})`,
+          },
+        ],
       },
-    ),
+    }),
   },
 });

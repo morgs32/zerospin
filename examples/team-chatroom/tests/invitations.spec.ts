@@ -145,11 +145,13 @@ it.effect(
       assert.isDefined(row);
       expect(row).toMatchObject({
         aggregateId: 'red',
-        resourceId: 'inv_offer',
-        targetEmail: 'bob@example.org',
-        requestedByUserId: 'alice',
-        responseActionId: null,
-        status: 'pending',
+        resource: {
+          id: 'inv_offer',
+          targetEmail: 'bob@example.org',
+          requestedByUserId: 'alice',
+          responseActionId: null,
+          status: 'pending',
+        },
       });
       expect(yield* systemApi.executeServiceQuery(addresses)).toEqual([]);
       emails.push('BOB@example.org');
@@ -174,7 +176,7 @@ it.effect(
         { userId: 'bob' },
       ]);
       expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { status: 'accepted', respondedByUserId: 'bob' },
+        { resource: { status: 'accepted', respondedByUserId: 'bob' } },
       ]);
       emails.length = 0;
       yield* push({ ...refresh, id: 'cmd_remove', pushIndex: 3 });
@@ -261,7 +263,7 @@ it.effect(
       });
       expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
       expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { status: 'pending' },
+        { resource: { status: 'pending' } },
       ]);
     }),
 );
@@ -304,34 +306,8 @@ it.effect.each(['revoked', 'expired'] as const)(
         { status: 'refused' },
       ]);
       expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { status: reason === 'revoked' ? 'revoked' : 'pending' },
+        { resource: { status: reason === 'revoked' ? 'revoked' : 'pending' } },
       ]);
-    }),
-);
-
-it.effect(
-  'rejects another account responding with the Team and invitation IDs',
-  () =>
-    Effect.gen(function* () {
-      const { push, flush, systemApi } = yield* setup;
-      yield* push(direct);
-      yield* flush();
-      const denied = yield* Effect.exit(
-        push({
-          ...responses,
-          id: 'cmd_wrong_account',
-          sessionIndex: 1,
-          pushIndex: 1,
-          claims: { identity: { userId: 'sam' }, claims: {} },
-          nodeId: 'node_sam',
-          sessionId: 'sesn_sam',
-          payload: { ...accept, userId: 'sam' },
-        }),
-      );
-      expect(Exit.findErrorOption(denied)).toMatchObject({
-        value: { code: 'invitation-unavailable' },
-      });
-      expect(yield* systemApi.executeServiceQuery(actions)).toEqual([]);
     }),
 );
 
@@ -352,7 +328,7 @@ it.effect(
       yield* flush();
       expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
       expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { status: 'declined', respondedByUserId: 'bob' },
+        { resource: { status: 'declined', respondedByUserId: 'bob' } },
       ]);
       expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
         { status: 'declined' },
@@ -363,7 +339,7 @@ it.effect(
 it.effect('keeps equal invitation IDs from different Teams separate', () =>
   Effect.gen(function* () {
     const { push, flush, systemApi } = yield* setup;
-    yield* push(invite);
+    yield* push(direct);
     yield* push({
       ...provision,
       aggregateId: 'blue',
@@ -386,11 +362,46 @@ it.effect('keeps equal invitation IDs from different Teams separate', () =>
       nodeId: 'node_blue',
       payload: { ...direct.payload, role: 'admin' },
     });
+    // Delivery time must not replace either invitation's source timestamps.
+    yield* TestClock.adjust('1 second');
     yield* flush();
     const rows = yield* systemApi.executeServiceQuery(offers);
     expect(rows).toHaveLength(2);
-    expect(new Set(rows.map(row => row.id)).size).toBe(2);
-    expect(rows.map(row => row.resourceId)).toEqual(['inv_offer', 'inv_offer']);
+    for (const aggregateId of ['red', 'blue']) {
+      const source = yield* systemApi.executeAggregateQuery({
+        ...team,
+        aggregateId,
+        query: teamDb.findFirst(teamV2.models.teamInvitation),
+      });
+      expect(source).toMatchObject({
+        id: 'inv_offer',
+        targetUserId: 'bob',
+        requestedByUserId: 'alice',
+        responseActionId: null,
+      });
+      expect(rows).toContainEqual({
+        aggregateId,
+        resource: { ...source, modelName: 'teamInvitation', version: 1 },
+      });
+    }
+
+    const denied = yield* Effect.exit(
+      push({
+        ...responses,
+        id: 'cmd_wrong_account',
+        sessionIndex: 1,
+        pushIndex: 1,
+        claims: { identity: { userId: 'sam' }, claims: {} },
+        nodeId: 'node_sam',
+        sessionId: 'sesn_sam',
+        payload: { ...decision, teamId: 'blue', userId: 'sam' },
+      }),
+    );
+    expect(Exit.findErrorOption(denied)).toMatchObject({
+      value: { code: 'invitation-unavailable' },
+    });
+    expect(yield* systemApi.executeServiceQuery(actions)).toEqual([]);
+
     yield* push({
       ...responses,
       id: 'cmd_join_blue',
@@ -414,11 +425,35 @@ it.effect('keeps equal invitation IDs from different Teams separate', () =>
       }),
     };
     expect(yield* systemApi.executeAggregateQuery(admins)).toHaveLength(1);
-    expect(yield* systemApi.executeServiceQuery(offers)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ aggregateId: 'red', status: 'pending' }),
-        expect.objectContaining({ aggregateId: 'blue', status: 'accepted' }),
-      ]),
+    const updated = yield* systemApi.executeServiceQuery(offers);
+    expect(updated).toContainEqual(rows.find(row => row.aggregateId === 'red'));
+    expect(
+      updated.find(row => row.aggregateId === 'blue')?.resource,
+    ).toMatchObject({
+      id: 'inv_offer',
+      responseActionId: decision.actionId,
+      respondedByUserId: 'bob',
+      status: 'accepted',
+    });
+
+    yield* push({
+      ...responses,
+      id: 'cmd_decline_red',
+      sessionIndex: 2,
+      pushIndex: 2,
+      payload: { ...accept, actionId: 'iva_decline_red', action: 'decline' },
+    });
+    yield* flush();
+    const answered = yield* systemApi.executeServiceQuery(offers);
+    expect(
+      answered.find(row => row.aggregateId === 'red')?.resource,
+    ).toMatchObject({
+      id: 'inv_offer',
+      responseActionId: 'iva_decline_red',
+      status: 'declined',
+    });
+    expect(answered).toContainEqual(
+      updated.find(row => row.aggregateId === 'blue'),
     );
   }),
 );
@@ -493,7 +528,7 @@ it.effect(
         }),
       ).toEqual([]);
       expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { status: 'accepted', respondedByUserId: 'bob' },
+        { resource: { status: 'accepted', respondedByUserId: 'bob' } },
       ]);
     }),
 );
@@ -516,7 +551,7 @@ it.effect('refuses a second recipient for an existing invitation ID', () =>
     });
     yield* flush();
     expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-      { targetUserId: 'bob', status: 'pending' },
+      { resource: { targetUserId: 'bob', status: 'pending' } },
     ]);
   }),
 );

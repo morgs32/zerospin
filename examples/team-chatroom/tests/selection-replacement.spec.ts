@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
 import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
@@ -8,6 +9,7 @@ import {
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
+import { makeQueryDbVersion } from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
@@ -185,10 +187,11 @@ describe('Initial selection replacement across source versions', () => {
             db.insert(membership.drizzleSchema)
               .values(
                 yield* membership.table.encodeRow({
-                  id: `mem_${aggregateId.length}:${aggregateId}mem_${userId}`,
+                  id: membership.whereSource({
+                    aggregateId,
+                    id: `mem_${userId}`,
+                  }).id.eq,
                   userId,
-                  aggregateId,
-                  resourceId: `mem_${userId}`,
                   ...timestamp,
                 }),
               )
@@ -240,20 +243,22 @@ describe('Initial selection replacement across source versions', () => {
         });
         assert.isDefined(result);
         expect(result.outcome._tag).toBe('Success');
-        expect(result.operations).toMatchObject([
-          { operationName: 'delete', resourceId: 'mem_3:redmem_bob' },
-        ]);
+        expect(result.operations).toMatchObject([{ operationName: 'delete' }]);
+        const members = yield* executeQuerySelection({
+          db,
+          models,
+          selection: makeQueryDbVersion({
+            models: directorySearchV1.models,
+          }).findMany(membership),
+        });
         expect(
-          db
-            .select()
-            .from(membership.drizzleSchema)
-            .all()
-            .map(row => row.id)
+          members
+            .map(({ aggregateId, resource }) => [aggregateId, resource.id])
             .sort(),
         ).toEqual([
-          'mem_3:redmem_alice',
-          'mem_4:bluemem_alice',
-          'mem_4:bluemem_bob',
+          ['blue', 'mem_alice'],
+          ['blue', 'mem_bob'],
+          ['red', 'mem_alice'],
         ]);
 
         const rebuilt = yield* open;

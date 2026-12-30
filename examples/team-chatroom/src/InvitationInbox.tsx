@@ -11,7 +11,7 @@ import {
 import { InvitationRow } from './InvitationRow.tsx';
 import { emailCheckV1 } from './zerospin/models/emailCheckV1.ts';
 import { invitationActionV1 } from './zerospin/models/invitationActionV1.ts';
-import { teamInvitations } from './zerospin/models/teamInvitations.ts';
+import { subscribedTeamInvitation } from './zerospin/models/subscribedTeamInvitation.ts';
 import { usersSession } from './zerospin/usersSession.ts';
 
 const responseLabel = {
@@ -37,7 +37,7 @@ export function InvitationInbox(props: {
   const { data: invitations } = useLiveQuery({
     session,
     query: db =>
-      db.findMany(teamInvitations.teamInvitation, {
+      db.findMany(subscribedTeamInvitation, {
         orderBy: { createdAt: 'desc' },
       }),
   });
@@ -72,17 +72,17 @@ export function InvitationInbox(props: {
   // Responses belong to this user even when the matching email or offer disappears.
   const responses = actions.map(action => ({
     action,
-    invitation: invitations.find(
+    offer: invitations.find(
       offer =>
         offer.aggregateId === action.teamId &&
-        offer.resourceId === action.invitationId,
+        offer.resource.id === action.invitationId,
     ),
   }));
   const offers = invitations.filter(
     offer =>
       !responses.some(
-        ({ action, invitation }) =>
-          invitation?.id === offer.id &&
+        ({ action, offer: answered }) =>
+          answered === offer &&
           action.status !== 'refused' &&
           action.status !== 'failed',
       ),
@@ -108,11 +108,11 @@ export function InvitationInbox(props: {
       )}
       {!checking && offers.length === 0 && <p>No new invitations.</p>}
       <ul>
-        {offers.map(invitation => (
+        {offers.map(({ aggregateId, resource: invitation }) => (
           <InvitationRow
-            key={invitation.id}
+            key={JSON.stringify([aggregateId, invitation.id])}
             invitation={invitation}
-            title={'Team ' + invitation.aggregateId}
+            title={'Team ' + aggregateId}
           >
             <div className="responses">
               {(['accept', 'decline'] as const).map(action => (
@@ -126,8 +126,8 @@ export function InvitationInbox(props: {
                       session,
                       contractName: 'respondToInvitation',
                       payload: {
-                        teamId: invitation.aggregateId,
-                        invitationId: invitation.resourceId,
+                        teamId: aggregateId,
+                        invitationId: invitation.id,
                         actionId: makeServiceSessionModelId({
                           session,
                           model: invitationActionV1,
@@ -146,11 +146,11 @@ export function InvitationInbox(props: {
       </ul>
       {actions.length > 0 && <h2>Your responses</h2>}
       <ul aria-live="polite">
-        {responses.map(({ action, invitation }) => (
+        {responses.map(({ action, offer }) => (
           <li className="invitation" key={action.id}>
             <div>
               <strong>Team {action.teamId}</strong>
-              {invitation && ' · ' + invitation.role}
+              {offer && ' · ' + offer.resource.role}
               <small>{responseLabel[action.status]}</small>
             </div>
             {action.status === 'accepted' && (

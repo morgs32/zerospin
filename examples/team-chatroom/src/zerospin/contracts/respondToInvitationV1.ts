@@ -8,7 +8,7 @@ import {
   invitationAction,
   invitationActionV1,
 } from '../models/invitationActionV1.ts';
-import { teamInvitations } from '../models/teamInvitations.ts';
+import { subscribedTeamInvitation } from '../models/subscribedTeamInvitation.ts';
 
 import { applyAction } from './applyAction.ts';
 import {
@@ -37,15 +37,8 @@ export const respondToInvitationV1 = sdk.makeContract({
     ...emailCheckModels,
     address: { model: addressV1, fields: ['userId'] },
     teamInvitations_teamInvitation: {
-      model: teamInvitations.teamInvitation,
-      fields: [
-        'aggregateId',
-        'resourceId',
-        'targetEmail',
-        'targetUserId',
-        'status',
-        'expiresAt',
-      ],
+      model: subscribedTeamInvitation,
+      fields: ['targetEmail', 'targetUserId', 'status', 'expiresAt'],
     },
     invitationAction: {
       model: invitationActionV1,
@@ -80,8 +73,11 @@ export const respondToInvitationV1 = sdk.makeContract({
         message: 'This response ID has already been used.',
       });
     }
-    const offer = yield* db.findFirst(teamInvitations.teamInvitation, {
-      where: { aggregateId: { eq: teamId }, resourceId: { eq: invitationId } },
+    const offer = yield* db.findFirst(subscribedTeamInvitation, {
+      where: subscribedTeamInvitation.whereSource({
+        aggregateId: teamId,
+        id: invitationId,
+      }),
     });
     const now = yield* Clock.currentTimeMillis;
     const address = offer?.targetEmail
