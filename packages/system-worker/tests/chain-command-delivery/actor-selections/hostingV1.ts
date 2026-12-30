@@ -8,8 +8,9 @@ import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 import { hostingEditorV1 } from './hostingEditorV1.ts';
 import { hostingMemberV1 } from './hostingMemberV1.ts';
 import { organizationExportV1 } from './organizationExportV1.ts';
+import { serviceTransferOwnershipV1 } from './serviceTransferOwnershipV1.ts';
 import { serviceTransferV1 } from './serviceTransferV1.ts';
-import { changeOwner } from './transferRepository.ts';
+import { changeOwner, changeOwnerAfterRename } from './transferRepository.ts';
 
 export const hostingV1 = makeService({
   definition: { name: 'hosting' },
@@ -22,6 +23,13 @@ export const hostingV1 = makeService({
   },
   actors: { editor: hostingEditorV1, member: hostingMemberV1 },
   extensions: {
-    transfer: makeServiceContractExtension(serviceTransferV1, changeOwner),
+    transfer: makeServiceContractExtension(
+      serviceTransferV1,
+      changeOwnerAfterRename,
+    ),
+    transferOwnership: makeServiceContractExtension(
+      serviceTransferOwnershipV1,
+      changeOwner,
+    ),
   },
 });

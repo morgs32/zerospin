@@ -4,11 +4,13 @@ import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
 import { makeCommittedContractReads } from '@zerospin/browser/StandaloneNode/makeCommittedContractReads';
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import {
   makeAggregate,
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
@@ -37,6 +39,7 @@ import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makePredicateDependencies } from '@zerospin/core/models/reads/predicateDependencies';
 import { defineService } from '@zerospin/core/service/defineService';
@@ -888,6 +891,244 @@ describe('Aggregate Session staging', () => {
           metadata: [{ ...aggregateMetadata, lastSessionIndex: lastIndex }],
         });
         expect(db.values(sql`PRAGMA foreign_key_check`)).toEqual([]);
+      }),
+  );
+});
+
+describe('Aggregate Actor Session staging', () => {
+  const { commands, sessionMetadata } = aggregateSessionRepoDbConfig.schema;
+  const open = Effect.gen(function* () {
+    const edit = makeContract({
+      definition: defineAggregateContract('edit'),
+      version: 1,
+      payload: {
+        id: primitives.id({ abbreviation: 'ent' }),
+        note: primitives.text({ nullable: true }),
+      },
+      operations: {
+        update: entryV1.operations.update,
+        remove: entryV1.operations.delete,
+      },
+      program: ({ payload, operations }) =>
+        payload.note === null
+          ? operations.remove({ resourceId: payload.id })
+          : operations.update({
+              resourceId: payload.id,
+              attributes: { note: payload.note },
+            }),
+    });
+    const reads = {
+      where: { folder: { label: 'Old' } },
+      orderBy: { note: 'desc' },
+      limit: 1,
+      with: { folder: true },
+    } as const;
+    const guarded: unknown[] = [];
+    const markNext = makeContract({
+      definition: defineAggregateContract('markNext'),
+      version: 1,
+      payload: {},
+      result: Schema.Array(Schema.String),
+      models: {
+        folder: { model: folderV1, fields: ['label'] },
+        entry: { model: entryV1, fields: ['folderId', 'note'] },
+      },
+      operations: { mark: entryV1.operations.update },
+      guard: Effect.fn(function* ({ db }) {
+        guarded.push(...(yield* db.findMany(entryV1, reads)));
+      }),
+      program: Effect.fn(function* ({ db, operations }) {
+        const [entry] = yield* db.findMany(entryV1, reads);
+        if (!entry) return [];
+        yield* operations.mark({
+          resourceId: entry.id,
+          attributes: { note: 'marked' },
+        });
+        return Object.keys(entry).sort();
+      }),
+    });
+    const transfer = makeContract({
+      definition: defineAggregateContract('transfer'),
+      version: 1,
+      payload: { destination: primitives.id({ abbreviation: 'fld' }) },
+    });
+    const transferExtension = makeAggregateContractExtension(transfer, {
+      models: { entry: { model: entryV1, fields: ['folderId'] } },
+      operations: { move: entryV1.operations.move },
+      program: Effect.fn(function* ({ db, operations, payload }) {
+        const entry = yield* db.findFirstOrThrow(entryV1, {
+          where: { id: originalEntry.id },
+        });
+        yield* operations.move({
+          resourceId: entry.id,
+          property: 'folderId',
+          prevId: entry.folderId,
+          nextId: payload.destination,
+        });
+      }),
+    });
+    const identity = makeIdentity({ userId: primitives.text() });
+    const dbVersion = makeQueryDbVersion({ models });
+    const actor = makeActor({
+      definition: defineAggregateActor({ name: 'member' }),
+      version: 1,
+      authentication: {
+        identity,
+        credentialsSchema: Schema.String,
+        authenticate: ({ credentials }) =>
+          Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+      },
+      db: dbVersion,
+      exposedModels: models,
+      session: {},
+      contracts: { edit, markNext, transfer },
+      selections: {
+        folder: dbVersion.findMany(folderV1),
+        entry: dbVersion.findMany(entryV1, {
+          where: { note: { ne: 'private' } },
+        }),
+      },
+    });
+    const staging = makeAggregate({
+      definition: defineAggregate({ name: 'staging' }),
+      version: 1,
+      models,
+      actors: { member: actor },
+      extensions: { transfer: transferExtension },
+    });
+    const system = makeSystem({
+      name: 'staging',
+      aggregates: { staging: { releases: { 1: staging } } },
+      services: {},
+    });
+    const sessionDefinition = makeAggregateSessionDefinition<typeof system>()({
+      ...entriesSession,
+      identity,
+      contracts: actor.contracts,
+    });
+    const db = yield* openReplica(models, aggregateSessionRepoDbConfig.tables);
+    for (const folder of [oldFolder, newFolder]) {
+      db.insert(folderV1.drizzleSchema)
+        .values(yield* folderV1.table.encodeRow(folder))
+        .run();
+    }
+    // The selected snapshot includes both folders and omits private entries.
+    for (const entry of [
+      { ...originalEntry, id: 'ent_first' as const, note: 'b' },
+      { ...originalEntry, note: 'a' },
+      {
+        ...originalEntry,
+        id: 'ent_other' as const,
+        folderId: newFolder.id,
+        note: 'zz-other',
+      },
+    ]) {
+      db.insert(entryV1.drizzleSchema)
+        .values(yield* entryV1.table.encodeRow(entry))
+        .run();
+    }
+    db.insert(sessionMetadata).values(aggregateMetadata).run();
+    const initialized = yield* makeInitializedAggregateSession({
+      db,
+      sessionDefinition,
+      admitted,
+    });
+    return { db, initialized, edit, markNext, guarded, transfer };
+  });
+
+  it.effect(
+    'reads the pending edit within projected, ordered relation results',
+    () =>
+      Effect.gen(function* () {
+        const { db, initialized, edit, markNext, guarded } = yield* open;
+        yield* stageAggregateSessionCommandTx(db, {
+          initialized,
+          contractName: 'edit',
+          contract: edit,
+          payload: { id: originalEntry.id, note: 'z-pending' },
+        }).pipe(withCuidFactory);
+        const staged = yield* stageAggregateSessionCommandTx(db, {
+          initialized,
+          contractName: 'markNext',
+          contract: markNext,
+          payload: {},
+        }).pipe(withCuidFactory);
+        expect(guarded).toEqual([
+          {
+            id: originalEntry.id,
+            note: 'z-pending',
+            folderId: oldFolder.id,
+            folder: { id: oldFolder.id, label: 'Old' },
+          },
+        ]);
+        expect(staged.stagingOutcome.result).toEqual([
+          'folder',
+          'folderId',
+          'id',
+          'note',
+        ]);
+        expect(
+          readGraph(db).entries.sort((a, b) => a.id.localeCompare(b.id)),
+        ).toMatchObject([
+          { id: 'ent_first', note: 'b' },
+          { id: 'ent_one', note: 'marked' },
+          { id: 'ent_other', note: 'zz-other' },
+        ]);
+      }),
+  );
+
+  it.effect.each([
+    { operation: 'update', note: 'edited' },
+    { operation: 'delete', note: null },
+  ])('refuses a missing replica row on explicit $operation', ({ note }) =>
+    Effect.gen(function* () {
+      const { db, initialized, edit } = yield* open;
+      const before = readGraph(db);
+      const refused = yield* stageAggregateSessionCommandTx(db, {
+        initialized,
+        contractName: 'edit',
+        contract: edit,
+        payload: { id: 'ent_missing', note },
+      }).pipe(withCuidFactory, Effect.exit);
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'operation-row-not-found' },
+      });
+      expect(readGraph(db)).toEqual(before);
+      expect(db.select().from(commands).all()).toEqual([]);
+      expect(db.select().from(sessionMetadata).get()).toEqual(
+        aggregateMetadata,
+      );
+    }),
+  );
+
+  it.effect(
+    'stages an extension-only transfer without changing the replica',
+    () =>
+      Effect.gen(function* () {
+        const { db, initialized, transfer } = yield* open;
+        const before = readGraph(db);
+        const staged = yield* stageAggregateSessionCommandTx(db, {
+          initialized,
+          contractName: 'transfer',
+          contract: transfer,
+          payload: { destination: newFolder.id },
+        }).pipe(withCuidFactory);
+        expect(staged).toMatchObject({
+          sessionIndex: 1,
+          commandName: 'transfer',
+        });
+        expect(readGraph(db)).toEqual(before);
+        const retained = db.select().from(commands).all();
+        expect(retained).toHaveLength(1);
+        expect(
+          yield* aggregateSessionRepoDbConfig.tables.commands.decodeRow(
+            retained[0],
+          ),
+        ).toMatchObject({
+          sessionIndex: 1,
+          commandName: 'transfer',
+          inverseOperations: [],
+        });
       }),
   );
 });

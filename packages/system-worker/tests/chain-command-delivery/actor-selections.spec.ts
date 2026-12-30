@@ -3,6 +3,8 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
+import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
+import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
@@ -27,6 +29,8 @@ import { applyEvaluatedCommandsTx as projectAggregate } from '../../src/aggregat
 import { resolveAggregateProjectionView } from '../../src/aggregateProjection/resolveAggregateProjectionView.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx as materializeAggregate } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
+import { admitService } from '../../src/ServiceApi/admit/admitService/admitService.ts';
+import { genesisDispositionChainHash as genesisServiceDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { applyEvaluatedCommandsTx as projectService } from '../../src/serviceProjection/applyEvaluatedCommandsTx.ts';
 import { serviceProjectionDbConfig } from '../../src/serviceProjection/serviceProjectionDbConfig.ts';
 import { organizationV1 } from '../declarations/models/organizationV1.ts';
@@ -91,8 +95,9 @@ const original = {
 const seed = Effect.fn('seedRepositories')(function* (props: {
   db: IDb;
   admin: string;
+  repository?: boolean;
 }) {
-  const { db, admin } = props;
+  const { db, admin, repository = true } = props;
   const timestamps = { createdAt: new Date(0), updatedAt: new Date(0) };
   db.insert(organizationV1.drizzleSchema)
     .values(
@@ -114,6 +119,7 @@ const seed = Effect.fn('seedRepositories')(function* (props: {
       }),
     )
     .run();
+  if (!repository) return;
   db.insert(repositoryV1.drizzleSchema)
     .values(
       yield* repositoryV1.table.encodeRow({
@@ -125,23 +131,34 @@ const seed = Effect.fn('seedRepositories')(function* (props: {
     )
     .run();
 });
+const explicitEdits = [{ action: 'update' }, { action: 'delete' }] as const;
 describe('Actor selections during command execution', () => {
-  it.effect(
-    'Aggregate Actor writes give identical public refusals for hidden and absent rows',
-    () =>
+  it.effect.each(explicitEdits)(
+    'Aggregate Actor $action gives identical public refusals for hidden and absent rows',
+    ({ action }) =>
       Effect.gen(function* () {
+        const { identity, claims } = yield* authenticateAggregate({
+          ...aggregateAddress,
+          actorName: 'editor',
+          actorVersion: 1,
+          request: {
+            credentials: 'alice',
+            aggregateId: aggregateAddress.aggregateId,
+          },
+        });
         const results = [];
         for (const hidden of [false, true]) {
           const db = yield* openAggregate;
-          if (hidden) yield* seed({ db, admin: 'bob' });
+          yield* seed({ db, admin: 'bob', repository: hidden });
           const command = yield* materializeAggregate(db, {
             ...aggregateExecution,
             row: {
               ...original,
               ...aggregateAddress,
-              id: 'cmd_update',
+              id: 'cmd_edit',
               aggregateIndex: 1,
-              payload: JSON.stringify({ action: 'update' }),
+              claims: { identity, claims },
+              payload: JSON.stringify({ action }),
             },
           });
           expect(command?.outcome).toMatchObject({
@@ -158,22 +175,29 @@ describe('Actor selections during command execution', () => {
       }).pipe(Effect.provide(runtime)),
   );
 
-  it.effect(
-    'Service Actor writes give identical public refusals for hidden and absent rows',
-    () =>
+  it.effect.each(explicitEdits)(
+    'Service Actor $action gives identical public refusals for hidden and absent rows',
+    ({ action }) =>
       Effect.gen(function* () {
+        const { claims } = yield* admitService({
+          ...serviceAddress,
+          actorName: 'editor',
+          actorVersion: 1,
+          request: { credentials: 'alice' },
+        });
         const results = [];
         for (const hidden of [false, true]) {
           const db = yield* openService;
-          if (hidden) yield* seed({ db, admin: 'bob' });
+          yield* seed({ db, admin: 'bob', repository: hidden });
           const command = yield* materializeService(db, {
             ...serviceExecution,
             row: {
               ...original,
               ...serviceAddress,
-              id: 'cmd_update',
+              id: 'cmd_edit',
               serviceIndex: 1,
-              payload: JSON.stringify({ action: 'update' }),
+              claims,
+              payload: JSON.stringify({ action }),
             },
           });
           expect(command?.outcome).toMatchObject({
@@ -300,6 +324,25 @@ describe('Actor selections during command execution', () => {
     name: 'edited',
     fail: false,
   };
+  const allowedOwnershipTransfer = { destination: 'org_destination' };
+  const permitted = {
+    transfer: {
+      userId: 'alice',
+      payload: allowed,
+      failure: null,
+      name: 'edited',
+      result: ['id', 'name'],
+      operations: ['update', 'command', 'move'],
+    },
+    transferOwnership: {
+      userId: 'alice',
+      payload: allowedOwnershipTransfer,
+      failure: null,
+      name: 'first',
+      result: null,
+      operations: ['move'],
+    },
+  };
   const organizationExport = {
     ...direct,
     ...serviceAddress,
@@ -368,42 +411,58 @@ describe('Actor selections during command execution', () => {
   );
   const denials = [
     {
+      commandName: 'transfer',
       reason: 'an unauthorized source',
       userId: 'bob',
       payload: allowed,
       failure: 'guard',
     },
     {
+      commandName: 'transfer',
       reason: 'a closed destination',
       userId: 'alice',
       payload: { ...allowed, destination: 'org_source' },
       failure: 'guard',
     },
     {
+      commandName: 'transfer',
       reason: 'a hidden final row',
       userId: 'alice',
       payload: { ...allowed, name: 'hidden' },
       failure: 'operation-row-not-found',
     },
     {
+      commandName: 'transfer',
       reason: 'a failed extension move',
       userId: 'alice',
       payload: { ...allowed, fail: true },
       failure: 'operation-move-precondition-failed',
     },
+    {
+      commandName: 'transferOwnership',
+      reason: 'an unauthorized source',
+      userId: 'bob',
+      payload: allowedOwnershipTransfer,
+      failure: 'guard',
+    },
+    {
+      commandName: 'transferOwnership',
+      reason: 'a closed destination',
+      userId: 'alice',
+      payload: { destination: 'org_source' },
+      failure: 'guard',
+    },
   ] as const;
-  const permitted = { userId: 'alice', payload: allowed, failure: null };
   const transferDelta = {
     deleted: [{ modelName: 'repository', id: 'rep_one' }],
     upserted: [],
   };
-  /*
-   * 1. Predict the shared rename without the private organizations.
-   * 2. Replay over a refresh, then install the committed transfer.
-   */
-  it.effect(
-    'ServiceNode keeps the repository visible until the extension move is committed',
-    () =>
+  it.effect.each([
+    { commandName: 'transfer', optimisticRename: true },
+    { commandName: 'transferOwnership', optimisticRename: false },
+  ] as const)(
+    'Service Session stages $commandName without predicting the ownership move',
+    ({ commandName, optimisticRename }) =>
       Effect.gen(function* () {
         const context = yield* Effect.context<never>();
         const view = yield* Effect.acquireRelease(
@@ -424,40 +483,73 @@ describe('Actor selections during command execution', () => {
           name: 'first',
           createdAt: new Date(0),
           updatedAt: new Date(0),
-        };
-        // 1 — Only the shared rename is predictable.
-        view.rebuild([repository], []);
-        view.append({
-          kind: 'actor',
-          actorName: 'member',
-          actorVersion: 1,
-          serviceName: 'hosting',
-          commandName: 'transfer',
-          contractVersion: 1,
+        } as const;
+        const replica = yield* openHarnessDb(
+          makeResourceDbConfig({
+            models: repositorySession.models,
+            projected: true,
+            otherTables: serviceSessionRepoDbConfig.tables,
+          }),
+        );
+        replica
+          .insert(repositoryV1.drizzleSchema)
+          .values(yield* repositoryV1.table.encodeRow(repository))
+          .run();
+        replica
+          .insert(serviceSessionRepoDbConfig.schema.serviceSessionMetadata)
+          .values({
+            lastSessionIndex: 0,
+            afterNodeIndex: 0,
+            serviceIndex: 0,
+            dispositionChainHash: genesisServiceDispositionChainHash(),
+          })
+          .run();
+        const { payload, result } = permitted[commandName];
+        const { command: staged } = yield* stageServiceSessionCommandTx({
+          db: replica,
+          definition: repositorySession,
+          contract: repositorySession.contracts[commandName],
           claims: {
             identity: { userId: 'alice' },
             identityBindings: repositorySession.identityBindings,
           },
-          payload: JSON.stringify(allowed),
-          sessionName: 'repositories',
+          payload,
           sessionId: 'sesn_member',
+        });
+        expect(staged).toMatchObject({
+          commandName,
           sessionIndex: 1,
-          id: null,
+          stagingOutcome: { result },
+        });
+        const predicted = optimisticRename
+          ? {
+              ...repository,
+              name: 'edited',
+              updatedAt: new Date(staged.stagingOutcome.completedAt),
+            }
+          : repository;
+        const row = replica.select().from(repositoryV1.drizzleSchema).get();
+        expect(yield* repositoryV1.table.decodeRow(row)).toMatchObject({
+          id: predicted.id,
+          ownerId: predicted.ownerId,
+          name: predicted.name,
+          updatedAt: predicted.updatedAt,
+        });
+        view.rebuild([repository], []);
+        const optimisticDelta = view.append({
+          ...staged,
           nodeId: 'node_one',
           nodeIndex: 1,
           pushIndex: 1,
-          stagingOutcome: {
-            result: ['id', 'name'],
-            completedAt: new Date(1).toISOString(),
-          },
         });
-        const predicted = [
-          { ...repository, name: 'edited', updatedAt: new Date(1) },
-        ];
-        expect(view.snapshot()).toEqual(predicted);
-        // 2 — The repository leaves the selection with the committed move.
+        expect(optimisticDelta).toEqual({
+          upserted: optimisticRename ? [predicted] : [],
+          deleted: [],
+        });
+        expect(view.snapshot()).toEqual([predicted]);
+        // The repository leaves the selection with the committed move.
         view.reconcile([{ upserted: [repository], deleted: [] }], new Set());
-        expect(view.snapshot()).toEqual(predicted);
+        expect(view.snapshot()).toEqual([predicted]);
         expect(view.reconcile([transferDelta], new Set([1]))).toEqual(
           transferDelta,
         );
@@ -613,7 +705,7 @@ describe('Actor selections during command execution', () => {
   );
 
   it.effect.each(denials)(
-    'Aggregate rejects $reason, then commits a transfer that removes the repository from the projection',
+    'Aggregate $commandName rejects $reason, then removes the repository from the projection on success',
     denied =>
       Effect.gen(function* () {
         const { schema } = aggregateVersionRepoDbConfig;
@@ -627,15 +719,18 @@ describe('Actor selections during command execution', () => {
         yield* seed({ db, admin: 'alice' });
         yield* seed({ db: projection, admin: 'alice' });
         const { key } = aggregateExecution;
+        const { commandName } = denied;
+        const allowed = permitted[commandName];
         const rows = [];
         for (const [index, { userId, payload, failure }] of [
           denied,
-          permitted,
+          allowed,
         ].entries()) {
           const command = yield* materializeAggregate(db, {
             ...aggregateExecution,
             row: {
               ...direct,
+              commandName,
               actorAccess: { _tag: 'Authorized', access: {} },
               outcome: null,
               ...aggregateAddress,
@@ -664,14 +759,16 @@ describe('Actor selections during command execution', () => {
           } else {
             expect(command.outcome).toMatchObject({
               _tag: 'Success',
-              success: ['id', 'name'],
+              success: allowed.result,
             });
             expect(
               command.operations.map(operation => operation.operationName),
-            ).toEqual(['update', 'command', 'move']);
+            ).toEqual(allowed.operations);
             expect(
               db.select().from(repositoryV1.drizzleSchema).all(),
-            ).toMatchObject([{ name: 'edited', ownerId: 'org_destination' }]);
+            ).toMatchObject([
+              { name: allowed.name, ownerId: 'org_destination' },
+            ]);
           }
         }
         const range = yield* projectAggregate(projection, {
@@ -711,7 +808,7 @@ describe('Actor selections during command execution', () => {
   );
 
   it.effect.each(denials)(
-    'Service rejects $reason, then commits a transfer that removes the repository from the projection',
+    'Service $commandName rejects $reason, then removes the repository from the projection on success',
     denied =>
       Effect.gen(function* () {
         const { schema } = serviceVersionRepoDbConfig;
@@ -725,15 +822,18 @@ describe('Actor selections during command execution', () => {
         yield* seed({ db, admin: 'alice' });
         yield* seed({ db: projection, admin: 'alice' });
         const { key } = serviceExecution;
+        const { commandName } = denied;
+        const allowed = permitted[commandName];
         const rows = [];
         for (const [index, { userId, payload, failure }] of [
           denied,
-          permitted,
+          allowed,
         ].entries()) {
           const command = yield* materializeService(db, {
             ...serviceExecution,
             row: {
               ...direct,
+              commandName,
               actorAccess: { _tag: 'Authorized', access: {} },
               outcome: null,
               ...serviceAddress,
@@ -762,14 +862,16 @@ describe('Actor selections during command execution', () => {
           } else {
             expect(command.outcome).toMatchObject({
               _tag: 'Success',
-              success: ['id', 'name'],
+              success: allowed.result,
             });
             expect(
               command.operations.map(operation => operation.operationName),
-            ).toEqual(['update', 'command', 'move']);
+            ).toEqual(allowed.operations);
             expect(
               db.select().from(repositoryV1.drizzleSchema).all(),
-            ).toMatchObject([{ name: 'edited', ownerId: 'org_destination' }]);
+            ).toMatchObject([
+              { name: allowed.name, ownerId: 'org_destination' },
+            ]);
           }
         }
         yield* projectService(projection, {

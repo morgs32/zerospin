@@ -11,9 +11,10 @@ import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 
 import { accountEditorV1 } from './accountEditorV1.ts';
 import { accountMemberV1 } from './accountMemberV1.ts';
+import { aggregateTransferOwnershipV1 } from './aggregateTransferOwnershipV1.ts';
 import { aggregateTransferV1 } from './aggregateTransferV1.ts';
 import { employeeV1 } from './employeeV1.ts';
-import { changeOwner } from './transferRepository.ts';
+import { changeOwner, changeOwnerAfterRename } from './transferRepository.ts';
 
 export const accountV1 = makeAggregate({
   definition: accountAggregate,
@@ -32,6 +33,13 @@ export const accountV1 = makeAggregate({
   },
   extensions: {
     receiveCommand: receiveCommandExtensionV1,
-    transfer: makeAggregateContractExtension(aggregateTransferV1, changeOwner),
+    transfer: makeAggregateContractExtension(
+      aggregateTransferV1,
+      changeOwnerAfterRename,
+    ),
+    transferOwnership: makeAggregateContractExtension(
+      aggregateTransferOwnershipV1,
+      changeOwner,
+    ),
   },
 });

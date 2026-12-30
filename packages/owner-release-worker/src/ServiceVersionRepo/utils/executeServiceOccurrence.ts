@@ -30,7 +30,7 @@ import { resolveServiceExecution } from './resolveServiceExecution.js';
  * ServiceVersionRepo evaluates one command inside the materialization transaction.
  * The business savepoint covers both the contract and its extension.
  *
- * 1. Resolve the contract and apply its ordered output.
+ * 1. Evaluate the shared contract, then check its writes before and after application.
  * 2. Run the eligible extension on the resulting state.
  * 3. Classify the result after the savepoint closes.
  */
@@ -73,18 +73,18 @@ export const executeServiceOccurrence = makeFn(
           executionRelease,
           execution,
         );
-        const output = yield* prepareServiceOutput(
-          evaluated.operations,
-          occurrence,
-          executionRelease,
-          mode,
-        );
         const shared = {
           db: commandTx,
           selection: evaluated.selection,
           operations: evaluated.operations,
         };
         yield* checkActorWrites({ ...shared, phase: 'before' });
+        const output = yield* prepareServiceOutput(
+          evaluated.operations,
+          occurrence,
+          executionRelease,
+          mode,
+        );
         const { operations } = yield* applyServiceOutputTx(
           commandTx,
           output,

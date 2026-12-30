@@ -183,7 +183,10 @@ Browser validation makes the interface responsive, but a browser claim or local 
 ## Check shared writes before the extension
 
 For every Actor, including `system`, the shared guard and program read only
-selected rows and the fields listed in the contract's `models`. A direct call
+selected rows and the fields listed in the contract's `models`. A Session
+stages against its selected replica with earlier pending edits applied.
+Authoritative execution applies contract read filters to the Actor's selection
+after the selection's own ordering and limits. A direct call
 to a Session-eligible command has the same limits. A direct-only command can
 read a private model if the Actor selects it and the contract declares it.
 Actor guards can read canonical rows within the Actor's `db`.
@@ -202,9 +205,12 @@ Only then can a trusted extension run. It sees the shared writes and uses
 its own declared canonical fields and operations. The extension keeps `commandId`
 and the complete payload. It receives no claims or delivery metadata. For a repository transfer,
 the Actor guard checks source administration and destination permission.
-The shared contract validates the visible repository. The extension moves
-ownership, and the [committed projection](/handbook/selected-views) removes
-the repository from the former owner's view.
+A transfer with no shared program leaves the repository visible and unchanged
+while the Session has it pending. The extension reads the current owner and
+moves the repository. The [committed projection](/handbook/selected-views)
+removes the repository from the former owner's view. If the shared program also
+renames the repository and records a notification, the extension reads the
+renamed repository within the same savepoint.
 
 A selection refusal or extension refusal rolls back both batches and
 discards outgoing work. The Version Repo commits the failed `outcome` and

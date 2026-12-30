@@ -2695,6 +2695,57 @@ describe('Contract read projections', () => {
       ).toEqual([visible]);
     }),
   );
+  it.effect('applies contract filters after the Actor selection limit', () =>
+    Effect.gen(function* () {
+      const { db } = yield* openGraph();
+      const otherFolder = {
+        ...folderRow,
+        id: 'fld_other',
+        label: 'Other',
+      } as const;
+      db.insert(folderV1.drizzleSchema)
+        .values(yield* folderV1.table.encodeRow(otherFolder))
+        .run();
+      const selected = { ...entryRow, id: 'ent_two', slug: 'second' } as const;
+      const excluded = {
+        ...entryRow,
+        id: 'ent_three',
+        slug: 'third',
+        folderId: otherFolder.id,
+      } as const;
+      db.insert(entryV1.drizzleSchema)
+        .values([
+          yield* entryV1.table.encodeRow(selected),
+          yield* entryV1.table.encodeRow(excluded),
+        ])
+        .run();
+      const actor = {
+        db: graphDb,
+        capturedSelections: captureSelections(graphDb, {
+          entry: graphDb.findMany(entryV1, {
+            where: { folder: { label: 'One' } },
+            orderBy: { slug: 'desc' },
+            limit: 1,
+          }),
+        }),
+      };
+      const reader = scopeContractReadDb(
+        makeActorContractReadDb({
+          db,
+          actor,
+          identity: {},
+          models: { entry: fields.entry },
+        }),
+        { entry },
+      );
+      expect(yield* reader.findMany(entry)).toEqual([
+        { id: 'ent_two', folderId: 'fld_one', slug: 'second' },
+      ]);
+      expect(
+        yield* reader.findMany(entry, { where: { slug: 'first' } }),
+      ).toEqual([]);
+    }),
+  );
   it.effect('restricts scoped and authored model reads', () =>
     Effect.gen(function* () {
       const { readDb } = yield* openGraph();

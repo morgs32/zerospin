@@ -10,6 +10,7 @@ import { authentication } from '../../declarations/repositoryAuthentication.ts';
 
 import { exportOrganizationsV1 } from './exportOrganizationsV1.ts';
 import { organizationExportV1 } from './organizationExportV1.ts';
+import { serviceTransferOwnershipV1 } from './serviceTransferOwnershipV1.ts';
 import { serviceTransferV1 } from './serviceTransferV1.ts';
 import { checkTransfer } from './transferRepository.ts';
 
@@ -26,9 +27,10 @@ export const hostingMemberV1 = makeActor({
   session: {},
   contracts: {
     transfer: serviceTransferV1,
+    transferOwnership: serviceTransferOwnershipV1,
     exportOrganizations: exportOrganizationsV1,
   },
-  guards: { transfer: checkTransfer },
+  guards: { transfer: checkTransfer, transferOwnership: checkTransfer },
   selections: {
     repository: db.findMany(repositoryV1, {
       where: {

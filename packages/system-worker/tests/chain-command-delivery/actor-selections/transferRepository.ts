@@ -13,15 +13,22 @@ import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 
 import { editRepository } from './editRepository.ts';
 
+export const transferOwnership = {
+  version: 1,
+  payload: { destination: primitives.id({ abbreviation: 'org' }) },
+} as const;
+type ITransferOwnership = IInferCommandPayload<
+  typeof transferOwnership.payload
+>;
 const transferPayload = {
-  destination: primitives.id({ abbreviation: 'org' }),
+  ...transferOwnership.payload,
   name: primitives.text(),
   fail: primitives.boolean(),
 };
 type ITransfer = IInferCommandPayload<typeof transferPayload>;
 export const checkTransfer = Effect.fn('checkTransfer')(function* (props: {
   db: IContractReadDb<typeof repositoryDb.models>;
-  payload: ITransfer;
+  payload: ITransferOwnership;
   identity: { userId: string };
 }) {
   const { db, payload, identity } = props;
@@ -74,10 +81,43 @@ const canonical = {
   repository: { model: repositoryV1, fields: ['ownerId', 'name'] },
 } as const;
 const extensionOperations = { move: repositoryV1.operations.move };
+const readOwnershipMove = Effect.fn('readOwnershipMove')(function* (
+  db: IContractReadDb<IProjectedReadModels<typeof canonical>>,
+  destination: ITransferOwnership['destination'],
+) {
+  const row = yield* db.findFirst(repositoryV1, { where: { id: 'rep_one' } });
+  if (!row) return;
+  const move = {
+    resourceId: row.id,
+    property: 'ownerId',
+    prevId: row.ownerId,
+    nextId: destination,
+  } as const;
+  return { row, move };
+});
 export const changeOwner = {
   models: canonical,
   operations: extensionOperations,
-  program: Effect.fn('changeOwner')(function* (
+  program: Effect.fn('changeOwner')(function* ({
+    db,
+    payload,
+    operations,
+  }: IContractProgramInput<
+    {
+      db: IContractReadDb<IProjectedReadModels<typeof canonical>>;
+      payload: ITransferOwnership;
+    },
+    typeof extensionOperations
+  >) {
+    const transfer = yield* readOwnershipMove(db, payload.destination);
+    if (!transfer) return yield* makeZerospinError('repository-missing');
+    yield* operations.move(transfer.move);
+  }),
+};
+export const changeOwnerAfterRename = {
+  models: canonical,
+  operations: extensionOperations,
+  program: Effect.fn('changeOwnerAfterRename')(function* (
     props: IContractProgramInput<
       {
         db: IContractReadDb<IProjectedReadModels<typeof canonical>>;
@@ -87,16 +127,11 @@ export const changeOwner = {
     >,
   ) {
     const { db, payload, operations } = props;
-    const row = yield* db.findFirst(repositoryV1, { where: { id: 'rep_one' } });
-    if (!row || row.name !== 'edited') {
+    const transfer = yield* readOwnershipMove(db, payload.destination);
+    if (transfer?.row.name !== 'edited') {
       return yield* makeZerospinError('repository-not-ready');
     }
-    const move = {
-      resourceId: row.id,
-      property: 'ownerId',
-      prevId: row.ownerId,
-      nextId: payload.destination,
-    } as const;
+    const { move } = transfer;
     yield* operations.move(move);
     // The second move must fail its precondition after the first one applied.
     if (payload.fail) yield* operations.move(move);

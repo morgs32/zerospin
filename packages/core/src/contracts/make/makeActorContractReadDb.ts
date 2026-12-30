@@ -120,6 +120,8 @@ export function makeActorContractReadDb(
       const columns = Object.keys(model.table.shape)
         .map(column => dialect.escapeName(column))
         .join(', ');
+      // Keep the Actor's ordering and limit inside the selection. The outer
+      // contract query can only filter or reorder the rows it receives.
       const selected = selection.bind(identity);
       return {
         sql: `${dialect.escapeName(names[name]!)} as (select ${columns} from (${selected.sql}))`,
