@@ -1096,6 +1096,9 @@ export class SystemRepo extends SystemRepoBase {
         ),
         Effect.map(catalog => ({
           ...catalog,
+          // The retained catalog passed SystemSpecSchema, including every
+          // generated import contract, even for retired releases.
+          verifiedSubscriptionTimestamps: true as const,
           storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
         })),
         makeWorkerRpcEnvelope,

@@ -17,6 +17,8 @@ import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Schema from 'effect/Schema';
 
+import { verifySubscriptionCatalog } from '../deploy/utils/verifySubscriptionCatalog.js';
+
 import type { loadDevelopmentProject } from './loadDevelopmentProject.js';
 import {
   openDevelopmentWorker,
@@ -106,6 +108,7 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
           'The local SystemRepo could not verify its retained Actor projection layout.',
       });
     }
+    yield* verifySubscriptionCatalog(response);
     const preflight = yield* Schema.decodeUnknownEffect(
       Schema.Struct({
         bootstrap: Schema.Literal(true),

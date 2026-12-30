@@ -3972,6 +3972,7 @@ it('attests the serving runtime using the bound Instance catalog', async () => {
       supportsServiceBranchPaging: true,
       storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
       supportsUserBoundActorStorage: true,
+      verifiedSubscriptionTimestamps: true,
       acceptedOwnerReleases: [],
       incumbentSystemSpec: systemSpec,
     },

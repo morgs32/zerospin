@@ -256,9 +256,15 @@ key against the publishing Actor’s name. Check that each consuming release use
 the original exposed model names. A retained alias or prefixed model name is
 incompatible with these declarations. Generated subscription contracts must
 include both `createdAt` and `updatedAt` so imported rows retain their publisher's
-timestamps. Before staging and again before promotion, the CLI checks every
-retained SystemSpec against the candidate schema, including releases omitted
-from the current SystemSpec.
+timestamps. Before staging and again before promotion, the CLI requires
+`SystemRepo.preflightDeployment` to verify those fields on every retained
+SystemSpec, including releases omitted from the current SystemSpec. An empty
+catalog has no declarations to check.
+
+If the serving Worker cannot verify the retained subscriptions or Aggregate
+branch checkpoints, keep it serving. Inspecting Repo tables can start a cold
+Repo and write storage markers, so the CLI requires the read-only preflight
+result. Missing proof alone does not establish a need for a reset.
 
 Inspect the selection queue on each source VersionRepo.
 A queue without the captured baseline cannot reproduce the initial delivery

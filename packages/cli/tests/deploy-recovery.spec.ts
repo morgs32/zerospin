@@ -13,7 +13,6 @@ import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
-import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -33,7 +32,6 @@ import {
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import shopping from '../../../examples/shopping/zerospin.config.ts';
-import { profileSpec } from '../../../examples/team-chatroom/tests/selectionFixtures.ts';
 import { deployWranglerFn } from '../dist/deploy/deployWranglerFn.js';
 import { bootstrapRecord } from '../dist/deploy/utils/bootstrapRecord.js';
 import type {
@@ -132,8 +130,6 @@ const system = makeSystem({
   services: { ...original.services, audit: { releases: { 1: audit } } },
 });
 const spec = makeSystemSpec({ system });
-const catalog = (...specs: string[]) =>
-  Effect.succeed({ rows: specs.map(spec => ({ spec })) });
 const pin = {
   systemId: 'sys_recovery_test' as const,
   release,
@@ -156,6 +152,7 @@ const preflight = {
   systemId: pin.systemId,
   supportsAggregateBranchCheckpoints: true,
   supportsUserBoundActorStorage: true,
+  verifiedSubscriptionTimestamps: true,
   supportsServiceBranchPaging: true,
   storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
   incumbentSystemSpec: null,
@@ -263,9 +260,8 @@ beforeEach(async () => {
     Effect.succeed('https://binding.example'),
   );
   preflightDeployment.mockReturnValue(Effect.succeed(preflight));
-  systemApi.getRepoTableRows.mockReturnValue(
-    catalog(JSON.stringify(olderSpec), JSON.stringify(spec)),
-  );
+  systemApi.getRepoTableRows.mockReturnValue(Effect.succeed({ rows: [] }));
+  systemApi.getRepoRegistrations.mockReturnValue(Effect.succeed([]));
   systemApi.makeSystemSpec.mockReturnValue(Effect.succeed(spec));
 });
 
@@ -1405,7 +1401,6 @@ layer(noProcesses)('serving System preflight', it => {
   });
   beforeEach(() => {
     wrangler.mockReturnValue(wranglerJson(promoted));
-    systemApi.getRepoRegistrations.mockReturnValue(Effect.succeed([]));
   });
 
   it.effect(
@@ -1444,10 +1439,16 @@ layer(noProcesses)('serving System preflight', it => {
   it.effect.each([
     ['pending', { acceptedOwnerReleases: [], incumbentSystemSpec: null }],
     ['accepted', { acceptedOwnerReleases: [pin], incumbentSystemSpec: spec }],
-  ] as const)('recognizes %s pins without Aggregate storage', ([, facts]) =>
+  ] as const)('recognizes %s pins with verified storage', ([, facts]) =>
     Effect.gen(function* () {
       const workspace = yield* openWranglerDeploymentWorkspace(project);
-      const serving = { ...preflight, ...checkpoints, ...facts };
+      const serving = {
+        ...preflight,
+        ...facts,
+        verifiedSubscriptionTimestamps: facts.incumbentSystemSpec
+          ? true
+          : undefined,
+      };
       preflightDeployment.mockReturnValue(Effect.succeed(serving));
       wrangler.mockImplementation((_, args) =>
         args[0] === 'deployments'
@@ -1467,9 +1468,7 @@ layer(noProcesses)('serving System preflight', it => {
   const actors = { supportsUserBoundActorStorage: undefined };
   const obsolete = { storageLayout: 'current-aggregate-access-v1' };
   const retired = { ...paging, acceptedOwnerReleases: [pin] };
-  it.effect.each<
-    [string, object, string, { serving?: typeof spec; catalog?: string }?]
-  >([
+  it.effect.each<[string, object, string, { serving?: typeof spec }?]>([
     ['owner pins', invalidPins, 'zerospin-owner-release-pins-unavailable'],
     ['Service declarations', paging, serviceError],
     ['retired Service', retired, serviceError, { serving: empty }],
@@ -1480,25 +1479,10 @@ layer(noProcesses)('serving System preflight', it => {
       { storageLayout: 'actor-execution-access-v1' },
       'system-worker-storage-layout-incompatible',
     ],
-    [
-      'serving Aggregate',
-      checkpoints,
-      aggregateError,
-      { serving: shoppingSpec },
-    ],
-    [
-      'retired Aggregate',
-      checkpoints,
-      aggregateError,
-      { catalog: JSON.stringify(shoppingSpec) },
-    ],
-    ['retained catalog', checkpoints, aggregateError, { catalog: '{}' }],
-    ['AggregateChain', checkpoints, aggregateError],
-    ['AggregateVersionRepo', checkpoints, aggregateError],
-    ['AggregateVersionChain', checkpoints, aggregateError],
+    ['Aggregate checkpoints', checkpoints, aggregateError],
   ])(
     'rejects incompatible %s before preparing a candidate',
-    ([field, facts, cause, overrides]) =>
+    ([, facts, cause, overrides]) =>
       Effect.gen(function* () {
         preflightDeployment.mockReturnValue(
           Effect.succeed({ ...preflight, ...facts }),
@@ -1508,17 +1492,6 @@ layer(noProcesses)('serving System preflight', it => {
             Effect.succeed(overrides.serving),
           );
         }
-        if (overrides?.catalog) {
-          systemApi.getRepoTableRows.mockReturnValue(
-            catalog(overrides.catalog),
-          );
-        }
-        systemApi.getRepoRegistrations.mockImplementation(({ repoType }) =>
-          Effect.succeed(
-            repoType === field ? [{ repoName: 'retired-aggregate' }] : [],
-          ),
-        );
-
         const failure = yield* Effect.exit(deployWranglerFn());
         expect(Exit.findErrorOption(failure)).toMatchObject({
           value: {
@@ -1526,6 +1499,8 @@ layer(noProcesses)('serving System preflight', it => {
             cause: expect.stringContaining(cause),
           },
         });
+        expect(systemApi.getRepoTableRows).not.toHaveBeenCalled();
+        expect(systemApi.getRepoRegistrations).not.toHaveBeenCalled();
         expect(commands()).toEqual([status]);
         expect(request).not.toHaveBeenCalled();
         expect(publish).not.toHaveBeenCalled();
@@ -1575,30 +1550,18 @@ layer(noProcesses)('deployWranglerFn', it => {
   });
 
   it.effect.each(['preparation', 'promotion'] as const)(
-    'rejects a retired subscription missing publisher timestamps before %s',
+    'requires the serving Repo to verify retired subscriptions before %s without activation',
     phase =>
       Effect.gen(function* () {
-        const retained = {
-          ...globalThis.structuredClone(profileSpec),
-          systemName: spec.systemName,
-        };
-        const fields =
-          retained.aggregates.organization?.contractVersions
-            .importSelection_memberProfilePublisher?.[1]?.models.profile
-            ?.fields;
-        if (!fields || !Object.hasOwn(fields, 'createdAt')) {
-          expect.fail('Missing Organization profile timestamp');
-        }
-        Reflect.deleteProperty(fields, 'createdAt');
-        retained.hash = hashSystemSpec(retained);
-        const currentSpec = JSON.stringify(olderSpec);
-        if (phase === 'promotion') {
-          systemApi.getRepoTableRows.mockReturnValueOnce(catalog(currentSpec));
-        }
-        systemApi.getRepoTableRows.mockReturnValue(
-          catalog(currentSpec, JSON.stringify(retained)),
+        preflightDeployment.mockReset().mockReturnValue(
+          Effect.succeed({
+            ...serving,
+            verifiedSubscriptionTimestamps: undefined,
+          }),
         );
-
+        if (phase === 'promotion') {
+          preflightDeployment.mockReturnValueOnce(Effect.succeed(serving));
+        }
         const failure = yield* Effect.exit(deployWranglerFn());
         expect(Exit.findErrorOption(failure)).toMatchObject({
           value: {
@@ -1606,6 +1569,8 @@ layer(noProcesses)('deployWranglerFn', it => {
             cause: expect.stringContaining('system-spec-invalid'),
           },
         });
+        expect(systemApi.getRepoTableRows).not.toHaveBeenCalled();
+        expect(systemApi.getRepoRegistrations).not.toHaveBeenCalled();
         if (phase === 'preparation') {
           expect(commands()).toEqual([status]);
           expect(request).not.toHaveBeenCalled();
@@ -1747,6 +1712,12 @@ layer(noProcesses)('deployWranglerFn', it => {
 
   it.effect.each([
     ['stale version', serving, pin, 'zerospin-deployment-changed'],
+    [
+      'unverified retained subscription timestamps',
+      { ...promotedPreflight, verifiedSubscriptionTimestamps: undefined },
+      pin,
+      'system-spec-invalid',
+    ],
     [
       'a changed System identity',
       { ...promotedPreflight, systemId: 'sys_other' },
