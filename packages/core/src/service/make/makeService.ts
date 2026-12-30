@@ -370,8 +370,8 @@ function constructService(
     contracts: declaredContracts = {},
   } = decodedProps;
   const { name } = definition;
-  const subscriptions = bindSubscriptions(sources);
-  const selected = subscriptionModels(subscriptions);
+  const modelsByPublisher = bindSubscriptions(sources);
+  const selected = subscriptionModels(modelsByPublisher);
   const authored = {
     actors: declaredActors,
     models: declaredModels,
@@ -388,7 +388,7 @@ function constructService(
   }
   const { models, actors, contracts } = bindServiceSubscriptions({
     ...authored,
-    subscriptions,
+    modelsByPublisher,
     selected,
     contracts: assembleOwnerContracts({
       actors: declaredActors,
@@ -429,7 +429,7 @@ function constructService(
   };
   validateReleaseContinuations(fields, declaredContracts);
   const release = Object.assign(new ServiceRelease(), fields);
-  if (Object.keys(subscriptions).length) {
+  if (Object.keys(sources).length) {
     authoredDeclarations.set(release, authored);
   }
   return release;

@@ -27,7 +27,7 @@ import type { IAnyServiceRelease } from '../types.ts';
 /** Compile grants after author validation so only the framework can write subscribed models. */
 export function bindServiceSubscriptions(props: {
   version: number;
-  subscriptions: ISubscriptionGroups;
+  modelsByPublisher: ISubscriptionGroups;
   selected: IAnyModels;
   models: IAnyModels;
   actors: IAnyServiceRelease['actors'];
@@ -44,7 +44,7 @@ export function bindServiceSubscriptions(props: {
     contracts,
     extensions,
     selected,
-    subscriptions,
+    modelsByPublisher,
     models,
     previous,
     inherited,
@@ -57,7 +57,7 @@ export function bindServiceSubscriptions(props: {
     extensions,
   });
   const system = actors.system;
-  if (!needsSelectionActor(subscriptions, system, previous)) {
+  if (!needsSelectionActor(modelsByPublisher, system, previous)) {
     return { models, actors, contracts };
   }
   const storageModels = bindAggregateSources(models, selected);
@@ -66,7 +66,7 @@ export function bindServiceSubscriptions(props: {
       selection.validateIdFilters(storageModels),
     ),
   );
-  const groups = selectionGroups({ subscriptions, system });
+  const groups = selectionGroups({ modelsByPublisher, system });
   const generated = mapValues(
     groups,
     (selection, command) =>

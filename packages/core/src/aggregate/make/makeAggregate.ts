@@ -396,8 +396,8 @@ function constructAggregate(
     external = {},
     extensions = {},
   } = decodedRelease;
-  const subscriptions = bindSubscriptions(sources);
-  const selected = subscriptionModels(subscriptions);
+  const modelsByPublisher = bindSubscriptions(sources);
+  const selected = subscriptionModels(modelsByPublisher);
   const models = bindSubscribedModels(owned, selected);
   assertValidModels({ models, context: `Aggregate ${name}@${version}` });
   const declared = assembleOwnerContracts({
@@ -419,7 +419,7 @@ function constructAggregate(
     source => source.service,
     system,
   );
-  const groups = selectionGroups({ subscriptions, system });
+  const groups = selectionGroups({ modelsByPublisher, system });
   const generated = mapValues(
     groups,
     (selection, command) =>
@@ -432,7 +432,7 @@ function constructAggregate(
       }),
   );
   const actors = { ...declaredActors };
-  if (needsSelectionActor(subscriptions, system, previous)) {
+  if (needsSelectionActor(modelsByPublisher, system, previous)) {
     actors.system =
       inherited.system ??
       Schema.decodeUnknownSync(AggregateActorReleaseSchema)(
@@ -473,7 +473,7 @@ function constructAggregate(
   };
   validateReleaseContinuations(fields, declaredContracts);
   const aggregateRelease = Object.assign(new AggregateRelease(), fields);
-  if (Object.keys(subscriptions).length) {
+  if (Object.keys(sources).length) {
     authoredDeclarations.set(aggregateRelease, {
       models: owned,
       actors: declaredActors,

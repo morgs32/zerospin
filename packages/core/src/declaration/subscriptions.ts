@@ -90,10 +90,10 @@ export function bindSubscriptions(
   );
 }
 
-export function subscriptionModels(subscriptions: ISubscriptionGroups) {
+export function subscriptionModels(modelsByPublisher: ISubscriptionGroups) {
   const models: Record<string, IModel> = Object.create(null);
   const names = new Set<string>();
-  mapValues(subscriptions, (group, actor) => {
+  mapValues(modelsByPublisher, (group, actor) => {
     mapValues(group, (model, key) => {
       if (key !== model.modelName) {
         throw new Error(
