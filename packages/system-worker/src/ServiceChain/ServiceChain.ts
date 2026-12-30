@@ -43,7 +43,7 @@ import {
 import { readSelectionAssignments } from '../commandOperations/selectionAssignments.js';
 import {
   AggregateSelectionAssignmentsSchema,
-  AggregateSelectionDeliverySchema,
+  AggregateSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
 import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
@@ -119,7 +119,7 @@ import {
   admitServiceAgentCommandTx,
   matchesServiceAgentProducer,
 } from './admitServiceAgentCommandTx.js';
-import { applyAggregateSelection } from './applyAggregateSelection.js';
+import { applyAggregateSelectionBatch } from './applyAggregateSelection.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import {
   enrollServiceReleases,
@@ -936,9 +936,7 @@ export class ServiceChain
   // Starting a cold ServiceChain registers it and enrolls its releases.
   // Verify the declaration first for both assignment reads and admission.
   #openAggregateSelection(
-    delivery:
-      | typeof AggregateSelectionAssignmentsSchema.Type
-      | typeof AggregateSelectionDeliverySchema.Type,
+    delivery: Parameters<typeof requireAggregateSelection>[0]['delivery'],
   ) {
     return Effect.gen({ self: this }, function* () {
       const registered = yield* getEmittingSystemSpec({
@@ -979,12 +977,12 @@ export class ServiceChain
   }
 
   async admitAggregateSelection(
-    props: typeof AggregateSelectionDeliverySchema.Type,
+    props: typeof AggregateSelectionBatchSchema.Type,
   ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const delivery = yield* Schema.decodeUnknownEffect(
-          AggregateSelectionDeliverySchema,
+          AggregateSelectionBatchSchema,
         )(props, {
           onExcessProperty: 'error',
         }).pipe(
@@ -993,10 +991,13 @@ export class ServiceChain
             prefix: 'Invalid Aggregate selection delivery',
           }),
         );
-        const { binding, registered } =
-          yield* this.#openAggregateSelection(delivery);
+        const { binding, registered } = yield* this.#openAggregateSelection({
+          source: delivery.source,
+          binding: delivery.binding,
+          input: delivery.inputs[0]!,
+        });
         yield* this.#releaseWork.admission(binding.serviceVersion);
-        return yield* applyAggregateSelection({
+        return yield* applyAggregateSelectionBatch({
           delivery,
           registered,
           key: this.key,

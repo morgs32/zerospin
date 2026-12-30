@@ -1,5 +1,6 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import {
   getAggregateSelectionSubscriptions,
   requireDeclaredSelection,
@@ -15,7 +16,7 @@ import {
   matchesActorSelection,
   resolveSelectionGrant,
   type AggregateSelectionAssignmentsSchema,
-  type AggregateSelectionDeliverySchema,
+  type AggregateSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
@@ -25,7 +26,9 @@ import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 import type { serviceChainName } from './serviceChainName.js';
 
 type IAdmission = {
-  delivery: typeof AggregateSelectionDeliverySchema.Type;
+  delivery: Omit<typeof AggregateSelectionBatchSchema.Type, 'inputs'> & {
+    input: ISelectionInput;
+  };
   key: typeof serviceChainName.keyCodec.Type;
   registered: ISystemSpec;
 };

@@ -23,21 +23,33 @@ import { isEqual } from 'es-toolkit';
 import { aggregateVersionRepoName } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { serviceVersionRepoName } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 
-const selectionDelivery = {
-  binding: SelectionBindingSchema,
-  input: Schema.toType(SelectionInputSchema),
-};
-export const AggregateSelectionDeliverySchema = Schema.Struct({
-  ...selectionDelivery,
+export const aggregateSelectionBatchLimit = 16;
+export const AggregateSelectionBatchSchema = Schema.Struct({
   source: Schema.toType(aggregateVersionRepoName.keyCodec),
+  binding: SelectionBindingSchema,
+  inputs: Schema.Array(Schema.toType(SelectionInputSchema)).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(aggregateSelectionBatchLimit),
+    Schema.makeFilter(
+      inputs =>
+        inputs.length === 1 ||
+        inputs.every(
+          (input, index) =>
+            input._tag === 'Delta' &&
+            (index === 0 ||
+              input.previousSourceIndex === inputs[index - 1]!.sourceIndex),
+        ),
+    ),
+  ),
 });
 export const ServiceSelectionDeliverySchema = Schema.Struct({
-  ...selectionDelivery,
+  binding: SelectionBindingSchema,
+  input: Schema.toType(SelectionInputSchema),
   source: Schema.toType(serviceVersionRepoName.keyCodec),
 });
 
 export const AggregateSelectionAssignmentsSchema = Schema.Struct({
-  source: AggregateSelectionDeliverySchema.fields.source,
+  source: AggregateSelectionBatchSchema.fields.source,
   binding: SelectionBindingSchema,
   through: SelectionPositionSchema,
 });

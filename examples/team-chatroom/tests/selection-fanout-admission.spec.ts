@@ -1,31 +1,40 @@
 import { describe, expect, it } from '@effect/vitest';
 import { CommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import {
   selectionCommandPayload,
   type ISelectionInput,
 } from '@zerospin/core/models/selectionInput';
+import type { IAnyModels } from '@zerospin/core/models/types';
+import { makeConfig } from '@zerospin/core/system/make/makeConfig';
+import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { makeSystemSpec } from '@zerospin/sdk/server';
 import { Deferred, Effect, Exit, Fiber, Schema } from 'effect';
 import { identity } from 'effect/Function';
-import { vi } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise production Chain admission and retained command reads. */
 import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
 import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
 import { readAdmittedAggregateCommand } from '../../../packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts';
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
+import { AggregateSelectionBatchSchema } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import type { IRecoveryRegistry } from '../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
+import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
+import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { system } from '../src/zerospin/system.ts';
+import { usersV1 } from '../src/zerospin/usersV1.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
+import { selectionExecution } from './selection/selectionExecution.ts';
 import { profileSpec } from './selectionFixtures.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -78,6 +87,10 @@ const openUsers = Effect.gen(function* () {
   const { commands, selectionAssignments } = serviceChainDbConfig.schema;
   return {
     binding,
+    source,
+    registered,
+    key,
+    store,
     resource: invitation,
     reopen: store.reopen,
     assignments: () => store.db.select().from(selectionAssignments).all(),
@@ -188,6 +201,197 @@ const openOrganization = Effect.gen(function* () {
 const changes = { upserted: [], deleted: [] };
 const initial = { _tag: 'Initial', sourceIndex: 42, changes } as const;
 const later = { ...initial, sourceIndex: 43 };
+
+const add = {
+  _tag: 'Delta',
+  previousSourceIndex: 42,
+  sourceIndex: 45,
+  changes: { upserted: [invitation], deleted: [] },
+} as const;
+const remove = {
+  _tag: 'Delta',
+  previousSourceIndex: 45,
+  sourceIndex: 47,
+  changes: {
+    upserted: [],
+    deleted: [{ modelName: 'teamInvitation', id: 'inv_offer' }],
+  },
+} as const;
+const restore = { ...add, previousSourceIndex: 47, sourceIndex: 55 };
+
+const { managedRuntime } = makeConfig({ system });
+afterAll(() => managedRuntime.dispose());
+
+const openDelivery = Effect.gen(function* () {
+  const { source, binding, store, key, registered, history } = yield* openUsers;
+  const models: IAnyModels = usersV1.models;
+  const repo = yield* openHarnessDb(
+    makeResourceDbConfig({
+      models,
+      otherTables: serviceVersionRepoDbConfig.tables,
+    }),
+  );
+  return {
+    source,
+    binding,
+    history,
+    reopen: store.reopen,
+    connect(afterApply: Effect.Effect<void> = Effect.void) {
+      const { db } = store;
+      const { executeCommandOutbox, applied } = selectionExecution({
+        db,
+        key,
+        repo,
+        serviceRelease: usersV1,
+        managedRuntime,
+        afterApply,
+      });
+      const request = {
+        db,
+        key,
+        registered,
+        commitWithRecovery: identity,
+        executeCommandOutbox,
+      };
+      return { request, applied };
+    },
+  };
+});
+
+it.effect(
+  'ServiceChain acknowledges only the verified prefix and resumes a disconnected suffix after reopening',
+  () =>
+    Effect.gen(function* () {
+      const { binding, source, history, reopen, connect } = yield* openDelivery;
+      let count = 0;
+      const { request, applied } = connect(
+        Effect.sync(() => {
+          if (++count === 3) throw new Error('Lost Users reply');
+        }),
+      );
+      yield* applyAggregateSelectionBatch({
+        ...request,
+        delivery: { source, binding, inputs: [initial] },
+      });
+      const prefix = yield* applyAggregateSelectionBatch({
+        ...request,
+        delivery: { source, binding, inputs: [add, remove, restore] },
+      });
+      expect(prefix).toEqual([
+        {
+          binding,
+          sourceIndex: 45,
+          destinationIndex: 2,
+          id: applied[1]!.id,
+          applied: true,
+        },
+      ]);
+      expect(history()).toHaveLength(3);
+      const lostId = applied[2]!.id;
+      yield* reopen;
+      const resumed = connect();
+      const suffix = yield* applyAggregateSelectionBatch({
+        ...resumed.request,
+        delivery: { source, binding, inputs: [remove, restore] },
+      });
+      expect(suffix).toMatchObject([
+        { id: lostId, sourceIndex: 47, destinationIndex: 3, applied: true },
+        { sourceIndex: 55, destinationIndex: 4, applied: true },
+      ]);
+      expect(resumed.applied.map(command => command.serviceIndex)).toEqual([4]);
+    }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
+);
+
+it.effect(
+  'ServiceChain refuses to skip a failed Users application in a later batch',
+  () =>
+    Effect.gen(function* () {
+      const { binding, source, history, reopen, connect } = yield* openDelivery;
+      const { request } = connect();
+      yield* applyAggregateSelectionBatch({
+        ...request,
+        delivery: { source, binding, inputs: [initial] },
+      });
+      const other = { ...invitation, id: 'inv_other' };
+      const duplicate = {
+        ...remove,
+        changes: { upserted: [other, other], deleted: [] },
+      };
+      const prefix = yield* applyAggregateSelectionBatch({
+        ...request,
+        delivery: { source, binding, inputs: [add, duplicate, restore] },
+      });
+      expect(prefix).toMatchObject([{ sourceIndex: 45, applied: true }]);
+      const before = history();
+      expect(before).toMatchObject([
+        { sourceIndex: 42 },
+        { sourceIndex: 45 },
+        { sourceIndex: 47, outcome: { _tag: 'Failure' } },
+      ]);
+      yield* reopen;
+      const resumed = connect();
+      for (const { name, inputs, code } of [
+        {
+          name: 'retry failed application',
+          inputs: [duplicate, restore],
+          code: 'selection-outcome-failed',
+        },
+        {
+          name: 'skip failed application',
+          inputs: [restore],
+          code: 'selection-outcome-failed',
+        },
+        {
+          name: 'missing predecessor',
+          inputs: [{ ...restore, previousSourceIndex: 50 }],
+          code: 'selection-predecessor-mismatch',
+        },
+      ]) {
+        const result = yield* Effect.exit(
+          applyAggregateSelectionBatch({
+            ...resumed.request,
+            delivery: { source, binding, inputs },
+          }),
+        );
+        expect(Exit.findErrorOption(result), name).toMatchObject({
+          value: { code },
+        });
+        expect(history(), name).toEqual(before);
+      }
+      expect(resumed.applied).toEqual([]);
+    }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
+);
+
+it.effect(
+  'ServiceChain accepts a single baseline or up to 16 linked Team deltas',
+  () =>
+    Effect.gen(function* () {
+      const { source, binding } = yield* openUsers;
+      const valid = Schema.is(AggregateSelectionBatchSchema);
+      const deltas = Array.from({ length: 17 }, (_, index) => ({
+        ...add,
+        previousSourceIndex: index * 2,
+        sourceIndex: index * 2 + 2,
+      }));
+      expect(valid({ source, binding, inputs: [initial] })).toBe(true);
+      expect(valid({ source, binding, inputs: deltas.slice(0, 16) })).toBe(
+        true,
+      );
+      for (const { name, inputs } of [
+        { name: 'empty', inputs: [] },
+        { name: 'over limit', inputs: deltas },
+        { name: 'mixed baseline', inputs: [initial, add] },
+        { name: 'trailing baseline', inputs: [add, initial] },
+        {
+          name: 'unlinked deltas',
+          inputs: [add, { ...remove, previousSourceIndex: 46 }],
+        },
+        { name: 'repeated delta', inputs: [add, add] },
+      ]) {
+        expect(valid({ source, binding, inputs }), name).toBe(false);
+      }
+    }),
+);
 
 it.effect(
   'ServiceChain rejects incomplete or misaddressed Team changes before admission',
