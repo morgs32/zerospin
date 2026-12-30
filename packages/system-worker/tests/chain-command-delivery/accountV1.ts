@@ -12,6 +12,7 @@ import { actorNoteV1 } from './actorNoteV1.ts';
 import { dispatchWithContinuation } from './dispatchAggregateWithContinuationV1.ts';
 import { dispatchAggregateWorkV1 } from './dispatchAggregateWorkV1.ts';
 import { failureActor } from './failureActorV1.ts';
+import { holdReservationV1 } from './holdReservationV1.ts';
 
 export const accountV1 = makeAggregate({
   definition: accountAggregate,
@@ -29,6 +30,7 @@ export const accountV1 = makeAggregate({
   contracts: {
     dispatchWork: dispatchAggregateWorkV1,
     dispatchWithContinuation,
+    holdReservation: holdReservationV1,
     receiveCommand: receiveCommandV1,
   },
   extensions: {
