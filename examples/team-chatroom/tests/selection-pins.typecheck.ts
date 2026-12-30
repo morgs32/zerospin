@@ -1,4 +1,9 @@
-import { makeSystem, upgradeActor } from '@zerospin/sdk/server';
+import {
+  makeSystem,
+  upgradeActor,
+  upgradeAggregate,
+  upgradeService,
+} from '@zerospin/sdk/server';
 import { expectTypeOf } from 'vitest';
 
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
@@ -17,6 +22,19 @@ export function checkSubscriptionPins() {
   expectTypeOf(
     directorySearchV2.subscriptions.directoryPublisher.version,
   ).toEqualTypeOf<3>();
+
+  upgradeAggregate({
+    rebuildFrom: organization,
+    version: 2,
+    // @ts-expect-error Organization subscribes to profile through memberProfilePublisher.
+    models: { profile: null },
+  });
+  upgradeService({
+    rebuildFrom: directorySearchV1,
+    version: 2,
+    // @ts-expect-error Search subscribes to teamInvitation through directoryPublisher.
+    models: { teamInvitation: null },
+  });
 
   makeSystem({
     name: 'chatroom',

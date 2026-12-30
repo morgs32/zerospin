@@ -6,6 +6,8 @@ import { inviteeV1 } from './actors/inviteeV1.ts';
 import { memberV2 } from './actors/memberV2.ts';
 import { acceptInvitationExtensionV1 } from './contracts/acceptInvitationExtensionV1.ts';
 import { declineInvitationExtensionV1 } from './contracts/declineInvitationExtensionV1.ts';
+import { teamAdminV1 } from './models/teamAdminV1.ts';
+import { teamInvitationV1 } from './models/teamInvitationV1.ts';
 import { teamSystemActorV2 } from './teamSystemActorV2.ts';
 import { teamV1 } from './teamV1.ts';
 import { VerifiedEmailProviderLive } from './verifiedEmailProvider.ts';
@@ -13,6 +15,7 @@ import { VerifiedEmailProviderLive } from './verifiedEmailProvider.ts';
 export const teamV2 = server.upgradeAggregate({
   rebuildFrom: teamV1,
   version: 2,
+  models: { teamAdmin: teamAdminV1, teamInvitation: teamInvitationV1 },
   actors: {
     system: teamSystemActorV2,
     member: memberV2,

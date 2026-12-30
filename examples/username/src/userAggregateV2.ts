@@ -13,6 +13,7 @@ import { userV1 } from './userV1';
 export const userAggregateV2 = upgradeAggregate({
   version: 2,
   rebuildFrom: userAggregateV1,
+  models: { avatar: avatarV1 },
 
   api: {
     userExists: {

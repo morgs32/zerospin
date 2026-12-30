@@ -38,11 +38,12 @@ import {
 import {
   predecessor,
   upgradeRelease,
+  type IActorBindings,
   type IActorChanges,
   type IAdoptedActors,
+  type IOwnedModels,
   type IPredecessor,
   type IReleaseContracts,
-  type IReleaseModels,
 } from '../../declaration/upgradeRelease.ts';
 import '@zerospin/server-only';
 
@@ -215,6 +216,7 @@ export function upgradeService<
   const REBUILD extends IAnyServiceRelease = never,
   const MODELS extends IPatch<IAnyModels> = {},
   const SOURCES extends IPatch<IAggregateSubscriptions> = {},
+  const BINDINGS extends IAnyServiceRelease['actors'] = {},
   const ACTORS extends IActorChanges<IAnyServiceRelease['actors'][string]> = {},
   const EXTERNAL extends IPatch<IServiceContracts> = {},
   const CONTRACTS extends IPatch<IServiceContracts> = {},
@@ -229,10 +231,7 @@ export function upgradeService<
     FROM['subscriptions'],
     SOURCES
   >,
-  NEXT_MODELS extends IAnyModels = Omit<
-    IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
-    Exclude<keyof ISubscribedModels<FROM['subscriptions']>, keyof MODELS>
-  > &
+  NEXT_MODELS extends IAnyModels = IPatched<IOwnedModels<FROM>, MODELS> &
     ISubscribedModels<NEXT_SUBSCRIPTIONS>,
   NEXT_EXTERNAL extends IServiceContracts = IPatched<
     FROM['external'],
@@ -258,9 +257,11 @@ export function upgradeService<
     definition?: never;
     layer?: LAYER;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
-    models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
+    models?: MODELS & IExistingRemovals<IOwnedModels<FROM>, MODELS>;
     subscriptions?: SOURCES & IExistingRemovals<FROM['subscriptions'], SOURCES>;
-    actors?: ACTORS & IExistingRemovals<FROM['actors'], ACTORS>;
+    actors?: ACTORS &
+      IActorBindings<BINDINGS> &
+      IExistingRemovals<FROM['actors'], ACTORS>;
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
       IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
@@ -328,7 +329,6 @@ export function upgradeService(
     changes,
     ServiceActorReleaseSchema,
     authoredDeclarations.get(from),
-    sources,
   );
   return constructService(from.definition, {
     ...inherited,

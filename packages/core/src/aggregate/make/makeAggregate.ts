@@ -45,11 +45,12 @@ import {
 import {
   predecessor,
   upgradeRelease,
+  type IActorBindings,
   type IActorChanges,
   type IAdoptedActors,
+  type IOwnedModels,
   type IPredecessor,
   type IReleaseContracts,
-  type IReleaseModels,
 } from '../../declaration/upgradeRelease.ts';
 import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
 import { validateReleaseContinuations } from '../../declaration/validateReleaseContinuations.ts';
@@ -246,10 +247,7 @@ export function upgradeAggregate<
     FROM['subscriptions'],
     SOURCES
   >,
-  NEXT_MODELS extends IAnyModels = Omit<
-    IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
-    Exclude<keyof ISubscribedModels<FROM['subscriptions']>, keyof MODELS>
-  > &
+  NEXT_MODELS extends IAnyModels = IPatched<IOwnedModels<FROM>, MODELS> &
     ISubscribedModels<NEXT_SUBSCRIPTIONS>,
   NEXT_EXTERNAL extends IAggregateContracts = IPatched<
     FROM['external'],
@@ -275,12 +273,11 @@ export function upgradeAggregate<
     definition?: never;
     layer?: LAYER;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
-    models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
+    models?: MODELS & IExistingRemovals<IOwnedModels<FROM>, MODELS>;
     subscriptions?: SOURCES & IExistingRemovals<FROM['subscriptions'], SOURCES>;
-    // Infer the guard inputs before TypeScript contextually types selection callbacks.
-    actors?: ACTORS & {
-      [K in keyof BINDINGS]: { actor: BINDINGS[K] } | BINDINGS[K] | null;
-    } & IExistingRemovals<FROM['actors'], ACTORS>;
+    actors?: ACTORS &
+      IActorBindings<BINDINGS> &
+      IExistingRemovals<FROM['actors'], ACTORS>;
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
       IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
@@ -348,7 +345,6 @@ export function upgradeAggregate(
     changes,
     AggregateActorReleaseSchema,
     authoredDeclarations.get(from),
-    sources,
   );
   return constructAggregate(from.definition, {
     ...inherited,

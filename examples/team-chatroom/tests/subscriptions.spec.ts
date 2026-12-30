@@ -12,11 +12,17 @@ import * as Schema from 'effect/Schema';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom’s registered Aggregate and Session Actor. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { invitationPublisherV1 } from '../src/zerospin/actors/invitationPublisherV1.ts';
+import { teamAdminV1 } from '../src/zerospin/models/teamAdminV1.ts';
 import {
   teamInvitation,
   teamInvitationV1,
 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { team } from '../src/zerospin/team.ts';
+import { teamV1 } from '../src/zerospin/teamV1.ts';
+import { teamV2 } from '../src/zerospin/teamV2.ts';
+import { usersV1 } from '../src/zerospin/usersV1.ts';
+import { userV1 } from '../src/zerospin/userV1.ts';
+import { VerifiedEmailProviderLive } from '../src/zerospin/verifiedEmailProvider.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directoryPublisherCopyV1 } from './selection/directoryPublisherCopyV1.ts';
@@ -389,6 +395,113 @@ describe('Whole Actor subscriptions', () => {
       }),
     ).toThrow(
       'Subscription admin requires a read-only Actor without user authentication',
+    );
+  });
+});
+
+describe('Explicit model ownership on upgrade', () => {
+  it.each([
+    ['teamAdmin', { teamInvitation: teamInvitationV1 }],
+    ['teamInvitation', { teamAdmin: teamAdminV1 }],
+  ] as const)('cannot adopt Team V2 without %s', (missing, models) => {
+    expect(() =>
+      server.upgradeAggregate({
+        rebuildFrom: teamV1,
+        version: 2,
+        models,
+        actors: teamV2.actors,
+        extensions: teamV2.extensions,
+        layer: VerifiedEmailProviderLive,
+      }),
+    ).toThrow(
+      `Extension acceptInvitation read model ${missing} is unavailable`,
+    );
+  });
+
+  it.each([
+    ['branchFrom', { branchFrom: organization }],
+    ['rebuildFrom', { rebuildFrom: organization }],
+  ] as const)(
+    '%s cannot retain profile through the Member read',
+    (_, predecessor) => {
+      const next = server.upgradeAggregate({
+        ...predecessor,
+        version: 2,
+        subscriptions: { memberProfilePublisher: null },
+      });
+      expectTypeOf(next.models).not.toHaveProperty('profile');
+      expect(next.models).not.toHaveProperty('profile');
+      expect(() =>
+        server.makeSystem({
+          name: 'chatroom',
+          aggregates: {
+            organization: { releases: { 1: organization, 2: next } },
+          },
+          services: { users: { releases: { 1: profileService } } },
+        }),
+      ).toThrow('Aggregate organization@2 read model profile is unavailable');
+    },
+  );
+
+  it.each([
+    ['branchFrom', { branchFrom: usersV1 }],
+    ['rebuildFrom', { rebuildFrom: usersV1 }],
+  ] as const)(
+    '%s cannot retain teamInvitation through the Account read',
+    (_, predecessor) => {
+      const next = server.upgradeService({
+        ...predecessor,
+        version: 2,
+        subscriptions: { invitationPublisher: null },
+      });
+      expectTypeOf(next.models).not.toHaveProperty('teamInvitation');
+      expect(next.models).not.toHaveProperty('teamInvitation');
+      expect(() =>
+        server.makeSystem({
+          name: 'chatroom',
+          aggregates: {
+            team: { releases: { 1: teamV1, 2: teamV2 } },
+            user: { releases: { 1: userV1 } },
+          },
+          services: { users: { releases: { 1: usersV1, 2: next } } },
+        }),
+      ).toThrow(
+        'Actor account database model teamInvitation must reference users@2',
+      );
+    },
+  );
+
+  it('checks a Service Actor read against the declared models', () => {
+    const empty = server.makeService({
+      definition: registeredUsers,
+      version: 1,
+      models: {},
+    });
+    const next = server.upgradeService({
+      branchFrom: empty,
+      version: 2,
+      actors: {
+        memberProfilePublisher: {
+          actor: memberProfilePublisherV1,
+          selections: db => {
+            expectTypeOf(db.models.profile).toEqualTypeOf(
+              profileService.models.profile,
+            );
+            return {};
+          },
+        },
+      },
+    });
+    expectTypeOf(next.models).not.toHaveProperty('profile');
+    expect(next.models).toEqual({});
+    expect(() =>
+      server.makeSystem({
+        name: 'chatroom',
+        aggregates: {},
+        services: { users: { releases: { 1: empty, 2: next } } },
+      }),
+    ).toThrow(
+      'Actor memberProfilePublisher database model profile must reference users@2',
     );
   });
 });

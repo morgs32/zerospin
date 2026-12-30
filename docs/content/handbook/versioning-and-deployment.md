@@ -111,6 +111,7 @@ export const userWithWishlist = upgradeActor({
 export const userV4 = upgradeAggregate({
   rebuildFrom: userAggregateReleaseV3,
   version: 4,
+  models: { wishlist: wishlistV1 },
   actors: {
     user: {
       actor: userWithWishlist,
@@ -120,7 +121,7 @@ export const userV4 = upgradeAggregate({
 });
 ```
 
-The release gains the new canonical model and contract. Existing bindings must agree with the Actor's canonical database. Supply a replacement in the owner's `models` when changing an existing model version. Replace selections whose captured dependencies changed.
+Both upgrade paths inherit owned models and apply only the release’s `models` patch. Here, `models.wishlist` gives User V4 ownership of the new model. Adopting the Actor grants `addToWishlist` and requires the release to provide every model the Actor reads, either through ownership or a subscription. Replace selections whose captured dependencies changed.
 
 Omitted keys and empty maps preserve entries. An unknown removal is an error. Contract upgrades patch named operations and failures by key. For example, `failures: { busy: null }` removes only `busy`. When removing an operation, supply a replacement for any authored program. When removing a failure, replace any authored guard and program. Update callbacks that read a removed payload field.
 

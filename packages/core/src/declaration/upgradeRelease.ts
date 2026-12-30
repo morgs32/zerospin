@@ -14,6 +14,10 @@ import type {
   IQuerySelections,
 } from '../models/make/makeQueryDbVersion.ts';
 import { isSelectionCommand } from '../models/selectionInput.ts';
+import type {
+  IFlatModels,
+  ISubscriptionModels,
+} from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
@@ -28,18 +32,22 @@ export type IPredecessor<RELEASE> =
   | { readonly rebuildFrom: RELEASE; readonly branchFrom?: never };
 
 export type IActorChanges<ACTOR extends IActor> = Readonly<
-  Record<
-    string,
-    | ACTOR
-    | null
-    | {
-        actor: ACTOR;
-        selections: (
-          db: IQueryDbVersion<ACTOR['db']['models']>,
-        ) => IQuerySelections;
-      }
-  >
+  Record<string, ACTOR | null | { actor: ACTOR; selections: unknown }>
 >;
+
+// The adopted Actor determines the query scope of its new selections.
+export type IActorBindings<BINDINGS extends Readonly<Record<string, IActor>>> =
+  {
+    [K in keyof BINDINGS]:
+      | BINDINGS[K]
+      | null
+      | {
+          actor: BINDINGS[K];
+          selections: (
+            db: IQueryDbVersion<BINDINGS[K]['db']['models']>,
+          ) => IQuerySelections;
+        };
+  };
 
 type IAdopted<CHANGE> = CHANGE extends {
   actor: infer A extends IActor;
@@ -61,16 +69,9 @@ export type IAdoptedActors<FROM extends IRelease, CHANGES> = IPatched<
   }
 >;
 
-export type IReleaseModels<
-  FROM extends IRelease,
-  ACTORS extends Record<string, IActor>,
-  MODELS,
-> = IPatched<
-  IPatched<
-    IGrantedContracts<ACTORS[keyof ACTORS]['db']['models']>,
-    FROM['models']
-  >,
-  MODELS
+export type IOwnedModels<FROM extends IRelease> = Omit<
+  FROM['models'],
+  keyof IFlatModels<ISubscriptionModels<FROM['subscriptions']>>
 >;
 
 export type IReleaseContracts<
@@ -124,7 +125,6 @@ export function upgradeRelease<A extends IActor>(
   changes: unknown,
   actorSchema: Schema.Decoder<A>,
   authored?: Pick<IRelease, 'models' | 'actors'>,
-  sources: Readonly<Record<string, { actor: { exposedModels?: object } }>> = {},
 ) {
   const { models, actors, contracts, external, api, extensions, ...fields } =
     Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
@@ -168,22 +168,8 @@ export function upgradeRelease<A extends IActor>(
       }
     }
   }
-  // An Actor's query scope cannot turn previously or newly subscribed rows
-  // into owned models when a release is upgraded.
-  const subscribedNames = new Set([
-    ...Object.values(from.subscriptions).flatMap(({ actor }) =>
-      Object.keys(actor.exposedModels),
-    ),
-    ...Object.values(sources).flatMap(({ actor }) =>
-      Object.keys(actor.exposedModels ?? {}),
-    ),
-  ]);
-  const actorModels: Record<string, unknown> = Object.create(null);
   const grants = new Set([...Object.keys(nextExternal)]);
   mapValues(nextActors, actor => {
-    mapValues(actor.db.models, (model, name) => {
-      if (!subscribedNames.has(name)) actorModels[name] = model;
-    });
     for (const key of Object.keys(actor.contracts)) grants.add(key);
     for (const key of Object.keys(actor.deprecated.contracts)) grants.add(key);
   });
@@ -201,7 +187,7 @@ export function upgradeRelease<A extends IActor>(
     ...fields,
     actors: nextActors,
     contracts: inventory,
-    models: patchRecord<unknown>({ ...actorModels, ...current.models }, models),
+    models: patchRecord<unknown>(current.models, models),
     external: nextExternal,
     api: patchRecord<unknown>(from.api, api),
     extensions: patchRecord<unknown>(from.extensions, extensions),

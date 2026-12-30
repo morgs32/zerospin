@@ -49,10 +49,14 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
   const userV4 = upgradeAggregate({
     rebuildFrom: userAggregateReleaseV3,
     version: 4,
+    models: { wishlist: wishlistV1 },
     actors: {
       user: {
         actor: userWithWishlist,
-        selections: db => ({ wishlist: db.findMany(wishlistV1) }),
+        selections: db => {
+          expectTypeOf(db.models.wishlist).toEqualTypeOf(wishlistV1);
+          return { wishlist: db.findMany(wishlistV1) };
+        },
       },
     },
   });
