@@ -147,8 +147,6 @@ export function ownerReleaseLayerExamples() {
   });
   upgradeAggregate({ rebuildFrom: withPolicy, version: 3 });
 
-  const providers = userAggregateReleaseV1.layer;
-  if (!providers) throw new Error('Expected Shopping providers');
   const user = userAggregateReleaseV1.actors.user;
   const guardedUser = upgradeActor({
     from: user,
@@ -169,18 +167,18 @@ export function ownerReleaseLayerExamples() {
     branchFrom: userAggregateReleaseV1,
     version: 2,
     actors: { user: guardedUser },
-    layer: Layer.merge(providers, Layer.succeed(ReleasePolicy, true)),
+    layer: Layer.succeed(ReleasePolicy, true),
   });
   upgradeAggregate({ branchFrom: guarded, version: 3 });
   // @ts-expect-error The inherited guard still requires ReleasePolicy.
-  upgradeAggregate({ branchFrom: guarded, version: 3, layer: providers });
+  upgradeAggregate({ branchFrom: guarded, version: 3, layer: Layer.empty });
   upgradeAggregate({
     branchFrom: guarded,
     version: 3,
     actors: {
       user: upgradeActor({ from: guardedUser, guards: { checkout: null } }),
     },
-    layer: providers,
+    layer: Layer.empty,
   });
 
   const receipts = defineService({ name: 'receipts' });
@@ -657,16 +655,20 @@ export function explicitReleaseGrantExamples() {
   >();
 }
 
-export function acceptedExternalContractExamples() {
+export function acceptedOperationExamples() {
   const move = aggregateRelease.external.playExternalOMove;
-  const { getExternalPurchaseQuote } = userAggregateReleaseV1.external;
   const { sendExternalReceipt } = receiptsServiceReleaseV1.external;
   move.external.definition.externalOperation.make({
     payload: { id: 'gam_one', board: 'X........' },
   });
-  getExternalPurchaseQuote.external.definition.externalOperation.make({
+  userAggregateReleaseV1.extensions.checkout.operations.placeOrder.make({
     payload: {
-      snapshot: { cartId: 'crt_one', purchaseId: 'pur_one', items: [] },
+      userId: 'user_one',
+      cartId: 'crt_one',
+      submissionId: 'csb_one',
+      items: [{ cartItemId: 'cit_one', productId: 'prd_one', quantity: 1 }],
+      promotion: null,
+      maximumTotal: 2001,
     },
   });
   sendExternalReceipt.external.definition.externalOperation.make({
