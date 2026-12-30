@@ -65,8 +65,9 @@ export function makeSelectionContract<
       operations[`update_${name}`] = definitions.update;
       operations[`remove_${name}`] = definitions.delete;
       const fields = Object.keys(model.attributes);
-      if (isAggregateSelectionModel(model))
+      if (isAggregateSelectionModel(model)) {
         fields.push('createdAt', 'updatedAt');
+      }
       return { model, fields };
     },
   );
