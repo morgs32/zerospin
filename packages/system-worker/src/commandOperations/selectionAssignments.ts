@@ -115,8 +115,6 @@ export function readSelectionAssignment(props: {
     .get();
 }
 
-// The snapshot can first reach the Chain after catch-up captured its tip.
-// Only that initial assignment may satisfy a wait below its own position.
 export function readSelectionAssignments(props: {
   db: IDb;
   binding: ISelectionBinding;
@@ -124,13 +122,24 @@ export function readSelectionAssignments(props: {
 }) {
   const { db, binding, through } = props;
   const where = subscriptionWhere(table, binding);
-  const covered = assignments(db)
+  return assignments(db)
     .where(and(where, lte(sourceIndex, through)))
     .orderBy(asc(sourceIndex))
     .all();
-  return covered.length
-    ? covered
-    : assignments(db).where(where).orderBy(asc(sourceIndex)).limit(1).all();
+}
+
+// A Service source may first deliver its snapshot after catch-up captured
+// its tip. Aggregate sources capture their baseline at enrollment instead.
+export function readServiceSelectionAssignments(
+  props: Parameters<typeof readSelectionAssignments>[0],
+) {
+  const covered = readSelectionAssignments(props);
+  if (covered.length) return covered;
+  return assignments(props.db)
+    .where(subscriptionWhere(table, props.binding))
+    .orderBy(asc(sourceIndex))
+    .limit(1)
+    .all();
 }
 
 /** A binding can have only one initial command. ServiceChain checks that

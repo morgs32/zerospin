@@ -33,11 +33,12 @@ const Assignments = Schema.Array(
 type IAssignment = (typeof Assignments.Type)[number];
 
 // Catch-up returns a selection tip, so a delta must match that exact position.
-// The first durable snapshot alone can supersede the captured tip.
+// Only a Service source can supply a later initial snapshot.
 const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
   function* (props: {
     through: number;
     assignments: unknown;
+    allowLaterInitial?: true;
     read: (
       assignment: IAssignment,
     ) => Effect.Effect<
@@ -53,7 +54,10 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
     if (!last || last.sourceIndex < through) {
       return yield* makeZerospinError('selection-outcome-missing');
     }
-    if (last.sourceIndex > through && covered.length !== 1) {
+    if (
+      last.sourceIndex > through &&
+      (!props.allowLaterInitial || covered.length !== 1)
+    ) {
       return yield* makeZerospinError('selection-outcome-mismatch');
     }
     let previous: IAssignment | undefined;
@@ -163,6 +167,7 @@ export const verifyServiceSelection = Effect.fn(
   yield* verifySelectionOutcomes({
     through,
     assignments,
+    allowLaterInitial: true,
     read: Effect.fn('SystemRepo.readAggregateSelectionOutcome')(function* (
       assignment: IAssignment,
     ) {

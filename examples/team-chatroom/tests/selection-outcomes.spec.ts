@@ -406,6 +406,38 @@ describe('SystemRepo selection outcomes', () => {
       }),
   );
 
+  it.effect('rejects a Team baseline beyond the Users catch-up position', () =>
+    Effect.gen(function* () {
+      const {
+        binding,
+        evaluations,
+        executeCommand,
+        getAggregateSelectionAssignments,
+      } = yield* serviceEvidence;
+      const sourceIndex = 42;
+      getAggregateSelectionAssignments.mockResolvedValueOnce(
+        reply([{ ...initial, sourceIndex }]),
+      );
+      executeCommand.mockResolvedValueOnce(
+        reply({
+          ...evaluations[0]!,
+          sourceIndex,
+          payload: yield* encodeSelectionPayload(binding, {
+            _tag: 'Initial',
+            sourceIndex,
+            changes,
+          }),
+        }),
+      );
+      const result = yield* Effect.exit(
+        verifyAggregateSelection({ binding, through: 40 }),
+      );
+      expect(Exit.findErrorOption(result)).toMatchObject({
+        value: { code: 'selection-outcome-mismatch' },
+      });
+    }),
+  );
+
   it.effect('refuses a failed Users delta even after a later success', () =>
     Effect.gen(function* () {
       const { binding, evaluations } = yield* serviceEvidence;

@@ -54,7 +54,7 @@ import {
   readRecordedPosition,
   serviceCommandProducer,
 } from '../commandOperations/recordedCommandProducer.js';
-import { readSelectionAssignments } from '../commandOperations/selectionAssignments.js';
+import { readServiceSelectionAssignments } from '../commandOperations/selectionAssignments.js';
 import {
   ServiceSelectionAssignmentsSchema,
   ServiceSelectionDeliverySchema,
@@ -1114,7 +1114,7 @@ export class AggregateChain
           }),
         );
         const { binding } = yield* this.#openServiceSelection(request);
-        return readSelectionAssignments({
+        return readServiceSelectionAssignments({
           db: this.db,
           binding,
           through: request.through,

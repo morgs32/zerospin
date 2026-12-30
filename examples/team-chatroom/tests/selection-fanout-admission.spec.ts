@@ -18,7 +18,10 @@ import { afterAll, vi } from 'vitest';
 import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
 import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
 import { readAdmittedAggregateCommand } from '../../../packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts';
-import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
+import {
+  readSelectionAssignments,
+  readServiceSelectionAssignments,
+} from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import { AggregateSelectionBatchSchema } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import type { IRecoveryRegistry } from '../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
@@ -168,7 +171,11 @@ const openOrganization = Effect.gen(function* () {
     reopen: store.reopen,
     assignments: () => store.db.select().from(selectionAssignments).all(),
     covered: (through: number, requested = binding) =>
-      readSelectionAssignments({ db: store.db, binding: requested, through }),
+      readServiceSelectionAssignments({
+        db: store.db,
+        binding: requested,
+        through,
+      }),
     admit(offer: IOffer) {
       const {
         input,
@@ -470,9 +477,19 @@ it.effect('ServiceChain recovers only the exact Team enrollment snapshot', () =>
 );
 
 describe.each([
-  { name: 'ServiceChain', open: openUsers, retry: initial },
-  { name: 'AggregateChain', open: openOrganization, retry: later },
-])('$name selection admission', ({ open, retry }) => {
+  {
+    name: 'ServiceChain',
+    open: openUsers,
+    retry: initial,
+    laterInitial: false,
+  },
+  {
+    name: 'AggregateChain',
+    open: openOrganization,
+    retry: later,
+    laterInitial: true,
+  },
+])('$name selection admission', ({ open, retry, laterInitial }) => {
   it.effect(
     'keeps the first assignment after a lost reply and admits the intervening delta once',
     () =>
@@ -514,11 +531,10 @@ describe.each([
           destinationIndex: 2,
         });
         expect(yield* admit({ input: delta })).toEqual(next);
-        expect(covered(41)).toEqual([
-          { id: first.id, sourceIndex: 42, destinationIndex: 1 },
-        ]);
+        const baseline = { id: first.id, sourceIndex: 42, destinationIndex: 1 };
+        expect(covered(41)).toEqual(laterInitial ? [baseline] : []);
         expect(covered(43)).toEqual([
-          { id: first.id, sourceIndex: 42, destinationIndex: 1 },
+          baseline,
           { id: next.id, sourceIndex: 43, destinationIndex: 2 },
         ]);
         expect(covered(43, { ...binding, aggregateId: 'beacon' })).toEqual([]);
