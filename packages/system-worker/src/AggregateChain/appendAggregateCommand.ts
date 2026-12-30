@@ -1,8 +1,8 @@
-import type { RetainedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
 import type { ICommandAdmissionInput } from '@zerospin/core/contracts/types';
 import type { ITx } from '@zerospin/core/drizzle/types';
-import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { eq } from 'drizzle-orm';
 
@@ -13,14 +13,8 @@ import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 export const appendAggregateCommand = makeFn('appendAggregateCommand')(
   function* (
     tx: ITx<typeof aggregateChainDbConfig>,
-    command: ICommandAdmissionInput<typeof RetainedAggregateCommandSchema.Type>,
-    payloadFailure: typeof PublicFailureSchema.Type | null = null,
+    command: ICommandAdmissionInput<typeof EncodedAggregateCommandSchema.Type>,
   ) {
-    if ((command.payload === null) !== (payloadFailure !== null)) {
-      return yield* makeZerospinError(
-        'aggregate-command-payload-failure-invalid',
-      );
-    }
     const progress = tx
       .select()
       .from(aggregateChainDbConfig.schema.commandProgress)
@@ -54,7 +48,6 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
       ...stored,
       ...encodeCommandProvenance(admittedCommand),
       outcome: null,
-      payloadFailure,
     });
     tx.insert(aggregateChainDbConfig.schema.commands).values(row).run();
     tx.update(aggregateChainDbConfig.schema.commandProgress)

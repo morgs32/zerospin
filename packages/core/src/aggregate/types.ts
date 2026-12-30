@@ -1,9 +1,13 @@
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IAggregateContractExtension } from '../contracts/makeAggregateContractExtension.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
+import type {
+  IExecutionDeclarations,
+  IOrdinaryExecution,
+} from '../declaration/executionContracts.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
+import type { IServiceSubscriptions } from '../declaration/subscriptions.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
-import type { ISubscriptionGroups } from '../models/selectionModels.ts';
 import type { IAnyModels } from '../models/types.ts';
 import type { IAggregateApiGrant } from '../system/aggregateApiGrants.ts';
 
@@ -36,11 +40,12 @@ export type IAggregateRelease<
   LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
   EXTENSIONS extends Readonly<Record<string, IAggregateContractExtension>> =
     Readonly<Record<string, IAggregateContractExtension>>,
-  SUBSCRIPTIONS extends ISubscriptionGroups = ISubscriptionGroups,
-  SOURCES extends object = object,
+  SUBSCRIPTIONS extends IServiceSubscriptions = IServiceSubscriptions,
+  SCHEDULED extends IAggregateContracts = IAggregateContracts,
+  ORDINARY_EXECUTION extends IOrdinaryExecution = IOrdinaryExecution,
 > = {
+  readonly __ordinaryExecution?: ORDINARY_EXECUTION;
   readonly subscriptions: SUBSCRIPTIONS;
-  readonly __subscriptionSources?: SOURCES;
   readonly layer?: LAYER;
   readonly definition: Readonly<{ name: NAME }>;
   readonly name: NAME;
@@ -49,14 +54,17 @@ export type IAggregateRelease<
   readonly api: API;
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
+  readonly scheduled: Readonly<SCHEDULED>;
+  readonly endSupport: readonly string[];
+  readonly deprecatedContracts: readonly string[];
+  readonly selectionContracts: IAggregateContracts;
   readonly external: Readonly<EXTERNAL>;
   readonly extensions: Readonly<EXTENSIONS>;
   readonly actors: Readonly<ACTORS>;
 } & HISTORY;
 
 export type IAnyAggregateRelease = {
-  readonly subscriptions: ISubscriptionGroups;
-  readonly __subscriptionSources?: object;
+  readonly subscriptions: IServiceSubscriptions;
   readonly layer?: IOwnerReleaseLayer;
   readonly definition: Readonly<{ name: string }>;
   readonly name: string;
@@ -65,10 +73,16 @@ export type IAnyAggregateRelease = {
   readonly api: IReleaseApi;
   readonly models: IAnyModels;
   readonly contracts: IAggregateContracts;
+  readonly scheduled: IAggregateContracts;
+  readonly endSupport: readonly string[];
+  readonly deprecatedContracts: readonly string[];
+  readonly selectionContracts: IAggregateContracts;
   readonly external: IAggregateContracts;
   readonly extensions: Readonly<Record<string, IAggregateContractExtension>>;
   readonly actors: Readonly<Record<string, IAnyAggregateActorRelease>>;
-} & IAggregateReleaseHistory<IAggregateReleaseIdentity>;
+} & IAggregateReleaseHistory<
+  IAggregateReleaseIdentity & IExecutionDeclarations
+>;
 
 /** All declared versions of one aggregate owner. */
 export type IAggregateRegistry = Readonly<Record<number, IAnyAggregateRelease>>;

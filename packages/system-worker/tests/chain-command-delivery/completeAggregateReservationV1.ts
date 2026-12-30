@@ -1,19 +1,20 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { ContractError } from '@zerospin/error';
-import { primitives } from '@zerospin/shapes';
-import * as Effect from 'effect/Effect';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 
-export const completeAggregateReservation = makeContract({
+import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
+import { reservationV1 } from '../declarations/models/reservationV1.ts';
+
+export const completeAggregateReservation = makeContinuation({
   definition: defineAggregateContract('completeAggregateReservation'),
   version: 1,
-  payload: { reservationId: primitives.id({ abbreviation: 'rsv' }) },
-  failures: {
-    refused: ContractError.schema({ code: 'aggregate-continuation-refused' }),
-  },
-  program: Effect.fn(function* ({ failures }) {
-    return yield* failures.refused.make({
-      message: 'Aggregate continuation refused',
-    });
-  }),
+  continues: createReservationV1,
+  models: {},
+  operations: { update: reservationV1.operations.update },
+  program: ({ payload, outcome, operations }) =>
+    operations.update({
+      resourceId: payload.reservationId,
+      attributes: {
+        expiresAt: outcome._tag === 'Success' ? payload.expiresAt : 0,
+      },
+    }),
 });

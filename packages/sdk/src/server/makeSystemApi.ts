@@ -3,6 +3,7 @@ import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IReleaseApi } from '@zerospin/core/declaration/releaseApi';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { bindActors } from '@zerospin/core/systemApi/bindActors';
+import { bindSystemCommands } from '@zerospin/core/systemApi/bindSystemCommands';
 import type { IReleaseApiGatewayRpc } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
 import type { IReleaseApiRpc } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
@@ -11,6 +12,8 @@ import {
   newSyncRpcSession,
   type ISyncTargetApi,
 } from '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession';
+import { prepareSystemAggregateCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemAggregateCommand';
+import { prepareSystemServiceCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemServiceCommand';
 import {
   makeZerospinError,
   mapParseError,
@@ -107,6 +110,28 @@ export function makeSystemApi(props: { url: string; secretKey: string }) {
         aggregateId,
       };
       return {
+        ...bindSystemCommands<R['contracts']>(
+          release.contracts,
+          (contractName, payload) =>
+            Effect.flatMap(
+              prepareSystemAggregateCommand<IAnyAggregateRelease, string>(
+                release,
+                {
+                  aggregateId,
+                  contractName,
+                  payload,
+                },
+              ),
+              command =>
+                commandReply(
+                  Effect.flatMap(rpc, api =>
+                    api.executeSystemAggregateCommand({ command }),
+                  ),
+                ),
+            ).pipe(
+              Effect.withSpan('SystemApi.' + release.name + '.' + contractName),
+            ),
+        ),
         actors: bindActors<R['actors']>(release.actors, command =>
           commandReply(
             Effect.flatMap(rpc, api =>
@@ -127,6 +152,24 @@ export function makeSystemApi(props: { url: string; secretKey: string }) {
         serviceVersion: release.version,
       };
       return {
+        ...bindSystemCommands<R['contracts']>(
+          release.contracts,
+          (contractName, payload) =>
+            Effect.flatMap(
+              prepareSystemServiceCommand<IAnyServiceRelease, string>(release, {
+                contractName,
+                payload,
+              }),
+              command =>
+                commandReply(
+                  Effect.flatMap(rpc, api =>
+                    api.executeServiceCommand({ command }),
+                  ),
+                ),
+            ).pipe(
+              Effect.withSpan('SystemApi.' + release.name + '.' + contractName),
+            ),
+        ),
         actors: bindActors<R['actors']>(release.actors, command =>
           commandReply(
             Effect.flatMap(rpc, api =>

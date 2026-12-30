@@ -73,9 +73,13 @@ pending work or continuation history in application models.
    existence, ownership and current eligibility on every evaluation. Named
    `operations` grant exact recording permissions; their `resourceId` identifies
    the resource being changed. Guards read selected state and the completed payload,
-   refusing through inline declared `failures`. Programs yield or
-   return recording Effects and return only the domain result. Declare its
-   result codec when needed; omission means void. Evaluation collects a checked
+   refusing through inline declared `failures`. An authored shared program
+   yields or returns a recording Effect on at least one path. Conditional
+   evaluation can return early with no operations. Use queries for read-only
+   work. When all command work belongs on the server, omit the shared program
+   and bind a recording extension to the exact contract on its owner release.
+   A program returns only the domain result. Declare its result codec when
+   needed. Omission means void. Evaluation collects a checked
    batch and applies nothing; the surrounding transaction applies it. Keep
    provider callbacks outside ordinary guards/programs. The same program may
    record model, command and same-family external operations. Browser
@@ -91,11 +95,13 @@ pending work or continuation history in application models.
    active commands in `contracts`. Its Session selects a subset compatible
    with the Actor’s `exposedModels`. Enable the Session with `session: {}`
    or supply `session.initialize` for fresh-open
-   provisioning through an exact `actors.system.contracts` grant and check
+   provisioning through an exact owner release `contracts` grant and check
    `outcome._tag` for a failure before completing open.
    Assemble owners with `makeAggregate` or `makeService`, then register them in
    `makeSystem`. Preserve the deployed `systemId`. Keep authentication, Actor
-   guards, providers and continuation implementations on the backend.
+   guards, providers and external continuations on the backend. A shared
+   `makeCommandOperation` imports its exact continuation, so keep that
+   declaration browser-safe or declare the operation in a server extension.
    Shared programs run on selected rows for every Actor, including `system`.
    Authorize any additional canonical effects of a server-only extension
    in the Actor guard.
@@ -134,8 +140,9 @@ the owner.
 Use an Agent when a committed owner row determines when to request work.
 Define an Agent-only contract with `sdk.makeContract`. Pass the unversioned `defineModel`
 identity as `resource`. Register the exact contract in the owner release’s
-`contracts` map. Only a schedule can grant fresh invocation. Keep Actor,
-System and continuation contracts ordinary.
+`contracts` map. Only a schedule can grant fresh invocation. Keep Actor and
+System contracts ordinary. A private `makeContinuation` belongs to its
+recorded operation and can only change local models.
 
 Bind the Agent to the exact registered Aggregate or Service release. Import
 the contract and versioned model as values. For example, schedule expiry

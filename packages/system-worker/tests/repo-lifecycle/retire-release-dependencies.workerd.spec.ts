@@ -1,9 +1,11 @@
 import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   makeAggregate,
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -450,9 +452,13 @@ it('identifies both the external contract and the exact Service API method it re
 
 it('keeps an idle authorize provider pinned until the older caller retires', async () => {
   const catalog = exports.SystemRepo.getByName('system');
-  const reader = upgradeActor({
-    from: viewerV1,
+  const reader = makeActor({
+    definition: defineAggregateActor({ name: 'viewer' }),
     version: 2,
+    db: viewerV1.db,
+    authentication: viewerV1.authentication,
+    selections: {},
+    contracts: {},
     aggregateApis: { membership: accountV1 },
     authorize: props =>
       Effect.gen(function* () {

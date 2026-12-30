@@ -1,7 +1,10 @@
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { IReleaseApi } from '@zerospin/core/declaration/releaseApi';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import type { IAnyModels } from '@zerospin/core/models/types';
+import {
+  resolveModels,
+  type IModelDeclarations,
+} from '@zerospin/core/models/selectionModels';
 import { mapParseError } from '@zerospin/error';
 import type { makePinnedReads } from '@zerospin/system-worker/SystemRepo/releaseUse/makePinnedReads';
 import * as Effect from 'effect/Effect';
@@ -14,7 +17,7 @@ export async function readReleaseApi(props: {
   activate: () => Promise<void>;
   pinnedReads: ReturnType<typeof makePinnedReads>;
   catchup?: Effect.Effect<void, unknown> | undefined;
-  release: { api: IReleaseApi; models: IAnyModels };
+  release: IModelDeclarations & { api: IReleaseApi };
   db: Pick<IDb, 'query'>;
   storage: Pick<DurableObjectStorage, 'transactionSync'>;
 }) {
@@ -36,7 +39,7 @@ export async function readReleaseApi(props: {
   const { result } = await pinnedReads.run(name, async () => {
     if (catchup) await Effect.runPromise(catchup);
     return storage.transactionSync(() => {
-      const reader = makeContractReadDb({ db, models: release.models });
+      const reader = makeContractReadDb({ db, ...resolveModels(release) });
       const result = Effect.runSync(
         Effect.match(method.execute(reader, args), {
           onSuccess: success => ({ _tag: 'Success' as const, success }),

@@ -6,6 +6,7 @@ import { repositoryDb as db } from '../../declarations/models/repositoryDb.ts';
 import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 import { authentication } from '../../declarations/repositoryAuthentication.ts';
 
+import { aggregateTransferOwnershipV1 } from './aggregateTransferOwnershipV1.ts';
 import { aggregateTransferV1 } from './aggregateTransferV1.ts';
 import { checkTransfer } from './transferRepository.ts';
 
@@ -16,9 +17,11 @@ export const accountMemberV1 = makeActor({
   authentication,
   exposedModels: { repository: repositoryV1 },
   session: {},
-  contracts: { transfer: aggregateTransferV1 },
-  guards: { transfer: checkTransfer },
-  deprecated: { contracts: {} },
+  contracts: {
+    transfer: aggregateTransferV1,
+    transferOwnership: aggregateTransferOwnershipV1,
+  },
+  guards: { transfer: checkTransfer, transferOwnership: checkTransfer },
   selections: {
     repository: db.findMany(repositoryV1, {
       where: {

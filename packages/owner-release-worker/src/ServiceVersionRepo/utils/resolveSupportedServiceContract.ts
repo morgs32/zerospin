@@ -1,4 +1,5 @@
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import type { IServiceRegistry } from '@zerospin/core/service/types';
 
 /** Historical declarations remain supported independently of their original Service release. */
@@ -7,7 +8,7 @@ export function resolveSupportedServiceContract(
   command: { commandName: string; contractVersion: number },
 ) {
   for (const serviceRelease of Object.values(serviceRegistry)) {
-    const entry = serviceRelease.contracts[command.commandName];
+    const entry = executionContracts(serviceRelease)[command.commandName];
     if (entry === undefined) continue;
     const contract = resolveContractVersion(entry, command.contractVersion);
     if (contract !== undefined) return contract;

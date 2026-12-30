@@ -128,10 +128,8 @@ const serviceEvidence = Effect.gen(function* () {
     serviceIndex: destinationIndex,
     serviceName: 'users',
     serviceVersion: 1,
-    kind: 'actor',
+    kind: 'system',
     origin: 'selection',
-    actorName: 'system',
-    actorVersion: 1,
     contractVersion: 1,
     commandName: 'importSelection_invitationPublisher',
     dispositionChainHash: '0'.repeat(64),
@@ -178,10 +176,8 @@ const aggregateEvidence = Effect.gen(function* () {
   const request = { binding, through: 42 };
   const assignment = { ...initial, sourceIndex: 43 };
   const evaluated = {
-    kind: 'actor',
+    kind: 'system',
     origin: 'selection',
-    actorName: 'system',
-    actorVersion: 1,
     id: initial.id,
     aggregateIndex: 2,
     aggregateName: 'organization',
@@ -301,7 +297,7 @@ describe('ServiceChain selection application', () => {
       code: 'selection-outcome-failed',
     },
     { name: 'different release', patch: { serviceVersion: 2 } },
-    { name: 'different System Actor version', patch: { actorVersion: 2 } },
+    { name: 'different subscription position', patch: { sourceIndex: 1 } },
     { name: 'different command', patch: { id: 'cmd_other' } },
     { name: 'different input', patch: { payload: '{}' } },
   ])(
@@ -320,7 +316,7 @@ describe('ServiceChain selection application', () => {
 });
 
 describe('SystemRepo selection outcomes', () => {
-  it.effect.each(['changes', 'System Actor version'] as const)(
+  it.effect.each(['changes', 'subscription position'] as const)(
     'requires the same %s on the inheriting Users release',
     field =>
       Effect.gen(function* () {
@@ -334,7 +330,7 @@ describe('SystemRepo selection outcomes', () => {
             deleted: [{ modelName: 'teamInvitation', id: 'inv_offer' }],
           },
         });
-        const patch = field === 'changes' ? { payload } : { actorVersion: 2 };
+        const patch = field === 'changes' ? { payload } : { sourceIndex: 1 };
         readEvaluatedCommand.mockResolvedValueOnce(
           reply({ ...evaluations[0], ...patch }),
         );
@@ -504,7 +500,6 @@ describe('SystemRepo selection outcomes', () => {
     { name: 'namespace', patch: { commandName: 'importSelection_other' } },
     { name: 'origin', patch: { origin: 'recorded' } },
     { name: 'contract', patch: { contractVersion: 2 } },
-    { name: 'Actor', patch: { actorName: 'admin' } },
   ])('refuses a Users evaluation with a different $name', ({ patch }) =>
     Effect.gen(function* () {
       const { binding, evaluations, executeCommand } = yield* serviceEvidence;
@@ -521,15 +516,24 @@ describe('SystemRepo selection outcomes', () => {
   );
 
   it.effect.each([
-    { name: 'binding', aggregateId: 'blue', sourceIndex: 0 },
-    { name: 'source position', aggregateId: 'red', sourceIndex: 1 },
+    {
+      name: 'Aggregate address',
+      bindingChange: { aggregateId: 'blue' },
+      sourceIndex: 0,
+    },
+    {
+      name: 'publisher Actor',
+      bindingChange: { actorName: 'admin' },
+      sourceIndex: 0,
+    },
+    { name: 'source position', bindingChange: {}, sourceIndex: 1 },
   ])(
     'refuses a retained payload with a different $name',
-    ({ aggregateId, sourceIndex }) =>
+    ({ bindingChange, sourceIndex }) =>
       Effect.gen(function* () {
         const { binding, evaluations, executeCommand } = yield* serviceEvidence;
         const payload = yield* encodeSelectionPayload(
-          { ...binding, aggregateId },
+          { ...binding, ...bindingChange },
           {
             _tag: 'Initial',
             sourceIndex,

@@ -1,13 +1,18 @@
 import { isEqual, mapValues } from 'es-toolkit';
 
 import { checkDistinctAuthoredNames } from '../../../declaration/AuthoredNameSchema.ts';
-import type { ISubscriptionGroups } from '../../../models/selectionModels.ts';
+import type { IPublisher } from '../../../declaration/subscriptions.ts';
+import { visibleModels } from '../../../models/selectionModels.ts';
 import type { ISystem } from '../../types.ts';
 
 // Branches inherit physical rows. A rebuild is required before a table
 // changes between an owned model and a selection, or between source Actors.
-function subscriptionBindings(groups: ISubscriptionGroups) {
-  return mapValues(groups, group => Object.keys(group).sort());
+function subscriptionBindings(
+  subscriptions: Readonly<Record<string, { actor: IPublisher }>>,
+) {
+  return mapValues(subscriptions, ({ actor }) =>
+    Object.keys(actor.exposedModels).sort(),
+  );
 }
 
 /** Validate owner registry keys against the authored release identities. */
@@ -72,8 +77,8 @@ export function validateReleaseRegistries(system: ISystem): void {
       if (
         branchRelease !== undefined &&
         !isEqual(
-          mapValues(serviceRelease.models, model => model.version),
-          mapValues(branchRelease.models, model => model.version),
+          mapValues(visibleModels(serviceRelease), model => model.version),
+          mapValues(visibleModels(branchRelease), model => model.version),
         )
       ) {
         throw new Error(
@@ -142,8 +147,8 @@ export function validateReleaseRegistries(system: ISystem): void {
         if (
           branchRelease !== undefined &&
           !isEqual(
-            mapValues(aggregateRelease.models, model => model.version),
-            mapValues(branchRelease.models, model => model.version),
+            mapValues(visibleModels(aggregateRelease), model => model.version),
+            mapValues(visibleModels(branchRelease), model => model.version),
           )
         ) {
           throw new Error(

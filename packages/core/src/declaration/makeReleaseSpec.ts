@@ -2,14 +2,13 @@ import * as Schema from 'effect/Schema';
 
 import { AggregateReleaseSchema } from '../aggregate/AggregateReleaseSchema.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
-import { projectCommandOperationBindings } from '../contracts/operationSchema.ts';
-import type { IContractRelease } from '../contracts/types.ts';
+import { visibleModels } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectModelAndContractVersions } from '../system/make/makeSystemSpec.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
+import { releaseContractDefinitions } from './executionContracts.ts';
 import { makeActorSpec } from './makeActorSpec.ts';
-import { makeContractSpec } from './makeContractSpec.ts';
 import { makeAggregateSpec, makeServiceSpec } from './makeReleaseSpecs.ts';
 import type { ReleaseSpecSchema } from './ReleaseSpecSchemas.ts';
 
@@ -19,26 +18,18 @@ export function makeReleaseSpec(
 ): typeof ReleaseSpecSchema.Type {
   // A bound codec can adapt to its authored predecessors. Its reverse link
   // can be populated by importing another release anywhere in the process.
-  const lineage = new Set<IContractRelease>(Object.values(release.contracts));
+  const lineage = releaseContractDefinitions(release);
   for (const contract of lineage) {
     if (contract.previous !== undefined) lineage.add(contract.previous);
   }
   const { modelVersions: models, contractVersions: contracts } =
     projectModelAndContractVersions(
-      Object.values(release.models),
+      Object.values(visibleModels(release)),
       lineage,
-      contract => ({
-        ...makeContractSpec(contract),
-        commandOperations: projectCommandOperationBindings(contract.operations),
-      }),
     );
   if (Schema.is(AggregateReleaseSchema)(release)) {
     return {
       aggregate: makeAggregateSpec(release),
-      extensionCommandOperations: projectSortedRecord(
-        release.extensions,
-        extension => projectCommandOperationBindings(extension.operations),
-      ),
       contracts,
       models,
       actors: projectSortedRecord(release.actors, makeActorSpec),
@@ -46,14 +37,6 @@ export function makeReleaseSpec(
   }
   return {
     service: makeServiceSpec(release),
-    ...(Object.keys(release.extensions).length
-      ? {
-          extensionCommandOperations: projectSortedRecord(
-            release.extensions,
-            extension => projectCommandOperationBindings(extension.operations),
-          ),
-        }
-      : {}),
     contracts,
     models,
     actors: projectSortedRecord(release.actors, makeActorSpec),

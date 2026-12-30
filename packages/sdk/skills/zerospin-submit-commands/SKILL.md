@@ -43,6 +43,7 @@ apply its model-data invariant throughout this task.
    retains its `outcome`. Inspect `outcome._tag` and read `outcome.success`
    or `outcome.failure`. Both branches carry the original `outcome.finalizedAt`. A
    different release's replay outcome describes that release's evaluation.
+   Replay cannot resolve the originating submission a second time.
 4. Keep the Session coordinates across handoff retries. Connected
    `AggregateNode.accept` and `ServiceNode.accept` retain the immutable original
    with the Node's `nodeId`, a new `nodeIndex` and a private `pushIndex`. The
@@ -69,39 +70,60 @@ apply its model-data invariant throughout this task.
 
 Canonical commands have scalar `kind` and applicable fields at the command
 root. Session submissions require their complete Node tuple. Direct calls and
-automatic Agent commands omit that tuple. An external result selects a declared branch and submits a `kind: 'continuation'` command without an Actor grant. The pinned version repo submits it with the parent command’s canonical `id`, `operationIndex` and parent Chain position. The originating Chain assigns the continuation its own canonical `id` on admission.
+automatic Agent commands omit that tuple. The emitting Chain admits a private
+`kind: 'continuation'` command only for the exact recorded operation. It has
+its own `id` and position and carries `sourceIndex` and `operationIndex`.
+The `command` origin also retains its issuing `declaration`. The continuation
+program receives the child's `commandId`, frozen `payload` and typed `outcome`.
+A Session guard failure before recording work creates no continuation.
 
 ## Trusted direct execution
 
-In a trusted backend, bind the exact release and select a granted Actor locally.
+In a trusted backend, bind the exact release. Call its trusted `contracts`
+directly or select an Actor using your existing authentication result.
 
 ```ts
 import { makeSystemApi } from '@zerospin/sdk/server';
 
 const api = makeSystemApi({ url, secretKey });
 const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
-const create = marketplace.actors.system().createProduct(product);
+const create = marketplace.createProduct(product);
 const team = api.getAggregateApi(teamV2, teamId);
 const send = team.actors.member({ identity, claims }).sendMessage(input);
 ```
 
-Run each Effect once. The System Actor requires the full payload. For an
-authenticated Actor, supply trusted identity, exact claims and optional
-`expiresAt`. Omit all identity-bound payload fields. `SystemApi` supplies those
-fields. The addressed release enforces access and guards without verifying
-credentials or opening a Session. A named `seeds` export of type `ISeedProgram` receives the bound
+Run each Effect once. Use `makeActorApi` to verify Actor credentials at the
+command boundary.
+
+```ts
+import { makeActorApi } from '@zerospin/sdk/server';
+
+const api = makeActorApi({ url });
+const team = api.getAggregateApi(teamV2, teamId);
+const send = team.actors.member({ credentials }).sendMessage(input);
+```
+
+Omit identity-bound payload fields when calling an Actor by either API. Supply
+the full payload to a trusted release command. When binding an Actor with
+`SystemApi`, supply verified identity, exact claims and optional `expiresAt`.
+`SystemApi` binds the protected fields from that identity. The addressed
+release enforces access and guards without verifying credentials or opening a
+Session. A named `seeds` export of type `ISeedProgram` receives the bound
 System API. Stop a sequential seed on the first business failure.
 
 Pre-admission refusals fail the Effect. A lost reply produces
 `command-admission-uncertain`. A `command-wait-failed` error means the command
-was admitted. The SDK never retries automatically. `AggregateChain` or
+was admitted. The SDK never resubmits automatically. `AggregateChain` or
 `ServiceChain` assigns a fresh command `id` on each admission, so design for
 repeated business attempts.
-A recorded delivery instead recovers the first assignment at its source position.
+A recorded delivery retries the same frozen input and source position. It
+recovers any existing assignment. Only a verified refusal for that exact
+operation yields `AdmissionRefused` to a private continuation. Lost, stale
+or conflicting replies leave delivery pending.
 
 Inspect `outcome._tag` on the original `ICommandOutcome`. A finalized
-refusal is available as `outcome.failure`. Direct commands wait for evaluation of external
-continuations and their external descendants. An attachment can fail after a
+refusal is available as `outcome.failure`. Direct commands wait for evaluation
+of their declared external continuations and return the parent's original outcome. An attachment can fail after a
 successful send. Ordinary outgoing commands proceed independently. A verified
 content conflict fails the wait and preserves the original outcome.
 

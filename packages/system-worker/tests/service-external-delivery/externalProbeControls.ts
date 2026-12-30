@@ -17,8 +17,6 @@ export class ExternalProbe extends Context.Service<
 export const externalProbeLayer = (version: number) =>
   Layer.succeed(ExternalProbe, { version });
 
-export const externalProbePayloadBuilds: string[] = [];
-
 export async function waitForProviderRelease(path: string) {
   const deadline = Date.now() + 70_000;
   while (!(await env.PINNED_PROVIDER.head('release/' + path))) {

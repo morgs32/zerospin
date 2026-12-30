@@ -99,7 +99,7 @@ export const admitRecordedAggregateCommand = Effect.fn(
   if (!retained) return yield* makeZerospinError('aggregate-history-missing');
   if (
     retained.aggregateIndex !== destinationIndex ||
-    retained.kind !== 'actor' ||
+    retained.kind !== 'system' ||
     retained.origin !== 'recorded' ||
     retained.source !== source ||
     retained.sourceIndex !== position.sourceIndex ||

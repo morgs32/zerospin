@@ -12,6 +12,8 @@ import { primitives } from '@zerospin/shapes';
 import { Effect, Schema } from 'effect';
 import { assert, type Equals } from 'tsafe';
 
+import { mailboxMessageV1 } from './mailboxMessageV1.ts';
+
 export const binding = {
   aggregateName: 'mailbox',
   aggregateVersion: 1,
@@ -22,19 +24,50 @@ export const binding = {
 
 export function makeInbox() {
   const state = { executions: 0, access: Effect.succeed(true) };
+  const models = { mailboxMessage: mailboxMessageV1 };
+  const db = makeQueryDbVersion({ models });
   const action = {
     version: 1,
     payload: {},
     result: Schema.Number,
-    program: () => Effect.sync(() => ++state.executions),
+    models: {
+      mailboxMessage: { model: mailboxMessageV1, fields: ['archived'] },
+    },
   } as const;
   const append = makeContract({
     definition: defineAggregateContract('append'),
     ...action,
+    operations: { create: mailboxMessageV1.operations.create },
+    program: ({ db, operations }) =>
+      Effect.gen(function* () {
+        state.executions++;
+        const messages = yield* db.findMany(mailboxMessageV1);
+        const sequence = messages.length + 1;
+        yield* operations.create({
+          resourceId: `msg_${sequence}`,
+          attributes: { archived: false },
+        });
+        return sequence;
+      }),
   });
   const archive = makeContract({
     definition: defineAggregateContract('archive'),
     ...action,
+    operations: { update: mailboxMessageV1.operations.update },
+    program: ({ db, operations }) =>
+      Effect.gen(function* () {
+        state.executions++;
+        const messages = yield* db.findMany(mailboxMessageV1, {
+          where: { archived: false },
+        });
+        for (const message of messages) {
+          yield* operations.update({
+            resourceId: message.id,
+            attributes: { archived: true },
+          });
+        }
+        return messages.length;
+      }),
   });
   const reads: string[] = [];
   const organizationV1 = makeAggregate({
@@ -52,7 +85,7 @@ export function makeInbox() {
           if (userId === 'offline') {
             return Effect.fail({ code: 'session-access-revoked' });
           }
-          return userId === 'bob' ? state.access : Effect.succeed(false);
+          return Effect.succeed(userId === 'bob');
         },
       },
     },
@@ -60,8 +93,8 @@ export function makeInbox() {
   const webV1 = makeActor({
     definition: defineAggregateActor({ name: 'web' }),
     version: 1,
-    db: makeQueryDbVersion({ models: {} }),
-    exposedModels: {},
+    db,
+    exposedModels: models,
     session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
@@ -69,7 +102,7 @@ export function makeInbox() {
       authenticate: ({ credentials }) =>
         Effect.succeed({ identity: { userId: credentials }, claims: {} }),
     },
-    selections: {},
+    selections: { mailboxMessage: db.findMany(mailboxMessageV1) },
     contracts: { append },
     aggregateApis: { directory: organizationV1 },
     authorize: props =>
@@ -98,23 +131,19 @@ export function makeInbox() {
         if (userId === 'local') return;
         const allowed = yield* read;
         assert<Equals<typeof allowed, boolean>>();
-        if (!allowed) return yield* new ActorAccessDenied();
+        // Only the Actor policy can suspend. The directory API reads synchronously.
+        if (!allowed || !(yield* state.access)) {
+          return yield* new ActorAccessDenied();
+        }
       }),
   });
 
   const mailboxV1 = makeAggregate({
     definition: { name: 'mailbox' },
     version: 1,
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { archive },
-      }),
-      web: webV1,
-    },
+    models,
+    contracts: { archive },
+    actors: { web: webV1 },
   });
   const aggregates = {
     mailbox: { releases: { 1: mailboxV1 } },
@@ -126,7 +155,7 @@ export function makeInbox() {
     systemName: 'inbox',
     ...binding,
     contracts: { append },
-    models: {},
+    models,
   });
   return { system, definition, state, reads };
 }

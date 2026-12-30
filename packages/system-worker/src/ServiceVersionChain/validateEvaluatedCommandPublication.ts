@@ -1,5 +1,8 @@
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
-import { aggregateSourceModel } from '@zerospin/core/models/selectionModels';
+import {
+  isSubscribed,
+  resolveModels,
+} from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -30,6 +33,7 @@ export const validateEvaluatedCommandPublication = Effect.fn(
   }
   let tip = head.serviceIndex;
   let previousDispositionChainHash = head.dispositionChainHash;
+  const sources = resolveModels(serviceRelease);
   for (const command of commands) {
     if (command.outcome._tag === 'Failure' && command.operations.length > 0) {
       return yield* makeZerospinError(
@@ -49,7 +53,7 @@ export const validateEvaluatedCommandPublication = Effect.fn(
         yield* resolveWorkContract(serviceRelease, operation);
         continue;
       }
-      const model = serviceRelease.models[operation.modelName];
+      const model = sources.models[operation.modelName];
       if (model === undefined || model.version !== operation.modelVersion) {
         return yield* makeZerospinError(
           'service-evaluated-command-model-invalid',
@@ -57,7 +61,7 @@ export const validateEvaluatedCommandPublication = Effect.fn(
       }
       const codecs = operationCodecs(
         model,
-        Boolean(aggregateSourceModel(serviceRelease.models, model.modelName)),
+        isSubscribed(sources, model.modelName),
       ).operations;
       yield* Schema.decodeUnknownEffect(
         Schema.Union([

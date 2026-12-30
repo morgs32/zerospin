@@ -1,22 +1,17 @@
 /* oxlint-disable react-hooks/rules-of-hooks -- Effect Context service use is not a React hook. */
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
 import { ContractError } from '@zerospin/error';
-import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 
 import { ReceiptDelivery } from './ReceiptDelivery.ts';
 import { receiptV1, sendExternalReceiptDefinitionV1 } from './receiptV1.ts';
 
-export const recordReceiptDelivery = makeContract({
+export const recordReceiptDelivery = makeContinuation({
   definition: defineServiceContract('recordReceiptDelivery'),
   version: 1,
-  payload: {
-    ...sendExternalReceiptDefinitionV1.payload,
-    providerReference: primitives.text({ nullable: true }),
-    failureMessage: primitives.text({ nullable: true }),
-  },
+  continues: sendExternalReceiptDefinitionV1,
   models: {
     receipt: {
       model: receiptV1,
@@ -35,8 +30,10 @@ export const recordReceiptDelivery = makeContract({
     staleReceipt: ContractError.schema({ code: 'receipt-not-pending' }),
   },
   program: Effect.fn('recordReceiptDelivery.program')(function* ({
+    commandId,
     db,
     payload,
+    outcome,
     operations,
     failures,
   }) {
@@ -53,9 +50,12 @@ export const recordReceiptDelivery = makeContract({
     yield* operations.updateReceipt({
       resourceId: receipt.id,
       attributes: {
-        deliveryState: payload.providerReference === null ? 'failed' : 'sent',
-        providerReference: payload.providerReference,
-        failureMessage: payload.failureMessage,
+        deliveryState: outcome._tag === 'Success' ? 'sent' : 'failed',
+        providerReference:
+          outcome._tag === 'Success' ? outcome.success.reference : null,
+        failureMessage:
+          outcome._tag === 'Failure' ? outcome.failure.message : null,
+        continuationCommandId: commandId,
       },
     });
   }),
@@ -64,20 +64,5 @@ export const recordReceiptDelivery = makeContract({
 export const sendExternalReceiptV1 = makeExternalContract({
   definition: sendExternalReceiptDefinitionV1,
   request: ({ payload }) => ReceiptDelivery.use(deliver => deliver(payload)),
-  onSuccess: {
-    contract: recordReceiptDelivery,
-    payload: ({ payload, response }) => ({
-      ...payload,
-      providerReference: response.reference,
-      failureMessage: null,
-    }),
-  },
-  onFailure: {
-    contract: recordReceiptDelivery,
-    payload: ({ payload, failure }) => ({
-      ...payload,
-      providerReference: null,
-      failureMessage: failure.message,
-    }),
-  },
+  continuation: recordReceiptDelivery,
 });

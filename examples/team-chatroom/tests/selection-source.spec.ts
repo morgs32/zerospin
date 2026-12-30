@@ -122,9 +122,7 @@ describe('Actor selection source', () => {
             commitWithRecovery: identity,
             row: {
               ...address,
-              kind: 'actor',
-              actorName: 'system',
-              actorVersion: 1,
+              kind: 'system',
               origin: 'system',
               commandName: 'saveProfile',
               contractVersion: 1,

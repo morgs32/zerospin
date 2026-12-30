@@ -10,10 +10,7 @@ import {
   resetRecordReservationWork,
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 
-import {
-  externalProbePayloadBuilds,
-  waitForProviderRelease,
-} from './externalProbeControls.ts';
+import { waitForProviderRelease } from './externalProbeControls.ts';
 
 const isLookup42 = Schema.is(
   Schema.Struct({ userId: Schema.Literal('usr_42') }),
@@ -43,10 +40,6 @@ export class HeldUsernameReplyRepo extends ServiceVersionRepo {
 
 /** Control only the synthetic provider and authored programs in this release. */
 export class ExternalDeliveryControls extends WorkerEntrypoint {
-  getProbePayloadBuilds() {
-    return externalProbePayloadBuilds;
-  }
-
   getReservationWorkRequests() {
     return recordReservationWorkRequests;
   }
@@ -56,7 +49,6 @@ export class ExternalDeliveryControls extends WorkerEntrypoint {
   }
 
   resetExternalDelivery() {
-    externalProbePayloadBuilds.length = 0;
     resetRecordReservationWork();
   }
 }

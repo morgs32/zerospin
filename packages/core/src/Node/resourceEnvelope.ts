@@ -36,7 +36,7 @@ export function makeResourceFromEncodedRow(
   );
 }
 
-function validateResourceEnvelope(
+export function validateResourceEnvelope(
   resource: Readonly<Record<string, unknown>>,
   model: IModel,
 ): IEncodedResourceShape {

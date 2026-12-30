@@ -3,9 +3,9 @@ import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggr
 import { readAggregateNodeMetadata } from '@zerospin/core/AggregateNode/readAggregateNodeMetadata';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
 import type { IDatabaseDefinition } from '@zerospin/core/drizzle/types';
-import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeNodeResourceTables } from '@zerospin/core/Node/makeNodeResourceTables';
 import { assertFixedConnectedReadTables } from '@zerospin/core/Node/rebuildConnectedReadTables';
+import type { INodeSessionModels } from '@zerospin/core/Node/types';
 import { makeZerospinError } from '@zerospin/error';
 
 import {
@@ -22,14 +22,15 @@ export async function preflightConnectedNativeStorage(props: {
   aggregateId: string;
   projection: Readonly<Record<string, string>> | undefined;
   replica: IDatabaseDefinition;
-  models: IAnyModels;
+  sessionDefinition: INodeSessionModels;
 }) {
-  const { key, fileKey, aggregateId, projection, replica, models } = props;
+  const { key, fileKey, aggregateId, projection, replica, sessionDefinition } =
+    props;
   const hasNode = await inspectNativeStorage(`node_${fileKey}`, async db => {
     await aggregateNodeDatabase.assertCurrentSchema(db);
     // Browser hosts can rebuild selected model tables. Native must refuse drift before opening for writes.
-    const tables = Object.values(makeNodeResourceTables(models)).map(table =>
-      compileSqliteTableDefinition(table),
+    const tables = Object.values(makeNodeResourceTables(sessionDefinition)).map(
+      table => compileSqliteTableDefinition(table),
     );
     const metadata = await readAggregateNodeMetadata(db);
     if (metadata.sessionKey !== key || metadata.aggregateId !== aggregateId) {
@@ -42,7 +43,7 @@ export async function preflightConnectedNativeStorage(props: {
     await assertFixedConnectedReadTables(
       db,
       tables,
-      models,
+      sessionDefinition.models,
       ready ? projection : undefined,
     );
   });

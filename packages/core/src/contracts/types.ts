@@ -26,6 +26,15 @@ import type {
   CommandSchema,
   ServiceSessionSubmissionSchema,
 } from './CommandSchema.ts';
+import type {
+  IContinuationInput,
+  IContinuationRelease,
+  IContinuationSource,
+} from './continuation.ts';
+import type {
+  CommandOperationsSchema,
+  ContractOperationsSchema,
+} from './ContractOperationsSchema.ts';
 import type { ContractSpecSchema } from './ContractSpecSchema.ts';
 import type { ICreateOperation } from './createOperation.ts';
 import type { IDeleteOperation } from './deleteOperation.ts';
@@ -38,6 +47,7 @@ import type {
   IInferOperation,
   IOperationDefinitions,
   IRecordingOperations,
+  IProgramServices,
 } from './operationDefinition.ts';
 import type { IPayloadHistory } from './payloadHistory.ts';
 import type {
@@ -86,24 +96,17 @@ export type IAppliedOperation = IAnyOperation &
   Readonly<{
     appliedAt: Date;
     previousUpdatedAt: Date | null;
+    encodedAttributes: Readonly<Record<string, unknown>> | null;
+    encodedBefore: Readonly<Record<string, unknown>> | null;
     inverseOperation: IInverseOperation | null;
   }>;
 export type IAnyContracts = Readonly<Record<string, IContractRelease>>;
-type IGrantKeys<SOURCE> = SOURCE extends unknown ? keyof SOURCE : never;
-type IGrantValue<SOURCE, KEY extends PropertyKey> = SOURCE extends unknown
-  ? KEY extends keyof SOURCE
-    ? SOURCE[KEY]
-    : never
-  : never;
-/** Preserve every exact canonical release across the four explicit grant sources. */
-export type IGrantedContracts<SOURCE> = {
-  readonly [KEY in IGrantKeys<SOURCE>]: IGrantValue<SOURCE, KEY>;
-};
-
 export type IUnscheduledGrants<CONTRACTS extends IAnyContracts> = {
-  [K in keyof CONTRACTS]: CONTRACTS[K] extends {
-    readonly agentResource: unknown;
-  }
+  [K in keyof CONTRACTS]: CONTRACTS[K] extends
+    | {
+        readonly agentResource: unknown;
+      }
+    | { readonly continues: unknown }
     ? never
     : CONTRACTS[K];
 };
@@ -135,28 +138,8 @@ export type IInferFailureJson<CONTRACT extends IContractRelease> =
 // --- Contracts & validation
 export type IContractSpec = typeof ContractSpecSchema.Type;
 export type IOperationSpec =
-  | Readonly<{
-      model: Readonly<{ modelName: string; version: number }>;
-      operationName: IOperationName;
-    }>
-  | Readonly<{
-      operationName: 'external';
-      family: 'aggregate' | 'service';
-      contractName: string;
-      contractVersion: number;
-      payloadJsonSchema: unknown;
-    }>
-  | Readonly<{
-      operationName: 'command';
-      family: 'aggregate' | 'service';
-      destinationName: string;
-      destinationVersion: number;
-      contractName: string;
-      contractVersion: number;
-      payloadJsonSchema: unknown;
-      onSuccess?: Readonly<{ commandName: string; version: number }>;
-      onFailure?: Readonly<{ commandName: string; version: number }>;
-    }>;
+  | (typeof ContractOperationsSchema.Type)[number]
+  | (typeof CommandOperationsSchema.Type)[string];
 /** Encoded optimistic operation before worker application adds apply metadata. */
 export type IEncodedOperation = Readonly<{
   commandId: string;
@@ -166,19 +149,6 @@ export type IEncodedOperation = Readonly<{
   resourceId: string;
   operationName: IOperationName;
   body: string;
-}>;
-/** Encoded applied operation at persistence, ledger, and rollback boundaries. */
-export type IEncodedAppliedOperation = Readonly<{
-  commandId: string;
-  operationIndex: number;
-  modelName: string;
-  modelVersion: number;
-  resourceId: string;
-  operationName: IOperationName;
-  body: string;
-  appliedAt: Date;
-  previousUpdatedAt: Date | null;
-  inverseOperation: string;
 }>;
 type IContractOwnerScope<OWNER_SCOPE> = OWNER_SCOPE extends {
   aggregateId?: never;
@@ -298,7 +268,9 @@ export type IPreparedInvocation<
 > = Omit<Parameters<CONTRACT['evaluate']>[0], 'db'> &
   Readonly<{
     contract: CONTRACT;
-    payload: IInferCommandPayload<CONTRACT['payload']>;
+    payload: CONTRACT extends IContinuationRelease
+      ? IContinuationInput<CONTRACT['continues']>
+      : IInferCommandPayload<CONTRACT['payload']>;
     aggregateId?: string;
   }>;
 
@@ -308,6 +280,13 @@ export type IEvaluatedContractOutput<
   operations: readonly IInferContractOperations<CONTRACT>[];
   result: IInferContractResult<CONTRACT>;
 }>;
+
+export type IContractCallbackTypes = {
+  readonly guard: unknown;
+  readonly guardInput: unknown;
+  readonly programInput: unknown;
+  readonly hasSharedProgram: boolean;
+};
 
 /** Common schema and evaluation facts; concrete registry interfaces retain family provenance. */
 export interface IContractRelease<
@@ -330,13 +309,19 @@ export interface IContractRelease<
   AGENT_RESOURCE extends IAgentResource | undefined =
     | IAgentResource
     | undefined,
+  CALLBACK_TYPES extends IContractCallbackTypes = IContractCallbackTypes,
 > {
   readonly agentResource?: Exclude<AGENT_RESOURCE, undefined>;
   readonly external?: IExternalContractDefinition;
+  readonly continues?: IContinuationSource;
+  readonly continuationCodec?: Schema.fromJsonString<
+    Schema.Codec<IContinuationInput<IContinuationSource>, unknown>
+  >;
   readonly failures: FAILURE;
   readonly __failures?: FAILURES;
   readonly __historicalExecutionRequirements?: HISTORICAL_EXECUTION_REQUIREMENTS;
   readonly __program?: PROGRAM;
+  readonly __callbackTypes?: CALLBACK_TYPES;
   readonly __guardRequirements?: GUARD_REQUIREMENTS;
   readonly models: MODELS;
   readonly operations: OPERATIONS;
@@ -402,7 +387,7 @@ export interface IContractRelease<
       | (undefined extends AGENT_RESOURCE ? typeof DownAdapterRefused : never)
       | Extract<IFailureType<FAILURE>, { scope: 'contract' }>
       | Effect.Error<PROGRAM>,
-      Effect.Services<PROGRAM> | GUARD_REQUIREMENTS
+      IProgramServices<PROGRAM> | GUARD_REQUIREMENTS
     >;
   }['bivarianceHack'];
   readonly result?: Schema.Codec<RESULT, unknown>;

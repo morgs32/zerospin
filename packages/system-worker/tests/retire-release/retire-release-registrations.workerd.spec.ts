@@ -41,9 +41,8 @@ it('rejects the first Aggregate read and admission when retirement commits befor
   );
   const command = {
     ...release,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
+    kind: 'system',
+
     origin: 'system',
     aggregateId,
     commandName: 'observeTime',
@@ -92,7 +91,6 @@ it('rejects the first Aggregate read and admission when retirement commits befor
         command: {
           ...command,
           aggregateVersion: 2,
-          actorVersion: 2,
           contractVersion: 2,
         },
       })

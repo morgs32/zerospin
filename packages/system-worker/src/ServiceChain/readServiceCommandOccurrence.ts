@@ -27,8 +27,5 @@ export function readServiceCommandOccurrence(
       ? {}
       : { actorAccess: decodedCommandRow.actorAccess }),
     outcome: decodedCommandRow.outcome,
-    ...(decodedCommandRow.payloadFailure === null
-      ? {}
-      : { payloadFailure: decodedCommandRow.payloadFailure }),
   };
 }

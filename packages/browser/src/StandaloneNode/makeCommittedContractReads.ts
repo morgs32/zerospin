@@ -18,16 +18,13 @@ export async function makeCommittedContractReads(props: {
   sessionDefinition: IAggregateSessionDefinition;
   openMemory?: (() => Promise<ISqliteClient>) | undefined;
 }) {
-  const {
-    sessionDefinition: { models },
-    openMemory = makeInMemorySQLite3,
-  } = props;
+  const { sessionDefinition, openMemory = makeInMemorySQLite3 } = props;
   const client = await openMemory();
   const close = () => {
     client.sqlite3.close(client.db);
   };
   try {
-    const config = makeResourceDbConfig({ models });
+    const config = makeResourceDbConfig(sessionDefinition);
     const resources = makeSqliteDrizzle(client, config);
     Effect.runSync(
       provisionDb({ db: resources, definition: config.definition }),
@@ -37,10 +34,18 @@ export async function makeCommittedContractReads(props: {
       delta: IActorDelta,
       replace: boolean,
     ) {
-      yield* applySelectedResourcesTx({ tx, models, delta, replace });
+      yield* applySelectedResourcesTx({
+        tx,
+        sessionDefinition,
+        delta,
+        replace,
+      });
     });
     return {
-      withContractReads: makeStandaloneContractReads({ resources, models }),
+      withContractReads: makeStandaloneContractReads({
+        resources,
+        sessionDefinition,
+      }),
       replace(upserted: IActorDelta['upserted']) {
         Effect.runSync(refresh(resources, { upserted, deleted: [] }, true));
       },

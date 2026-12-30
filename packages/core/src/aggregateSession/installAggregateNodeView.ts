@@ -164,7 +164,7 @@ export function installAggregateNodeView(
       // 3 — Undo the prior predictions before applying rows and their matching resolutions.
       const previous = yield* applyNodeViewResourcesTx({
         tx,
-        models: definition.models,
+        sessionDefinition: definition,
         delivery,
         rows,
       });

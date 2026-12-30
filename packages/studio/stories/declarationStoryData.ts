@@ -75,6 +75,7 @@ export const contractCard = {
       resultJsonSchema: {},
       models: {},
       operations: [],
+      commandOperations: {},
       operationsJsonSchema: {},
     },
   ],
@@ -149,6 +150,7 @@ const updateRosterV1 = {
   resultJsonSchema: {},
   models: {},
   operations: [],
+  commandOperations: {},
   operationsJsonSchema: {},
 } satisfies IStoryContract;
 const updateRosterV2 = {
@@ -176,7 +178,7 @@ const mentorV1 = {
   },
   identityBindings: {},
   guards: [],
-  deprecated: { contracts: {} },
+  historicalContracts: {},
   models: { roster: 1 },
   session: { initialize: false },
   exposedModels: {
@@ -225,6 +227,7 @@ const organizationReleaseV2 = {
   models: { roster: 2, audit: 1 },
   actors: { mentor: 2 },
   contracts: { updateRoster: 2, sendDigest: 1 },
+  trustedContracts: {},
   external: {},
 } satisfies ISystemSpec['aggregates'][string]['releases'][number];
 
@@ -240,6 +243,7 @@ export const filteringSystemSpec = {
           models: { roster: 1, audit: 1, digest: 1 },
           actors: { mentor: 1, administrator: 1 },
           contracts: { updateRoster: 1, sendDigest: 1 },
+          trustedContracts: {},
           external: {},
         },
         2: organizationReleaseV2,

@@ -1,12 +1,19 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyModels } from '@zerospin/core/models/types';
+import { System } from '@zerospin/core/system/System';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
+import {
+  findRetainedAggregateReplaySource,
+  prepareAggregateReplayInput,
+  validateAggregateReplayDecision,
+} from '../aggregateReplayAdapter/prepareAggregateReplaySource.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { captureSelectionChanges } from '../makeSelectionFanoutQueue/captureSelectionChanges.js';
@@ -14,6 +21,7 @@ import { aggregateSelectionBacklogLimit } from '../makeSelectionFanoutQueue/sele
 
 import type { aggregateVersionRepoDbConfig } from './aggregateVersionRepoDbConfig.js';
 import { executeAggregateCommandTx } from './utils/executeAggregateCommandTx.js';
+import { findExecutionContract } from './utils/findExecutionContract.js';
 import { makeEvaluatedAggregateCommand } from './utils/makeEvaluatedAggregateCommand.js';
 import { readAggregateCommandTx } from './utils/readAggregateCommandTx.js';
 import type { IPreparedAggregateReplayPayload } from './utils/resolveAggregateExecution.js';
@@ -66,7 +74,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       key,
       mode,
       retainedCommand,
-      preparedReplayPayload,
+      preparedReplayPayload: pinnedInput,
     } = props;
 
     // 1 — Reconstruction applies only saved model operations at the recorded
@@ -81,8 +89,54 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       });
     }
 
-    // 2 — An access refusal still occupies this position. Bypass the program
-    // and retain a failure with no operations.
+    // 2 — Validate original evidence before an access denial can bypass evaluation.
+    const { command: admitted } = commandContext;
+    const originalOutcome =
+      mode === 'replay'
+        ? yield* validateAggregateReplayDecision(admitted)
+        : undefined;
+    let preparedReplayPayload = pinnedInput;
+    if (originalOutcome !== undefined && preparedReplayPayload === undefined) {
+      const system = yield* System;
+      const listedSource =
+        system.aggregates[admitted.aggregateName]?.releases[
+          admitted.aggregateVersion
+        ];
+      const sourceRelease =
+        listedSource ??
+        findRetainedAggregateReplaySource(aggregateRelease, admitted);
+      if (sourceRelease === undefined) {
+        return yield* makeZerospinError('actor-contract-lineage-unsupported');
+      }
+      preparedReplayPayload = yield* withCommandEvaluationClock(
+        prepareAggregateReplayInput({
+          release: sourceRelease,
+          request: {
+            command: admitted,
+            receivingActorVersion:
+              admitted.kind === 'actor'
+                ? (aggregateRelease.actors[admitted.actorName]?.version ?? null)
+                : null,
+            receivingContractVersion:
+              findExecutionContract(aggregateRelease, admitted)?.version ??
+              null,
+          },
+          actor:
+            admitted.kind === 'actor'
+              ? listedSource?.actors[admitted.actorName]
+              : undefined,
+        }),
+        originalOutcome.finalizedAt,
+      );
+    }
+    if (
+      mode === 'replay' &&
+      denied !== (preparedReplayPayload?._tag === 'Denied')
+    ) {
+      return yield* makeZerospinError(
+        'aggregate-replay-prepared-payload-invalid',
+      );
+    }
     const retainChanges = yield* captureSelectionChanges({
       tx,
       release: aggregateRelease,
@@ -92,7 +146,10 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     const execution = denied
       ? {
           kind: 'failure' as const,
-          failure: yield* encodeError(makeZerospinError('actor-access-denied')),
+          failure:
+            originalOutcome?._tag === 'Failure'
+              ? originalOutcome.failure
+              : yield* encodeError(makeZerospinError('actor-access-denied')),
         }
       : yield* executeAggregateCommandTx(
           tx,

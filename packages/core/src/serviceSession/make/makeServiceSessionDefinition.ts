@@ -23,10 +23,7 @@ import type { IIdentityShape } from '../../identity/makeIdentity.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
-import {
-  bindAggregateSources,
-  type IAggregateSourceModels,
-} from '../../models/selectionModels.ts';
+import type { IAggregateSourceModels } from '../../models/selectionModels.ts';
 import type {
   IAnyModels,
   IAssertValidModels,
@@ -115,9 +112,10 @@ export function makeServiceSessionDefinition<
       SERVICE_VERSION,
       ReturnType<typeof serviceClaimsSchema<IDENTITY>>
     >,
-    'contracts' | 'actorName' | 'actorVersion' | 'identity'
+    'contracts' | 'actorName' | 'actorVersion' | 'identity' | 'aggregateModels'
   > & {
     identity: IDENTITY;
+    aggregateModels: Readonly<AGGREGATE_MODELS>;
     actorName: ACTOR_NAME;
     actorVersion: ACTOR_VERSION;
     contracts: Readonly<CONTRACTS>;
@@ -125,8 +123,11 @@ export function makeServiceSessionDefinition<
 >;
 export function makeServiceSessionDefinition(props: unknown): unknown {
   if (typeof props === 'object' && props !== null) {
-    const models = 'models' in props ? props.models : undefined;
-    if (typeof models === 'object' && models !== null) {
+    for (const models of [
+      'models' in props ? props.models : undefined,
+      'aggregateModels' in props ? props.aggregateModels : undefined,
+    ]) {
+      if (typeof models !== 'object' || models === null) continue;
       mapValues(models, value =>
         assertSameCoreInstance({ value, expected: Model, kind: 'Model' }),
       );
@@ -147,7 +148,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     aggregateModels = {},
   } = decodedProps;
   if (actorName === 'system') {
-    throw new Error('System Actor cannot open a Session');
+    throw new Error('System is reserved for trusted command provenance');
   }
   const identityBindings = compileIdentityBindings({
     actorName,
@@ -160,7 +161,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     selected: aggregateModels,
     contracts,
   });
-  const models = bindAggregateSources(authoredModels, aggregateModels);
+  const models = Object.freeze({ ...authoredModels, ...aggregateModels });
   mapValues(contracts, (contract, name) => {
     if (name !== contract.commandName) {
       throw new Error(
@@ -176,6 +177,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
   const modelNames = Object.keys(models);
   assertValidModels({
     models,
+    aggregateModels,
     context: 'makeServiceSessionDefinition',
     projected: true,
   });
@@ -192,6 +194,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     sessionName,
     contracts: Object.freeze({ ...contracts }),
     models,
-    modelNames,
+    aggregateModels: Object.freeze(aggregateModels),
+    modelNames: Object.freeze(modelNames),
   });
 }

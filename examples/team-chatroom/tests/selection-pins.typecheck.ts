@@ -1,4 +1,11 @@
-import { makeSystem, upgradeActor } from '@zerospin/sdk/server';
+import { makeQueryDbVersion } from '@zerospin/sdk';
+import {
+  makeSystem,
+  upgradeActor,
+  upgradeAggregate,
+  upgradeService,
+} from '@zerospin/sdk/server';
+import { assert, type Equals } from 'tsafe';
 
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directorySearchV2 } from './selection/directorySearchV2.ts';
@@ -7,13 +14,44 @@ import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileService } from './selection/profileServiceV1.ts';
-import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 
 export function checkSubscriptionPins() {
+  assert<Equals<keyof typeof organization.models, 'membership' | 'message'>>();
+  assert<Equals<keyof typeof directorySearchV2.models, never>>();
+  assert<
+    Equals<
+      typeof organization.subscriptions.memberProfilePublisher.actor,
+      typeof memberProfilePublisherV1
+    >
+  >();
+  assert<
+    Equals<typeof directorySearchV2.subscriptions.directoryPublisher.version, 3>
+  >();
+
+  upgradeAggregate({
+    rebuildFrom: organization,
+    version: 2,
+    // @ts-expect-error Organization subscribes to profile through memberProfilePublisher.
+    models: { profile: null },
+  });
+  upgradeService({
+    rebuildFrom: directorySearchV1,
+    version: 2,
+    // @ts-expect-error Search subscribes to teamInvitation through directoryPublisher.
+    models: { teamInvitation: null },
+  });
+
   makeSystem({
     name: 'chatroom',
     // @ts-expect-error Organization needs Users even when services is omitted.
     aggregates: { organization: { releases: { 1: organization } } },
+  });
+
+  makeQueryDbVersion({
+    models: {},
+    // @ts-expect-error Browser Session bindings do not declare a release subscription.
+    aggregateModels:
+      directorySearchV1.subscriptions.directoryPublisher.actor.exposedModels,
   });
 
   const aggregates = { team: { releases: { 2: directoryTeamV2 } } };
@@ -31,9 +69,6 @@ export function checkSubscriptionPins() {
       search: { releases: { 1: directorySearchV1, 2: directorySearchV2 } },
     },
   });
-
-  // @ts-expect-error The System Actor cannot publish a selection.
-  upgradeActor({ from: profileSystemActorV1, subscribable: true });
 
   const { subscribable: _optIn, ...unpublished } = memberProfilePublisherV1;
   makeSystem({

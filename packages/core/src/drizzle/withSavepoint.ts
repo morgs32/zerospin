@@ -47,6 +47,9 @@ export const withSavepoint = Effect.fn("withSavepoint")(function* <
               Effect.runSyncExitWith(context),
               transaction.close,
             );
+            // A guard or program can catch a failed read and even replace its
+            // cause. Abort the outer transaction before classifying that exit.
+            transaction.verifyReads();
             if (Exit.isFailure(exit)) {
               transaction.close();
               captured = exit;

@@ -15,8 +15,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userAggregateReleaseV1 } from '../../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
 import { marketplaceServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
-// oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
-import { promotionServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import {
   aggregateCommandProducer,
   serviceCommandProducer,
@@ -53,6 +51,18 @@ const operator = {
   sessionId: 'sesn_operator',
   sessionIndex: 1,
 } as const;
+const directOperator = {
+  kind: 'actor',
+  origin: 'direct',
+  actorName: binding.actorName,
+  actorVersion: binding.actorVersion,
+  claims: binding.claims,
+} as const;
+const sessionOperator = {
+  ...operator,
+  origin: 'session',
+  pushIndex: 1,
+} as const;
 const payload = {
   reservationId: 'rsv_parent',
   expiresAt: 60_000,
@@ -65,6 +75,48 @@ const work = {
   serviceVersion: 1,
   payload: JSON.stringify(payload),
 };
+const invalidGrant = 'command-admission-grant-invalid';
+const invalidPayload = 'decode-command-payload-failed';
+const actorRefusals = [
+  ['unknown Actor', { actorName: 'other', payload: '{' }, invalidGrant],
+  ['stale Actor', { actorVersion: 2, payload: '{' }, invalidGrant],
+  ['unknown contract', { commandName: 'other', payload: '{' }, invalidGrant],
+  ['stale contract', { contractVersion: 2, payload: '{' }, invalidGrant],
+  [
+    'Auditor using Operator’s grant',
+    { actorName: 'auditor', payload: '{' },
+    invalidGrant,
+  ],
+  ['invalid JSON on a granted contract', { payload: '{' }, invalidPayload],
+] as const;
+
+describe.each([directOperator, sessionOperator])(
+  'Service release $origin admission',
+  actor => {
+    it.each(actorRefusals)(
+      'checks the grant before decoding (%s)',
+      async (_, change, code) => {
+        const command = { ...work, ...actor, ...change };
+        const release = env[getOwnerReleaseBindingName(command)]!;
+        const { result } = await release.validateServiceAdmission(
+          getInstanceSystemId(),
+          command,
+        );
+        expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+      },
+    );
+  },
+);
+
+it.each([
+  ['unknown Service', { serviceName: 'other' }],
+  ['missing release', { serviceVersion: 2 }],
+] as const)('preserves the native refusal for %s', async (_, change) => {
+  const command = { ...work, ...sessionOperator, ...change };
+  await expect(
+    Effect.runPromise(validateNativeServiceAdmission(command, system)),
+  ).rejects.toMatchObject({ code: 'admission-contract-not-found' });
+});
 
 function readAdmission(chain: ServiceChain) {
   const { db, schema } = chain;
@@ -95,7 +147,8 @@ describe('ServiceChain admission', () => {
   });
 
   it.each([
-    ['stale grant', { actorVersion: 9 }, 'command-admission-grant-invalid'],
+    ...actorRefusals,
+    ['missing release', { serviceVersion: 2 }, 'system-spec-not-accepted'],
     [
       'expired facts',
       { claims: { ...binding.claims, expiresAt: 1 } },
@@ -117,15 +170,7 @@ describe('ServiceChain admission', () => {
       const chain = reservations();
       const before = await runInDurableObject(chain, readAdmission);
       const refused = await chain.admitDirectCommand({
-        command: {
-          ...work,
-          kind: 'actor',
-          origin: 'direct',
-          actorName: 'operator',
-          actorVersion: 1,
-          claims: binding.claims,
-          ...change,
-        },
+        command: { ...work, ...directOperator, ...change },
       });
       expect(refused.result).toMatchObject({
         _tag: 'Failure',
@@ -137,14 +182,7 @@ describe('ServiceChain admission', () => {
 
   it('retains direct Service Actor facts without allocating a producer', async () => {
     const chain = reservations();
-    const command = {
-      ...work,
-      kind: 'actor',
-      origin: 'direct',
-      actorName: 'operator',
-      actorVersion: 1,
-      claims: binding.claims,
-    } as const;
+    const command = { ...work, ...directOperator };
     const { result } = await chain.admitDirectCommand({ command });
     if (result._tag === 'Failure') expect.fail(result.failure.message);
     expect(
@@ -325,13 +363,11 @@ describe('ServiceChain admission', () => {
 
   const invalid = 'service-admission-encode-failed';
   const invalidClaims = 'service-command-claims-invalid';
-  const invalidPayload = 'decode-command-payload-failed';
-  const invalidGrant = 'command-admission-grant-invalid';
   const observation = {
     commandName: 'recordReservationObservation',
     payload: JSON.stringify({
-      reservationId: 'rsv_parent',
-      observation: 'Success',
+      payload: { reservationId: 'rsv_parent' },
+      outcome: { _tag: 'Success', success: null, recordedAt: new Date(1000) },
     }),
   };
   it.each([
@@ -342,11 +378,7 @@ describe('ServiceChain admission', () => {
     ['invalid session ID', { sessionId: 'node_other' }, invalid],
     ['missing session index', { sessionIndex: undefined }, invalid],
     ['missing position', { pushIndex: null }, invalid],
-    [
-      'System with Actor fields',
-      { kind: 'actor', actorName: 'system', actorVersion: 1, origin: 'system' },
-      invalid,
-    ],
+    ['System with Actor fields', { kind: 'system', origin: 'system' }, invalid],
     [
       'forged external outcome',
       {
@@ -360,27 +392,19 @@ describe('ServiceChain admission', () => {
       },
       invalid,
     ],
-    ['unknown Actor', { actorName: 'other' }, invalidGrant],
-    ['wrong Actor version', { actorVersion: 2 }, invalidGrant],
-    ['wrong contract version', { contractVersion: 2 }, invalidGrant],
-    [
-      'unknown contract',
-      { commandName: 'other' },
-      'command-admission-contract-unavailable',
-    ],
+    ...actorRefusals,
     ['missing claim', { claims: { userId: 'one' } }, invalidClaims],
     [
       'extra claim',
       { claims: { ...binding.claims, admin: true } },
       invalidClaims,
     ],
-    ['ungranted contract', observation, 'command-admission-grant-invalid'],
+    ['ungranted contract', observation, invalidGrant],
     [
       'external contract',
       { commandName: 'recordReservationWork' },
       invalidGrant,
     ],
-    ['invalid JSON', { payload: '{' }, invalidPayload],
     ['incomplete payload', { payload: '{}' }, invalidPayload],
     [
       'excess payload',
@@ -589,47 +613,53 @@ describe('ServiceChain admission', () => {
       aggregates: { user: { releases: { 1: userAggregateReleaseV1 } } },
       services: {
         marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
-        promotion: { releases: { 1: promotionServiceReleaseV1 } },
       },
     }),
   });
-  const commitment = {
-    id: 'prv_checkout',
-    aggregateId: 'agg_shop',
+  const submission = {
+    userId: 'user_shop',
     cartId: 'crt_checkout',
-    purchaseId: 'pur_checkout',
+    submissionId: 'csb_checkout',
+    items: [{ cartItemId: 'cit_shirt', productId: 'prd_shirt', quantity: 1 }],
+    promotion: { promotion: 'half-off', reservationId: 'prv_checkout' },
+    maximumTotal: 5000,
   } as const;
-  const promotionAddress = { serviceName: 'promotion', serviceVersion: 1 };
-  const promotionChain = () =>
-    env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/promotion`);
-  const quoteSource = aggregateCommandProducer.address({
+  const encodedSubmission = {
+    ...submission,
+    items: JSON.stringify(submission.items),
+    promotion: JSON.stringify(submission.promotion),
+  };
+  const marketplaceAddress = { serviceName: 'marketplace', serviceVersion: 1 };
+  const marketplaceChain = () =>
+    env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/marketplace`);
+  const checkoutSource = aggregateCommandProducer.address({
     systemId: getInstanceSystemId(),
     aggregateName: 'user',
-    aggregateId: commitment.aggregateId,
+    aggregateId: submission.userId,
   });
-  const quotePosition = { sourceIndex: 4, operationIndex: 2 };
+  const checkoutPosition = { sourceIndex: 4, operationIndex: 2 };
 
   const request = {
-    ...promotionAddress,
-    commandName: 'commitPromotion',
+    ...marketplaceAddress,
+    commandName: 'placeOrder',
     contractVersion: 1,
-    payload: JSON.stringify(commitment),
+    payload: JSON.stringify(encodedSubmission),
   };
-  const checkPromotionAdmission = async (
+  const checkPlacementAdmission = async (
     run: (
       admit: (evidence: typeof shoppingSpec) => Promise<unknown>,
       command: typeof request,
     ) => Promise<void>,
   ) => {
-    const chain = promotionChain();
+    const chain = marketplaceChain();
     await chain.awaitStartup();
     await runInDurableObject(chain, async instance => {
       const { db, key, repoAlarms } = instance;
       const delivery = {
         key,
         command: request,
-        source: quoteSource,
-        position: quotePosition,
+        source: checkoutSource,
+        position: checkoutPosition,
         commitWithRecovery: repoAlarms.commitWithRecovery,
       };
       const before = readAdmission(instance);
@@ -644,50 +674,50 @@ describe('ServiceChain admission', () => {
     });
   };
 
-  it('refuses a registered Shopping command without the Promotion system grant', async () => {
+  it('refuses a registered Shopping command without the Marketplace system grant', async () => {
     const missingGrant = structuredClone(shoppingSpec);
     const grants =
-      missingGrant.services.promotion!.actorVersions.system![1]!.contracts;
-    expect(Reflect.deleteProperty(grants, 'commitPromotion')).toBe(true);
-    await checkPromotionAdmission(async (admit, command) => {
+      missingGrant.services.marketplace!.releases[1]!.trustedContracts;
+    expect(Reflect.deleteProperty(grants, 'placeOrder')).toBe(true);
+    await checkPlacementAdmission(async (admit, command) => {
       const refused = await admit(missingGrant);
       expect(refused).toEqual({
         _tag: 'AdmissionRefused',
         destination: {
-          serviceName: 'promotion',
+          serviceName: 'marketplace',
           systemId: getInstanceSystemId(),
         },
-        source: quoteSource,
-        position: quotePosition,
+        source: checkoutSource,
+        position: checkoutPosition,
         command,
         diagnostic: 'command-admission-grant-invalid',
       });
     });
   });
 
-  it('keeps the Promotion operation pending when the Actor declaration is missing', async () => {
+  it('keeps the placement operation pending when the command declaration is missing', async () => {
     const incomplete = structuredClone(shoppingSpec);
-    const actors = incomplete.services.promotion!.actorVersions.system!;
-    expect(Reflect.deleteProperty(actors, '1')).toBe(true);
-    await checkPromotionAdmission(async admit => {
+    const contracts = incomplete.services.marketplace!.contractVersions;
+    expect(Reflect.deleteProperty(contracts, 'placeOrder')).toBe(true);
+    await checkPlacementAdmission(async admit => {
       await expect(admit(incomplete)).rejects.toMatchObject({
         code: 'command-admission-contract-unavailable',
       });
     });
   });
 
-  // 1. Freeze the quote operation. 2. Admit it. 3. Retry after eviction.
-  it("admits Shopping's frozen commitPromotion once when AggregateChain repeats delivery", async () => {
-    // 1. Use the branch declared by the actual quote continuation.
-    const { applyPurchaseQuote } = userAggregateReleaseV1.contracts;
+  // 1. Freeze the placement operation. 2. Admit it. 3. Retry after eviction.
+  it("admits Shopping's frozen placeOrder once when AggregateChain repeats delivery", async () => {
+    // 1. Resolve the operation from the checkout extension.
+    const { checkout } = userAggregateReleaseV1.extensions;
     const operation = await Effect.runPromise(
-      applyPurchaseQuote.operations.commitPromotion.make({
-        payload: commitment,
+      checkout.operations.placeOrder.make({
+        payload: submission,
       }),
     );
     const recorded = await Effect.runPromise(
       prepareCommandOperation({
-        declaration: { commandName: 'applyPurchaseQuote' },
+        declaration: { commandName: 'checkout', extension: true },
         sourceRelease: userAggregateReleaseV1,
         operation,
       }),
@@ -698,22 +728,27 @@ describe('ServiceChain admission', () => {
     expect(recorded.continuation).toEqual({
       ownerVersion: 1,
       declaration: {
-        commandName: 'applyPurchaseQuote',
-        operationKey: 'commitPromotion',
+        commandName: 'checkout',
+        extension: true,
+        operationKey: 'placeOrder',
       },
     });
     const { command } = recorded;
     expect(command).toMatchObject({
-      ...promotionAddress,
-      commandName: 'commitPromotion',
+      ...marketplaceAddress,
+      commandName: 'placeOrder',
       contractVersion: 1,
     });
-    expect(JSON.parse(command.payload)).toEqual(commitment);
+    expect(JSON.parse(command.payload)).toEqual(encodedSubmission);
 
-    // 2. Admit the third operation of a single-line quote.
-    const chain = promotionChain();
+    // 2. Admit the recorded Marketplace command at its original position.
+    const chain = marketplaceChain();
     await chain.awaitStartup();
-    const delivery = { command, source: quoteSource, position: quotePosition };
+    const delivery = {
+      command,
+      source: checkoutSource,
+      position: checkoutPosition,
+    };
     const first = await runInDurableObject(chain, ({ db, key, repoAlarms }) =>
       config.managedRuntime.runPromise(
         admitRecordedServiceCommand(
@@ -749,17 +784,15 @@ describe('ServiceChain admission', () => {
       expect(readAdmission(instance)).toMatchObject({
         commands: [
           {
-            ...quotePosition,
-            source: quoteSource,
+            ...checkoutPosition,
+            source: checkoutSource,
             id: first.id,
             serviceIndex: 1,
             serviceVersion: 1,
-            commandName: 'commitPromotion',
+            commandName: 'placeOrder',
             contractVersion: 1,
             payload: command.payload,
-            kind: 'actor',
-            actorName: 'system',
-            actorVersion: 1,
+            kind: 'system',
             origin: 'recorded',
             claims: null,
             sessionName: null,
@@ -769,7 +802,7 @@ describe('ServiceChain admission', () => {
         ],
         position: { lastIndex: 1 },
         checkpoints: [
-          { source: quoteSource, ...quotePosition, destinationIndex: 1 },
+          { source: checkoutSource, ...checkoutPosition, destinationIndex: 1 },
         ],
         producers: [],
       });
@@ -935,8 +968,7 @@ describe('ServiceChain admission', () => {
     const chain = reservations();
     await chain.awaitStartup();
     const denied = structuredClone(spec);
-    const grants =
-      denied.services.reservations!.actorVersions.system![1]!.contracts;
+    const grants = denied.services.reservations!.releases[1]!.trustedContracts;
     expect(Reflect.deleteProperty(grants, work.commandName)).toBe(true);
     await runInDurableObject(chain, async instance => {
       const { db, key, repoAlarms } = instance;
@@ -1068,10 +1100,8 @@ describe('admission against a release with omitted contract versions', () => {
     services: { history: { releases: { 2: historyV2 } } },
   });
   const original = {
-    kind: 'actor' as const,
-    actorName: 'system' as const,
+    kind: 'system' as const,
     origin: 'system' as const,
-    actorVersion: 2,
     commandName: 'recordValue',
     contractVersion: 1,
     payload: '{"value":7}',

@@ -5,14 +5,13 @@ import { employeeV2 } from './employeeV2.ts';
 
 export const employeeV3 = upgradeActor({
   from: employeeV2,
-  up: ({ identity, claims }) => ({
-    identity: {
-      employeeId: identity.employeeId,
+  up: {
+    identity: ({ employeeId, organizationId }) => ({
+      employeeId,
       organizationId:
-        identity.organizationId === Unrecorded
+        organizationId === Unrecorded
           ? Unrecorded
-          : identity.organizationId.toLowerCase(),
-    },
-    claims,
-  }),
+          : organizationId.toLowerCase(),
+    }),
+  },
 });

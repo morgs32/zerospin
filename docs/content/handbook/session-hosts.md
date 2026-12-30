@@ -205,7 +205,9 @@ and completed payload from the tab that staged it.
    its original sender against committed rows. `makeCommittedContractReads` keeps
    a synchronous copy because the durable SQLite connection is asynchronous.
 4. The Node commits resource changes, resolution and checkpoint together.
-   A declared refusal or a model conflict rolls back every write in the command.
+   A declared refusal, a model conflict or an [authored evaluation
+   failure](/handbook/command-lifecycle#execute-the-oldest-pending-original)
+   rolls back every write in the command.
    The Node recognizes `operation-row-not-found`,
    `operation-referential-integrity-failed`, `operation-unique-conflict` and
    `operation-move-precondition-failed` as model conflicts. For example, a move
@@ -303,8 +305,8 @@ database and Archive. The host runs ordinary System-granted model operations.
    disabled. For an existing installation, `SystemRuntime.open` locks the source
    and validates initialization on an isolated copy before serving it.
 2. **Execute and recover.** `createNativeSystem` drains earlier work before
-   `admitDirectAggregateCommandTx` admits the command with the release’s
-   System Actor version and `origin: 'system'`. `materializeCommandTx`
+   `admitDirectAggregateCommandTx` checks the release’s explicit grant and records
+   `kind: 'system'` and `origin: 'system'`. `materializeCommandTx`
    commits model changes and pending publication. The host records the original
    outcome, appends evaluated history to the Archive, advances the subscriber
    and compacts the Chain. It removes pending delivery last. If interrupted

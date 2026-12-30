@@ -85,9 +85,8 @@ const reservation = {
 const change = {
   ...address,
   aggregateVersion: 1,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
+
   origin: 'system',
   commandName: 'changeAggregateReservation',
   contractVersion: 1,
@@ -274,7 +273,6 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
     command: {
       ...change,
       aggregateVersion: 2,
-      actorVersion: 2,
       commandName: 'requestProbe',
       payload: JSON.stringify({ reservationId: 'rsv_provider' }),
     },
@@ -290,10 +288,10 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   expect(
     rows.map(row => [row?.aggregateVersion, row?.kind, row?.commandName]),
   ).toEqual([
-    [1, 'actor', 'changeAggregateReservation'],
+    [1, 'system', 'changeAggregateReservation'],
     [2, 'actor', 'receiveCommand'],
     [1, 'agent', 'expireScheduledReservation'],
-    [2, 'actor', 'requestProbe'],
+    [2, 'system', 'requestProbe'],
     [2, 'continuation', 'recordAggregateProbe'],
   ]);
   const ids = rows.map(row => row?.id);
@@ -306,7 +304,8 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   });
   expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
   expect(rows[4]).toMatchObject({
-    externalOrigin: { parentCommandId: ids[3], operationIndex: 0 },
+    sourceIndex: 4,
+    operationIndex: 0,
   });
   expect(await commandAt(6)).toBeNull();
 }, 20_000);

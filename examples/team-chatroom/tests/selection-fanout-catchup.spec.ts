@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
@@ -506,10 +507,11 @@ describe('Bounded selection catch-up', () => {
       Effect.gen(function* () {
         const db = yield* openHarnessDb(serviceChainDbConfig);
         const key = { systemId: system.name, serviceName: usersV1.name };
-        const userModels: IAnyModels = usersV1.models;
+        const ownedModels: IAnyModels = usersV1.models;
         const repo = yield* openHarnessDb(
           makeResourceDbConfig({
-            models: userModels,
+            models: ownedModels,
+            subscriptions: usersV1.subscriptions,
             otherTables: serviceVersionRepoDbConfig.tables,
           }),
         );
@@ -648,7 +650,7 @@ describe('Bounded selection catch-up', () => {
         ]);
         const offers = yield* makeContractReadDb({
           db: repo,
-          models: usersV1.models,
+          ...resolveModels(usersV1),
         }).findMany(teamInvitationV1, {
           orderBy: { status: 'asc' },
         });

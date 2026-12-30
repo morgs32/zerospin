@@ -1,6 +1,15 @@
 import { describe, expect, it } from '@effect/vitest';
 import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
+import { guardAccess } from '@zerospin/core/actor/ActorAccessSchema';
+import {
+  adaptActorFacts,
+  DownFactsSchema,
+  prepareDownFacts,
+  receivingActorFacts,
+} from '@zerospin/core/actor/adaptActorFacts';
 import { makeActor } from '@zerospin/core/actor/makeActor';
+import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
+import { Unrecorded, UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   makeAggregate,
@@ -9,6 +18,7 @@ import {
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
+import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
@@ -17,6 +27,7 @@ import {
   ReleaseSpecSchema,
 } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelId } from '@zerospin/core/models/modelId';
@@ -28,6 +39,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { executeAggregateSessionCommand } from '@zerospin/core/testing/systemHarness/harnessAggregateSession';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
+import { AggregateError } from '@zerospin/error';
 import {
   makeShapeCodecs,
   primitives,
@@ -37,17 +49,28 @@ import { sql } from 'drizzle-orm';
 import { Effect, Schema } from 'effect';
 import { assert, type Equals } from 'tsafe';
 
+import { messageV1 } from './fixtures/messageV1.ts';
 import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
 
 describe('makeIdentity', () => {
   const chat = makeIdentity({ userId: primitives.text() });
   const renamed = { chatUserId: chat.userId };
+  const messageModels = { message: messageV1 };
+  const messageDb = makeQueryDbVersion({ models: messageModels });
+  const messageSelections = { message: messageDb.findMany(messageV1) };
   const send = makeContract({
     definition: defineAggregateContract('send'),
     version: 2,
     payload: { sender: chat.userId, body: primitives.text() },
     result: Schema.String,
-    program: ({ payload }) => Effect.succeed(payload.sender),
+    operations: { create: messageV1.operations.create },
+    program: ({ payload, operations }) =>
+      operations
+        .create({
+          resourceId: `msg_${payload.sender}`,
+          attributes: { author: payload.sender, body: payload.body },
+        })
+        .pipe(Effect.as(payload.sender)),
   });
   const member = makeActor({
     definition: defineAggregateActor({ name: 'member' }),
@@ -65,10 +88,10 @@ describe('makeIdentity', () => {
       assert<Equals<typeof identity.chatUserId, string>>();
       return Effect.void;
     },
-    db: makeQueryDbVersion({ models: {} }),
-    exposedModels: {},
+    db: messageDb,
+    exposedModels: messageModels,
     session: {},
-    selections: {},
+    selections: messageSelections,
     contracts: { send },
   });
 
@@ -109,6 +132,66 @@ describe('makeIdentity', () => {
     ).toBe(false);
   });
 
+  it.effect(
+    'preserves a known protected mismatch beside unavailable identity',
+    () =>
+      Effect.gen(function* () {
+        const identity = makeIdentity({
+          ...chat,
+          organizationId: primitives.text(),
+        });
+        const amend = makeContract({
+          definition: defineAggregateContract('amend'),
+          version: 1,
+          payload: {
+            organizationId: identity.organizationId,
+            sender: identity.userId,
+          },
+        });
+        const actor = makeActor({
+          definition: defineAggregateActor({ name: 'moderator' }),
+          version: 1,
+          authentication: {
+            identity,
+            credentialsSchema: Schema.String,
+            authenticate: () => Effect.die('unused'),
+          },
+          db: messageDb,
+          selections: {},
+          contracts: { amend },
+        });
+        const verified = {
+          actor,
+          contract: amend,
+          requireBindings: false,
+          claims: { identity: { userId: 'alice', organizationId: Unrecorded } },
+        };
+        const mismatch = yield* Effect.exit(
+          validateIdentityPayload({
+            ...verified,
+            payload: { organizationId: 'red', sender: 'bob' },
+          }),
+        );
+        expect(mismatch).toMatchObject({
+          _tag: 'Failure',
+          cause: {
+            reasons: [{ error: { code: 'command-payload-identity-mismatch' } }],
+          },
+        });
+
+        const unavailable = yield* Effect.exit(
+          validateIdentityPayload({
+            ...verified,
+            payload: { organizationId: 'red', sender: 'alice' },
+          }),
+        );
+        expect(unavailable).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ defect: expect.any(UnrecordedFact) }] },
+        });
+      }),
+  );
+
   const userId = modelId({ model: { name: 'user', abbreviation: 'usr' } });
   const login = {
     identity: makeIdentity({ ...renamed, userId }),
@@ -120,7 +203,7 @@ describe('makeIdentity', () => {
     definition: defineAggregateActor({ name: 'member' }),
     version: 1,
     db: member.db,
-    selections: {},
+    selections: messageSelections,
     authentication: login,
     contracts: { send },
     authorize: policy,
@@ -139,6 +222,11 @@ describe('makeIdentity', () => {
     expect(accepts({ chatUserId: 'alice', userId: 'org_alice' })).toBe(false);
   });
 
+  const unknownUserId = ({
+    chatUserId,
+  }: {
+    chatUserId: string | typeof Unrecorded;
+  }) => ({ chatUserId, userId: Unrecorded }) as const;
   const changedLogin = {
     from: protectedMember,
     authentication: {
@@ -150,6 +238,8 @@ describe('makeIdentity', () => {
         }),
       }),
     },
+    up: { identity: unknownUserId },
+    down: { identity: unknownUserId },
   };
   const authorize = () => Effect.void;
   const session = { initialize: () => Effect.void };
@@ -203,142 +293,189 @@ describe('makeIdentity', () => {
     ).toThrow('Inherited Actor policy requires its original claims checks');
   });
 
-  it('requires a deprecation step before removing an active grant', () => {
-    expect(() =>
-      // @ts-expect-error Only a previously deprecated grant may be removed.
-      upgradeActor({ from: member, contracts: { send: null } }),
-    ).toThrow('Deprecate member.send before removing its grant');
-  });
-
-  const otherMember = makeActor({
-    definition: defineAggregateActor({ name: 'member' }),
-    version: 3,
-    db: member.db,
-    authentication: member.authentication,
-    selections: {},
-    contracts: {},
-  });
-  const otherWithdrawal = upgradeActor({
-    from: otherMember,
-    deprecated: { contracts: { send } },
-  });
-  it.each([
-    { change: 'dropping', replacement: null },
-    { change: 'replacing', replacement: otherMember },
-    {
-      change: 'using another lineage to replace',
-      replacement: upgradeActor({
-        from: otherWithdrawal,
-        deprecated: { contracts: { send: null } },
-      }),
-    },
-  ])('rejects $change an Actor with an active grant', ({ replacement }) => {
-    const team = makeAggregate({
-      definition: { name: 'team' },
-      version: 1,
-      actors: { member },
-    });
-    expect(() =>
-      upgradeAggregate({
-        branchFrom: team,
-        version: 2,
-        actors: { member: replacement },
-      }),
-    ).toThrow('Deprecate member.send before removing its grant');
-  });
-
-  it('requires explicit removal when replacing a replay-only Actor', () => {
-    const team = makeAggregate({
-      definition: { name: 'team' },
-      version: 1,
-      actors: { member: otherWithdrawal },
-    });
-    const replacement = upgradeActor({ from: otherMember, version: 5 });
-    expect(() =>
-      upgradeAggregate({
-        branchFrom: team,
-        version: 2,
-        actors: { member: replacement },
-      }),
-    ).toThrow('Explicitly remove deprecated grant member.send');
-    const retired = upgradeAggregate({
-      branchFrom: team,
-      version: 2,
-      actors: { member: null },
-    });
-    expect(retired.actors).not.toHaveProperty('member');
-    expect(retired.contracts.send).toBe(send);
-  });
-
-  it('requires a new deprecation after reactivating a grant on a different branch', () => {
-    const deprecated = upgradeActor({
-      from: member,
-      deprecated: { contracts: { send } },
-    });
-    const removed = upgradeActor({
-      from: deprecated,
-      deprecated: { contracts: { send: null } },
-    });
-    const reactivated = upgradeActor({ from: removed, contracts: { send } });
-    const fork = upgradeActor({ from: removed, version: 6 });
-    const team = makeAggregate({
-      definition: { name: 'team' },
-      version: 1,
-      actors: { member: reactivated },
-    });
-    expect(() =>
-      upgradeAggregate({
-        rebuildFrom: team,
-        version: 2,
-        actors: { member: fork },
-      }),
-    ).toThrow('Deprecate member.send before removing its grant');
-  });
-
-  it('withdraws only the inherited grant and keeps protected bindings until explicit removal', () => {
-    const deprecated = upgradeActor({
-      from: member,
-      deprecated: { contracts: { send } },
-    });
-    expect(deprecated.contracts).toEqual({});
-    expect(deprecated.deprecated.contracts.send).toBe(send);
-    expect(deprecated.identityBindings?.send?.identityBindings).toEqual({
-      sender: 'chatUserId',
-    });
-    const removed = upgradeActor({
-      from: deprecated,
-      deprecated: { contracts: { send: null } },
+  it('withdraws the active grant and retains its guard and protected identity binding', () => {
+    const withdrawn = upgradeActor({
+      from: protectedMember,
+      contracts: { send: null },
       session: null,
     });
-    expect(removed.deprecated.contracts).toEqual({});
-    expect(removed.session).toBeUndefined();
-    expect(removed).not.toHaveProperty('exposedModels');
-    expect(removed.identityBindings).toEqual({});
-    expect(() =>
-      upgradeActor({
-        from: member,
-        contracts: { send },
-        deprecated: { contracts: { send } },
-      }),
-    ).toThrow('both active and deprecated');
+    expect(withdrawn.contracts).toEqual({});
+    expect(withdrawn.historicalContracts.send).toBe(send);
+    expect(withdrawn.guards.send).toBe(protectedMember.guards.send);
+    expect(withdrawn.session).toBeUndefined();
+    expect(withdrawn.identityBindings?.send?.identityBindings).toEqual({
+      sender: 'chatUserId',
+    });
     expect(member.contracts.send).toBe(send);
-    expect(member.exposedModels).toEqual({});
+  });
+
+  it('requires the exact Actor until the release explicitly ends support', () => {
+    const admin = makeActor({
+      definition: defineAggregateActor({ name: 'admin' }),
+      version: 1,
+      db: member.db,
+      authentication: member.authentication,
+      selections: messageSelections,
+      contracts: { send },
+    });
+    const team = makeAggregate({
+      definition: { name: 'team' },
+      version: 1,
+      models: messageModels,
+      actors: { member, admin },
+    });
+    const replacement = makeActor({
+      definition: defineAggregateActor({ name: 'member' }),
+      version: 2,
+      db: member.db,
+      authentication: member.authentication,
+      selections: messageSelections,
+      contracts: { send },
+    });
+    expect(() =>
+      upgradeAggregate({
+        branchFrom: team,
+        version: 2,
+        actors: { member: replacement },
+      }),
+    ).toThrow('Actor member is required to replay send');
+    const withdrawn = upgradeActor({ from: member, contracts: { send: null } });
+    const teamV2 = upgradeAggregate({
+      branchFrom: team,
+      version: 2,
+      actors: { member: withdrawn },
+    });
+    expect(teamV2.actors.admin.contracts.send).toBe(send);
+    expect(() =>
+      upgradeAggregate({
+        branchFrom: teamV2,
+        version: 3,
+        actors: { member: null },
+      }),
+    ).toThrow('Actor member is required to replay send');
+    expect(() =>
+      upgradeAggregate({
+        branchFrom: teamV2,
+        version: 3,
+        actors: { member: null },
+        endSupport: ['send'],
+      }),
+    ).toThrow('Cannot end support for a declared contract send');
+
+    const retired = upgradeAggregate({
+      rebuildFrom: teamV2,
+      version: 3,
+      actors: {
+        member: null,
+        admin: upgradeActor({
+          from: admin,
+          contracts: { send: null },
+        }),
+      },
+      endSupport: ['send'],
+    });
+    expect(retired.actors).not.toHaveProperty('member');
+    const spec = Schema.decodeUnknownSync(ReleaseSpecSchema)(
+      makeReleaseSpec(retired),
+    );
+    assert('aggregate' in spec);
+    expect(spec.aggregate.contracts).toEqual({});
+    expect(spec.aggregate.endSupport).toEqual(['send']);
+    expect(spec.contracts.send?.[2]?.protectedKeys).toEqual(['sender']);
+
+    const system = makeSystem({
+      name: 'chat',
+      aggregates: { team: { releases: { 1: team, 2: teamV2, 3: retired } } },
+    });
+    const decode = Schema.decodeUnknownSync(SystemSpecSchema);
+    const published = makeSystemSpec({ system });
+    expect(decode(published)).toEqual(published);
+
+    const missingActor = structuredClone(published);
+    Reflect.deleteProperty(
+      missingActor.aggregates.team!.releases[2]!.actors,
+      'member',
+    );
+    expect(() => decode(missingActor)).toThrow(
+      'Release must retain Actor member for supported command send',
+    );
+    const unmarkedEnd = structuredClone(published);
+    Reflect.deleteProperty(
+      unmarkedEnd.aggregates.team!.releases[3]!,
+      'endSupport',
+    );
+    expect(() => decode(unmarkedEnd)).toThrow(
+      'Release must explicitly end support for a predecessor command',
+    );
+  });
+
+  it('can change a surviving Actor identity after the release ends its protected command', () => {
+    const ping = makeContract({
+      definition: defineAggregateContract('ping'),
+      version: 1,
+      payload: {},
+      operations: { create: messageV1.operations.create },
+      program: ({ operations }) =>
+        operations.create({
+          resourceId: 'msg_ping',
+          attributes: { author: 'monitor', body: 'online' },
+        }),
+    });
+    const sender = upgradeActor({ from: member, contracts: { ping } });
+    const team = makeAggregate({
+      definition: { name: 'team' },
+      version: 1,
+      models: messageModels,
+      actors: { member: sender },
+    });
+    const differentIdentity = upgradeActor({
+      from: sender,
+      contracts: { send: null },
+      authentication: {
+        identity: makeIdentity({ accountId: primitives.text() }),
+        credentialsSchema: Schema.String,
+        authenticate: () => Effect.die('unused'),
+      },
+      authorize: policy,
+      up: { identity: ({ chatUserId }) => ({ accountId: chatUserId }) },
+      down: { identity: ({ accountId }) => ({ chatUserId: accountId }) },
+    });
+    const supported = upgradeAggregate({
+      branchFrom: team,
+      version: 2,
+      actors: { member: differentIdentity },
+    });
+    expect(() =>
+      makeSystem({
+        name: 'chat',
+        aggregates: { team: { releases: { 1: team, 2: supported } } },
+      }),
+    ).toThrow(
+      'Actor member contract send requires protected identity bindings',
+    );
+
+    const ended = upgradeAggregate({
+      branchFrom: team,
+      version: 2,
+      actors: { member: differentIdentity },
+      endSupport: ['send'],
+    });
+    const system = makeSystem({
+      name: 'chat',
+      aggregates: { team: { releases: { 1: team, 2: ended } } },
+    });
+    const spec = makeSystemSpec({ system });
+    expect(Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toEqual(spec);
+    expect(spec.aggregates.team?.releases[2]?.contracts).toEqual({ ping: 1 });
   });
 
   it('compiles a renamed source into both portable inventories and checks the grant version', () => {
     const team = makeAggregate({
       definition: { name: 'team' },
       version: 2,
-      actors: {
-        member,
-        system: makeActor({
-          definition: defineAggregateActor({ name: 'system' }),
-          version: 7,
-          db: member.db,
-          selections: {},
-          contracts: { send },
-        }),
-      },
+      contracts: { send },
+      models: messageModels,
+      actors: { member },
     });
     const system = makeSystem({
       name: 'chat',
@@ -361,14 +498,24 @@ describe('makeIdentity', () => {
     });
     expect(actor?.authentication?.identity?.chatUserId?.kind).toBe('text');
     expect(local.actors.member).toEqual(actor);
-    expect(local.actors.system).toMatchObject({
-      name: 'system',
-      version: 7,
-      contracts: { send: 2 },
+    expect(Object.keys(local.actors)).toEqual(['member']);
+    assert('aggregate' in local);
+    expect(local.aggregate.trustedContracts).toEqual({ send: 2 });
+    expect(projected.aggregates.team?.releases[2]?.trustedContracts).toEqual({
+      send: 2,
     });
-    expect(local.actors.system).not.toHaveProperty('session');
-    expect(local.actors.system).not.toHaveProperty('authentication');
     expect(local.contracts.send?.[2]?.protectedKeys).toEqual(['sender']);
+    const wrongReleaseGrant = structuredClone(local);
+    Object.assign(wrongReleaseGrant.aggregate.trustedContracts, { send: 1 });
+    expect(Schema.is(ReleaseSpecSchema)(wrongReleaseGrant)).toBe(false);
+    const wrongSystemGrant = structuredClone(spec);
+    Object.assign(
+      wrongSystemGrant.aggregates.team!.releases[2]!.trustedContracts,
+      {
+        send: 1,
+      },
+    );
+    expect(Schema.is(SystemSpecSchema)(wrongSystemGrant)).toBe(false);
     const invalid = JSON.parse(JSON.stringify(release));
     invalid.actors.member.identityBindings.send.contractVersion = 3;
     expect(Schema.is(ReleaseSpecSchema)(invalid)).toBe(false);
@@ -376,8 +523,8 @@ describe('makeIdentity', () => {
     Reflect.deleteProperty(incomplete.actors, 'member');
     expect(Schema.is(ReleaseSpecSchema)(incomplete)).toBe(false);
     const illegal = structuredClone(release);
-    Object.assign(illegal.actors.system!, {
-      authentication: local.actors.member!.authentication,
+    Object.assign(illegal.actors, {
+      system: { ...actor, name: 'system' },
     });
     expect(Schema.is(ReleaseSpecSchema)(illegal)).toBe(false);
     const incompatible = JSON.parse(JSON.stringify(spec));
@@ -404,10 +551,14 @@ describe('makeIdentity', () => {
           authenticate: () => Effect.die('unused'),
         },
         authorize: () => Effect.void,
+        up: {
+          identity: facts => ({ ...facts, alias: facts.chatUserId }),
+        },
       });
       const team = makeAggregate({
         definition: { name: 'team' },
         version: 3,
+        models: messageModels,
         actors: { member: replaced },
       });
       expect(() =>
@@ -437,22 +588,54 @@ describe('makeIdentity', () => {
     ).toThrow('identity');
   });
 
-  it.each([
-    { authentication: member.authentication },
-    { session: {} },
-    { authorize: () => Effect.void },
-  ])('rejects System Actor policy facts %o', facts => {
-    const props = {
-      definition: defineServiceActor({ name: 'system' }),
-      version: 1,
-      db: member.db,
-      selections: {},
-      ...facts,
-    };
-    expect(() => Reflect.apply(makeActor, undefined, [props])).toThrow(
-      'System Actor cannot declare',
-    );
+  it('reserves system as an Actor name', () => {
+    expect(() =>
+      makeActor({
+        // @ts-expect-error System commands do not have an Actor definition.
+        definition: defineServiceActor({ name: 'system' }),
+        version: 1,
+        db: member.db,
+        selections: {},
+        authentication: member.authentication,
+      }),
+    ).toThrow('Reserved Actor name system');
   });
+
+  it.effect('requires an explicit trusted grant for initialization', () =>
+    Effect.gen(function* () {
+      const actorOnly = makeAggregate({
+        definition: { name: 'team' },
+        version: 1,
+        models: messageModels,
+        actors: { member },
+      });
+      const trusted = upgradeAggregate({
+        branchFrom: actorOnly,
+        version: 2,
+        contracts: { send },
+      });
+      const unchanged = upgradeAggregate({ branchFrom: trusted, version: 3 });
+      const requested = {
+        commandName: 'send',
+        contractVersion: 2,
+        payload: { sender: 'initializer', body: 'hello' },
+      };
+      const denied = yield* Effect.flip(
+        resolveInitializationCommand({ release: actorOnly, requested }),
+      );
+      expect(denied.code).toBe('authorization-command-invalid');
+      const resolved = yield* resolveInitializationCommand({
+        release: unchanged,
+        requested,
+      });
+      expect(resolved.command).toEqual({
+        ...requested,
+        kind: 'system',
+        origin: 'system',
+      });
+      expect(resolved.contract).toBe(send);
+    }),
+  );
 
   it('keeps canonical queries when narrowing exposure and accepts literal lists starting with identity', () => {
     const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
@@ -504,27 +687,41 @@ describe('makeIdentity', () => {
   });
 
   function privateGrants() {
-    const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
+    const db = makeQueryDbVersion({
+      models: { ...messageModels, receipt: receiptV1 },
+    });
     const reportAbuse = makeContract({
       definition: defineAggregateContract('reportAbuse'),
       version: 1,
       payload: { sender: chat.userId },
       operations: { report: receiptV1.operations.create },
+      program: ({ payload, operations }) =>
+        operations.report({
+          resourceId: 'rcp_report',
+          attributes: {
+            recipient: payload.sender,
+            deliveryState: 'pending',
+            providerReference: null,
+            failureMessage: null,
+            continuationCommandId: null,
+          },
+        }),
     });
     const reporter = upgradeActor({
       from: member,
       db,
       contracts: { reportAbuse },
+      exposedModels: { message: null },
       selections: { receipt: db.findMany(receiptV1) },
     });
     const reader = upgradeActor({
       from: reporter,
-      deprecated: { contracts: { reportAbuse } },
+      contracts: { reportAbuse: null },
     });
     return { db, reporter, reader };
   }
 
-  it('registers private write-only grants through deprecation', () => {
+  it('registers private write-only grants after withdrawal', () => {
     const { db, reader } = privateGrants();
     const team = makeAggregate({
       definition: { name: 'team' },
@@ -541,7 +738,7 @@ describe('makeIdentity', () => {
     );
     const registered = spec.aggregates.team?.actorVersions.member?.[4];
     expect(registered?.contracts).toEqual({ send: 2 });
-    expect(registered?.deprecated.contracts).toEqual({ reportAbuse: 1 });
+    expect(registered?.historicalContracts).toEqual({ reportAbuse: 1 });
     expect(registered?.identityBindings?.reportAbuse?.contractVersion).toBe(1);
     expect(registered?.exposedModels).toEqual({});
     const unselected = structuredClone(spec);
@@ -562,7 +759,7 @@ describe('makeIdentity', () => {
 
   it.each([
     ['active', 'reporter'],
-    ['deprecated', 'reader'],
+    ['withdrawn', 'reader'],
   ] as const)('rejects an unselected %s write-only grant', (_, actor) => {
     const grants = privateGrants();
     const { db } = grants;
@@ -586,12 +783,25 @@ describe('makeIdentity', () => {
   });
 
   it('requires a selection for a read even when the release declares its model', () => {
-    const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
+    const db = makeQueryDbVersion({
+      models: { ...messageModels, receipt: receiptV1 },
+    });
     const readReceipt = makeContract({
       definition: defineAggregateContract('readReceipt'),
       version: 1,
       payload: {},
       models: { receipt: { model: receiptV1, fields: ['recipient'] } },
+      operations: { create: messageV1.operations.create },
+      program: ({ db, operations }) =>
+        Effect.gen(function* () {
+          const receipt = yield* db.findFirst(receiptV1);
+          if (receipt) {
+            yield* operations.create({
+              resourceId: 'msg_follow_up',
+              attributes: { author: receipt.recipient, body: 'Follow up' },
+            });
+          }
+        }),
     });
     const actor = upgradeActor({
       from: member,
@@ -617,6 +827,12 @@ describe('makeIdentity', () => {
       definition: defineServiceContract('sendMessage'),
       version: 2,
       payload: { sender: chat.userId },
+      operations: { create: messageV1.operations.create },
+      program: ({ payload, operations }) =>
+        operations.create({
+          resourceId: 'msg_sent',
+          attributes: { author: payload.sender, body: 'Hello' },
+        }),
     });
     expect(sendMessage.payload.sender).toBe(chat.userId);
     const operator = makeActor({
@@ -629,13 +845,13 @@ describe('makeIdentity', () => {
           Effect.succeed({ identity: { chatUserId: credentials }, claims: {} }),
       },
       db: member.db,
-      selections: {},
+      selections: messageSelections,
       contracts: { sendMessage },
     });
     const service = makeService({
       definition: { name: 'mail' },
       version: 3,
-      models: {},
+      models: messageModels,
       actors: { operator },
     });
     const system = makeSystem({
@@ -659,6 +875,10 @@ describe('makeIdentity', () => {
       },
     });
     expect(release.actors.operator?.session).toBeUndefined();
+    expect(service.contracts).toEqual({});
+    assert('service' in release);
+    expect(release.service.trustedContracts).toEqual({});
+    expect(release.service.contracts).toEqual({ sendMessage: 2 });
   });
 
   it('permits only string identities and the Aggregate address as placeholders', () => {
@@ -733,8 +953,14 @@ describe('makeIdentity', () => {
       },
     });
     expect(
-      actor.capturedSelections.receipt.bind({ role: 'reviewer' }).params,
+      actor.capturedSelections.receipt.bind({
+        role: 'reviewer',
+        userId: Unrecorded,
+      }).params,
     ).toContain('reviewer');
+    expect(() =>
+      actor.capturedSelections.receipt.bind({ role: Unrecorded }),
+    ).toThrow(UnrecordedFact);
     expect(() =>
       makeActor({
         definition: defineAggregateActor({ name: 'other' }),
@@ -745,12 +971,14 @@ describe('makeIdentity', () => {
   });
 
   it.effect(
-    'passes the renamed sender into the harness without allowing overrides',
+    'uses the supplied trusted sender and enforces the verified Session sender',
     () =>
       Effect.gen(function* () {
         const team = makeAggregate({
           definition: { name: 'team' },
           version: 2,
+          contracts: { send },
+          models: messageModels,
           actors: { member },
         });
         const system = makeSystem({
@@ -765,10 +993,14 @@ describe('makeIdentity', () => {
           actorName: 'member',
           actorVersion: 2,
           sessionName: 'team',
-          models: {},
+          models: messageModels,
           contracts: { send },
         });
         const harness = yield* makeSystemHarness({ system });
+        const trusted = yield* harness.systemApi
+          .getAggregateApi(team, 'red')
+          .send({ sender: 'trusted', body: 'hello' });
+        expect(trusted).toMatchObject({ _tag: 'Success', success: 'trusted' });
         const session = yield* harness.openAggregateSession({
           definition,
           aggregateId: 'red',
@@ -815,7 +1047,12 @@ describe('makeIdentity', () => {
       definition: defineAggregateContract('post'),
       version: 1,
       payload: { author: chat.userId },
-      program: () => Effect.void,
+      operations: { create: messageV1.operations.create },
+      program: ({ payload, operations }) =>
+        operations.create({
+          resourceId: 'msg_post',
+          attributes: { author: payload.author, body: 'Welcome' },
+        }),
     });
     const moderator = makeActor({
       definition: defineAggregateActor({ name: 'moderator' }),
@@ -832,15 +1069,15 @@ describe('makeIdentity', () => {
           });
         },
       },
-      db: makeQueryDbVersion({ models: {} }),
-      exposedModels: {},
+      db: messageDb,
+      exposedModels: messageModels,
       session: {
         initialize: () =>
           Effect.sync(() => {
             initialized = true;
           }),
       },
-      selections: {},
+      selections: messageSelections,
       accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),
       authorize: props => {
         const { claims } = props;
@@ -861,6 +1098,7 @@ describe('makeIdentity', () => {
     const board = makeAggregate({
       definition: { name: 'board' },
       version: 1,
+      models: messageModels,
       actors: { moderator },
     });
     const system = makeSystem({
@@ -875,7 +1113,7 @@ describe('makeIdentity', () => {
       actorName: 'moderator',
       actorVersion: 1,
       sessionName: 'edit',
-      models: {},
+      models: messageModels,
       contracts: { post },
     });
     const harness = yield* makeSystemHarness({ system });
@@ -918,6 +1156,11 @@ describe('makeIdentity', () => {
     {
       name: 'failed refinement',
       policy: () => Effect.succeed({ role: '' }),
+      code: 'session-access-unavailable',
+    },
+    {
+      name: 'unrecorded marker in fresh access',
+      policy: () => Effect.succeed({ role: Unrecorded }),
       code: 'session-access-unavailable',
     },
     {
@@ -995,6 +1238,47 @@ describe('makeIdentity', () => {
     ).toThrow('accessSchema');
   });
 
+  it.effect(
+    'consumes historical access only when a guard yields its field',
+    () =>
+      Effect.gen(function* () {
+        const accessSchema = Schema.Struct({
+          role: Schema.Literals(['admin', 'member']),
+          department: Schema.NullOr(Schema.String),
+        });
+        const forbidden = AggregateError.schema({ code: 'moderator-required' });
+        const guard = Effect.fnUntraced(function* (facts: {
+          role: 'admin' | 'member';
+          department: string | null | typeof Unrecorded;
+        }) {
+          const { access } = guardAccess(accessSchema, facts);
+          assert(access);
+          const { department, role } = access;
+          assert(department && role);
+          if ((yield* role) === 'admin') return;
+          if ((yield* department) !== 'moderation') {
+            return yield* forbidden.make();
+          }
+        });
+
+        yield* guard({ role: 'admin', department: Unrecorded });
+        const unavailable = yield* Effect.exit(
+          guard({ role: 'member', department: Unrecorded }),
+        );
+        expect(unavailable).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ defect: expect.any(UnrecordedFact) }] },
+        });
+        const refused = yield* Effect.exit(
+          guard({ role: 'member', department: null }),
+        );
+        expect(refused).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ error: { code: 'moderator-required' } }] },
+        });
+      }),
+  );
+
   it('retains the access schema and protects inherited guard inputs', () => {
     const accessSchema = Schema.Struct({
       role: Schema.String,
@@ -1003,6 +1287,7 @@ describe('makeIdentity', () => {
       from: member,
       accessSchema,
       authorize: () => Effect.succeed({ role: 'reader' }),
+      up: { access: () => ({ role: Unrecorded }) as const },
       guards: {
         send: ({ access }) => access.role.pipe(Effect.asVoid),
       },
@@ -1035,6 +1320,7 @@ describe('makeIdentity', () => {
         department: Schema.String,
       }),
       authorize: () => Effect.succeed({ role: 'reader', department: 'news' }),
+      up: { access: access => ({ ...access, department: Unrecorded }) },
     });
     expect(extended.guards.send).toBe(reader.guards.send);
     expect(() =>
@@ -1095,4 +1381,309 @@ describe('makeIdentity', () => {
   ])('rejects a $reason identity field', ({ field }) => {
     expect(() => makeIdentity({ userId: field })).toThrow('required');
   });
+});
+
+describe('historical Actor facts', () => {
+  const identity = makeIdentity({
+    userId: primitives.text(),
+    organizationId: primitives.text(),
+  });
+  const emptyTrash = makeContract({
+    definition: defineServiceContract('emptyTrash'),
+    version: 1,
+    payload: {},
+    operations: { create: messageV1.operations.create },
+    program: ({ operations }) =>
+      operations.create({
+        resourceId: 'msg_empty_trash',
+        attributes: { author: 'bob', body: 'emptied trash' },
+      }),
+  });
+  const member = makeActor({
+    definition: defineServiceActor({ name: 'member' }),
+    version: 1,
+    db: makeQueryDbVersion({ models: { message: messageV1 } }),
+    selections: {},
+    contracts: { emptyTrash },
+    authentication: {
+      identity,
+      credentialsSchema: Schema.String,
+      authenticate: () => Effect.die('unused'),
+    },
+    accessSchema: Schema.Struct({
+      organizationId: Schema.String,
+      role: Schema.Literals(['admin', 'member']),
+      note: Schema.NullOr(Schema.String),
+      legacyDesk: Schema.String,
+      profile: Schema.Struct({
+        desk: Schema.String,
+        building: Schema.optionalKey(Schema.String),
+      }),
+    }),
+    authorize: () => Effect.die('unused'),
+  });
+  const nextIdentity = makeIdentity({
+    userId: identity.userId,
+    teamId: identity.organizationId,
+  });
+  const { legacyDesk: _legacyDesk, ...accessFields } =
+    member.accessSchema.fields;
+  const nextAccessSchema = Schema.Struct({
+    ...accessFields,
+    department: Schema.String,
+  });
+  const next = upgradeActor({
+    from: member,
+    authentication: {
+      ...member.authentication,
+      identity: nextIdentity,
+      authenticate: () => Effect.die('unused'),
+    },
+    accessSchema: nextAccessSchema,
+    authorize: () => Effect.die('unused'),
+    up: {
+      identity: ({ userId, organizationId }) => ({
+        userId,
+        teamId: organizationId,
+      }),
+      access: access =>
+        ({
+          ...access,
+          department: Unrecorded,
+          profile:
+            access.profile === Unrecorded
+              ? Unrecorded
+              : { ...access.profile, surplus: undefined },
+        }) as const,
+    },
+    down: {
+      identity: ({ userId, teamId }) => ({ userId, organizationId: teamId }),
+      access: access => ({ ...access, legacyDesk: Unrecorded }) as const,
+    },
+  });
+  const newest = upgradeActor({
+    from: next,
+    accessSchema: Schema.Struct({
+      ...nextAccessSchema.fields,
+      profile: Schema.Struct({ desk: Schema.String }),
+    }),
+  });
+  const original = {
+    identity: { userId: 'bob', organizationId: 'red' },
+    claims: {},
+  };
+  const originalAccess = {
+    organizationId: 'blue',
+    role: 'admin',
+    note: null,
+    legacyDesk: 'north',
+    profile: { desk: 'B5', building: 'warehouse' },
+  };
+
+  it.effect(
+    'adapts the admitted identity independently of execution access across hops',
+    () =>
+      Effect.gen(function* () {
+        for (const organizationId of ['red', 'blue']) {
+          const receiving = yield* receivingActorFacts({
+            actor: newest,
+            fromVersion: 1,
+            original,
+            originalAccess: { ...originalAccess, organizationId },
+            contract: emptyTrash,
+            payload: {},
+          });
+          expect(receiving.actorClaims).toEqual({
+            identity: { userId: 'bob', teamId: 'red' },
+            claims: {},
+          });
+          expect(receiving.access).toEqual({
+            organizationId,
+            role: 'admin',
+            note: null,
+            department: Unrecorded,
+            profile: { desk: 'B5' },
+          });
+        }
+        expect(original.identity).toEqual({
+          userId: 'bob',
+          organizationId: 'red',
+        });
+        expect(originalAccess).toEqual({
+          organizationId: 'blue',
+          role: 'admin',
+          note: null,
+          legacyDesk: 'north',
+          profile: { desk: 'B5', building: 'warehouse' },
+        });
+      }),
+  );
+
+  it.effect(
+    'round-trips prepared reverse facts and projects away surplus access fields',
+    () =>
+      Effect.gen(function* () {
+        const newerAccess = {
+          organizationId: 'blue',
+          role: 'admin',
+          note: null,
+          department: 'shipping',
+          profile: { desk: 'B5' },
+        };
+        const newerFacts = {
+          identity: { userId: 'bob', teamId: 'red' },
+          claims: {},
+        };
+        const prepared = yield* prepareDownFacts({
+          actor: newest,
+          original: newerFacts,
+          originalAccess: newerAccess,
+          receivingActorVersion: 1,
+        });
+        const wire = Schema.fromJsonString(Schema.NullOr(DownFactsSchema));
+        const restored = Schema.decodeUnknownSync(wire)(
+          Schema.encodeSync(wire)(prepared),
+        );
+        expect(restored?.access?.note).toEqual({ value: null });
+        expect(restored?.access?.legacyDesk).toBeNull();
+        expect(restored?.access).not.toHaveProperty('department');
+        const receiving = yield* receivingActorFacts({
+          actor: member,
+          fromVersion: 3,
+          original: newerFacts,
+          downFacts: restored,
+          contract: emptyTrash,
+          payload: {},
+        });
+        expect(receiving).toEqual({
+          actorClaims: original,
+          access: {
+            ...originalAccess,
+            legacyDesk: Unrecorded,
+            profile: { desk: 'B5' },
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    'checks recorded values and refinements beside unavailable fields',
+    () =>
+      Effect.gen(function* () {
+        const refined = upgradeActor({
+          from: next,
+          accessSchema: Schema.Struct({
+            ...next.accessSchema.fields,
+            note: Schema.NullOr(Schema.NonEmptyString),
+          }),
+          up: {
+            access: access => ({ ...access, note: '' }),
+          },
+          authorize: () => Effect.die('unused'),
+        });
+        const error = yield* Effect.exit(
+          adaptActorFacts({
+            newest: refined,
+            fromVersion: 1,
+            toVersion: 3,
+            original,
+            originalAccess,
+          }),
+        );
+        expect(error).toMatchObject({
+          _tag: 'Failure',
+          cause: {
+            reasons: [
+              {
+                _tag: 'Fail',
+                error: { code: 'actor-facts-adapter-output-invalid' },
+              },
+            ],
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    'rejects malformed source facts before an adapter can replace their values',
+    () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.exit(
+          adaptActorFacts({
+            newest,
+            fromVersion: 1,
+            toVersion: 3,
+            original,
+            originalAccess: { ...originalAccess, note: Unrecorded },
+          }),
+        );
+        expect(error).toMatchObject({
+          _tag: 'Failure',
+          cause: {
+            reasons: [{ _tag: 'Fail', error: { code: 'actor-facts-invalid' } }],
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    'keeps explicit reverse refusal distinct from defective adapters',
+    () =>
+      Effect.gen(function* () {
+        const refuse = upgradeActor({
+          from: member,
+          down: { access: (): typeof DownAdapterRefused => DownAdapterRefused },
+        });
+        const refusal = yield* Effect.exit(
+          prepareDownFacts({
+            actor: refuse,
+            original,
+            originalAccess,
+            receivingActorVersion: 1,
+          }),
+        );
+        expect(refusal).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ _tag: 'Fail', error: DownAdapterRefused }] },
+        });
+
+        for (const { code, up } of [
+          { code: 'actor-facts-adapter-missing', up: {} },
+          {
+            code: 'actor-facts-adapter-output-invalid',
+            up: { access: () => ({ department: 42 }) },
+          },
+          {
+            code: 'actor-facts-adapter-failed',
+            up: {
+              access: () => {
+                throw new Error('conversion failed');
+              },
+            },
+          },
+        ]) {
+          const newest = Reflect.apply(upgradeActor, undefined, [
+            {
+              from: member,
+              accessSchema: nextAccessSchema,
+              authorize: () => Effect.die('unused'),
+              up,
+            },
+          ]);
+          const failure = yield* Effect.exit(
+            adaptActorFacts({
+              newest,
+              fromVersion: 1,
+              toVersion: 2,
+              original,
+              originalAccess,
+            }),
+          );
+          expect(failure).toMatchObject({
+            _tag: 'Failure',
+            cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
+          });
+        }
+      }),
+  );
 });

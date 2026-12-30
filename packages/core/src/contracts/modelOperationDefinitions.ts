@@ -12,7 +12,10 @@ import { mapValues } from 'es-toolkit';
 import type { IModel, IModelOperations } from '../models/types.ts';
 
 import type { IMoveProperty } from './moveOperation.ts';
-import { operationCodecs } from './operationCodecs.ts';
+import {
+  operationCodecs,
+  selectionOperationSchemas,
+} from './operationCodecs.ts';
 import type { IAnyOperation } from './types.ts';
 
 export type ICreateModelOperationProps<MODEL extends IModel> = Readonly<{
@@ -42,15 +45,17 @@ const definitionsByModel = new WeakMap<IModel, IModelOperations<IModel>>();
 /** Bind model identity once; makers validate and snapshot only when their Effect runs. */
 export function modelOperationDefinitions<MODEL extends IModel>(
   model: MODEL,
-  preserveSourceTime?: boolean,
+  selection?: boolean,
 ): IModelOperations<MODEL>;
 export function modelOperationDefinitions(
   model: IModel,
-  preserveSourceTime = false,
+  selection?: boolean,
 ): unknown {
-  const cached = preserveSourceTime ? undefined : definitionsByModel.get(model);
+  const cached = selection ? undefined : definitionsByModel.get(model);
   if (cached !== undefined) return cached;
-  const schemas = operationCodecs(model, preserveSourceTime).operations;
+  const schemas = selection
+    ? selectionOperationSchemas(model)
+    : operationCodecs(model).operations;
   const definitions = {
     create: bindModelOperation(
       model,
@@ -103,7 +108,7 @@ export function modelOperationDefinitions(
       'Invalid move operation',
     ),
   };
-  if (!preserveSourceTime) definitionsByModel.set(model, definitions);
+  if (!selection) definitionsByModel.set(model, definitions);
   return definitions;
 }
 
@@ -135,6 +140,9 @@ function bindModelOperation<
             modelVersion: model.version,
             operationName,
             resourceId,
+            ...('encodedAttributes' in props
+              ? { encodedAttributes: props.encodedAttributes }
+              : {}),
             body:
               'sourceTime' in props
                 ? { ...makeBody(props), sourceTime: props.sourceTime }

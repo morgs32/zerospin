@@ -11,7 +11,7 @@ import { employeeV1 } from './employeeV1.ts';
 import { employee, preferencesV2 } from './preferencesV2.ts';
 
 export const authenticate = vi.fn(() => Effect.die('replay authenticated'));
-export const authorize = vi.fn(() => Effect.void);
+export const authorize = vi.fn(() => Effect.die('replay authorized'));
 export const employeeV2 = upgradeActor({
   from: employeeV1,
   authentication: {
@@ -26,11 +26,24 @@ export const employeeV2 = upgradeActor({
     ),
     authenticate,
   },
-  authorize,
-  up: ({ identity, claims }) => ({
-    identity: { employeeId: identity.userId, organizationId: Unrecorded },
-    claims: { team: claims.department, name: Unrecorded },
+  accessSchema: Schema.Struct({
+    team: Schema.NonEmptyString,
+    name: Schema.NonEmptyString,
   }),
+  authorize,
+  up: {
+    identity: ({ userId }) => ({
+      employeeId: userId,
+      organizationId: Unrecorded,
+    }),
+    claims: ({ department }) => ({ team: department, name: Unrecorded }),
+    access: ({ department }) => ({ team: department, name: Unrecorded }),
+  },
+  down: {
+    identity: ({ employeeId }) => ({ userId: employeeId }),
+    claims: ({ team }) => ({ department: team }),
+    access: ({ team }) => ({ department: team }),
+  },
   selections: {
     reservation: employeeV1.db.findMany(reservationV1, {
       where: { id: { eq: sql.placeholder('organizationId') } },
@@ -38,9 +51,12 @@ export const employeeV2 = upgradeActor({
   },
   contracts: { preferences: preferencesV2 },
   guards: {
-    preferences: ({ claims, payload }) =>
+    preferences: ({ access: { team, name }, payload }) =>
       Effect.gen(function* () {
-        if (claims.team !== 'billing' || (payload.showName && !claims.name)) {
+        if (
+          (yield* team) !== 'billing' ||
+          (payload.showName && !(yield* name))
+        ) {
           return yield* Effect.die('wrong employee');
         }
       }),

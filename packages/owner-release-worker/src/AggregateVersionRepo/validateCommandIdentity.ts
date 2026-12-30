@@ -1,6 +1,6 @@
 import {
   AggregateChainedCommandSchema,
-  RetainedAggregateCommandSchema,
+  EncodedAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -52,7 +52,7 @@ export const validateCommandIdentity = Effect.fn(
   const decodeInput = (
     command: IAdmittedAggregateCommand | IEvaluatedAggregateCommand,
   ) =>
-    Schema.decodeUnknownEffect(Schema.toType(RetainedAggregateCommandSchema))(
+    Schema.decodeUnknownEffect(Schema.toType(EncodedAggregateCommandSchema))(
       command,
     ).pipe(
       mapParseError({
@@ -60,10 +60,7 @@ export const validateCommandIdentity = Effect.fn(
         prefix: 'Invalid admitted command',
       }),
     );
-  if (
-    !isEqual(yield* decodeInput(retained), yield* decodeInput(input)) ||
-    !isEqual(retained.payloadFailure, input.payloadFailure)
-  ) {
+  if (!isEqual(yield* decodeInput(retained), yield* decodeInput(input))) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }
   if (
@@ -74,4 +71,5 @@ export const validateCommandIdentity = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }
+  return input;
 });

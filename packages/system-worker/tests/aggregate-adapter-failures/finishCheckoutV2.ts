@@ -10,5 +10,9 @@ export const finishCheckoutV2 = upgradeContract({
   payload: { reason: primitives.text() },
   up: () => Effect.succeed({ reason: 'completed' }),
   down: () => Effect.succeed({}),
-  program: () => Effect.void,
+  program: ({ operations, payload }) =>
+    operations.finish({
+      resourceId: 'chs_finished',
+      attributes: { reason: payload.reason },
+    }),
 });

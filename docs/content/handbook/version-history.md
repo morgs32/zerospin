@@ -45,9 +45,13 @@ For a Service, `ServiceChain` reserves the initialization prefix when it enrolls
 
 - **Already committed.** Check the saved command against the input. A lost acknowledgement can cause the same page to arrive again.
 - **Reconstructing this release.** Validate the predecessor hash and restore the saved model operations at `outcome.finalizedAt`. Republish the identical complete evaluated command. If an operation conflicts with stored rows, `restoreEvaluatedCommandTx` stops without advancing the checkpoint or changing retained history. Missing output for the original release is an error.
-- **First evaluation on a parallel release.** Resolve source provenance and adapt the input to the receiving release. Run its guards and program at the recorded logical time. Omit outgoing command and external operations before preparation, retaining the model operations’ original indexes. Stricter uniqueness on V2 can produce [`operation-unique-conflict`](/handbook/command-lifecycle#execute-the-oldest-pending-original) for a V1 success. V1 keeps its original `outcome` and the Session receives no second resolution. A valid but unsupported command can produce a [local refusal](/handbook/releases-and-systems#contract-support-refusals). Broken provenance or an unavailable adapter stops progress.
+- **First evaluation on a parallel release.** Resolve source provenance and adapt the input to the receiving release. Run the receiving Actor guard, selected shared reads, contract guard, program and write checks at the recorded logical time. Omit outgoing command and external operations before preparation, retaining the model operations’ original indexes. Stricter uniqueness on V2 can produce [`operation-unique-conflict`](/handbook/command-lifecycle#execute-the-oldest-pending-original) for a V1 success. V1 keeps its original `outcome` and the Session receives no second resolution. A valid but unsupported command can produce a [local refusal](/handbook/releases-and-systems#contract-support-refusals). Broken provenance or an unavailable adapter stops progress.
 
-For an Actor command, `AggregateVersionRepo` and `ServiceVersionRepo` reuse the admitted identity and claims and the original execution-time access decision. Replay never calls `authenticate` or `authorize`. An original `ActorAccessDenied` remains a denial with zero operations. A guard refusal can change because the receiving Actor runs its own guard with the recorded access facts.
+A receiving release can validate a direct trusted System command against the
+grant and payload codec of the exact predecessor it retains. It evaluates the
+command at the recorded logical time.
+
+For an Actor command, `AggregateVersionRepo` and `ServiceVersionRepo` use the original admitted identity and claims and the original execution-time access decision. Replay reads no live membership. A validated `ActorAccessDenied` remains a denial with zero operations and bypasses adaptation and evaluation. An authorized command uses the receiving Actor’s versions of the recorded facts and can get a new guard result. Each release records its own evaluation at the same position. Later releases still derive authority from the original.
 
 Even identical guards can produce different outcomes when they read different local rows. Suppose Acme V1 and V3 are releases of the same Organization Aggregate and [subscribe to different Users releases](/handbook/system-runtime#change-a-release-pin). A member chooses their first username after both subscriptions are active.
 
@@ -55,15 +59,34 @@ Even identical guards can produce different outcomes when they read different lo
 2. At 82, the member calls `sendMessage` on Acme V1. The guard finds the username, so V1 creates the message. Acme V3 replays the same command at 82, finds no username yet and records `username-required`.
 3. At 83, Acme V3 imports the profile from Users V2. The username is now available for future sends. Both releases keep their own `outcome` for 82.
 
-The receiving Actor, including `system`, must have an active or [deprecated grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant). Its selections still limit shared reads and writes after Session exposure ends. An extension runs only if the source also declared one. After grant removal, a valid command records `aggregate-contract-unsupported` or `service-contract-unsupported` with zero operations and advances the checkpoint, even when another Actor still grants the command. A rebuild can therefore omit rows a branch inherited through its inclusive checkpoint.
+A private continuation is itself an admitted command. At its own position,
+the receiving release reads the frozen `{ payload, outcome }` and evaluates
+its local program with the child's admitted `commandId` against its own models. Withdrawing the operation removes
+fresh invocation and retains the implementation for replay. The continuation
+uses the original destination's result even if another destination release
+disagrees. Replay never dispatches the parent operation or calls the provider
+to recreate the input. Reconstruction uses the continuation's recorded writes
+and `outcome` like any other evaluated command.
+
+For Actor commands, replay uses the receiving release's version of the
+originating Actor. A [withdrawn grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant)
+keeps its guard, selections and identity bindings for supported commands,
+even after Session exposure ends. An extension runs when the source also
+declared one and the receiving extension belongs to the selected contract
+version. When the release explicitly ends support, a valid authorized command
+records `aggregate-contract-unsupported` or `service-contract-unsupported`
+with zero operations and advances the checkpoint. A rebuild can omit rows
+that a branch inherited through its inclusive checkpoint. A retained System
+command uses its original complete payload and an implementation supported
+by the receiving release.
 
 ### Adapt historical Actor commands
 
-Actor versions evolve independently of contract versions. The source release verifies its original grant, facts and protected payload. For an older receiving release the newer declaration supplies the reverse conversion. The receiving release can apply forward conversions from its own lineage. Both directions use the [Actor and contract adapters](/reference/sdk#historical-adapters).
+Actor versions evolve independently of contract versions. Even with an unchanged contract version, the receiving Actor may need to adapt the original identity, claims and access. The source release verifies its exact original grant, decision, facts and protected payload. The newer declaration supplies reverse conversions to an older receiving release. A newer receiving release applies forward conversions from its own lineage. Each hop validates all known values, including when another field is unavailable. See [Actor and contract adapters](/reference/sdk#historical-adapters).
 
-For example, Team V1 recorded a member’s account ID. In V2 the Actor maps that ID to `identity.userId`. The payload adapter independently derives `senderUserId` from the original verified account ID. A System message keeps its supplied sender. For an authenticated message the receiving release compares the protected sender with the adapted identity before the Actor guard runs. A disagreement, invalid source or missing required adapter stops materialization at the previous checkpoint. The admitted payload and verified facts stay unchanged.
+For example, Team V1 recorded a member’s account ID. In V2 the Actor maps that ID to `identity.userId`. The payload adapter independently derives `senderUserId` from the original verified account ID. A System message keeps its supplied sender. For an authenticated message the receiving release compares the protected sender with the adapted identity before the Actor guard runs. A known protected-field disagreement stops materialization even when another field is unavailable. Invalid source evidence, a missing adapter and a thrown or invalid adapter result also stop materialization at the previous checkpoint. The admitted payload and verified facts stay unchanged.
 
-A fact such as an organization ID may never have been recorded. If an adapter returns `Unrecorded` for that field, a personal preference can still replay. Reading the field in an Actor guard, requiring it for a protected binding or binding it for a selected read or mutation makes that command unsupported. The VersionRepo rolls back the business savepoint, retains the family’s unsupported outcome with zero operations and advances the checkpoint. Declaring a selection alone does not consume its inputs.
+A fact such as an organization ID may never have been recorded. If an adapter returns `Unrecorded` for that field, a personal preference can still replay. Reading the field in an Actor guard, requiring it for a protected binding or binding it for a selected read or mutation makes that command unsupported. The VersionRepo rolls back the business savepoint, retains the family’s unsupported outcome with zero operations and advances the checkpoint. Declaring a selection alone does not consume its inputs. A valid explicit down-adapter refusal also records a release-local unsupported outcome and advances the checkpoint.
 
 ## Publish and archive
 

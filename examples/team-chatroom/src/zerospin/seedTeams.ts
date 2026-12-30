@@ -24,11 +24,11 @@ export const seeds: ISeedProgram = api =>
       ['blue', blue],
     ] as const) {
       const team = api.getAggregateApi(teamV2, aggregateId);
-      const outcome = yield* team.actors.system().addTeamMember({ userId });
+      const outcome = yield* team.addTeamMember({ userId });
       if (outcome._tag === 'Failure') {
         return yield* Effect.fail(outcome.failure);
       }
-      const admin = yield* team.actors.system().setTeamAdmin({
+      const admin = yield* team.setTeamAdmin({
         userId,
         admin: true,
       });
@@ -49,9 +49,7 @@ export const seeds: ISeedProgram = api =>
         { userId: red, assetId: name },
         new File([blob], name, { type }),
       );
-      const registration = yield* user.actors
-        .system()
-        .registerAsset({ assetId });
+      const registration = yield* user.registerAsset({ assetId });
       if (registration._tag === 'Failure') {
         return yield* Effect.fail(registration.failure);
       }
@@ -59,7 +57,7 @@ export const seeds: ISeedProgram = api =>
     }
     const team = api.getAggregateApi(teamV2, 'red');
     const messageId = prefixId(messageV1, 'welcome');
-    const sent = yield* team.actors.system().sendMessage({
+    const sent = yield* team.sendMessage({
       messageId,
       senderUserId: red,
       body: 'Here are the notes and image for our team.',

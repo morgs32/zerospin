@@ -2,8 +2,16 @@ import { encodeShape } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
+import { continuationRef } from '../contracts/commandOperation.ts';
+import {
+  makeContinuationInput,
+  type IContinuationSource,
+} from '../contracts/continuation.ts';
 import { getFailuresCodec } from '../contracts/failures.ts';
-import { projectOperationSpecs } from '../contracts/operationSchema.ts';
+import {
+  operationPayloadSchema,
+  projectOperationSpecs,
+} from '../contracts/operationSchema.ts';
 import {
   normalizeReadField,
   readProjectionRequirement,
@@ -11,6 +19,21 @@ import {
 import type { IContractRelease, IContractSpec } from '../contracts/types.ts';
 import { protectedKeys } from '../identity/makeIdentity.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
+
+function projectContinuation(
+  source: IContinuationSource,
+): NonNullable<IContractSpec['continues']> {
+  const payload = operationPayloadSchema(source.payload);
+  return {
+    operationName: 'response' in source ? 'external' : 'command',
+    contractName: source.commandName,
+    contractVersion: source.version,
+    payloadJsonSchema: Schema.toJsonSchemaDocument(payload),
+    inputJsonSchema: Schema.toJsonSchemaDocument(
+      makeContinuationInput(source, payload),
+    ),
+  };
+}
 
 /** Compile portable Contract facts from the native declaration. */
 export function makeContractSpec(contract: IContractRelease): IContractSpec {
@@ -20,6 +43,10 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
     commandName: contract.commandName,
     version: contract.version,
     payloadShape: encodeShape(contract.payload),
+    ...(contract.continues === undefined ||
+    contract.continuationCodec === undefined
+      ? {}
+      : { continues: projectContinuation(contract.continues) }),
     ...(first === undefined
       ? {}
       : { protectedKeys: [first, ...rest] as const }),
@@ -45,14 +72,7 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
             responseJsonSchema: Schema.toJsonSchemaDocument(
               contract.external.response,
             ),
-            onSuccess: {
-              commandName: contract.external.onSuccess.contract.commandName,
-              version: contract.external.onSuccess.contract.version,
-            },
-            onFailure: {
-              commandName: contract.external.onFailure.contract.commandName,
-              version: contract.external.onFailure.contract.version,
-            },
+            ...continuationRef(contract.external.continuation),
           },
         }),
     resultJsonSchema:
@@ -72,7 +92,7 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
         ),
       };
     }),
-    operations: projectOperationSpecs(contract.operations),
+    ...projectOperationSpecs(contract.operations),
     operationsJsonSchema: Schema.toJsonSchemaDocument(
       Schema.toEncoded(contract.operationsSchema),
     ),

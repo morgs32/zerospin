@@ -1,3 +1,4 @@
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import type { IServiceSessionSnapshot } from '@zerospin/core/serviceSession/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -100,7 +101,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
         key: this.key.serviceVersion,
         recordKind: 'service versions',
       });
-      return { models: release.models };
+      return { models: visibleModels(release) };
     }),
     actor: this.key,
     ownerRepo: getServiceVersionRepo({ key: this.key }),

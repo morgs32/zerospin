@@ -1,30 +1,33 @@
-import {
-  CommandOutcomeSchema,
-  type ICommandOutcome,
-} from '@zerospin/core/contracts/CommandOutcomeSchema';
-import type { FailedContinuationPayloadSchema } from '@zerospin/core/contracts/ContinuationPayloadSchema';
+import type { ICommandSettlement } from '@zerospin/core/contracts/buildCommandContinuation';
+import type { ContinuationReferenceSchema } from '@zerospin/core/contracts/ContractOperationsSchema';
 import type { IRecordedCommand } from '@zerospin/core/contracts/RecordedCommandSchema';
-import type { IDb } from '@zerospin/core/drizzle/types';
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { IAnyError, IZerospinErrorJson } from '@zerospin/error';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { makeDeliveryAttempts } from '../makeRecoveryRegistry/makeDeliveryAttempts.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
 import type { IRecordedCommandOutcome } from './admitRecordedCommand.js';
+import {
+  prepareCommandContinuation,
+  verifyCommandDeliveryOperation,
+  type IPreparedContinuation,
+} from './prepareCommandContinuation.js';
 
 export type ICommandDelivery = {
   sourceIndex: number;
   operationIndex: number;
   command: IRecordedCommand;
-  continuationFailure?: typeof FailedContinuationPayloadSchema.Type;
-  destinationOutcome: ICommandOutcome | null;
+  continuation: typeof ContinuationReferenceSchema.Type | null;
+  destinationOutcome: ICommandSettlement | null;
 };
-
-const outcomeJson = Schema.fromJsonString(CommandOutcomeSchema);
 
 function destinationChain(recorded: IRecordedCommand) {
   return recorded.type === 'service'
@@ -40,11 +43,15 @@ function destinationChain(recorded: IRecordedCommand) {
  * saved each result. Continuations can then progress independently.
  *
  * 1. Separate destination and continuation attempts.
- * 2. Persist a destination result or consume a terminal refusal.
+ * 2. Validate the frozen operation and typed outcome before saving either result.
  * 3. Release the destination after recording the result.
  * 4. Resume pending work on each recovery pass.
  */
-export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
+export function makeCommandDeliveryQueue<
+  INDEX extends string,
+  DELIVERY extends ICommandDelivery,
+  R,
+>(props: {
   background(effect: Effect.Effect<void, unknown, R>): void;
   db: IDb;
   source: { systemId: string } & (
@@ -57,13 +64,19 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
       destinationOutcome: AnySQLiteColumn<{ data: string | null }>;
     };
   indexColumnName: INDEX;
-  readPending(): readonly ICommandDelivery[];
+  settlementField: Schema.Codec<ICommandSettlement | null, string | null>;
+  readPending(): readonly DELIVERY[];
+  verify(
+    db: Pick<IDb, 'select'>,
+    delivery: DELIVERY,
+  ): Effect.Effect<boolean, IAnyError | IZerospinErrorJson>;
   admit(
-    delivery: ICommandDelivery,
+    delivery: DELIVERY,
   ): Effect.Effect<IRecordedCommandOutcome, IAnyError | IZerospinErrorJson>;
+  emittingRelease(delivery: DELIVERY): IOwnerRelease;
   acknowledge(
-    delivery: ICommandDelivery,
-    outcome: ICommandOutcome,
+    delivery: DELIVERY,
+    continuation: IPreparedContinuation,
   ): Effect.Effect<void, unknown, R>;
 }) {
   const {
@@ -72,8 +85,11 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
     source,
     outboxTable,
     indexColumnName,
+    settlementField,
     readPending,
+    verify,
     admit,
+    emittingRelease,
     acknowledge,
     background,
   } = props;
@@ -82,21 +98,32 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
   // admission failure must pause only its own source operation.
   const admitDestination = makeDeliveryAttempts<string>();
   const continueOperation = makeDeliveryAttempts<string>();
-  const destinationOutcome = outboxTable.destinationOutcome;
   const position = (delivery: ICommandDelivery) =>
     and(
       eq(outboxTable[indexColumnName], delivery.sourceIndex),
       eq(outboxTable.operationIndex, delivery.operationIndex),
     );
+  const saveSettlement = makeTx('commandOperationOutbox.saveSettlement')(
+    function* (tx: ITx, delivery: DELIVERY, outcome: ICommandSettlement) {
+      if (!(yield* verify(tx, delivery))) return;
+      const unresolved = and(
+        position(delivery),
+        isNull(outboxTable.destinationOutcome),
+      );
+      tx.run(sql`UPDATE ${outboxTable}
+        SET ${sql.identifier(outboxTable.destinationOutcome.name)} = ${Schema.encodeSync(settlementField)(outcome)}
+        WHERE ${unresolved}`);
+    },
+  );
 
-  // 2 — Uncertain transport leaves the row pending. A definite admission
-  // refusal has no evaluated result for a continuation to consume.
+  // 2 — Keep refusal diagnostics in telemetry and persist just the private tag.
   const settle = Effect.fn('commandOperationOutbox.settle')(function* (
-    delivery: ICommandDelivery,
+    delivery: DELIVERY,
   ) {
+    const release = emittingRelease(delivery);
+    yield* verifyCommandDeliveryOperation({ release, delivery });
+    if (!(yield* verify(db, delivery))) return;
     const result = yield* admit(delivery);
-    const where = position(delivery);
-    const unresolved = and(where, isNull(destinationOutcome));
     if ('admissionFailure' in result) {
       const recorded = delivery.command;
       const destination =
@@ -121,44 +148,69 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
           refusalCode: result.admissionFailure.code,
         }),
       );
-      db.delete(outboxTable).where(unresolved).run();
-      return;
     }
 
-    const encoded = Schema.encodeSync(outcomeJson)(result.outcome);
-    yield* Effect.sync(() => {
-      db.run(sql`UPDATE ${outboxTable}
-        SET ${sql.identifier(destinationOutcome.name)} = ${encoded}
-        WHERE ${unresolved}`);
-    }).pipe(commitWithRecovery);
+    // A mismatched result must leave the last assignment recoverable.
+    const destinationOutcome: ICommandSettlement =
+      'admissionFailure' in result
+        ? { _tag: 'AdmissionRefused' }
+        : result.outcome;
+    const settled = { ...delivery, destinationOutcome };
+    const continuation = yield* prepareCommandContinuation({
+      release,
+      delivery: settled,
+      destinationIndex:
+        'destinationIndex' in result ? result.destinationIndex : undefined,
+    });
+    yield* saveSettlement(db, delivery, destinationOutcome).pipe(
+      commitWithRecovery,
+    );
+    return { settled, continuation };
   });
 
-  const resumeContinuation = (delivery: ICommandDelivery) => {
+  const resumeContinuation = (
+    delivery: DELIVERY,
+    prepared?: IPreparedContinuation,
+  ) => {
     if (delivery.destinationOutcome === null) return;
     const attempt = continueOperation(
       JSON.stringify([delivery.sourceIndex, delivery.operationIndex]),
-      acknowledge(delivery, delivery.destinationOutcome),
+      Effect.gen(function* () {
+        if (!(yield* verify(db, delivery))) return;
+        let continuation = prepared;
+        if (continuation === undefined) {
+          const release = emittingRelease(delivery);
+          yield* verifyCommandDeliveryOperation({ release, delivery });
+          continuation =
+            delivery.continuation === null
+              ? null
+              : yield* prepareCommandContinuation({ release, delivery });
+        }
+        yield* acknowledge(delivery, continuation);
+      }),
     );
     if (attempt) background(attempt);
   };
 
   // 3 — The next admission can overwrite the only recoverable assignment.
-  // Reload the saved outcome before resuming its continuation.
+  // Reload the saved settlement before resuming its continuation.
   const deliver = Effect.fn('commandOperationOutbox.deliver')(function* (
     destination: string,
-    first: ICommandDelivery,
+    first: DELIVERY,
   ) {
-    let current: ICommandDelivery | undefined = first;
+    let current: DELIVERY | undefined = first;
     while (current) {
       const { sourceIndex, operationIndex } = current;
-      yield* settle(current);
+      const result = yield* settle(current);
       const pending = readPending();
       const saved = pending.find(
         row =>
           row.sourceIndex === sourceIndex &&
           row.operationIndex === operationIndex,
       );
-      if (saved) resumeContinuation(saved);
+      if (saved && result && isEqual(saved, result.settled)) {
+        resumeContinuation(saved, result.continuation);
+      }
       current = pending.find(
         row =>
           row.destinationOutcome === null &&
@@ -167,8 +219,8 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
     }
   });
 
-  // 4 — A saved outcome bypasses destination admission, even if the source
-  // restarted while mapping or appending its child.
+  // 4 — A saved settlement bypasses destination admission, even if the source
+  // restarted while appending its child.
   return {
     pending: () =>
       db

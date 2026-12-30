@@ -66,7 +66,7 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
       if (previous && previous.destinationIndex >= destinationIndex) {
         return yield* makeZerospinError('selection-outcome-mismatch');
       }
-      const { input } = yield* read(assignment).pipe(
+      const input = yield* read(assignment).pipe(
         Effect.mapError(selectionOutcomeError),
       );
       if (

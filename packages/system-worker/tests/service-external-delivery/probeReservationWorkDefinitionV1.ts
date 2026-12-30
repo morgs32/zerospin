@@ -12,5 +12,5 @@ export const probeReservationWorkDefinitionV1 = defineServiceExternalContract({
       values: ['success', 'failure', 'invalid-response', 'held'],
     }),
   },
-  response: Schema.Unknown,
+  response: Schema.NullOr(Schema.String),
 });

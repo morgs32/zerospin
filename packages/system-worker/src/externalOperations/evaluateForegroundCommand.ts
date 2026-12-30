@@ -65,7 +65,9 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
         ),
       );
       const external = evaluated.operations.filter(
-        operation => operation.operationName === 'external',
+        operation =>
+          operation.operationName === 'external' &&
+          operation.continuation !== undefined,
       );
       yield* Effect.forEach(
         external,
@@ -125,14 +127,15 @@ export const findPublishedExternalCommand = Effect.fn(
     | {
         kind: 'continuation';
         origin: 'external';
-        externalOrigin: IExternalOperationPosition;
+        sourceIndex: number;
+        operationIndex: number;
       }
     | { kind: 'continuation'; origin: 'command' }
-    | { kind: 'actor' | 'agent' },
+    | { kind: 'actor' | 'system' | 'agent' },
   E,
   R,
 >(
-  position: IExternalOperationPosition,
+  operationIndex: number,
   parentIndex: number,
   compactedThroughIndex: number,
   readPage: (page: {
@@ -150,8 +153,8 @@ export const findPublishedExternalCommand = Effect.fn(
       ({ row }) =>
         row.kind === 'continuation' &&
         row.origin === 'external' &&
-        row.externalOrigin?.parentCommandId === position.parentCommandId &&
-        row.externalOrigin.operationIndex === position.operationIndex,
+        row.sourceIndex === parentIndex &&
+        row.operationIndex === operationIndex,
     );
     if (child) return child.row;
     const last = page.rows.at(-1);

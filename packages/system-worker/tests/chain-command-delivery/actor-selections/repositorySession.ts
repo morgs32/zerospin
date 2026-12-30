@@ -3,6 +3,7 @@ import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make
 import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 import { authentication } from '../../declarations/repositoryAuthentication.ts';
 
+import { serviceTransferOwnershipV1 } from './serviceTransferOwnershipV1.ts';
 import { serviceTransferV1 } from './serviceTransferV1.ts';
 
 export const repositorySession = makeServiceSessionDefinition({
@@ -14,5 +15,8 @@ export const repositorySession = makeServiceSessionDefinition({
   actorVersion: 1,
   sessionName: 'repositories',
   models: { repository: repositoryV1 },
-  contracts: { transfer: serviceTransferV1 },
+  contracts: {
+    transfer: serviceTransferV1,
+    transferOwnership: serviceTransferOwnershipV1,
+  },
 });

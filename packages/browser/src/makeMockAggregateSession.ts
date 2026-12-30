@@ -92,7 +92,7 @@ export function makeMockAggregateSession<
           hashDispositionChain(GENESIS_EXECUTED_PREIMAGE),
         );
         yield* makeTx('seedMockAggregateSession')(function* (tx: ITx) {
-          yield* seedMockResourcesTx({ tx, models: replica.models, resources });
+          yield* seedMockResourcesTx({ tx, sessionDefinition, resources });
           tx.insert(aggregateSessionRepoDbConfig.schema.sessionMetadata)
             .values({
               sessionId,

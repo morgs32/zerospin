@@ -5,6 +5,17 @@ import type { IAnyModels } from '../../models/types.ts';
 
 import { projectSortedRecord } from './projectSortedRecord.ts';
 
+export function projectSessionSourceNames(
+  models: IAnyModels,
+  selected: IAnyModels | undefined,
+) {
+  return selected
+    ? Object.keys(models)
+        .filter(name => Object.hasOwn(selected, name))
+        .sort()
+    : [];
+}
+
 export function projectSessionModels(models: IAnyModels) {
   return projectSortedRecord(models, model => ({
     modelName: model.modelName,

@@ -19,7 +19,8 @@ export const expireAggregateReservationV1 = makeContract({
   failures: {
     notSelected: ContractError.schema({ code: 'reservation-not-selected' }),
   },
-  program: Effect.fn(function* ({ payload, db, failures }) {
+  operations: { expire: agentReservationV1.operations.delete },
+  program: Effect.fn(function* ({ payload, db, failures, operations }) {
     const selected = yield* db.findFirst(agentReservationV1, {
       where: { id: { eq: payload.reservationId } },
     });
@@ -28,5 +29,6 @@ export const expireAggregateReservationV1 = makeContract({
         message: 'Reservation is no longer selected',
       });
     }
+    yield* operations.expire({ resourceId: selected.id });
   }),
 });

@@ -12,6 +12,7 @@ import { mapValues } from 'es-toolkit';
 
 import { makeIdSchema } from '../models/make/makeIdSchema.ts';
 import { isModel } from '../models/make/makeModel.ts';
+import { storedFields } from '../models/restoreEncodedFields.ts';
 import type { IModel, IPortableModelOperation } from '../models/types.ts';
 
 import type { ICreateOperation } from './createOperation.ts';
@@ -45,7 +46,7 @@ export const OperationIndexSchema = SafeIntegerSchema.check(
 const MoveValueSchema = Schema.NullOr(
   Schema.Union([Schema.String, SafeIntegerSchema]),
 );
-// Replaying an Aggregate import must preserve the source timestamps.
+// Replaying a subscription update must preserve the source timestamps.
 // Ordinary operations always use the consuming release's own clock.
 const SourceTimeSchema = Schema.Struct({
   createdAt: Schema.DateFromString,
@@ -69,22 +70,14 @@ function makeOperationCodecs(model: IModel, preserveSourceTime: boolean) {
       Schema.optionalKey(compileDescriptor(descriptor).rowCodec),
     ),
   );
-  const create = Schema.fromJsonString(
-    preserveSourceTime
-      ? Schema.Struct({
-          attributes: attributes.portableCompleteCodec,
-          sourceTime: SourceTimeSchema,
-        })
-      : Schema.Struct({ attributes: attributes.portableCompleteCodec }),
-  );
-  const update = Schema.fromJsonString(
-    preserveSourceTime
-      ? Schema.Struct({
-          attributes: attributes.portablePatchCodec,
-          sourceTime: SourceTimeSchema,
-        })
-      : Schema.Struct({ attributes: attributes.portablePatchCodec }),
-  );
+  const writeBody = <S extends Schema.Top>(fields: S) =>
+    Schema.fromJsonString(
+      preserveSourceTime
+        ? Schema.Struct({ attributes: fields, sourceTime: SourceTimeSchema })
+        : Schema.Struct({ attributes: fields }),
+    );
+  const create = writeBody(attributes.portableCompleteCodec);
+  const update = writeBody(attributes.portablePatchCodec);
   const remove = Schema.fromJsonString(
     Schema.Struct({}).check(
       Schema.makeFilter(
@@ -113,6 +106,30 @@ function makeOperationCodecs(model: IModel, preserveSourceTime: boolean) {
   );
   const moveInverse = Schema.fromJsonString(Schema.NullOr(moveInverseType));
   const resourceId = makeIdSchema(model);
+  const stored = {
+    create: portableOperation(
+      model,
+      'create',
+      writeBody(storedFields(attributes.portableCompleteCodec)),
+    ),
+    update: portableOperation(
+      model,
+      'update',
+      writeBody(storedFields(attributes.portablePatchCodec)),
+    ),
+    updateInverse: Schema.fromJsonString(
+      Schema.NullOr(
+        Schema.Struct({
+          attributes: storedFields(attributes.portablePatchCodec),
+        }),
+      ),
+    ),
+    deleteInverse: Schema.fromJsonString(
+      Schema.NullOr(
+        Schema.Struct({ resource: storedFields(model.resourceJsonCodec) }),
+      ),
+    ),
+  };
   const appliedBodies = Schema.Union([
     Schema.Struct({
       resourceId,
@@ -170,6 +187,7 @@ function makeOperationCodecs(model: IModel, preserveSourceTime: boolean) {
   };
   return {
     operations,
+    stored,
     attributes,
     resource,
     rowPatch,
@@ -187,10 +205,25 @@ function makeOperationCodecs(model: IModel, preserveSourceTime: boolean) {
   };
 }
 
+function portableOperation<const N extends string, S extends Schema.Top>(
+  model: IModel,
+  operationName: N,
+  body: S,
+) {
+  return Schema.Struct({
+    modelName: Schema.Literal(model.modelName),
+    modelVersion: Schema.Literal(model.version),
+    operationName: Schema.Literal(operationName),
+    resourceId: makeIdSchema(model),
+    body,
+  });
+}
+
 function makeCompleteOperationCodec(
   model: IModel,
   operationName: 'create' | 'update' | 'delete' | 'move',
   body: Schema.Codec<object, string>,
+  selection = false,
 ) {
   const domain = Schema.Struct({
     model: Schema.declare((value): value is IModel => value === model),
@@ -198,6 +231,11 @@ function makeCompleteOperationCodec(
     operationName: Schema.Literal(operationName),
     resourceId: makeIdSchema(model),
     body: Schema.toType(body),
+    // Only generated selection writes carry the source columns through batch
+    // validation. They are consumed by applyOperationTx, never added to history.
+    ...(selection
+      ? { encodedAttributes: Schema.Record(Schema.String, Schema.Unknown) }
+      : {}),
   });
   const ownedDomain = Schema.declareConstructor<typeof domain.Type>()(
     [domain],
@@ -212,13 +250,7 @@ function makeCompleteOperationCodec(
           ),
         ),
   );
-  const portable = Schema.Struct({
-    modelName: Schema.Literal(model.modelName),
-    modelVersion: Schema.Literal(model.version),
-    operationName: Schema.Literal(operationName),
-    resourceId: makeIdSchema(model),
-    body,
-  });
+  const portable = portableOperation(model, operationName, body);
   const codec = portable.pipe(
     Schema.decodeTo(
       ownedDomain,
@@ -276,12 +308,26 @@ function validateMoveValues(
   return true;
 }
 
+// The generated command supplies both the decoded attributes and the verified
+// publisher columns. Publication and replay only see the portable body.
+export function selectionOperationSchemas<MODEL extends IModel>(
+  model: MODEL,
+): IModelOperationSchemas<MODEL>;
+export function selectionOperationSchemas(model: IModel): unknown {
+  const { operations, create, update } = operationCodecs(model, true);
+  return {
+    ...operations,
+    create: makeCompleteOperationCodec(model, 'create', create, true),
+    update: makeCompleteOperationCodec(model, 'update', update, true),
+  };
+}
+
 // The command's operation leaf has already checked whether sourceTime is allowed.
 export function boundOperationCodecs(operation: IAnyOperation) {
   return operationCodecs(operation.model, 'sourceTime' in operation.body);
 }
 
-/** Only Aggregate imports require the source timestamps in their stored operations. */
+/** Only subscription writes require the source timestamps in their stored operations. */
 export function operationCodecs<MODEL extends IModel>(
   model: MODEL,
   preserveSourceTime?: boolean,

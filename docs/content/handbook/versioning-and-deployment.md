@@ -111,6 +111,7 @@ export const userWithWishlist = upgradeActor({
 export const userV4 = upgradeAggregate({
   rebuildFrom: userAggregateReleaseV3,
   version: 4,
+  models: { wishlist: wishlistV1 },
   actors: {
     user: {
       actor: userWithWishlist,
@@ -120,38 +121,82 @@ export const userV4 = upgradeAggregate({
 });
 ```
 
-The release gains the new canonical model and contract. Existing bindings must agree with the Actor's canonical database. Supply a replacement in the owner's `models` when changing an existing model version. Replace selections whose captured dependencies changed.
+Both upgrade paths inherit owned models and apply only the release’s `models` patch. Here, `models.wishlist` gives User V4 ownership of the new model. Adopting the Actor grants `addToWishlist` and requires the release to provide every model the Actor reads, either through ownership or a subscription. Replace selections whose captured dependencies changed.
 
 Omitted keys and empty maps preserve entries. An unknown removal is an error. Contract upgrades patch named operations and failures by key. For example, `failures: { busy: null }` removes only `busy`. When removing an operation, supply a replacement for any authored program. When removing a failure, replace any authored guard and program. Update callbacks that read a removed payload field.
 
 An ordinary contract upgrade inherits an omitted result codec. Declare a new result codec when the domain result changes; a new contract without a result codec returns void completion. Payload conversion callbacks describe a declared version edge, not a catch-all fallback decoder. Keep each authored version in its own file and update all in-scope callers, owner releases, and session bindings together.
 
-A new external request version declares its pure payload and response codec. Its backend implementation supplies the request and both continuation
-branches. The emitting release interprets its retained observation before
-admitting an ordinary command. Evolve the admitted payload with ordinary
-contract upgrades and adapters. [External work](/handbook/external-work)
+A new external request version declares its pure payload and response codec.
+If the operation needs a continuation, bind its `continues` to that exact
+definition and name it on the backend implementation. For a destination
+command, bind `continues` to the exact contract and name the continuation
+on `makeCommandOperation`. When replacing a source declaration, give the new
+continuation a distinct command name so the release can retain the historical
+implementation. See [external work](/handbook/external-work).
+
+### Withdraw an explicit trusted grant
+
+An upgrade inherits the predecessor's explicit grants for omitted keys. Set a
+key to `null` to withdraw its explicit grant on the new release.
+
+```ts
+const teamV2 = upgradeAggregate({
+  branchFrom: teamV1,
+  version: 2,
+  contracts: { sendMessage: null },
+});
+```
+
+Here `teamV1.contracts.sendMessage` and the Member Actor's grant reference the
+same contract object. Team V2 keeps Member's grant, so Member can still send
+messages. Team V1 keeps both grants. An admitted command can still replay on
+releases that support its implementation.
+
+To upgrade a command granted by both the release and an Actor, give both the
+same new version in the new release or withdraw one grant. An upgrade of only
+one grant leaves conflicting contract versions on that release and fails
+composition. `upgradeService` uses the same rules.
 
 ### Withdraw an Actor grant
 
-First move the command to `deprecated.contracts`. This withdraws the inherited active grant. Adopt the new Actor in the release that should refuse fresh calls. Keep the selections and guard needed for [replay](/handbook/version-history#replay-a-finalized-command), even if the Session no longer exposes the model.
+Patch the Actor grant with `null` and adopt the upgraded Actor on the release
+that should refuse fresh calls. Earlier releases and other Actors keep their
+own grants. Commands admitted through the original Actor can still replay
+using the receiving Actor's guard, selections and identity bindings. Removing
+a Session leaves the Actor's private selections available for replay.
 
 ```ts
 const reader = upgradeActor({
   from: userV4.actors.user,
-  deprecated: { contracts: { addToWishlist: addToWishlistV1 } },
+  contracts: { addToWishlist: null },
+});
+const userV5 = upgradeAggregate({
+  branchFrom: userV4,
+  version: 5,
+  actors: { user: reader },
 });
 ```
 
-A later Actor upgrade can explicitly remove that grant. If the Actor has a guard for this command, also pass `guards: { addToWishlist: null }` in that upgrade.
+Set `deprecatedContracts: ['addToWishlist']` on a release to publish planned
+retirement while the command remains supported there.
+
+Use `endSupport: ['addToWishlist']` in an owner upgrade to stop replaying the
+command. Remove any remaining fresh grants in that same upgrade.
 
 ```ts
-const withoutWishlist = upgradeActor({
-  from: reader,
-  deprecated: { contracts: { addToWishlist: null } },
+const userV6 = upgradeAggregate({
+  rebuildFrom: userV5,
+  version: 6,
+  endSupport: ['addToWishlist'],
 });
 ```
 
-The owner retains its executable contract and model until you separately remove them and their dependencies. Other Actors and earlier releases keep their own grants. You can remove the deprecated grant while an earlier release still admits commands. Release retirement has its own checks.
+Here User V5 already withdrew its last fresh grant. A valid,
+authorized command then records an unsupported outcome with zero operations
+and advances replay. The upgrade can remove the Actor once no supported
+command needs it. Trusted grants and private continuations also retain
+replay support until the owner release explicitly ends it.
 
 ## Adopt and retire a release
 
@@ -167,8 +212,8 @@ release that previously selected contract 1 automatically.
    Service predecessor with `branchFrom` or `rebuildFrom`. Keep existing
    invocation and session bindings until the candidate is ready.
 3. Materialize the new release against the retained history and inspect its
-   outcomes, progress, and application invariants. Verify payload adaptation for ordinary commands, including admitted external
-   continuations, and verify cross-owner destinations.
+   outcomes, progress, and application invariants. Verify ordinary payload adaptation and cross-owner destinations.
+   Replay the admitted continuation's frozen input after withdrawing its operation.
    Older registered releases also consume newer admitted commands. When an
    older release continues supporting an evolved contract, provide the required
    reverse adapters, including explicit identity adapters when the payload is
@@ -212,7 +257,19 @@ keep the declarations they still require executable.
 Compare the deployed and candidate framework versions when fixed storage
 changes or compatibility is unknown. The pre-release policy requires empty
 affected storage unless a supported upgrade path is explicitly approved.
-Identify the affected stores before deciding how to proceed. [Deployment storage preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout)
+Identify the affected stores before deciding how to proceed.
+`SystemRepo.preflightDeployment` checks retained declarations and physical
+storage layouts before migrations, ledger or catalog writes, or candidate
+activation. Same-version Actor access schema drift is a
+`system-spec-version-mismatch`. Version the Actor and adopt it in a new owner
+release to change its access schema.
+
+Preflight covers a retained owner that can open its first Chain during rollout.
+`SystemRepo` rechecks the reviewed storage and registration facts under its
+write guard. If a new Chain appeared during inspection, it reviews the new
+physical storage before committing. A refusal leaves the incumbent deployment
+and its storage usable.
+[Deployment storage preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout)
 
 Standalone Aggregate storage uses a fixed schema. Version 24 stores the flat
 command outcome in `standaloneCommandOutcomes`. Opening version 23 fails

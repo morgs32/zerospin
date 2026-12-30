@@ -1,11 +1,16 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import {
+  executionContracts,
+  type IExecutionDeclarations,
+} from '../../declaration/executionContracts.ts';
 import { encodeContinuationPayload } from '../encodeContinuationPayload.ts';
-import type { IExternalOutcome } from '../ExternalOutcomeSchema.ts';
-import type { IContractRelease } from '../types.ts';
+import {
+  ExternalOutcomeSchema,
+  type IExternalOutcome,
+} from '../ExternalOutcomeSchema.ts';
 
 interface IExternalContinuationInput {
   readonly externalContractName: string;
@@ -14,14 +19,9 @@ interface IExternalContinuationInput {
   readonly externalOutcome: IExternalOutcome;
 }
 
-type IExternalContinuationRelease = {
-  external: Readonly<Record<string, IContractRelease>>;
-  contracts: Readonly<Record<string, IContractRelease>>;
-};
-
 export const buildExternalContinuation = Effect.fn('buildExternalContinuation')(
   function* (
-    release: IExternalContinuationRelease,
+    release: IExecutionDeclarations,
     work: IExternalContinuationInput,
   ) {
     const contract = release.external[work.externalContractName];
@@ -35,47 +35,29 @@ export const buildExternalContinuation = Effect.fn('buildExternalContinuation')(
         'external-operation-definition-unavailable',
       );
     }
-    const payload = yield* Schema.decodeUnknownEffect(
-      makeShapeCodecs(contract.payload).portableCompleteCodec,
-    )(work.payload, { onExcessProperty: 'error' }).pipe(
-      mapParseError({
-        code: 'external-payload-invalid',
-        prefix: 'Invalid frozen external payload',
-      }),
-    );
-
-    const { externalOutcome } = work;
-    const branch =
-      externalOutcome._tag === 'Success'
-        ? external.onSuccess
-        : external.onFailure;
-    const continuation = branch.contract;
-    if (release.contracts[continuation.commandName] !== continuation) {
+    const continuation = external.continuation;
+    if (continuation === undefined) return null;
+    if (
+      continuation.continues !== external.definition ||
+      executionContracts(release)[continuation.commandName] !== continuation
+    ) {
       return yield* makeZerospinError('external-continuation-unregistered');
     }
-    const build =
-      externalOutcome._tag === 'Success'
-        ? yield* Schema.decodeUnknownEffect(external.response)(
-            externalOutcome.success,
-          ).pipe(
-            mapParseError({
-              code: 'external-continuation-response-invalid',
-              prefix: 'Invalid retained external response',
-            }),
-            Effect.map(
-              response => () =>
-                external.onSuccess.payload({ payload, response }),
-            ),
-          )
-        : () =>
-            external.onFailure.payload({
-              payload,
-              failure: externalOutcome.failure,
-            });
+    const outcome = yield* Schema.encodeUnknownEffect(ExternalOutcomeSchema)(
+      work.externalOutcome,
+      {
+        onExcessProperty: 'error',
+      },
+    ).pipe(
+      mapParseError({
+        code: 'external-continuation-response-invalid',
+        prefix: 'Invalid retained external outcome',
+      }),
+    );
     return yield* encodeContinuationPayload({
       contract: continuation,
-      payload: Effect.sync(build),
-      mapperFailureCode: 'external-continuation-payload-failed',
+      payload: work.payload,
+      outcome,
     });
   },
 );

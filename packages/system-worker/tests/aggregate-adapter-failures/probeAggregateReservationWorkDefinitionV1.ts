@@ -9,5 +9,5 @@ export const probeAggregateReservationWorkDefinitionV1 =
     payload: {
       reservationId: primitives.id({ abbreviation: 'rsv' }),
     },
-    response: Schema.Unknown,
+    response: Schema.Null,
   });

@@ -1,6 +1,6 @@
 import { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
 import { ReadQuerySchema } from '@zerospin/core/models/reads/ReadQuerySchema';
-import type { IAnyModels } from '@zerospin/core/models/types';
+import type { IModelDeclarations } from '@zerospin/core/models/selectionModels';
 import { ensureZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -8,10 +8,10 @@ import * as Schema from 'effect/Schema';
 /** The schema leaves read options open. Compile against the Repo's own models before startup or pinning. */
 export function prepareReleaseQuery(props: {
   input: unknown;
-  models: IAnyModels;
+  release: IModelDeclarations;
   code: string;
 }) {
-  const { input, models, code } = props;
+  const { input, release, code } = props;
   return Effect.runSync(
     Schema.decodeUnknownEffect(ReadQuerySchema)(input, {
       onExcessProperty: 'error',
@@ -19,7 +19,7 @@ export function prepareReleaseQuery(props: {
       mapParseError({ code, prefix: 'Invalid release query' }),
       Effect.flatMap(query =>
         Effect.try({
-          try: () => compileReadQuery({ models, query }),
+          try: () => compileReadQuery({ ...release, query }),
           catch: error => ensureZerospinError({ code, error }),
         }),
       ),

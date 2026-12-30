@@ -91,7 +91,7 @@ export function makeMockServiceSession<
           hashDispositionChain(GENESIS_EXECUTED_PREIMAGE),
         );
         yield* makeTx('seedMockServiceSession')(function* (tx: ITx) {
-          yield* seedMockResourcesTx({ tx, models: replica.models, resources });
+          yield* seedMockResourcesTx({ tx, sessionDefinition, resources });
           tx.insert(serviceSessionRepoDbConfig.schema.serviceSessionMetadata)
             .values({
               lastSessionIndex: 0,

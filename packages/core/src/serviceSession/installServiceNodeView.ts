@@ -153,7 +153,7 @@ export function installServiceNodeView(
       // 3 — A covered prediction now belongs to the Node, even when the delta is empty.
       const previous = yield* applyNodeViewResourcesTx({
         tx,
-        models: definition.models,
+        sessionDefinition: definition,
         delivery,
         rows,
       });

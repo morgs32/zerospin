@@ -198,5 +198,5 @@ export function defineServiceExternalContract<
     externalOperation,
   };
   definitions.add(definition);
-  return definition;
+  return Object.freeze(definition);
 }

@@ -1,11 +1,7 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import {
-  buildCommandContinuation,
-  CommandContinuationInputSchema,
-} from '@zerospin/core/contracts/buildCommandContinuation';
+import { prepareCommandSettlement } from '@zerospin/core/contracts/buildCommandContinuation';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
-import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import {
   OwnerReleaseSchema,
@@ -14,14 +10,16 @@ import {
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemConfig } from '@zerospin/core/system/types';
-import { isZerospinError } from '@zerospin/error';
-import { runWorkerInvocation } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
+import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import { makeWorkerRpcEnvelope } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize, serialize } from 'capnweb';
 import { env } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
+import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
 
@@ -30,8 +28,12 @@ type IAnsweringOwner = Omit<IOwnerReleaseIdentity, 'specHash'> & {
 };
 
 const decodeRelease = Schema.decodeUnknownOption(OwnerReleaseSchema);
-const decodeCommandContinuation = Schema.decodeUnknownSync(
-  CommandContinuationInputSchema,
+const decodeSettlementRequest = Schema.decodeUnknownSync(
+  Schema.Struct({
+    systemId: Schema.NonEmptyString,
+    release: OwnerReleaseSchema,
+    input: Schema.Unknown,
+  }),
 );
 
 export function readOwnerReleaseIdentity(
@@ -103,20 +105,9 @@ export async function handleOwnerReleaseRequest(
   if (pathname !== RUN_OWNER_OPERATION_PATH) {
     return prepareReplay(request, pathname);
   }
-  if (builds !== undefined) {
-    const buildId = request.headers.get('X-Zerospin-Execution-Build');
-    const build = buildId === null ? undefined : builds.get(buildId);
-    if (build === undefined) {
-      return Response.json(
-        { code: 'service-execution-build-unavailable' },
-        { status: 409 },
-      );
-    }
-    release = build;
-  }
-  let input: typeof CommandContinuationInputSchema.Type;
+  let settlement: ReturnType<typeof decodeSettlementRequest>;
   try {
-    input = decodeCommandContinuation(deserialize(await request.text()), {
+    settlement = decodeSettlementRequest(deserialize(await request.text()), {
       onExcessProperty: 'error',
     });
   } catch {
@@ -125,18 +116,39 @@ export async function handleOwnerReleaseRequest(
       { status: 400 },
     );
   }
-  const result = await runtime.managedRuntime.runPromiseExit(
-    runWorkerInvocation(
-      provideReleaseLayer(release, buildCommandContinuation(release, input)),
+  if (
+    settlement.systemId !== identity.systemId ||
+    !isEqual(settlement.release, identity.release)
+  ) {
+    return Response.json(
+      { code: 'owner-release-worker-identity-invalid' },
+      { status: 409 },
+    );
+  }
+  const executionBuildId = request.headers.get('X-Zerospin-Execution-Build');
+  const result = await runtime.managedRuntime.runPromise(
+    makeWorkerRpcEnvelope(
+      Effect.gen(function* () {
+        const build =
+          executionBuildId === null ? release : builds?.get(executionBuildId);
+        if (build === undefined) {
+          return yield* makeZerospinError(
+            'service-execution-build-unavailable',
+          );
+        }
+        const prepared = yield* prepareCommandSettlement(
+          build,
+          settlement.input,
+        );
+        if (builds && executionBuildId === null && prepared !== null) {
+          return yield* makeZerospinError('service-execution-build-unassigned');
+        }
+        return prepared;
+      }),
     ),
     { signal: request.signal },
   );
-  return Exit.isSuccess(result)
-    ? new Response(serialize(result.value))
-    : Response.json(
-        { code: 'owner-operation-execution-failed' },
-        { status: 422 },
-      );
+  return new Response(serialize(result));
 }
 
 export function encodeReplayPreparation(

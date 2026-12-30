@@ -1,8 +1,10 @@
 import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import { RetainedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
-import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeAppliedOperation';
-import { PublicFailureSchema } from '@zerospin/error';
+import {
+  aggregateContinuationPosition,
+  EncodedAggregateCommandSchema,
+} from '@zerospin/core/contracts/CommandSchema';
+import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeOperation';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -32,14 +34,13 @@ export type IEvaluatedAggregateOperation =
 
 /** Full admitted input and its immutable release-local evaluation. */
 export const EvaluatedAggregateCommandSchema =
-  RetainedAggregateCommandSchema.mapMembers(
+  EncodedAggregateCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
         aggregateIndex: Schema.Number.check(
           Schema.isInt(),
           Schema.isGreaterThan(0),
         ),
-        payloadFailure: Schema.optionalKey(PublicFailureSchema),
         actorAccess: Schema.optionalKey(ActorAccessSchema),
         outcome: CommandOutcomeSchema,
         dispositionChainHash: Schema.String.check(
@@ -49,14 +50,16 @@ export const EvaluatedAggregateCommandSchema =
       }),
     ),
   ).check(
-    Schema.makeFilter(command =>
-      (command.payload !== null && command.payloadFailure === undefined) ||
-      (command.payload === null &&
-        command.payloadFailure !== undefined &&
-        command.outcome._tag === 'Failure' &&
-        command.operations.length === 0)
-        ? undefined
-        : 'A command with a missing payload must retain a failure with no operations',
+    aggregateContinuationPosition,
+    Schema.makeFilter(
+      command =>
+        command.kind !== 'continuation' ||
+        command.operations.every(
+          operation =>
+            operation.operationName !== 'command' &&
+            operation.operationName !== 'external',
+        ) ||
+        'A continuation can only change local models',
     ),
   );
 
@@ -89,15 +92,11 @@ export const evaluatedAggregateCommandShape = {
   id: primitives.text(),
   ...commandProvenanceShape,
   commandName: primitives.text(),
-  payload: primitives.text({ nullable: true }),
+  payload: primitives.text(),
   contractVersion: primitives.integer(),
   aggregateId: primitives.text(),
   aggregateName: primitives.text(),
   aggregateVersion: primitives.integer(),
-  payloadFailure: primitives.json({
-    schema: PublicFailureSchema,
-    nullable: true,
-  }),
   outcome: primitives.json({ schema: CommandOutcomeSchema }),
   dispositionChainHash: primitives.text(),
   operations: primitives.json({
@@ -113,7 +112,6 @@ export function encodeAggregateEvaluatedCommandRow(
     ...command,
     ...encodeCommandProvenance(command),
     actorAccess: command.actorAccess ?? null,
-    payloadFailure: command.payloadFailure ?? null,
   };
 }
 
@@ -122,7 +120,7 @@ export function decodeAggregateCommandRow(
   row: Readonly<Record<string, unknown>>,
 ) {
   return Schema.decodeUnknownEffect(
-    Schema.toType(RetainedAggregateCommandSchema),
+    Schema.toType(EncodedAggregateCommandSchema),
   )(commandInput(row), { onExcessProperty: 'error' });
 }
 
@@ -137,9 +135,6 @@ export function decodeAggregateEvaluatedCommandRow(
       )({
         ...command,
         aggregateIndex: row.aggregateIndex,
-        ...(row.payloadFailure === null
-          ? {}
-          : { payloadFailure: row.payloadFailure }),
         ...(row.actorAccess === null ? {} : { actorAccess: row.actorAccess }),
         outcome: row.outcome,
         dispositionChainHash: row.dispositionChainHash,

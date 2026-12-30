@@ -90,7 +90,6 @@ export const inviteeV1 = server.makeActor({
     acceptInvitation: acceptInvitationV1,
     declineInvitation: declineInvitationV1,
   },
-  deprecated: { contracts: {} },
   accessSchema: Schema.Struct({
     verifiedInvitationIds: Schema.NullOr(Schema.Array(Schema.String)),
   }),

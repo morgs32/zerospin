@@ -23,7 +23,10 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActorContractReadDb';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { scopeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
+import {
+  makeContractReadDb,
+  scopeContractReadDb,
+} from '@zerospin/core/contracts/make/makeContractReadDb';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
@@ -341,18 +344,26 @@ describe('Persisted model references', () => {
     ({ address, action }) =>
       Effect.gen(function* () {
         const release = { version: 1, models: shoppingModels } as const;
+        const member = {
+          version: 1,
+          db: shop,
+          selections: {
+            cart: shop.findMany(cartV1, { where: { id: 'crt_one' } }),
+            cartItem: shop.findMany(cartItemV1),
+          },
+          authentication: {
+            identity: makeIdentity({ userId: primitives.text() }),
+            credentialsSchema: Schema.String,
+            authenticate: () => Effect.die('unused'),
+          },
+        } as const;
         const userV1 = makeAggregate({
           definition: user,
           ...release,
           actors: {
-            system: makeActor({
-              definition: defineAggregateActor({ name: 'system' }),
-              version: 1,
-              db: shop,
-              selections: {
-                cart: shop.findMany(cartV1, { where: { id: 'crt_one' } }),
-                cartItem: shop.findMany(cartItemV1),
-              },
+            member: makeActor({
+              ...member,
+              definition: defineAggregateActor({ name: 'member' }),
               contracts: { editCart },
             }),
           },
@@ -361,14 +372,9 @@ describe('Persisted model references', () => {
           definition: store,
           ...release,
           actors: {
-            system: makeActor({
-              definition: defineServiceActor({ name: 'system' }),
-              version: 1,
-              db: shop,
-              selections: {
-                cart: shop.findMany(cartV1, { where: { id: 'crt_one' } }),
-                cartItem: shop.findMany(cartItemV1),
-              },
+            member: makeActor({
+              ...member,
+              definition: defineServiceActor({ name: 'member' }),
               contracts: {
                 editCart: makeContract({
                   definition: defineServiceContract('editCart'),
@@ -387,9 +393,10 @@ describe('Persisted model references', () => {
         const command = {
           ...address,
           kind: 'actor',
-          actorName: 'system',
+          origin: 'direct',
+          actorName: 'member',
           actorVersion: 1,
-          origin: 'system',
+          claims: { identity: { userId: 'member' }, claims: {} },
           commandName: 'editCart',
           contractVersion: 1,
         } as const;
@@ -529,6 +536,40 @@ describe('Persisted model references', () => {
     }
   });
 
+  it('keeps same-ID items from separate Aggregates distinct in a mock Service Session', async () => {
+    allowOnlyLocalSqliteWasm();
+    const definition = makeServiceSessionDefinition({
+      identity: makeIdentity({ userId: primitives.text() }),
+      ...guest,
+      ...service,
+      models: {},
+      aggregateModels: incomplete,
+    });
+    const items = ['one', 'two'].map(aggregateId => ({
+      aggregateId,
+      resource: {
+        ...resources.cartItem[0]!,
+        modelName: 'cartItem',
+        version: 1,
+      } as const,
+    }));
+    const session = makeMockServiceSession({
+      definition,
+      identity: { userId: 'reader' },
+      resources: { cartItem: items },
+    });
+    try {
+      await session.initialize();
+      const { db } = session.store.getState().initialized!;
+      const reads = makeContractReadDb({ db, ...definition });
+      const rows = Effect.runSync(reads.findMany(cartItemV1));
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(expect.arrayContaining(items));
+    } finally {
+      await session.dispose();
+    }
+  });
+
   it.each(failures)(
     'standalone refuses $reason without edits or originals',
     async ({ action }) => {
@@ -586,7 +627,11 @@ describe('Service release declarations', () => {
   const changeFolder = makeServiceContractExtension(source, {
     models: {},
     operations: { create: folderV1.operations.create },
-    program: () => Effect.void,
+    program: ({ operations }) =>
+      operations.create({
+        resourceId: 'fld_changed',
+        attributes: { label: 'Changed' },
+      }),
   });
   it.each([
     {
@@ -596,22 +641,14 @@ describe('Service release declarations', () => {
     },
     { models: {}, grant: source, reason: 'must belong to its owner release' },
   ])('checks the extension binding: $reason', ({ models, grant, reason }) => {
-    const systemDb2 = makeQueryDbVersion({ models: folderModels });
     expect(() =>
       makeService({
         definition: files,
         version: 1,
         extensions: { changeFolder },
         models,
-        actors: {
-          system: makeActor({
-            definition: defineServiceActor({ name: 'system' }),
-            version: 1,
-            db: systemDb2,
-            selections: { folder: systemDb2.findMany(systemDb2.models.folder) },
-            contracts: { changeFolder: grant },
-          }),
-        },
+        contracts: { changeFolder: grant },
+        actors: {},
       }),
     ).toThrow(reason);
   });
@@ -620,25 +657,37 @@ describe('Service release declarations', () => {
   const inventory = defineService({ name: 'inventory' });
   const book = defineServiceContract('Book');
   const destination = defineServiceContract('Hold');
-  const hold = makeContract({ definition: destination, ...emptyContract });
-  const branch = { contract: hold, payload: () => Effect.succeed({}) };
+  const addFolder = {
+    ...emptyContract,
+    operations: { create: folderV1.operations.create },
+  } as const;
+  const hold = makeContract({
+    definition: destination,
+    ...addFolder,
+    program: ({ operations }) =>
+      operations.create({
+        resourceId: 'fld_held',
+        attributes: { label: 'Held' },
+      }),
+  });
   const release = { version: 1, models: {} } as const;
   it('keeps the original release spec stable after composition', () => {
-    const originalBook = makeContract({ definition: book, ...emptyContract });
-    const systemDb3 = makeQueryDbVersion({ models: folderModels });
+    const originalBook = makeContract({
+      definition: book,
+      ...addFolder,
+      program: ({ operations }) =>
+        operations.create({
+          resourceId: 'fld_booked',
+          attributes: { label: 'Booked' },
+        }),
+    });
+
     const original = makeService({
       definition: reservations,
       version: 1,
       models: folderModels,
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: systemDb3,
-          selections: { folder: systemDb3.findMany(systemDb3.models.folder) },
-          contracts: { Book: originalBook },
-        }),
-      },
+      contracts: { Book: originalBook },
+      actors: {},
     });
     const expected = makeReleaseSpec(original);
     const successor = upgradeContract({ from: originalBook, version: 2 });
@@ -646,13 +695,7 @@ describe('Service release declarations', () => {
       version: 2,
       rebuildFrom: original,
       models: folderModels,
-      actors: {
-        system: upgradeActor({
-          from: original.actors.system,
-          version: 2,
-          contracts: { Book: successor },
-        }),
-      },
+      contracts: { Book: successor },
     });
     makeSystem({
       name: 'booking',
@@ -669,8 +712,12 @@ describe('Service release declarations', () => {
     expect(Object.keys(expected.contracts.Book!)).toEqual(['1']);
     expect(makeReleaseSpec(original)).toEqual(expected);
     expect(expected).toMatchObject({
-      service: { name: 'reservations', version: 1, actors: { system: 1 } },
-      actors: { system: { contracts: { Book: 1 } } },
+      service: {
+        name: 'reservations',
+        version: 1,
+        trustedContracts: { Book: 1 },
+      },
+      actors: {},
       contracts: { Book: { 1: { commandName: 'Book', version: 1 } } },
       models: { folder: { 1: { attributes: ['label'] } } },
     });
@@ -687,94 +734,99 @@ describe('Service release declarations', () => {
     definition: book,
     ...emptyContract,
     operations: { reserve, other },
+    program: ({ operations }) =>
+      operations
+        .reserve({ payload: {} })
+        .pipe(Effect.andThen(operations.other({ payload: {} }))),
   });
   const sourceRelease = makeService({
     definition: reservations,
     ...release,
-    actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { Book },
-      }),
-    },
+    contracts: { Book },
+    actors: {},
   });
 
-  it('preserves operation keys even when portable destinations are identical', () => {
+  it('distinguishes swapped operation keys for the same destination set', () => {
     const swapped = makeContract({
       definition: book,
       ...emptyContract,
       operations: { reserve: other, other: reserve },
+      program: ({ operations }) =>
+        operations
+          .reserve({ payload: {} })
+          .pipe(Effect.andThen(operations.other({ payload: {} }))),
     });
     const second = makeService({
       definition: reservations,
       ...release,
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { Book: swapped },
-        }),
-      },
+      contracts: { Book: swapped },
+      actors: {},
     });
-    expect(makeContractSpec(Book)).toEqual(makeContractSpec(swapped));
+    expect(makeContractSpec(Book).commandOperations.reserve).toMatchObject({
+      destinationName: 'inventory',
+    });
+    expect(makeReleaseSpec(sourceRelease).contracts.Book?.[1]).toEqual(
+      makeContractSpec(Book),
+    );
     expect(
-      makeReleaseSpec(sourceRelease).contracts.Book?.[1]?.commandOperations
-        .reserve?.destinationName,
-    ).toBe('inventory');
-    expect(
-      makeReleaseSpec(second).contracts.Book?.[1]?.commandOperations.reserve
-        ?.destinationName,
-    ).toBe('files');
+      makeReleaseSpec(second).contracts.Book?.[1]?.commandOperations.reserve,
+    ).toMatchObject({
+      destinationName: 'files',
+    });
   });
   it.effect.each([
     {
       field: 'destination',
-      changed: { destination: { service: inventory, version: 1 } },
+      replacement: { service: inventory, version: 1 },
     },
     {
       field: 'contract',
-      changed: {
-        contract: makeContract({ definition: destination, ...emptyContract }),
-      },
+      replacement: makeContract({ definition: destination, ...emptyContract }),
     },
-    { field: 'onSuccess', changed: { onSuccess: branch } },
-    { field: 'onFailure', changed: { onFailure: branch } },
-  ])('rejects a substituted operation $field at execution', ({ changed }) =>
-    Effect.gen(function* () {
-      const operation = yield* reserve.make({ payload: {} });
-      const error = yield* Effect.flip(
-        prepareCommandOperation({
-          sourceRelease,
-          declaration: { commandName: 'Book' },
-          operation: { ...operation, ...changed },
-        }),
-      );
-      expect(error.code).toBe('command-operation-destination-unregistered');
-    }),
+    { field: 'continuation', replacement: hold },
+  ])(
+    'rejects a substituted operation $field at execution',
+    ({ field, replacement }) =>
+      Effect.gen(function* () {
+        const operation = yield* reserve.make({ payload: {} });
+        const forged = { ...operation };
+        Reflect.set(forged, field, replacement);
+        const error = yield* Effect.flip(
+          prepareCommandOperation({
+            sourceRelease,
+            declaration: { commandName: 'Book' },
+            operation: forged,
+          }),
+        );
+        expect(error.code).toBe('command-operation-destination-unregistered');
+      }),
   );
-  it('requires the destination System grant at composition', () => {
+  it('requires the exact trusted destination contract at composition', () => {
     const ungranted = makeService({
       definition: inventory,
       ...release,
-      contracts: { Hold: hold },
+      models: folderModels,
+      actors: {
+        operator: makeActor({
+          definition: defineServiceActor({ name: 'operator' }),
+          version: 1,
+          db: folderDb,
+          selections: { folder: folderDb.findMany(folderV1) },
+          authentication: {
+            identity: makeIdentity({ userId: primitives.text() }),
+            credentialsSchema: Schema.String,
+            authenticate: () => Effect.die('unused'),
+          },
+          contracts: { Hold: hold },
+        }),
+      },
     });
     const granted = makeService({
       definition: files,
       ...release,
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { Hold: hold },
-        }),
-      },
+      models: folderModels,
+      contracts: { Hold: hold },
+      actors: {},
     });
     expect(() =>
       makeSystem({
@@ -787,7 +839,7 @@ describe('Service release declarations', () => {
         },
       }),
     ).toThrow(
-      'inventory@1.Hold@1 must reference its exact ordinary contract System grant',
+      'inventory@1.Hold@1 must reference its exact trusted release contract',
     );
   });
 });
@@ -1539,7 +1591,7 @@ describe('Scheduled Agent commands', () => {
           models: { folder: { model: folderV1, fields: ['label'] } },
           operations: { update: folderV1.operations.update },
           program: Effect.fn(function* ({ payload, db, operations }) {
-            if (!available) throw new Error('temporarily unavailable');
+            if (!available) return yield* Effect.interrupt;
             evaluated.push(payload);
             const row = yield* db.findFirst(folderV1, {
               where: { id: { eq: payload.resourceId } },
@@ -1570,23 +1622,12 @@ describe('Scheduled Agent commands', () => {
           program: ({ payload, operations }) =>
             operations.update({ resourceId: 'fld_one', attributes: payload }),
         });
-        const systemDb7 = makeQueryDbVersion({ models: folderModels });
+
         const owner = makeService({
           definition: files,
           version: 1,
           models: folderModels,
-          actors: {
-            system: makeActor({
-              definition: defineServiceActor({ name: 'system' }),
-              version: 1,
-              db: systemDb7,
-              selections: {
-                folder: systemDb7.findMany(systemDb7.models.folder),
-              },
-              contracts: { create, setReminder },
-            }),
-          },
-          contracts: { remind },
+          contracts: { remind, create, setReminder },
         });
         const agent = makeServiceAgentRelease({
           ...observer,
@@ -1618,9 +1659,7 @@ describe('Scheduled Agent commands', () => {
         });
         yield* harness.push({
           ...service,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
+          kind: 'system',
           origin: 'system',
           commandName: 'create',
           contractVersion: 1,
@@ -1633,8 +1672,9 @@ describe('Scheduled Agent commands', () => {
         available = false;
         const interrupted = yield* Effect.exit(harness.flush());
         expect(
-          Exit.isFailure(interrupted) && Cause.squash(interrupted.cause),
-        ).toMatchObject({ message: 'temporarily unavailable' });
+          Exit.isFailure(interrupted) &&
+            Cause.hasInterruptsOnly(interrupted.cause),
+        ).toBe(true);
         available = true;
         const conflict = yield* Effect.flip(
           harness.push({
@@ -1655,9 +1695,7 @@ describe('Scheduled Agent commands', () => {
         for (const label of ['cancelled', 'due'] as const) {
           yield* harness.push({
             ...service,
-            kind: 'actor',
-            actorName: 'system',
-            actorVersion: 1,
+            kind: 'system',
             origin: 'system',
             commandName: 'setReminder',
             contractVersion: 1,
@@ -1755,21 +1793,12 @@ describe('Scheduled Agent commands', () => {
           },
         },
       });
-    const systemDb8 = makeQueryDbVersion({ models: folderModels });
+
     const owner = makeService({
       definition: files,
       version: 1,
       models: folderModels,
-      contracts: { record },
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: systemDb8,
-          selections: { folder: systemDb8.findMany(systemDb8.models.folder) },
-          contracts: { writeFolder },
-        }),
-      },
+      contracts: { record, writeFolder },
     });
     const system = makeSystem({
       name: 'confirm-in-order',
@@ -1795,9 +1824,7 @@ describe('Scheduled Agent commands', () => {
 
   const writeFolderCommand = {
     ...service,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
+    kind: 'system',
     origin: 'system',
     commandName: 'writeFolder',
     contractVersion: 1,
@@ -1897,7 +1924,11 @@ describe('Scheduled Agent commands', () => {
       const removed = { ...entryResource, id: 'ent_removed', slug: 'removed' };
       const initial = { upserted: [secondEntry, other, removed], deleted: [] };
       yield* makeTx('installRows')(function* (tx) {
-        yield* applySelectedResourcesTx({ tx, models, delta: initial });
+        yield* applySelectedResourcesTx({
+          tx,
+          sessionDefinition: { models },
+          delta: initial,
+        });
       })(db);
       const renamed = { ...folderResource, label: 'Updated' };
       const delta = makeSelectedResourceDelta({
@@ -1909,7 +1940,11 @@ describe('Scheduled Agent commands', () => {
         deleted: [{ modelName: 'entry', id: removed.id }],
       });
       yield* makeTx('swapRows')(function* (tx) {
-        yield* applySelectedResourcesTx({ tx, models, delta });
+        yield* applySelectedResourcesTx({
+          tx,
+          sessionDefinition: { models },
+          delta,
+        });
       })(db);
       expect(db.query.folder.findFirst().sync()?.label).toBe('Updated');
       const rows = db.query.entry.findMany({}).sync();
@@ -2112,29 +2147,25 @@ describe('Agent command schedules', () => {
         // @ts-expect-error A scheduled command is not a recorded System operation.
         contract: remove,
       }),
-    ).toThrow('Command operations require a ordinary contract');
+    ).toThrow('Command operations require an ordinary contract');
     const systemDb9 = makeQueryDbVersion({ models: folderModels });
-    const release = makeAggregate({
-      definition: account,
-      version: 1,
-      actors: {
-        system: makeActor({
-          definition: defineAggregateActor({ name: 'system' }),
-          version: 1,
-          db: systemDb9,
-          selections: { folder: systemDb9.findMany(systemDb9.models.folder) },
-          // @ts-expect-error Exercise the JavaScript System grant guard.
-          contracts: { remove },
-        }),
-      },
-      models: folderModels,
-    });
     expect(() =>
-      makeSystem({
-        name: 'bad-grant',
-        aggregates: { account: { releases: { 1: release } } },
+      makeActor({
+        definition: defineAggregateActor({ name: 'cleaner' }),
+        version: 1,
+        db: systemDb9,
+        selections: { folder: systemDb9.findMany(systemDb9.models.folder) },
+        authentication: {
+          identity: makeIdentity({ userId: primitives.text() }),
+          credentialsSchema: Schema.String,
+          authenticate: () => Effect.die('unused'),
+        },
+        // @ts-expect-error Exercise the JavaScript Actor grant check.
+        contracts: { remove },
       }),
-    ).toThrow('Actor system contract remove must be ordinary');
+    ).toThrow(
+      'Actor cleaner contract remove must be an exact ordinary contract',
+    );
   });
   it('requires the actual registered declarations even at matching versions', () => {
     const copy = makeModel({
@@ -2664,6 +2695,57 @@ describe('Contract read projections', () => {
       ).toEqual([visible]);
     }),
   );
+  it.effect('applies contract filters after the Actor selection limit', () =>
+    Effect.gen(function* () {
+      const { db } = yield* openGraph();
+      const otherFolder = {
+        ...folderRow,
+        id: 'fld_other',
+        label: 'Other',
+      } as const;
+      db.insert(folderV1.drizzleSchema)
+        .values(yield* folderV1.table.encodeRow(otherFolder))
+        .run();
+      const selected = { ...entryRow, id: 'ent_two', slug: 'second' } as const;
+      const excluded = {
+        ...entryRow,
+        id: 'ent_three',
+        slug: 'third',
+        folderId: otherFolder.id,
+      } as const;
+      db.insert(entryV1.drizzleSchema)
+        .values([
+          yield* entryV1.table.encodeRow(selected),
+          yield* entryV1.table.encodeRow(excluded),
+        ])
+        .run();
+      const actor = {
+        db: graphDb,
+        capturedSelections: captureSelections(graphDb, {
+          entry: graphDb.findMany(entryV1, {
+            where: { folder: { label: 'One' } },
+            orderBy: { slug: 'desc' },
+            limit: 1,
+          }),
+        }),
+      };
+      const reader = scopeContractReadDb(
+        makeActorContractReadDb({
+          db,
+          actor,
+          identity: {},
+          models: { entry: fields.entry },
+        }),
+        { entry },
+      );
+      expect(yield* reader.findMany(entry)).toEqual([
+        { id: 'ent_two', folderId: 'fld_one', slug: 'second' },
+      ]);
+      expect(
+        yield* reader.findMany(entry, { where: { slug: 'first' } }),
+      ).toEqual([]);
+    }),
+  );
   it.effect('restricts scoped and authored model reads', () =>
     Effect.gen(function* () {
       const { readDb } = yield* openGraph();
@@ -2870,7 +2952,12 @@ describe('Model rows and resource envelopes', () => {
       );
       const delta = { upserted: [folderResource, replacement], deleted: [] };
       yield* makeTx('replaceResources')(function* (tx) {
-        yield* applySelectedResourcesTx({ tx, models, delta, replace: true });
+        yield* applySelectedResourcesTx({
+          tx,
+          sessionDefinition: { models },
+          delta,
+          replace: true,
+        });
       })(db);
       const { entries } = rows();
       expect(entries).toHaveLength(1);
@@ -2920,7 +3007,7 @@ describe('Model rows and resource envelopes', () => {
           makeTx('replaceResources')(function* (tx) {
             yield* applySelectedResourcesTx({
               tx,
-              models,
+              sessionDefinition: { models },
               delta,
               replace: true,
             });
@@ -2949,7 +3036,7 @@ describe('Model rows and resource envelopes', () => {
           makeTx('deleteResources')(function* (tx) {
             yield* applySelectedResourcesTx({
               tx,
-              models,
+              sessionDefinition: { models },
               delta: { deleted, upserted: [] },
             });
           })(db),

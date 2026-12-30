@@ -2,11 +2,12 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
+import { guardAccess } from '../actor/ActorAccessSchema.ts';
 import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
+import { resolveModels } from '../models/selectionModels.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
@@ -21,7 +22,14 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
     contract: IContractRelease;
     db: Readonly<Pick<IDb, 'query'>>;
     payload: unknown;
-    actorAccess?: IActorAccess | undefined;
+    // The receiving guard can consume historical fields marked Unrecorded.
+    actorAccess?:
+      | {
+          readonly _tag: 'Authorized';
+          readonly access: Readonly<Record<string, unknown>>;
+        }
+      | { readonly _tag: 'ActorAccessDenied' }
+      | undefined;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
     const {
@@ -39,6 +47,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
     const actorName = command.kind === 'actor' ? command.actorName : undefined;
     const { aggregateId } = command;
     if (actorName === undefined) return;
+    const { serviceModels } = resolveModels(aggregateRelease);
     const actor = aggregateRelease.actors[actorName];
     if (!actor) {
       return yield* makeZerospinError('aggregate-contract-unsupported');
@@ -61,6 +70,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
             db: makeContractReadDb({
               db,
               models: actor.db.models,
+              serviceModels,
             }),
             aggregateId,
             payload,
@@ -68,7 +78,12 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
               ? {
                   identity: guardFacts(identity),
                   claims: guardFacts(claims?.claims),
-                  ...guardAccess(actorAccess),
+                  ...guardAccess(
+                    actor.accessSchema,
+                    actorAccess?._tag === 'Authorized'
+                      ? actorAccess.access
+                      : undefined,
+                  ),
                 }
               : {}),
             failures: contract.failures,
@@ -77,6 +92,6 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       code: 'aggregate-guard-failed',
       validateBusinessFailure: failure => validateFailure(contract, failure),
     });
-    return { actor, identity: { ...identity, aggregateId } };
+    return { actor, identity: { ...identity, aggregateId }, serviceModels };
   },
 );

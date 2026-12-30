@@ -33,6 +33,8 @@ export const selectionCommandPayload = {
 
 const selectionPrefix = 'importSelection_';
 
+export type ISelectionCommandName = `${typeof selectionPrefix}${string}`;
+
 export function selectionCommandName(actorName: string) {
   return `${selectionPrefix}${actorName}`;
 }

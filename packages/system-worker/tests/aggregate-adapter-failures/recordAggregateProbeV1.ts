@@ -1,21 +1,28 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { ContractError } from '@zerospin/error';
-import { primitives } from '@zerospin/shapes';
-import * as Effect from 'effect/Effect';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 
-export const recordAggregateProbeV1 = makeContract({
+import { probeAggregateReservationWorkDefinitionV1 } from './probeAggregateReservationWorkDefinitionV1.ts';
+import { probe } from './probeV1.ts';
+
+export const recordAggregateProbeV1 = makeContinuation({
   definition: defineAggregateContract('recordAggregateProbe'),
   version: 1,
-  payload: {
-    reservationId: primitives.id({ abbreviation: 'rsv' }),
-    observation: primitives.text(),
+  continues: probeAggregateReservationWorkDefinitionV1,
+  models: {},
+  operations: {
+    create: probe.operations.create,
+    update: probe.operations.update,
   },
-  failures: {
-    refused: ContractError.schema({ code: 'aggregate-probe-refused' }),
+  program: ({ payload, outcome, operations }) => {
+    const observation = {
+      resourceId: `prb_${payload.reservationId}` as const,
+      attributes: {
+        observation:
+          outcome._tag === 'Success' ? 'completed' : outcome.failure.code,
+      },
+    };
+    return payload.reservationId === 'rsv_refused'
+      ? operations.update(observation)
+      : operations.create(observation);
   },
-  guard: ({ payload, failures }) =>
-    payload.reservationId === 'rsv_refused'
-      ? Effect.fail(failures.refused.make({ message: 'Probe refused' }))
-      : Effect.void,
 });

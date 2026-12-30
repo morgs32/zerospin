@@ -38,6 +38,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@zerospin/cli": "workspace:*",
+    "tsafe": "^1.8.12",
     "vite": "^8.0.11",
     "wrangler": "4.135.0",
     "@vitejs/plugin-react": "^6.0.1"

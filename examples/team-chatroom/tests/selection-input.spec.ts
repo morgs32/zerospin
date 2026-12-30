@@ -24,9 +24,7 @@ describe('Actor selection inputs', () => {
     ).toBe(false);
 
     const command = {
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'recorded',
       source: 'team',
       operationIndex: 0,

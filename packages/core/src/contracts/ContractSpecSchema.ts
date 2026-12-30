@@ -6,7 +6,11 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelIdentitySchema } from '../models/defineModel.ts';
 
 import { agentContractPayload } from './agentContract.ts';
-import { ContractOperationsSchema } from './ContractOperationsSchema.ts';
+import {
+  CommandOperationsSchema,
+  ContinuationReferenceSchema,
+  ContractOperationsSchema,
+} from './ContractOperationsSchema.ts';
 
 // Effect documents expose unknown keyword values; receivers still require JSON.
 const jsonSchema = Schema.Unknown.check(
@@ -19,6 +23,15 @@ export const ContractSpecSchema = Schema.Struct({
   version: VersionSchema,
   agentResource: Schema.optionalKey(ModelIdentitySchema),
   payloadShape: encodedShapeSchema,
+  continues: Schema.optionalKey(
+    Schema.Struct({
+      operationName: Schema.Literals(['command', 'external']),
+      contractName: Schema.NonEmptyString,
+      contractVersion: VersionSchema,
+      payloadJsonSchema: jsonSchema,
+      inputJsonSchema: jsonSchema,
+    }),
+  ),
   protectedKeys: Schema.optionalKey(
     Schema.NonEmptyArray(Schema.NonEmptyString),
   ),
@@ -32,6 +45,7 @@ export const ContractSpecSchema = Schema.Struct({
     }),
   ),
   operations: ContractOperationsSchema,
+  commandOperations: CommandOperationsSchema,
   operationsJsonSchema: jsonSchema,
   external: Schema.optionalKey(
     Schema.Struct({
@@ -46,14 +60,7 @@ export const ContractSpecSchema = Schema.Struct({
         ),
       ),
       responseJsonSchema: jsonSchema,
-      onSuccess: Schema.Struct({
-        commandName: Schema.NonEmptyString,
-        version: VersionSchema,
-      }),
-      onFailure: Schema.Struct({
-        commandName: Schema.NonEmptyString,
-        version: VersionSchema,
-      }),
+      continuation: Schema.optionalKey(ContinuationReferenceSchema),
     }),
   ),
 });
@@ -62,12 +69,29 @@ export function checkContractLineage(
   versions: Readonly<Record<string, typeof ContractSpecSchema.Type>>,
 ) {
   const resource = Object.values(versions)[0]?.agentResource;
+  const privateContract = Object.values(versions)[0]?.continues !== undefined;
   const payload =
     resource === undefined
       ? undefined
       : encodeShape(agentContractPayload(resource));
   let failure: string | undefined;
   mapValues(versions, contract => {
+    if ((contract.continues !== undefined) !== privateContract) {
+      failure ??=
+        'A continuation cannot share a contract name with an invocation grant';
+    }
+    if (
+      contract.continues !== undefined &&
+      (contract.external !== undefined ||
+        contract.agentResource !== undefined ||
+        Object.keys(contract.payloadShape).length !== 0 ||
+        contract.resultJsonSchema !== null ||
+        Object.keys(contract.commandOperations).length > 0 ||
+        contract.operations.some(operation => !('model' in operation)))
+    ) {
+      failure ??=
+        'A continuation must have only local model operations and derived input';
+    }
     const keys = contract.protectedKeys;
     if (
       keys &&
@@ -99,5 +123,6 @@ export const ContractExtensionsSpecSchema = Schema.Record(
     sourceVersion: VersionSchema,
     models: ContractSpecSchema.fields.models,
     operations: ContractOperationsSchema,
+    commandOperations: CommandOperationsSchema,
   }),
 );

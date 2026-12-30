@@ -27,15 +27,19 @@ import {
 } from './recordedCommandProducer.js';
 
 export type IRecordedCommandOutcome =
-  | { outcome: ICommandOutcome }
+  | { outcome: ICommandOutcome; destinationIndex: number }
   | { admissionFailure: IZerospinErrorJson };
+type IRecordedCommandDelivery = Pick<
+  ICommandDelivery,
+  'sourceIndex' | 'operationIndex' | 'command'
+>;
 type IAggregateChainDelivery = {
   source: { systemId: string; aggregateName: string; aggregateId: string };
-  delivery: ICommandDelivery;
+  delivery: IRecordedCommandDelivery;
 };
 type IServiceChainDelivery = {
   source: { systemId: string; serviceName: string };
-  delivery: ICommandDelivery;
+  delivery: IRecordedCommandDelivery;
 };
 
 const DestinationEvaluation = Schema.toType(
@@ -53,7 +57,7 @@ const DestinationEvaluation = Schema.toType(
 const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
   function* (props: {
     reply: IRpcEnvelope<unknown, IZerospinErrorJson>;
-    delivery: ICommandDelivery;
+    delivery: IRecordedCommandDelivery;
     destination: IRecordedAdmissionBinding['destination'];
     source: string;
     readOriginal: (
@@ -134,7 +138,7 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
       evaluated.commandName !== recorded.command.commandName ||
       evaluated.contractVersion !== recorded.command.contractVersion ||
       evaluated.payload !== recorded.command.payload ||
-      evaluated.kind !== 'actor' ||
+      evaluated.kind !== 'system' ||
       evaluated.origin !== 'recorded' ||
       evaluated.source !== source ||
       evaluated.sourceIndex !== sourceIndex ||
@@ -142,7 +146,7 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     ) {
       return yield* makeZerospinError('command-delivery-result-conflict');
     }
-    return { outcome: evaluated.outcome };
+    return { outcome: evaluated.outcome, destinationIndex };
   },
 );
 

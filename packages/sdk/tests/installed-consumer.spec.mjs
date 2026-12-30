@@ -21,7 +21,10 @@ const vite = join(shopping, 'node_modules/vite/bin/vite.js');
 const tsc = join(repo, 'node_modules/.bin/tsc');
 const actor = './zerospin/aggregates/user/actors/userActorV1';
 
-function installPackedPackages(directory) {
+function installPackedPackages(
+  directory,
+  packages = ['@zerospin/sdk', '@zerospin/browser'],
+) {
   function linkExternal(name, source, modules) {
     const installed = join(modules, name);
     const dependency = [source, repo]
@@ -66,7 +69,7 @@ function installPackedPackages(directory) {
       else linkExternal(dependency, source, join(installed, 'node_modules'));
     }
   }
-  for (const name of ['@zerospin/sdk', '@zerospin/browser']) install(name);
+  for (const name of packages) install(name);
   for (const name of [
     'effect',
     'drizzle-orm',
@@ -179,4 +182,75 @@ it('builds shared Shopping declarations but rejects executable Actors with plain
   expect(retiredTypes.output).toContain(
     "Cannot find module '@zerospin/sdk/browser'",
   );
+}, 120_000);
+
+it('builds a shared parent declaration and refuses executable continuations in the browser', () => {
+  using fixture = mkdtempDisposableSync(
+    join(tmpdir(), 'zerospin-sdk-continuation-'),
+  );
+  const { path: cwd } = fixture;
+  installPackedPackages(cwd, ['@zerospin/sdk']);
+  writeFileSync(
+    join(cwd, 'index.html'),
+    '<main></main><script type="module" src="/component.ts"></script>',
+  );
+  writeFileSync(
+    join(cwd, 'submit.ts'),
+    `import { defineServiceContract, makeContract } from '@zerospin/sdk';
+    export const submit = makeContract({
+      definition: defineServiceContract('submit'),
+      version: 1,
+      payload: {},
+    });`,
+  );
+  writeFileSync(
+    join(cwd, 'finish.ts'),
+    `import { defineServiceContract } from '@zerospin/sdk';
+    import { makeContinuation } from '@zerospin/sdk/server';
+    import { Effect } from 'effect';
+    import { submit } from './submit';
+    export const finish = makeContinuation({
+      definition: defineServiceContract('finish'),
+      version: 1,
+      continues: submit,
+      models: {},
+      operations: {},
+      program: () => Effect.void,
+    });`,
+  );
+  const component = join(cwd, 'component.ts');
+  writeFileSync(
+    component,
+    "import { submit } from './submit'; document.body.textContent = submit.commandName;",
+  );
+  const sharedBuild = run(cwd, process.execPath, vite, 'build');
+  expect(sharedBuild.status, sharedBuild.output).toBe(0);
+
+  for (const [source, packageName, subpath] of [
+    [
+      "import { finish as value } from './finish';",
+      '@zerospin/sdk',
+      './server',
+    ],
+    [
+      "import { makeContinuation as value } from '@zerospin/core/contracts/make/makeContinuation';",
+      '@zerospin/core',
+      './contracts/make/makeContinuation',
+    ],
+    [
+      "import { constructContinuation as value } from '@zerospin/core/contracts/make/constructContractRelease';",
+      '@zerospin/core',
+      './contracts/make/constructContractRelease',
+    ],
+  ]) {
+    writeFileSync(
+      component,
+      `${source}
+document.body.textContent = String(value);`,
+    );
+    const failure = run(cwd, process.execPath, vite, 'build');
+    expect(failure.status, failure.output).toBe(1);
+    expect(failure.output).toContain(packageName);
+    expect(failure.output).toContain(subpath);
+  }
 }, 120_000);

@@ -7,7 +7,8 @@ import type {
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import { isContractFinalized } from '../../contracts/make/constructContractRelease.ts';
 import { getOperationLeaves } from '../../contracts/operationSchema.ts';
-import type { IContractRelease } from '../../contracts/types.ts';
+import type { IContractRelease, IContractSpec } from '../../contracts/types.ts';
+import { releaseContractDefinitions } from '../../declaration/executionContracts.ts';
 import { makeActorSpec } from '../../declaration/makeActorSpec.ts';
 import { makeContractSpec } from '../../declaration/makeContractSpec.ts';
 import {
@@ -16,6 +17,7 @@ import {
   makeServiceSpec,
 } from '../../declaration/makeReleaseSpecs.ts';
 import type { IActorSpec } from '../../declaration/ReleaseSpecSchemas.ts';
+import { visibleModels } from '../../models/selectionModels.ts';
 import type { IModel, IModelSpec } from '../../models/types.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
 import { hashSystemSpec } from '../hashSystemSpec.ts';
@@ -53,9 +55,9 @@ function projectVersionRegistry<VALUE>(
 function collectContracts(
   releases: Readonly<Record<number, IAnyAggregateRelease | IAnyServiceRelease>>,
 ) {
-  const pending = Object.values(releases).flatMap(release =>
-    Object.values(release.contracts),
-  );
+  const pending = Object.values(releases).flatMap(release => [
+    ...releaseContractDefinitions(release),
+  ]);
   const visited = new Set<IContractRelease>();
   while (pending.length > 0) {
     const contract = pending.pop();
@@ -72,10 +74,9 @@ function collectContracts(
   return visited;
 }
 
-export function projectModelAndContractVersions<CONTRACT>(
+export function projectModelAndContractVersions(
   models: readonly IModel[],
   contracts: Iterable<IContractRelease>,
-  projectContract: (contract: IContractRelease) => CONTRACT,
 ) {
   const modelVersions: Record<
     string,
@@ -83,7 +84,7 @@ export function projectModelAndContractVersions<CONTRACT>(
   > = Object.create(null);
   const contractVersions: Record<
     string,
-    Record<number, CONTRACT>
+    Record<number, IContractSpec>
   > = Object.create(null);
   function registerModel(model: IModel) {
     registerVersion(
@@ -103,7 +104,7 @@ export function projectModelAndContractVersions<CONTRACT>(
       contractVersions,
       contract.commandName,
       contract.version,
-      projectContract(contract),
+      makeContractSpec(contract),
       'contract',
     );
   }
@@ -137,9 +138,10 @@ function compileOwnerFacts<
   );
   return {
     ...projectModelAndContractVersions(
-      Object.values(releases).flatMap(release => Object.values(release.models)),
+      Object.values(releases).flatMap(release =>
+        Object.values(visibleModels(release)),
+      ),
       collectContracts(releases),
-      makeContractSpec,
     ),
     actorVersions: projectVersionRegistry(actorVersions),
     agentVersions: projectSortedRecord(agents ?? {}, agent => ({

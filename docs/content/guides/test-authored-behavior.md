@@ -42,15 +42,13 @@ const reservation = await Effect.runPromise(
     });
     yield* harness.push({
       id: 'cmd_reserve_one',
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: promotionServiceReleaseV1.actors.system.version,
+      kind: 'system',
       origin: 'system',
       serviceName: promotionServiceReleaseV1.name,
       serviceVersion: promotionServiceReleaseV1.version,
       commandName: 'reservePromotion',
       contractVersion:
-        promotionServiceReleaseV1.actors.system.contracts.reservePromotion.version,
+        promotionServiceReleaseV1.contracts.reservePromotion.version,
       payload: {
         id: 'prv_one',
         aggregateId: 'user_one',
@@ -84,7 +82,7 @@ command and external operations become runnable only after the model transaction
 commits. Supply a stable `id` for the occurrence. These local executions do not
 retain Chain history or prove distributed admission and duplicate recovery.
 
-A System command requires an exact `release.actors.system.contracts` grant. Session commands
+A System command requires an exact `release.contracts` grant. Session commands
 carry `actorName`, `actorVersion`, captured `claims`, `nodeId`, `sessionName` and
 `pushIndex`. The harness validates the Actor grant, runs Actor guards and
 scopes reads to the Actor’s selected rows and exposed columns. Exercise
@@ -166,7 +164,7 @@ const outcome = yield* executeAggregateSessionCommand({
 });
 
 const release = userAggregateReleaseV3;
-const db = sdk.makeQueryDbVersion({ models: release.models });
+const db = sdk.makeQueryDbVersion(release);
 const cart = yield* harness.systemApi.executeAggregateQuery({
   aggregateName: release.name,
   aggregateVersion: release.version,
@@ -174,6 +172,9 @@ const cart = yield* harness.systemApi.executeAggregateQuery({
   query: db.findFirst(cartV1, { where: { id: { eq: 'crt_one' } }, with: { items: true } }),
 });
 ```
+
+Pass the release to include its subscriptions in the query. Passing only
+`release.models` limits the query to models the release owns.
 
 On `outcome._tag === 'Success'`, the addressed Aggregate's model changes
 are committed and immediately readable. Here `outcome.success` is `null`.
@@ -218,29 +219,19 @@ the owner received the original `dueAt`. A flush never advances time. If
 work exceeds 1,000 executions, the harness reports `system-harness-work-limit`
 with pending-work information.
 
-Shopping's User releases supply `ShoppingProvidersLive` for deterministic
-payment and shipping. The harness runs the declared Marketplace read directly.
+In [Tic Tac Toe's computer move tests](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/tests/computer-move.spec.ts),
+the optional `layer` factory supplies `ChooseComputerMove`. Push a move that
+leaves O to play and flush the queued work. Check the committed board after a
+valid move and the local `computerMoveFailure` after a request failure. Exercise
+a stale observation separately and assert `invalid-move` with no writes.
 
-```ts
-const harness = yield* makeSystemHarness({ system });
-```
-
-In [Shopping's checkout tests](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/system.spec.ts),
-`harness.flush()` runs `serviceApis.marketplace.findQuoteProducts` against
-committed Products and executes the ordinary continuation. Query the committed
-Purchase and PurchaseItem rows through `harness.systemApi` to check the subtotal,
-names and prices independently of the cart preview. No quote client or backend
-credentials are needed.
-
-Use the optional `layer` factory to replace a provider, as in the
-[payment decline and uncertainty tests](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/promotion-checkout.spec.ts).
-The factory receives `executeServiceQuery` and `getServiceApi`. Call
-`api.getServiceApi(release).actors.system().createProduct(product)` to
+The `layer` factory receives `executeServiceQuery` and `getServiceApi`. Call
+`api.getServiceApi(release).createProduct(product)` to
 exercise the same named Service command as a seed. The harness checks the
 registered release and exposes only System grants. Each invocation yields
 a local `ICommandOutcome`, including any finalized business refusal. The
 harness keeps no Chain history. The provider request and
-recorded continuation still use the real declared codecs and programs. A real
+private continuation still use the real declared codecs and programs. A real
 network provider supplied by an application retains its real side effects, so
 choose deterministic services deliberately.
 

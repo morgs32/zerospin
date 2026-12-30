@@ -1,12 +1,10 @@
 import { makeService } from '@zerospin/core/service/make/makeService';
 
-import { dispatcherSystemActorV2 } from './dispatcherSystemActorV2.ts';
+import { dispatchReservationV1 } from './dispatchReservationV1.ts';
 
 export const dispatcherV2 = makeService({
   definition: { name: 'dispatcher' },
   version: 2,
   models: {},
-  actors: {
-    system: dispatcherSystemActorV2,
-  },
+  contracts: { dispatchReservation: dispatchReservationV1 },
 });

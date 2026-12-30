@@ -8,24 +8,25 @@ import {
   prepareReadQuery,
   type ReadDescription,
 } from '../make/makeQueryDbVersion.ts';
-import type { IAnyModels } from '../types.ts';
+import type { IModelDeclarations } from '../selectionModels.ts';
 
 import { compileReadQuery } from './compileReadQuery.ts';
 import { ReadQueryResultSchema } from './ReadQuerySchema.ts';
 
 /** Execute an authored typed selection against its exact owner's current models. */
 export const executeQuerySelection = Effect.fn('executeQuerySelection')(
-  function* <A>(props: {
-    db: IDb;
-    models: IAnyModels;
-    selection: ReadDescription<A>;
-  }) {
-    const { db, models, selection } = props;
+  function* <A>(
+    props: IModelDeclarations & {
+      db: IDb;
+      selection: ReadDescription<A>;
+    },
+  ) {
+    const { db, selection, ...declarations } = props;
     return yield* Effect.try({
       try: () => {
         const read = prepareReadQuery(selection);
         const { builtQuery, layout } = compileReadQuery({
-          models,
+          ...declarations,
           query: read.request,
         });
         if (!isEqual(read.layout, layout)) {

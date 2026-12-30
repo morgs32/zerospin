@@ -12,6 +12,7 @@ import {
 import { makeContractReadDb } from '../contracts/make/makeContractReadDb.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { provideReleaseLayer } from '../execution/provideReleaseLayer.ts';
+import { resolveModels } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { ActorAccessDenied } from './ActorAccessDenied.ts';
@@ -57,6 +58,7 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
   } = props;
   const { authorize, accessSchema } = actor;
   if (!authorize) return yield* makeZerospinError('admission-policy-invalid');
+  const { models: _visible, ...sources } = resolveModels(release);
   return yield* Effect.suspend(() =>
     authorize({
       ...('aggregateId' in props ? { aggregateId: props.aggregateId } : {}),
@@ -65,7 +67,8 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
       db: makeContractReadDb({
         db,
         models: actor.db.models,
-        storageModels: release.models,
+        ...sources,
+        queryDb: actor.db,
       }),
       aggregateApis: bindAggregateApiReads(
         actor.aggregateApis ?? {},

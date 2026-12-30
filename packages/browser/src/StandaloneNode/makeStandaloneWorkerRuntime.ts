@@ -11,6 +11,7 @@ import {
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
+import { validateResourceEnvelope } from '@zerospin/core/Node/resourceEnvelope';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
 import { drainStandaloneCommands } from '@zerospin/core/StandaloneNode/drainStandaloneCommands';
 import { StandaloneAggregateNode } from '@zerospin/core/StandaloneNode/StandaloneAggregateNode';
@@ -76,6 +77,7 @@ export function makeStandaloneWorkerRuntime(props: {
   } = props;
   assertValidModels({
     models: execution.sessionDefinition.models,
+    serviceModels: execution.sessionDefinition.serviceModels,
     context: 'makeStandaloneWorkerRuntime',
   });
   let discardAttempted = false;
@@ -247,12 +249,7 @@ export function makeStandaloneWorkerRuntime(props: {
           if (model === undefined) {
             throw makeZerospinError('standalone-resource-model-invalid');
           }
-          const decodedResource = Schema.decodeUnknownSync(
-            model.resourceJsonCodec,
-          )(resource);
-          resources.push(
-            Schema.encodeSync(model.resourceJsonCodec)(decodedResource),
-          );
+          resources.push(validateResourceEnvelope(resource, model));
         }
         return {
           resources,

@@ -136,7 +136,11 @@ test('retries the offline Team original through the Gateway after a live selecti
     });
     expect(following).toBeNull();
     expect(history).toMatchObject([
-      { actorName: 'system', operations: [{ resourceId: 'msg_welcome' }] },
+      {
+        kind: 'system',
+        origin: 'system',
+        operations: [{ resourceId: 'msg_welcome' }],
+      },
       {
         actorName: 'member',
         outcome: { _tag: 'Success' },

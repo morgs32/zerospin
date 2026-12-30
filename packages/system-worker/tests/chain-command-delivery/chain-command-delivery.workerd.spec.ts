@@ -1,8 +1,21 @@
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import {
+  buildCommandContinuation,
+  CommandSettlementSchema,
+} from '@zerospin/core/contracts/buildCommandContinuation';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
+import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
+import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import {
+  getOwnerReleaseBindingName,
+  RUN_OWNER_OPERATION_PATH,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
+import { encodeError, makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch, type ILogRecord } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -11,8 +24,8 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
-import { asc, sql } from 'drizzle-orm';
+import { env, withEnv } from 'cloudflare:workers';
+import { asc, getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -24,24 +37,30 @@ import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggr
 import { admitRecordedAggregateCommand } from '../../src/AggregateChain/admitRecordedAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { compactAggregateHistory } from '../../src/AggregateChain/compactAggregateHistory.ts';
+import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
+import { checkCommandSettlement } from '../../src/commandOperations/checkCommandSettlement.ts';
 import {
   aggregateCommandProducer,
   serviceCommandProducer,
 } from '../../src/commandOperations/recordedCommandProducer.ts';
+import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
+import * as emittingSystemSpec from '../../src/ownerOperations/getEmittingSystemSpec.ts';
+import type { IOriginalDeliveryWorker } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import {
   getAggregateVersionArchive,
   getAggregateVersionChain,
-  getServiceVersionArchive,
   getServiceVersionChain,
 } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
+import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
+import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import { accountV1 } from './accountV1.ts';
+import { confirmationV1 } from './confirmationV1.ts';
 import { dispatcherV1 } from './dispatcherV1.ts';
-import { offsetPayloadBuildPrefix } from './dispatchServiceWithContinuationV1.ts';
 import config, { system } from './system.ts';
 
 type ISourceChain = ServiceChain | AggregateChain;
@@ -101,20 +120,14 @@ function readCommands(chain: ISourceChain) {
 
 function readOperations(chain: ISourceChain) {
   const table = chain.schema.commandOperationOutbox;
-  return chain.db.select().from(table).orderBy(asc(table.operationIndex)).all();
-}
-
-async function readOffsetPayloadBuilds() {
-  const records = await env.BUCKET.list({ prefix: offsetPayloadBuildPrefix });
-  return Promise.all(
-    records.objects.map(async ({ key }) => {
-      const record = await env.BUCKET.get(key);
-      if (record === null) {
-        throw new Error('Missing dispatcher mapper observation');
-      }
-      return Number(await record.text());
-    }),
-  );
+  return chain.db
+    .select()
+    .from(table)
+    .orderBy(
+      asc('serviceIndex' in table ? table.serviceIndex : table.aggregateIndex),
+      asc(table.operationIndex),
+    )
+    .all();
 }
 
 function captureAdmissionRefusals() {
@@ -164,13 +177,92 @@ const push = {
   pushIndex: 1,
 } as const;
 
-it('rejects a registered operation without the exact destination System grant', () => {
+it('retains the same keyed command and extension declarations across both portable specs', () => {
+  const spec = Schema.decodeUnknownSync(SystemSpecSchema)(
+    JSON.parse(JSON.stringify(registered)),
+  );
+  const aggregate = Schema.decodeUnknownSync(ReleaseSpecSchema)(
+    makeReleaseSpec(accountV1),
+  );
+  const service = Schema.decodeUnknownSync(ReleaseSpecSchema)(
+    makeReleaseSpec(dispatcherV1),
+  );
+  if (!('service' in service)) expect.fail('Expected a Service release');
+  const account = spec.aggregates.account!;
+  const dispatcher = spec.services.dispatcher!;
+  expect(
+    account.contractVersions.dispatchWithContinuation![1]!.commandOperations,
+  ).toEqual(
+    aggregate.contracts.dispatchWithContinuation![1]!.commandOperations,
+  );
+  expect(
+    dispatcher.contractVersions.dispatchWithContinuation![1]!.commandOperations,
+  ).toEqual(service.contracts.dispatchWithContinuation![1]!.commandOperations);
+  expect(dispatcher.releases[1]!.extensions).toEqual(
+    service.service.extensions,
+  );
+  expect(
+    dispatcher.releases[1]!.extensions?.dispatchWithContinuation
+      ?.commandOperations,
+  ).toMatchObject({
+    reserveWithOffset: {
+      operationName: 'command',
+      destinationName: 'reservations',
+      destinationVersion: 2,
+      contractName: 'confirmReservation',
+      contractVersion: 1,
+      continuation: { commandName: 'completeExtendedReservation', version: 1 },
+    },
+  });
+  expect(account.releases[2]!.contracts).not.toHaveProperty(
+    'dispatchWithContinuation',
+  );
+});
+
+it.each([
+  {
+    declaration: 'contract',
+    operations: (spec: typeof registered) =>
+      spec.aggregates.account!.contractVersions.dispatchWithContinuation![1]!
+        .commandOperations,
+    key: 'reserve',
+  },
+  {
+    declaration: 'extension',
+    operations: (spec: typeof registered) =>
+      spec.services.dispatcher!.releases[1]!.extensions!
+        .dispatchWithContinuation!.commandOperations,
+    key: 'reserveWithOffset',
+  },
+])(
+  'rejects a same-version $declaration key change before catalog writes',
+  async ({ operations, key }) => {
+    const repo = env.SYSTEM_REPO.getByName('system');
+    const candidate = { ...structuredClone(registered) };
+    const bindings = operations(candidate);
+    Reflect.set(bindings, 'renamed', bindings[key]);
+    Reflect.deleteProperty(bindings, key);
+    candidate.hash = hashSystemSpec(candidate);
+    expect((await repo.preflightDeployment(candidate)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-version-mismatch' },
+    });
+    expect(await repo.hasAcceptedSystemSpec(candidate.hash)).toBe(false);
+    expect(
+      (await repo.getExecutableOwnerSpec(accountV1Address)).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: registered,
+    });
+  },
+);
+
+it('rejects a registered operation without the exact trusted release grant', () => {
   const spec = structuredClone(registered);
-  const grants =
-    spec.services.reservations!.actorVersions.system![2]!.contracts;
+  const grants = spec.services.reservations!.releases[2]!.trustedContracts;
   expect(Reflect.deleteProperty(grants, 'confirmReservation')).toBe(true);
   expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-    'destination System grant',
+    'exact trusted destination contract',
   );
 });
 
@@ -458,8 +550,39 @@ it.each([
   },
 );
 
-it('delivers a recorded command to another release of the same Aggregate', async () => {
+it('checks the addressed Aggregate result even without a continuation', async () => {
   const chain = await openAccount('acc_self');
+  const execute = AggregateChain.prototype.executeCommand;
+  let invalid = true;
+  let assignment: string | undefined;
+  vi.spyOn(AggregateChain.prototype, 'executeCommand').mockImplementation(
+    async function (this: AggregateChain, position) {
+      const reply = await execute.call(this, position);
+      if (
+        !invalid ||
+        position.aggregateIndex !== 2 ||
+        reply.result._tag !== 'Success'
+      ) {
+        return reply;
+      }
+      const original = reply.result.success;
+      assignment = original.id;
+      return {
+        ...reply,
+        result: {
+          _tag: 'Success',
+          success: {
+            ...original,
+            outcome: {
+              _tag: 'Success',
+              success: 7,
+              finalizedAt: original.outcome.finalizedAt,
+            },
+          },
+        },
+      };
+    },
+  );
   const submission = await chain.admitDirectCommand({
     command: {
       commandName: 'dispatchWork',
@@ -469,57 +592,72 @@ it('delivers a recorded command to another release of the same Aggregate', async
         expiresAt: 60000,
         aggregateId: 'acc_self',
       }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...accountV1Address,
       aggregateId: 'acc_self',
     },
   });
   expect(submission.result._tag).toBe('Success');
   expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await expect.poll(() => assignment).toBeDefined();
+  await evictDurableObject(chain);
+  expect(await runInDurableObject(chain, readOperations)).toContainEqual(
+    expect.objectContaining({
+      aggregateIndex: 1,
+      operationIndex: 1,
+      destinationOutcome: null,
+    }),
+  );
+  invalid = false;
+  await evictDurableObject(chain);
+  await runDurableObjectAlarm(chain);
   await expect
-    .poll(() => runInDurableObject(chain, aggregateIndex), { timeout: 5000 })
-    .toBeGreaterThanOrEqual(2);
+    .poll(() => runInDurableObject(chain, readOperations))
+    .toEqual([]);
+  expect(await runInDurableObject(chain, aggregateIndex)).toBe(2);
   expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
   expect(
-    (await chain.getAggregateCommand({ aggregateIndex: 2 })).result,
+    (await chain.executeCommand({ aggregateIndex: 2 })).result,
   ).toMatchObject({
     _tag: 'Success',
     success: {
       commandName: 'receiveCommand',
       aggregateVersion: 2,
-      outcome: { _tag: 'Success' },
+      id: assignment,
+      outcome: { _tag: 'Success', success: null },
+      operations: [
+        {
+          operationName: 'create',
+          modelName: 'receivedCommand',
+          resourceId: `rcv_${assignment}`,
+        },
+      ],
     },
   });
 }, 20_000);
 
 it.each([
   {
-    scenario: 'destination Success',
-    expiresAt: 60000,
+    scenario: 'extension operation success',
+    expiresAt: 60_000,
     expected: 'Success',
-    commandName: 'completeReservation',
-    fields: { confirmation: 60001 },
+    commandName: 'completeExtendedReservation',
+    declaration: { extension: true, operationKey: 'reserveWithOffset' },
+    localExpiry: 60_001,
   },
   {
-    scenario: 'destination Failure',
+    scenario: 'ordinary operation failure',
     expiresAt: -2,
     expected: 'Failure',
-    commandName: 'recordReservationRefusal',
-    fields: { failureCode: 'reservation-confirm-refused' },
-  },
-  {
-    scenario: 'a schema-invalid mapper result',
-    expiresAt: 60_001,
-    expected: 'Success',
     commandName: 'completeReservation',
-    mapperFailureCode: 'encode-command-payload-failed',
+    declaration: { operationKey: 'reserve' },
+    localExpiry: 0,
   },
 ])(
   'admits one Service continuation after $scenario',
-  async ({ expiresAt, expected, commandName, fields, mapperFailureCode }) => {
+  async ({ expiresAt, expected, commandName, declaration, localExpiry }) => {
     const source = serviceChain('dispatcher');
     const destination = serviceChain('reservations');
     const execute = ServiceChain.prototype.executeCommand;
@@ -544,10 +682,9 @@ it.each([
         commandName: 'dispatchWithContinuation',
         contractVersion: 1,
         payload: JSON.stringify({ reservationId, expiresAt }),
-        kind: 'actor',
+        kind: 'system',
         origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
+
         ...dispatcherV1Address,
       },
     });
@@ -584,7 +721,7 @@ it.each([
       expect.fail('Pending operation has no destination outcome');
     }
     const recorded = Schema.decodeUnknownSync(
-      Schema.fromJsonString(CommandOutcomeSchema),
+      Schema.fromJsonString(CommandSettlementSchema),
     )(retained.destinationOutcome);
     const destinationHistory = await Effect.runPromise(
       getServiceVersionChain({
@@ -595,7 +732,11 @@ it.each([
         },
       }),
     );
-    expect(recorded._tag).toBe(expected);
+    expect(recorded).toMatchObject(
+      expected === 'Success'
+        ? { _tag: 'Success', success: '60000' }
+        : { _tag: 'Failure', failure: { code: 'reservation-confirm-refused' } },
+    );
     await expect
       .poll(
         async () =>
@@ -606,10 +747,10 @@ it.each([
         _tag: 'Success',
         success: {
           outcome: recorded,
-          kind: 'actor',
-          actorName: 'system',
+          kind: 'system',
+
           origin: 'recorded',
-          actorVersion: 2,
+
           serviceIndex: 1,
         },
       });
@@ -617,22 +758,14 @@ it.each([
     const frozen = Schema.decodeUnknownSync(
       Schema.fromJsonString(RecordedCommandSchema),
     )(retained.command);
-    expect(frozen.continuation).not.toHaveProperty('id');
-    if (mapperFailureCode !== undefined) {
-      await expect
-        .poll(() =>
-          runInDurableObject(source, chain =>
-            JSON.parse(readOperations(chain)[0]?.continuationFailure ?? 'null'),
-          ),
-        )
-        .toMatchObject({
-          commandName,
-          contractVersion: 1,
-          payload: null,
-          failure: { code: mapperFailureCode },
-        });
-      expect(await readOffsetPayloadBuilds()).toEqual([expiresAt]);
-    }
+    expect(frozen.continuation).toEqual({
+      ownerVersion: 1,
+      declaration: { commandName: 'dispatchWithContinuation', ...declaration },
+    });
+    expect(JSON.parse(frozen.command.payload)).toEqual({
+      reservationId,
+      expiresAt,
+    });
     await runInDurableObject(source, ({ db }) => {
       db.run(sql`DROP TRIGGER fixture_command_continuation`);
     });
@@ -650,22 +783,24 @@ it.each([
         id: expect.stringMatching(/^cmd_dispatcher_/u),
         kind: 'continuation',
         origin: 'command',
-        branch: expected === 'Success' ? 'onSuccess' : 'onFailure',
         sourceIndex: 1,
         serviceIndex: 2,
-        declaration: { commandName: 'dispatchWithContinuation' },
+        operationIndex: 0,
+        declaration: {
+          commandName: 'dispatchWithContinuation',
+          ...declaration,
+        },
         commandName,
         contractVersion: 1,
         serviceVersion: 1,
         outcome: {
-          ...(mapperFailureCode === undefined
-            ? { _tag: 'Success' }
-            : { _tag: 'Failure', failure: { code: mapperFailureCode } }),
+          _tag: 'Success',
+          success: null,
           finalizedAt: expect.any(Date),
         },
       },
     });
-    // Neither the System dispatch, its recorded child, nor its continuation is private.
+    // None of these three commands is published to an authenticated Actor’s history.
     expect(publish).not.toHaveBeenCalled();
     for (const owner of [source, destination]) {
       expect(
@@ -677,44 +812,55 @@ it.each([
     if (continuation._tag !== 'Success' || continuation.success === null) {
       throw new Error('Admitted continuation missing');
     }
-    if (mapperFailureCode === undefined) {
-      if (continuation.success.payload === null) {
-        expect.fail('Expected an encoded continuation payload');
-      }
-      expect(JSON.parse(continuation.success.payload)).toEqual({
-        reservationId,
-        expiresAt,
-        ...fields,
-      });
-    } else {
-      expect(continuation.success.payload).toBeNull();
-      const archive = await Effect.runPromise(
-        getServiceVersionArchive({
-          key: {
-            systemId: getInstanceSystemId(),
-            ...dispatcherV1Address,
-            firstServiceIndex: 1,
-          },
-        }),
-      );
-      await expect
-        .poll(() => archive.getRepoTableRows({ tableName: 'commands' }))
-        .toMatchObject({
-          result: {
-            _tag: 'Success',
-            success: {
-              rows: expect.arrayContaining([
-                expect.objectContaining({
-                  serviceIndex: 2,
-                  id: continuation.success.id,
-                  payload: null,
-                  operations: '[]',
-                }),
-              ]),
+    const commandId = continuation.success.id;
+    expect(commandId).not.toBe(retained.parentCommandId);
+    expect(continuation.success).not.toHaveProperty('parentCommandId');
+    expect(JSON.parse(continuation.success.payload!)).toEqual({
+      payload: { reservationId, expiresAt },
+      outcome: JSON.parse(JSON.stringify(recorded)),
+    });
+    expect(continuation.success).not.toHaveProperty('claims');
+    expect(continuation.success).not.toHaveProperty('actorAccess');
+    const key = { systemId: getInstanceSystemId(), ...dispatcherV1Address };
+    const history = await Effect.runPromise(getServiceVersionChain({ key }));
+    await expect
+      .poll(
+        async () =>
+          (await history.getEvaluatedCommand({ serviceIndex: 2 })).result,
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          id: commandId,
+          sourceIndex: 1,
+          operationIndex: 0,
+          serviceIndex: 2,
+          operations: [
+            {
+              operationName: 'create',
+              resourceId: `cnf_${reservationId}`,
+              modelName: 'confirmation',
+              body: JSON.stringify({
+                attributes: { expiresAt: localExpiry, commandId },
+              }),
             },
-          },
-        });
-    }
+          ],
+        },
+      });
+    const repo = await Effect.runPromise(getServiceVersionRepo({ key }));
+    expect(
+      await repo.getRepoTableRows({
+        tableName: getTableName(confirmationV1.drizzleSchema),
+      }),
+    ).toMatchObject({
+      result: {
+        success: {
+          rows: [
+            { id: `cnf_${reservationId}`, expiresAt: localExpiry, commandId },
+          ],
+        },
+      },
+    });
     expect(
       (await destination.getServiceCommand({ serviceIndex: 1 })).result,
     ).toMatchObject({
@@ -723,9 +869,6 @@ it.each([
     });
     await runInDurableObject(source, instance => instance.onAlarm());
     expect(observed).toEqual([1]);
-    if (mapperFailureCode !== undefined) {
-      expect(await readOffsetPayloadBuilds()).toEqual([expiresAt]);
-    }
     expect(await runInDurableObject(source, serviceIndex)).toBe(2);
     expect(await runInDurableObject(source, readOperations)).toEqual([]);
     expect(await runInDurableObject(destination, serviceIndex)).toBe(1);
@@ -733,29 +876,312 @@ it.each([
   20_000,
 );
 
-it.each([
-  { commandName: 'completeReservation', fields: { confirmation: 1 } },
-  {
-    commandName: 'recordReservationRefusal',
-    fields: { failureCode: 'refused' },
-  },
-])(
+const reservationsV2Address = {
+  serviceName: 'reservations',
+  serviceVersion: 2,
+};
+
+function useReceiverWithoutReservationGrants() {
+  // The emitting declaration grants the operation at composition. Supply an
+  // independent receiver declaration so ServiceChain can make its own decision.
+  const reservations = registered.services.reservations!;
+  const receiver = {
+    ...registered,
+    aggregates: {},
+    services: {
+      reservations: {
+        ...reservations,
+        releases: { 2: { ...reservations.releases[2]!, trustedContracts: {} } },
+      },
+    },
+  };
+  const receiverSpec = Schema.decodeUnknownSync(SystemSpecSchema)({
+    ...receiver,
+    hash: hashSystemSpec(receiver),
+  });
+  const readSpec = emittingSystemSpec.getEmittingSystemSpec;
+  vi.spyOn(emittingSystemSpec, 'getEmittingSystemSpec').mockImplementation(
+    release =>
+      'serviceName' in release &&
+      release.serviceName === reservationsV2Address.serviceName &&
+      release.serviceVersion === reservationsV2Address.serviceVersion
+        ? Effect.succeed(receiverSpec)
+        : readSpec(release),
+  );
+}
+
+async function expectReservationsUnchanged(systemId: string) {
+  const destination = serviceChain(reservationsV2Address.serviceName);
+  expect(
+    (await destination.getServiceCommand({ serviceIndex: 1 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
+  expect(
+    await runInDurableObject(destination, chain => ({
+      serviceIndex: serviceIndex(chain),
+      commands: readCommands(chain),
+      checkpoints: chain.db
+        .select()
+        .from(chain.schema.recordedCommandCheckpoints)
+        .all(),
+    })),
+  ).toEqual({ serviceIndex: 0, commands: [], checkpoints: [] });
+  const receiver = await Effect.runPromise(
+    getServiceVersionRepo({ key: { systemId, ...reservationsV2Address } }),
+  );
+  expect(
+    (
+      await receiver.getRepoTableRows({
+        tableName: getTableName(reservationV1.drizzleSchema),
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { rows: [] } });
+}
+
+it('settles a hosted receiver admission refusal with one private Aggregate continuation', async () => {
+  useReceiverWithoutReservationGrants();
+  const admission = vi.spyOn(ServiceChain.prototype, 'admitFromAggregateChain');
+  const actorHistory = vi.spyOn(
+    AggregateActorChain.prototype,
+    'appendOriginalCommand',
+  );
+  const systemId = getInstanceSystemId();
+  const address = { ...accountV1Address, aggregateId: 'acc_refusal_source' };
+  const reservationId = 'rsv_hosted_refusal';
+  const source = await openAccount(address.aggregateId);
+  const command = {
+    ...address,
+    contractVersion: 1,
+    kind: 'system',
+    origin: 'system',
+  } as const;
+  const hold = await source.admitDirectCommand({
+    command: {
+      ...command,
+      commandName: 'holdReservation',
+      payload: JSON.stringify({ reservationId }),
+    },
+  });
+  expect(hold.result._tag).toBe('Success');
+  const dispatch = await source.admitDirectCommand({
+    command: {
+      ...command,
+      commandName: 'dispatchWithContinuation',
+      payload: JSON.stringify({ reservationId }),
+    },
+  });
+  expect(dispatch.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
+  await expect
+    .poll(() => runInDurableObject(source, aggregateIndex), { timeout: 5000 })
+    .toBe(3);
+
+  const position = { sourceIndex: 2, operationIndex: 0 };
+  const payload = { reservationId, expiresAt: 60_000 };
+  expect(admission).toHaveBeenCalledTimes(1);
+  expect((await admission.mock.results[0]!.value).result).toEqual({
+    _tag: 'Success',
+    success: {
+      _tag: 'AdmissionRefused',
+      diagnostic: 'command-admission-grant-invalid',
+      destination: { systemId, serviceName: reservationsV2Address.serviceName },
+      source: aggregateCommandProducer.address({ systemId, ...address }),
+      position,
+      command: {
+        ...reservationsV2Address,
+        commandName: 'createReservation',
+        contractVersion: 1,
+        payload: JSON.stringify(payload),
+      },
+    },
+  });
+  await expectReservationsUnchanged(systemId);
+
+  const { result: child } = await source.executeCommand({ aggregateIndex: 3 });
+  if (child._tag !== 'Success') expect.fail(child.failure.message);
+  expect(child.success).toMatchObject({
+    aggregateIndex: 3,
+    kind: 'continuation',
+    origin: 'command',
+    ...position,
+    declaration: {
+      commandName: 'dispatchWithContinuation',
+      operationKey: 'reserve',
+    },
+    commandName: 'completeAggregateReservation',
+    contractVersion: 1,
+    outcome: { _tag: 'Success', success: null },
+    operations: [
+      {
+        operationName: 'update',
+        modelName: 'reservation',
+        resourceId: reservationId,
+      },
+    ],
+  });
+  expect(JSON.parse(child.success.payload!)).toEqual({
+    payload,
+    outcome: { _tag: 'AdmissionRefused' },
+  });
+  const repo = await Effect.runPromise(
+    getAggregateVersionRepo({ key: { systemId, ...address } }),
+  );
+  expect(
+    (
+      await repo.getRepoTableRows({
+        tableName: getTableName(reservationV1.drizzleSchema),
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ id: reservationId, expiresAt: 0 }] },
+  });
+  expect(
+    await runInDurableObject(source, chain => ({
+      aggregateIndex: aggregateIndex(chain),
+      pendingDeliveries: readOperations(chain),
+      pendingActorCommands: chain.db
+        .select()
+        .from(chain.schema.actorCommandOutbox)
+        .all(),
+    })),
+  ).toEqual({
+    aggregateIndex: 3,
+    pendingDeliveries: [],
+    pendingActorCommands: [],
+  });
+  expect(actorHistory).not.toHaveBeenCalled();
+}, 20_000);
+
+it('settles a hosted receiver admission refusal with one private Service continuation', async () => {
+  useReceiverWithoutReservationGrants();
+  const admission = vi.spyOn(ServiceChain.prototype, 'admitFromServiceChain');
+  const actorHistory = vi.spyOn(
+    ServiceActorChain.prototype,
+    'appendOriginalCommand',
+  );
+  const systemId = getInstanceSystemId();
+  const source = serviceChain(dispatcherV1Address.serviceName);
+  const reservationId = 'rsv_hosted_refusal';
+  const payload = { reservationId, expiresAt: -7 };
+  const dispatch = await source.admitDirectCommand({
+    command: {
+      ...dispatcherV1Address,
+      commandName: 'dispatchWithContinuation',
+      contractVersion: 1,
+      kind: 'system',
+      origin: 'system',
+      payload: JSON.stringify(payload),
+    },
+  });
+  expect(dispatch.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await expect
+    .poll(() => runInDurableObject(source, serviceIndex), { timeout: 5000 })
+    .toBe(2);
+
+  const position = { sourceIndex: 1, operationIndex: 0 };
+  expect(admission).toHaveBeenCalledTimes(1);
+  expect((await admission.mock.results[0]!.value).result).toEqual({
+    _tag: 'Success',
+    success: {
+      _tag: 'AdmissionRefused',
+      diagnostic: 'command-admission-grant-invalid',
+      destination: { systemId, serviceName: reservationsV2Address.serviceName },
+      source: serviceCommandProducer.address({
+        systemId,
+        ...dispatcherV1Address,
+      }),
+      position,
+      command: {
+        ...reservationsV2Address,
+        commandName: 'confirmReservation',
+        contractVersion: 1,
+        payload: JSON.stringify(payload),
+      },
+    },
+  });
+  await expectReservationsUnchanged(systemId);
+
+  const { result: child } = await source.executeCommand({ serviceIndex: 2 });
+  if (child._tag !== 'Success') expect.fail(child.failure.message);
+  const confirmationId = `cnf_${reservationId}`;
+  expect(child.success).toMatchObject({
+    serviceIndex: 2,
+    kind: 'continuation',
+    origin: 'command',
+    ...position,
+    declaration: {
+      commandName: 'dispatchWithContinuation',
+      operationKey: 'reserve',
+    },
+    commandName: 'completeReservation',
+    contractVersion: 1,
+    outcome: { _tag: 'Success', success: null },
+    operations: [
+      {
+        operationName: 'create',
+        modelName: 'confirmation',
+        resourceId: confirmationId,
+      },
+    ],
+  });
+  expect(JSON.parse(child.success.payload!)).toEqual({
+    payload,
+    outcome: { _tag: 'AdmissionRefused' },
+  });
+  const repo = await Effect.runPromise(
+    getServiceVersionRepo({
+      key: { systemId, ...dispatcherV1Address },
+    }),
+  );
+  expect(
+    (
+      await repo.getRepoTableRows({
+        tableName: getTableName(confirmationV1.drizzleSchema),
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      rows: [{ id: confirmationId, expiresAt: 0, commandId: child.success.id }],
+    },
+  });
+  expect(
+    await runInDurableObject(source, chain => ({
+      serviceIndex: serviceIndex(chain),
+      pendingDeliveries: readOperations(chain),
+      pendingActorCommands: chain.db
+        .select()
+        .from(chain.schema.actorCommandOutbox)
+        .all(),
+    })),
+  ).toEqual({
+    serviceIndex: 2,
+    pendingDeliveries: [],
+    pendingActorCommands: [],
+  });
+  expect(actorHistory).not.toHaveBeenCalled();
+}, 20_000);
+
+it.each(['completeReservation', 'completeExtendedReservation'])(
   'forbids direct invocation of $commandName with valid input',
-  async ({ commandName, fields }) => {
+  async commandName => {
     const source = serviceChain('dispatcher');
     const forbidden = await source.admitDirectCommand({
       command: {
         commandName,
         contractVersion: 1,
-        kind: 'actor',
+        kind: 'system',
         origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
+
         ...dispatcherV1Address,
         payload: JSON.stringify({
-          reservationId: 'rsv_forbidden',
-          expiresAt: 10,
-          ...fields,
+          payload: { reservationId: 'rsv_forbidden', expiresAt: 10 },
+          outcome: {
+            _tag: 'Success',
+            success: '10',
+            finalizedAt: new Date(1000),
+          },
         }),
       },
     });
@@ -767,10 +1193,142 @@ it.each([
   },
 );
 
+it.each([
+  { commandName: 'dispatchWork', operationKey: 'reserve' },
+  { commandName: 'dispatchWithContinuation', operationKey: 'receiveCommand' },
+  {
+    commandName: 'dispatchWithContinuation',
+    operationKey: 'reserve',
+    extension: true as const,
+  },
+])(
+  'rejects a forged declaration $commandName.$operationKey',
+  async declaration => {
+    const result = await Effect.runPromise(
+      Effect.result(
+        buildCommandContinuation(dispatcherV1, {
+          recorded: {
+            type: 'service',
+            command: {
+              serviceName: 'reservations',
+              serviceVersion: 2,
+              commandName: 'confirmReservation',
+              contractVersion: 1,
+              payload: JSON.stringify({
+                reservationId: 'rsv_forged',
+                expiresAt: 10,
+              }),
+            },
+            continuation: { ownerVersion: 1, declaration },
+          },
+          outcome: { _tag: 'AdmissionRefused' },
+        }),
+      ),
+    );
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'command-continuation-unregistered' },
+    });
+  },
+);
+
+it.each([
+  { scenario: 'through the hosted owner route', buildId: undefined },
+  {
+    scenario: 'without substituting a missing Service build',
+    buildId: 'missing-build',
+  },
+])('checks the source settlement $scenario', async ({ buildId }) => {
+  const binding = getOwnerReleaseBindingName(dispatcherV1Address);
+  const owner = env[binding]!;
+  const forward = vi.fn((request: Request) => owner.fetch(request));
+  const position = 7;
+  const routing = {
+    ...env,
+    SERVICE_VERSION_REPO: undefined,
+    [binding]: undefined,
+  };
+  Reflect.set(routing, 'ZEROSPIN_HOSTED_INSTANCE_ROUTING', { fetch: forward });
+  const getServiceExecutionBuild = vi.fn(async () => ({
+    result: { _tag: 'Success', success: buildId },
+    telemetry: emptyTelemetryBatch(),
+  }));
+  if (buildId !== undefined) {
+    Reflect.set(routing, 'ZEROSPIN_HOSTED_SERVICE_BUILDS', true);
+    const catalog = env.SYSTEM_REPO;
+    Reflect.set(routing, 'SYSTEM_REPO', {
+      idFromName: (name: string) => catalog.idFromName(name),
+      getByName: () => ({ getServiceExecutionBuild }),
+    });
+  }
+  const payload = { reservationId: 'rsv_pinned', expiresAt: 0 };
+  const outcome = { _tag: 'AdmissionRefused' } as const;
+  const reply = await withEnv(routing, () =>
+    Effect.runPromise(
+      Effect.result(
+        checkCommandSettlement(
+          dispatcherV1Address,
+          {
+            recorded: {
+              type: 'service',
+              command: {
+                serviceName: 'reservations',
+                serviceVersion: 2,
+                commandName: 'confirmReservation',
+                contractVersion: 1,
+                payload: JSON.stringify(payload),
+              },
+              continuation: {
+                ownerVersion: 1,
+                declaration: {
+                  commandName: 'dispatchWithContinuation',
+                  operationKey: 'reserve',
+                },
+              },
+            },
+            outcome,
+          },
+          position,
+        ),
+      ),
+    ),
+  );
+  const [call] = forward.mock.calls;
+  expect(forward).toHaveBeenCalledTimes(1);
+  const [request] = call!;
+  expect(request.method).toBe('POST');
+  expect(new URL(request.url).pathname).toBe(RUN_OWNER_OPERATION_PATH);
+  expect(request.headers.get('x-zerospin-owner-release')).toBe(
+    JSON.stringify(dispatcherV1Address),
+  );
+  expect(request.headers.get('x-zerospin-execution-build')).toBe(
+    buildId ?? null,
+  );
+  if (buildId !== undefined) {
+    expect(getServiceExecutionBuild).toHaveBeenCalledOnce();
+    expect(getServiceExecutionBuild).toHaveBeenCalledWith({
+      ...dispatcherV1Address,
+      serviceIndex: position,
+    });
+    expect(reply).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-execution-build-unavailable' },
+    });
+  } else {
+    expect(reply).toMatchObject({
+      _tag: 'Success',
+      success: {
+        commandName: 'completeReservation',
+        contractVersion: 1,
+        payload: JSON.stringify({ payload, outcome }),
+      },
+    });
+  }
+});
+
 it('rejects a caller-supplied continuation payload', async () => {
   const operation =
-    dispatcherV1.actors.system.contracts.dispatchWithContinuation.operations
-      .reserve;
+    dispatcherV1.contracts.dispatchWithContinuation.operations.reserve;
   const invalid = Reflect.apply(operation.make, undefined, [
     {
       payload: { reservationId: 'rsv_missing', expiresAt: 1 },
@@ -785,133 +1343,1166 @@ it('rejects a caller-supplied continuation payload', async () => {
 
 it.each([
   {
-    scenario: 'program refusal with its valid payload',
-    reservationId: 'rsv_aggregate_failure',
-    failureCode: 'aggregate-continuation-refused',
+    scenario: 'number instead of a string',
+    expiresAt: 7,
+    outcome: { _tag: 'Success', success: 7 },
   },
   {
-    scenario: 'mapper failure with SQL NULL',
-    reservationId: 'rsv_throw_in_mapper',
-    failureCode: 'command-continuation-payload-builder-failed',
+    scenario: 'non-integer decoded value',
+    expiresAt: 7,
+    outcome: { _tag: 'Success', success: '7.5' },
   },
-])(
-  'retains Aggregate continuation $scenario',
-  async ({ reservationId, failureCode }) => {
-    const source = await openAccount('acc_failure');
+  {
+    scenario: 'failure with a non-integer extra',
+    expiresAt: -2,
+    outcome: {
+      _tag: 'Failure',
+      failure: {
+        _tag: 'ZerospinError',
+        scope: 'contract',
+        code: 'reservation-confirm-refused',
+        message: 'Reservation could not be confirmed',
+        status: null,
+        extra: { expiresAt: '7.5' },
+      },
+    },
+  },
+] as const)(
+  'keeps a matching Service assignment pending after a $scenario',
+  async ({ expiresAt, outcome }) => {
+    const source = serviceChain('dispatcher');
     const destination = serviceChain('reservations');
+    const execute = ServiceChain.prototype.executeCommand;
+    let invalid = true;
+    let assignment: string | undefined;
+    vi.spyOn(ServiceChain.prototype, 'executeCommand').mockImplementation(
+      async function (this: ServiceChain, position) {
+        const reply = await execute.call(this, position);
+        if (
+          this.key.serviceName !== 'reservations' ||
+          reply.result._tag !== 'Success' ||
+          !invalid
+        ) {
+          return reply;
+        }
+        const original = reply.result.success;
+        expect(original.outcome).toMatchObject(
+          expiresAt === 7
+            ? { _tag: 'Success', success: '7' }
+            : {
+                _tag: 'Failure',
+                failure: {
+                  code: 'reservation-confirm-refused',
+                  extra: { expiresAt: '-2' },
+                },
+              },
+        );
+        assignment = original.id;
+        return {
+          ...reply,
+          result: {
+            _tag: 'Success',
+            success: {
+              ...original,
+              outcome: {
+                ...outcome,
+                finalizedAt: original.outcome.finalizedAt,
+              },
+            },
+          },
+        };
+      },
+    );
+    const payload = { reservationId: 'rsv_typed', expiresAt };
+    await runInDurableObject(source, ({ db }) => {
+      db.run(
+        sql`CREATE TRIGGER retain_typed_settlement BEFORE DELETE ON commandOperationOutbox BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+      );
+    });
     const submission = await source.admitDirectCommand({
       command: {
         commandName: 'dispatchWithContinuation',
         contractVersion: 1,
-        payload: JSON.stringify({ reservationId }),
-        kind: 'actor',
+        payload: JSON.stringify(payload),
+        kind: 'system',
         origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
-        ...accountV1Address,
-        aggregateId: 'acc_failure',
+
+        ...dispatcherV1Address,
       },
     });
     expect(submission.result._tag).toBe('Success');
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
+    await expect.poll(() => assignment).toBeDefined();
+    await evictDurableObject(source);
+    expect(await runInDurableObject(source, readOperations)).toMatchObject([
+      { serviceIndex: 1, operationIndex: 0, destinationOutcome: null },
+    ]);
+    expect(await runInDurableObject(source, serviceIndex)).toBe(1);
+    await runInDurableObject(source, ({ db }) => {
+      db.run(sql`DROP TRIGGER retain_typed_settlement`);
+    });
+    invalid = false;
+    await evictDurableObject(source);
+    await runDurableObjectAlarm(source);
     await expect
-      .poll(() => runInDurableObject(destination, serviceIndex))
-      .toBe(1);
-    expect((await destination.executeCommandsThrough(1)).result._tag).toBe(
-      'Success',
-    );
-    await expect.poll(() => runInDurableObject(source, aggregateIndex)).toBe(2);
-    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
-      'Success',
-    );
-    const key = {
-      systemId: getInstanceSystemId(),
-      aggregateId: 'acc_failure',
-      aggregateName: 'account',
-      aggregateVersion: 1,
-    };
-    const history = await Effect.runPromise(getAggregateVersionChain({ key }));
-    await expect
-      .poll(
-        async () =>
-          (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
-      )
-      .toMatchObject({
-        _tag: 'Success',
-        success: { operations: [{ operationName: 'command' }] },
-      });
-    const child = (await source.getAggregateCommand({ aggregateIndex: 2 }))
+      .poll(() => runInDurableObject(source, readOperations))
+      .toEqual([]);
+    const original = (await destination.executeCommand({ serviceIndex: 1 }))
       .result;
-    if (child._tag !== 'Success' || child.success === null) {
-      expect.fail('Expected the admitted Aggregate continuation');
+    const child = (await source.executeCommand({ serviceIndex: 2 })).result;
+    if (original._tag !== 'Success' || child._tag !== 'Success') {
+      expect.fail('Missing original or continuation');
     }
-    const childId = child.success.id;
-    expect(childId).toMatch(/^cmd_account_/u);
-    expect(
-      (await destination.getServiceCommand({ serviceIndex: 1 })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: {
-        id: expect.stringMatching(/^cmd_reservations_/u),
-        outcome: { _tag: 'Success' },
-      },
+    expect(original.success.id).toBe(assignment);
+    expect(child.success.id).not.toBe(assignment);
+    expect(JSON.parse(child.success.payload!)).toEqual({
+      payload,
+      outcome: Schema.encodeSync(CommandOutcomeSchema)(
+        original.success.outcome,
+      ),
     });
-    const payload =
-      failureCode === 'aggregate-continuation-refused'
-        ? JSON.stringify({ reservationId })
-        : null;
-    expect(child).toMatchObject({
-      _tag: 'Success',
-      success: {
-        commandName: 'completeAggregateReservation',
-        contractVersion: 1,
-        aggregateVersion: 1,
-        payload,
-        outcome: {
-          _tag: 'Failure',
-          failure: { code: failureCode },
-          finalizedAt: expect.any(Date),
-        },
-      },
-    });
-    const archive = await Effect.runPromise(
-      getAggregateVersionArchive({ key: { ...key, firstAggregateIndex: 1 } }),
-    );
-    await expect
-      .poll(() => archive.getRepoTableRows({ tableName: 'commands' }))
-      .toMatchObject({
+    expect(await runInDurableObject(source, serviceIndex)).toBe(2);
+    expect(await runInDurableObject(destination, serviceIndex)).toBe(1);
+  },
+);
+
+it('recovers an Aggregate assignment after an undeclared failure and retains the continuation refusal', async () => {
+  const reservationId = 'rsv_aggregate_failure';
+  const source = await openAccount('acc_failure');
+  const destination = serviceChain('reservations');
+  const execute = ServiceChain.prototype.executeCommand;
+  let invalid = true;
+  let assignment: string | undefined;
+  vi.spyOn(ServiceChain.prototype, 'executeCommand').mockImplementation(
+    async function (this: ServiceChain, position) {
+      const reply = await execute.call(this, position);
+      if (
+        this.key.serviceName !== 'reservations' ||
+        reply.result._tag !== 'Success' ||
+        !invalid
+      ) {
+        return reply;
+      }
+      const original = reply.result.success;
+      assignment = original.id;
+      return {
+        ...reply,
         result: {
           _tag: 'Success',
           success: {
-            rows: expect.arrayContaining([
-              expect.objectContaining({
-                aggregateIndex: 2,
-                id: childId,
-                payload,
-                operations: '[]',
-              }),
-            ]),
+            ...original,
+            outcome: {
+              _tag: 'Failure',
+              failure: {
+                _tag: 'ZerospinError',
+                scope: 'contract',
+                code: 'reservation-confirm-refused',
+                message: 'Not a createReservation failure',
+                status: null,
+                extra: null,
+              },
+              finalizedAt: original.outcome.finalizedAt,
+            },
           },
         },
-      });
-    await runDurableObjectAlarm(source);
-    expect(await runInDurableObject(source, aggregateIndex)).toBe(2);
-    expect(await runInDurableObject(source, readOperations)).toEqual([]);
-    expect(await runInDurableObject(destination, serviceIndex)).toBe(1);
-  },
-  20_000,
-);
+      };
+    },
+  );
+  const submission = await source.admitDirectCommand({
+    command: {
+      commandName: 'dispatchWithContinuation',
+      contractVersion: 1,
+      payload: JSON.stringify({ reservationId }),
+      kind: 'system',
+      origin: 'system',
+
+      ...accountV1Address,
+      aggregateId: 'acc_failure',
+    },
+  });
+  expect(submission.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await expect
+    .poll(() => runInDurableObject(destination, serviceIndex))
+    .toBe(1);
+  expect((await destination.executeCommandsThrough(1)).result._tag).toBe(
+    'Success',
+  );
+  await expect.poll(() => assignment).toBeDefined();
+  await evictDurableObject(source);
+  expect(await runInDurableObject(source, readOperations)).toMatchObject([
+    { aggregateIndex: 1, operationIndex: 0, destinationOutcome: null },
+  ]);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(1);
+  invalid = false;
+  await evictDurableObject(source);
+  await runDurableObjectAlarm(source);
+  await expect.poll(() => runInDurableObject(source, aggregateIndex)).toBe(2);
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
+  const key = {
+    systemId: getInstanceSystemId(),
+    aggregateId: 'acc_failure',
+    aggregateName: 'account',
+    aggregateVersion: 1,
+  };
+  const history = await Effect.runPromise(getAggregateVersionChain({ key }));
+  await expect
+    .poll(
+      async () =>
+        (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: { operations: [{ operationName: 'command' }] },
+    });
+  const child = (await source.getAggregateCommand({ aggregateIndex: 2 }))
+    .result;
+  if (child._tag !== 'Success' || child.success === null) {
+    expect.fail('Expected the admitted Aggregate continuation');
+  }
+  const childId = child.success.id;
+  const parent = (await source.executeCommand({ aggregateIndex: 1 })).result;
+  if (parent._tag !== 'Success') expect.fail('Missing Aggregate parent');
+  expect(childId).not.toBe(parent.success.id);
+  expect(childId).toMatch(/^cmd_account_/u);
+  const original = (await destination.executeCommand({ serviceIndex: 1 }))
+    .result;
+  if (original._tag !== 'Success') expect.fail('Missing original evaluation');
+  expect(original.success).toMatchObject({
+    id: assignment,
+    outcome: { _tag: 'Success', success: null },
+  });
+  expect(JSON.parse(child.success.payload!)).toEqual({
+    payload: { reservationId, expiresAt: 60_000 },
+    outcome: Schema.encodeSync(CommandOutcomeSchema)(original.success.outcome),
+  });
+  const { payload } = child.success;
+  expect(child).toMatchObject({
+    _tag: 'Success',
+    success: {
+      kind: 'continuation',
+      origin: 'command',
+      declaration: {
+        commandName: 'dispatchWithContinuation',
+        operationKey: 'reserve',
+      },
+      aggregateIndex: 2,
+      sourceIndex: 1,
+      operationIndex: 0,
+      commandName: 'completeAggregateReservation',
+      contractVersion: 1,
+      aggregateVersion: 1,
+      payload,
+      outcome: {
+        _tag: 'Failure',
+        failure: { code: 'operation-row-not-found' },
+        finalizedAt: expect.any(Date),
+      },
+    },
+  });
+  const rebuilt = await Effect.runPromise(
+    getAggregateVersionChain({ key: { ...key, aggregateVersion: 2 } }),
+  );
+  await expect
+    .poll(() => rebuilt.getEvaluatedCommand({ aggregateIndex: 2 }))
+    .toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: {
+          id: childId,
+          sourceIndex: 1,
+          operationIndex: 0,
+          aggregateIndex: 2,
+          commandName: 'completeAggregateReservation',
+          payload,
+          outcome: {
+            _tag: 'Failure',
+            failure: { code: 'operation-row-not-found' },
+          },
+          operations: [],
+        },
+      },
+    });
+  const archive = await Effect.runPromise(
+    getAggregateVersionArchive({ key: { ...key, firstAggregateIndex: 1 } }),
+  );
+  await expect
+    .poll(() => archive.getRepoTableRows({ tableName: 'commands' }))
+    .toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: {
+          rows: expect.arrayContaining([
+            expect.objectContaining({
+              aggregateIndex: 2,
+              id: childId,
+              sourceIndex: 1,
+              operationIndex: 0,
+              payload,
+              operations: '[]',
+            }),
+          ]),
+        },
+      },
+    });
+  await runDurableObjectAlarm(source);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(2);
+  expect(await runInDurableObject(source, readOperations)).toEqual([]);
+  expect(await runInDurableObject(destination, serviceIndex)).toBe(1);
+}, 20_000);
+
+it('records no operation or continuation when a Session command fails its guard', async () => {
+  const aggregateId = 'acc_guard';
+  const source = await openAccount(aggregateId);
+  const command = {
+    ...push,
+    aggregateId,
+    claims: { ...binding.claims, aggregateId },
+    actorName: 'failure',
+    commandName: 'dispatchWithContinuation',
+    payload: JSON.stringify({ reservationId: 'rsv_guard' }),
+  };
+  expect(
+    (await source.admitFromAggregateNode({ commands: [command] })).result._tag,
+  ).toBe('Success');
+  const evaluated = (await source.executeCommand({ aggregateIndex: 1 })).result;
+  expect(evaluated).toMatchObject({
+    _tag: 'Success',
+    success: {
+      outcome: { _tag: 'Failure', failure: { code: 'dispatch-guard-refused' } },
+      operations: [],
+    },
+  });
+  await runDurableObjectAlarm(source);
+  expect(await runInDurableObject(source, readOperations)).toEqual([]);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(1);
+  expect(
+    await runInDurableObject(serviceChain('reservations'), serviceIndex),
+  ).toBe(0);
+});
+
+const marketplaceRelease = system.services.marketplace.releases[1];
+
+async function openShoppingShopper() {
+  const systemId = getInstanceSystemId();
+  const aggregateId = 'user_shopper';
+  const user = { aggregateName: 'user', aggregateVersion: 1, aggregateId };
+  const marketplace = { serviceName: 'marketplace', serviceVersion: 1 };
+  const source = env.AGGREGATE_CHAIN.getByName(
+    `ac_${systemId}/${aggregateId}/user`,
+  );
+  const destination = serviceChain('marketplace');
+  const api = getNativeSystemApi(systemId);
+  const userDb = makeQueryDbVersion({
+    models: system.aggregates.user.releases[1].models,
+  });
+  const marketplaceDb = makeQueryDbVersion({
+    models: system.services.marketplace.releases[1].models,
+  });
+  const readBatches = api.executeAggregateQuery({
+    ...user,
+    query: userDb.findMany(userDb.models.cartSubmission),
+  });
+  const readCheckouts = api.executeServiceQuery({
+    ...marketplace,
+    query: marketplaceDb.findMany(marketplaceDb.models.checkout),
+  });
+  const readOrders = api.executeServiceQuery({
+    ...marketplace,
+    query: marketplaceDb.findMany(marketplaceDb.models.order),
+  });
+  const readReservations = api.executeServiceQuery({
+    ...marketplace,
+    query: marketplaceDb.findMany(marketplaceDb.models.promotionReservation),
+  });
+
+  const shopper = {
+    nodeId: 'node_shopper',
+    actorName: 'user',
+    actorVersion: 1,
+    sessionName: 'shopperSession',
+    aggregateVersion: 1,
+    claims: {
+      aggregateId,
+      identity: { userId: aggregateId },
+      claims: {},
+      identityBindings: {},
+      projection: {},
+    },
+  };
+  const session = {
+    ...user,
+    ...shopper,
+    kind: 'actor',
+    contractVersion: 1,
+    sessionId: 'sesn_shopper',
+  } as const;
+  const registration = await source.registerNode({
+    ...shopper,
+    create: true,
+  });
+  expect(registration.result).toEqual({ _tag: 'Success', success: true });
+  return {
+    api,
+    source,
+    destination,
+    session,
+    readBatches,
+    readCheckouts,
+    readOrders,
+    readReservations,
+  };
+}
+
+it('recovers the original Shopping reservation before placing one order', async () => {
+  const {
+    api,
+    source,
+    destination,
+    session,
+    readBatches,
+    readCheckouts,
+    readOrders,
+    readReservations,
+  } = await openShoppingShopper();
+  const cartId = 'crt_orders';
+  const cartItemId = 'cit_socks';
+  const product = { id: 'prd_socks', name: 'Socks', price: 4000 } as const;
+  const promotion = {
+    promotion: 'half-off',
+    reservationId: 'prv_socks',
+  } as const;
+  const submissionId = 'csb_socks';
+  const checkoutAttempt = {
+    items: [{ cartItemId, productId: product.id, quantity: 1 }],
+    promotion,
+    maximumTotal: 2500,
+  };
+  const createdProduct = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'createProduct',
+      payload: { ...product, description: 'A pair of socks' },
+    }),
+  );
+  expect(createdProduct._tag).toBe('Success');
+  const deliveries: Parameters<ServiceChain['admitFromAggregateChain']>[0][] =
+    [];
+  const admit = ServiceChain.prototype.admitFromAggregateChain;
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitFromAggregateChain',
+  ).mockImplementation(function (this: ServiceChain, delivery) {
+    if (this.key.serviceName === 'marketplace') {
+      deliveries.push(delivery);
+    }
+    return admit.call(this, delivery);
+  });
+  let lostReplyAt: number | null = 2;
+  const finalized = new Map<number, string>();
+  const execute = ServiceChain.prototype.executeCommand;
+  vi.spyOn(ServiceChain.prototype, 'executeCommand').mockImplementation(
+    async function (this: ServiceChain, position) {
+      const reply = await execute.call(this, position);
+      if (
+        this.key.serviceName === 'marketplace' &&
+        position.serviceIndex === lostReplyAt &&
+        reply.result._tag === 'Success'
+      ) {
+        finalized.set(position.serviceIndex, reply.result.success.id);
+        throw new Error('Marketplace reply lost after execution');
+      }
+      return reply;
+    },
+  );
+
+  const commands = [
+    {
+      commandName: 'addToCart',
+      payload: {
+        newCartId: cartId,
+        newCartItemId: cartItemId,
+        product: JSON.stringify(product),
+        quantity: 1,
+      },
+    },
+    {
+      commandName: 'checkout',
+      payload: {
+        cartId,
+        submissionId,
+        attempt: JSON.stringify({
+          ...checkoutAttempt,
+          promotion: null,
+          items: [{ cartItemId, productId: product.id, quantity: 2 }],
+        }),
+      },
+    },
+    { commandName: 'applyPromotion', payload: { cartId, ...promotion } },
+    {
+      commandName: 'checkout',
+      payload: {
+        cartId,
+        submissionId,
+        attempt: JSON.stringify(checkoutAttempt),
+      },
+    },
+  ].map(({ commandName, payload }, index) => ({
+    ...session,
+    commandName,
+    payload: JSON.stringify(payload),
+    sessionIndex: index + 1,
+    pushIndex: index + 1,
+  }));
+  const firstPush = await source.admitFromAggregateNode({
+    commands: commands.slice(0, 2),
+  });
+  expect(firstPush.result._tag).toBe('Success');
+  expect(
+    (await source.executeCommand({ aggregateIndex: 2 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      outcome: {
+        _tag: 'Failure',
+        failure: { code: 'checkout-cart-changed' },
+      },
+      operations: [],
+    },
+  });
+  await runDurableObjectAlarm(source);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(2);
+  expect(await runInDurableObject(source, readOperations)).toEqual([]);
+  expect(deliveries).toEqual([]);
+  expect(await Effect.runPromise(readBatches)).toEqual([]);
+
+  const secondPush = await source.admitFromAggregateNode({
+    commands: commands.slice(2),
+  });
+  expect(secondPush.result._tag).toBe('Success');
+  expect(
+    (await source.executeCommand({ aggregateIndex: 4 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { outcome: { _tag: 'Success' } },
+  });
+
+  await expect.poll(() => finalized.has(2), { timeout: 5000 }).toBe(true);
+  expect(deliveries.map(({ command }) => command.commandName)).not.toContain(
+    'placeOrder',
+  );
+  expect(await Effect.runPromise(readCheckouts)).toEqual([]);
+  expect(await runInDurableObject(source, readOperations)).toMatchObject([
+    { aggregateIndex: 3, operationIndex: 1, destinationOutcome: null },
+    { aggregateIndex: 4, operationIndex: 2, destinationOutcome: null },
+  ]);
+  expect(await Effect.runPromise(readReservations)).toMatchObject([
+    { id: promotion.reservationId, status: 'reserved' },
+  ]);
+
+  lostReplyAt = 3;
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(source);
+        return finalized.has(3);
+      },
+      { timeout: 5000 },
+    )
+    .toBe(true);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(4);
+  expect(await Effect.runPromise(readBatches)).toMatchObject([
+    { id: submissionId, batch: checkoutAttempt, submissionFailureId: null },
+  ]);
+  expect(await Effect.runPromise(readCheckouts)).toMatchObject([
+    { submissionId, state: 'placed', total: 2000 },
+  ]);
+  lostReplyAt = null;
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(source);
+        return runInDurableObject(source, aggregateIndex);
+      },
+      { timeout: 5000 },
+    )
+    .toBe(5);
+  const firstPlacementAttempt = deliveries.findIndex(
+    ({ command }) => command.commandName === 'placeOrder',
+  );
+  const firstReservation = deliveries[0];
+  expect(firstReservation).toMatchObject({
+    position: { sourceIndex: 3, operationIndex: 1 },
+    command: { commandName: 'reservePromotion' },
+  });
+  expect(firstPlacementAttempt).toBeGreaterThanOrEqual(2);
+  for (const delivery of deliveries.slice(0, firstPlacementAttempt)) {
+    expect(delivery).toEqual(firstReservation);
+  }
+  const placement = deliveries[firstPlacementAttempt];
+  if (!placement) expect.fail('Missing placement delivery');
+  expect(placement.position).toEqual({ sourceIndex: 4, operationIndex: 2 });
+  expect(JSON.parse(placement.command.payload)).toEqual({
+    userId: session.aggregateId,
+    cartId,
+    submissionId,
+    items: JSON.stringify(checkoutAttempt.items),
+    promotion: JSON.stringify(promotion),
+    maximumTotal: checkoutAttempt.maximumTotal,
+  });
+  const placementAttempts = deliveries.slice(firstPlacementAttempt);
+  expect(placementAttempts.length).toBeGreaterThanOrEqual(2);
+  for (const delivery of placementAttempts) {
+    expect(delivery).toEqual(placement);
+  }
+  expect(
+    (await source.executeCommand({ aggregateIndex: 5 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'finishCartSubmission',
+      origin: 'command',
+      kind: 'continuation',
+      sourceIndex: 4,
+      operationIndex: 2,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  expect(await Effect.runPromise(readBatches)).toMatchObject([
+    { id: submissionId, batch: null },
+  ]);
+  const checkouts = await Effect.runPromise(readCheckouts);
+  expect(checkouts).toMatchObject([
+    { submissionId, state: 'placed', total: 2000 },
+  ]);
+  expect(await Effect.runPromise(readOrders)).toMatchObject([
+    { checkoutId: checkouts[0]?.id, total: 2000 },
+  ]);
+  const executedPlacement = (
+    await destination.executeCommand({ serviceIndex: 3 })
+  ).result;
+  if (executedPlacement._tag !== 'Success') {
+    expect.fail('Missing placement evaluation');
+  }
+  expect(executedPlacement.success.outcome._tag).toBe('Success');
+  expect(executedPlacement.success.id).toBe(checkouts[0]?.decisionId);
+  expect(executedPlacement.success.id).toBe(finalized.get(3));
+  expect(
+    executedPlacement.success.operations.filter(
+      ({ operationName }) => operationName === 'external',
+    ),
+  ).toMatchObject([{ externalContractName: 'processExternalPayment' }]);
+}, 20_000);
+
+it('evaluates the frozen Shopping checkout after a denied reservation', async () => {
+  const {
+    api,
+    source,
+    destination,
+    session,
+    readBatches,
+    readCheckouts,
+    readOrders,
+    readReservations,
+  } = await openShoppingShopper();
+  const cartId = 'crt_orders';
+  const cartItemId = 'cit_socks';
+  const product = { id: 'prd_socks', name: 'Socks', price: 4000 } as const;
+  const promotion = {
+    promotion: 'half-off',
+    reservationId: 'prv_socks',
+  } as const;
+  const submissionId = 'csb_socks';
+
+  const createdProduct = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'createProduct',
+      payload: { ...product, description: 'A pair of socks' },
+    }),
+  );
+  expect(createdProduct._tag).toBe('Success');
+
+  // Keep a live hold for this cart so Marketplace denies its next reservation.
+  const prior = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'reservePromotion',
+      payload: {
+        userId: session.aggregateId,
+        cartId,
+        promotion: promotion.promotion,
+        reservationId: 'prv_existing',
+      },
+    }),
+  );
+  expect(prior._tag).toBe('Success');
+
+  const admission = await source.admitFromAggregateNode({
+    commands: [
+      {
+        commandName: 'addToCart',
+        payload: {
+          newCartId: cartId,
+          newCartItemId: cartItemId,
+          product: JSON.stringify(product),
+          quantity: 1,
+        },
+      },
+      { commandName: 'applyPromotion', payload: { cartId, ...promotion } },
+      {
+        commandName: 'checkout',
+        payload: {
+          cartId,
+          submissionId,
+          attempt: JSON.stringify({
+            items: [{ cartItemId, productId: product.id, quantity: 1 }],
+            promotion,
+            maximumTotal: 1500,
+          }),
+        },
+      },
+    ].map(({ commandName, payload }, index) => ({
+      ...session,
+      commandName,
+      payload: JSON.stringify(payload),
+      sessionIndex: index + 1,
+      pushIndex: index + 1,
+    })),
+  });
+  expect(admission.result._tag).toBe('Success');
+  const checkout = await source.executeCommand({ aggregateIndex: 3 });
+  expect(checkout.result).toMatchObject({
+    _tag: 'Success',
+    success: { outcome: { _tag: 'Success' } },
+  });
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(source);
+        return runInDurableObject(source, aggregateIndex);
+      },
+      { timeout: 5000 },
+    )
+    .toBe(4);
+  expect(await Effect.runPromise(readReservations)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'prv_existing', status: 'reserved' }),
+      expect.objectContaining({
+        id: promotion.reservationId,
+        status: 'denied',
+      }),
+    ]),
+  );
+
+  const reservation = (await destination.executeCommand({ serviceIndex: 3 }))
+    .result;
+  expect(reservation).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'reservePromotion',
+      sourceIndex: 2,
+      operationIndex: 1,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  const placement = (await destination.executeCommand({ serviceIndex: 4 }))
+    .result;
+  expect(placement).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'placeOrder',
+      sourceIndex: 3,
+      operationIndex: 2,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  if (placement._tag !== 'Success') expect.fail('Missing placement evaluation');
+  expect(
+    placement.success.operations.filter(
+      ({ operationName }) => operationName === 'external',
+    ),
+  ).toEqual([]);
+  expect(await Effect.runPromise(readCheckouts)).toMatchObject([
+    {
+      submissionId,
+      decisionId: placement.success.id,
+      state: 'refused',
+      total: 2000,
+      refusalReason: 'maximum-total-exceeded',
+    },
+  ]);
+  expect(await Effect.runPromise(readOrders)).toEqual([]);
+  expect(await Effect.runPromise(readBatches)).toMatchObject([
+    { id: submissionId, batch: null, submissionFailureId: null },
+  ]);
+}, 20_000);
+
+function marketplaceAdmissionRefusal(
+  destination: ServiceChain['key'],
+  delivery: Parameters<ServiceChain['admitFromAggregateChain']>[0],
+) {
+  return {
+    result: {
+      _tag: 'Success',
+      success: {
+        _tag: 'AdmissionRefused',
+        destination,
+        source: aggregateCommandProducer.address(delivery.source),
+        position: delivery.position,
+        command: delivery.command,
+        diagnostic: 'command-admission-grant-invalid',
+      },
+    },
+    telemetry: emptyTelemetryBatch(),
+  } as const;
+}
+
+it('resolves a definitive Shopping reservation admission refusal before placement', async () => {
+  const { api, source, destination, session, readCheckouts, readReservations } =
+    await openShoppingShopper();
+  const cartId = 'crt_orders';
+  const cartItemId = 'cit_socks';
+  const submissionId = 'csb_socks';
+  const product = { id: 'prd_socks', name: 'Socks', price: 4000 } as const;
+  const promotion = { promotion: 'half-off', reservationId: 'prv_socks' };
+  const createdProduct = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'createProduct',
+      payload: { ...product, description: 'A pair of socks' },
+    }),
+  );
+  expect(createdProduct._tag).toBe('Success');
+
+  const releaseReservation = Promise.withResolvers<void>();
+  const releasePlacement = Promise.withResolvers<void>();
+  const deliveries: Parameters<ServiceChain['admitFromAggregateChain']>[0][] =
+    [];
+  const refusals = captureAdmissionRefusals();
+  const admit = ServiceChain.prototype.admitFromAggregateChain;
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitFromAggregateChain',
+  ).mockImplementation(async function (this: ServiceChain, delivery) {
+    if (this.key.serviceName === 'marketplace') {
+      deliveries.push(delivery);
+      const { sourceIndex, operationIndex } = delivery.position;
+      if (
+        delivery.command.commandName === 'reservePromotion' &&
+        sourceIndex === 2 &&
+        operationIndex === 1
+      ) {
+        await releaseReservation.promise;
+        return marketplaceAdmissionRefusal(this.key, delivery);
+      }
+      if (delivery.command.commandName === 'placeOrder') {
+        // Hold admission while the test observes the preceding settlement.
+        await releasePlacement.promise;
+      }
+    }
+    return admit.call(this, delivery);
+  });
+
+  try {
+    const admission = await source.admitFromAggregateNode({
+      commands: [
+        {
+          commandName: 'addToCart',
+          payload: {
+            newCartId: cartId,
+            newCartItemId: cartItemId,
+            product: JSON.stringify(product),
+            quantity: 1,
+          },
+        },
+        { commandName: 'applyPromotion', payload: { cartId, ...promotion } },
+        {
+          commandName: 'checkout',
+          payload: {
+            cartId,
+            submissionId,
+            attempt: JSON.stringify({
+              items: [{ cartItemId, productId: product.id, quantity: 1 }],
+              promotion,
+              maximumTotal: 1500,
+            }),
+          },
+        },
+      ].map(({ commandName, payload }, index) => ({
+        ...session,
+        commandName,
+        payload: JSON.stringify(payload),
+        sessionIndex: index + 1,
+        pushIndex: index + 1,
+      })),
+    });
+    expect(admission.result._tag).toBe('Success');
+    expect(
+      (await source.executeCommand({ aggregateIndex: 3 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { outcome: { _tag: 'Success' } },
+    });
+    await expect.poll(() => deliveries.length).toBeGreaterThan(0);
+    expect(await runInDurableObject(source, readOperations)).toMatchObject([
+      { aggregateIndex: 2, operationIndex: 1, destinationOutcome: null },
+      { aggregateIndex: 3, operationIndex: 2, destinationOutcome: null },
+    ]);
+    expect(await Effect.runPromise(readCheckouts)).toEqual([]);
+
+    await runInDurableObject(destination, () => {
+      expect(deliveries).toMatchObject([
+        {
+          position: { sourceIndex: 2, operationIndex: 1 },
+          command: { commandName: 'reservePromotion' },
+        },
+      ]);
+      releaseReservation.resolve();
+    });
+    await expect.poll(() => deliveries.length).toBe(2);
+    expect(deliveries[1]).toMatchObject({
+      position: { sourceIndex: 3, operationIndex: 2 },
+      command: { commandName: 'placeOrder' },
+    });
+    const operations = await runInDurableObject(source, readOperations);
+    const reservation = operations.find(
+      ({ operationIndex }) => operationIndex === 1,
+    );
+    expect([undefined, JSON.stringify({ _tag: 'AdmissionRefused' })]).toContain(
+      reservation?.destinationOutcome,
+    );
+    expect(operations.at(-1)).toMatchObject({
+      aggregateIndex: 3,
+      operationIndex: 2,
+      destinationOutcome: null,
+    });
+  } finally {
+    await runInDurableObject(destination, () => {
+      releaseReservation.resolve();
+      releasePlacement.resolve();
+    });
+  }
+
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(source);
+      return runInDurableObject(source, readOperations);
+    })
+    .toEqual([]);
+  expect(refusals).toMatchObject([
+    {
+      payload: {
+        sourceIndex: 2,
+        operationIndex: 1,
+        destinationCommandName: 'reservePromotion',
+        refusalCode: 'command-admission-grant-invalid',
+      },
+    },
+  ]);
+  expect(await Effect.runPromise(readReservations)).toEqual([]);
+  const placement = (await destination.executeCommand({ serviceIndex: 2 }))
+    .result;
+  expect(placement).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'placeOrder',
+      sourceIndex: 3,
+      operationIndex: 2,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  if (placement._tag !== 'Success') expect.fail('Missing placement evaluation');
+  expect(await Effect.runPromise(readCheckouts)).toMatchObject([
+    { submissionId, decisionId: placement.success.id, state: 'refused' },
+  ]);
+}, 20_000);
+
+it('retains a retryable Shopping batch after a definitive placement admission refusal', async () => {
+  const {
+    api,
+    source,
+    destination,
+    session,
+    readBatches,
+    readCheckouts,
+    readOrders,
+  } = await openShoppingShopper();
+  const cartId = 'crt_orders';
+  const cartItemId = 'cit_socks';
+  const submissionId = 'csb_socks';
+  const product = { id: 'prd_socks', name: 'Socks', price: 4000 } as const;
+  const attempt = {
+    items: [{ cartItemId, productId: product.id, quantity: 1 }],
+    promotion: null,
+    maximumTotal: 1500,
+  };
+  const createdProduct = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'createProduct',
+      payload: { ...product, description: 'A pair of socks' },
+    }),
+  );
+  expect(createdProduct._tag).toBe('Success');
+
+  const placements: Parameters<ServiceChain['admitFromAggregateChain']>[0][] =
+    [];
+  const admit = ServiceChain.prototype.admitFromAggregateChain;
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitFromAggregateChain',
+  ).mockImplementation(async function (this: ServiceChain, delivery) {
+    if (
+      this.key.serviceName === 'marketplace' &&
+      delivery.command.commandName === 'placeOrder'
+    ) {
+      placements.push(delivery);
+      const { sourceIndex, operationIndex } = delivery.position;
+      if (sourceIndex === 2 && operationIndex === 2) {
+        return marketplaceAdmissionRefusal(this.key, delivery);
+      }
+    }
+    return admit.call(this, delivery);
+  });
+
+  const admission = await source.admitFromAggregateNode({
+    commands: [
+      {
+        commandName: 'addToCart',
+        payload: {
+          newCartId: cartId,
+          newCartItemId: cartItemId,
+          product: JSON.stringify(product),
+          quantity: 1,
+        },
+      },
+      {
+        commandName: 'checkout',
+        payload: { cartId, submissionId, attempt: JSON.stringify(attempt) },
+      },
+    ].map(({ commandName, payload }, index) => ({
+      ...session,
+      commandName,
+      payload: JSON.stringify(payload),
+      sessionIndex: index + 1,
+      pushIndex: index + 1,
+    })),
+  });
+  expect(admission.result._tag).toBe('Success');
+  const checkout = (await source.executeCommand({ aggregateIndex: 2 })).result;
+  if (checkout._tag !== 'Success') expect.fail('Missing checkout evaluation');
+  expect(checkout.success.outcome._tag).toBe('Success');
+
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(source);
+      return runInDurableObject(source, readOperations);
+    })
+    .toEqual([]);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(3);
+  const continuation = (await source.executeCommand({ aggregateIndex: 3 }))
+    .result;
+  expect(continuation).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'finishCartSubmission',
+      kind: 'continuation',
+      origin: 'command',
+      sourceIndex: 2,
+      operationIndex: 2,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  if (continuation._tag !== 'Success') {
+    expect.fail('Missing User failure continuation');
+  }
+  const failureId = continuation.success.id;
+  expect(failureId).not.toBe(checkout.success.id);
+  expect(JSON.parse(continuation.success.payload!)).toEqual({
+    payload: {
+      userId: session.aggregateId,
+      cartId,
+      submissionId,
+      ...attempt,
+      items: JSON.stringify(attempt.items),
+    },
+    outcome: { _tag: 'AdmissionRefused' },
+  });
+  const failedBatches = await Effect.runPromise(readBatches);
+  expect(failedBatches).toMatchObject([
+    { id: submissionId, cartId, submissionFailureId: failureId },
+  ]);
+  expect(failedBatches[0]?.batch).toEqual(attempt);
+  expect(placements).toMatchObject([
+    { position: { sourceIndex: 2, operationIndex: 2 } },
+  ]);
+  expect(await runInDurableObject(destination, serviceIndex)).toBe(1);
+  expect(await Effect.runPromise(readCheckouts)).toEqual([]);
+  expect(await Effect.runPromise(readOrders)).toEqual([]);
+  expect(
+    await runInDurableObject(destination, ({ db, schema }) => ({
+      pending: db.select().from(schema.pendingExternalOperations).all(),
+      outbox: db.select().from(schema.externalOperationOutbox).all(),
+      progress: db.select().from(schema.externalInvocationProgress).all(),
+    })),
+  ).toEqual({ pending: [], outbox: [], progress: [] });
+
+  const retry = await source.admitFromAggregateNode({
+    commands: [
+      {
+        ...session,
+        commandName: 'checkout',
+        sessionIndex: 3,
+        pushIndex: 3,
+        payload: JSON.stringify({
+          cartId,
+          submissionId,
+          attempt: JSON.stringify({ retryOf: failureId }),
+        }),
+      },
+    ],
+  });
+  expect(retry.result._tag).toBe('Success');
+  expect(
+    (await source.executeCommand({ aggregateIndex: 4 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { outcome: { _tag: 'Success' } },
+  });
+  await expect
+    .poll(async () => {
+      await runDurableObjectAlarm(source);
+      return runInDurableObject(source, aggregateIndex);
+    })
+    .toBe(5);
+  expect(await Effect.runPromise(readCheckouts)).toMatchObject([
+    { submissionId, state: 'refused', refusalReason: 'maximum-total-exceeded' },
+  ]);
+  expect(placements).toMatchObject([
+    { position: { sourceIndex: 2, operationIndex: 2 } },
+    { position: { sourceIndex: 4, operationIndex: 1 } },
+  ]);
+  expect(placements[1]?.command.payload).toBe(placements[0]?.command.payload);
+  expect(
+    (await source.executeCommand({ aggregateIndex: 5 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'finishCartSubmission',
+      outcome: { _tag: 'Success' },
+    },
+  });
+  expect(await Effect.runPromise(readBatches)).toMatchObject([
+    { id: submissionId, batch: null, submissionFailureId: null },
+  ]);
+}, 20_000);
 
 // 1. Pause two submissions after validation. 2. Admit and compact a competing push.
-// 3. Resolve the exact retry and roll back the conflicting page. 4. Leave a defect pending.
-it('resolves concurrent retries across compaction and leaves an execution defect pending', async () => {
+// 3. Resolve the exact retry and roll back the conflicting page. 4. Finalize an authored failure.
+it('resolves concurrent retries across compaction and finalizes an authored program failure', async () => {
   const source = await openAccount('acc_actor_failure');
   const actorCommand = {
-    commandName: 'failActorCommand',
+    commandName: 'recordActorNote',
     contractVersion: 1,
-    payload: JSON.stringify({ note: 'aggregate failure' }),
+    payload: JSON.stringify({ note: '' }),
     ...accountV1Address,
     aggregateId: 'acc_actor_failure',
     kind: 'actor' as const,
@@ -1018,19 +2609,18 @@ it('resolves concurrent retries across compaction and leaves an execution defect
   ).toMatchObject({ failure: { code: 'node-admission-conflict' } });
   expect(await runInDurableObject(source, readAdmission)).toEqual(compacted);
   // 4. The next position can still be admitted independently of execution.
-  const defect = {
+  const throwingCommand = {
     ...actorCommand,
     payload: JSON.stringify({ note: 'throw' }),
     sessionIndex: 2,
     pushIndex: 2,
   };
-  expect(
-    (
-      await source.admitFromAggregateNode({
-        commands: [actorCommand, defect],
-      })
-    ).result,
-  ).toEqual({
+  const admission = (
+    await source.admitFromAggregateNode({
+      commands: [actorCommand, throwingCommand],
+    })
+  ).result;
+  expect(admission).toEqual({
     _tag: 'Success',
     success: [
       { _tag: 'Admitted', id: expect.stringMatching(/^cmd_account_/) },
@@ -1054,27 +2644,61 @@ it('resolves concurrent retries across compaction and leaves an execution defect
   expect((await runInDurableObject(source, readAdmission)).nodes).toMatchObject(
     [{ nodeId: actorCommand.nodeId, lastPushIndex: 2 }],
   );
-  expect((await source.executeCommandsThrough(2)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'aggregate-original-execution-defect' },
-  });
-  expect(
-    (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
-  ).toMatchObject({
+  if (admission._tag !== 'Success') expect.fail('Expected both admissions');
+  const admitted = admission.success[1];
+  if (admitted?._tag !== 'Admitted') expect.fail('Expected the next admission');
+  const position = { aggregateIndex: 2 };
+  const evaluation = (await source.executeCommand(position)).result;
+  expect(evaluation).toMatchObject({
     _tag: 'Success',
-    success: { id: expect.stringMatching(/^cmd_account_/), outcome: null },
+    success: {
+      ...position,
+      id: admitted.id,
+      operations: [],
+      outcome: {
+        _tag: 'Failure',
+        failure: { code: 'contract-program-failed' },
+        finalizedAt: expect.any(Date),
+      },
+    },
+  });
+  if (evaluation._tag !== 'Success') expect.fail('Expected an evaluation');
+  expect((await source.getAggregateCommand(position)).result).toMatchObject({
+    _tag: 'Success',
+    success: { id: admitted.id, outcome: evaluation.success.outcome },
   });
 }, 20_000);
 
-it('keeps an Aggregate operation pending when the destination receives a different address', async () => {
+it('settles an Aggregate operation after an exact refusal and retries a rolled back append', async () => {
   const source = await openAccount('acc_admission_handler');
   const refusals = captureAdmissionRefusals();
   const admit = ServiceChain.prototype.admitFromAggregateChain;
+  const releaseExactReply = Promise.withResolvers<void>();
   let replied = false;
+  let refuseExactOperation = false;
+  let exactRefusals = 0;
   vi.spyOn(
     ServiceChain.prototype,
     'admitFromAggregateChain',
   ).mockImplementation(async function (this: ServiceChain, props) {
+    if (refuseExactOperation) {
+      exactRefusals += 1;
+      await releaseExactReply.promise;
+      return {
+        result: {
+          _tag: 'Success',
+          success: {
+            _tag: 'AdmissionRefused',
+            destination: this.key,
+            source: aggregateCommandProducer.address(props.source),
+            position: props.position,
+            command: props.command,
+            diagnostic: 'command-admission-grant-invalid',
+          },
+        },
+        telemetry: emptyTelemetryBatch(),
+      };
+    }
     const reply = await admit.call(this, {
       ...props,
       command: { ...props.command, serviceName: 'wrong-service' },
@@ -1087,10 +2711,9 @@ it('keeps an Aggregate operation pending when the destination receives a differe
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_admission_handler' }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...accountV1Address,
       aggregateId: 'acc_admission_handler',
     },
@@ -1110,12 +2733,69 @@ it('keeps an Aggregate operation pending when the destination receives a differe
   expect(
     (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
   ).toEqual({ _tag: 'Success', success: null });
+
+  refuseExactOperation = true;
+  await evictDurableObject(source);
+  const alarm = runDurableObjectAlarm(source);
+  try {
+    await expect.poll(() => exactRefusals).toBe(1);
+    await runInDurableObject(source, ({ db }) => {
+      db.run(
+        sql`CREATE TRIGGER block_refused_child BEFORE DELETE ON commandOperationOutbox BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+      );
+    });
+  } finally {
+    releaseExactReply.resolve();
+  }
+  await alarm;
+  await expect
+    .poll(() => runInDurableObject(source, readOperations))
+    .toMatchObject([
+      { destinationOutcome: JSON.stringify({ _tag: 'AdmissionRefused' }) },
+    ]);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(1);
+  await runInDurableObject(source, ({ db }) => {
+    db.run(sql`DROP TRIGGER block_refused_child`);
+  });
+  await evictDurableObject(source);
+  await runDurableObjectAlarm(source);
+  await expect.poll(() => runInDurableObject(source, aggregateIndex)).toBe(2);
+  const child = (await source.executeCommand({ aggregateIndex: 2 })).result;
+  if (child._tag !== 'Success') expect.fail('Missing Aggregate continuation');
+  expect(child.success).toMatchObject({
+    id: expect.stringMatching(/^cmd_account_/u),
+    commandName: 'completeAggregateReservation',
+    sourceIndex: 1,
+    operationIndex: 0,
+    aggregateIndex: 2,
+    declaration: {
+      commandName: 'dispatchWithContinuation',
+      operationKey: 'reserve',
+    },
+  });
+  expect(JSON.parse(child.success.payload!)).toEqual({
+    payload: { reservationId: 'rsv_admission_handler', expiresAt: 60_000 },
+    outcome: { _tag: 'AdmissionRefused' },
+  });
+  await runDurableObjectAlarm(source);
+  expect(await runInDurableObject(source, readOperations)).toEqual([]);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(2);
+  expect(
+    await runInDurableObject(serviceChain('reservations'), serviceIndex),
+  ).toBe(0);
+  expect(exactRefusals).toBe(1);
 }, 20_000);
 
-it('logs and consumes a final Service admission refusal without running the continuation', async () => {
+it('admits one Service continuation after an exact pre-admission refusal and append rollback', async () => {
   const source = serviceChain('dispatcher');
   const refusals = captureAdmissionRefusals();
   const admit = ServiceChain.prototype.admitFromServiceChain;
+  await source.awaitStartup();
+  await runInDurableObject(source, ({ db }) => {
+    db.run(
+      sql`CREATE TRIGGER block_refused_child BEFORE DELETE ON commandOperationOutbox BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+    );
+  });
   let attempts = 0;
   vi.spyOn(ServiceChain.prototype, 'admitFromServiceChain').mockImplementation(
     async function (this: ServiceChain, props) {
@@ -1147,10 +2827,9 @@ it('logs and consumes a final Service admission refusal without running the cont
         reservationId: 'rsv_refused',
         expiresAt: 60000,
       }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...dispatcherV1Address,
     },
   });
@@ -1175,12 +2854,46 @@ it('logs and consumes a final Service admission refusal without running the cont
         },
       },
     ]);
-  expect(await runInDurableObject(source, readOperations)).toEqual([]);
-  expect((await source.getServiceCommand({ serviceIndex: 2 })).result).toEqual({
-    _tag: 'Success',
-    success: null,
+  await expect
+    .poll(() => runInDurableObject(source, readOperations))
+    .toMatchObject([
+      {
+        serviceIndex: 1,
+        operationIndex: 0,
+        destinationOutcome: JSON.stringify({ _tag: 'AdmissionRefused' }),
+      },
+    ]);
+  expect(await runInDurableObject(source, serviceIndex)).toBe(1);
+  await runInDurableObject(source, ({ db }) => {
+    db.run(sql`DROP TRIGGER block_refused_child`);
+  });
+  await evictDurableObject(source);
+  await runDurableObjectAlarm(source);
+  await expect.poll(() => runInDurableObject(source, serviceIndex)).toBe(2);
+  const child = (await source.executeCommand({ serviceIndex: 2 })).result;
+  if (child._tag !== 'Success') expect.fail('Missing continuation');
+  expect(child.success).toMatchObject({
+    id: expect.stringMatching(/^cmd_dispatcher_/u),
+    serviceIndex: 2,
+    sourceIndex: 1,
+    operationIndex: 0,
+    kind: 'continuation',
+    origin: 'command',
+    declaration: {
+      commandName: 'dispatchWithContinuation',
+      extension: true,
+      operationKey: 'reserveWithOffset',
+    },
+    commandName: 'completeExtendedReservation',
+    outcome: { _tag: 'Success', success: null },
+  });
+  expect(JSON.parse(child.success.payload!)).toEqual({
+    payload: { reservationId: 'rsv_refused', expiresAt: 60_000 },
+    outcome: { _tag: 'AdmissionRefused' },
   });
   await runDurableObjectAlarm(source);
+  expect(await runInDurableObject(source, readOperations)).toEqual([]);
+  expect(await runInDurableObject(source, serviceIndex)).toBe(2);
   expect(
     await runInDurableObject(serviceChain('reservations'), serviceIndex),
   ).toBe(0);
@@ -1238,10 +2951,9 @@ it('logs independent admission refusals from an Aggregate source', async () => {
         expiresAt: 60000,
         aggregateId: 'acc_destination',
       }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...accountV1Address,
       aggregateId: 'acc_source',
     },
@@ -1289,100 +3001,161 @@ it('logs independent admission refusals from an Aggregate source', async () => {
   expect(await runInDurableObject(source, readOperations)).toEqual([]);
 }, 20_000);
 
-it('orders Service admissions through outcome retention while other destinations and rolled-back continuations progress independently', async () => {
-  const source = serviceChain('dispatcher');
-  const destination = serviceChain('reservations');
-  const other = await openAccount('acc_destination');
-  const serviceAdmission = ServiceChain.prototype.admitFromServiceChain;
-  const attempts: number[] = [];
-  let loseReply = true;
-  vi.spyOn(ServiceChain.prototype, 'admitFromServiceChain').mockImplementation(
-    async function (this: ServiceChain, props) {
+it.each([
+  { scenario: 'a lost reply', code: null },
+  { scenario: 'a stale position', code: 'recorded-command-position-stale' },
+  {
+    scenario: 'a conflicting reply',
+    code: 'service-recorded-command-conflict',
+  },
+] as const)(
+  'recovers the assigned Service command after $scenario while another destination progresses',
+  async ({ code }) => {
+    const source = serviceChain('dispatcher');
+    const destination = serviceChain('reservations');
+    const other = await openAccount('acc_destination');
+    const serviceAdmission = ServiceChain.prototype.admitFromServiceChain;
+    const attempts: number[] = [];
+    let uncertain = true;
+    vi.spyOn(
+      ServiceChain.prototype,
+      'admitFromServiceChain',
+    ).mockImplementation(async function (this: ServiceChain, props) {
       attempts.push(props.position.sourceIndex);
       const reply = await serviceAdmission.call(this, props);
-      if (loseReply && props.position.sourceIndex === 1) {
-        throw new Error('Lost admission reply after commit');
-      }
-      return reply;
-    },
-  );
-  for (const [commandName, payload] of [
-    ['dispatchWithContinuation', { reservationId: 'rsv_first', expiresAt: -2 }],
-    [
-      'dispatchWork',
-      {
-        reservationId: 'rsv_second',
-        expiresAt: 60_000,
-        aggregateId: 'acc_destination',
-      },
-    ],
-  ] as const) {
-    const result = await source.admitDirectCommand({
-      command: {
-        kind: 'actor',
-        origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
-        ...dispatcherV1Address,
-        contractVersion: 1,
-        commandName,
-        payload: JSON.stringify(payload),
-      },
+      if (!uncertain || props.position.sourceIndex !== 1) return reply;
+      if (code === null) throw new Error('Lost admission reply after commit');
+      return {
+        result: {
+          _tag: 'Failure',
+          failure: await Effect.runPromise(
+            encodeError(makeZerospinError(code)),
+          ),
+        },
+        telemetry: emptyTelemetryBatch(),
+      };
     });
-    expect(result.result._tag).toBe('Success');
-  }
-  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
-  await runDurableObjectAlarm(source);
-  // The first admission commits even though the dispatcher loses its reply.
-  await expect
-    .poll(() => runInDurableObject(destination, serviceIndex))
-    .toBe(1);
-  await runDurableObjectAlarm(source);
-  await expect.poll(() => runInDurableObject(other, aggregateIndex)).toBe(1);
-  expect(attempts).toEqual([1]);
-  expect((await destination.executeCommandsThrough(1)).result._tag).toBe(
-    'Success',
-  );
-  await runDurableObjectAlarm(destination);
-  await expect
-    .poll(() => runInDurableObject(destination, readCommands))
-    .toEqual([]);
-  await evictDurableObject(destination);
-  await evictDurableObject(source);
-  await source.awaitStartup();
-  await runInDurableObject(source, ({ db }) => {
-    db.run(
-      sql`CREATE TRIGGER block_first_child BEFORE DELETE ON commandOperationOutbox WHEN OLD.serviceIndex = 1 BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+    for (const [commandName, payload] of [
+      [
+        'dispatchWithContinuation',
+        { reservationId: 'rsv_first', expiresAt: -2 },
+      ],
+      [
+        'dispatchWork',
+        {
+          reservationId: 'rsv_second',
+          expiresAt: 60_000,
+          aggregateId: 'acc_destination',
+        },
+      ],
+    ] as const) {
+      const result = await source.admitDirectCommand({
+        command: {
+          kind: 'system',
+          origin: 'system',
+
+          ...dispatcherV1Address,
+          contractVersion: 1,
+          commandName,
+          payload: JSON.stringify(payload),
+        },
+      });
+      expect(result.result._tag).toBe('Success');
+    }
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
     );
-  });
-  loseReply = false;
-  await runDurableObjectAlarm(source);
-  await expect
-    .poll(() => runInDurableObject(source, readOperations))
-    .toMatchObject([
-      { serviceIndex: 1, destinationOutcome: expect.any(String) },
-    ]);
-  expect(attempts).toEqual([1, 1, 2]);
-  expect(
-    await runInDurableObject(destination, ({ db, schema }) =>
-      db.select().from(schema.recordedCommandCheckpoints).all(),
-    ),
-  ).toMatchObject([{ sourceIndex: 2, operationIndex: 0, destinationIndex: 2 }]);
-  await runInDurableObject(source, ({ db }) => {
-    db.run(sql`DROP TRIGGER block_first_child`);
-  });
-  await evictDurableObject(source);
-  await runDurableObjectAlarm(source);
-  await expect
-    .poll(
-      async () => (await source.getServiceCommand({ serviceIndex: 3 })).result,
-    )
-    .toMatchObject({
-      _tag: 'Success',
-      success: { commandName: 'recordReservationRefusal' },
+    await runDurableObjectAlarm(source);
+    // The first admission commits before the dispatcher receives an uncertain reply.
+    await expect
+      .poll(() => runInDurableObject(destination, serviceIndex))
+      .toBe(1);
+    await runDurableObjectAlarm(source);
+    await expect.poll(() => runInDurableObject(other, aggregateIndex)).toBe(1);
+    expect(attempts).toEqual([1]);
+    expect(await runInDurableObject(source, serviceIndex)).toBe(2);
+    await expect
+      .poll(() => runInDurableObject(source, readOperations))
+      .toMatchObject([
+        { serviceIndex: 1, operationIndex: 0, destinationOutcome: null },
+        { serviceIndex: 2, operationIndex: 0, destinationOutcome: null },
+      ]);
+    const assignment = (
+      await destination.getServiceCommand({ serviceIndex: 1 })
+    ).result;
+    if (assignment._tag !== 'Success' || assignment.success === null) {
+      expect.fail('Destination did not retain the first assignment');
+    }
+    expect((await destination.executeCommandsThrough(1)).result._tag).toBe(
+      'Success',
+    );
+    await runDurableObjectAlarm(destination);
+    await expect
+      .poll(() => runInDurableObject(destination, readCommands))
+      .toEqual([]);
+    await evictDurableObject(destination);
+    await evictDurableObject(source);
+    await source.awaitStartup();
+    await runInDurableObject(source, ({ db }) => {
+      db.run(
+        sql`CREATE TRIGGER block_first_child BEFORE DELETE ON commandOperationOutbox WHEN OLD.serviceIndex = 1 BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+      );
     });
-  expect(attempts).toEqual([1, 1, 2]);
-}, 20_000);
+    uncertain = false;
+    await runDurableObjectAlarm(source);
+    await expect
+      .poll(() => runInDurableObject(source, readOperations))
+      .toMatchObject([
+        { serviceIndex: 1, destinationOutcome: expect.any(String) },
+      ]);
+    expect(attempts).toEqual([1, 1, 2]);
+    expect(await runInDurableObject(source, serviceIndex)).toBe(2);
+    expect(
+      await runInDurableObject(destination, ({ db, schema }) =>
+        db.select().from(schema.recordedCommandCheckpoints).all(),
+      ),
+    ).toMatchObject([
+      { sourceIndex: 2, operationIndex: 0, destinationIndex: 2 },
+    ]);
+    await runInDurableObject(source, ({ db }) => {
+      db.run(sql`DROP TRIGGER block_first_child`);
+    });
+    await evictDurableObject(source);
+    await runDurableObjectAlarm(source);
+    await expect
+      .poll(
+        async () =>
+          (await source.getServiceCommand({ serviceIndex: 3 })).result,
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          id: expect.stringMatching(/^cmd_dispatcher_/u),
+          serviceIndex: 3,
+          sourceIndex: 1,
+          operationIndex: 0,
+          commandName: 'completeReservation',
+        },
+      });
+    const child = (await source.executeCommand({ serviceIndex: 3 })).result;
+    if (child._tag !== 'Success') expect.fail('Missing recovered continuation');
+    const original = (await destination.executeCommand({ serviceIndex: 1 }))
+      .result;
+    if (original._tag !== 'Success') expect.fail('Missing original evaluation');
+    expect(original.success.id).toBe(assignment.success.id);
+    expect(child.success.id).not.toBe(original.success.id);
+    expect(JSON.parse(child.success.payload!)).toEqual({
+      payload: { reservationId: 'rsv_first', expiresAt: -2 },
+      outcome: Schema.encodeSync(CommandOutcomeSchema)(
+        original.success.outcome,
+      ),
+    });
+    expect(await runInDurableObject(source, readOperations)).toEqual([]);
+    expect(await runInDurableObject(source, serviceIndex)).toBe(3);
+    expect(attempts).toEqual([1, 1, 2]);
+  },
+  20_000,
+);
 
 function loseCommittedReply<
   CHAIN,
@@ -1482,10 +3255,8 @@ it.each(dispatchers)(
         expiresAt: -2,
         aggregateId: 'acc_destination',
       }),
-      kind: 'actor' as const,
+      kind: 'system' as const,
       origin: 'system' as const,
-      actorName: 'system' as const,
-      actorVersion: 1,
     };
 
     const { dispatcher, origin, read, producer } = await open();
@@ -1640,10 +3411,9 @@ it.each(dispatchers)(
     const parent = {
       commandName: 'dispatchWork',
       contractVersion: 1,
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       payload: JSON.stringify({
         reservationId: 'rsv_refusal',
         expiresAt: -1,
@@ -1732,7 +3502,7 @@ it.each([
   },
   {
     field: 'unknown contract',
-    code: 'command-admission-contract-unavailable',
+    code: 'command-admission-grant-invalid',
     changed: { commandName: 'unregistered' },
   },
   {
@@ -1745,7 +3515,7 @@ it.each([
     field: 'excess payload',
     changed: {
       actorName: 'failure',
-      commandName: 'failActorCommand',
+      commandName: 'recordActorNote',
       payload: '{"note":"valid","extra":true}',
     },
   },
@@ -1753,7 +3523,7 @@ it.each([
     field: 'missing payload field',
     changed: {
       actorName: 'failure',
-      commandName: 'failActorCommand',
+      commandName: 'recordActorNote',
       payload: '{}',
     },
   },
@@ -1921,7 +3691,7 @@ it.each([
   [
     'missing contract',
     { pushIndex: 2, commandName: 'unknown' },
-    'command-admission-contract-unavailable',
+    'command-admission-grant-invalid',
   ],
   [
     'wrong grant',
@@ -2050,7 +3820,7 @@ it('proves an ungranted Aggregate operation only for the addressed producer', as
     position: { sourceIndex: 7, operationIndex: 3 },
     command: {
       ...receive,
-      commandName: 'failActorCommand',
+      commandName: 'recordActorNote',
       payload: JSON.stringify({ note: 'ungranted operation' }),
     },
   };
@@ -2198,4 +3968,167 @@ it.each([
     failure: { code: 'aggregate-recorded-command-conflict' },
   });
   expect(await runInDurableObject(chain, admission)).toEqual(before);
+});
+
+it('rejects a changed Service continuation operation before writing the confirmation', async () => {
+  const source = serviceChain('dispatcher');
+  const key = { systemId: getInstanceSystemId(), ...dispatcherV1Address };
+  const repo = await Effect.runPromise(getServiceVersionRepo({ key }));
+  await source.awaitStartup();
+  // Drain the parent once and hold the admitted child before automatic execution.
+  const tick = ServiceChain.prototype.onAlarm;
+  const alarms = vi
+    .spyOn(ServiceChain.prototype, 'onAlarm')
+    .mockResolvedValue(undefined);
+  const submission = await source.admitDirectCommand({
+    command: {
+      ...dispatcherV1Address,
+      commandName: 'dispatchWithContinuation',
+      contractVersion: 1,
+      payload: JSON.stringify({ reservationId: 'rsv_one', expiresAt: 10 }),
+      kind: 'system',
+      origin: 'system',
+    },
+  });
+  expect(submission.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await runInDurableObject(source, instance => tick.call(instance));
+  await expect.poll(() => runInDurableObject(source, serviceIndex)).toBe(2);
+  const pending = (await source.getServiceCommand({ serviceIndex: 2 })).result;
+  if (
+    pending._tag !== 'Success' ||
+    pending.success?.kind !== 'continuation' ||
+    pending.success.origin !== 'command'
+  ) {
+    expect.fail('Missing continuation');
+  }
+  expect(pending.success.outcome).toBeNull();
+  const worker = env[getOwnerReleaseBindingName(key)]!;
+  const deliver: IOriginalDeliveryWorker['deliverServiceCommands'] =
+    Reflect.get(worker, 'deliverServiceCommands');
+  const reply = await deliver(key, [{ ...pending.success, operationIndex: 1 }]);
+  expect(
+    await repo.getRepoTableRows({
+      tableName: getTableName(confirmationV1.drizzleSchema),
+    }),
+  ).toMatchObject({ result: { success: { rows: [] } } });
+  expect(
+    await repo.getRepoTableRows({ tableName: 'materializationHead' }),
+  ).toMatchObject({
+    result: { success: { rows: [{ serviceIndex: 1 }] } },
+  });
+  expect(reply.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-command-identity-mismatch' },
+  });
+  // Hold a valid delivery between checking the head and reading the admitted
+  // input. A concurrent original can finalize the Chain position in that gap.
+  const readAdmitted = ServiceChain.prototype.getServiceCommand;
+  const finishRead = Promise.withResolvers<void>();
+  using reads = vi
+    .spyOn(ServiceChain.prototype, 'getServiceCommand')
+    .mockImplementationOnce(async function (this: ServiceChain, props) {
+      await finishRead.promise;
+      return readAdmitted.call(this, props);
+    });
+  const racing = deliver(key, [pending.success]);
+  try {
+    await expect.poll(() => reads.mock.calls.length).toBe(1);
+    const original = await source.executeCommand({ serviceIndex: 2 });
+    if (original.result._tag !== 'Success') {
+      expect.fail('Expected original continuation');
+    }
+    expect(original.result.success).toMatchObject({
+      operations: [{ resourceId: 'cnf_rsv_one' }],
+      operationIndex: 0,
+      sourceIndex: 1,
+    });
+    finishRead.resolve();
+    expect((await racing).result).toMatchObject({
+      _tag: 'Success',
+      success: [original.result.success],
+    });
+  } finally {
+    finishRead.resolve();
+    alarms.mockRestore();
+  }
+});
+
+it('rejects a changed Aggregate continuation parent before advancing the materialization head', async () => {
+  const source = await openAccount('acc_probe');
+  const key = {
+    systemId: getInstanceSystemId(),
+    ...accountV1Address,
+    aggregateId: 'acc_probe',
+  };
+  const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  // Drain the parent once and hold the admitted child before automatic execution.
+  const tick = AggregateChain.prototype.onAlarm;
+  const alarms = vi
+    .spyOn(AggregateChain.prototype, 'onAlarm')
+    .mockResolvedValue(undefined);
+  const baseCommand = {
+    ...accountV1Address,
+    aggregateId: 'acc_probe',
+    contractVersion: 1,
+    kind: 'system',
+    origin: 'system',
+  } as const;
+  expect(
+    (
+      await source.admitDirectCommand({
+        command: {
+          ...baseCommand,
+          commandName: 'receiveCommand',
+          payload: '{}',
+        },
+      })
+    ).result._tag,
+  ).toBe('Success');
+  const submission = await source.admitDirectCommand({
+    command: {
+      ...baseCommand,
+      commandName: 'dispatchWithContinuation',
+      payload: JSON.stringify({ reservationId: 'rsv_one' }),
+    },
+  });
+  expect(submission.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
+  await runInDurableObject(source, instance => tick.call(instance));
+  await expect.poll(() => runInDurableObject(source, aggregateIndex)).toBe(3);
+  const pending = (await source.getAggregateCommand({ aggregateIndex: 3 }))
+    .result;
+  if (
+    pending._tag !== 'Success' ||
+    pending.success?.kind !== 'continuation' ||
+    pending.success.origin !== 'command'
+  ) {
+    expect.fail('Missing continuation');
+  }
+  expect(pending.success.outcome).toBeNull();
+  const reply = await repo.deliverCommands([
+    { ...pending.success, sourceIndex: 1 },
+  ]);
+  expect(
+    await repo.getRepoTableRows({ tableName: 'materializationHead' }),
+  ).toMatchObject({
+    result: { success: { rows: [{ aggregateIndex: 2 }] } },
+  });
+  expect(reply.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-command-identity-mismatch' },
+  });
+  alarms.mockRestore();
+  const original = await source.executeCommand({ aggregateIndex: 3 });
+  if (original.result._tag !== 'Success') {
+    expect.fail('Expected original continuation');
+  }
+  expect(original.result.success).toMatchObject({
+    operationIndex: 0,
+    sourceIndex: 2,
+  });
+  expect((await repo.deliverCommands([pending.success])).result).toMatchObject({
+    _tag: 'Success',
+    success: [original.result.success],
+  });
 });

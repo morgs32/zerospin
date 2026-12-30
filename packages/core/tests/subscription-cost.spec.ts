@@ -284,19 +284,24 @@ describe('Subscription cost', () => {
    */
   it.effect('Standalone drain skips the completed push prefix', () =>
     Effect.gen(function* () {
-      // 1 — An empty contract isolates the cost of finding and retaining each final.
+      // 1 — Each original creates one draft and retains one final outcome.
       const record = makeContract({
         definition: defineAggregateContract('record'),
         version: 1,
-        payload: {},
-        program: () => Effect.void,
+        payload: { id: primitives.id({ abbreviation: 'dft' }) },
+        operations: { create: models.draft.operations.create },
+        program: ({ payload, operations }) =>
+          operations.create({
+            resourceId: payload.id,
+            attributes: { subject: 'Draft' },
+          }),
       });
       const definition = makeAggregateSessionDefinition<ISystem>()({
         identity: makeIdentity({ userId: primitives.text() }),
         systemName: 'standalone',
         ...aggregate,
         ...actor,
-        models: {},
+        models: { draft: models.draft },
         contracts: { record },
       });
       const {
@@ -365,7 +370,7 @@ describe('Subscription cost', () => {
             commandName: 'record',
             contractVersion: 1,
             claims,
-            payload: '{}',
+            payload: JSON.stringify({ id: `dft_${sessionIndex}` }),
             stagingOutcome: {
               result: null,
               completedAt: new Date(0).toISOString(),

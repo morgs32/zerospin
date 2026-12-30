@@ -3,61 +3,23 @@ import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { primitives } from '@zerospin/shapes';
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { reservationService } from '../declarations/services/reservationService.ts';
 
+import { completeExtendedReservation } from './completeExtendedReservationV1.ts';
 import { completeReservation } from './completeReservationV1.ts';
 import { confirmReservation } from './confirmReservationV1.ts';
-import { recordReservationRefusal } from './recordReservationRefusalV1.ts';
 
-export const offsetPayloadBuildPrefix = 'chain-delivery/offset-payload-build/';
 const reserve = makeCommandOperation({
   destination: { service: reservationService, version: 2 },
   contract: confirmReservation,
-  onSuccess: {
-    contract: completeReservation,
-    payload: Effect.fn('completeReservation.payload')(({ payload, success }) =>
-      Effect.succeed({ ...payload, confirmation: success }),
-    ),
-  },
-  onFailure: {
-    contract: recordReservationRefusal,
-    payload: Effect.fn('recordReservationRefusal.payload')(
-      ({ payload, failure }) =>
-        Effect.succeed({ ...payload, failureCode: failure.code }),
-    ),
-  },
+  continuation: completeReservation,
 });
 const reserveWithOffset = makeCommandOperation({
   destination: reserve.destination,
   contract: reserve.contract,
-  onSuccess: {
-    contract: completeReservation,
-    payload: Effect.fn('reserveWithOffset.payload')(function* ({
-      payload,
-      success,
-    }) {
-      yield* Effect.promise(() =>
-        env.BUCKET.put(
-          offsetPayloadBuildPrefix + crypto.randomUUID(),
-          String(payload.expiresAt),
-        ),
-      );
-      return {
-        ...payload,
-        confirmation: success + (payload.expiresAt === 60_001 ? 0.5 : 1),
-      };
-    }),
-  },
-  onFailure: {
-    contract: recordReservationRefusal,
-    payload: Effect.fn('recordReservationRefusal.payload')(
-      ({ payload, failure }) =>
-        Effect.succeed({ ...payload, failureCode: failure.code }),
-    ),
-  },
+  continuation: completeExtendedReservation,
 });
 export const dispatchWithContinuation = makeContract({
   definition: defineServiceContract('dispatchWithContinuation'),

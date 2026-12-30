@@ -7,11 +7,14 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateApi';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import { decodeAndValidateActorClaims } from '@zerospin/system-worker/ServiceVersionRepo/utils/decodeAndValidateActorClaims';
 import { env } from 'cloudflare:workers';
+import * as Cause from 'effect/Cause';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import type * as Semaphore from 'effect/Semaphore';
 
 import { materializeCommandTx } from '../materializeCommandTx.js';
@@ -19,6 +22,7 @@ import { readEvaluatedCommand } from '../readEvaluatedCommand.js';
 import { readServiceMaterializationHead } from '../readServiceMaterializationHead.js';
 import type { replayCommand } from '../replayCommands/replayCommand.js';
 import type { replayCommandsFanoutSubscriber } from '../replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
+import { validateCommandIdentity } from '../validateCommandIdentity.js';
 
 declare global {
   namespace Cloudflare {
@@ -45,7 +49,7 @@ type IReplaySubscriber = Effect.Success<
  *
  * 1. Validate the addressed original.
  * 2. Recover an already committed result.
- * 3. Replay through the predecessor.
+ * 3. Verify the admitted continuation and replay through its predecessor.
  * 4. Recheck progress, select the release and authorize a fresh original.
  * 5. Return the committed command or recover the racing result.
  */
@@ -103,11 +107,27 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
       });
     }
 
-    // 3 — Catch-up takes the same execution permit. Await it before entering
-    // the critical section and leave this pending position to the original.
-    yield* Effect.promise(() => replayThrough(command.serviceIndex - 1)).pipe(
-      Effect.flatMap(readRpcEnvelope),
-    );
+    // 3 — The declaration identifies the program. Only the admitted child
+    // proves which operation supplied its frozen input.
+    if (command.kind === 'continuation') {
+      const chain = yield* (yield* ServiceChains).getRepo({ key });
+      const admitted = yield* Effect.promise(() =>
+        chain.getServiceCommand({ serviceIndex: command.serviceIndex }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      if (!admitted) {
+        return yield* makeZerospinError('service-command-identity-mismatch');
+      }
+      yield* validateCommandIdentity(admitted, command, key);
+    }
+
+    // Catch-up takes the same execution permit. Keep its result until we can
+    // check whether another delivery committed this command while it ran.
+    const catchup = yield* Effect.promise(() =>
+      replayThrough(command.serviceIndex - 1),
+    ).pipe(Effect.flatMap(readRpcEnvelope), Effect.exit);
+    if (Exit.isFailure(catchup) && Cause.hasInterrupts(catchup.cause)) {
+      return yield* Effect.failCause(catchup.cause);
+    }
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();
 
     // 4 — Only a fresh original needs build selection. A missing execution
@@ -116,6 +136,8 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
       Effect.gen(function* () {
         const { serviceIndex } = readServiceMaterializationHead(db);
         if (command.serviceIndex <= serviceIndex) return;
+        if (Exit.isFailure(catchup))
+          return yield* Effect.failCause(catchup.cause);
         if (command.serviceIndex !== serviceIndex + 1) {
           return yield* makeZerospinError('service-execution-gap');
         }

@@ -1,6 +1,7 @@
-import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { DirectAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { readPage as readAggregatePage } from '@zerospin/owner-release-worker/AggregateVersionRepo/readPage';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -9,9 +10,10 @@ import { env, type DurableObject } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
+import { aggregateChainNameUtils } from '../../src/AggregateChain/aggregateChainName.ts';
 import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import type { IAdmittedAggregateCommand } from '../../src/AggregateChain/types.ts';
 import {
@@ -22,8 +24,10 @@ import type { AggregateVersionChain } from '../../src/AggregateVersionChain/Aggr
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { decodeAggregateEvaluatedCommandRow } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
+import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { materializeCommandTx } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
+import type { IAggregateVersionRepo } from '../../src/AggregateVersionRepo/types.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import {
   importBranchPage,
@@ -57,7 +61,7 @@ const chainName = (aggregateId: string) =>
 
 interface IAggregateTimeFixtureChain extends DurableObject {
   stageAggregateTimePrefix(
-    command: typeof DirectSystemAggregateCommandSchema.Type,
+    command: typeof DirectAggregateCommandSchema.Type,
   ): Promise<IAdmittedAggregateCommand['id']>;
   enrollAggregateTimeReleases(): Promise<void>;
 }
@@ -69,6 +73,7 @@ declare global {
         selectAggregateTimeSpec(spec: ISystemSpec): Promise<void>;
       };
       AGGREGATE_TIME_V1_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
+      AGGREGATE_TIME_RESTORE_REPO: Env['AGGREGATE_VERSION_REPO'];
       AGGREGATE_TIME_CHAIN: DurableObjectNamespace<IAggregateTimeFixtureChain>;
     }
   }
@@ -103,11 +108,11 @@ const aggregateRepo = (id: string, version: number) =>
     getAggregateVersionRepo({ key: aggregateKey(id, version) }),
   );
 
-async function chainRows(
-  source: Pick<AggregateChain, 'getRepoTableRows'>,
+async function repoRows(
+  repo: Pick<IAggregateVersionRepo, 'getRepoTableRows'>,
   tableName: string,
 ) {
-  const { result } = await source.getRepoTableRows({ tableName });
+  const { result } = await repo.getRepoTableRows({ tableName });
   if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
   return result.success.rows;
 }
@@ -177,9 +182,7 @@ const unsupported = {
   failure: { code: 'aggregate-contract-unsupported' },
 };
 const accountInput = {
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
   aggregateName: 'account',
   aggregateVersion: 1,
@@ -187,15 +190,203 @@ const accountInput = {
   payload: '{}',
 } as const;
 
+const reservationInput = {
+  ...accountInput,
+  kind: 'actor',
+  origin: 'direct',
+  actorName: 'reservationManager',
+  actorVersion: 1,
+  claims: { identity: { userId: 'manager' }, claims: {} },
+  commandName: 'reserveBatch',
+} as const;
+
+testSystem(
+  'preserves one ordinary Aggregate Actor command across original recovery and release history',
+  async () => {
+    // Drive original delivery and replay explicitly so the Chain alarm cannot
+    // acknowledge the first VersionRepo reply on behalf of this fixture.
+    using _alarm = vi
+      .spyOn(AggregateChain.prototype, 'onAlarm')
+      .mockResolvedValue(undefined);
+    await acceptAccountReleases(1, 2);
+    const aggregateId = 'acc_actor_trace';
+    const source = env.AGGREGATE_CHAIN.getByName(
+      Effect.runSync(
+        aggregateChainNameUtils.makeName({
+          systemId: getInstanceSystemId(),
+          aggregateId,
+          aggregateName: 'account',
+        }),
+      ),
+    );
+    const originalRepo = await aggregateRepo(aggregateId, 1);
+    const receivingRepo = await aggregateRepo(aggregateId, 2);
+    const originalHistory = await aggregateHistory(aggregateId, 1);
+    const receivingHistory = await aggregateHistory(aggregateId, 2);
+    await Effect.runPromise(
+      readRpcEnvelope(await receivingRepo.awaitStartup()),
+    );
+    expect((await receivingRepo.readPage(null)).result).toMatchObject({
+      success: { rows: [], checkpoint: { caughtUpThrough: 0 } },
+    });
+
+    const command = { ...reservationInput, aggregateId };
+    const { id, aggregateIndex } = await Effect.runPromise(
+      readRpcEnvelope(await source.admitDirectCommand({ command })),
+    );
+    const position = { aggregateIndex };
+    const pending = { ...command, id, aggregateIndex: 1, outcome: null };
+    expect(aggregateIndex).toBe(1);
+    const admitted = await Effect.runPromise(
+      readRpcEnvelope(await source.getAggregateCommand(position)),
+    );
+    expect(admitted).toEqual(pending);
+    assert(admitted);
+
+    // The fixture loses the addressed VersionRepo's reply after its commit.
+    expect((await source.executeCommand(position)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        code: 'outbox-delivery-unavailable',
+        message: 'Lost the original Aggregate execution reply',
+      },
+    });
+    const head = await repoRows(originalRepo, 'materializationHead');
+    const [committed] = await Effect.runPromise(
+      readRpcEnvelope(await originalRepo.deliverCommands([admitted])),
+    );
+    assert(committed);
+    expect(head).toMatchObject([
+      { aggregateIndex, dispositionChainHash: committed.dispositionChainHash },
+    ]);
+    const actorAccess = {
+      _tag: 'Authorized',
+      access: { managerId: 'manager' },
+    };
+    expect(committed).toMatchObject({
+      ...pending,
+      outcome: {
+        _tag: 'Success',
+        success: null,
+        finalizedAt: expect.any(Date),
+      },
+    });
+    expect(committed).toHaveProperty('claims', command.claims);
+    expect(committed.actorAccess).toEqual(actorAccess);
+    expect(committed.operations).toHaveLength(65);
+    expect((await source.getAggregateCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: pending,
+    });
+    const exactOriginal = { _tag: 'Success', success: committed };
+    await expect
+      .poll(async () => (await source.executeCommand(position)).result, {
+        timeout: 5_000,
+      })
+      .toEqual(exactOriginal);
+    await Effect.runPromise(
+      readRpcEnvelope(await originalRepo.catchupCommands(aggregateIndex)),
+    );
+    expect(
+      (await originalHistory.getEvaluatedCommand(position)).result,
+    ).toEqual(exactOriginal);
+
+    await runInDurableObject(source, chain =>
+      Effect.runPromise(chain.replayCommandsFanout.drain(aggregateIndex)),
+    );
+    const replayed = await Effect.runPromise(
+      readRpcEnvelope(await receivingRepo.readEvaluatedCommand(position)),
+    );
+    expect(replayed).toMatchObject({
+      ...pending,
+      outcome: {
+        _tag: 'Failure',
+        failure: { code: 'aggregate-guard-failed' },
+        finalizedAt: committed.outcome.finalizedAt,
+      },
+      operations: [],
+    });
+    expect(replayed).toHaveProperty('claims', command.claims);
+    expect(replayed.actorAccess).toEqual(actorAccess);
+    expect(replayed.dispositionChainHash).not.toBe(
+      committed.dispositionChainHash,
+    );
+    const exactReplay = { _tag: 'Success', success: replayed };
+    expect(
+      (await receivingHistory.getEvaluatedCommand(position)).result,
+    ).toEqual(exactReplay);
+
+    await acceptAccountReleases(1, 2, 3, 7);
+    await Effect.runPromise(
+      readRpcEnvelope(await source.enrollAggregateReleases()),
+    );
+    expect(await repoRows(source, 'replaySubscribers')).toContainEqual(
+      expect.objectContaining({
+        aggregateVersion: 3,
+        initializationThroughIndex: aggregateIndex,
+      }),
+    );
+    const rebuiltRepo = await aggregateRepo(aggregateId, 3);
+    await Effect.runPromise(readRpcEnvelope(await rebuiltRepo.awaitStartup()));
+    const rebuilt = await Effect.runPromise(
+      readRpcEnvelope(await rebuiltRepo.readEvaluatedCommand(position)),
+    );
+    expect(rebuilt).toMatchObject({
+      ...pending,
+      outcome: {
+        ...unsupported,
+        finalizedAt: committed.outcome.finalizedAt,
+      },
+      operations: [],
+    });
+    expect(rebuilt).toHaveProperty('claims', command.claims);
+    expect(rebuilt.actorAccess).toEqual(actorAccess);
+    const branchedRepo = await aggregateRepo(aggregateId, 7);
+    await Effect.runPromise(readRpcEnvelope(await branchedRepo.awaitStartup()));
+    const branchHistory = await aggregateHistory(aggregateId, 7);
+    expect((await branchHistory.getEvaluatedCommand(position)).result).toEqual(
+      exactReplay,
+    );
+    const branchPage = (await branchedRepo.readPage(null)).result;
+    expect(branchPage).toEqual((await receivingRepo.readPage(null)).result);
+    expect(branchPage).toMatchObject({
+      success: {
+        rows: [],
+        checkpoint: {
+          caughtUpThrough: aggregateIndex,
+          dispositionChainHash: replayed.dispositionChainHash,
+        },
+      },
+    });
+
+    // A separate namespace opens the same V1 key with empty fixture storage.
+    // Startup reconstructs its resources from the published model operations.
+    const restored = env.AGGREGATE_TIME_RESTORE_REPO.getByName(
+      Effect.runSync(
+        aggregateVersionRepoNameUtils.makeName(aggregateKey(aggregateId, 1)),
+      ),
+    );
+    await Effect.runPromise(readRpcEnvelope(await restored.awaitStartup()));
+    expect((await restored.readEvaluatedCommand(position)).result).toEqual(
+      exactOriginal,
+    );
+    const resources = await repoRows(originalRepo, 'reservation');
+    expect(resources).toHaveLength(65);
+    expect(await repoRows(restored, 'reservation')).toEqual(resources);
+    expect((await source.executeCommand(position)).result).toEqual(
+      exactOriginal,
+    );
+  },
+);
+
 testSystem(
   'initializes simultaneous branches at independent checkpoints and rebuilds at enrollment',
   async () => {
     await acceptAccountReleases(1);
     const source = env.AGGREGATE_CHAIN.getByName(chainName('acc_branch'));
     const command = {
-      ...accountInput,
+      ...reservationInput,
       aggregateId: 'acc_branch',
-      commandName: 'reserveBatch',
     };
     const first = await source.admitDirectCommand({ command });
     expect(first.result).toMatchObject({ success: { aggregateIndex: 1 } });
@@ -204,7 +395,7 @@ testSystem(
     );
     const predecessor = await aggregateHistory('acc_branch', 1);
     const parent = await aggregateRepo('acc_branch', 1);
-    async function readReservations(repo: typeof parent) {
+    async function readResourcePages(repo: typeof parent) {
       const { result: page } = await repo.readPage(null, 0);
       if (page._tag === 'Failure') throw new Error(JSON.stringify(page));
       const { lastIndex, modelName, resourceId } = page.success.rows.at(-1)!;
@@ -220,7 +411,7 @@ testSystem(
         through: tail.success.checkpoint?.caughtUpThrough,
       };
     }
-    const resources = await readReservations(parent);
+    const resources = await readResourcePages(parent);
     expect(resources.first).toHaveLength(64);
     expect(resources.last).toHaveLength(1);
     expect(resources.firstCheckpoint).toBeNull();
@@ -235,8 +426,8 @@ testSystem(
     );
     const child = await aggregateRepo('acc_branch', 2);
     expect((await child.awaitStartup()).result._tag).toBe('Success');
-    expect(await readReservations(child)).toEqual(resources);
-    expect(await readReservations(parent)).toEqual(resources);
+    expect(await readResourcePages(child)).toEqual(resources);
+    expect(await readResourcePages(parent)).toEqual(resources);
     expect(
       (await source.prepareAggregatePredecessor({ aggregateVersion: 3 }))
         .result,
@@ -252,7 +443,11 @@ testSystem(
       failure: { code: 'command-admission-grant-invalid' },
     });
     const second = await source.admitDirectCommand({
-      command: { ...command, commandName: 'observeTime' },
+      command: {
+        ...accountInput,
+        aggregateId: command.aggregateId,
+        commandName: 'observeTime',
+      },
     });
     expect(second.result).toMatchObject({ success: { aggregateIndex: 2 } });
     const rebuild = await aggregateRepo('acc_branch', 3);
@@ -290,7 +485,21 @@ testSystem(
       .toMatchObject({
         success: { commandName: 'observeTime', outcome: success },
       });
-    expect(await readReservations(child)).toEqual({ ...resources, through: 2 });
+    const materialized = await readResourcePages(child);
+    expect(materialized).toEqual({
+      ...resources,
+      last: [
+        ...resources.last,
+        {
+          deleted: false,
+          lastIndex: 2,
+          modelName: 'clockObservation',
+          resourceId: 'obs_latest',
+          resource: expect.any(String),
+        },
+      ],
+      through: 2,
+    });
     expect(
       (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
     ).toEqual(
@@ -311,11 +520,8 @@ testSystem(
     // The system runner routes through V7 to V2's own suffix and V1's inherited prefix.
     const nested = await aggregateRepo('acc_branch', 7);
     expect((await nested.awaitStartup()).result._tag).toBe('Success');
-    expect(await readReservations(nested)).toEqual({
-      ...resources,
-      through: 2,
-    });
-    const subscribers = await chainRows(source, 'replaySubscribers');
+    expect(await readResourcePages(nested)).toEqual(materialized);
+    const subscribers = await repoRows(source, 'replaySubscribers');
     for (const [aggregateVersion, initializationThroughIndex] of [
       [2, 1],
       [3, 1],
@@ -337,10 +543,10 @@ testSystem(
     }
     const fresh = await source.executeDirectCommand({
       command: {
-        ...command,
+        ...accountInput,
+        aggregateId: command.aggregateId,
         commandName: 'observeTime',
         aggregateVersion: 2,
-        actorVersion: 2,
         contractVersion: 2,
       },
     });
@@ -361,9 +567,8 @@ testV2(
     const childHistory = localV2History('acc_pending');
     const child = localRepo('acc_pending', 2);
     const input = {
-      ...accountInput,
+      ...reservationInput,
       aggregateId: 'acc_pending',
-      commandName: 'reserveBatch',
     };
     const fixtureChain = env.AGGREGATE_TIME_CHAIN.getByName(
       chainName('acc_pending'),
@@ -373,7 +578,7 @@ testV2(
     await acceptAccountReleases(1, 2);
     await evictDurableObject(fixtureChain);
     await fixtureChain.enrollAggregateTimeReleases();
-    expect(await chainRows(source, 'commandProgress')).toMatchObject([
+    expect(await repoRows(source, 'commandProgress')).toMatchObject([
       {
         admittedThroughIndex: 1,
         finalizedThroughIndex: 0,
@@ -412,7 +617,7 @@ testV2(
       'Success',
     );
     await expect
-      .poll(() => chainRows(source, 'replaySubscribers'))
+      .poll(() => repoRows(source, 'replaySubscribers'))
       .toMatchObject([
         { aggregateVersion: 1, acknowledgedAggregateIndex: 1 },
         {
@@ -421,7 +626,7 @@ testV2(
           acknowledgedAggregateIndex: 0,
         },
       ]);
-    expect(await chainRows(source, 'commands')).toMatchObject([
+    expect(await repoRows(source, 'commands')).toMatchObject([
       { aggregateIndex: 1 },
     ]);
     expect(
@@ -462,7 +667,7 @@ testV2(
     expect((await source.acknowledgeAggregateBranch(ack)).result._tag).toBe(
       'Success',
     );
-    expect(await chainRows(source, 'replaySubscribers')).toMatchObject([
+    expect(await repoRows(source, 'replaySubscribers')).toMatchObject([
       { aggregateVersion: 1, acknowledgedAggregateIndex: 1 },
       {
         aggregateVersion: 2,
@@ -470,7 +675,7 @@ testV2(
         acknowledgedAggregateIndex: 1,
       },
     ]);
-    expect(await chainRows(source, 'commands')).toEqual([]);
+    expect(await repoRows(source, 'commands')).toEqual([]);
   },
 );
 
@@ -507,7 +712,6 @@ testSystem(
               ...command,
               aggregateVersion: 2,
               contractVersion: 2,
-              actorVersion: 2,
             }),
           ),
         );
@@ -580,9 +784,7 @@ testV3(
           aggregateName: 'account',
           aggregateVersion: 3,
           aggregateIndex: 1,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 3,
+          kind: 'system',
           origin: 'system',
           outcome: null,
         };
@@ -641,7 +843,6 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
         aggregateId,
         aggregateVersion: from,
         commandName: 'createCounter',
-        actorVersion: accountReleases[from].actors.system.version,
         payload: JSON.stringify({ id: 'ctr_good', fail }),
       };
       const { result: admission } = await source.admitDirectCommand({
@@ -710,9 +911,7 @@ testV6('decodes source JSON once during server materialization', async () => {
           aggregateName: 'account',
           aggregateVersion: 6,
           aggregateIndex: 1,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 6,
+          kind: 'system',
           origin: 'system',
           outcome: null,
         },
@@ -747,11 +946,10 @@ testV2.each([
     {
       kind: 'continuation',
       origin: 'external',
-      branch: 'onSuccess',
-      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
-      payload: null,
+      sourceIndex: 1,
+      operationIndex: 0,
     },
-    'aggregate-command-payload-failure-missing',
+    'aggregate-admitted-input-invalid',
     fresh,
   ],
 ] as const)(
@@ -803,6 +1001,7 @@ testV2.each(['original', 'replay'] as const)(
       ...clockInput,
       id: 'cmd_time',
       aggregateVersion: mode === 'original' ? 2 : 1,
+      contractVersion: mode === 'original' ? 2 : 1,
       outcome:
         mode === 'replay'
           ? {
@@ -838,7 +1037,7 @@ testV2.each(['original', 'replay'] as const)(
       ),
     );
     expect(evaluation.times).toEqual([
-      { phase: 'adapter', millis: 1_000 },
+      ...(mode === 'replay' ? [{ phase: 'adapter', millis: 1_000 }] : []),
       { phase: 'guard', millis: 1_000 },
       { phase: 'program', millis: 1_000 },
     ]);
@@ -849,7 +1048,16 @@ testV2.each(['original', 'replay'] as const)(
         success: 1_000,
         finalizedAt: new Date(1_000),
       },
-      operations: [],
+      operations: [
+        {
+          operationIndex: 0,
+          operationName: 'create',
+          modelName: 'clockObservation',
+          modelVersion: 1,
+          resourceId: 'obs_latest',
+          body: JSON.stringify({ attributes: { time: 1_000 } }),
+        },
+      ],
     });
     expect(evaluated.liveTime).toBe(90_000);
     expect(
@@ -1036,9 +1244,8 @@ testV2(
       chainName(aggregateId),
     );
     const command = {
-      ...accountInput,
+      ...reservationInput,
       aggregateId,
-      commandName: 'reserveBatch',
     };
     expect((await source.awaitStartup()).result._tag).toBe('Success');
     await fixtureChain.stageAggregateTimePrefix(command);
@@ -1079,7 +1286,11 @@ testV2(
       });
     });
     const second = await source.admitDirectCommand({
-      command: { ...command, commandName: 'observeTime' },
+      command: {
+        ...accountInput,
+        aggregateId: command.aggregateId,
+        commandName: 'observeTime',
+      },
     });
     expect(second.result).toMatchObject({ success: { aggregateIndex: 2 } });
     expect((await source.executeCommandsThrough(2)).result._tag).toBe(

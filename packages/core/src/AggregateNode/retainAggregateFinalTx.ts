@@ -9,9 +9,9 @@ import { AggregateExposedCommandSchema } from '../aggregateSession/AggregateActo
 import type { IAggregateExposedCommand } from '../aggregateSession/types.ts';
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
-import type { IAnyModels } from '../models/types.ts';
 import { applyNodeResourceDeltaTx } from '../Node/applyNodeResourceDeltaTx.ts';
 import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
+import type { INodeSessionModels } from '../Node/types.ts';
 
 import {
   aggregateNodeTables,
@@ -36,7 +36,7 @@ export async function retainAggregateFinalTx(props: {
   db: SqliteRemoteDatabase;
   nodeTables?: IAggregateNodeTables;
   definition: IAggregateNodeDefinition;
-  models: IAnyModels;
+  sessionDefinition: INodeSessionModels;
   tables: Record<string, SQLiteTable>;
   command: IAggregateExposedCommand;
   applyDelta?: boolean;
@@ -47,7 +47,7 @@ export async function retainAggregateFinalTx(props: {
     definition,
     standalone,
     db,
-    models,
+    sessionDefinition,
     tables,
     applyDelta = true,
     command: inputCommand,
@@ -187,7 +187,7 @@ export async function retainAggregateFinalTx(props: {
     await applyNodeResourceDeltaTx({
       db,
       tables,
-      models,
+      sessionDefinition,
       delta: command.delta,
     });
   }

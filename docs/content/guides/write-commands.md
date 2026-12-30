@@ -42,13 +42,14 @@ This is an excerpt using the named values in the [real board component](https://
 
 ## Understand what each successful call means
 
-| Boundary                          | What has happened                                                         | What you may tell the user                                                            |
-| --------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Aggregate staging returns Success | The optimistic tab transaction and command occurrence committed           | Their change is pending and locally visible                                           |
-| Service staging returns Success   | The optimistic tab transaction and command occurrence committed           | Their change is pending and locally visible                                           |
-| Server admission                  | The authoritative server accepted or refused the occurrence for execution | The request reached its authoritative owner                                           |
-| Final execution                   | A confirmed occurrence, selected changes and any entitled refusal arrive  | The matching command completed authoritatively                                        |
-| External continuation             | Retained provider work records its own outcome                            | Payment, shipping, or another external action completed according to its domain state |
+| Boundary                          | What has happened                                                                          | What you may tell the user                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Aggregate staging returns Success | The optimistic tab transaction and command occurrence committed                            | Their change is pending and locally visible                                     |
+| Service staging returns Success   | The optimistic tab transaction and command occurrence committed                            | Their change is pending and locally visible                                     |
+| Server admission                  | The authoritative server accepted or refused the occurrence for execution                  | The request reached its authoritative owner                                     |
+| Final execution                   | A confirmed occurrence, selected changes and any entitled refusal arrive                   | The matching command completed authoritatively                                  |
+| Provider observation              | The VersionRepo retained a response or request failure                                     | The provider returned a decision or the request ended without a usable response |
+| Private continuation              | The VersionRepo committed local writes and the Chain retained the continuation’s `outcome` | Read the resulting model for payment, shipping or another domain decision       |
 
 Aggregate and service staging return synchronously after optimistic SQL changes and the local command commit, followed by any enabled best-effort journal callback outside the transaction. The journal does not commit atomically with SQL: committed-table observers may run first, and callback errors do not change the staging result. Readiness is checked at entry; a later observer withdrawing it does not reverse committed staging. Neither success is a Node-retention acknowledgement or a promise of server admission, execution or payment. The session owns background handoff and reconciliation.
 
@@ -86,7 +87,7 @@ Cart creation is also part of one command: `addToCart` receives `newCartId` and 
 
 The helper result is `{ _tag: 'Success', success }` or `{ _tag: 'Failure', failure }`. Narrow that union before reading either member. Declared contract/actor/aggregate failures carry a code and typed details; framework/transport failures have their own meanings. Show useful messages, and branch on an explicit code only where the application knows that outcome.
 
-Contracts can also declare **successful domain results**. Shopping's tracking refresh distinguishes `tracking-refresh-requested` from `tracking-refresh-pending`; both are successful results. Payment decline and quote refusal are retained purchase states, rather than failures of the continuation that records them.
+Contracts can also declare **successful domain results**. Shopping's tracking refresh distinguishes `tracking-refresh-requested` from `tracking-refresh-pending`; both are successful results. A provider can return a valid response describing a decline. A continuation can record that decision successfully as a local model change.
 
 `staged.success.stagingOutcome.result` is the program's local staging result
 where the contract declares one. The originating Node matches the selected

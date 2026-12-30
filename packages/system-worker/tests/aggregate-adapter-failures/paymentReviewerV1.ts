@@ -10,7 +10,7 @@ export const paymentReviewer = makeAggregateAgentRelease({
   agentVersion: 1,
   commandSchedules: {
     reviewScheduledPayment: {
-      contract: pinnedNewerRelease.contracts.reviewScheduledPayment,
+      contract: pinnedNewerRelease.scheduled.reviewScheduledPayment,
       model: payment,
       fields: ['decision', 'createdAt'],
       dueAt: ({ row }) =>

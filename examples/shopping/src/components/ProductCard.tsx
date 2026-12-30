@@ -63,7 +63,7 @@ function CartActions({
     session: shopperSession,
     query: db =>
       db.findFirst(cartV1, {
-        with: { items: true, checkoutPurchase: true },
+        with: { items: true },
       }),
   });
   const cartItem = cart?.items.find(item => item.productId === product.id);

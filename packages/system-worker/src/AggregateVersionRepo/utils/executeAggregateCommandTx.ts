@@ -1,12 +1,12 @@
 import { UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
 import { checkActorWrites } from '@zerospin/core/contracts/checkActorWrites';
+import { commandRefusalCodes } from '@zerospin/core/contracts/commandRefusalCodes';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeBusinessFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { modelOperationConflictCodes } from '@zerospin/core/contracts/modelOperationConflictCodes';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
-import { System } from '@zerospin/core/system/System';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import {
   encodeError,
   isZerospinError,
@@ -33,10 +33,9 @@ import {
  * AggregateVersionRepo evaluates one command inside the materialization transaction.
  * The business savepoint covers both the contract and its extension.
  *
- * 1. Honor a recorded payload failure.
- * 2. Resolve the contract and apply its ordered output.
- * 3. Run the eligible extension on the resulting state.
- * 4. Classify the result after the savepoint closes.
+ * 1. Evaluate the shared contract, then check its writes before and after application.
+ * 2. Run the eligible extension on the resulting state.
+ * 3. Classify the result after the savepoint closes.
  */
 export const executeAggregateCommandTx = makeFn(
   'AggregateVersionRepo.executeAggregateCommandTx',
@@ -52,23 +51,13 @@ export const executeAggregateCommandTx = makeFn(
 ) {
   const { command } = commandContext;
 
-  // 1 — A continuation mapper can fail before producing input. Its saved
-  // failure determines this command without invoking the contract.
-  if (command.payload === null) {
-    if (command.payloadFailure === undefined) {
-      return yield* makeZerospinError(
-        'aggregate-command-payload-failure-missing',
-      );
-    }
-    return { kind: 'failure' as const, failure: command.payloadFailure };
-  }
   let executionContract:
     | Effect.Success<
         ReturnType<typeof resolveAggregateExecution>
       >['executionContract']
     | undefined;
 
-  // 2 — Guard and program reads share the command transaction and clock.
+  // 1 — Guard and program reads share the command transaction and clock.
   // Only prepared model operations change resources here.
   const exit = yield* withSavepoint({
     tx,
@@ -86,18 +75,18 @@ export const executeAggregateCommandTx = makeFn(
           executionAggregateRelease,
           execution,
         );
-        const output = yield* prepareAggregateOutput(
-          evaluated.operations,
-          commandContext,
-          executionAggregateRelease,
-          mode,
-        );
         const shared = {
           db: commandTx,
           selection: evaluated.selection,
           operations: evaluated.operations,
         };
         yield* checkActorWrites({ ...shared, phase: 'before' });
+        const output = yield* prepareAggregateOutput(
+          evaluated.operations,
+          commandContext,
+          executionAggregateRelease,
+          mode,
+        );
         const applied = yield* applyAggregateOperationsTx(
           commandTx,
           output,
@@ -105,35 +94,26 @@ export const executeAggregateCommandTx = makeFn(
         );
         yield* checkActorWrites({ ...shared, phase: 'after' });
 
-        // 3 — The trusted extension can now move rows outside the selection.
-        // Replay cannot add an extension absent from the source.
+        // 2 — The trusted extension can now move rows outside the selection.
+        // A retained Actor grant can use an older contract than this release's
+        // extension. Replay requires an extension on both exact contracts.
         const extension =
           executionAggregateRelease.extensions[
             execution.executionContract.commandName
           ];
-        if (extension === undefined) {
+        if (
+          extension === undefined ||
+          (mode === 'replay' &&
+            extension.source !== execution.executionContract)
+        ) {
           return { result: evaluated.encodedResult, ...applied };
         }
-        if (mode === 'replay') {
-          let sourceHasExtension: boolean;
-          if (preparedReplayPayload?._tag === 'Prepared') {
-            sourceHasExtension = preparedReplayPayload.sourceHasExtension;
-          } else {
-            const system = yield* System;
-            const sourceRelease =
-              system.aggregates[commandContext.command.aggregateName]?.releases[
-                commandContext.command.aggregateVersion
-              ];
-            if (sourceRelease === undefined) {
-              return yield* makeZerospinError('aggregate-version-unsupported');
-            }
-            sourceHasExtension =
-              sourceRelease.extensions[commandContext.command.commandName] !==
-              undefined;
-          }
-          if (!sourceHasExtension) {
-            return { result: evaluated.encodedResult, ...applied };
-          }
+        if (
+          mode === 'replay' &&
+          (preparedReplayPayload?._tag !== 'Prepared' ||
+            !preparedReplayPayload.sourceHasExtension)
+        ) {
+          return { result: evaluated.encodedResult, ...applied };
         }
         if (extension.source !== execution.executionContract) {
           return yield* makeZerospinError('contract-extension-source-mismatch');
@@ -147,7 +127,7 @@ export const executeAggregateCommandTx = makeFn(
           payload: execution.invocation.payload,
           db: makeContractReadDb({
             db: commandTx,
-            models: executionAggregateRelease.models,
+            ...resolveModels(executionAggregateRelease),
           }),
         });
         const extensionOutput = yield* prepareAggregateOutput(
@@ -172,7 +152,7 @@ export const executeAggregateCommandTx = makeFn(
       ),
   }).pipe(Effect.exit);
 
-  // 4 — Propagate infrastructure failures to abort the entire transaction.
+  // 3 — Propagate infrastructure failures to abort the entire transaction.
   // A supported refusal can advance progress after all writes roll back.
   if (Exit.isSuccess(exit)) {
     return { kind: 'success' as const, ...exit.value };
@@ -208,11 +188,16 @@ export const executeAggregateCommandTx = makeFn(
   }
   const unsupportedReplayCommand =
     mode === 'replay' && failure.code === 'aggregate-contract-unsupported';
+  // A required subscription update cannot be skipped. A replay for a
+  // different publisher still records that this release lacks support.
   if (
-    mode === 'replay' &&
-    executionContract === undefined &&
+    command.kind === 'system' &&
+    command.origin === 'selection' &&
     !unsupportedReplayCommand
   ) {
+    return yield* Effect.failCause(exit.cause);
+  }
+  if (executionContract === undefined && !unsupportedReplayCommand) {
     return yield* Effect.failCause(exit.cause);
   }
   if (
@@ -224,8 +209,7 @@ export const executeAggregateCommandTx = makeFn(
       'contract-result-encoding-invalid',
       'program-must-be-synchronous',
       'contract-guard-result-invalid',
-      ...modelOperationConflictCodes,
-      'aggregate-guard-failed',
+      ...commandRefusalCodes,
       'aggregate-contract-unsupported',
       'actor-contract-lineage-unsupported',
     ].includes(failure.code)

@@ -16,15 +16,5 @@ export const readVerifiedEmailsV1 = makeExternalContract({
       const observedAt = yield* Clock.currentTimeMillis;
       return { observedAt, emails: yield* provider.read(payload.userId) };
     }),
-  onSuccess: {
-    contract: applyVerifiedEmailsV1,
-    payload: ({ payload, response }) => ({
-      ...payload,
-      observation: response,
-    }),
-  },
-  onFailure: {
-    contract: applyVerifiedEmailsV1,
-    payload: ({ payload }) => ({ ...payload, observation: null }),
-  },
+  continuation: applyVerifiedEmailsV1,
 });

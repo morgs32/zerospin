@@ -1,22 +1,19 @@
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import {
-  applyActorChanges,
-  assertActorGrantTransition,
-} from '../actor/upgradeActor.ts';
+import { actorUpgrades } from '../actor/adaptActorFacts.ts';
+import { applyActorChanges } from '../actor/upgradeActor.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
-import type { IGrantedContracts } from '../contracts/types.ts';
 import type {
   ICapturedSelections,
   IQueryDbVersion,
   IQuerySelections,
 } from '../models/make/makeQueryDbVersion.ts';
-import { isSelectionCommand } from '../models/selectionInput.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
+import { executionContracts } from './executionContracts.ts';
 import { patchRecord, type IPatched } from './patchRecord.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
@@ -28,18 +25,22 @@ export type IPredecessor<RELEASE> =
   | { readonly rebuildFrom: RELEASE; readonly branchFrom?: never };
 
 export type IActorChanges<ACTOR extends IActor> = Readonly<
-  Record<
-    string,
-    | ACTOR
-    | null
-    | {
-        actor: ACTOR;
-        selections: (
-          db: IQueryDbVersion<ACTOR['db']['models']>,
-        ) => IQuerySelections;
-      }
-  >
+  Record<string, ACTOR | null | { actor: ACTOR; selections: unknown }>
 >;
+
+// The adopted Actor determines the query scope of its new selections.
+export type IActorBindings<BINDINGS extends Readonly<Record<string, IActor>>> =
+  {
+    [K in keyof BINDINGS]:
+      | BINDINGS[K]
+      | null
+      | {
+          actor: BINDINGS[K];
+          selections: (
+            db: IQueryDbVersion<BINDINGS[K]['db']['models']>,
+          ) => IQuerySelections;
+        };
+  };
 
 type IAdopted<CHANGE> = CHANGE extends {
   actor: infer A extends IActor;
@@ -61,35 +62,6 @@ export type IAdoptedActors<FROM extends IRelease, CHANGES> = IPatched<
   }
 >;
 
-export type IReleaseModels<
-  FROM extends IRelease,
-  ACTORS extends Record<string, IActor>,
-  MODELS,
-> = IPatched<
-  IPatched<
-    IGrantedContracts<ACTORS[keyof ACTORS]['db']['models']>,
-    FROM['models']
-  >,
-  MODELS
->;
-
-export type IReleaseContracts<
-  FROM extends IRelease,
-  ACTORS extends Record<string, IActor>,
-  EXTERNAL,
-  CONTRACTS,
-> = IPatched<
-  IPatched<
-    FROM['contracts'],
-    IGrantedContracts<
-      | EXTERNAL
-      | ACTORS[keyof ACTORS]['contracts']
-      | ACTORS[keyof ACTORS]['deprecated']['contracts']
-    >
-  >,
-  CONTRACTS
->;
-
 const PatchSchema = Schema.Record(Schema.String, Schema.Unknown);
 const ChangesSchema = Schema.Struct({
   version: VersionSchema,
@@ -97,6 +69,9 @@ const ChangesSchema = Schema.Struct({
   layer: Schema.optionalKey(Schema.Unknown),
   actors: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),
+  endSupport: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  deprecatedContracts: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  scheduled: Schema.optionalKey(PatchSchema),
   models: Schema.optionalKey(PatchSchema),
   external: Schema.optionalKey(PatchSchema),
   extensions: Schema.optionalKey(PatchSchema),
@@ -117,19 +92,25 @@ export function predecessor(props: {
   return props.branchFrom ?? props.rebuildFrom;
 }
 
-/** Carry inventory forward independently of any one grant. A replacement grant
- * supplies the new canonical version unless the owner explicitly chose one. */
+/** Patch authored release declarations independently of the Actors. */
 export function upgradeRelease<A extends IActor>(
   from: IRelease,
   changes: unknown,
   actorSchema: Schema.Decoder<A>,
-  authored?: Pick<IRelease, 'models' | 'actors'>,
-  sources: Readonly<Record<string, { actor: { exposedModels?: object } }>> = {},
 ) {
-  const { models, actors, contracts, external, api, extensions, ...fields } =
-    Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
-      changes,
-    );
+  const {
+    models,
+    actors,
+    contracts,
+    endSupport = [],
+    scheduled,
+    external,
+    api,
+    extensions,
+    ...fields
+  } = Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
+    changes,
+  );
   const decodeActor = Schema.decodeUnknownSync(actorSchema);
   const adopt = Schema.decodeUnknownSync(
     Schema.Struct({
@@ -154,53 +135,43 @@ export function upgradeRelease<A extends IActor>(
     }
     return decodeActor(value);
   });
-  const current = authored ?? from;
-  const nextActors = patchRecord<IActor>(current.actors, replacements);
-  mapValues(current.actors, (actor, name) => {
-    assertActorGrantTransition(actor, nextActors[name]);
-  });
-  const nextExternal = patchRecord<unknown>(from.external, external);
-  const inventory = patchRecord<unknown>(from.contracts, contracts);
-  if (authored) {
-    for (const name of Object.keys(from.contracts)) {
-      if (isSelectionCommand(name) && !Object.hasOwn(contracts ?? {}, name)) {
-        delete inventory[name];
+  const current = from.actors;
+  const nextActors = patchRecord<IActor>(current, replacements);
+  const previousInventory = executionContracts(from);
+  mapValues(current, (actor, name) => {
+    const next = nextActors[name];
+    if (next === actor) return;
+    let ancestor = next;
+    while (ancestor && ancestor !== actor) {
+      ancestor = actorUpgrades.get(ancestor)?.previous;
+    }
+    for (const commandName of [
+      ...Object.keys(actor.contracts),
+      ...Object.keys(actor.historicalContracts),
+    ]) {
+      if (
+        Object.hasOwn(previousInventory, commandName) &&
+        !endSupport.includes(commandName) &&
+        (!ancestor ||
+          (!Object.hasOwn(next?.contracts ?? {}, commandName) &&
+            !Object.hasOwn(next?.historicalContracts ?? {}, commandName)))
+      ) {
+        throw new Error(`Actor ${name} is required to replay ${commandName}`);
       }
     }
-  }
-  // An Actor's query scope cannot turn previously or newly subscribed rows
-  // into owned models when a release is upgraded.
-  const subscribedNames = new Set([
-    ...Object.values(from.subscriptions).flatMap(group => Object.keys(group)),
-    ...Object.values(sources).flatMap(({ actor }) =>
-      Object.keys(actor.exposedModels ?? {}),
-    ),
-  ]);
-  const actorModels: Record<string, unknown> = Object.create(null);
-  const grants = new Set([...Object.keys(nextExternal)]);
-  mapValues(nextActors, actor => {
-    mapValues(actor.db.models, (model, name) => {
-      if (!subscribedNames.has(name)) actorModels[name] = model;
-    });
-    for (const key of Object.keys(actor.contracts)) grants.add(key);
-    for (const key of Object.keys(actor.deprecated.contracts)) grants.add(key);
   });
-  for (const key of grants) {
-    if (contracts?.[key] === null) {
-      throw new Error(`Cannot remove granted contract "${key}"`);
-    }
-    if (!Object.hasOwn(contracts ?? {}, key)) delete inventory[key];
-  }
   return {
     ...(from.layer === undefined ? {} : { layer: from.layer }),
     ...(from.aggregateApiGrants === undefined
       ? {}
       : { aggregateApiGrants: from.aggregateApiGrants }),
     ...fields,
+    endSupport,
     actors: nextActors,
-    contracts: inventory,
-    models: patchRecord<unknown>({ ...actorModels, ...current.models }, models),
-    external: nextExternal,
+    contracts: patchRecord<unknown>(from.contracts, contracts),
+    scheduled: patchRecord<unknown>(from.scheduled, scheduled),
+    models: patchRecord<unknown>(from.models, models),
+    external: patchRecord<unknown>(from.external, external),
     api: patchRecord<unknown>(from.api, api),
     extensions: patchRecord<unknown>(from.extensions, extensions),
   };

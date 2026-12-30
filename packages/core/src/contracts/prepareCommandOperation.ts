@@ -1,15 +1,18 @@
-import '@zerospin/server-only';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
+import '@zerospin/server-only';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
+import {
+  executionContracts,
+  getCommandOperationDeclarations,
+} from '../declaration/executionContracts.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 import type { ICommandOperation } from './commandOperation.ts';
 import { encodePayload } from './encodePayload.ts';
 import { isOrdinaryContract } from './make/constructContractRelease.ts';
-import { getCommandOperationDeclarations } from './operationSchema.ts';
 import {
   RecordedCommandSchema,
   type CommandOperationDeclarationSchema,
@@ -36,38 +39,52 @@ export const prepareCommandOperation = Effect.fn('prepareCommandOperation')(
       sourceRelease,
       declaration,
     );
-    const operationKey = Object.keys(operations ?? {}).find(key => {
+    const matchingKeys = Object.keys(operations ?? {}).filter(key => {
       const leaf = operations?.[key];
       return (
         leaf?.operationName === 'command' &&
         leaf.contract === contract &&
         leaf.destination === destination &&
-        leaf.onSuccess === operation.onSuccess &&
-        leaf.onFailure === operation.onFailure
+        leaf.continuation === operation.continuation
       );
     });
-    if (operationKey === undefined || !isOrdinaryContract(contract)) {
+    const [operationKey] = matchingKeys;
+    if (
+      operationKey === undefined ||
+      (operation.continuation !== undefined && matchingKeys.length !== 1) ||
+      !isOrdinaryContract(contract)
+    ) {
       return yield* makeZerospinError(
         'command-operation-destination-unregistered',
       );
     }
+    const leaf = operations?.[operationKey];
+    if (leaf?.operationName !== 'command') {
+      return yield* makeZerospinError(
+        'command-operation-destination-unregistered',
+      );
+    }
+    yield* Schema.decodeUnknownEffect(Schema.toType(leaf.schema))(operation, {
+      onExcessProperty: 'error',
+    }).pipe(
+      mapParseError({
+        code: 'command-operation-destination-unregistered',
+        prefix: 'Invalid operation for the emitting declaration',
+      }),
+    );
     const payload = yield* encodePayload(contract, {
       version: contract.version,
       payload: operation.payload,
     });
     let continuation;
-    if (
-      operation.onSuccess !== undefined ||
-      operation.onFailure !== undefined
-    ) {
-      for (const branch of [operation.onSuccess, operation.onFailure]) {
-        if (
-          branch !== undefined &&
-          sourceRelease.contracts[branch.contract.commandName] !==
-            branch.contract
-        ) {
-          return yield* makeZerospinError('command-continuation-unregistered');
-        }
+    if (operation.continuation !== undefined) {
+      if (
+        executionContracts(sourceRelease)[
+          operation.continuation.commandName
+        ] !== operation.continuation ||
+        operation.continuation.continues !== contract
+      ) {
+        return yield* makeZerospinError('command-continuation-unregistered');
       }
       continuation = {
         ownerVersion: sourceRelease.version,

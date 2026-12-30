@@ -20,6 +20,12 @@ import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import {
+  definition as profileDefinition,
+  profile,
+} from './selection/profileV1.ts';
+import { saveProfile } from './selection/saveProfileV1.ts';
+
 describe('Team invitation subscriptions', () => {
   it('pins Users to the opted-in Team publisher and its complete invitation model', () => {
     const team = system.aggregates.team.releases[2];
@@ -36,7 +42,11 @@ describe('Team invitation subscriptions', () => {
     expect(team.actors.invitationPublisher.exposedModels.teamInvitation).toBe(
       teamInvitationV1,
     );
-    expect(users.models.teamInvitation).toBe(teamInvitationV1);
+    expect(users.models).not.toHaveProperty('teamInvitation');
+    expect(
+      users.subscriptions.invitationPublisher.actor.exposedModels
+        .teamInvitation,
+    ).toBe(teamInvitationV1);
   });
 
   const aggregate = sdk.defineAggregate({ name: 'team' });
@@ -80,11 +90,6 @@ describe('Team invitation subscriptions', () => {
     },
   });
   const command = selectionCommandName('directoryPublisher');
-  const refresh = sdk.makeContract({
-    definition: sdk.defineServiceContract('refresh'),
-    version: 1,
-    payload: {},
-  });
 
   it.effect(
     'requires explicit opt-in for subscription and retained selection reads',
@@ -181,7 +186,10 @@ describe('Team invitation subscriptions', () => {
   );
 
   it('reuses the Aggregate declaration without changing its source constraints', () => {
-    expect(users.models.invitation).toBe(invitation);
+    expect(users.models).toEqual({});
+    expect(
+      users.subscriptions.directoryPublisher.actor.exposedModels.invitation,
+    ).toBe(invitation);
     expect(invitation.attributes.email).toEqual(
       sdk.primitives.text({ unique: true }),
     );
@@ -195,89 +203,36 @@ describe('Team invitation subscriptions', () => {
     });
   });
 
-  it('merges the hidden subscription grant with authored System selections and grants', () => {
-    const profile = sdk.makeLimitedModel({
-      definition: { name: 'profile', abbreviation: 'pro' },
-      version: 1,
-      attributes: { email: invitation.attributes.email },
-      indexes: [],
-    });
-    const models = { profile };
-    const db = sdk.makeQueryDbVersion({ models });
-    const system = server.makeActor({
-      definition: server.defineServiceActor({ name: 'system' }),
-      version: 3,
-      db,
-      selections: { profile: db.findMany(profile) },
-      contracts: { refresh },
-    });
+  it('inherits the trusted grant without exposing the generated subscription command', () => {
     const first = server.makeService({
       definition: usersService,
       version: 1,
-      models,
-      subscriptions: {
-        directoryPublisher: {
-          aggregate,
-          version: 2,
-          actor: directoryPublisherV1,
-        },
-      },
-      actors: { system },
+      models: { profile },
+      subscriptions: users.subscriptions,
+      contracts: { saveProfile },
     });
-    const authored: IAnyServiceRelease = first;
-    const upgraded: IAnyServiceRelease = server.upgradeService({
-      branchFrom: first,
-      version: 2,
+    const second = server.upgradeService({ branchFrom: first, version: 2 });
+    const systemApi = server.makeSystemApi({
+      url: 'https://instance.test',
+      secretKey: 'test',
     });
-    expect(upgraded.actors.system).toBe(authored.actors.system);
-    expect(upgraded.contracts[command]).toBe(authored.contracts[command]);
-    expect(authored.actors.system?.version).toBe(system.version);
-    expect(authored.actors.system?.contracts.refresh).toBe(refresh);
-    expect(authored.actors.system?.contracts[command]).toBe(
-      authored.contracts[command],
-    );
-    expect(authored.actors.system?.capturedSelections.profile).toBe(
-      system.capturedSelections.profile,
-    );
-    expect(authored.actors.system?.capturedSelections.invitation?.model).toBe(
-      invitation,
-    );
-    expect(system.contracts).not.toHaveProperty(command);
-    const restricted = sdk.makeQueryDbVersion({
-      models: { invitation },
-    });
-    const filtered = server.makeActor({
-      definition: server.defineServiceActor({ name: 'system' }),
-      version: 1,
-      db: restricted,
-      selections: {
-        invitation: restricted.findMany(invitation, { limit: 1 }),
-      },
-    });
-    expect(() =>
-      server.makeService({
-        definition: usersService,
-        version: 1,
-        models: {},
-        subscriptions: {
-          directoryPublisher: {
-            aggregate,
-            version: 2,
-            actor: directoryPublisherV1,
-          },
-        },
-        actors: { system: filtered },
-      }),
-    ).toThrow('unrestricted System selection');
+    for (const release of [first, second]) {
+      expect(release.contracts).toEqual({ saveProfile });
+      expect(systemApi.getServiceApi(release)).toHaveProperty('saveProfile');
+      expect(systemApi.getServiceApi(release)).not.toHaveProperty(command);
+      const spec = makeServiceSpec(release);
+      expect(spec.trustedContracts).toEqual({ saveProfile: 1 });
+      expect(spec.contracts).toEqual({ [command]: 1, saveProfile: 1 });
+    }
   });
 
-  it('inherits the exact generated grant and removes it when rebuilding without the subscription', () => {
+  it('inherits the exact generated command and removes it when rebuilding without the subscription', () => {
     const second = server.upgradeService({ branchFrom: users, version: 2 });
     const one: IAnyServiceRelease = users;
     const two: IAnyServiceRelease = second;
-    assert(one.contracts[command]);
-    expect(two.contracts[command]).toBe(one.contracts[command]);
-    expect(two.actors.system).toBe(one.actors.system);
+    const generated = one.selectionContracts[command];
+    assert(generated);
+    expect(two.selectionContracts[command]).toBe(generated);
     const rebuilt = server.upgradeService({
       rebuildFrom: second,
       version: 3,
@@ -286,10 +241,11 @@ describe('Team invitation subscriptions', () => {
     expect(rebuilt.models).toEqual({});
     expect(rebuilt.contracts).toEqual({});
     expect(rebuilt.actors).toEqual({});
+    expect(makeServiceSpec(rebuilt).contracts).toEqual({});
   });
 
   it('requires the Team as well as the invitation ID for a Users lookup', () => {
-    const usersDb = sdk.makeQueryDbVersion({ models: users.models });
+    const usersDb = sdk.makeQueryDbVersion(users);
     // This valid invitation ID is also the private key for Red's inv_offer.
     const id = 'inv_3:red:inv_offer';
     expect(() =>
@@ -303,9 +259,9 @@ describe('Team invitation subscriptions', () => {
     const wire = Schema.decodeUnknownSync(ReadQuerySchema)(
       JSON.parse(JSON.stringify(read.request)),
     );
-    expect(
-      compileReadQuery({ models: users.models, query: wire }).builtQuery,
-    ).toEqual(read.builtQuery);
+    expect(compileReadQuery({ ...users, query: wire }).builtQuery).toEqual(
+      read.builtQuery,
+    );
 
     const unqualified = prepareReadQuery(
       db.findFirst(invitation, {
@@ -313,7 +269,7 @@ describe('Team invitation subscriptions', () => {
       }),
     );
     expect(() =>
-      compileReadQuery({ models: users.models, query: unqualified.request }),
+      compileReadQuery({ ...users, query: unqualified.request }),
     ).toThrow(
       'Read model invitation does not match the owner Aggregate source',
     );
@@ -410,7 +366,7 @@ describe('Team invitation subscriptions', () => {
           publisher: { aggregate, version: 2, actor: publisher },
         },
       });
-      expect(release.models.invitation).toBe(model);
+      expect(sdk.makeQueryDbVersion(release).models.invitation).toBe(model);
     }
   });
 
@@ -432,13 +388,16 @@ describe('Team invitation subscriptions', () => {
     const collision = sdk.makeContract({
       definition: sdk.defineServiceContract(command),
       version: 1,
-      payload: {},
+      payload: { profileId: sdk.modelId({ model: profileDefinition }) },
+      operations: { remove: profile.operations.delete },
+      program: ({ payload, operations }) =>
+        operations.remove({ resourceId: payload.profileId }),
     });
     expect(() =>
       server.makeService({
         definition: usersService,
         version: 1,
-        models: {},
+        models: { profile },
         subscriptions: {
           directoryPublisher: {
             aggregate,
@@ -448,17 +407,18 @@ describe('Team invitation subscriptions', () => {
         },
         contracts: { [command]: collision },
       }),
-    ).toThrow('reserves command');
+    ).toThrow(`Reserved trusted command name ${command}`);
     const extension = server.makeServiceContractExtension(collision, {
       models: {},
-      operations: {},
-      program: () => Effect.void,
+      operations: { remove: profile.operations.delete },
+      program: ({ payload, operations }) =>
+        operations.remove({ resourceId: payload.profileId }),
     });
     expect(() =>
       server.makeService({
         definition: usersService,
         version: 1,
-        models: {},
+        models: { profile },
         subscriptions: {
           directoryPublisher: {
             aggregate,
@@ -472,12 +432,14 @@ describe('Team invitation subscriptions', () => {
   });
 
   it('rejects authored operations and extensions on the original model', () => {
-    const operations = { write: invitation.operations.create };
+    const operations = { remove: invitation.operations.delete };
     const write = sdk.makeContract({
       definition: sdk.defineServiceContract('write'),
       version: 1,
-      payload: {},
+      payload: { invitationId: sdk.modelId({ model: definition }) },
       operations,
+      program: ({ payload, operations }) =>
+        operations.remove({ resourceId: payload.invitationId }),
     });
     expect(() =>
       server.makeService({
@@ -494,16 +456,19 @@ describe('Team invitation subscriptions', () => {
         contracts: { write },
       }),
     ).toThrow('read-only');
-    const extension = server.makeServiceContractExtension(refresh, {
+    const extension = server.makeServiceContractExtension(saveProfile, {
       models: {},
       operations,
-      program: () => Effect.void,
+      program: ({ payload, operations }) =>
+        operations.remove({
+          resourceId: sdk.prefixId(invitation, payload.userId),
+        }),
     });
     expect(() =>
       server.makeService({
         definition: usersService,
         version: 1,
-        models: {},
+        models: { profile },
         subscriptions: {
           directoryPublisher: {
             aggregate,
@@ -511,8 +476,8 @@ describe('Team invitation subscriptions', () => {
             actor: directoryPublisherV1,
           },
         },
-        contracts: { refresh },
-        extensions: { refresh: extension },
+        contracts: { saveProfile },
+        extensions: { saveProfile: extension },
       }),
     ).toThrow('read-only');
   });
@@ -544,19 +509,12 @@ describe('Team invitation subscriptions', () => {
             else yield* operations.create({ resourceId, attributes });
           }),
         });
-        const systemActor = server.makeActor({
-          definition: server.defineAggregateActor({ name: 'system' }),
-          version: 1,
-          db,
-          selections: { invitation: db.findMany(invitation) },
-          contracts: { save },
-        });
         const team = server.makeAggregate({
           definition: aggregate,
           version: 2,
           models,
+          contracts: { save },
           actors: {
-            system: systemActor,
             directoryPublisher: directoryPublisherV1,
           },
         });
@@ -581,7 +539,7 @@ describe('Team invitation subscriptions', () => {
           },
         });
         const harness = yield* makeSystemHarness({ system });
-        const usersDb = sdk.makeQueryDbVersion({ models: users.models });
+        const usersDb = sdk.makeQueryDbVersion(users);
         const query = usersDb.findMany(invitation);
         const invitationId = 'inv_offer';
         const blue = 'red:blue';
@@ -598,19 +556,15 @@ describe('Team invitation subscriptions', () => {
           ['cmd_enter_again', 'red', true, 'bob@example.org'],
         ] as const;
         for (const [id, aggregateId, visible, email] of rows) {
-          yield* harness.push({
-            id,
-            kind: 'actor',
-            actorName: 'system',
-            actorVersion: 1,
-            origin: 'system',
-            aggregateName: 'team',
-            aggregateVersion: 2,
-            aggregateId,
-            commandName: 'save',
-            contractVersion: 1,
-            payload: { invitationId, visible, email, note: 'welcome' },
-          });
+          const saved = yield* harness.systemApi
+            .getAggregateApi(team, aggregateId)
+            .save({
+              invitationId,
+              visible,
+              email,
+              note: 'welcome',
+            });
+          expect(saved._tag, id).toBe('Success');
           yield* harness.flush();
           const offers = yield* harness.systemApi.executeServiceQuery({
             serviceName: 'users',

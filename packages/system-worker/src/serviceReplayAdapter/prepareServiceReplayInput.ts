@@ -67,7 +67,6 @@ export const prepareServiceReplayInput = Effect.fn(
   if (
     command === null ||
     command.outcome === null ||
-    command.payload === null ||
     command.serviceIndex !== request.serviceIndex ||
     command.id !== request.commandId ||
     command.serviceName !== key.serviceName
@@ -94,15 +93,8 @@ export const prepareServiceReplayInput = Effect.fn(
       'service-replay-adapter-source-unavailable',
     );
   }
-  const {
-    serviceIndex: _serviceIndex,
-    outcome,
-    actorAccess: _actorAccess,
-    payloadFailure: _payloadFailure,
-    ...input
-  } = command;
   const sourceRequest = {
-    command: { ...input, payload: command.payload },
+    command,
     receivingActorVersion:
       command.kind === 'actor'
         ? (receivingRelease.actors[command.actorName] ?? null)
@@ -112,7 +104,6 @@ export const prepareServiceReplayInput = Effect.fn(
       receivingRelease,
       command,
     ),
-    finalizedAt: outcome.finalizedAt,
   } satisfies typeof ServiceReplaySourceRequestSchema.Type;
   const result = yield* Effect.tryPromise({
     try: async signal => {

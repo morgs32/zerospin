@@ -1,10 +1,8 @@
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
 import * as Effect from 'effect/Effect';
 
-import {
-  lookupUsernameDefinition,
-  lookupUsernameV1,
-} from './lookupUsernameV1.ts';
+import { completeLookupV1 } from './completeLookupV1.ts';
+import { lookupUsernameDefinition } from './lookupUsernameDefinition.ts';
 import { usersV1 } from './usersV1.ts';
 
 export const lookupUsernameWithMissingMethodV1 = makeExternalContract({
@@ -17,6 +15,5 @@ export const lookupUsernameWithMissingMethodV1 = makeExternalContract({
     },
   },
   request: () => Effect.succeed(''),
-  onSuccess: lookupUsernameV1.external.onSuccess,
-  onFailure: lookupUsernameV1.external.onFailure,
+  continuation: completeLookupV1,
 });

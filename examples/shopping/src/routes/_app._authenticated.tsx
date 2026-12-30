@@ -10,6 +10,8 @@ import { toast } from 'sonner';
 import { applicationLayer } from '@/zerospin/applicationLayer';
 import catalogWorkerUrl from '@/zerospin/catalog.worker?sharedworker&url';
 import { catalogSessionDefinition } from '@/zerospin/catalogSessionDefinition';
+import marketplaceWorkerUrl from '@/zerospin/marketplace.worker?sharedworker&url';
+import { marketplaceSessionDefinition } from '@/zerospin/marketplaceSessionDefinition';
 import shopperWorkerUrl from '@/zerospin/shopper.worker?sharedworker&url';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
@@ -43,10 +45,20 @@ function ShoppingSessions({ aggregateId }: { aggregateId: string }) {
     },
     { onFailure: error => toast.error(error.message) },
   );
+  const marketplace = useConnectedServiceSession(
+    marketplaceSessionDefinition,
+    {
+      sharedWorkerUrl: marketplaceWorkerUrl,
+      layer: applicationLayer,
+    },
+    { onFailure: error => toast.error(error.message) },
+  );
   return (
     <SessionProvider session={shopper}>
       <SessionProvider session={catalog}>
-        <Outlet />
+        <SessionProvider session={marketplace}>
+          <Outlet />
+        </SessionProvider>
       </SessionProvider>
     </SessionProvider>
   );

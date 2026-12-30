@@ -14,6 +14,7 @@ import type {
   ISqliteClient,
   ITx,
 } from '@zerospin/core/drizzle/types';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { makeResourceFromEncodedRow } from '@zerospin/core/Node/resourceEnvelope';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
@@ -170,7 +171,7 @@ export function createNativeSystem(system: ISystem) {
     release === undefined ||
     extraRelease !== undefined ||
     Object.keys(registry.agents ?? {}).length !== 0 ||
-    Object.keys(release.actors).some(name => name !== 'system') ||
+    Object.keys(release.actors).length !== 0 ||
     Object.keys(release.external).length !== 0
   ) {
     throw new Error(
@@ -178,9 +179,7 @@ export function createNativeSystem(system: ISystem) {
     );
   }
   const aggregateVersion = release.version;
-  for (const contract of Object.values(
-    release.actors.system?.contracts ?? {},
-  )) {
+  for (const contract of Object.values(release.contracts)) {
     if (
       contract.external !== undefined ||
       getOperationLeaves(contract.operations).some(
@@ -192,16 +191,14 @@ export function createNativeSystem(system: ISystem) {
       );
     }
   }
-  const commands = Object.values(release.actors.system?.contracts ?? {}).map(
-    contract => ({
-      name: contract.commandName,
-      version: contract.version,
-      payloadShape:
-        systemSpec.aggregates[aggregateName]!.contractVersions[
-          contract.commandName
-        ]![contract.version]!.payloadShape,
-    }),
-  );
+  const commands = Object.values(release.contracts).map(contract => ({
+    name: contract.commandName,
+    version: contract.version,
+    payloadShape:
+      systemSpec.aggregates[aggregateName]!.contractVersions[
+        contract.commandName
+      ]![contract.version]!.payloadShape,
+  }));
   const inspection = {
     systemName: system.name,
     systemSpec,
@@ -211,6 +208,7 @@ export function createNativeSystem(system: ISystem) {
   };
   const resourcesConfig = makeResourceDbConfig({
     models: release.models,
+    subscriptions: release.subscriptions,
     otherTables: aggregateVersionRepoDbConfig.tables,
   });
   let systemDb: IOpenedDb<typeof systemDbConfig> | undefined;
@@ -645,9 +643,11 @@ export function createNativeSystem(system: ISystem) {
       payload: unknown;
     }) {
       // 1 — An unresolved predecessor must block admission of another command.
-      const actor = release!.actors.system;
-      const contract = actor?.contracts[props.commandName];
-      if (!actor || contract === undefined) {
+      const contract = release!.contracts[props.commandName];
+      if (
+        !Object.hasOwn(release!.contracts, props.commandName) ||
+        contract === undefined
+      ) {
         throw new Error('Command is not granted to the System');
       }
       const value = openAggregate(props.aggregateId);
@@ -664,10 +664,8 @@ export function createNativeSystem(system: ISystem) {
           key,
           systemSpec,
           command: {
-            kind: 'actor',
+            kind: 'system',
             origin: 'system',
-            actorName: 'system',
-            actorVersion: actor.version,
             aggregateName,
             aggregateId: props.aggregateId,
             aggregateVersion,
@@ -728,7 +726,7 @@ export function createNativeSystem(system: ISystem) {
   };
 
   function snapshotResources(db: IDb<typeof resourcesConfig>) {
-    return mapValues(release!.models, model =>
+    return mapValues(visibleModels(release!), model =>
       db
         .select()
         .from(model.drizzleSchema)

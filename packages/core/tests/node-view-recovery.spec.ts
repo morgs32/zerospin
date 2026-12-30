@@ -6,10 +6,8 @@ import { makeSessionCommandHandoff } from '@zerospin/browser/outbox/makeSessionC
 import { makeConnectedServiceConnection } from '@zerospin/browser/ServiceNode/makeConnectedServiceConnection';
 import type { IAggregateReplica } from '@zerospin/browser/sessionReplica/replicaConnection';
 import { makeStandaloneAggregateConnection } from '@zerospin/browser/StandaloneNode/makeStandaloneAggregateConnection';
-import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import {
   AggregateNode,
   type IAggregateNodeSnapshot,
@@ -45,11 +43,9 @@ import type {
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { rebuildConnectedReadTablesTx } from '@zerospin/core/Node/rebuildConnectedReadTables';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import {
   ServiceNode,
@@ -193,29 +189,15 @@ const aggregateRelease = makeAggregate({
   definition: defineAggregate({ name: 'recovery' }),
   version: 1,
   models,
-  actors: {
-    system: makeActor({
-      definition: defineAggregateActor({ name: 'system' }),
-      version: 1,
-      db: makeQueryDbVersion({ models }),
-      selections: {},
-      contracts: { increment: aggregateIncrement },
-    }),
-  },
+  contracts: { increment: aggregateIncrement },
+  actors: {},
 });
 const serviceRelease = makeService({
   definition: defineService({ name: 'recovery' }),
   version: 1,
   models,
-  actors: {
-    system: makeActor({
-      definition: defineServiceActor({ name: 'system' }),
-      version: 1,
-      db: makeQueryDbVersion({ models }),
-      selections: {},
-      contracts: { increment: serviceIncrement },
-    }),
-  },
+  contracts: { increment: serviceIncrement },
+  actors: {},
 });
 const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
   identity: makeIdentity({ userId: primitives.text() }),
@@ -1127,7 +1109,7 @@ describe('Connected Node read tables', () => {
           };
           return {
             db,
-            models: { counter, archive },
+            sessionDefinition: { models: { counter, archive } },
             tables,
             definitions: Object.values(tables).map(table =>
               compileSqliteTableDefinition(table),

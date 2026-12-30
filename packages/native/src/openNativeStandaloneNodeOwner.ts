@@ -64,9 +64,10 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
   };
   const key = yield* Effect.promise(() => sessionKey(definition.identity));
   const models = sessionDefinition.models;
-  const resourcesConfig = makeResourceDbConfig({ models });
+  const resourcesConfig = makeResourceDbConfig(sessionDefinition);
   const replicaDbConfig = makeResourceDbConfig({
     models,
+    serviceModels: sessionDefinition.serviceModels,
     otherTables: aggregateSessionRepoDbConfig.tables,
   });
   const hasNode = yield* Effect.promise(() =>
@@ -96,7 +97,10 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
   const resources = makeSqliteDrizzle(client, resourcesConfig);
   const node = new StandaloneAggregateNode(db, definition, sessionDefinition, {
     storageKey: key,
-    withContractReads: makeStandaloneContractReads({ resources, models }),
+    withContractReads: makeStandaloneContractReads({
+      resources,
+      sessionDefinition,
+    }),
     validate: async command => {
       if (!isEqual(command.claims, encoded)) {
         throw makeZerospinError('node-command-identity-mismatch');

@@ -48,7 +48,9 @@ const lock = makeServiceSessionLock({
   actorVersion: 1,
   sessionName: 'viewer',
   claimsSchema: actor.claimsSchema,
-  contracts: { probeCapability: actor.contracts.probeCapability },
+  contracts: {
+    renewSelectedReservation: actor.contracts.renewSelectedReservation,
+  },
   models: { reservation },
   modelNames: ['reservation'],
 });
@@ -177,7 +179,7 @@ it('retains the imported first checkpoint across suffix publication, eviction an
           {
             serviceIndex: 247,
             id: 'cmd_imported247',
-            commandName: 'probeCapability',
+            commandName: 'renewSelectedReservation',
             dispositionChainHash: 'b'.repeat(64),
             delta: emptyDelta,
             commandResolution: null,
@@ -463,7 +465,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
 
 const mismatch = 'projection-state-identity-mismatch';
 const invalidClaims = 'service-session-claims-invalid';
-const staleContract = { commandName: 'probeCapability', version: 2 };
+const staleContract = { commandName: 'renewSelectedReservation', version: 2 };
 it.each([
   [
     'Actor name',
@@ -493,7 +495,7 @@ it.each([
     {
       serviceSessionLock: {
         ...lock,
-        contracts: { probeCapability: staleContract },
+        contracts: { renewSelectedReservation: staleContract },
       },
     },
     'service-session-lock-unsupported',
@@ -540,7 +542,7 @@ it('replays archived pages and missing private results, and rejects an impossibl
     (_, offset) => ({
       serviceIndex: offset + 1,
       id: `cmd_replay_${String(offset + 1).padStart(3, '0')}`,
-      commandName: 'probeCapability',
+      commandName: 'renewSelectedReservation',
       dispositionChainHash: (offset + 1).toString(16).padStart(64, '0'),
       delta: emptyDelta,
       commandResolution:
@@ -711,9 +713,8 @@ it('bounds pending Actor publications before resource changes and drains them be
         reservationId: 'rsv_selected',
         expiresAt: serviceIndex,
       }),
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
+
       origin: 'system',
       outcome,
       dispositionChainHash,

@@ -11,24 +11,30 @@ import {
   readProjectionRequirement,
 } from '../contracts/readProjection.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
+import { visibleModels } from '../models/selectionModels.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
-import { aggregateDeclarations, serviceDeclarations } from './subscriptions.ts';
+import { executionContracts } from './executionContracts.ts';
 
 type IAggregateSpecDeclaration = Pick<
   IAnyAggregateRelease,
   | 'api'
   | 'name'
   | 'version'
+  | 'deprecatedContracts'
+  | 'endSupport'
   | 'branchFrom'
   | 'rebuildFrom'
   | 'models'
+  | 'subscriptions'
   | 'aggregateApiGrants'
   | 'actors'
   | 'external'
   | 'extensions'
+  | 'scheduled'
+  | 'selectionContracts'
 > & { readonly contracts: IAnyContracts };
 
 type IServiceSpecDeclaration = Pick<
@@ -36,13 +42,18 @@ type IServiceSpecDeclaration = Pick<
   | 'api'
   | 'name'
   | 'version'
+  | 'deprecatedContracts'
+  | 'endSupport'
   | 'branchFrom'
   | 'rebuildFrom'
   | 'models'
+  | 'subscriptions'
   | 'aggregateApiGrants'
   | 'actors'
   | 'external'
   | 'extensions'
+  | 'scheduled'
+  | 'selectionContracts'
 > & { readonly contracts: IAnyContracts };
 
 type IAgentSpecDeclaration = {
@@ -55,18 +66,16 @@ type IAgentSpecDeclaration = {
 export function makeAggregateSpec(
   release: IAggregateSpecDeclaration,
 ): IAggregateSpec {
-  const subscriptions = projectSortedRecord(
-    aggregateDeclarations.get(release)?.sources ?? {},
-    source => ({
-      serviceName: source.service.name,
-      serviceVersion: source.version,
-      actorName: source.actor.name,
-      actorVersion: source.actor.version,
-    }),
-  );
+  const subscriptions = projectSortedRecord(release.subscriptions, source => ({
+    serviceName: source.service.name,
+    serviceVersion: source.version,
+    actorName: source.actor.name,
+    actorVersion: source.actor.version,
+  }));
   return {
     ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
     ...projectReleaseApi(release),
+    ...projectContractStatus(release),
     name: release.name,
     version: release.version,
     ...(release.branchFrom === undefined
@@ -75,8 +84,12 @@ export function makeAggregateSpec(
     ...(release.rebuildFrom === undefined
       ? {}
       : { rebuildFrom: release.rebuildFrom.version }),
-    models: projectSortedRecord(release.models, model => model.version),
+    models: projectSortedRecord(visibleModels(release), model => model.version),
     contracts: projectSortedRecord(
+      executionContracts(release),
+      contract => contract.version,
+    ),
+    trustedContracts: projectSortedRecord(
       release.contracts,
       contract => contract.version,
     ),
@@ -92,18 +105,16 @@ export function makeAggregateSpec(
 export function makeServiceSpec(
   release: IServiceSpecDeclaration,
 ): IServiceSpec {
-  const subscriptions = projectSortedRecord(
-    serviceDeclarations.get(release)?.sources ?? {},
-    source => ({
-      aggregateName: source.aggregate.name,
-      aggregateVersion: source.version,
-      actorName: source.actor.name,
-      actorVersion: source.actor.version,
-    }),
-  );
+  const subscriptions = projectSortedRecord(release.subscriptions, source => ({
+    aggregateName: source.aggregate.name,
+    aggregateVersion: source.version,
+    actorName: source.actor.name,
+    actorVersion: source.actor.version,
+  }));
   return {
     ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
     ...projectReleaseApi(release),
+    ...projectContractStatus(release),
     name: release.name,
     version: release.version,
     ...(release.branchFrom === undefined
@@ -112,8 +123,12 @@ export function makeServiceSpec(
     ...(release.rebuildFrom === undefined
       ? {}
       : { rebuildFrom: release.rebuildFrom.version }),
-    models: projectSortedRecord(release.models, model => model.version),
+    models: projectSortedRecord(visibleModels(release), model => model.version),
     contracts: projectSortedRecord(
+      executionContracts(release),
+      contract => contract.version,
+    ),
+    trustedContracts: projectSortedRecord(
       release.contracts,
       contract => contract.version,
     ),
@@ -123,6 +138,19 @@ export function makeServiceSpec(
     ),
     actors: projectSortedRecord(release.actors, actor => actor.version),
     ...projectExtensions(release.extensions),
+  };
+}
+
+function projectContractStatus(
+  release: IAggregateSpecDeclaration | IServiceSpecDeclaration,
+) {
+  return {
+    ...(release.deprecatedContracts.length
+      ? { deprecatedContracts: release.deprecatedContracts.toSorted() }
+      : {}),
+    ...(release.endSupport.length
+      ? { endSupport: release.endSupport.toSorted() }
+      : {}),
   };
 }
 
@@ -192,7 +220,7 @@ function projectExtensions(
                 ),
               };
             }),
-            operations: projectOperationSpecs(extension.operations),
+            ...projectOperationSpecs(extension.operations),
           };
         }),
       };

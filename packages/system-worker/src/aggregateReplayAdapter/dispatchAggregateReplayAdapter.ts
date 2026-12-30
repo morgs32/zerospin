@@ -60,18 +60,8 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
       'aggregate-replay-finalized-command-unavailable',
     );
   }
-  if (command.payload === null) {
-    return yield* makeZerospinError('aggregate-replay-adapter-payload-missing');
-  }
-  const {
-    aggregateIndex,
-    outcome,
-    actorAccess: _actorAccess,
-    payloadFailure: _payloadFailure,
-    ...sourceCommand
-  } = command;
   if (
-    aggregateIndex !== request.aggregateIndex ||
+    command.aggregateIndex !== request.aggregateIndex ||
     command.id !== request.commandId ||
     command.aggregateName !== key.aggregateName ||
     command.aggregateId !== key.aggregateId
@@ -104,7 +94,7 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
   }
 
   const sourceRequest: IAggregateReplaySourceRequest = {
-    command: sourceCommand,
+    command,
     receivingActorVersion:
       command.kind === 'actor'
         ? (receivingRelease.actors[command.actorName] ?? null)
@@ -114,7 +104,6 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
       receivingRelease,
       command,
     ),
-    finalizedAt: outcome.finalizedAt,
   };
   // The caller's deadline does not cancel Durable Object RPC. Bound the source
   // call independently so a delayed source cannot hold this invocation open.

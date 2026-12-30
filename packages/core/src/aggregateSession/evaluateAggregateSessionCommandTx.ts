@@ -10,7 +10,6 @@ import { applyOptimisticOperationsTx } from '../sessionExecution/applyOptimistic
 import { evaluateSynchronousSavepoint } from '../sessionExecution/evaluateSynchronousSavepoint.ts';
 import { dutils } from '../utils/dutils.ts';
 
-import { getAggregateSessionModels } from './executionDefinition.ts';
 import type { IInitializedAggregateSession } from './makeInitializedAggregateSession.ts';
 import { prepareAggregateSessionCommand } from './prepareAggregateSessionCommand.ts';
 
@@ -49,7 +48,8 @@ export const evaluateAggregateSessionCommandTx = Effect.fn(
           invocation,
           makeContractReadDb({
             db: tx,
-            models: getAggregateSessionModels(sessionDefinition),
+            models: sessionDefinition.models,
+            serviceModels: sessionDefinition.serviceModels,
           }),
         );
         const encodedResult = yield* encodeContractResult(

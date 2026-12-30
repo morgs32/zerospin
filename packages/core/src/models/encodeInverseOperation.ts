@@ -2,6 +2,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { pick } from 'es-toolkit';
 
 import { operationCodecs } from '../contracts/operationCodecs.ts';
 import type { IAppliedOperation } from '../contracts/types.ts';
@@ -43,36 +44,23 @@ export const encodeInverseOperation = Effect.fn('encodeInverseOperation')(
         operationName,
       } satisfies IInverseOperation;
     }
-    if (operation.inverseOperation === null) {
+    const { encodedBefore } = operation;
+    if (operation.inverseOperation === null || encodedBefore === null) {
       return yield* makeZerospinError('operation-inverse-required');
     }
-    const inverseOperation = yield* (
-      operationName === 'update'
-        ? Schema.encodeUnknownEffect(codecs.updateInverse)(
-            operation.inverseOperation,
-            { onExcessProperty: 'error' },
-          )
-        : operationName === 'delete'
-          ? Schema.encodeUnknownEffect(codecs.deleteInverse)(
-              operation.inverseOperation,
-              { onExcessProperty: 'error' },
-            )
-          : Schema.encodeUnknownEffect(codecs.moveInverse)(
-              operation.inverseOperation,
-              { onExcessProperty: 'error' },
-            )
-    ).pipe(
-      Effect.updateContext<never, never>(() => Context.empty()),
-      mapParseError({
-        code: 'invalid-inverse-operation',
-        prefix: `Invalid prior state for "${model.modelName}"`,
-      }),
-    );
+    // The prior row has already passed the model decoder. Preserve its JSON
+    // columns and serialize only the fields this prediction will undo.
     if (operationName === 'delete') {
       return {
         ...identity,
         operationName,
-        inverseOperation,
+        inverseOperation: JSON.stringify({
+          resource: {
+            ...encodedBefore,
+            modelName: model.modelName,
+            version: model.version,
+          },
+        }),
       } satisfies IInverseOperation;
     }
     if (operation.previousUpdatedAt === null) {
@@ -81,7 +69,16 @@ export const encodeInverseOperation = Effect.fn('encodeInverseOperation')(
     return {
       ...identity,
       operationName,
-      inverseOperation,
+      inverseOperation: JSON.stringify(
+        operationName === 'update'
+          ? {
+              attributes: pick(
+                encodedBefore,
+                Object.keys(operation.body.attributes),
+              ),
+            }
+          : operation.inverseOperation,
+      ),
       previousUpdatedAt: operation.previousUpdatedAt,
     } satisfies IInverseOperation;
   },

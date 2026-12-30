@@ -24,7 +24,7 @@ releases. Create and change model rows through commands; do not insert fixtures
 directly into model tables.
 
 Push the command under test, then call `harness.flush()` to execute queued
-external and command operations, including registered command continuations, before querying or asserting their effects.
+external and command operations, including private continuations, before querying or asserting their effects.
 Substitute provider services with Effect Layers; never call live providers.
 Keep setup local and concise, with one representative success and rejection
 where those outcomes exist.
@@ -38,7 +38,7 @@ To test scheduling, push the owner command, advance `TestClock` past the deadlin
 call `harness.flush()` and query the committed row. To test a delayed delivery,
 push the Agent command with its original `{ resourceId, dueAt }` after changing
 eligibility. Check that only the intended work occurred. The Layer
-factory's `getServiceApi(release).actors.system()` exposes named commands
+factory’s `getServiceApi(release)` exposes explicitly granted trusted commands
 that yield an `ICommandOutcome`. Assert `outcome._tag`, the corresponding
 `outcome.success` or `outcome.failure`, and `outcome.finalizedAt` when the
 original time matters. The harness does not verify credential authentication or distributed

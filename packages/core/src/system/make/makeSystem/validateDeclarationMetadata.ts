@@ -1,4 +1,4 @@
-import { mapValues } from 'es-toolkit';
+import { mapValues, pick } from 'es-toolkit';
 
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import type { IAnyAggregateActorRelease } from '../../../aggregateActor/types.ts';
@@ -6,34 +6,43 @@ import {
   isAggregateContract,
   isServiceContract,
 } from '../../../contracts/make/constructContractRelease.ts';
-import type { IAnyContracts } from '../../../contracts/types.ts';
+import {
+  declaredExecutionContracts,
+  executionContracts,
+} from '../../../declaration/executionContracts.ts';
 import {
   validateActorContracts,
   validateContractExternalOperations,
   validateContractModels,
 } from '../../../declaration/validateActorContracts.ts';
 import { validateActorModels } from '../../../declaration/validateActorModels.ts';
+import { validateReleaseContractGrants } from '../../../declaration/validateReleaseContractGrants.ts';
 import { assertValidModels } from '../../../models/assertValidModels.ts';
 import { assertSelectionQueryModels } from '../../../models/makeSelection.ts';
+import {
+  resolveModels,
+  type IModelSources,
+} from '../../../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { IAnyServiceActorRelease } from '../../../serviceActor/types.ts';
 import type { ISystem } from '../../types.ts';
 
 /** Check native declaration relationships once after the complete System is assembled. */
 export function validateDeclarationMetadata(system: ISystem): void {
-  const actors = new Set<IAnyAggregateActorRelease | IAnyServiceActorRelease>();
   const releases = new Set<IAnyAggregateRelease | IAnyServiceRelease>();
 
   const validateActor = (
     actor: IAnyAggregateActorRelease | IAnyServiceActorRelease,
+    sources: IModelSources,
+    inventory: ReturnType<typeof executionContracts>,
   ): void => {
-    if (actors.has(actor)) return;
-    actors.add(actor);
     const exposedModels = actor.exposedModels ?? {};
+    // An Actor can be reused in a release that subscribes to a previously owned model.
     validateActorModels({
       actorName: actor.name,
       exposedModels,
       canonicalModels: actor.db.models,
+      ...sources,
     });
     mapValues(exposedModels, (model, name) => {
       if (
@@ -52,16 +61,24 @@ export function validateDeclarationMetadata(system: ISystem): void {
     mapValues(actor.capturedSelections, selection =>
       assertSelectionQueryModels({ selection, models: actor.db.models }),
     );
-    const contracts = { ...actor.contracts, ...actor.deprecated.contracts };
+    const contracts = {
+      ...actor.contracts,
+      ...pick(actor.historicalContracts, Object.keys(inventory)),
+    };
     validateActorContracts({
       actorName: actor.name,
       exposedModels: actor.db.models,
       contracts,
       selections: actor.selections,
-      identityBindings: actor.identityBindings,
+      identityBindings: actor.identityBindings
+        ? pick(actor.identityBindings, Object.keys(contracts))
+        : undefined,
     });
     mapValues(actor.guards, (_guard, commandName) => {
-      if (!Object.hasOwn(contracts, commandName)) {
+      if (
+        !Object.hasOwn(actor.contracts, commandName) &&
+        !Object.hasOwn(actor.historicalContracts, commandName)
+      ) {
         throw new Error(
           `Unknown ${actor.kind} actor guard command ${actor.name}.${commandName}`,
         );
@@ -75,41 +92,16 @@ export function validateDeclarationMetadata(system: ISystem): void {
   ): void => {
     if (releases.has(release)) return;
     releases.add(release);
-    const { models, contracts } = release;
-    const validateGrants = (
-      grants: IAnyContracts,
-      grantContext: string,
-      external: boolean,
-    ): void => {
-      mapValues(grants, (contract, name) => {
-        if (name !== contract.commandName) {
-          throw new Error(
-            `Contract key ${name} must match ${contract.commandName}`,
-          );
-        }
-        if (
-          contract.agentResource !== undefined ||
-          (contract.external !== undefined) !== external
-        ) {
-          throw new Error(
-            `${grantContext} contract ${name} must be ${external ? 'external' : 'ordinary'}`,
-          );
-        }
-        if (contracts[name] !== contract) {
-          throw new Error(`Conflicting canonical contract ${name}`);
-        }
-      });
-    };
-    validateGrants(release.external, 'External grant', true);
-    mapValues(release.actors, (actor, name) =>
-      validateGrants(
-        { ...actor.contracts, ...actor.deprecated.contracts },
-        `Actor ${name}`,
-        false,
-      ),
-    );
-    assertValidModels({ models, context });
-    validateContractExternalOperations({ contracts, context });
+    const contracts = executionContracts(release);
+    const { models, ...sources } = resolveModels(release);
+    validateReleaseContractGrants(release, contracts);
+    assertValidModels({ models, ...sources, context });
+    validateContractExternalOperations({
+      contracts: declaredExecutionContracts(release),
+      context,
+      external: release.external,
+      extensions: release.extensions,
+    });
     mapValues(contracts, (contract, contractName) => {
       if (contractName !== contract.commandName) {
         throw new Error(
@@ -122,7 +114,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
       if (actorName !== actor.name) {
         throw new Error(`Actor key ${actorName} must match ${actor.name}`);
       }
-      validateActor(actor);
+      validateActor(actor, sources, contracts);
       mapValues(actor.db.models, (model, modelName) => {
         if (models[modelName] !== model) {
           throw new Error(
@@ -131,6 +123,13 @@ export function validateDeclarationMetadata(system: ISystem): void {
         }
       });
       mapValues(actor.capturedSelections, (selection, modelName) => {
+        for (const name of selection.joinedModels) {
+          if (!Object.hasOwn(release.models, name)) {
+            throw new Error(
+              `Actor ${actorName}.${modelName} cannot join subscribed model ${name}`,
+            );
+          }
+        }
         if (models[modelName] !== selection.model) {
           throw new Error(
             `Actor ${actorName}.${modelName} must reference ${release.name}@${release.version}`,

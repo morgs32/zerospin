@@ -8,8 +8,7 @@ import { removePromotionV1 } from './aggregates/user/contracts/removePromotionV1
 import { updateCartItemQuantityV1 } from './aggregates/user/contracts/updateCartItemQuantityV1';
 import { cartV1 } from './aggregates/user/models/cart/CartV1';
 import { cartItemV1 } from './aggregates/user/models/cartItem/CartItemV1';
-import { purchaseV1 } from './aggregates/user/models/purchase/PurchaseV1';
-import { purchaseItemV1 } from './aggregates/user/models/purchaseItem/PurchaseItemV1';
+import { cartSubmissionV1 } from './aggregates/user/models/cartSubmission/CartSubmissionV1';
 import { shopperIdentity } from './shopperIdentity';
 import type { system } from './system';
 import { latestUserRelease } from './userReleaseSelection';
@@ -26,8 +25,7 @@ export const shopperSessionDefinition = makeAggregateSessionDefinition<
   models: {
     cart: cartV1,
     cartItem: cartItemV1,
-    purchase: purchaseV1,
-    purchaseItem: purchaseItemV1,
+    cartSubmission: cartSubmissionV1,
   },
   contracts: {
     addToCart: addToCartV1,

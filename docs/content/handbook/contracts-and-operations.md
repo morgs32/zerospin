@@ -69,23 +69,28 @@ export const createNote = makeContract({
 
 This example teaches the program shape. A production owner adds its actor and authorization rules; the [first-feature guide](/guides/build-first-feature) does that for the game.
 
-Grant ordinary contracts through `actors[name].contracts`. Keep verified
-identity and claims in the Actor's authorization policy and guards.
-External implementations belong only in the owner's `external` map.
+Declare authenticated grants in `actors[name].contracts`. Keep verified
+identity and claims in the Actor's authorization policy and guards. To declare
+an explicit trusted grant for the same command, put the same canonical object
+in the [owner release's `contracts` map](/handbook/releases-and-systems#releases-compose-executable-declarations).
+Put external implementations in the owner's `external` map.
 
-The owner combines explicit `contracts` entries with these grants and external
-implementations in its execution inventory. A name must resolve to one canonical
-object per release. Registration alone grants no permission to invoke it.
+An ordinary command or its server-only extension can declare an operation
+that names a private continuation. Only the declaring operation can issue
+its continuation when the recorded work settles.
 
 ## Agent-only contracts
 
-Register a scheduled command in the owner's `contracts` map. Pass the unversioned
-model identity to the [Agent contract factory](/reference/sdk#contract-authoring)
-as `resource`. Its abbreviation types `payload.resourceId`. The other payload
-field, `dueAt`, records the original scheduled time even if execution runs late.
+Pass the unversioned model identity to the
+[Agent contract factory](/reference/sdk#contract-authoring) as `resource`.
+When creating the owner release, register the resulting command in the
+`contracts` input. `makeAggregate` and `makeService` put the implementation
+in `release.scheduled` based on its resource binding. Later releases inherit that
+registration and can change it through the [`scheduled` patch](/reference/sdk#owner-and-actor-authoring).
+The resource's abbreviation types `payload.resourceId`. The other payload field,
+`dueAt`, records the original scheduled time even if execution runs late.
 Only an Agent with a [matching schedule](/reference/sdk#agent-command-schedules)
-can submit a fresh command. Actor and System grants, recorded command
-destinations and continuation branches cannot use this contract.
+can submit a fresh command.
 The owner declares its own reads, operations and dependencies. For example,
 the owner can recheck whether a reservation has already been purchased and
 return `{ released: false }` under its result codec or report a declared failure.
@@ -110,21 +115,37 @@ An ordinary `down` adapter is explicit on each edge. Retained command
 bytes and recorded model operations are not rewritten.
 
 Each external request version pairs an exact pure definition with a backend
-implementation. The pinned emitting release interprets the first observation
-and encodes the selected ordinary continuation's payload. Version that ordinary
-contract and declare payload adapters when the admitted shape changes.
-[External work](/handbook/external-work)
+implementation. A continuation's `continues` identifies that exact definition
+or the exact ordinary command version. Its codec derives the complete input from
+the source.
 
-Declare upgrades before composing the System. `makeSystem` finalizes the reachable
-lineage, and `makeSystemSpec` includes each reachable version's own metadata in the
-whole SystemSpec accepted by SystemRepo. Contract read models bind versions in
-the owner's `modelVersions`; mutation metadata references `{ modelName, version }`
+Both `branchFrom` and `rebuildFrom` retain the predecessor's private continuation
+implementation and the declaration that issued it. A successor can remove the
+operation or its parent extension. The continuation stays in the portable
+execution inventory with its original version and codecs. Fresh issuance still
+requires the exact declaring operation on the emitting release.
+
+The successor's `AggregateVersionRepo` or `ServiceVersionRepo` verifies the
+original declaration from its own release lineage. It runs the private program
+at the child's admitted position using the child's `commandId`, frozen operation
+`payload` and typed `outcome`. A branch inherits writes through its resource
+checkpoint and replays children after that checkpoint. A rebuild replays the
+retained history. Replaying a child only applies its local model changes.
+The [external work](/handbook/external-work) chapter describes the original
+request and settlement.
+
+Declare upgrades before composing the System. `makeSystem` and isolated owner
+release builds finalize the executable lineage. `makeSystemSpec` includes each
+reachable version's own metadata in the whole SystemSpec accepted by SystemRepo.
+Contract read models bind versions in
+the owner's `modelVersions`, including models available through subscriptions.
+Only the framework can apply subscription updates. Authored operations can
+write owned models. Mutation metadata references `{ modelName, version }`
 instead of repeating full models. These portable references do not replace native
-model or operation capabilities. New commands still require the exact
-version registered on their addressed aggregate/service release. A historical
-codec appearing in SystemSpec does not expose it through an Actor or session or
-support fresh commands. Replay preserves its decoding and authority checks
-without a per-command spec comparison.
+model or operation capabilities. For a [fresh authenticated call](/handbook/command-lifecycle#read-the-authority-of-an-admitted-command),
+the addressed Actor’s active grant selects the contract and its payload codec.
+A successor replaying an admitted command can also use that same Actor’s
+deprecated grant. A grant on a different Actor cannot authorize either call.
 
 ## Record operations and return the domain result
 
@@ -141,11 +162,13 @@ caller-supplied input does not establish admission or authorization.
 | ----------------------------------- | ------------------------------------------------------------------------ |
 | Read state or perform a guard check | `yield* db.findFirst(model, options)` inside `Effect.gen` or `Effect.fn` |
 | Record one resource operation       | `yield* operations.createNote({ resourceId, attributes })`               |
-| Return without mutations            | `return result`                                                          |
+| Return early without mutations      | `return result` on a conditional path                                    |
 | Order operation phases              | Yield recording methods in the required order                            |
 | Record operations for each item     | A sequential `for...of` loop yielding a recording method                 |
 
 `models` grants read access independently from mutation permission. Declare `operations: { createNote: note.operations.create }` and add entries for other permitted operations. The note example grants create permission and needs no database reads. Reading a model does not grant permission to mutate it; declaring its operation definition does not grant reads. An omitted operation map supplies no recording methods. Guards receive no recording methods.
+
+Include a recording-method Effect in an ordinary shared program's inferred return type. An individual evaluation can return early with an empty batch. For a read-only action, declare a query. For a command whose work belongs entirely on the server, omit the shared program and bind a recording extension to the exact contract on its owner release.
 
 Keep callback return types inferred so the factory can check the domain result. Omit `result` only when the returned result is `undefined`; its retained wire value is then `null`. Ordinary upgrades inherit omitted operations and result codecs; explicitly supplied map entries replace matching keys. A failure escaping evaluation discards the complete batch. Retrying the complete evaluation starts with a fresh collector. Reads observe pre-application state throughout evaluation.
 
@@ -160,7 +183,10 @@ Browser validation makes the interface responsive, but a browser claim or local 
 ## Check shared writes before the extension
 
 For every Actor, including `system`, the shared guard and program read only
-selected rows and the fields listed in the contract's `models`. A direct call
+selected rows and the fields listed in the contract's `models`. A Session
+stages against its selected replica with earlier pending edits applied.
+Authoritative execution applies contract read filters to the Actor's selection
+after the selection's own ordering and limits. A direct call
 to a Session-eligible command has the same limits. A direct-only command can
 read a private model if the Actor selects it and the contract declares it.
 Actor guards can read canonical rows within the Actor's `db`.
@@ -179,9 +205,12 @@ Only then can a trusted extension run. It sees the shared writes and uses
 its own declared canonical fields and operations. The extension keeps `commandId`
 and the complete payload. It receives no claims or delivery metadata. For a repository transfer,
 the Actor guard checks source administration and destination permission.
-The shared contract validates the visible repository. The extension moves
-ownership, and the [committed projection](/handbook/selected-views) removes
-the repository from the former owner's view.
+A transfer with no shared program leaves the repository visible and unchanged
+while the Session has it pending. The extension reads the current owner and
+moves the repository. The [committed projection](/handbook/selected-views)
+removes the repository from the former owner's view. If the shared program also
+renames the repository and records a notification, the extension reads the
+renamed repository within the same savepoint.
 
 A selection refusal or extension refusal rolls back both batches and
 discards outgoing work. The Version Repo commits the failed `outcome` and
@@ -203,18 +232,24 @@ never produce fresh outbound work. The receiving Chain assigns an ordinary comma
 records an exact ordinary command in the same System. Aggregate
 references use `{ aggregate: ownerDefinition, version: 1 }` and require an
 `aggregateId` when recording. Use the exact browser-safe owner definition retained
-by the release and exact completed contract object in that release's `actors.system.contracts`. Composition and original preparation verify that binding. Durable destination admission is separate from
+by the release and exact completed contract object in that release’s `contracts`. Composition and original preparation verify that binding. Durable destination admission is separate from
 its execution and retained `outcome`.
 
 Declare provider work with browser-safe `defineAggregateExternalContract` or
 `defineServiceExternalContract`. The pure definition owns the payload and response codecs
 and `.externalOperation`. The backend consumes the same object with
-`makeExternalContract({ definition, request, onSuccess, onFailure })`. Keep provider callbacks, credentials, Layers and recorded continuation
-models outside browser modules. Each emitted definition must resolve to its exact
+`makeExternalContract({ definition, request, continuation })`. Keep provider
+callbacks, credentials, Layers and external continuations outside browser modules. Each emitted definition must resolve to its exact
 same-family implementation in the originating release's `external` map.
 
-A recorded command runs with the destination System Actor’s selections and guards.
-The destination Chain records `kind: 'actor'`, `actorName: 'system'`, the granted
-Actor version and `origin: 'recorded'`. A follow-up declared on a branch records
-`kind: 'continuation'` and requires its own entry in the owner’s contract inventory. Read [external work](/handbook/external-work)
+A recorded command uses the destination release’s trusted grant. The destination
+Chain records `kind: 'system'`, `origin: 'recorded'`, the source address and
+the exact operation position. An operation can name one private
+`continuation`. Define it in the emitting family with `makeContinuation` from
+`@zerospin/sdk/server`. If a browser-imported ordinary command needs the operation,
+declare it in that command's server-only extension. The continuation program
+can read and change local models only. An extension belongs on an ordinary
+command. The admitted continuation has `kind: 'continuation'`, its own `id` and
+`outcome`, and the original operation's `sourceIndex` and `operationIndex`.
+Read [external work](/handbook/external-work)
 for request, continuation and recovery boundaries.

@@ -326,9 +326,8 @@ it('retains history while subscribers acknowledge independently and a committed 
     serviceName: 'reservations',
     serviceVersion: 1,
     serviceIndex: 1,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
+    kind: 'system',
+
     origin: 'system',
     outcome,
     dispositionChainHash: advanceDispositionChainHash({
@@ -492,9 +491,8 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
       serviceName: 'reservations',
       serviceVersion: 1,
       serviceIndex,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
+
       origin: 'system',
       outcome,
       dispositionChainHash,

@@ -3,6 +3,7 @@ import { mapValues } from 'es-toolkit';
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import { isOrdinaryContract } from '../../../contracts/make/constructContractRelease.ts';
 import { getReleaseCommandOperations } from '../../../contracts/operationSchema.ts';
+import { declaredExecutionContracts } from '../../../declaration/executionContracts.ts';
 import { isSelectionCommand } from '../../../models/selectionInput.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
@@ -12,7 +13,10 @@ export function validateCommandOperations(system: ISystem): void {
   const validateRelease = (
     release: IAnyAggregateRelease | IAnyServiceRelease,
   ): void => {
-    for (const leaf of getReleaseCommandOperations(release)) {
+    for (const leaf of getReleaseCommandOperations(
+      declaredExecutionContracts(release),
+      release.extensions,
+    )) {
       const { destination, contract } = leaf;
       const owner = destination.aggregate ?? destination.service;
       if (owner === undefined) {
@@ -26,8 +30,7 @@ export function validateCommandOperations(system: ISystem): void {
       if (registered && isSelectionCommand(contract.commandName)) {
         throw new Error('Command operations cannot invoke a subscription');
       }
-      const destinationContract =
-        registered?.actors.system?.contracts[contract.commandName];
+      const destinationContract = registered?.contracts[contract.commandName];
       if (
         registered?.definition !== owner ||
         destinationContract === undefined ||
@@ -35,7 +38,7 @@ export function validateCommandOperations(system: ISystem): void {
         !isOrdinaryContract(contract)
       ) {
         throw new Error(
-          `Command operation ${owner.name}@${destination.version}.${contract.commandName}@${contract.version} must reference its exact ordinary contract System grant in this System`,
+          `Command operation ${owner.name}@${destination.version}.${contract.commandName}@${contract.version} must reference its exact trusted release contract in this System`,
         );
       }
     }

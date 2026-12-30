@@ -38,11 +38,14 @@ import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { exposed } from './selection/exposedProfileV1.ts';
+import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
+import { invitationTeamV2 } from './selection/invitationTeamV2.ts';
+import { invitationTeamV3 } from './selection/invitationTeamV3.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileService, users } from './selection/profileServiceV1.ts';
-import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 import { profile } from './selection/profileV1.ts';
+import { saveProfile } from './selection/saveProfileV1.ts';
 import { teamV3 } from './selection/teamV3.ts';
 import { usersV2 } from './selection/usersV2.ts';
 import { usersV3 } from './selection/usersV3.ts';
@@ -78,6 +81,7 @@ function openPublisher(props: {
     const db = yield* openHarnessDb(
       makeResourceDbConfig({
         models: release.models,
+        subscriptions: release.subscriptions,
         otherTables: aggregateSelectionDbConfig.tables,
       }),
     );
@@ -195,6 +199,62 @@ describe('Subscription upgrades', () => {
     }),
   );
 
+  it('accepts the inherited Users branch and a repin to the same Team models', () => {
+    expect(Schema.is(SystemSpecSchema)(repinned)).toBe(true);
+  });
+
+  it('requires a rebuild for a subscribed model version change even when the shape is identical', () => {
+    const aggregates = {
+      team: { releases: { 2: invitationTeamV2, 3: invitationTeamV3 } },
+    };
+    const subscriptions = {
+      invitationPublisher: {
+        aggregate: team,
+        version: 3,
+        actor: invitationTeamV3.actors.invitationPublisher,
+      },
+    } as const;
+    const branch = upgradeService({
+      branchFrom: invitationSearchV1,
+      version: 2,
+      subscriptions,
+    });
+    const message =
+      'Service search@2 must bind the same model names and versions as its branchFrom predecessor';
+    expect(() =>
+      makeSystem({
+        name: 'chatroom',
+        aggregates,
+        services: {
+          search: { releases: { 1: invitationSearchV1, 2: branch } },
+        },
+      }),
+    ).toThrow(message);
+
+    const rebuilt = upgradeService({
+      rebuildFrom: invitationSearchV1,
+      version: 2,
+      subscriptions,
+    });
+    const spec = makeSystemSpec({
+      system: makeSystem({
+        name: 'chatroom',
+        aggregates,
+        services: {
+          search: { releases: { 1: invitationSearchV1, 2: rebuilt } },
+        },
+      }),
+    });
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+    const release = spec.services.search!.releases[2]!;
+    expect(release.models).toEqual({ teamInvitation: 2 });
+    Reflect.deleteProperty(release, 'rebuildFrom');
+    Object.assign(release, { branchFrom: 1 });
+    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+      message,
+    );
+  });
+
   it('requires a rebuild when a shared Service table would retain rows of another Aggregate', () => {
     expect(() =>
       upgradeService({
@@ -293,8 +353,8 @@ describe('Subscription upgrades', () => {
       services: { users: { releases: { 1: profileService, 2: next } } },
     });
     const releases = makeSystemSpec({ system }).services.users?.releases;
-    expect(releases?.[1]?.actors.system).toBe(1);
-    expect(releases?.[2]?.actors.system).toBe(2);
+    expect(releases?.[1]?.trustedContracts).toEqual({ saveProfile: 1 });
+    expect(releases?.[2]?.trustedContracts).toEqual({ saveProfile: 1 });
     expect(releases?.[2]?.contracts).toMatchObject({
       saveProfile: 1,
       importSelection_directoryPublisher: 2,
@@ -306,7 +366,7 @@ describe('Subscription upgrades', () => {
       definition: users,
       version: 1,
       models: { profile },
-      actors: { system: profileSystemActorV1 },
+      contracts: { saveProfile },
       subscriptions: {
         directoryPublisher: {
           aggregate: team,
@@ -327,10 +387,10 @@ describe('Subscription upgrades', () => {
     });
     const releases = makeSystemSpec({ system }).services.users?.releases;
     expect(releases?.[2]?.contracts).toEqual({ saveProfile: 1 });
-    expect(releases?.[2]?.actors.system).toBe(2);
+    expect(releases?.[2]?.trustedContracts).toEqual({ saveProfile: 1 });
   });
 
-  it('rejects an orphaned selection grant in a portable System', () => {
+  it('rejects an orphaned selection command in a portable System', () => {
     const system = makeSystem({
       name: 'chatroom',
       aggregates: { team: { releases: { 2: directoryTeamV2 } } },

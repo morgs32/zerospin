@@ -1,6 +1,7 @@
 import { mapValues } from 'es-toolkit';
 
 import type { IContractSpec } from '../contracts/types.ts';
+import { getFreshOperationContractNames } from '../declaration/ReleaseSpecSchemas.ts';
 import { selectionCommandName } from '../models/selectionInput.ts';
 
 import type { IOwnerRelease } from './ownerReleaseDeployment.ts';
@@ -88,28 +89,33 @@ export function getReleaseDependencies(
       contractVersion: consumer.contracts[contractName]!,
     });
   }
-  mapValues(declared.actors, (actorVersion, actorName) => {
-    const actor = owner.actorVersions[actorName]![actorVersion]!;
-    if (!actor.authorize) return;
+  const actors = Object.values(
+    mapValues(
+      declared.actors,
+      (actorVersion, actorName) =>
+        owner.actorVersions[actorName]![actorVersion]!,
+    ),
+  );
+  for (const actor of actors) {
+    if (!actor.authorize) continue;
     mapValues(actor.authorize.aggregateApis, (release, alias) => {
       const { declared: provider } = getDeclaredOwnerRelease(spec, release);
       for (const method of provider.apiMethods!) {
         dependencies.push({
-          caller: `${actorName}.authorize.${alias}`,
+          caller: `${actor.name}.authorize.${alias}`,
           binding: 'read',
           release,
           method,
         });
       }
     });
-  });
+  }
   function addCommandOperations(
     caller: string,
     binding: 'extension' | 'command',
-    operations: IContractSpec['operations'],
+    operations: IContractSpec['commandOperations'],
   ) {
-    for (const op of operations) {
-      if (op.operationName !== 'command') continue;
+    for (const op of Object.values(operations)) {
       const release =
         op.family === 'service'
           ? {
@@ -129,9 +135,15 @@ export function getReleaseDependencies(
       });
     }
   }
-  mapValues(declared.contracts, (contractVersion, caller) => {
+  const fresh = getFreshOperationContractNames(
+    declared,
+    owner.contractVersions,
+    actors,
+  );
+  for (const caller of fresh) {
+    const contractVersion = declared.contracts[caller]!;
     const contract = owner.contractVersions[caller]![contractVersion]!;
-    addCommandOperations(caller, 'command', contract.operations);
+    addCommandOperations(caller, 'command', contract.commandOperations);
     mapValues(
       contract.external?.serviceApis ?? {},
       ({ serviceName, serviceVersion, methods }) => {
@@ -145,9 +157,9 @@ export function getReleaseDependencies(
         }
       },
     );
-  });
+  }
   mapValues(declared.extensions ?? {}, (extension, caller) =>
-    addCommandOperations(caller, 'extension', extension.operations),
+    addCommandOperations(caller, 'extension', extension.commandOperations),
   );
   return dependencies;
 }

@@ -1,4 +1,4 @@
-import type { IAnyError, IFrameworkError } from '@zerospin/error';
+import type { IAnyError } from '@zerospin/error';
 import type { Effect, Schema } from 'effect';
 
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
@@ -10,14 +10,17 @@ import type {
 import type { IInferCommandPayload } from '../../models/types.ts';
 import type {
   IAgentContractBehavior,
+  IAgentContractInput,
   IAgentContractRelease,
   IAgentResource,
 } from '../agentContract.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
 import type { DownAdapterRefused } from '../DownAdapterRefused.ts';
-import type { IFailures, IFailureType } from '../failures.ts';
+import type { IFailures } from '../failures.ts';
 import type {
   IAggregateOperationDefinitions,
+  IProgramServices,
+  IRequiresRecordingProgram,
   IServiceOperationDefinitions,
 } from '../operationDefinition.ts';
 import type { IPayloadHistory } from '../payloadHistory.ts';
@@ -44,9 +47,21 @@ import {
   type IPatchedModels,
   type IPatchedPayload,
   type IPayloadFieldDescriptor,
-  type IResultSchemaType,
-  type IValidProgramOutput,
 } from './constructContractRelease.ts';
+import type {
+  ICallbackInput,
+  IContractCallbacks,
+  IDeclaredContractFailure,
+  IEffectiveCallback,
+  IEffectiveResult,
+  IHasSharedProgram,
+  IOnlyContractFields,
+  IRequireCompatibleCallback,
+  IRequireCompatibleFailure,
+  IRequireProgram,
+  IResultSchemaType,
+  IValidProgramOutput,
+} from './contractBehavior.ts';
 
 type IScope<OWNER> = OWNER extends IAggregateContractRelease
   ? { aggregateId: string }
@@ -67,10 +82,65 @@ type IRelease<
   ? IAggregateContractRelease<CONTRACT>
   : IServiceContractRelease<CONTRACT>;
 
+type IPreviousProgramResult<C extends IContractRelease> = [
+  NonNullable<C['__program']>,
+] extends [never]
+  ? void
+  : Effect.Success<NonNullable<C['__program']>>;
+
+type IPreviousCallbacks<C extends IContractRelease> = NonNullable<
+  C['__callbackTypes']
+>;
+
+type IUpgradedResult<
+  C extends IContractRelease,
+  CALLBACKS,
+  RESULT,
+> = IEffectiveResult<CALLBACKS, RESULT, NonNullable<C['result']>>;
+
+type IUpgradedCallbackTypes<C extends IContractRelease, CALLBACKS, GUARD> = {
+  readonly guard: IEffectiveCallback<
+    CALLBACKS,
+    'guard',
+    GUARD,
+    IPreviousCallbacks<C>['guard']
+  >;
+  readonly guardInput: IEffectiveCallback<
+    CALLBACKS,
+    'guard',
+    ICallbackInput<CALLBACKS, 'guard'>,
+    IPreviousCallbacks<C>['guardInput']
+  >;
+  readonly programInput: IEffectiveCallback<
+    CALLBACKS,
+    'program',
+    ICallbackInput<CALLBACKS, 'program'>,
+    IPreviousCallbacks<C>['programInput']
+  >;
+  readonly hasSharedProgram: C extends {
+    readonly agentResource: IAgentResource;
+  }
+    ? false
+    : IHasSharedProgram<CALLBACKS, IPreviousCallbacks<C>['hasSharedProgram']>;
+};
+
+type ISharedInput<
+  C extends IContractRelease,
+  PATCH extends Record<string, IPayloadFieldDescriptor | null>,
+  MODEL_PATCH extends Readonly<Record<string, IReadProjection | null>>,
+  FAILURE extends IFailures,
+> = IContractInput<
+  IPatchedPayload<C['payload'], PATCH>,
+  IProjectedReadModels<IPatchedModels<C['models'], MODEL_PATCH>>,
+  [FAILURE] extends [never] ? C['failures'] : FAILURE,
+  IScope<C>
+>;
+
 export function upgradeContract<
   C extends (IAggregateContractRelease | IServiceContractRelease) & {
     readonly external?: never;
     readonly agentResource?: never;
+    readonly continues?: never;
   },
   const NEXT_VERSION extends number,
   PATCH extends Record<string, IPayloadFieldDescriptor | null> = Record<
@@ -81,90 +151,120 @@ export function upgradeContract<
     Record<never, never>,
   const FAILURE_PATCH extends IPatch<IFailures> = {},
   FAILURE extends IFailures = IPatched<C['failures'], FAILURE_PATCH>,
-  GUARD_REQUIREMENTS = NonNullable<C['__guardRequirements']>,
+  GUARD extends Effect.Effect<void, IContractFailure, unknown> = never,
   RESULT_SCHEMA extends Schema.Codec<unknown, unknown> | undefined =
     NonNullable<C['result']>,
   const OPERATIONS extends IPatch<IOperations<C>> = {},
-  PROGRAM extends Effect.Effect<unknown, IContractFailure, unknown> =
-    NonNullable<C['__program']>,
->(props: {
-  from: C;
-  resource?: never;
-  failures?: FAILURE_PATCH & IExistingRemovals<C['failures'], FAILURE_PATCH>;
-  guard?: (
-    input: IContractInput<
-      IPatchedPayload<C['payload'], PATCH>,
-      IProjectedReadModels<IPatchedModels<C['models'], NoInfer<MODEL_PATCH>>>,
-      [FAILURE] extends [never] ? C['failures'] : NoInfer<FAILURE>,
-      IScope<C>
-    >,
-  ) => Effect.Effect<
-    void,
-    | IFrameworkError
-    | NoInfer<Extract<IFailureType<FAILURE>, { scope: 'contract' }>>,
-    GUARD_REQUIREMENTS
-  >;
-  models?: MODEL_PATCH &
-    IAssertReadProjectionPatch<C['models'], NoInfer<MODEL_PATCH>>;
-  payload?: PATCH & IExistingRemovals<C['payload'], PATCH>;
-  version: NEXT_VERSION;
-  up?: (props: {
-    history: IPayloadHistory | undefined;
-    payload: IContractInput<C['payload']>['payload'];
-  }) => Effect.Effect<
-    IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>,
-    IAnyError
-  >;
-  down?: (props: {
-    history: IPayloadHistory | undefined;
-    payload: IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>;
-  }) => Effect.Effect<
-    IContractInput<C['payload']>['payload'] | typeof DownAdapterRefused,
-    IAnyError
-  >;
-  result?: RESULT_SCHEMA;
-  operations?: OPERATIONS & IExistingRemovals<C['operations'], OPERATIONS>;
-  program?: (
-    input: IContractProgramInput<
-      IContractInput<
-        IPatchedPayload<C['payload'], PATCH>,
-        IProjectedReadModels<IPatchedModels<C['models'], MODEL_PATCH>>,
-        [FAILURE] extends [never] ? C['failures'] : NoInfer<FAILURE>,
-        IScope<C>
-      >,
-      NoInfer<IUpdatedOperations<C, OPERATIONS>>
-    >,
-  ) => PROGRAM &
-    NoInfer<
-      IValidProgramOutput<PROGRAM, NoInfer<RESULT_SCHEMA>> &
-        Effect.Effect<
-          unknown,
-          | IFrameworkError
-          | Extract<IFailureType<FAILURE>, { scope: 'contract' }>,
-          unknown
-        >
+  PROGRAM extends Effect.Effect<unknown, IContractFailure, unknown> = never,
+  CALLBACKS extends IContractCallbacks = {},
+>(
+  props: {
+    from: C;
+    resource?: never;
+    failures?: FAILURE_PATCH & IExistingRemovals<C['failures'], FAILURE_PATCH>;
+    guard?: (
+      input: ISharedInput<C, PATCH, MODEL_PATCH, FAILURE>,
+    ) => GUARD &
+      NoInfer<Effect.Effect<void, IDeclaredContractFailure<FAILURE>, unknown>>;
+    models?: MODEL_PATCH &
+      IAssertReadProjectionPatch<C['models'], NoInfer<MODEL_PATCH>>;
+    payload?: PATCH & IExistingRemovals<C['payload'], PATCH>;
+    version: NEXT_VERSION;
+    up?: (props: {
+      history: IPayloadHistory | undefined;
+      payload: IContractInput<C['payload']>['payload'];
+    }) => Effect.Effect<
+      IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>,
+      IAnyError
     >;
-}): IRelease<
+    down?: (props: {
+      history: IPayloadHistory | undefined;
+      payload: IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>;
+    }) => Effect.Effect<
+      IContractInput<C['payload']>['payload'] | typeof DownAdapterRefused,
+      IAnyError
+    >;
+    result?: RESULT_SCHEMA;
+    operations?: OPERATIONS & IExistingRemovals<C['operations'], OPERATIONS>;
+    program?: (
+      input: IContractProgramInput<
+        ISharedInput<C, PATCH, MODEL_PATCH, FAILURE>,
+        NoInfer<IUpdatedOperations<C, OPERATIONS>>
+      >,
+    ) => PROGRAM &
+      NoInfer<
+        IValidProgramOutput<
+          PROGRAM,
+          IUpgradedResult<C, CALLBACKS, RESULT_SCHEMA>
+        > &
+          IRequiresRecordingProgram<PROGRAM> &
+          Effect.Effect<unknown, IDeclaredContractFailure<FAILURE>, unknown>
+      >;
+  } & CALLBACKS &
+    NoInfer<
+      IOnlyContractFields<
+        CALLBACKS,
+        'from' | 'resource' | 'payload' | 'up' | 'down'
+      > &
+        IRequireCompatibleFailure<
+          'guard',
+          IPreviousCallbacks<C>['guard'],
+          FAILURE
+        > &
+        IRequireCompatibleFailure<'program', C['__program'], FAILURE> &
+        IRequireCompatibleCallback<
+          'guard',
+          IPreviousCallbacks<C>['guardInput'],
+          ISharedInput<C, PATCH, MODEL_PATCH, FAILURE>
+        > &
+        IRequireCompatibleCallback<
+          'program',
+          IPreviousCallbacks<C>['programInput'],
+          IContractProgramInput<
+            ISharedInput<C, PATCH, MODEL_PATCH, FAILURE>,
+            NoInfer<IUpdatedOperations<C, OPERATIONS>>
+          >
+        > &
+        IRequireProgram<
+          IUpgradedResult<C, CALLBACKS, RESULT_SCHEMA>,
+          IPreviousProgramResult<C>
+        >
+    >,
+): IRelease<
   C,
   IContractRelease<
     C['commandName'],
     IPatchedPayload<C['payload'], PATCH>,
     NEXT_VERSION,
-    IResultSchemaType<RESULT_SCHEMA>,
+    IResultSchemaType<IUpgradedResult<C, CALLBACKS, RESULT_SCHEMA>>,
     NonNullable<C['__payloads']> &
       Record<NEXT_VERSION, IPatchedPayload<C['payload'], PATCH>>,
     IPatchedModels<C['models'], MODEL_PATCH>,
-    PROGRAM,
+    IEffectiveCallback<
+      CALLBACKS,
+      'program',
+      PROGRAM,
+      NonNullable<C['__program']>
+    >,
     | IInferContractExecutionRequirements<C>
-    | Effect.Services<PROGRAM>
-    | GUARD_REQUIREMENTS,
+    | IProgramServices<PROGRAM>
+    | Effect.Services<GUARD>,
     FAILURE,
     NonNullable<C['__failures']> & Record<NEXT_VERSION, FAILURE>,
-    GUARD_REQUIREMENTS,
+    IEffectiveCallback<
+      CALLBACKS,
+      'guard',
+      Effect.Services<GUARD>,
+      NonNullable<C['__guardRequirements']>
+    >,
     IScope<C>,
     IUpdatedOperations<C, OPERATIONS>,
-    undefined
-  > & { readonly external?: never }
+    undefined,
+    IUpgradedCallbackTypes<C, CALLBACKS, GUARD>
+  > & {
+    readonly external?: never;
+    readonly continues?: never;
+  }
 >;
 export function upgradeContract<
   PREVIOUS extends (IAggregateContractRelease | IServiceContractRelease) & {
@@ -177,10 +277,20 @@ export function upgradeContract<
   FAILURE extends IFailures = IPatched<PREVIOUS['failures'], FAILURE_PATCH>,
   RESULT_SCHEMA extends Schema.Codec<unknown, unknown> | undefined =
     NonNullable<PREVIOUS['result']>,
-  GUARD_REQUIREMENTS = NonNullable<PREVIOUS['__guardRequirements']>,
+  GUARD extends Effect.Effect<void, IContractFailure, unknown> = never,
   const OPERATIONS extends IPatch<IOperations<PREVIOUS>> = {},
-  PROGRAM extends Effect.Effect<unknown, IContractFailure, unknown> =
-    NonNullable<PREVIOUS['__program']>,
+  PROGRAM extends Effect.Effect<unknown, IContractFailure, unknown> = never,
+  CALLBACKS extends IContractCallbacks = {},
+  INPUT = IAgentContractInput<
+    PREVIOUS['agentResource'],
+    IPatchedModels<PREVIOUS['models'], MODEL_PATCH>,
+    FAILURE,
+    IScope<PREVIOUS>
+  >,
+  PROGRAM_INPUT = IContractProgramInput<
+    INPUT,
+    IUpdatedOperations<PREVIOUS, OPERATIONS>
+  >,
 >(
   props: {
     from: PREVIOUS;
@@ -195,13 +305,38 @@ export function upgradeContract<
     IPatchedModels<PREVIOUS['models'], MODEL_PATCH>,
     FAILURE,
     RESULT_SCHEMA,
-    GUARD_REQUIREMENTS,
+    GUARD,
     IUpdatedOperations<PREVIOUS, OPERATIONS>,
     PROGRAM,
     IScope<PREVIOUS>,
-    Effect.Success<NonNullable<PREVIOUS['__program']>>,
-    FAILURE_PATCH & IExistingRemovals<PREVIOUS['failures'], FAILURE_PATCH>
-  >,
+    IUpgradedResult<PREVIOUS, CALLBACKS, RESULT_SCHEMA>,
+    IPreviousProgramResult<PREVIOUS>,
+    FAILURE_PATCH & IExistingRemovals<PREVIOUS['failures'], FAILURE_PATCH>,
+    INPUT
+  > &
+    CALLBACKS &
+    NoInfer<
+      IOnlyContractFields<
+        CALLBACKS,
+        'from' | 'resource' | 'payload' | 'up' | 'down'
+      > &
+        IRequireCompatibleFailure<
+          'guard',
+          IPreviousCallbacks<PREVIOUS>['guard'],
+          FAILURE
+        > &
+        IRequireCompatibleFailure<'program', PREVIOUS['__program'], FAILURE> &
+        IRequireCompatibleCallback<
+          'guard',
+          IPreviousCallbacks<PREVIOUS>['guardInput'],
+          INPUT
+        > &
+        IRequireCompatibleCallback<
+          'program',
+          IPreviousCallbacks<PREVIOUS>['programInput'],
+          PROGRAM_INPUT
+        >
+    >,
 ): IRelease<
   PREVIOUS,
   IAgentContractRelease<
@@ -210,12 +345,23 @@ export function upgradeContract<
     VERSION,
     IPatchedModels<PREVIOUS['models'], MODEL_PATCH>,
     FAILURE,
-    RESULT_SCHEMA,
-    GUARD_REQUIREMENTS,
+    IUpgradedResult<PREVIOUS, CALLBACKS, RESULT_SCHEMA>,
+    IEffectiveCallback<
+      CALLBACKS,
+      'guard',
+      Effect.Services<GUARD>,
+      NonNullable<PREVIOUS['__guardRequirements']>
+    >,
     IUpdatedOperations<PREVIOUS, OPERATIONS>,
-    PROGRAM,
+    IEffectiveCallback<
+      CALLBACKS,
+      'program',
+      PROGRAM,
+      NonNullable<PREVIOUS['__program']>
+    >,
     IScope<PREVIOUS>,
-    PREVIOUS
+    PREVIOUS,
+    IUpgradedCallbackTypes<PREVIOUS, CALLBACKS, GUARD>
   >
 >;
 export function upgradeContract({

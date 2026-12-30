@@ -82,10 +82,8 @@ describe('AggregateChain scheduled command admission', () => {
           key,
           command: {
             ...input,
-            kind: 'actor',
+            kind: 'system',
             origin: 'system',
-            actorName: 'system',
-            actorVersion: 1,
           },
           systemSpec: spec,
         }),
@@ -230,10 +228,8 @@ describe('ServiceChain scheduled command admission', () => {
             key,
             command: {
               ...input,
-              kind: 'actor',
+              kind: 'system',
               origin: 'system',
-              actorName: 'system',
-              actorVersion: 1,
             },
           },
           spec,

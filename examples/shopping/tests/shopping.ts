@@ -1,19 +1,26 @@
+import type { ISystem } from '@zerospin/core/system/types';
 import * as sdk from '@zerospin/sdk';
+import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
-import * as Schema from 'effect/Schema';
+import { vi } from 'vitest';
 
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
-import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
+import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
+import { cartItemV1 } from '../src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts';
+import { cartSubmissionV1 } from '../src/zerospin/aggregates/user/models/cartSubmission/CartSubmissionV1.ts';
+import { userAggregate } from '../src/zerospin/aggregates/user/userAggregate.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
-import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
-import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
+import { checkoutV1 } from '../src/zerospin/services/marketplace/models/checkout/CheckoutV1.ts';
+import { orderV1 } from '../src/zerospin/services/marketplace/models/order/OrderV1.ts';
+import { promotionReservationV1 } from '../src/zerospin/services/marketplace/models/promotionReservation/PromotionReservationV1.ts';
+import { halfOffPromotion } from '../src/zerospin/services/marketplace/promotionPolicy.ts';
 import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
 import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
+import { system } from '../src/zerospin/system.ts';
 
 export const user = {
-  aggregateName: userAggregateReleaseV1.name,
-  aggregateVersion: userAggregateReleaseV1.version,
+  aggregateName: userAggregate.name,
+  aggregateVersion: 1,
   aggregateId: 'user_one',
 } as const;
 export const shopper = {
@@ -48,10 +55,6 @@ export const catalog = {
   sessionName: 'catalogSession',
   sessionId: 'sesn_catalog',
 } as const;
-export const promotion = {
-  serviceName: promotionServiceReleaseV1.name,
-  serviceVersion: promotionServiceReleaseV1.version,
-} as const;
 const userContract = { ...shopper, contractVersion: 1 } as const;
 export const addToCart = { ...userContract, commandName: 'addToCart' } as const;
 export const applyPromotion = {
@@ -65,9 +68,7 @@ export const removePromotion = {
 export const checkout = { ...userContract, commandName: 'checkout' } as const;
 export const createProduct = {
   ...marketplace,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
   contractVersion: 1,
   commandName: 'createProduct',
@@ -83,24 +84,26 @@ export const positions = {
 } as const;
 
 export const userDb = sdk.makeQueryDbVersion({
-  models: userAggregateReleaseV1.models,
+  models: {
+    cart: cartV1,
+    cartItem: cartItemV1,
+    cartSubmission: cartSubmissionV1,
+  },
 });
-export const promotionDb = sdk.makeQueryDbVersion({
-  models: promotionServiceReleaseV1.models,
+export const marketplaceDb = sdk.makeQueryDbVersion({
+  models: marketplaceServiceReleaseV1.models,
 });
 
 export const releasePromotion = {
-  ...promotion,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  ...marketplace,
+  kind: 'system',
   origin: 'system',
   commandName: 'releasePromotion',
   contractVersion: 1,
 } as const;
 export const reservations = {
-  ...promotion,
-  query: promotionDb.findMany(promotionReservationV1),
+  ...marketplace,
+  query: marketplaceDb.findMany(promotionReservationV1),
 };
 
 export const product = { id: 'prd_one', name: 'T-shirt', price: 2001 } as const;
@@ -113,6 +116,7 @@ export const cartItem = {
 export const selection = {
   cartId: 'crt_one',
   reservationId: 'prv_one',
+  promotion: halfOffPromotion,
 } as const;
 
 export function payLayer(pay: typeof ShoppingProviders.Service.pay) {
@@ -122,54 +126,43 @@ export function payLayer(pay: typeof ShoppingProviders.Service.pay) {
   ).pipe(Layer.provide(ShoppingProvidersLive));
 }
 
-export function openCheckout(
-  props: {
-    purchaseCartId?: `crt_${string}`;
-    subtotal?: number | null;
-    total?: number | null;
-    paymentState?: 'preparing' | 'pending' | 'paid';
-    checkoutPurchaseId?: 'pur_one' | null;
-    action?: 'apply' | 'remove';
-    reservationId?: `prv_${string}`;
-  } = {},
+export function makeCheckoutHarness<SYSTEM extends ISystem>(
+  shoppingSystem: SYSTEM,
 ) {
-  const {
-    purchaseCartId = selection.cartId,
-    subtotal = null,
-    total = null,
-    paymentState = 'preparing',
-    checkoutPurchaseId = 'pur_one',
-    action = 'apply',
-    reservationId = 'prv_one',
-  } = props;
   return Effect.gen(function* () {
-    const store = yield* openTestDb(userAggregateReleaseV1.models);
-    const { db, config } = store;
-    const timestamps = { createdAt: new Date(0), updatedAt: new Date(0) };
-    db.insert(config.schema.purchase)
-      .values({
-        ...timestamps,
-        id: 'pur_one',
-        reservationId: selection.reservationId,
-        cartId: purchaseCartId,
-        subtotal,
-        total,
-        paymentState,
-        labelState: 'none',
-        trackingRefreshSequence: 0,
-        trackingRefreshPending: false,
-      })
-      .run();
-    db.insert(config.schema.cart)
-      .values({
-        ...timestamps,
-        id: selection.cartId,
-        checkoutPurchaseId,
-        promotion: Schema.encodeSync(
-          userAggregateReleaseV1.models.cart.table.codec.fields.promotion,
-        )({ action, reservationId }),
-      })
-      .run();
-    return store;
+    const providers = yield* Effect.provide(
+      ShoppingProviders,
+      ShoppingProvidersLive,
+    );
+    const pay = vi.fn(providers.pay);
+    const harness = yield* makeSystemHarness({
+      system: shoppingSystem,
+      layer: () => payLayer(pay),
+    });
+    const read = Effect.all({
+      carts: harness.systemApi.executeAggregateQuery({
+        ...user,
+        query: userDb.findMany(cartV1, { with: { items: true } }),
+      }),
+      submissions: harness.systemApi.executeAggregateQuery({
+        ...user,
+        query: userDb.findMany(cartSubmissionV1, {
+          where: { batch: { isNotNull: true } },
+          orderBy: { id: 'asc' },
+        }),
+      }),
+      checkouts: harness.systemApi.executeServiceQuery({
+        ...marketplace,
+        query: marketplaceDb.findMany(checkoutV1),
+      }),
+      orders: harness.systemApi.executeServiceQuery({
+        ...marketplace,
+        query: marketplaceDb.findMany(orderV1),
+      }),
+      reservations: harness.systemApi.executeServiceQuery(reservations),
+    });
+    return { ...harness, read, pay };
   });
 }
+
+export const checkoutHarness = makeCheckoutHarness(system);

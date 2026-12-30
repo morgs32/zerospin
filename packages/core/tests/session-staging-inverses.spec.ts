@@ -5,7 +5,6 @@ import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
 import { makeCommittedContractReads } from '@zerospin/browser/StandaloneNode/makeCommittedContractReads';
 import { makeActor } from '@zerospin/core/actor/makeActor';
-import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import {
   makeAggregate,
@@ -25,7 +24,6 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
@@ -49,7 +47,6 @@ import {
   makeService,
   upgradeService,
 } from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
@@ -82,6 +79,7 @@ import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSes
 import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
+import { messageV1 } from './fixtures/messageV1.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
@@ -438,104 +436,6 @@ describe('Standalone committed contract reads', () => {
         expect(warm?.id).toBe((yield* first())?.id);
       }),
   );
-});
-
-describe('Aggregate operation inventory', () => {
-  const aggregate = defineAggregate({ name: 'sender' });
-  const service = defineService({ name: 'destination' });
-  const receive = makeContract({
-    definition: defineServiceContract('receive'),
-    version: 1,
-    payload: {},
-  });
-  const followUp = makeContract({
-    definition: defineAggregateContract('followUp'),
-    version: 1,
-    payload: {},
-  });
-  const followUpV2 = upgradeContract({ from: followUp, version: 2 });
-  const send = makeContract({
-    definition: defineAggregateContract('send'),
-    version: 1,
-    payload: {},
-    operations: {
-      receive: makeCommandOperation({
-        destination: { service, version: 1 },
-        contract: receive,
-        onFailure: { contract: followUp, payload: () => Effect.succeed({}) },
-      }),
-    },
-  });
-  const sender = {
-    version: 1,
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { send },
-      }),
-    },
-  } as const;
-  it('requires an explicitly registered continuation', () => {
-    expect(() => makeAggregate({ definition: aggregate, ...sender })).toThrow(
-      /explicitly registered/,
-    );
-  });
-
-  it('accepts a replay-only successor but rejects a rewritten continuation', () => {
-    const origin = makeAggregate({
-      definition: aggregate,
-      ...sender,
-      contracts: { followUp },
-    });
-    const deprecated = upgradeActor({
-      from: origin.actors.system,
-      deprecated: { contracts: { send } },
-    });
-    const successor = upgradeAggregate({
-      version: 2,
-      branchFrom: origin,
-      contracts: { followUp: followUpV2, send: null },
-      actors: {
-        system: upgradeActor({
-          from: deprecated,
-          deprecated: { contracts: { send: null } },
-        }),
-      },
-    });
-    const destination = makeService({
-      definition: service,
-      version: 1,
-      models: {},
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { receive },
-        }),
-      },
-    });
-    const spec = makeSystemSpec({
-      system: makeSystem({
-        name: 'operation-inventory',
-        aggregates: { sender: { releases: { 1: origin, 2: successor } } },
-        services: { destination: { releases: { 1: destination } } },
-      }),
-    });
-    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
-    expect(spec.aggregates.sender!.releases[2]!.contracts).toEqual({
-      followUp: 2,
-    });
-
-    Reflect.set(spec.aggregates.sender!.releases[1]!.contracts, 'followUp', 2);
-    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-      /Operation continuation must match an exact/,
-    );
-  });
 });
 
 describe('Aggregate predecessor validation', () => {
@@ -991,6 +891,244 @@ describe('Aggregate Session staging', () => {
           metadata: [{ ...aggregateMetadata, lastSessionIndex: lastIndex }],
         });
         expect(db.values(sql`PRAGMA foreign_key_check`)).toEqual([]);
+      }),
+  );
+});
+
+describe('Aggregate Actor Session staging', () => {
+  const { commands, sessionMetadata } = aggregateSessionRepoDbConfig.schema;
+  const open = Effect.gen(function* () {
+    const edit = makeContract({
+      definition: defineAggregateContract('edit'),
+      version: 1,
+      payload: {
+        id: primitives.id({ abbreviation: 'ent' }),
+        note: primitives.text({ nullable: true }),
+      },
+      operations: {
+        update: entryV1.operations.update,
+        remove: entryV1.operations.delete,
+      },
+      program: ({ payload, operations }) =>
+        payload.note === null
+          ? operations.remove({ resourceId: payload.id })
+          : operations.update({
+              resourceId: payload.id,
+              attributes: { note: payload.note },
+            }),
+    });
+    const reads = {
+      where: { folder: { label: 'Old' } },
+      orderBy: { note: 'desc' },
+      limit: 1,
+      with: { folder: true },
+    } as const;
+    const guarded: unknown[] = [];
+    const markNext = makeContract({
+      definition: defineAggregateContract('markNext'),
+      version: 1,
+      payload: {},
+      result: Schema.Array(Schema.String),
+      models: {
+        folder: { model: folderV1, fields: ['label'] },
+        entry: { model: entryV1, fields: ['folderId', 'note'] },
+      },
+      operations: { mark: entryV1.operations.update },
+      guard: Effect.fn(function* ({ db }) {
+        guarded.push(...(yield* db.findMany(entryV1, reads)));
+      }),
+      program: Effect.fn(function* ({ db, operations }) {
+        const [entry] = yield* db.findMany(entryV1, reads);
+        if (!entry) return [];
+        yield* operations.mark({
+          resourceId: entry.id,
+          attributes: { note: 'marked' },
+        });
+        return Object.keys(entry).sort();
+      }),
+    });
+    const transfer = makeContract({
+      definition: defineAggregateContract('transfer'),
+      version: 1,
+      payload: { destination: primitives.id({ abbreviation: 'fld' }) },
+    });
+    const transferExtension = makeAggregateContractExtension(transfer, {
+      models: { entry: { model: entryV1, fields: ['folderId'] } },
+      operations: { move: entryV1.operations.move },
+      program: Effect.fn(function* ({ db, operations, payload }) {
+        const entry = yield* db.findFirstOrThrow(entryV1, {
+          where: { id: originalEntry.id },
+        });
+        yield* operations.move({
+          resourceId: entry.id,
+          property: 'folderId',
+          prevId: entry.folderId,
+          nextId: payload.destination,
+        });
+      }),
+    });
+    const identity = makeIdentity({ userId: primitives.text() });
+    const dbVersion = makeQueryDbVersion({ models });
+    const actor = makeActor({
+      definition: defineAggregateActor({ name: 'member' }),
+      version: 1,
+      authentication: {
+        identity,
+        credentialsSchema: Schema.String,
+        authenticate: ({ credentials }) =>
+          Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+      },
+      db: dbVersion,
+      exposedModels: models,
+      session: {},
+      contracts: { edit, markNext, transfer },
+      selections: {
+        folder: dbVersion.findMany(folderV1),
+        entry: dbVersion.findMany(entryV1, {
+          where: { note: { ne: 'private' } },
+        }),
+      },
+    });
+    const staging = makeAggregate({
+      definition: defineAggregate({ name: 'staging' }),
+      version: 1,
+      models,
+      actors: { member: actor },
+      extensions: { transfer: transferExtension },
+    });
+    const system = makeSystem({
+      name: 'staging',
+      aggregates: { staging: { releases: { 1: staging } } },
+      services: {},
+    });
+    const sessionDefinition = makeAggregateSessionDefinition<typeof system>()({
+      ...entriesSession,
+      identity,
+      contracts: actor.contracts,
+    });
+    const db = yield* openReplica(models, aggregateSessionRepoDbConfig.tables);
+    for (const folder of [oldFolder, newFolder]) {
+      db.insert(folderV1.drizzleSchema)
+        .values(yield* folderV1.table.encodeRow(folder))
+        .run();
+    }
+    // The selected snapshot includes both folders and omits private entries.
+    for (const entry of [
+      { ...originalEntry, id: 'ent_first' as const, note: 'b' },
+      { ...originalEntry, note: 'a' },
+      {
+        ...originalEntry,
+        id: 'ent_other' as const,
+        folderId: newFolder.id,
+        note: 'zz-other',
+      },
+    ]) {
+      db.insert(entryV1.drizzleSchema)
+        .values(yield* entryV1.table.encodeRow(entry))
+        .run();
+    }
+    db.insert(sessionMetadata).values(aggregateMetadata).run();
+    const initialized = yield* makeInitializedAggregateSession({
+      db,
+      sessionDefinition,
+      admitted,
+    });
+    return { db, initialized, edit, markNext, guarded, transfer };
+  });
+
+  it.effect(
+    'reads the pending edit within projected, ordered relation results',
+    () =>
+      Effect.gen(function* () {
+        const { db, initialized, edit, markNext, guarded } = yield* open;
+        yield* stageAggregateSessionCommandTx(db, {
+          initialized,
+          contractName: 'edit',
+          contract: edit,
+          payload: { id: originalEntry.id, note: 'z-pending' },
+        }).pipe(withCuidFactory);
+        const staged = yield* stageAggregateSessionCommandTx(db, {
+          initialized,
+          contractName: 'markNext',
+          contract: markNext,
+          payload: {},
+        }).pipe(withCuidFactory);
+        expect(guarded).toEqual([
+          {
+            id: originalEntry.id,
+            note: 'z-pending',
+            folderId: oldFolder.id,
+            folder: { id: oldFolder.id, label: 'Old' },
+          },
+        ]);
+        expect(staged.stagingOutcome.result).toEqual([
+          'folder',
+          'folderId',
+          'id',
+          'note',
+        ]);
+        expect(
+          readGraph(db).entries.sort((a, b) => a.id.localeCompare(b.id)),
+        ).toMatchObject([
+          { id: 'ent_first', note: 'b' },
+          { id: 'ent_one', note: 'marked' },
+          { id: 'ent_other', note: 'zz-other' },
+        ]);
+      }),
+  );
+
+  it.effect.each([
+    { operation: 'update', note: 'edited' },
+    { operation: 'delete', note: null },
+  ])('refuses a missing replica row on explicit $operation', ({ note }) =>
+    Effect.gen(function* () {
+      const { db, initialized, edit } = yield* open;
+      const before = readGraph(db);
+      const refused = yield* stageAggregateSessionCommandTx(db, {
+        initialized,
+        contractName: 'edit',
+        contract: edit,
+        payload: { id: 'ent_missing', note },
+      }).pipe(withCuidFactory, Effect.exit);
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'operation-row-not-found' },
+      });
+      expect(readGraph(db)).toEqual(before);
+      expect(db.select().from(commands).all()).toEqual([]);
+      expect(db.select().from(sessionMetadata).get()).toEqual(
+        aggregateMetadata,
+      );
+    }),
+  );
+
+  it.effect(
+    'stages an extension-only transfer without changing the replica',
+    () =>
+      Effect.gen(function* () {
+        const { db, initialized, transfer } = yield* open;
+        const before = readGraph(db);
+        const staged = yield* stageAggregateSessionCommandTx(db, {
+          initialized,
+          contractName: 'transfer',
+          contract: transfer,
+          payload: { destination: newFolder.id },
+        }).pipe(withCuidFactory);
+        expect(staged).toMatchObject({
+          sessionIndex: 1,
+          commandName: 'transfer',
+        });
+        expect(readGraph(db)).toEqual(before);
+        const retained = db.select().from(commands).all();
+        expect(retained).toHaveLength(1);
+        expect(
+          yield* aggregateSessionRepoDbConfig.tables.commands.decodeRow(
+            retained[0],
+          ),
+        ).toMatchObject({
+          sessionIndex: 1,
+          commandName: 'transfer',
+          inverseOperations: [],
+        });
       }),
   );
 });
@@ -1765,12 +1903,35 @@ class StagingGreeting extends Context.Service<StagingGreeting, string>()(
   'StagingGreeting',
 ) {}
 
-const readGreeting = makeContract({
-  definition: defineAggregateContract('readGreeting'),
+const greetingInbox = defineService({ name: 'greeting-inbox' });
+const receiveGreeting = makeContract({
+  definition: defineServiceContract('receiveGreeting'),
+  version: 1,
+  payload: { body: primitives.text() },
+  operations: { create: messageV1.operations.create },
+  program: ({ payload, operations }) =>
+    operations.create({
+      resourceId: 'msg_greeting',
+      attributes: { author: 'guest', body: payload.body },
+    }),
+});
+const sendGreeting = makeContract({
+  definition: defineAggregateContract('sendGreeting'),
   version: 1,
   payload: {},
   result: Schema.String,
-  program: () => StagingGreeting,
+  operations: {
+    send: makeCommandOperation({
+      destination: { service: greetingInbox, version: 1 },
+      contract: receiveGreeting,
+    }),
+  },
+  program: ({ operations }) =>
+    Effect.gen(function* () {
+      const body = yield* StagingGreeting;
+      yield* operations.send({ payload: { body } });
+      return body;
+    }),
 });
 const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
   identity: makeIdentity({ userId: primitives.text() }),
@@ -1781,7 +1942,7 @@ const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
   actorVersion: 1,
   sessionName: 'user',
   models: {},
-  contracts: { readGreeting },
+  contracts: { sendGreeting },
 });
 
 describe('Aggregate contract-only command session', () => {
@@ -1793,11 +1954,11 @@ describe('Aggregate contract-only command session', () => {
       layer: Layer.succeed(StagingGreeting, 'hello'),
     });
     const session: IAggregateCommandSession<{
-      readGreeting: typeof readGreeting;
+      sendGreeting: typeof sendGreeting;
     }> = actual;
     return { actual, session };
   }
-  const greeting = { contractName: 'readGreeting', payload: {} } as const;
+  const greeting = { contractName: 'sendGreeting', payload: {} } as const;
   it('refuses staging before initialization', () => {
     const { actual, session } = greetingSession();
     const result = stageAggregateSessionCommand({ session, ...greeting });
@@ -1843,23 +2004,25 @@ describe('Fresh harness commands', () => {
       const greet = makeContract({
         definition: defineServiceContract('greet'),
         version: 1,
-        payload: {},
+        payload: { id: primitives.id({ abbreviation: 'msg' }) },
         result: Schema.String,
-        program: () => StagingGreeting,
+        operations: { create: messageV1.operations.create },
+        program: ({ payload, operations }) =>
+          Effect.gen(function* () {
+            const body = yield* StagingGreeting;
+            yield* operations.create({
+              resourceId: payload.id,
+              attributes: { author: 'guest', body },
+            });
+            return body;
+          }),
       });
       const first = makeService({
         definition: service,
         version: 1,
-        models: {},
-        actors: {
-          system: makeActor({
-            definition: defineServiceActor({ name: 'system' }),
-            version: 1,
-            db: makeQueryDbVersion({ models: {} }),
-            selections: {},
-            contracts: { greet },
-          }),
-        },
+        models: { message: messageV1 },
+        contracts: { greet },
+        actors: {},
         layer: Layer.effect(
           StagingGreeting,
           Effect.promise(async () => {
@@ -1871,14 +2034,7 @@ describe('Fresh harness commands', () => {
       const second = upgradeService({
         version: 2,
         rebuildFrom: first,
-        models: {},
-        actors: {
-          system: upgradeActor({
-            from: first.actors.system,
-            version: 2,
-            contracts: { greet },
-          }),
-        },
+        models: { message: messageV1 },
         layer: Layer.succeed(StagingGreeting, 'second'),
       });
       const harness = yield* makeSystemHarness({
@@ -1892,14 +2048,11 @@ describe('Fresh harness commands', () => {
       });
       expect(acquisitions).toBe(0);
       const input = {
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
         serviceName: 'greeting',
         commandName: 'greet',
         contractVersion: 1,
-        payload: {},
       } as const;
       for (const [id, serviceVersion, expected] of [
         ['cmd_greeting_first', 1, 'first'],
@@ -1911,7 +2064,7 @@ describe('Fresh harness commands', () => {
             ...input,
             id,
             serviceVersion,
-            actorVersion: serviceVersion,
+            payload: { id: `msg_${id}` },
           }),
         ).toBe(expected);
       }
@@ -1936,33 +2089,35 @@ describe('Fresh harness commands', () => {
       definition: defineAggregateContract('create'),
       version: 1,
       payload,
+      operations: { create: folderV1.operations.create },
       guard: Effect.fn(function* ({ payload }) {
         observed.push([payload, { ...calls }]);
       }),
-      program: Effect.fn(function* ({ payload }) {
+      program: Effect.fn(function* ({ payload, operations }) {
         observed.push([payload]);
+        yield* operations.create({
+          resourceId: 'fld_created',
+          attributes: { label: payload.label },
+        });
       }),
     });
     const extension = makeAggregateContractExtension(aggregateCommand, {
       models: {},
-      operations: {},
-      program: Effect.fn(function* ({ commandId, payload }) {
+      operations: { create: messageV1.operations.create },
+      program: Effect.fn(function* ({ commandId, payload, operations }) {
         observed.push([commandId, payload]);
+        yield* operations.create({
+          resourceId: `msg_${commandId}`,
+          attributes: { author: 'staging', body: payload.label },
+        });
       }),
     });
     const aggregate = makeAggregate({
       definition: defineAggregate({ name: 'staging' }),
       version: 1,
-      models: {},
-      actors: {
-        system: makeActor({
-          definition: defineAggregateActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { create: aggregateCommand },
-        }),
-      },
+      models: { folder: folderV1, message: messageV1 },
+      contracts: { create: aggregateCommand },
+      actors: {},
 
       extensions: { create: extension },
     });
@@ -1970,26 +2125,24 @@ describe('Fresh harness commands', () => {
       definition: defineServiceContract('create'),
       version: 1,
       payload,
+      operations: { create: folderV1.operations.create },
       guard: Effect.fn(function* ({ payload }) {
         observed.push([payload]);
       }),
-      program: Effect.fn(function* ({ payload }) {
+      program: Effect.fn(function* ({ payload, operations }) {
         observed.push([payload]);
+        yield* operations.create({
+          resourceId: 'fld_created',
+          attributes: { label: payload.label },
+        });
       }),
     });
     const service = makeService({
       definition: defineService({ name: 'staging-service' }),
       version: 1,
-      models: {},
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { create: serviceCommand },
-        }),
-      },
+      models: { folder: folderV1 },
+      contracts: { create: serviceCommand },
+      actors: {},
     });
     const system = makeSystem({
       name: 'staging',
@@ -2005,9 +2158,7 @@ describe('Fresh harness commands', () => {
   const base = {
     commandName: 'create',
     contractVersion: 1,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
+    kind: 'system',
     origin: 'system',
     payload,
   } as const;

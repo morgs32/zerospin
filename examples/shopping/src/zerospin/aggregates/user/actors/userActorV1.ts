@@ -11,15 +11,13 @@ import { removePromotionV1 } from '../contracts/removePromotionV1';
 import { updateCartItemQuantityV1 } from '../contracts/updateCartItemQuantityV1';
 import { cartV1 } from '../models/cart/CartV1';
 import { cartItemV1 } from '../models/cartItem/CartItemV1';
-import { purchaseV1 } from '../models/purchase/PurchaseV1';
-import { purchaseItemV1 } from '../models/purchaseItem/PurchaseItemV1';
+import { cartSubmissionV1 } from '../models/cartSubmission/CartSubmissionV1';
 
 const db = sdk.makeQueryDbVersion({
   models: {
     cart: cartV1,
     cartItem: cartItemV1,
-    purchase: purchaseV1,
-    purchaseItem: purchaseItemV1,
+    cartSubmission: cartSubmissionV1,
   },
 });
 export const userActorV1 = server.makeActor({
@@ -44,7 +42,6 @@ export const userActorV1 = server.makeActor({
   selections: {
     cart: db.findMany(cartV1),
     cartItem: db.findMany(cartItemV1),
-    purchase: db.findMany(purchaseV1),
-    purchaseItem: db.findMany(purchaseItemV1),
+    cartSubmission: db.findMany(cartSubmissionV1),
   },
 });

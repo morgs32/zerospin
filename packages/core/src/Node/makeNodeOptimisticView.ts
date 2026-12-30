@@ -1,4 +1,3 @@
-import { mapParseError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
@@ -23,6 +22,7 @@ import type {
 import { applySelectedResourcesTx } from './applySelectedResourcesTx.ts';
 import { nodeProjectionDefinition } from './nodeProjectionDefinition.ts';
 import { makeResourceFromEncodedRow } from './resourceEnvelope.ts';
+import type { INodeSessionModels } from './types.ts';
 
 export type INodeOptimisticView<COMMAND> = {
   rebuild(
@@ -52,7 +52,7 @@ type IPrediction<COMMAND> = {
 export async function makeNodeOptimisticView<
   COMMAND extends { pushIndex: number },
 >(props: {
-  models: IAnyModels;
+  sessionDefinition: INodeSessionModels;
   openMemory?: (() => Promise<ISqliteClient>) | undefined;
   runSync<A, E>(program: Effect.Effect<A, E, unknown>): A;
   replay(
@@ -60,10 +60,16 @@ export async function makeNodeOptimisticView<
     command: COMMAND,
   ): Effect.Effect<readonly IInverseOperation[] | null, unknown, unknown>;
 }): Promise<INodeOptimisticView<COMMAND>> {
-  const { models, runSync, replay, openMemory } = props;
+  const { sessionDefinition, runSync, replay, openMemory } = props;
+  const { models, aggregateModels, serviceModels } = sessionDefinition;
   const client = await (openMemory ?? makeInMemorySQLite3)();
   try {
-    const config = makeResourceDbConfig({ models, projected: true });
+    const config = makeResourceDbConfig({
+      models,
+      aggregateModels,
+      serviceModels,
+      projected: true,
+    });
     const db = makeSqliteDrizzle(client, config);
     runSync(
       provisionDb({
@@ -90,7 +96,7 @@ export async function makeNodeOptimisticView<
     ) {
       yield* applySelectedResourcesTx({
         tx,
-        models,
+        sessionDefinition,
         delta: { upserted: resources, deleted: [] },
         replace: true,
       });
@@ -145,7 +151,7 @@ export async function makeNodeOptimisticView<
       }
       yield* undoPredictions({ tx, capture });
       for (const delta of deltas) {
-        yield* applySelectedResourcesTx({ tx, models, delta });
+        yield* applySelectedResourcesTx({ tx, sessionDefinition, delta });
       }
       const remaining = predictions
         .filter(({ command }) => !resolved.has(command.pushIndex))
@@ -218,14 +224,10 @@ const netChanges = Effect.fn('nodePredictionChanges')(function* (props: {
       if (typeof id !== 'string') throw new Error('Missing Node resource ID');
       const key = rowKey({ modelName, id });
       if (prior.has(key)) continue;
-      const row = change.before
-        ? yield* model.table.encodeRow(change.before).pipe(
-            mapParseError({
-              code: 'node-resource-invalid',
-              prefix: 'Invalid resource before Node prediction',
-            }),
-          )
-        : undefined;
+      const row = change.encodedBefore;
+      if (change.before && !row) {
+        throw new Error('Missing prior encoded Node resource');
+      }
       prior.set(key, {
         ref: { modelName, id },
         previous: row && makeResourceFromEncodedRow(row, model),

@@ -11,6 +11,7 @@ import { reservationsV2 } from '../chain-command-delivery/reservationsV2.ts';
 
 import { accountV1 } from './accountV1.ts';
 import { accountV2 } from './accountV2.ts';
+import { pinnedRebuildRelease } from './checkoutRebuildV2.ts';
 import { pinnedOlderRelease, stableOlderRelease } from './checkoutV1.ts';
 import { pinnedNewerRelease } from './checkoutV2.ts';
 import { paymentReviewer } from './paymentReviewerV1.ts';
@@ -52,6 +53,20 @@ export function pinnedStableConfig() {
         checkout: {
           releases: { 1: stableOlderRelease, 2: pinnedNewerRelease },
           agents: { 'payment-reviewer': paymentReviewer },
+        },
+      },
+      services: { reservations },
+    }),
+  });
+}
+
+export function pinnedRebuildConfig() {
+  return makeConfig({
+    system: makeSystem({
+      name: 'service-publication',
+      aggregates: {
+        checkout: {
+          releases: { 1: stableOlderRelease, 2: pinnedRebuildRelease },
         },
       },
       services: { reservations },

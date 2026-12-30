@@ -240,7 +240,7 @@ function increment(replay: { evaluations: number; interrupt: boolean }) {
       replay.evaluations++;
       if (replay.interrupt) {
         replay.interrupt = false;
-        throw new Error('Projection interrupted');
+        return yield* Effect.interrupt;
       }
       const row = yield* db.findFirst(counterV1, {
         where: { id: { eq: 'cnt_shared' } },

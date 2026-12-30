@@ -134,7 +134,11 @@ export function evaluateServiceSessionCommandTx(
           });
           const made = yield* evaluatePreparedContract(
             invocation,
-            makeContractReadDb({ db: tx, models: definition.models }),
+            makeContractReadDb({
+              db: tx,
+              models: definition.models,
+              aggregateModels: definition.aggregateModels,
+            }),
           );
           const encodedResult = yield* encodeContractResult(
             contract,

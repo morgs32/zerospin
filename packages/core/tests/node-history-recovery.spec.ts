@@ -7,10 +7,8 @@ import {
 } from '@zerospin/browser/StandaloneNode/StandaloneBrowserSessionApi';
 import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
 import { StandaloneSharedWorkerApi } from '@zerospin/browser/StandaloneNode/StandaloneSharedWorkerApi';
-import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { aggregateNodeDatabase } from '@zerospin/core/AggregateNode/aggregateNodeDatabase';
 import {
@@ -27,12 +25,16 @@ import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSessio
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import type { IProjectedReadModels } from '@zerospin/core/contracts/readProjection';
+import type {
+  IContractInput,
+  IContractProgramInput,
+} from '@zerospin/core/contracts/types';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeMigratableNodeDatabase } from '@zerospin/core/Node/makeMigratableNodeDatabase';
 import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
@@ -40,7 +42,6 @@ import { nodeMigrationLedger } from '@zerospin/core/Node/nodeMigrationLedger';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import {
   readServiceFinalCommand,
@@ -110,13 +111,39 @@ const connection = {
   definitionHash: 'history',
 };
 const author = makeIdentity({ memberId: primitives.text() });
+const historyPayload = { label: primitives.text(), authorId: author.memberId };
+const historyModels = {
+  counter: { model: counterV1, fields: ['amount'] },
+} as const;
+const increment = { update: counterV1.operations.update };
 const record = {
   version: 1,
-  payload: { label: primitives.text(), authorId: author.memberId },
+  payload: historyPayload,
   result: Schema.String,
-  program: ({ payload }: { payload: { label: string } }) =>
-    Effect.succeed(payload.label),
-};
+  models: historyModels,
+  operations: increment,
+  program: ({
+    db,
+    payload,
+    operations,
+  }: IContractProgramInput<
+    IContractInput<
+      typeof historyPayload,
+      IProjectedReadModels<typeof historyModels>
+    >,
+    typeof increment
+  >) =>
+    Effect.gen(function* () {
+      const counter = yield* db.findFirst(counterV1);
+      if (counter) {
+        yield* operations.update({
+          resourceId: counter.id,
+          attributes: { amount: counter.amount + 1 },
+        });
+      }
+      return payload.label;
+    }),
+} as const;
 const aggregateRecord = makeContract({
   definition: defineAggregateContract('record'),
   ...record,
@@ -129,29 +156,15 @@ const aggregateRelease = makeAggregate({
   definition: defineAggregate({ name: 'history' }),
   version: 1,
   models,
-  actors: {
-    system: makeActor({
-      definition: defineAggregateActor({ name: 'system' }),
-      version: 1,
-      db: makeQueryDbVersion({ models }),
-      selections: {},
-      contracts: { record: aggregateRecord },
-    }),
-  },
+  contracts: { record: aggregateRecord },
+  actors: {},
 });
 const serviceRelease = makeService({
   definition: defineService({ name: 'history' }),
   version: 1,
   models,
-  actors: {
-    system: makeActor({
-      definition: defineServiceActor({ name: 'system' }),
-      version: 1,
-      db: makeQueryDbVersion({ models }),
-      selections: {},
-      contracts: { record: serviceRecord },
-    }),
-  },
+  contracts: { record: serviceRecord },
+  actors: {},
 });
 const aggregate = makeAggregateSessionDefinition<ISystem>()({
   identity: author,
@@ -923,7 +936,7 @@ describe.each(histories)('$name immutable history', setup => {
             pushIndex: 2,
             outcomeIndex: 0,
             metadata: { [index]: 1, admittedThroughPushIndex: 2 },
-            resources: [{ amount: 0 }],
+            resources: [{ amount: 1 }],
           });
           expect(snapshot.commandCoverage).toEqual([
             { ...retainedA, commandName: 'record', resolution: null },
@@ -1816,30 +1829,32 @@ const draftStorage = Effect.gen(function* () {
     version: 1,
     payload: {},
     result: Schema.Null,
-    program: () =>
-      fault.execution
-        ? Effect.die(makeZerospinError('node-command-input-missing'))
-        : Effect.succeed(null),
+    models: { counter: { model: counterV1, fields: ['amount'] } },
+    operations: { increment: counterV1.operations.update },
+    program: ({ db, operations }) =>
+      Effect.gen(function* () {
+        if (fault.execution) {
+          return yield* Effect.die(
+            makeZerospinError('node-command-input-missing'),
+          );
+        }
+        const counter = yield* db.findFirst(counterV1);
+        if (counter) {
+          yield* operations.increment({
+            resourceId: counter.id,
+            attributes: { amount: counter.amount + 1 },
+          });
+        }
+        return null;
+      }),
   });
-  const systemDb2 = makeQueryDbVersion({
-    models: { note, counter: counterV1 },
-  });
+
   const release = makeAggregate({
     definition: defineAggregate({ name: 'draft' }),
     version: 1,
     models: { note, counter: counterV1 },
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db: systemDb2,
-        selections: {
-          note: systemDb2.findMany(systemDb2.models.note),
-          counter: systemDb2.findMany(systemDb2.models.counter),
-        },
-        contracts: { record: contract },
-      }),
-    },
+    contracts: { record: contract },
+    actors: {},
   });
   const definition = makeAggregateSessionDefinition<ISystem>()({
     identity: makeIdentity({ userId: primitives.text() }),

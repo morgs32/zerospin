@@ -15,7 +15,7 @@ vi.mock('@zerospin/sdk/server', () => ({
         userExists: () => Effect.succeed({ _tag: 'Success', success: true }),
       },
     }),
-    getServiceApi: () => ({ actors: { system: () => ({ reserveAsset }) } }),
+    getServiceApi: () => ({ reserveAsset }),
   }),
 }));
 

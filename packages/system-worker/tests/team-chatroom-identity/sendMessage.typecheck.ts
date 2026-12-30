@@ -54,11 +54,15 @@ validateAggregateSessionCommand({
   payload: supplied,
 });
 const team = api.getAggregateApi(teamV2, 'red');
-team.actors.system().sendMessage(supplied);
+team.sendMessage(supplied);
 // @ts-expect-error System must supply a complete payload.
-team.actors.system().sendMessage(payload);
-// @ts-expect-error System cannot assert user facts.
-team.actors.system({ identity: {}, claims: {} });
+team.sendMessage(payload);
+// @ts-expect-error Trusted commands are addressed directly.
+void team.actors.system;
+// @ts-expect-error The external copy implementation has no trusted grant.
+void team.copyAttachment;
+// @ts-expect-error The attachment continuation has no trusted grant.
+void team.finishAttachment;
 const direct = team.actors.member({
   identity: { userId: 'user_alice' },
   claims: {},

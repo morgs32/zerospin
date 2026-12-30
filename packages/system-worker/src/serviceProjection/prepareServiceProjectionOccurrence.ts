@@ -1,5 +1,8 @@
 import { prepareBoundReplayAppliedOperation } from '@zerospin/core/contracts/prepareReplayAppliedOperation';
-import { aggregateSourceModel } from '@zerospin/core/models/selectionModels';
+import {
+  isSubscribed,
+  resolveModels,
+} from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -40,6 +43,7 @@ export const prepareServiceProjectionOccurrence = makeFn(
   }
   const operations = [];
   let previousIndex = -1;
+  const sources = resolveModels(serviceRelease);
   for (const output of command.operations) {
     if (output.operationIndex <= previousIndex) {
       return yield* makeZerospinError('projection-operation-invalid');
@@ -51,16 +55,14 @@ export const prepareServiceProjectionOccurrence = makeFn(
     ) {
       continue;
     }
-    const model = serviceRelease.models[output.modelName];
+    const model = sources.models[output.modelName];
     if (model === undefined || model.version !== output.modelVersion) {
       return yield* makeZerospinError('projection-operation-model-mismatch');
     }
     const operation = yield* prepareBoundReplayAppliedOperation({
       model,
       operation: output,
-      preserveSourceTime: Boolean(
-        aggregateSourceModel(serviceRelease.models, model.modelName),
-      ),
+      preserveSourceTime: isSubscribed(sources, model.modelName),
     });
     operations.push({
       operation,

@@ -5,6 +5,8 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as SchemaGetter from 'effect/SchemaGetter';
 
+import { codecObservationV1 } from './codecObservationV1.ts';
+
 export const codecCounts = { encodes: 0, decodes: 0 };
 const contentCodec = Schema.String.pipe(
   Schema.decodeTo(Schema.String, {
@@ -33,5 +35,10 @@ export const observeCodec = makeContract({
       );
     }
   }),
-  program: () => Effect.void,
+  operations: { create: codecObservationV1.operations.create },
+  program: ({ payload, operations }) =>
+    operations.create({
+      resourceId: 'cod_observed',
+      attributes: { content: payload.content },
+    }),
 });

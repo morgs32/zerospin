@@ -49,6 +49,7 @@ const first = {
   operationIndex: 2,
   externalContractName: recordReservationWork.commandName,
   externalContractVersion: recordReservationWork.version,
+  continuation: { commandName: 'recordReservationObservation', version: 1 },
   payload: { reservationId: 'rsv_external_2' },
 } as const;
 const second = {
@@ -130,16 +131,21 @@ beforeEach(async () => {
     parentCommandId: id,
     operationIndex: first.operationIndex,
     parentServiceIndex: serviceIndex,
-    failure: null,
     command: {
       kind: 'continuation',
       origin: 'external',
-      branch: 'onSuccess',
       serviceName: original.serviceName,
       serviceVersion: original.serviceVersion,
       commandName: 'recordReservationObservation',
       contractVersion: 1,
-      payload: JSON.stringify({ ...first.payload, observation: 'Success' }),
+      payload: JSON.stringify({
+        payload: first.payload,
+        outcome: {
+          _tag: 'Success',
+          success: null,
+          recordedAt: '2026-10-22T12:00:00.000Z',
+        },
+      }),
     },
   };
 });
@@ -148,7 +154,6 @@ const invalidReply = 'service-original-receipt-invalid';
 const wrongInput = 'service-original-receipt-identity-mismatch';
 const wrongOutput = 'service-original-output-mismatch';
 const invalidOrder = 'service-original-operation-index-invalid';
-const invalidPayload = 'service-command-payload-failure-invalid';
 const failureOutcome = {
   _tag: 'Failure',
   failure,
@@ -216,37 +221,6 @@ it('cannot finalize past a pending predecessor', async () => {
   });
 });
 
-it('cannot replace a recorded payload failure with a different refusal', async () => {
-  await runInDurableObject(source, chain => {
-    const { db, key } = chain;
-    recordOriginalCommandOutcomeTx(db, [1], [evaluated], key);
-    const command = {
-      ...submission.command,
-      externalOrigin: {
-        parentCommandId: submission.parentCommandId,
-        operationIndex: submission.operationIndex,
-      },
-      payload: null,
-    };
-    const payloadFailure = { ...failure, code: 'mapper-failed' };
-    const child = db.transaction(tx =>
-      Effect.runSync(appendServiceCommand(tx, command, payloadFailure)),
-    );
-    const output = {
-      ...child,
-      payloadFailure,
-      outcome: failureOutcome,
-      operations: [],
-      dispositionChainHash: evaluated.dispositionChainHash,
-    };
-    const before = readSettlement(chain);
-    expect(() =>
-      recordOriginalCommandOutcomeTx(db, [2], [output], key),
-    ).toThrowError(expect.objectContaining({ code: wrongOutput }));
-    expect(readSettlement(chain)).toEqual(before);
-  });
-});
-
 const unavailable = 'external-admitted-command-unavailable';
 const invalid = 'external-continuation-invalid';
 const mismatch = 'external-continuation-assignment-mismatch';
@@ -259,8 +233,8 @@ it.each([
   ['serviceVersion', {}, { serviceVersion: 2 }],
   ['commandName', {}, { commandName: 'createReservation' }],
   ['contractVersion', {}, { contractVersion: 2 }],
-  ['missing payload and failure', {}, { payload: null }, invalidPayload],
-  ['both payload and failure', { failure }, {}, invalidPayload],
+  ['different frozen input', {}, { payload: '{}' }],
+  ['other assignment', { operationIndex: second.operationIndex }, {}],
 ] as const)(
   'rejects a continuation with invalid %s without consuming its assignment',
   async (_, changed, command, code: string = mismatch) => {
@@ -324,6 +298,48 @@ it.each([
   },
 );
 
+it.each(['parent', 'assignment', 'outcome'])(
+  'rejects a changed %s while reading the frozen external input',
+  async changed => {
+    await runInDurableObject(source, async chain => {
+      const { db, key, schema } = chain;
+      recordOriginalCommandOutcomeTx(db, [1], [evaluated], key);
+      const readSubmission = () =>
+        Effect.sync(() => {
+          if (changed === 'parent') {
+            db.update(schema.commands).set({ id: 'cmd_other' }).run();
+          } else if (changed === 'outcome') {
+            db.update(schema.commands).set({ outcome: '{}' }).run();
+          } else {
+            db.update(schema.pendingExternalOperations)
+              .set({ parentServiceIndex: 2 })
+              .run();
+          }
+          return submission;
+        });
+      const exit = await runtime.runPromise(
+        Effect.exit(
+          admitExternalContinuation({
+            db,
+            key,
+            submission,
+            ...local,
+            readSubmission,
+          }),
+        ),
+      );
+      expect(exit).toMatchObject({
+        _tag: 'Failure',
+        cause: { reasons: [{ _tag: 'Fail', error: { code: mismatch } }] },
+      });
+      const retained = readSettlement(chain);
+      expect(retained.commands).toHaveLength(1);
+      expect(retained.admitted?.lastIndex).toBe(1);
+      expect(retained.pending).toHaveLength(2);
+    });
+  },
+);
+
 // 1. Abort cleanup. 2. Race two grants. 3. Verify the original retry.
 it('retains both requests and settles once after cleanup rollback and competing retries', async () => {
   await runInDurableObject(source, async chain => {
@@ -380,7 +396,8 @@ it('retains both requests and settles once after cleanup rollback and competing 
       {
         id: expect.stringMatching(/^cmd_reservations_/),
         serviceIndex: 2,
-        parentCommandId: evaluated.id,
+        payload: submission.command.payload,
+        sourceIndex: evaluated.serviceIndex,
         operationIndex: first.operationIndex,
       },
     ]);
@@ -450,9 +467,10 @@ it('keeps acknowledged work pending under backpressure and admits it once space 
     ).toMatchObject([
       {
         serviceIndex: 65,
+        sourceIndex: evaluated.serviceIndex,
         kind: 'continuation',
         origin: 'external',
-        branch: 'onSuccess',
+        payload: submission.command.payload,
         outcome: null,
       },
     ]);

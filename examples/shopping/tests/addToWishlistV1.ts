@@ -6,5 +6,10 @@ export const addToWishlistV1 = sdk.makeContract({
   definition: sdk.defineAggregateContract('addToWishlist'),
   version: 1,
   payload: { product: sdk.primitives.text() },
-  models: { wishlist: { model: wishlistV1, fields: ['product'] } },
+  operations: { add: wishlistV1.operations.create },
+  program: ({ payload, operations }) =>
+    operations.add({
+      resourceId: sdk.prefixId(wishlistV1, payload.product),
+      attributes: { product: payload.product },
+    }),
 });

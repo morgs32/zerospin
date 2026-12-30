@@ -3,6 +3,7 @@ import {
   createMiddleware,
   createStart,
 } from '@tanstack/react-start';
+import * as Effect from 'effect/Effect';
 
 const reservationStatus = createMiddleware().server(
   async ({ pathname, request, next }) => {
@@ -13,7 +14,7 @@ const reservationStatus = createMiddleware().server(
     if (!id) return next();
     const { readReservationStatus } = await import('./readReservationStatus');
     try {
-      return await readReservationStatus(request, id);
+      return await Effect.runPromise(readReservationStatus(request, id));
     } catch {
       return new Response('Reservation access unavailable.', {
         status: 503,

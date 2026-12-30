@@ -10,6 +10,7 @@ import { assert, type Equals } from 'tsafe';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
+import { messageV1 } from './fixtures/messageV1.ts';
 import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
 
 const submission = {
@@ -32,6 +33,7 @@ function localMessage() {
     version: 1,
     payload: { text: primitives.text() },
     result: Schema.String,
+    operations: { create: messageV1.operations.create },
     guard: input =>
       Effect.sync(() => {
         expect(Object.keys(input).sort()).toEqual([
@@ -47,7 +49,7 @@ function localMessage() {
         );
       }),
     program: input =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         expect(Object.keys(input).sort()).toEqual([
           'aggregateId',
           'db',
@@ -56,6 +58,10 @@ function localMessage() {
           'payload',
         ]);
         events.push('program', ...Object.keys(input.db.models));
+        yield* input.operations.create({
+          resourceId: 'msg_hello',
+          attributes: { author: 'member', body: input.payload.text },
+        });
         return input.payload.text;
       }),
   });
@@ -75,9 +81,9 @@ describe('direct Aggregate evaluation', () => {
         const { contract } = localMessage();
         const extension = makeAggregateContractExtension(contract, {
           models: {},
-          operations: {},
+          operations: { create: messageV1.operations.create },
           program: input =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               expect(Object.keys(input).sort()).toEqual([
                 'aggregateId',
                 'commandId',
@@ -87,9 +93,13 @@ describe('direct Aggregate evaluation', () => {
                 'payload',
               ]);
               expect(input.commandId).toBe('cmd_one');
+              yield* input.operations.create({
+                resourceId: 'msg_extension',
+                attributes: { author: 'member', body: input.payload.text },
+              });
             }),
         });
-        const { readDb } = yield* openTestDb({});
+        const { readDb } = yield* openTestDb({ message: messageV1 });
         yield* extension.evaluate({
           ...message,
           commandId: 'cmd_one',
@@ -107,6 +117,7 @@ describe('direct Aggregate evaluation', () => {
           version: 2,
           payload: { sender: identity.account },
           result: Schema.String,
+          operations: { create: messageV1.operations.create },
           program: input => {
             assert<
               Equals<
@@ -124,7 +135,12 @@ describe('direct Aggregate evaluation', () => {
               'operations',
               'payload',
             ]);
-            return Effect.succeed(input.payload.sender);
+            return input.operations
+              .create({
+                resourceId: 'msg_post',
+                attributes: { author: input.payload.sender, body: 'hello' },
+              })
+              .pipe(Effect.as(input.payload.sender));
           },
         });
         const { readDb: db } = yield* openTestDb({});
@@ -149,7 +165,10 @@ describe('direct Aggregate evaluation', () => {
         command: message,
         db,
       });
-      expect(result).toEqual({ operations: [], result: 'hello' });
+      expect(result).toMatchObject({
+        operations: [{ operationName: 'create', resourceId: 'msg_hello' }],
+        result: 'hello',
+      });
       expect(events).toEqual(['guard', 'agg_team', 'program']);
     }),
   );
@@ -198,7 +217,17 @@ describe('direct Aggregate evaluation', () => {
         definition: defineAggregateContract('wait'),
         version: 1,
         payload: {},
-        program: () => Effect.promise(() => Promise.resolve()),
+        operations: { create: messageV1.operations.create },
+        program: ({ operations }) =>
+          Effect.gen(function* () {
+            const body = yield* Effect.promise(() =>
+              Promise.resolve('restored'),
+            );
+            yield* operations.create({
+              resourceId: 'msg_restored',
+              attributes: { author: 'member', body },
+            });
+          }),
       });
       const { readDb: db } = yield* openTestDb({});
       const command = { ...submission, commandName: 'wait', payload: {} };

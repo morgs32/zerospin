@@ -1,23 +1,33 @@
-import type { RetainedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
-import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
+import type { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import {
+  isNonExternalContract,
+  isServiceContract,
+} from '@zerospin/core/contracts/make/constructContractRelease';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 
 import { findActorReplayGrant } from '../../ownerOperations/findActorReplayGrant.js';
+import { findOriginalSystemContract } from '../../ownerOperations/findOriginalSystemContract.js';
 
 export function findServiceExecutionContract(
   release: IAnyServiceRelease,
-  command: typeof RetainedServiceCommandSchema.Type,
+  command: typeof EncodedServiceCommandSchema.Type,
 ) {
+  const original = command.serviceVersion === release.version;
+  const { commandName } = command;
   const contract =
     command.kind === 'actor'
-      ? command.serviceVersion === release.version
-        ? release.actors[command.actorName]?.contracts[command.commandName]
+      ? original
+        ? release.actors[command.actorName]?.contracts[commandName]
         : findActorReplayGrant(
             release.actors[command.actorName],
-            command.commandName,
+            executionContracts(release),
+            commandName,
           )
-      : release.contracts[command.commandName];
-  return contract !== undefined && isNonExternalContract(contract)
+      : command.kind === 'system' && original
+        ? findOriginalSystemContract(release, command)
+        : executionContracts(release)[commandName];
+  return isServiceContract(contract) && isNonExternalContract(contract)
     ? contract
     : undefined;
 }

@@ -17,6 +17,7 @@ import {
   type IInverseOperation,
 } from './InverseOperationSchema.ts';
 import { makeIdSchema } from './make/makeIdSchema.ts';
+import { restoreEncodedFields } from './restoreEncodedFields.ts';
 import type { IModel } from './types.ts';
 
 /** Restore one current inverse against its exact registered model. */
@@ -87,10 +88,9 @@ export const applyInverseOperationTx = Effect.fn('applyInverseOperationTx')(
         );
         return;
       case 'update': {
-        const inverse = yield* Schema.decodeUnknownEffect(codecs.updateInverse)(
-          operation.inverseOperation,
-          { onExcessProperty: 'error' },
-        ).pipe(
+        const inverse = yield* Schema.decodeUnknownEffect(
+          codecs.stored.updateInverse,
+        )(operation.inverseOperation, { onExcessProperty: 'error' }).pipe(
           mapParseError({
             code: 'invalid-inverse-operation',
             prefix: 'Invalid inverse update attributes',
@@ -99,15 +99,7 @@ export const applyInverseOperationTx = Effect.fn('applyInverseOperationTx')(
         if (inverse === null) {
           return yield* makeZerospinError('operation-inverse-required');
         }
-        const attributes = yield* Schema.encodeUnknownEffect(codecs.rowPatch)(
-          inverse.attributes,
-          { onExcessProperty: 'error' },
-        ).pipe(
-          mapParseError({
-            code: 'failed-to-encode-inverse-update-attributes',
-            prefix: `Invalid inverse update attributes for "${model.modelName}"`,
-          }),
-        );
+        const attributes = restoreEncodedFields(model, inverse.attributes);
         yield* write(() =>
           tx
             .update(table)
@@ -118,10 +110,9 @@ export const applyInverseOperationTx = Effect.fn('applyInverseOperationTx')(
         return;
       }
       case 'delete': {
-        const inverse = yield* Schema.decodeUnknownEffect(codecs.deleteInverse)(
-          operation.inverseOperation,
-          { onExcessProperty: 'error' },
-        ).pipe(
+        const inverse = yield* Schema.decodeUnknownEffect(
+          codecs.stored.deleteInverse,
+        )(operation.inverseOperation, { onExcessProperty: 'error' }).pipe(
           mapParseError({
             code: 'invalid-inverse-operation',
             prefix: 'Invalid deleted resource inverse',
@@ -130,7 +121,7 @@ export const applyInverseOperationTx = Effect.fn('applyInverseOperationTx')(
         if (inverse === null) {
           return yield* makeZerospinError('operation-inverse-required');
         }
-        const resource = inverse.resource;
+        const resource = inverse.resource.decoded;
         if (
           resource.id !== resourceId ||
           resource.modelName !== model.modelName ||
@@ -138,12 +129,11 @@ export const applyInverseOperationTx = Effect.fn('applyInverseOperationTx')(
         ) {
           return yield* makeZerospinError('invalid-inverse-operation');
         }
-        const values = yield* model.table.encodeRow(resource).pipe(
-          mapParseError({
-            code: 'failed-to-encode-inverse-resource',
-            prefix: `Invalid deleted resource for "${model.modelName}"`,
-          }),
-        );
+        const {
+          modelName: _modelName,
+          version: _version,
+          ...values
+        } = restoreEncodedFields(model, inverse.resource);
         yield* write(() =>
           upsertHelper({
             tx,
@@ -182,6 +172,12 @@ export const applyInverseOperationTx = Effect.fn('applyInverseOperationTx')(
             .run(),
         );
         return;
+      }
+      default: {
+        const _exhaustive: never = operation;
+        throw new Error(
+          `Unsupported inverse operation: ${String(_exhaustive)}`,
+        );
       }
     }
   },

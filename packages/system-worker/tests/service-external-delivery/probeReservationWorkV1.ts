@@ -5,7 +5,6 @@ import * as Schema from 'effect/Schema';
 import { completeReservationProbe } from './completeReservationProbeV1.ts';
 import {
   ExternalProbe,
-  externalProbePayloadBuilds,
   requestExternalProbe,
 } from './externalProbeControls.ts';
 import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';
@@ -21,36 +20,15 @@ export const probeReservationWorkV1 = makeExternalContract({
       reservationId,
       mode,
     });
-    if (userId === null) return response;
+    if (userId === null) {
+      return Schema.decodeUnknownSync(
+        probeReservationWorkDefinitionV1.response,
+      )(response);
+    }
     return yield* serviceApis.users.findUsername({
       userId,
       aggregateId: reservationId,
     });
   }),
-  onSuccess: {
-    contract: completeReservationProbe,
-    payload: ({ payload, response }) => {
-      externalProbePayloadBuilds.push('success/' + payload.reservationId);
-      if (payload.reservationId === 'rsv_mapper_failure') {
-        throw new Error('Cannot map reservation probe result');
-      }
-      return {
-        reservationId: payload.reservationId,
-        observation:
-          payload.userId === null
-            ? 'completed'
-            : Schema.decodeUnknownSync(Schema.String)(response),
-      };
-    },
-  },
-  onFailure: {
-    contract: completeReservationProbe,
-    payload: ({ payload, failure }) => {
-      externalProbePayloadBuilds.push('failure/' + payload.reservationId);
-      return {
-        reservationId: payload.reservationId,
-        observation: failure.code,
-      };
-    },
-  },
+  continuation: completeReservationProbe,
 });

@@ -1,13 +1,14 @@
-import { isEqual, mapValues } from 'es-toolkit';
+import { isEqual } from 'es-toolkit';
 
-import type {
-  IAnyContracts,
-  IContractRelease,
-} from '../../../contracts/types.ts';
+import type { IContractRelease } from '../../../contracts/types.ts';
+import {
+  releaseContractDefinitions,
+  type IExecutionDeclarations,
+} from '../../../declaration/executionContracts.ts';
 
 /** Independent roots can bypass upgrade checks when authors assemble multiple releases. */
 export function validateOwnerContractVersions(
-  releases: Readonly<Record<number, { contracts: IAnyContracts }>>,
+  releases: Readonly<Record<number, IExecutionDeclarations>>,
   context: string,
 ) {
   const versions = new Map<string, IContractRelease>();
@@ -25,6 +26,14 @@ export function validateOwnerContractVersions(
       validate(contract.previous);
     } else {
       const root = roots.get(commandName);
+      if (
+        root !== undefined &&
+        (root.continues === undefined) !== (contract.continues === undefined)
+      ) {
+        throw new Error(
+          'A continuation cannot share a contract name with an invocation grant',
+        );
+      }
       if (root !== undefined && !isEqual(root.agentResource, agentResource)) {
         throw new Error(
           `Changing the Agent-only status or resource of ${context}.${commandName} requires a new contract name`,
@@ -39,5 +48,9 @@ export function validateOwnerContractVersions(
     }
     if (contract.next !== undefined) validate(contract.next);
   };
-  mapValues(releases, release => mapValues(release.contracts, validate));
+  for (const release of Object.values(releases)) {
+    for (const contract of releaseContractDefinitions(release)) {
+      validate(contract);
+    }
+  }
 }

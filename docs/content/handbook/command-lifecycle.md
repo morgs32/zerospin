@@ -32,14 +32,39 @@ A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. A
 
 Each Actor command records `kind: 'actor'`, `actorName` and `actorVersion`. The Chain stamps `origin` from the admission path. Only a Session supplies `sessionName`, `nodeId`, `sessionId` and `sessionIndex`.
 
-| Origin     | Evidence in the admitted command                                                                    |
-| ---------- | --------------------------------------------------------------------------------------------------- |
-| `session`  | Verified identity and claims, Session, Node and `pushIndex`                                         |
-| `direct`   | Verified identity, claims and optional `expiresAt`. Each invocation receives a fresh ID.            |
-| `system`   | The trusted release’s `actors.system` grant and complete payload, without user facts                |
-| `recorded` | The destination release’s `actors.system` grant, source address, `sourceIndex` and `operationIndex` |
+For a fresh authenticated direct call or Session push, `AggregateChain` or
+`ServiceChain` looks up the exact owner release and Actor version in the
+accepted SystemSpec. The Actor must actively grant the requested command
+version. The executable release checks that same grant before decoding the
+payload. For example, Member’s permission to send a message gives Admin no
+permission to send one.
 
-A continuation records `kind: 'continuation'` and the selected `onSuccess` or `onFailure` branch. For `origin: 'command'`, the declaration and source operation position identify the ordinary operation. For `origin: 'external'`, `externalOrigin` preserves the parent command ID and operation index. Only the declared branch can invoke that contract. Neither path carries an Actor grant or credentials.
+On a known release, a missing or stale grant returns
+`command-admission-grant-invalid` even if the payload is malformed. The Chain
+rechecks the grant and expiry before appending. A refusal leaves the admitted
+position and the Node’s producer checkpoint unchanged.
+
+| Origin      | Evidence in the admitted command                                                            |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `session`   | Verified identity and claims, Session, Node and `pushIndex`                                 |
+| `direct`    | Verified identity, claims and optional `expiresAt`. Each invocation receives a fresh ID.    |
+| `system`    | The addressed release’s explicit trusted grant and the caller’s complete payload            |
+| `recorded`  | The destination release’s trusted grant, source address, `sourceIndex` and `operationIndex` |
+| `selection` | The exact subscription binding and its `sourceIndex`                                        |
+
+The last three origins carry `kind: 'system'` and omit Actor fields. Only internal subscription delivery can admit a command with `origin: 'selection'`.
+
+The emitting Chain admits a private command with `kind: 'continuation'`, its own `id` and a new `aggregateIndex` or `serviceIndex`. The child retains the parent position in `sourceIndex` and the operation's `operationIndex`. The ID of the parent is checked during delivery. The child encodes the frozen operation `payload` and `outcome`.
+
+- `origin: 'command'` includes the issuing declaration's parent contract and `operationKey`, with `extension: true` for an extension.
+- `origin: 'external'` identifies a provider request at the recorded source position.
+
+Only the recorded operation can issue the continuation. No Actor grant or
+credentials travel with it. A Session or direct caller cannot submit it.
+
+- For a recorded command, the emitting VersionRepo's `prepareCommandOperation` resolves the unique operation key on the parent contract or extension. The Chain's `prepareCommandContinuation` checks the frozen binding against the emitting release's `SystemSpec`. Before appending, the Chain checks the pending row, saved settlement and any retained parent ID.
+- For external work, `admitExternalContinuation` compares the parent position and declared continuation with the pending assignment and checks the exact submission retained by the emitting VersionRepo.
+- On execution and replay, `validateContinuationGrant` checks the originating release's declaration. The VersionRepo decodes the frozen input and supplies the admitted child's ID as `commandId`.
 
 ## Admit an Agent command
 
@@ -61,12 +86,21 @@ its own contract lineage, independently of current schedules.
 ## Execute the oldest pending original
 
 1. The original outbox reads one pending row and opens the subscriber for its recorded `aggregateVersion` or `serviceVersion`. For the game, `finalizeCommandSubscriber` calls `finalizeCommandRows`, then `finalizeCommand`. For a Service, `executeCommandSubscriber` calls `executeCommandRows`, then `executeCommand`.
-2. For position **N**, the VersionRepo first looks for an already committed result. Otherwise it replays finalized commands through **N − 1**, then rechecks local progress under the execution permit. For each uncommitted authenticated original, the Aggregate or Service checks [current access](/handbook/actors-and-authorization#handle-revocation-and-outages) with the admitted identity and claims before entering SQL. A definitive denial skips the program.
-3. `materializeCommandTx` checks contiguous progress and samples `finalizedAt` for the original. Guards, the program and model writes share this transaction and logical time. A contract extension reads after the base writes. Both sets of writes roll back together on refusal. The original freezes outgoing work in authored operation order without calling a provider in the transaction.
-4. The VersionRepo commits resource changes, its change index and `materializationHead` with the complete evaluated command in its publication outbox. An evaluated command preserves the admitted input and adds the authenticated Actor’s access facts or denial, ordered `operations`, `outcome` and a release-local `dispositionChainHash`. A declared failure has no operations. A defect that aborts materialization leaves the original pending and blocks later originals on this Chain.
+2. For position **N**, the VersionRepo first looks for an already committed result. Otherwise it replays finalized commands through **N − 1**, then rechecks local progress under the execution permit. On every uncommitted authenticated attempt, the addressed VersionRepo calls the pinned Actor’s [read-only access policy](/handbook/actors-and-authorization#handle-revocation-and-outages) with the admitted identity and claims. Pinned Aggregate reads finish before the SQL write transaction. The admitted command remains eligible for original execution after credential expiry. A definitive denial skips guards and writes.
+3. `materializeCommandTx` checks contiguous progress and samples `finalizedAt` for the original. Guards, the program and model writes share this transaction and logical time. The Actor guard reads its policy database. The shared guard and program read through the Actor’s selection. The VersionRepo checks shared writes against the selection before and after applying the batch, then runs the extension in the same savepoint. A refusal rolls back both sets of writes. The original freezes outgoing work in authored operation order without calling a provider in the transaction.
+4. The VersionRepo commits resource changes, its change index and `materializationHead` with the complete evaluated command in its publication outbox. An evaluated command preserves the admitted input and adds ordered `operations`, `outcome` and a release-local `dispositionChainHash`. For an Actor command the original execution decision is either `ActorAccessDenied` with `actor-access-denied`, or `Authorized` with the exact access facts even if a guard or write failed. A declared failure has no operations. A defect that aborts materialization leaves the original pending and blocks later originals on this Chain.
 5. The subscriber returns that evaluated command. The Chain’s `recordOriginalCommandOutcomeTx` compares the admitted input, verifies the preceding position is finalized, then saves `outcome`, the access decision and the pending command and external deliveries with the new finalized position. A retry must match both the saved decision and outcome. It creates no new deliveries. Both success and failure let the next original proceed.
 
-If two commands create different rows with the same unique key, the first write can succeed and the second can fail. `applyOperationTx` reports `operation-unique-conflict` for a model uniqueness violation. `AggregateVersionRepo` and `ServiceVersionRepo` roll back the entire command, including its extension, and commit a failed `outcome` with no operations. No outgoing work survives. The checkpoint advances and the next command can run. A uniqueness error writing a framework table or a storage defect aborts the transaction and leaves the command pending.
+Suppose a command creates a profile, records a notification and then writes a second profile. If the second name changes when its JSON codec encodes and decodes it, `applyOperationTx` reports `operation-json-codec-invalid`. Both `AggregateVersionRepo` and `ServiceVersionRepo` roll back the business savepoint, including the first profile, any extension writes and the notification. They commit a failed `outcome` with zero operations and advance the release’s checkpoint.
+
+The same rule applies to declared refusals, model conflicts such as
+`operation-unique-conflict`, and authored exceptions such as
+`contract-guard-failed` or `contract-program-failed`. It applies when a parallel
+release [evaluates an ordinary command for the first time](/handbook/version-history).
+Two cases require the release to stop before the input instead.
+
+- A required subscription update or the restoration of committed operations must apply in full. Skipping a conflicting write would leave later commands reading stale rows.
+- A failed SQL read, corrupt stored row, interruption or rollback failure aborts materialization. The transaction remembers a failed read even if authored code catches or replaces the error. When the commit result is uncertain, recovery checks for the saved evaluation before deciding whether the program can run.
 
 Only the addressed release supplies the originating Session’s private resolution. The live Session receives the failure once. Agent commands have no execution callback.
 
@@ -92,7 +126,8 @@ Each Chain copies older rows into its Actor command Archive before retiring
 the local copies. `AggregateSessionApi.getCommandHistory` and
 `ServiceSessionApi.getCommandHistory` derive the destination from verified
 access. A backward page starts strictly before the supplied Actor position.
-The public rows omit raw claims, Node push coordinates and delivery state.
+The public rows omit raw claims, private access facts, Node push coordinates
+and delivery state.
 
 Private history and [selected changes](/handbook/selected-views) can arrive
 in either order. Suppose Alice’s fourth command succeeds on v2 and fails
@@ -118,9 +153,10 @@ The caller checks the ID and index before using the outcome or following externa
 
 Selection startup needs the receiving release’s own evaluation. `SystemRepo` calls `executeCommandsThrough` on the Chain, then `catchupCommands` and `readEvaluatedCommand` on that VersionRepo. The last call reads pending publication or retained history. Replay page reads and evaluation reads leave execution progress alone.
 
-A [recorded command](/handbook/external-work#call-another-owner-through-its-command-boundary) starts another admission. For example, a purchase can request a promotion commitment from a Service.
+A [recorded command](/handbook/external-work#call-another-owner-through-its-command-boundary) starts another admission. A sending Service can ask the Reservations Service to confirm a reservation, then record the decision locally.
 
 1. The source Chain’s `commandOperationOutbox` sends the oldest unresolved operation to each destination Chain. It identifies the operation by source Chain, `sourceIndex` and `operationIndex`. Gaps are legal because other operations can address other owners.
-2. The destination saves its assigned index with the latest source position. An equal position recovers the same ID and index after comparing the frozen input with local or published history. A lower position is stale. A terminal admission refusal is logged and consumes the pending operation without a continuation. Capacity or an uncertain reply leaves it pending.
-3. The source checks the echoed position, calls `executeCommand` on the destination Chain and verifies the admitted ID and index. It saves `destinationOutcome` **before** sending the next operation to that Chain. Otherwise the next admission could overwrite the only assignment needed to recover a lost reply.
-4. Other destinations progress independently. The pinned sending release maps the saved result to a continuation when declared. Child admission and removal of the pending row commit together. A retry can resume from the saved result and any recorded mapper failure without repeating destination execution.
+2. The destination checks its latest assignment before consulting current grants. An equal position recovers the same ID and index after comparing the frozen input with local or published history. A lower position is stale. Lost replies, conflicts, capacity errors and other unproven refusals leave delivery pending. The source retries the same operation.
+3. The source checks the echoed position, calls `executeCommand` on the destination Chain and verifies the admitted ID, index, provenance and input. For a refusal, the destination Chain must prove `command-admission-grant-invalid` for the exact destination, producer, position and recorded command. A missing declaration or a bare error code cannot establish that proof. The source logs the diagnostic and saves `{ _tag: 'AdmissionRefused' }`.
+4. The source saves either settlement as `commandOperationOutbox.destinationOutcome` **before** sending the next operation to that Chain. The next admission could overwrite the only assignment needed to recover a lost reply. Other destinations progress independently.
+5. If the operation names a continuation, the emitting Chain freezes the original payload and saved settlement. It appends the private command and deletes the pending row in one transaction. After an interrupted append, recovery reuses the stored settlement. With no continuation, the Chain clears the settled row directly.

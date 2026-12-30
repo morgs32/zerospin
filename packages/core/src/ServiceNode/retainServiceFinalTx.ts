@@ -7,9 +7,9 @@ import { isEqual } from 'es-toolkit';
 
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
-import type { IAnyModels } from '../models/types.ts';
 import { applyNodeResourceDeltaTx } from '../Node/applyNodeResourceDeltaTx.ts';
 import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
+import type { INodeSessionModels } from '../Node/types.ts';
 import { ServiceExposedCommandSchema } from '../serviceSession/ServiceSessionWireSchema.ts';
 import type { IServiceExposedCommand } from '../serviceSession/types.ts';
 
@@ -36,7 +36,7 @@ export async function retainServiceFinalTx(props: {
   db: SqliteRemoteDatabase;
   nodeTables?: IServiceNodeTables;
   definition: IServiceNodeDefinition;
-  models: IAnyModels;
+  sessionDefinition: INodeSessionModels;
   tables: Record<string, SQLiteTable>;
   command: IServiceExposedCommand;
   applyDelta?: boolean;
@@ -45,7 +45,7 @@ export async function retainServiceFinalTx(props: {
     nodeTables = serviceNodeTables,
     definition,
     db,
-    models,
+    sessionDefinition,
     tables,
     applyDelta = true,
     command: inputCommand,
@@ -184,7 +184,7 @@ export async function retainServiceFinalTx(props: {
     await applyNodeResourceDeltaTx({
       db,
       tables,
-      models,
+      sessionDefinition,
       delta: command.delta,
     });
   }

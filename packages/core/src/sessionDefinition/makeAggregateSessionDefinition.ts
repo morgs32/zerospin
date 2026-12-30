@@ -24,7 +24,7 @@ import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import { assertValidModels } from '../models/assertValidModels.ts';
 import { Model } from '../models/defineModel.ts';
 import { isModel } from '../models/make/makeModel.ts';
-import { bindSubscribedModels } from '../models/selectionModels.ts';
+import type { IServiceSourceModels } from '../models/selectionModels.ts';
 import type {
   IAnyModels,
   IAssertValidModels,
@@ -74,7 +74,7 @@ type IAggregateSessionDefinitionProps = {
 type ISessionModels<P extends IAggregateSessionDefinitionProps> = P extends {
   serviceModels: infer S extends IAnyModels;
 }
-  ? P['models'] & S
+  ? P['models'] & IServiceSourceModels<S>
   : P['models'];
 
 type ICheckedSession<
@@ -150,16 +150,24 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
             : ITypeError<'Contract keys must match commandName'>;
         };
       },
-  ): IAggregateSessionDefinition<
-    P['systemName'],
-    P['aggregateName'],
-    P['sessionName'],
-    P['contracts'],
-    ISessionModels<P>,
-    P['aggregateVersion'],
-    ReturnType<typeof aggregateSessionClaims<P['identity']>>,
-    P['identity']
+  ): Omit<
+    IAggregateSessionDefinition<
+      P['systemName'],
+      P['aggregateName'],
+      P['sessionName'],
+      P['contracts'],
+      ISessionModels<P>,
+      P['aggregateVersion'],
+      ReturnType<typeof aggregateSessionClaims<P['identity']>>,
+      P['identity']
+    >,
+    'serviceModels'
   > & {
+    readonly serviceModels: P extends {
+      serviceModels: infer S extends IAnyModels;
+    }
+      ? S
+      : {};
     readonly actorName: P['actorName'];
     readonly actorVersion: P['actorVersion'];
   };
@@ -200,7 +208,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       );
     }
     if (actorName === 'system') {
-      throw new Error('System Actor cannot open a Session');
+      throw new Error('System is reserved for trusted command provenance');
     }
     const identity = Schema.decodeUnknownSync(IdentityShapeSchema)(
       props.identity,
@@ -229,12 +237,13 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       selected: decodedProps.serviceModels,
       contracts: decodedProps.contracts,
     });
-    const models = bindSubscribedModels(
-      decodedProps.models,
-      decodedProps.serviceModels,
-    );
+    const models = Object.freeze({
+      ...decodedProps.models,
+      ...decodedProps.serviceModels,
+    });
     assertValidModels({
       models,
+      serviceModels: decodedProps.serviceModels,
       context: 'makeAggregateSessionDefinition',
       projected: true,
     });
@@ -271,6 +280,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       claimsSchema: aggregateSessionClaims(identity, bindings),
       contracts: Object.freeze({ ...contracts }),
       models,
+      serviceModels: Object.freeze(decodedProps.serviceModels),
       modelNames: Object.freeze(Object.keys(models)),
     });
   }

@@ -31,6 +31,7 @@ export const openServiceReplica = Effect.fn('openServiceReplica')(function* <
   });
   const serviceSessionLockKey = yield* makeServiceSessionLockKey(lock);
   const dbConfig = makeResourceDbConfig({
+    aggregateModels: sessionDefinition.aggregateModels,
     models,
     projected: true,
     otherTables: serviceSessionRepoTables,

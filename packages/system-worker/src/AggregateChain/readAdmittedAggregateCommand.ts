@@ -28,8 +28,5 @@ export function readAdmittedAggregateCommand(
       ? {}
       : { actorAccess: decodedCommandRow.actorAccess }),
     outcome: decodedCommandRow.outcome,
-    ...(decodedCommandRow.payloadFailure === null
-      ? {}
-      : { payloadFailure: decodedCommandRow.payloadFailure }),
   };
 }

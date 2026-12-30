@@ -7,9 +7,8 @@ import {
   type IReviewedCatalog,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
-import type { ISystemApiRpc } from '@zerospin/core/systemApi/ISystemApiRpc';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
-import { getApi, type IApi } from '@zerospin/core/utils/getApi/getApi';
+import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -30,6 +29,7 @@ import {
   type ISystemPreparation,
   type ISystemTrafficIntent,
 } from './systemTrafficRecord.js';
+import { verifySubscriptionCatalog } from './verifySubscriptionCatalog.js';
 
 // The acceptance reply may be lost. Only this exact candidate can add its
 // prepared pins, and it cannot replace any previously accepted binding.
@@ -141,9 +141,6 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(
             preflight.storageLayout,
           );
         }
-        if (preflight.supportsAggregateBranchCheckpoints !== true) {
-          yield* verifyAggregateStorageAbsent(api);
-        }
         const incumbentSystemSpec = yield* Schema.decodeUnknownEffect(
           Schema.NullOr(SystemSpecSchema),
         )(preflight.incumbentSystemSpec).pipe(
@@ -155,6 +152,16 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(
             }),
           ),
         );
+        // Repo inspection activates the incumbent and may write layout markers.
+        // Only the read-only deployment RPC can establish a safe rollout.
+        if (preflight.supportsAggregateBranchCheckpoints !== true) {
+          return yield* makeZerospinError({
+            code: 'aggregate-branch-storage-unverified',
+            message:
+              'The serving SystemRepo cannot attest compaction pins for its AggregateChain replay subscribers.',
+          });
+        }
+        yield* verifySubscriptionCatalog(preflight);
         return { url, preflight, acceptedOwnerReleases, incumbentSystemSpec };
       }).pipe(
         Effect.mapError(cause =>
@@ -234,40 +241,5 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(
       bootstrap: preflight.bootstrap,
       ...catalog,
     };
-  },
-);
-
-/** An incumbent without a layout attestation can still prove it has no affected storage. */
-const verifyAggregateStorageAbsent = Effect.fn('verifyAggregateStorageAbsent')(
-  function* (api: IApi<ISystemApiRpc>) {
-    const incompatible = () =>
-      makeZerospinError({
-        code: 'aggregate-branch-storage-unverified',
-        message:
-          'The serving SystemRepo cannot attest compaction pins for its AggregateChain replay subscribers.',
-      });
-    const serving = yield* api.makeSystemSpec();
-    if (Object.keys(serving.aggregates).length > 0) {
-      return yield* incompatible();
-    }
-    const catalog = yield* api.getRepoTableRows({
-      repoType: 'SystemRepo',
-      repoName: 'system',
-      tableName: 'acceptedSystemSpecs',
-    });
-    for (const row of catalog.rows) {
-      const spec = yield* Schema.decodeUnknownEffect(
-        Schema.fromJsonString(SystemSpecSchema),
-      )(row.spec).pipe(Effect.mapError(incompatible));
-      if (Object.keys(spec.aggregates).length > 0) return yield* incompatible();
-    }
-    for (const repoType of [
-      'AggregateChain',
-      'AggregateVersionRepo',
-      'AggregateVersionChain',
-    ] as const) {
-      const registrations = yield* api.getRepoRegistrations({ repoType });
-      if (registrations.length > 0) return yield* incompatible();
-    }
   },
 );

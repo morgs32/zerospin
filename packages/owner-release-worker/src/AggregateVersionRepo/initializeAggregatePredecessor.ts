@@ -1,6 +1,7 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
@@ -161,7 +162,7 @@ const importAggregateBranch = Effect.fn(
     ).pipe(Effect.flatMap(readRpcEnvelope));
     importBranchPage(
       db,
-      release.models,
+      visibleModels(release),
       cursor,
       page,
       materializationHead.aggregateIndex,

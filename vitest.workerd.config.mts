@@ -238,6 +238,18 @@ const replayOriginalRelease = serviceRelease(
   'reservationsV1',
 );
 const replayReleases = [replayOriginalRelease, replayParallelRelease];
+const serviceReplayLifecycleV1 = serviceRelease(
+  'reservations',
+  1,
+  resolve('packages/system-worker/tests/service-replay/reservationsV1.ts'),
+  'reservationsV1',
+);
+const serviceReplayLifecycleReleases = [
+  { ...serviceReplayLifecycleV1, retained: true },
+  { ...replayParallelRelease, retained: true },
+  serviceRelease('reservations', 3, 'reservationsV3.ts', 'reservationsV3'),
+  serviceRelease('reservations', 4, 'reservationsV4.ts', 'reservationsV4'),
+] satisfies readonly IFixtureRelease[];
 const lifecycleService = serviceRelease(
   'reservations',
   1,
@@ -472,6 +484,10 @@ const fixturePlacements: Readonly<
     releases: replayReleases,
     runner: replayParallelRelease.release,
   },
+  'service-replay-lifecycle': {
+    releases: serviceReplayLifecycleReleases,
+    runner: serviceReplayLifecycleV1.release,
+  },
   'service-materialization': {
     releases: [materializationRelease],
     runner: materializationRelease.release,
@@ -511,6 +527,18 @@ const fixturePlacements: Readonly<
       aggregateRelease('account', 2, 'accountV2.ts', 'accountV2'),
       serviceRelease('dispatcher', 1, 'dispatcherV1.ts', 'dispatcherV1'),
       serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
+      aggregateRelease(
+        'user',
+        1,
+        '../../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts',
+        'userAggregateReleaseV1',
+      ),
+      serviceRelease(
+        'marketplace',
+        1,
+        '../../../../examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts',
+        'marketplaceServiceReleaseV1',
+      ),
     ],
     runner: 'system',
   },
@@ -584,6 +612,13 @@ const fixturePlacements: Readonly<
   },
   'service-external-delivery': {
     releases: externalDeliveryReleases,
+    runner: 'system',
+  },
+  'service-external-delivery-payment': {
+    releases: [
+      serviceRelease('marketplace', 1, 'marketplaceV1.ts', 'marketplaceV1'),
+      serviceRelease('marketplace', 2, 'marketplaceV2.ts', 'marketplaceV2'),
+    ],
     runner: 'system',
   },
   'service-external-delivery-disconnect': {
@@ -682,6 +717,7 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     'agent-node-service': ['agent-node-service-split'],
     'aggregate-adapter-failures': [
       'aggregate-adapter-failures-pinned',
+      'aggregate-adapter-failures-pinned-rebuild',
       'aggregate-adapter-account-v1',
       'aggregate-adapter-account-v2',
       'aggregate-adapter-game-replay',
@@ -705,6 +741,7 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     'service-external-delivery': [
       'service-external-delivery-disconnect',
       'service-external-delivery-pinned',
+      'service-external-delivery-pinned-branch',
     ],
     'service-history-subscribers': ['service-history-subscribers-v2'],
     'service-publication': ['service-publication-v1'],
@@ -750,8 +787,12 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
     throw new Error(`Missing Workerd System: ${configPath}`);
   }
   const placement = fixturePlacements[name];
-  const pinnedAggregate = name === 'aggregate-adapter-failures-pinned';
-  const pinnedService = name === 'service-external-delivery-pinned';
+  const pinnedAggregate =
+    name === 'aggregate-adapter-failures-pinned' ||
+    name === 'aggregate-adapter-failures-pinned-rebuild';
+  const pinnedService =
+    name === 'service-external-delivery-pinned' ||
+    name === 'service-external-delivery-pinned-branch';
   if (placement === undefined && !pinnedAggregate && !pinnedService) {
     throw new Error('Missing Workerd owner placement for ' + name);
   }
@@ -926,12 +967,20 @@ async function makeFixturePlacement(
   const ownerBindings = Object.fromEntries(
     owners.map(({ binding, name }) => [binding, name]),
   );
+  const aggregateRestoreOwner =
+    project === 'aggregate-time'
+      ? ownerBindings[
+          getOwnerReleaseBindingName(aggregateTimeRelease(1).release)
+        ]
+      : undefined;
   const ownerReleases = owners.map(owner => ({
     release: owner.release,
     versionId: owner.name,
     specHash: owner.spec.hash,
   }));
-  const snapshot = JSON.stringify({ spec, ownerReleases });
+  const servingSpec =
+    project === 'service-replay-lifecycle' ? (olderSpec ?? spec) : spec;
+  const snapshot = JSON.stringify({ spec: servingSpec, ownerReleases });
   const fileSessions =
     project === 'team-chatroom-http' ? makeClerkTestSessions() : undefined;
   const teamFiles =
@@ -955,7 +1004,9 @@ async function makeFixturePlacement(
     project === 'service-external-delivery' ||
     project === 'service-external-delivery-disconnect';
   const fixtureBuckets =
-    pauseServiceOriginals || externalDelivery
+    pauseServiceOriginals ||
+    externalDelivery ||
+    project === 'service-external-delivery-payment'
       ? ['BUCKET', 'PINNED_PROVIDER']
       : ['BUCKET'];
   const externalDeliveryTestWorkers = resolve(
@@ -996,11 +1047,20 @@ async function makeFixturePlacement(
 
       ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
       ZEROSPIN_SYSTEM_NAME: system.systemName,
-      ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
+      ZEROSPIN_SYSTEM_SPEC_HASH: servingSpec.hash,
       ZEROSPIN_VERSION_METADATA: { id: systemName },
     },
     durableObjects: {
       ...rootNamespaces,
+      ...(aggregateRestoreOwner === undefined
+        ? {}
+        : {
+            AGGREGATE_TIME_RESTORE_REPO: {
+              ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+              className: 'RestoredAggregateTimeRepo',
+              scriptName: aggregateRestoreOwner,
+            },
+          }),
       ...(externalDeliveryOlder !== undefined
         ? {
             EXTERNAL_DELIVERY_V1_REPO: {
@@ -1212,7 +1272,52 @@ async function makeFixturePlacement(
         if (owner === timedTeam) {
           contents += `\nexport { TeamClock } from ${JSON.stringify(resolve(dirname(configPath), 'TeamClock.ts'))};`;
         }
+        if (owner.name === aggregateRestoreOwner) {
+          contents += `
+            export class RestoredAggregateTimeRepo extends AggregateVersionRepo {}
+            export class AggregateTimeOriginalRepo extends AggregateVersionRepo {
+              async deliverCommands(commands) {
+                const reply = await super.deliverCommands(commands);
+                if (
+                  this.key.aggregateId === 'acc_actor_trace' &&
+                  reply.result._tag === 'Success' &&
+                  reply.result.success[0]?.kind === 'actor' &&
+                  reply.result.success[0]?.commandName === 'reserveBatch' &&
+                  !this.ctx.storage.kv.get('trace-lost-original-reply')
+                ) {
+                  this.ctx.storage.kv.put('trace-lost-original-reply', true);
+                  return {
+                    ...reply,
+                    result: {
+                      _tag: 'Failure',
+                      failure: {
+                        _tag: 'ZerospinError',
+                        code: 'outbox-delivery-unavailable',
+                        message: 'Lost the original Aggregate execution reply',
+                        status: null,
+                        extra: null,
+                      },
+                    },
+                  };
+                }
+                return reply;
+              }
+            }
+          `;
+        }
         const options = ownerOptions(owner);
+        if (owner.name === aggregateRestoreOwner) {
+          Object.assign(options.durableObjects, {
+            AGGREGATE_VERSION_REPO: {
+              ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+              className: 'AggregateTimeOriginalRepo',
+            },
+            AGGREGATE_TIME_RESTORE_REPO: {
+              ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+              className: 'RestoredAggregateTimeRepo',
+            },
+          });
+        }
         const holdUsernameReply =
           project === 'service-external-delivery-disconnect' &&
           'serviceName' in owner.release &&
@@ -1352,7 +1457,9 @@ async function makeFixturePlacement(
             ? `export { SelectionSystemRepo as SystemRepo } from ${selectionFaults};`
             : project === 'service-actor-connections'
               ? `export { ActorConnectionTestSystemRepo as SystemRepo } from ${JSON.stringify(actorConnectionWorkers)};`
-              : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,
+              : project === 'service-replay-lifecycle'
+                ? serviceReplayLifecycleCatalog(ownerReleases)
+                : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'profile-recovery'
           ? `export { ProfileAggregateChain as AggregateChain } from ${selectionFaults};`
           : project === 'agent-node-aggregate'
@@ -1402,6 +1509,20 @@ async function makeFixturePlacement(
       TEAM_RESTORE_REPO: {
         ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
         className: 'RestoredTeamRepo',
+      },
+    });
+  }
+  if (project === 'service-replay-lifecycle') {
+    Object.assign(options.serviceBindings, ownerBindings);
+    // Reconstruct V1 against its retained history in a second, empty Repo.
+    Object.assign(options.durableObjects, {
+      SERVICE_REPLAY_LIFECYCLE_CATALOG: {
+        ...workerOptions.durableObjects.SYSTEM_REPO,
+        scriptName: systemName,
+      },
+      SERVICE_RECONSTRUCTED_REPO: {
+        ...workerOptions.durableObjects.SERVICE_VERSION_REPO,
+        className: 'ReconstructedServiceRepo',
       },
     });
   }
@@ -1510,6 +1631,11 @@ async function makeFixturePlacement(
       ...(project === 'team-chatroom-recovery'
         ? ['export class RestoredTeamRepo extends AggregateVersionRepo {}']
         : []),
+      ...(project === 'service-replay-lifecycle'
+        ? [
+            'export class ReconstructedServiceRepo extends ServiceVersionRepo {}',
+          ]
+        : []),
       ...(project === 'service-replay'
         ? [
             'class PausedEnqueueRepo extends ServiceVersionRepo { async enqueueInvocation() { throw new Error("Pause replay fixture assignment"); } }',
@@ -1520,6 +1646,27 @@ async function makeFixturePlacement(
     ].join('\n'),
     miniflare: { ...options, workers },
   };
+}
+
+function serviceReplayLifecycleCatalog(
+  ownerReleases: readonly Omit<IOwnerReleaseIdentity, 'systemId'>[],
+) {
+  return `
+    import { env as fixtureEnv, withEnv } from 'cloudflare:workers';
+    import { SystemRepo as Catalog } from ${JSON.stringify(resolve(systemWorker))};
+    const fixtureOwnerReleases = ${JSON.stringify(ownerReleases)};
+    export class SystemRepo extends Catalog {
+      async selectLifecycleSystem(spec) {
+        const accepted = await super.registerSystemSpec({ spec });
+        if (accepted.result._tag === 'Success') {
+          withEnv({ ...fixtureEnv, ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash }, () => {
+            configureFixtureSnapshot(JSON.stringify({ spec, ownerReleases: fixtureOwnerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));
+          });
+        }
+        return accepted;
+      }
+    }
+  `;
 }
 
 function agentFixtureCatalog(
@@ -1719,13 +1866,27 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
   const olderRelease = { aggregateName: 'checkout', aggregateVersion: 1 };
   const newerRelease = { aggregateName: 'checkout', aggregateVersion: 2 };
   const service = { serviceName: 'reservations', serviceVersion: 2 };
+  const rebuild = project === 'aggregate-adapter-failures-pinned-rebuild';
+  const config = rebuild ? 'pinnedRebuildConfig' : 'pinnedStableConfig';
+  const releaseSource = rebuild
+    ? {
+        sourcePath: join(dirname(configPath), 'checkoutRebuildV2.ts'),
+        exportName: 'pinnedRebuildRelease',
+      }
+    : {
+        sourcePath: join(dirname(configPath), 'checkoutV2.ts'),
+        exportName: 'pinnedNewerRelease',
+      };
   const [
     { host: olderHost, systemSpec: olderSpec },
     { host: newerHost, systemSpec },
   ] = await Promise.all([
     compileFixtureSystem(configPath, 'pinnedOlderConfig'),
-    compileFixtureSystem(configPath, 'pinnedStableConfig'),
+    compileFixtureSystem(configPath, config),
   ]);
+  // The rebuild fixture uses reservations before accepting checkout@2.
+  const reservationHost = rebuild ? olderHost : newerHost;
+  const reservationSpec = rebuild ? olderSpec : systemSpec;
   const { compatibilityDate, compatibilityFlags, bindings, durableObjects } =
     workerOptions;
   const common = { compatibilityDate, compatibilityFlags, modules: true };
@@ -1744,11 +1905,11 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         exportName: 'pinnedOlderRelease',
         release: olderRelease,
         host: olderHost,
+        withOwnerFaults: true,
       }),
       bundlePinnedOwner({
         configPath,
-        sourcePath: join(dirname(configPath), 'checkoutV2.ts'),
-        exportName: 'pinnedNewerRelease',
+        ...releaseSource,
         release: newerRelease,
         host: newerHost,
         withOwnerFaults: true,
@@ -1761,7 +1922,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         ),
         exportName: 'reservationsV2',
         release: service,
-        host: newerHost,
+        host: reservationHost,
       }),
       bundleTestWorker(
         {
@@ -1771,7 +1932,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
           ),
         },
         configPath,
-        'pinnedStableConfig',
+        config,
       ),
     ]);
   const pinnedOwner = (
@@ -1815,7 +1976,11 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
     ownerReleases: [
       { specHash: olderSpec.hash, release: olderRelease, versionId: older },
       { specHash: systemSpec.hash, release: newerRelease, versionId: newer },
-      { specHash: systemSpec.hash, release: service, versionId: reservations },
+      {
+        specHash: reservationSpec.hash,
+        release: service,
+        versionId: reservations,
+      },
     ].map(pin => ({
       ...pin,
     })),
@@ -1883,7 +2048,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         },
         pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
         pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
-        pinnedOwner(reservations, service, serviceScript, systemSpec.hash),
+        pinnedOwner(reservations, service, serviceScript, reservationSpec.hash),
       ],
     },
   };
@@ -1896,6 +2061,13 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
   const bucket = 'pinned-service-provider';
   const olderRelease = { serviceName: 'reservations', serviceVersion: 1 };
   const newerRelease = { serviceName: 'reservations', serviceVersion: 2 };
+  const newerFixture =
+    project === 'service-external-delivery-pinned-branch'
+      ? {
+          exportName: 'branchedReservationsV2',
+          configFactory: 'pinnedBranchConfig',
+        }
+      : { exportName: 'reservationsV2', configFactory: undefined };
   const rootNamespaces = selectNamespaces(className =>
     rootRepos.has(className),
   );
@@ -1912,7 +2084,7 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
     { host: newerHost, systemSpec },
   ] = await Promise.all([
     compileFixtureSystem(configPath, 'pinnedOlderConfig'),
-    compileFixtureSystem(configPath),
+    compileFixtureSystem(configPath, newerFixture.configFactory),
   ]);
   const [olderScript, newerScript] = await Promise.all([
     bundlePinnedOwner({
@@ -1921,11 +2093,13 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       exportName: 'reservationsV1',
       release: olderRelease,
       host: olderHost,
+      withOwnerFaults: true,
+      pauseServiceOriginals: true,
     }),
     bundlePinnedOwner({
       configPath,
-      sourcePath: join(dirname(configPath), 'reservationsV2.ts'),
-      exportName: 'reservationsV2',
+      sourcePath: join(dirname(configPath), `${newerFixture.exportName}.ts`),
+      exportName: newerFixture.exportName,
       release: newerRelease,
       host: newerHost,
       withOwnerFaults: true,
@@ -2038,6 +2212,7 @@ async function bundlePinnedOwner({
   release,
   host,
   withOwnerFaults = false,
+  pauseServiceOriginals = false,
 }: {
   configPath: string;
   sourcePath: string;
@@ -2045,6 +2220,7 @@ async function bundlePinnedOwner({
   release: IOwnerRelease;
   host: Parameters<typeof makeOwnerReleaseEntrypoint>[0]['host'];
   withOwnerFaults?: boolean;
+  pauseServiceOriginals?: boolean;
 }) {
   const contents = makeOwnerReleaseEntrypoint({
     frameworkMain: resolve(
@@ -2056,6 +2232,7 @@ async function bundlePinnedOwner({
   });
   return bundleTestWorker({ contents }, configPath, undefined, {
     withOwnerFaults,
+    pauseServiceOriginals,
   });
 }
 

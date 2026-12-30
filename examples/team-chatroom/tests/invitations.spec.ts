@@ -28,10 +28,8 @@ const team = {
 const users = { serviceName: 'users', serviceVersion: 1 } as const;
 const provision = {
   ...team,
-  kind: 'actor',
+  kind: 'system',
   origin: 'system',
-  actorName: 'system',
-  actorVersion: 2,
   contractVersion: 1,
 } as const;
 const admin = {
@@ -87,8 +85,8 @@ const refresh = {
   pushIndex: 1,
   payload: { userId: 'bob' },
 } as const;
-const teamDb = sdk.makeQueryDbVersion({ models: teamV2.models });
-const usersDb = sdk.makeQueryDbVersion({ models: usersV1.models });
+const teamDb = sdk.makeQueryDbVersion(teamV2);
+const usersDb = sdk.makeQueryDbVersion(usersV1);
 const members = {
   ...team,
   query: teamDb.findMany(membershipV1, { where: { userId: { eq: 'bob' } } }),
@@ -140,6 +138,10 @@ const setup = Effect.gen(function* () {
     payload: { userId: 'alice', admin: true },
   });
   return { ...harness, emails, provider };
+});
+
+it('keeps the email observation private to the verified email request', () => {
+  expect(usersV1.contracts).not.toHaveProperty('applyVerifiedEmails');
 });
 
 it.effect('commits a direct acceptance before Users sees the decision', () =>

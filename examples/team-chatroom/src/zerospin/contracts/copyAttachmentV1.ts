@@ -50,18 +50,5 @@ export const copyAttachmentV1 = makeExternalContract({
         Effect.retry(Schedule.spaced('5 seconds')),
       );
   }),
-  onSuccess: {
-    contract: finishAttachmentV1,
-    payload: ({ payload, response }) => ({
-      attachmentId: payload.attachmentId,
-      ready: response === 'ready',
-    }),
-  },
-  onFailure: {
-    contract: finishAttachmentV1,
-    payload: ({ payload }) => ({
-      attachmentId: payload.attachmentId,
-      ready: false,
-    }),
-  },
+  continuation: finishAttachmentV1,
 });

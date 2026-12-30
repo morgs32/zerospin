@@ -1,4 +1,4 @@
-import type { RetainedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -8,7 +8,7 @@ import * as Schema from 'effect/Schema';
 export const decodeAndValidateActorClaims = makeFn(
   'ServiceVersionRepo.decodeAndValidateActorClaims',
 )(function* (
-  command: typeof RetainedServiceCommandSchema.Type,
+  command: typeof EncodedServiceCommandSchema.Type,
   actor: IAnyServiceActorRelease | undefined,
 ) {
   if (actor === undefined || !('claims' in command)) return undefined;

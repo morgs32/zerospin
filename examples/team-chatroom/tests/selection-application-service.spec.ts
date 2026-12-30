@@ -1,10 +1,15 @@
 import { assert, describe, expect, it } from '@effect/vitest';
+import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
 import { serviceAgentScheduleDbConfig } from '@zerospin/core/agent/agentScheduleDbConfig';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
+import {
+  resolveModels,
+  visibleModels,
+} from '@zerospin/core/models/selectionModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
@@ -46,6 +51,7 @@ import {
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryUsers } from './selection/directoryUsersV1.ts';
 import { directoryUsersV2 } from './selection/directoryUsersV2.ts';
+import { invitationObservationV1 } from './selection/invitationObservationV1.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -66,11 +72,12 @@ const source = {
 };
 const key = { systemId: system.name, serviceName: 'users' };
 const current = { ...key, serviceVersion: 1 };
-const query = makeQueryDbVersion({ models: directoryUsers.models });
-const models: IAnyModels = directoryUsers.models;
+const query = makeQueryDbVersion(directoryUsers);
+const ownedModels: IAnyModels = directoryUsers.models;
 const openUsers = openHarnessDb(
   makeResourceDbConfig({
-    models,
+    models: ownedModels,
+    subscriptions: directoryUsers.subscriptions,
     otherTables: serviceVersionRepoDbConfig.tables,
   }),
 );
@@ -99,7 +106,7 @@ const invitation = {
 
 describe('Users directory history', () => {
   it.effect(
-    'applies one multi-model command per input and replays a read at its original position after branching',
+    'replays an invitation observation at its original position with a flat Actor guard',
     () =>
       Effect.gen(function* () {
         const db = yield* openHarnessDb(serviceChainDbConfig);
@@ -129,12 +136,13 @@ describe('Users directory history', () => {
               serviceName: 'users',
               serviceVersion: 1,
               kind: 'actor',
-              origin: 'system',
-              actorName: 'system',
+              origin: 'direct',
+              actorName: 'directoryReader',
               actorVersion: 1,
-              commandName: 'readInvitation',
+              claims: { identity: { userId: 'bob' }, claims: {} },
+              commandName: 'observeInvitation',
               contractVersion: 1,
-              payload: '{}',
+              payload: '{"observationId":"ivo_bob"}',
             },
           },
           registered,
@@ -182,7 +190,21 @@ describe('Users directory history', () => {
         expect(history).toHaveLength(3);
         const executed = [];
         for (const command of history) {
-          const row = readServiceCommandOccurrence(command, key);
+          const admitted = readServiceCommandOccurrence(command, key);
+          const row =
+            'claims' in admitted
+              ? {
+                  ...admitted,
+                  actorAccess: yield* authorizeActor({
+                    db: original,
+                    release: directoryUsers,
+                    actor: directoryUsers.actors.directoryReader,
+                    facts: admitted.claims,
+                    readAggregateApi: () =>
+                      Effect.die('Unexpected remote read'),
+                  }),
+                }
+              : admitted;
           const result = yield* materializeCommandTx(original, {
             row,
             key: current,
@@ -195,7 +217,7 @@ describe('Users directory history', () => {
           if (row.serviceIndex === 1) {
             importBranchPage(
               inherited,
-              directoryUsersV2.models,
+              visibleModels(directoryUsersV2),
               null,
               readPage(original, directoryUsers, null),
               serviceVersionRepoDbConfig.schema.materializationHead
@@ -204,21 +226,21 @@ describe('Users directory history', () => {
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                models,
+                ...resolveModels(directoryUsers),
                 selection: query.findMany(membershipV1),
               }),
             ).toEqual([{ aggregateId: 'red', resource: member }]);
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                models,
+                ...resolveModels(directoryUsers),
                 selection: query.findMany(teamInvitationV1),
               }),
             ).toEqual([{ aggregateId: 'red', resource: invitation }]);
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                models,
+                ...resolveModels(directoryUsers),
                 selection: query.findFirst(teamInvitationV1, {
                   where: whereSource(teamInvitationV1, {
                     aggregateId: 'red',
@@ -258,10 +280,17 @@ describe('Users directory history', () => {
           }
           expect(replayed.outcome._tag).toBe('Success');
         }
+        for (const users of [original, inherited]) {
+          expect(
+            users.select().from(invitationObservationV1.drizzleSchema).all(),
+          ).toMatchObject([
+            { id: 'ivo_bob', invitationId: 'inv_bob', status: 'pending' },
+          ]);
+        }
         expect(
           yield* executeQuerySelection({
             db: inherited,
-            models,
+            ...resolveModels(directoryUsers),
             selection: query.findMany(teamInvitationV1),
           }),
         ).toEqual([
@@ -305,7 +334,7 @@ describe('Users directory history', () => {
           managedRuntime,
           afterApply: executeQuerySelection({
             db: users,
-            models,
+            ...resolveModels(directoryUsers),
             selection: query.findMany(teamInvitationV1),
           }).pipe(Effect.map(offers => void visible.push(offers))),
         });
@@ -511,7 +540,7 @@ describe('Users directory history', () => {
       const [binding] = getAggregateSelectionSubscriptions(registered, source);
       assert.isDefined(binding);
       // The two creates for Alice contend for one ID after the invitation write.
-      const assignment = yield* admitAggregateSelection({
+      yield* admitAggregateSelection({
         db,
         key,
         registered,
@@ -541,23 +570,17 @@ describe('Users directory history', () => {
         mode: 'original',
         commitWithRecovery: identity,
         row: readServiceCommandOccurrence(admitted, key),
-      });
-      expect(result).toMatchObject({
-        id: assignment.id,
-        serviceIndex: assignment.destinationIndex,
-        operations: [],
-        outcome: {
-          _tag: 'Failure',
-          finalizedAt: expect.any(Date),
-          failure: {
-            code: 'operation-unique-conflict',
-            extra: {
-              modelName: 'membership',
-              operationName: 'create',
-            },
-          },
+      }).pipe(Effect.exit);
+      expect(Exit.findErrorOption(result)).toMatchObject({
+        value: {
+          code: 'operation-unique-conflict',
+          extra: { modelName: 'membership', operationName: 'create' },
         },
       });
+      const { materializationHead, serviceVersionChainOutbox } =
+        serviceVersionRepoDbConfig.schema;
+      expect(users.select().from(materializationHead).get()).toBeUndefined();
+      expect(users.select().from(serviceVersionChainOutbox).all()).toEqual([]);
       expect(users.select().from(membershipV1.drizzleSchema).all()).toEqual([]);
       expect(users.select().from(teamInvitationV1.drizzleSchema).all()).toEqual(
         [],

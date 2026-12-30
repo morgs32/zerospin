@@ -42,11 +42,13 @@ Incomplete inspection leaves compatibility unknown. Follow the
 [deployment storage preflight](https://github.com/morgs32/zerospin/blob/main/docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout)
 before staging. Any storage reset requires explicit authorization.
 
-The 46.0.0 recorded-command outcome cutover requires fresh System storage.
-An existing pre-cutover SystemRepo catalog is rejected with
-`recorded-command-storage-reset-required` before activation or catalog writes.
-Identify each affected development or production instance and its owner Chain
-storage before rollout. Reset only instances explicitly authorized by the user;
+The private continuation cutover requires empty affected fixed storage.
+A retained SystemRepo catalog without `ordinary-continuation-command-history`
+set to `true` reports `recorded-command-storage-reset-required` before activation
+or catalog writes. Check both Chains' `commandOperationOutbox`, pending
+`externalInvocations` and retained command history. Check accepted declarations
+even when no Chain has opened. Identify each affected development or production
+instance before rollout. Reset only instances explicitly authorized by the user;
 a development reset does not authorize deleting production state, keys, archives,
 or unrelated provider data. Coordinate browser Node and discovery state so old
 pending commands are not replayed against a newly empty System.

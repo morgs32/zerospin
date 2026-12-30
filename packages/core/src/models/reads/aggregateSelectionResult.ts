@@ -1,12 +1,13 @@
 import {
   decodeAggregateSelectionKey,
-  type aggregateSource,
+  type subscriptionSource,
 } from '../selectionModels.ts';
 import type { IModel } from '../types.ts';
 
-export type IReadRow<MODEL, ROW> = typeof aggregateSource extends keyof MODEL
-  ? NonNullable<MODEL[typeof aggregateSource]> extends infer SOURCE extends
-      IModel
+export type IReadRow<MODEL, ROW> = typeof subscriptionSource extends keyof MODEL
+  ? NonNullable<MODEL[typeof subscriptionSource]> extends {
+      aggregate: infer SOURCE extends IModel;
+    }
     ? {
         aggregateId: string;
         resource: ROW & {
@@ -14,7 +15,7 @@ export type IReadRow<MODEL, ROW> = typeof aggregateSource extends keyof MODEL
           version: SOURCE['version'];
         };
       }
-    : never
+    : ROW
   : ROW;
 
 /** The physical key stays inside the consuming table and the Actor transport.

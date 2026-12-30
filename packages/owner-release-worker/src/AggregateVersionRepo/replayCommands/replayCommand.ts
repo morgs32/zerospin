@@ -9,6 +9,7 @@ import {
 } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import type { IAggregateReplayAdapterRequest } from '@zerospin/system-worker/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema';
+import { findRetainedAggregateReplaySource } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
 import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import { findExecutionContract } from '@zerospin/system-worker/AggregateVersionRepo/utils/findExecutionContract';
@@ -22,6 +23,7 @@ import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
+import { isEqual } from 'es-toolkit';
 
 import { findEvaluatedCommand } from '../readEvaluatedCommand/findEvaluatedCommand.js';
 import { readEvaluatedCommand } from '../readEvaluatedCommand/readEvaluatedCommand.js';
@@ -63,7 +65,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     const {
       db,
       key,
-      command,
+      command: delivered,
       execution,
       commitWithRecovery,
       source,
@@ -73,11 +75,17 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
 
     // 1 — A redelivery below the head must agree with a saved command. The
     // head alone cannot prove that the input at this position matches.
-    if (command.outcome === null) {
+    if (delivered.outcome === null) {
       return yield* makeZerospinError('aggregate-replay-command-pending');
     }
-    if (source !== 'pull') {
-      yield* validateCommandIdentity(undefined, command, key);
+    // A predecessor page carries its own outcome. Only the Chain supplies
+    // the original outcome and private access decision for first evaluation.
+    const command =
+      source === 'pull'
+        ? delivered
+        : yield* validateCommandIdentity(undefined, delivered, key);
+    if (source === 'push' && !isEqual(delivered, command)) {
+      return yield* makeZerospinError('aggregate-command-identity-mismatch');
     }
     if (
       command.aggregateIndex <=
@@ -119,26 +127,33 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     });
 
     // 3 — Resolve missing source information or a down adapter before SQL.
-    // A recorded Actor denial or failed payload needs no authored program.
+    // A pinned source still validates a denial before any authored evaluation
+    // can be skipped.
     let preparedReplayPayload: IPreparedAggregateReplayPayload | undefined;
+    const sourceRelease = registry.releases[command.aggregateVersion];
+    const retainedSource =
+      retainedCommand === null &&
+      (sourceRelease === undefined || command.kind === 'continuation')
+        ? findRetainedAggregateReplaySource(aggregateRelease, command)
+        : undefined;
     if (
       prepareReplayPayload !== undefined &&
       retainedCommand === null &&
-      command.payload !== null &&
-      command.actorAccess?._tag !== 'ActorAccessDenied'
+      // The child's original operation and codec are available in this build.
+      (command.kind !== 'continuation' || retainedSource === undefined)
     ) {
       const receivingContract = findExecutionContract(
         aggregateRelease,
         command,
       );
       const needsDownAdapter =
+        command.actorAccess?._tag !== 'ActorAccessDenied' &&
         receivingContract !== undefined &&
         receivingContract.version < command.contractVersion;
-      const sourceRelease = registry.releases[command.aggregateVersion];
       const needsSourceProvenance =
-        sourceRelease === undefined ||
+        (sourceRelease === undefined && retainedSource === undefined) ||
         (command.kind === 'actor' &&
-          sourceRelease.actors[command.actorName]?.version !==
+          sourceRelease?.actors[command.actorName]?.version !==
             command.actorVersion);
       if (needsDownAdapter || needsSourceProvenance) {
         preparedReplayPayload = yield* Effect.tryPromise({

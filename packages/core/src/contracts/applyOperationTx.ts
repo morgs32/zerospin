@@ -1,17 +1,17 @@
-import {
-  makeZerospinError,
-  mapParseError,
-  prettyUnknownFailure,
-} from '@zerospin/error';
 /*
  * Operation application snapshots `inverseOperation` and `previousUpdatedAt`
  * before writing with the caller-provided `appliedAt`. Both transaction phases
- * share the same validation and inverse-state capture; deferred callers leave
+ * share validation and inverse-state capture. Deferred callers leave
  * reference refusal to their enclosing COMMIT.
  *
  * Projection replay remakes inverse state against local resources. Callers
  * that need rollback retain the returned `IAppliedOperation`.
  */
+import {
+  makeZerospinError,
+  mapParseError,
+  prettyUnknownFailure,
+} from '@zerospin/error';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { DrizzleQueryError, eq } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
@@ -23,7 +23,7 @@ import { mapValues, omitBy } from 'es-toolkit';
 import { rowChanges } from '../drizzle/rowChanges.ts';
 import { sqliteEffect } from '../drizzle/sqliteEffect.ts';
 import type { IDbConfig, ITx } from '../drizzle/types.ts';
-import type { IInferAttributesSchema } from '../models/types.ts';
+import { encodeModelFields } from '../models/encodeModelFields.ts';
 
 import { getResourceRow } from './getResourceRow.ts';
 import { boundOperationCodecs } from './operationCodecs.ts';
@@ -31,7 +31,9 @@ import type { IAnyOperation, IAppliedOperation } from './types.ts';
 
 interface IOperationApplicationProps<CONFIG extends IDbConfig> {
   tx: ITx<CONFIG> | SqliteRemoteDatabase;
-  operation: IAnyOperation;
+  operation: IAnyOperation & {
+    readonly encodedAttributes?: Readonly<Record<string, unknown>>;
+  };
   appliedAt: Date;
   physicalTableName?: string | undefined;
 }
@@ -131,17 +133,19 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
         message: 'Operation must bind its exact model version',
       });
     }
+    let encodedBefore: Readonly<Record<string, unknown>> | null = null;
+    let encodedAttributes: Readonly<Record<string, unknown>> | null = null;
     let inverseOperation: IAppliedOperation['inverseOperation'] = null;
     let previousUpdatedAt: Date | null = null;
 
     switch (operationName) {
       case 'delete': {
-        const resourceRow = yield* getResourceRow({
+        const { resourceRow, encodedRow } = yield* getResourceRow({
           tx,
           model,
           operationName,
           resourceId,
-          physicalTableName,
+          table,
         });
         const resource = yield* Schema.decodeUnknownEffect(
           Schema.toType(model.resourceJsonCodec),
@@ -152,12 +156,13 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
           }),
         );
         inverseOperation = { resource };
+        encodedBefore = encodedRow;
         previousUpdatedAt = resourceRow.updatedAt;
 
         yield* write(() =>
           tx.delete(table).where(eq(table.id, resourceId)).run(),
         );
-        changes?.append(tableName, { before: resourceRow });
+        changes?.append(tableName, { before: resourceRow, encodedBefore });
         break;
       }
       case 'create': {
@@ -170,14 +175,12 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             prefix: 'Invalid create attributes',
           }),
         );
-        const encodedAttributes = yield* Schema.encodeUnknownEffect(
-          model.attributesSchema as IInferAttributesSchema<typeof model>,
-        )(operation.body.attributes).pipe(
-          mapParseError({
-            code: 'failed-to-encode-create-attributes',
-            prefix: `Failed to encode attributes for model "${model.modelName}"`,
-          }),
-        );
+        encodedAttributes =
+          operation.encodedAttributes ??
+          (yield* encodeModelFields({
+            model,
+            fields: operation.body.attributes,
+          }));
         const time = operation.body.sourceTime ?? {
           createdAt: appliedAt,
           updatedAt: appliedAt,
@@ -211,12 +214,12 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             prefix: 'Invalid update operation',
           }),
         );
-        const resourceRow = yield* getResourceRow({
+        const { resourceRow, encodedRow } = yield* getResourceRow({
           tx,
           model,
           operationName,
           resourceId,
-          physicalTableName,
+          table,
         });
         const { attributes } = operation.body;
         const rawAttributes = mapValues(
@@ -232,15 +235,14 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
           }),
         );
         inverseOperation = { attributes: rowAttributes };
+        encodedBefore = encodedRow;
         previousUpdatedAt = resourceRow.updatedAt;
-        const encodedAttributes = yield* Schema.encodeUnknownEffect(
-          codecs.rowPatch,
-        )(attributes, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'failed-to-encode-update-attributes',
-            prefix: `Failed to encode changed attributes for "${model.modelName}"`,
-          }),
-        );
+        encodedAttributes =
+          operation.encodedAttributes ??
+          (yield* encodeModelFields({
+            model,
+            fields: operation.body.attributes,
+          }));
         const time = operation.body.sourceTime ?? { updatedAt: appliedAt };
         yield* write(() =>
           tx
@@ -254,6 +256,7 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
         );
         changes?.append(tableName, {
           before: resourceRow,
+          encodedBefore,
           after: { ...resourceRow, ...attributes, ...time },
         });
         break;
@@ -268,12 +271,12 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             prefix: 'Invalid move operation',
           }),
         );
-        const resourceRow = yield* getResourceRow({
+        const { resourceRow, encodedRow } = yield* getResourceRow({
           tx,
           model,
           operationName,
           resourceId,
-          physicalTableName,
+          table,
         });
         const prior = yield* Schema.decodeUnknownEffect(codecs.moveInverseType)(
           { property: body.property, prevId: resourceRow[body.property] },
@@ -290,6 +293,7 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
           });
         }
         inverseOperation = prior;
+        encodedBefore = encodedRow;
         previousUpdatedAt = resourceRow.updatedAt;
 
         yield* write(() =>
@@ -304,6 +308,7 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
         );
         changes?.append(tableName, {
           before: resourceRow,
+          encodedBefore,
           after: {
             ...resourceRow,
             [body.property]: body.nextId,
@@ -324,6 +329,8 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
       ...operation,
       appliedAt,
       previousUpdatedAt,
+      encodedAttributes,
+      encodedBefore,
       inverseOperation,
     };
   });

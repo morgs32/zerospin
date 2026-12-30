@@ -1,5 +1,6 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -21,7 +22,7 @@ export const readServiceResources = Effect.fn('readServiceResources')(
     const { exposedModels } = actor;
     return yield* readSelectedResources({
       db,
-      models: serviceRelease.models,
+      models: visibleModels(serviceRelease),
       exposedModels,
       selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
       identity: yield* bindProjection({ actor, identity }),

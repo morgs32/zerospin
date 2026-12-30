@@ -4,6 +4,8 @@ import type {
   IDrizzleSchema,
   INullPart,
   IReference,
+  IShape,
+  ITable,
 } from '@zerospin/shapes';
 import type { AnyRelations, Many, One } from 'drizzle-orm';
 import type { SQLiteAsyncDatabase } from 'drizzle-orm/sqlite-core/async/db';
@@ -11,6 +13,7 @@ import type { SQLiteAsyncTransaction } from 'drizzle-orm/sqlite-core/async/sessi
 import type { Brand } from 'effect';
 import type { UnionToIntersection } from 'type-fest';
 
+import type { subscriptionSource } from '../models/selectionModels.ts';
 import type { IAnyModels, IModel } from '../models/types.ts';
 import type { IRowChanges } from './rowChanges.ts';
 import type { ISqliteQueries } from './SqliteRelationalQueryBuilder.ts';
@@ -109,10 +112,24 @@ export type IInferDrizzleSchemaFromTables<TABLES extends IAnyTables, DECODED ext
   >;
 };
 
+// Match resourceTable: subscriptions carry data, never publisher constraints.
+type ISelectedColumn<C> = C extends unknown ? Omit<C, 'references' | 'unique'> : never;
+type ISelectedShape<S extends IShape> = {
+  [K in keyof S]: ISelectedColumn<S[K]>;
+} extends infer SHAPE extends IShape ? SHAPE : never;
+
+type IResourceTables<M extends Readonly<Record<string, { readonly table: IModel['table'] }>>> = {
+  [K in keyof M]: string extends keyof M
+    ? M[K]['table']
+    : typeof subscriptionSource extends keyof M[K]
+      ? ITable<M[K]['table']['name'], ISelectedShape<M[K]['table']['shape']>>
+      : M[K]['table'];
+};
+
 export type IResourceDrizzleSchemasFromModels<MODELS extends IAnyModels> = {
   [K in keyof MODELS]: IDrizzleSchema<
-    MODELS[K]['table']['name'],
-    MODELS[K]['table']['shape']
+    IResourceTables<MODELS>[K]['name'],
+    IResourceTables<MODELS>[K]['shape']
   >;
 };
 
@@ -124,9 +141,7 @@ export type IFullDrizzleSchema<
 
 export type IDrizzleRelationsFromModels<
   MODELS extends Readonly<Record<string, { readonly table: IModel['table'] }>>,
-  TABLES extends IAnyTables = {
-    [MODEL_KEY in keyof MODELS]: MODELS[MODEL_KEY]['table'];
-  },
+  TABLES extends IAnyTables = IResourceTables<MODELS>,
   DECODED extends boolean = true,
   PROJECTED extends boolean = false,
 > = {
@@ -160,7 +175,7 @@ export type IDrizzleRelationsFromModels<
 // A required modelRef ID can outlive its related row in an Actor selection.
 export type IProjectedRelations<
   MODELS extends Readonly<Record<string, { readonly table: IModel['table'] }>>,
-> = IDrizzleRelationsFromModels<MODELS, { [K in keyof MODELS]: MODELS[K]['table'] }, true, true>;
+> = IDrizzleRelationsFromModels<MODELS, IResourceTables<MODELS>, true, true>;
 
 export type IDatabaseDefinition = IBoundDatabaseDefinition & Readonly<{ provisioning: readonly ISqliteTableDefinition[] }>;
 
@@ -187,13 +202,11 @@ export type IResourceDbConfig<
   IFullDrizzleSchema<MODELS, OTHER_TABLES>,
   IDrizzleRelationsFromModels<
     MODELS,
-    {
-      [MODEL_KEY in keyof MODELS]: MODELS[MODEL_KEY]['table'];
-    } & OTHER_TABLES,
+    IResourceTables<MODELS> & OTHER_TABLES,
     true,
     PROJECTED
   >,
-  { [MODEL_KEY in keyof MODELS]: MODELS[MODEL_KEY]['table'] } & OTHER_TABLES
+  IResourceTables<MODELS> & OTHER_TABLES
 > &
   Brand.Brand<'ResourceDbConfig'>;
 

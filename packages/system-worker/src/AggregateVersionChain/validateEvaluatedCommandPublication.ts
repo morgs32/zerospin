@@ -1,6 +1,10 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import {
+  isSubscribed,
+  resolveModels,
+} from '@zerospin/core/models/selectionModels';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { desc, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -30,6 +34,7 @@ export const validateEvaluatedCommandPublication = Effect.fn(
   const { nodePushArchives } = aggregateVersionChainDbConfig.schema;
   const pushes = new Map<string, number>();
   let tip = publishedThrough;
+  const sources = aggregateRelease && resolveModels(aggregateRelease);
   for (const evaluatedCommand of commands) {
     if (
       evaluatedCommand.outcome._tag === 'Failure' &&
@@ -75,13 +80,20 @@ export const validateEvaluatedCommandPublication = Effect.fn(
         }
         continue;
       }
-      const model = aggregateRelease?.models[operation.modelName];
-      if (model === undefined || model.version !== operation.modelVersion) {
+      const model = sources?.models[operation.modelName];
+      if (
+        !sources ||
+        model === undefined ||
+        model.version !== operation.modelVersion
+      ) {
         return yield* makeZerospinError(
           'aggregate-evaluated-command-model-invalid',
         );
       }
-      const codecs = operationCodecs(model).operations;
+      const codecs = operationCodecs(
+        model,
+        isSubscribed(sources, model.modelName),
+      ).operations;
       yield* Schema.decodeUnknownEffect(
         Schema.Union([
           codecs.create,

@@ -1,6 +1,7 @@
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 
+import { branchedReservationsV2 } from './branchedReservationsV2.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 import { reservationsV2 } from './reservationsV2.ts';
 import { usersV1 } from './usersV1.ts';
@@ -27,6 +28,20 @@ export function pinnedOlderConfig() {
       services: {
         ...system.services,
         reservations: { releases: { 1: reservationsV1 } },
+      },
+    }),
+  });
+}
+
+export function pinnedBranchConfig() {
+  return makeConfig({
+    system: makeSystem({
+      ...system,
+      services: {
+        ...system.services,
+        reservations: {
+          releases: { 1: reservationsV1, 2: branchedReservationsV2 },
+        },
       },
     }),
   });

@@ -2,7 +2,10 @@ import type { Schema, Semaphore } from 'effect';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import type { IActorDelta } from '../../aggregateSession/types.ts';
-import type { IExternalOperationPosition } from '../../contracts/CommandSchema.ts';
+import type {
+  CommandSchema,
+  IExternalOperationPosition,
+} from '../../contracts/CommandSchema.ts';
 import type { IExternalContractDefinition } from '../../contracts/externalContract.ts';
 import type { IRecordedCommand } from '../../contracts/RecordedCommandSchema.ts';
 import type {
@@ -10,6 +13,7 @@ import type {
   ICommand,
   ICommandAdmissionInput,
   IContractRelease,
+  IEncodedCommand,
 } from '../../contracts/types.ts';
 import type { IDb } from '../../drizzle/types.ts';
 import type { ISelectionBinding } from '../../models/selectionBinding.ts';
@@ -47,6 +51,10 @@ export type IHarnessOwnerStore = IHarnessStore &
     agentProgress: Map<string, { admitted: number; enqueued: number }>;
   }>;
 
+export type IHarnessContinuation = IEncodedCommand<
+  Extract<typeof CommandSchema.Type, { kind: 'continuation' }>
+>;
+
 export type IHarnessWork =
   | {
       readonly kind: 'selection';
@@ -58,20 +66,18 @@ export type IHarnessWork =
   | {
       readonly kind: 'command';
       readonly operationIndex: number;
-      destinationId?: ICommand['id'];
-      continuationId?: ICommand['id'];
       readonly command: IRecordedCommand;
       readonly store: IHarnessStore;
     }
-  | Readonly<{
-      kind: 'external';
-      store: IHarnessStore;
-      contract: IContractRelease & {
+  | {
+      readonly kind: 'external';
+      readonly store: IHarnessStore;
+      readonly contract: IContractRelease & {
         readonly external: IExternalContractDefinition;
       };
-      payload: typeof Schema.Json.Type;
-      externalOrigin: IExternalOperationPosition;
-    }>;
+      readonly payload: typeof Schema.Json.Type;
+      readonly externalOrigin: IExternalOperationPosition;
+    };
 
 export type IQueuedHarnessWork =
   | (IHarnessWork & { sourceIndex: number })

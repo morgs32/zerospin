@@ -145,8 +145,8 @@ export function matchesServiceSelection(
   });
 }
 
-// Only a fresh admission needs the consuming release's generated System grant.
-export function resolveSelectionGrant(props: {
+// Only the release that declares a new subscription admits its generated input.
+export function resolveSelectionCommand(props: {
   consumer:
     | ISystemSpec['aggregates'][string]
     | ISystemSpec['services'][string]
@@ -156,18 +156,12 @@ export function resolveSelectionGrant(props: {
 }) {
   const { consumer, version, namespace } = props;
   const release = consumer?.releases[version];
-  const actorVersion = release?.actors.system;
   const commandName = selectionCommandName(namespace);
   const contractVersion = release?.contracts[commandName];
-  if (
-    actorVersion === undefined ||
-    contractVersion !== version ||
-    consumer?.actorVersions.system?.[actorVersion]?.contracts[commandName] !==
-      contractVersion
-  ) {
+  if (contractVersion !== version) {
     return Effect.fail(makeZerospinError('command-admission-grant-invalid'));
   }
-  return Effect.succeed({ actorVersion, commandName, contractVersion });
+  return Effect.succeed({ commandName, contractVersion });
 }
 
 export function encodeSelectionPayload(
@@ -199,7 +193,7 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
         ? 'selection-initial-conflict'
         : 'selection-delta-conflict';
     if (
-      retained?.kind !== 'actor' ||
+      retained?.kind !== 'system' ||
       retained.origin !== 'selection' ||
       retained.sourceIndex !== input.sourceIndex ||
       retained.id !== id

@@ -235,10 +235,11 @@ afterAll(() => managedRuntime.dispose());
 
 const openDelivery = Effect.gen(function* () {
   const { source, binding, store, key, registered, history } = yield* openUsers;
-  const models: IAnyModels = usersV1.models;
+  const ownedModels: IAnyModels = usersV1.models;
   const repo = yield* openSelectionStorage(
     makeResourceDbConfig({
-      models,
+      models: ownedModels,
+      subscriptions: usersV1.subscriptions,
       otherTables: serviceVersionRepoDbConfig.tables,
     }),
   );
@@ -342,20 +343,25 @@ describe('ServiceChain application of Team selections', () => {
         expect(before).toMatchObject([
           { sourceIndex: 42 },
           { sourceIndex: 45 },
-          { sourceIndex: 47, outcome: { _tag: 'Failure' } },
+          { sourceIndex: 47, outcome: null },
         ]);
         yield* reopen;
         const resumed = connect();
+        const retry = yield* Effect.exit(
+          applyAggregateSelectionBatch({
+            ...resumed.request,
+            delivery: { source, binding, inputs: [duplicate, restore] },
+          }),
+        );
+        expect(Exit.findDefect(retry)).toMatchObject({
+          success: { code: 'operation-unique-conflict' },
+        });
+        expect(history()).toEqual(before);
         for (const { name, inputs, code } of [
-          {
-            name: 'retry failed application',
-            inputs: [duplicate, restore],
-            code: 'selection-outcome-failed',
-          },
           {
             name: 'skip failed application',
             inputs: [restore],
-            code: 'selection-outcome-failed',
+            code: 'selection-outcome-missing',
           },
           {
             name: 'missing predecessor',

@@ -12,11 +12,13 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import * as Semaphore from 'effect/Semaphore';
 
+import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
-import { buildCommandContinuation } from '../../contracts/buildCommandContinuation.ts';
 import {
   UnknownAggregateCommandSchema,
   UnknownServiceCommandSchema,
+  type DirectSystemAggregateCommandSchema,
+  type DirectSystemServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
 import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
 import { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
@@ -26,9 +28,13 @@ import {
   selectionCommandName,
   type ISelectionInput,
 } from '../../models/selectionInput.ts';
+import { resolveModels } from '../../models/selectionModels.ts';
+import type { IAnyServiceRelease } from '../../service/types.ts';
 import { System } from '../../system/System.ts';
 import type { ISystem } from '../../system/types.ts';
-import { bindActors } from '../../systemApi/bindActors.ts';
+import { bindSystemCommands } from '../../systemApi/bindSystemCommands.ts';
+import { prepareSystemAggregateCommand } from '../../utils/getSystemApi/prepareSystemAggregateCommand.ts';
+import { prepareSystemServiceCommand } from '../../utils/getSystemApi/prepareSystemServiceCommand.ts';
 import { UlidMonotonicFactory } from '../../utils/UlidMonotonicFactory.ts';
 
 import type {
@@ -40,7 +46,6 @@ import { makeHarnessExecutor } from './makeHarnessExecutor.ts';
 import { makeHarnessStores } from './makeHarnessStores.ts';
 import { readHarnessReleaseApi } from './readHarnessReleaseApi.ts';
 import { makeHarnessAgents } from './reconcileHarnessAgents.ts';
-import { runHarnessExternal } from './runHarnessExternal.ts';
 import type {
   ISystemHarness,
   ISystemHarnessApi,
@@ -150,7 +155,7 @@ export function makeSystemHarness(
         const store = yield* ownerStore;
         return yield* executeQuerySelection({
           db: store.db,
-          models: store.release.models,
+          ...resolveModels(store.release),
           selection: query,
         });
       }).pipe(
@@ -160,46 +165,63 @@ export function makeSystemHarness(
         Effect.provide(context),
       );
 
+    const submitSystemCommand = Effect.fn('systemHarness.submitSystemCommand')(
+      function* (
+        registered: boolean,
+        prepared:
+          | ReturnType<typeof prepareSystemAggregateCommand>
+          | ReturnType<typeof prepareSystemServiceCommand>,
+      ) {
+        if (!registered) {
+          return yield* makeZerospinError('system-harness-owner-unregistered');
+        }
+        const command:
+          | typeof DirectSystemAggregateCommandSchema.Encoded
+          | typeof DirectSystemServiceCommandSchema.Encoded = yield* prepared;
+        const execution = yield* executor.executeEncoded({
+          ...command,
+          id: executor.assignCommandId(command),
+        });
+        return execution.outcome;
+      },
+      effect =>
+        effect.pipe(
+          Effect.catch(error =>
+            encodeError(error).pipe(Effect.flatMap(Effect.fail)),
+          ),
+          Effect.provide(context),
+        ),
+    );
+
     const systemApi: ISystemHarnessApi = {
       executeAggregateQuery: input =>
         readCommitted(stores.forAggregate(input), input.query),
       executeServiceQuery: input =>
         readCommitted(stores.forService(input), input.query),
-    };
-
-    const applicationApi: ISystemHarnessApplicationApi = {
-      executeServiceQuery: systemApi.executeServiceQuery,
-      getServiceApi: release => ({
-        actors: bindActors({ system: release.actors.system }, input =>
-          Effect.gen(function* () {
-            const encoded = {
-              ...input,
-              serviceName: release.name,
-              serviceVersion: release.version,
-            };
-            if (
-              system.services[release.name]?.releases[release.version] !==
-              release
-            ) {
-              return yield* makeZerospinError(
-                'system-harness-owner-unregistered',
-              );
-            }
-            const command = yield* executor.decodeCommand({
-              ...encoded,
-              id: executor.assignCommandId(encoded),
-            });
-            const execution = yield* executor.execute(command);
-            return execution.outcome;
-          }).pipe(
-            Effect.catch(error =>
-              encodeError(error).pipe(Effect.flatMap(Effect.fail)),
+      getAggregateApi: (release, aggregateId) =>
+        bindSystemCommands(release.contracts, (contractName, payload) =>
+          submitSystemCommand(
+            system.aggregates[release.name]?.releases[release.version] ===
+              release,
+            prepareSystemAggregateCommand<IAnyAggregateRelease, string>(
+              release,
+              { aggregateId, contractName, payload },
             ),
-            Effect.provide(context),
           ),
         ),
-      }),
+      getServiceApi: release =>
+        bindSystemCommands(release.contracts, (contractName, payload) =>
+          submitSystemCommand(
+            system.services[release.name]?.releases[release.version] ===
+              release,
+            prepareSystemServiceCommand<IAnyServiceRelease, string>(release, {
+              contractName,
+              payload,
+            }),
+          ),
+        ),
     };
+    const applicationApi: ISystemHarnessApplicationApi = systemApi;
 
     if (layer !== undefined) {
       const app = yield* Layer.build(layer(applicationApi)).pipe(
@@ -226,8 +248,8 @@ export function makeSystemHarness(
           ),
         );
         if (
-          command.kind === 'actor' &&
-          (command.origin === 'recorded' || command.origin === 'selection')
+          command.kind === 'continuation' ||
+          (command.kind === 'system' && command.origin !== 'system')
         ) {
           return yield* makeZerospinError('system-harness-command-forbidden');
         }
@@ -278,13 +300,7 @@ export function makeSystemHarness(
                   break;
                 }
                 if (work.kind === 'external') {
-                  yield* runHarnessExternal({
-                    work,
-                    readServiceApi,
-                    executor,
-                    countExecution,
-                    provideReleaseLayer,
-                  });
+                  yield* executor.executeExternal({ work, readServiceApi });
                 } else if (work.kind === 'selection') {
                   const { subscription, changes, sourceIndex, store } = work;
                   const { binding, acknowledgedIndex } = subscription;
@@ -300,10 +316,10 @@ export function makeSystemHarness(
                     store.kind === 'aggregate'
                       ? {
                           destination: { serviceName, serviceVersion },
-                          actor:
+                          release:
                             system.services[serviceName]?.releases[
                               serviceVersion
-                            ]?.actors.system,
+                            ],
                         }
                       : {
                           destination: {
@@ -311,15 +327,15 @@ export function makeSystemHarness(
                             aggregateVersion,
                             aggregateId,
                           },
-                          actor:
+                          release:
                             system.aggregates[aggregateName]?.releases[
                               aggregateVersion
-                            ]?.actors.system,
+                            ],
                         };
-                  const { destination, actor } = consumer;
+                  const { destination, release } = consumer;
                   const commandName = selectionCommandName(namespace);
-                  const contract = actor?.contracts[commandName];
-                  if (!actor || !contract) {
+                  const contract = release?.selectionContracts[commandName];
+                  if (!contract) {
                     return yield* makeZerospinError(
                       'command-admission-grant-invalid',
                     );
@@ -334,80 +350,22 @@ export function makeSystemHarness(
                           changes,
                         };
                   work.destinationId ??= executor.assignCommandId(destination);
-                  yield* executor.execute({
-                    ...destination,
-                    id: work.destinationId,
-                    kind: 'actor',
-                    origin: 'selection',
-                    actorName: 'system',
-                    actorVersion: actor.version,
-                    commandName,
-                    contractVersion: contract.version,
-                    sourceIndex,
-                    payload: { binding, input },
-                  });
+                  yield* executor.execute(
+                    {
+                      ...destination,
+                      id: work.destinationId,
+                      kind: 'system',
+                      origin: 'selection',
+                      commandName,
+                      contractVersion: contract.version,
+                      sourceIndex,
+                      payload: { binding, input },
+                    },
+                    'selection',
+                  );
                   subscription.acknowledgedIndex = sourceIndex;
                 } else if (work.kind === 'command') {
-                  const input = work.command.command;
-                  const actor = (
-                    'aggregateName' in input
-                      ? system.aggregates[input.aggregateName]?.releases[
-                          input.aggregateVersion
-                        ]
-                      : system.services[input.serviceName]?.releases[
-                          input.serviceVersion
-                        ]
-                  )?.actors.system;
-                  if (!actor) {
-                    return yield* makeZerospinError(
-                      'command-admission-grant-invalid',
-                    );
-                  }
-                  work.destinationId ??= executor.assignCommandId(input);
-                  const destination = yield* executor.execute(
-                    yield* executor.decodeCommand({
-                      ...input,
-                      kind: 'actor',
-                      actorName: 'system',
-                      actorVersion: actor.version,
-                      origin: 'recorded',
-                      source: work.store.chainAddress,
-                      sourceIndex: work.sourceIndex,
-                      operationIndex: work.operationIndex,
-                      id: work.destinationId,
-                    }),
-                  );
-                  const continuation = yield* provideReleaseLayer(
-                    work.store.release,
-                    buildCommandContinuation(work.store.release, {
-                      recorded: work.command,
-                      outcome: destination.outcome,
-                    }),
-                  );
-                  if (continuation !== null && work.command.continuation) {
-                    const store = work.store;
-                    work.continuationId ??= executor.assignCommandId(
-                      store.kind === 'aggregate'
-                        ? {
-                            aggregateName: store.release.name,
-                            aggregateId: store.aggregateId,
-                          }
-                        : { serviceName: store.release.name },
-                    );
-                    yield* executor.executeContinuation(store, {
-                      ...continuation,
-                      kind: 'continuation',
-                      origin: 'command',
-                      branch:
-                        destination.outcome._tag === 'Success'
-                          ? 'onSuccess'
-                          : 'onFailure',
-                      sourceIndex: work.sourceIndex,
-                      operationIndex: work.operationIndex,
-                      declaration: work.command.continuation.declaration,
-                      id: work.continuationId,
-                    });
-                  }
+                  yield* executor.executeRecorded(work);
                 } else {
                   work.id ??= executor.assignCommandId(work.command);
                   yield* executor.execute(

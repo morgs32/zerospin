@@ -1,5 +1,6 @@
 import { validateContractModels } from '@zerospin/core/declaration/validateActorContracts';
 import { assertValidModels } from '@zerospin/core/models/assertValidModels';
+import type { IAnyModels } from '@zerospin/core/models/types';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
 import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import { makeZerospinError } from '@zerospin/error';
@@ -13,8 +14,9 @@ export const selectServiceLockMembers = Effect.fn('selectServiceLockMembers')(
     lock: IServiceSessionLock;
     lockKey: string;
     serviceName: string;
+    aggregateModels: IAnyModels | undefined;
   }) {
-    const { actor, lock, lockKey, serviceName } = props;
+    const { actor, lock, lockKey, serviceName, aggregateModels } = props;
     const unsupported = (
       definitionPath: string,
       message: string,
@@ -50,6 +52,7 @@ export const selectServiceLockMembers = Effect.fn('selectServiceLockMembers')(
     yield* Effect.try({
       try: () =>
         assertValidModels({
+          aggregateModels,
           models,
           projected: true,
           context: `Service session ${lock.sessionName}`,

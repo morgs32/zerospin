@@ -3,6 +3,7 @@ import { makeEffectSchema } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { encodeModelFields } from './encodeModelFields.ts';
 import type { IInferEncodedResource, IInferModelRow, IModel } from './types.ts';
 
 export const encodeRowAsResource = Effect.fn('models.encodeRowAsResource')(
@@ -36,20 +37,22 @@ export const encodeRowAsResource = Effect.fn('models.encodeRowAsResource')(
       }),
     );
 
-    const encoded: IInferEncodedResource<MODEL> = yield* Schema.encodeEffect(
-      makeEffectSchema(model.propertiesShape),
-    )(currentResource, {
-      onExcessProperty: 'error',
-    }).pipe(
-      mapParseError({
-        code: 'model-resource-encode-invariant-failed',
-        prefix: `Failed to encode resource for ${modelName}@${version}`,
-        extra: {
-          modelName,
-          modelVersion: version,
-        },
-      }),
-    );
+    const fields = yield* encodeModelFields({ model, fields: currentResource });
+    const encoded: IInferEncodedResource<MODEL> =
+      yield* Schema.decodeUnknownEffect(
+        Schema.toEncoded(makeEffectSchema(model.propertiesShape)),
+      )(fields, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'model-resource-encode-invariant-failed',
+          prefix: `Failed to encode resource for ${modelName}@${version}`,
+          extra: {
+            modelName,
+            modelVersion: version,
+          },
+        }),
+      );
     return encoded;
   },
 );

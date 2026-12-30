@@ -1,8 +1,8 @@
-import type { RetainedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
 import type { ICommandAdmissionInput } from '@zerospin/core/contracts/types';
 import type { ITx } from '@zerospin/core/drizzle/types';
-import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { encodeCommandProvenance } from '../commandProvenance.js';
@@ -12,12 +12,8 @@ import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 /** Allocate and insert the next immutable source position in the admission transaction. */
 export const appendServiceCommand = Effect.fn(function* (
   tx: ITx<typeof serviceChainDbConfig>,
-  command: ICommandAdmissionInput<typeof RetainedServiceCommandSchema.Type>,
-  payloadFailure: typeof PublicFailureSchema.Type | null = null,
+  command: ICommandAdmissionInput<typeof EncodedServiceCommandSchema.Type>,
 ) {
-  if ((command.payload === null) !== (payloadFailure !== null)) {
-    return yield* makeZerospinError('service-command-payload-failure-invalid');
-  }
   const { admissionPosition, finalizedPosition } = serviceChainDbConfig.schema;
   const progress = tx.select().from(admissionPosition).get();
   const admittedThrough = progress?.lastIndex ?? 0;
@@ -47,7 +43,6 @@ export const appendServiceCommand = Effect.fn(function* (
     ...input,
     ...encodeCommandProvenance(admittedCommand),
     outcome: null,
-    payloadFailure,
   });
   tx.insert(serviceChainDbConfig.schema.commands).values(row).run();
   tx.insert(admissionPosition)

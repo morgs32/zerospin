@@ -1,3 +1,4 @@
+import { isAuthenticatedActorCommand } from '@zerospin/core/actor/resolveActorAdmission';
 import {
   agentContractPayload,
   type IAgentResource,
@@ -7,6 +8,7 @@ import type {
   ICommandAdmissionInput,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
+import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeEffectSchema } from '@zerospin/shapes';
@@ -43,38 +45,32 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
       ? command.aggregateVersion
       : command.serviceVersion;
     const release = owner?.releases[version];
-    const versionInInventory = release?.contracts[command.commandName];
-    const contract =
-      versionInInventory === undefined
-        ? undefined
-        : owner?.contractVersions[command.commandName]?.[versionInInventory];
-    if (
-      owner === undefined ||
-      release === undefined ||
-      contract === undefined
-    ) {
+    const name = aggregate ? command.aggregateName : command.serviceName;
+    if (!owner || release?.name !== name || release.version !== version) {
       return yield* makeZerospinError('command-admission-contract-unavailable');
     }
+    const authenticated = isAuthenticatedActorCommand(command);
     let grant;
     let identityBindings;
     if (command.kind === 'actor') {
       const actorVersion = release.actors[command.actorName];
       const actor =
-        owner.actorVersions[command.actorName]?.[command.actorVersion];
-      const authenticated =
-        command.origin === 'session' || command.origin === 'direct';
+        actorVersion === undefined
+          ? undefined
+          : owner.actorVersions[command.actorName]?.[actorVersion];
       if (
         actorVersion === command.actorVersion &&
         actor?.version === actorVersion &&
         actor.name === command.actorName &&
-        authenticated === (actor.authentication !== undefined) &&
-        authenticated === (command.actorName !== 'system') &&
+        actor.authentication !== undefined &&
         (command.origin !== 'session' || actor.session !== undefined)
       ) {
         grant = actor.contracts[command.commandName];
         identityBindings =
           actor.identityBindings?.[command.commandName]?.identityBindings;
       }
+    } else if (command.kind === 'system' && command.origin !== 'selection') {
+      grant = release.trustedContracts[command.commandName];
     } else if (command.kind === 'agent') {
       const agent =
         owner.agentVersions[command.agentName]?.[command.agentVersion];
@@ -91,11 +87,32 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
         grant = agent.commandSchedules[command.commandName]?.contractVersion;
       }
     }
+    // Fresh user calls select their decoder through the Actor. Recorded
+    // delivery still distinguishes missing declarations from withdrawn grants.
+    if (authenticated && grant !== command.contractVersion) {
+      return yield* makeZerospinError('command-admission-grant-invalid');
+    }
+    const selectedVersion = authenticated
+      ? grant
+      : release.contracts[command.commandName];
+    const contract =
+      selectedVersion === undefined
+        ? undefined
+        : owner.contractVersions[command.commandName]?.[selectedVersion];
+    if (!contract || contract.commandName !== command.commandName) {
+      return yield* makeZerospinError(
+        authenticated
+          ? 'command-admission-grant-invalid'
+          : 'command-admission-contract-unavailable',
+      );
+    }
     if (
       grant !== command.contractVersion ||
+      isSelectionCommand(command.commandName) ||
       contract.version !== command.contractVersion ||
       !matchesAgentInvocation(command, contract.agentResource) ||
-      contract.external !== undefined
+      contract.external !== undefined ||
+      contract.continues !== undefined
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }

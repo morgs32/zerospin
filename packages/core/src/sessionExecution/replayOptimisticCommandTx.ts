@@ -4,21 +4,22 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { mapValues } from 'es-toolkit';
 
+import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
 import { encodeCommandRefusal } from '../contracts/failureCodec.ts';
 import { encodeContractResult } from '../contracts/resultCodec.ts';
 import type { IContractOutput, IContractRelease } from '../contracts/types.ts';
 import { rowChanges, type IRowChange } from '../drizzle/rowChanges.ts';
 import type { ITx } from '../drizzle/types.ts';
-import type { IAnyModels } from '../models/types.ts';
+import { isSubscribed } from '../models/selectionModels.ts';
 
 import { applyOptimisticOperationsTx } from './applyOptimisticOperationsTx.ts';
 import { evaluateSynchronousSavepoint } from './evaluateSynchronousSavepoint.ts';
 
-/** A replay refusal leaves input pending; defects and unexpected failures escape. */
+/** A replay refusal hides the prediction and leaves the original pending. */
 export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
   function* <R>(props: {
     tx: ITx;
-    standaloneModels?: IAnyModels | undefined;
+    standaloneSession?: IAggregateSessionDefinition | undefined;
     contract: IContractRelease;
     appliedAt: Date;
     evaluate(tx: ITx): Effect.Effect<
@@ -30,7 +31,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
       R
     >;
   }) {
-    const { tx, standaloneModels, contract, appliedAt, evaluate } = props;
+    const { tx, standaloneSession, contract, appliedAt, evaluate } = props;
     const replayed = yield* evaluateSynchronousSavepoint({
       tx,
       program: ({ tx }) =>
@@ -44,8 +45,8 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
             appliedAt,
           });
           if (
-            standaloneModels &&
-            hasMissingReplayReference(tx, standaloneModels)
+            standaloneSession &&
+            hasMissingReplayReference(tx, standaloneSession)
           ) {
             return yield* makeZerospinError(
               'operation-referential-integrity-failed',
@@ -56,7 +57,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
     }).pipe(Effect.exit);
     if (Exit.isSuccess(replayed)) return replayed.value;
 
-    // Only a single declared refusal or model conflict can hide a prediction.
+    // Only a single command refusal can hide a prediction.
     // An accompanying defect must abort installation with the complete cause.
     yield* encodeCommandRefusal({ contract, cause: replayed.cause });
     return null;
@@ -64,11 +65,14 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
 );
 
 /*
- * Standalone has a complete model graph. Its deferred SQLite constraints are checked only at outer commit. Check the final
- * writes inside this command's savepoint so a refused prediction cannot roll
- * back the delivered view. A delete and move in the same command may reorder.
+ * SQLite defers standalone foreign keys until outer commit. Check the command's
+ * final writes inside its savepoint so a refusal preserves the delivered view.
  */
-function hasMissingReplayReference(tx: ITx, models: IAnyModels) {
+function hasMissingReplayReference(
+  tx: ITx,
+  session: IAggregateSessionDefinition,
+) {
+  const { models } = session;
   const changes = rowChanges(tx);
   if (!changes) return false;
   for (const [name, writes] of changes) {
@@ -99,6 +103,8 @@ function hasMissingReplayReference(tx: ITx, models: IAnyModels) {
         if (Object.values(missing).some(Boolean)) return true;
       } else {
         for (const child of Object.values(models)) {
+          // A publisher can use the same table name and ID for an unrelated row.
+          if (isSubscribed(session, child.modelName)) continue;
           const table = child.drizzleSchema;
           const referenced = mapValues(child.table.shape, (field, column) => {
             if (field.references?.tableName !== name) return false;

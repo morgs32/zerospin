@@ -17,7 +17,7 @@ export function makeServiceNodeOptimisticView(props: {
   return makeNodeOptimisticView<
     Extract<IServiceNodeCommand, { nodeId: string }>
   >({
-    models: sessionDefinition.models,
+    sessionDefinition,
     runSync,
     openMemory,
     replay: (tx, command) =>

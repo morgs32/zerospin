@@ -1,8 +1,10 @@
 import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import { RetainedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
-import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeAppliedOperation';
-import { PublicFailureSchema } from '@zerospin/error';
+import {
+  EncodedServiceCommandSchema,
+  serviceContinuationPosition,
+} from '@zerospin/core/contracts/CommandSchema';
+import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeOperation';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -32,14 +34,13 @@ export type IEvaluatedServiceOperation =
 
 /** Full admitted input and its immutable release-local evaluation. */
 export const EvaluatedServiceCommandSchema =
-  RetainedServiceCommandSchema.mapMembers(
+  EncodedServiceCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
         serviceIndex: Schema.Number.check(
           Schema.isInt(),
           Schema.isGreaterThan(0),
         ),
-        payloadFailure: Schema.optionalKey(PublicFailureSchema),
         actorAccess: Schema.optionalKey(ActorAccessSchema),
         outcome: CommandOutcomeSchema,
         dispositionChainHash: Schema.String.check(
@@ -49,14 +50,16 @@ export const EvaluatedServiceCommandSchema =
       }),
     ),
   ).check(
-    Schema.makeFilter(command =>
-      (command.payload !== null && command.payloadFailure === undefined) ||
-      (command.payload === null &&
-        command.payloadFailure !== undefined &&
-        command.outcome._tag === 'Failure' &&
-        command.operations.length === 0)
-        ? undefined
-        : 'A command with a missing payload must retain a failure with no operations',
+    serviceContinuationPosition,
+    Schema.makeFilter(
+      command =>
+        command.kind !== 'continuation' ||
+        command.operations.every(
+          operation =>
+            operation.operationName !== 'command' &&
+            operation.operationName !== 'external',
+        ) ||
+        'A continuation can only change local models',
     ),
   );
 
@@ -69,14 +72,10 @@ export const evaluatedServiceCommandShape = {
   id: primitives.text(),
   ...commandProvenanceShape,
   commandName: primitives.text(),
-  payload: primitives.text({ nullable: true }),
+  payload: primitives.text(),
   contractVersion: primitives.integer(),
   serviceName: primitives.text(),
   serviceVersion: primitives.integer(),
-  payloadFailure: primitives.json({
-    schema: PublicFailureSchema,
-    nullable: true,
-  }),
   outcome: primitives.json({ schema: CommandOutcomeSchema }),
   dispositionChainHash: primitives.text(),
   operations: primitives.json({
@@ -98,7 +97,6 @@ export function encodeServiceEvaluatedCommandRow(
     ...command,
     ...encodeCommandProvenance(command),
     actorAccess: command.actorAccess ?? null,
-    payloadFailure: command.payloadFailure ?? null,
   };
 }
 
@@ -106,9 +104,10 @@ export function encodeServiceEvaluatedCommandRow(
 export function decodeServiceCommandRow(
   row: Readonly<Record<string, unknown>>,
 ) {
-  return Schema.decodeUnknownEffect(
-    Schema.toType(RetainedServiceCommandSchema),
-  )(commandInput(row), { onExcessProperty: 'error' });
+  return Schema.decodeUnknownEffect(Schema.toType(EncodedServiceCommandSchema))(
+    commandInput(row),
+    { onExcessProperty: 'error' },
+  );
 }
 
 /** Decode relational provenance before restoring the complete immutable evaluation. */
@@ -120,9 +119,6 @@ export function decodeServiceEvaluatedCommandRow(
       Schema.decodeUnknownEffect(Schema.toType(EvaluatedServiceCommandSchema))({
         ...command,
         serviceIndex: row.serviceIndex,
-        ...(row.payloadFailure === null
-          ? {}
-          : { payloadFailure: row.payloadFailure }),
         ...(row.actorAccess === null ? {} : { actorAccess: row.actorAccess }),
         outcome: row.outcome,
         dispositionChainHash: row.dispositionChainHash,

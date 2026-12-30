@@ -1,4 +1,6 @@
+import { findExecutionPredecessor } from '@zerospin/core/declaration/executionContracts';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { ServiceReleaseSchema } from '@zerospin/core/service/make/makeService';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -12,8 +14,11 @@ import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChain
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import {
   PreparedServiceReplayInputSchema,
+  prepareServiceReplaySource,
   type IPreparedServiceReplayInput,
+  validateServiceReplayDecision,
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
+import { findServiceExecutionContract } from '@zerospin/system-worker/ServiceVersionRepo/utils/findServiceExecutionContract';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -54,6 +59,7 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     if (command.outcome === null) {
       return yield* makeZerospinError('service-replay-command-pending');
     }
+    yield* validateServiceReplayDecision(command);
     if (source !== 'pull') {
       yield* validateCommandIdentity(undefined, command, key);
     }
@@ -95,49 +101,87 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
       recordKind: 'listed versions',
     });
 
-    // 3 — Fetch unavailable source declarations through the release boundary.
+    // 3 — Prepare input from the exact source declaration. Fetch through the
+    // release boundary when that declaration is unavailable locally.
     // A transport failure must leave the local cursor unchanged.
     let preparedReplayInput: IPreparedServiceReplayInput | undefined;
     const sourceRelease = registry.releases[command.serviceVersion];
+    const predecessor = findExecutionPredecessor(
+      serviceRelease,
+      command.serviceVersion,
+    );
+    const localSource =
+      sourceRelease !== undefined &&
+      (command.kind !== 'actor' ||
+        sourceRelease.actors[command.actorName]?.version ===
+          command.actorVersion);
     if (
       retainedCommand === null &&
-      command.payload !== null &&
-      command.actorAccess?._tag !== 'ActorAccessDenied' &&
-      (sourceRelease === undefined ||
-        (command.kind === 'actor' &&
-          sourceRelease.actors[command.actorName]?.version !==
-            command.actorVersion))
+      localSource &&
+      command.actorAccess?._tag === 'ActorAccessDenied'
     ) {
-      const chain = yield* (yield* ServiceChains).getRepo({ key });
-      preparedReplayInput = yield* Effect.tryPromise({
-        try: () =>
-          chain.prepareServiceReplayInput({
-            systemId: key.systemId,
-            serviceName: key.serviceName,
-            serviceIndex: command.serviceIndex,
-            commandId: command.id,
-            receivingServiceVersion: key.serviceVersion,
-          }),
-        catch: error =>
-          ensureZerospinError({ code: 'service-replay-adapter-failed', error }),
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: '5 seconds',
-          orElse: () =>
-            Effect.fail(makeZerospinError('service-replay-adapter-timeout')),
-        }),
-        Effect.flatMap(readRpcEnvelope),
-        Effect.flatMap(reply =>
-          Schema.decodeUnknownEffect(PreparedServiceReplayInputSchema)(reply, {
-            onExcessProperty: 'error',
-          }).pipe(
-            mapParseError({
-              code: 'service-replay-adapter-output-invalid',
-              prefix: 'Invalid Service replay adapter output',
+      preparedReplayInput = yield* prepareServiceReplaySource(sourceRelease, {
+        command,
+        receivingActorVersion: null,
+        receivingContractVersion: null,
+      });
+    } else if (
+      retainedCommand === null &&
+      // The child's original operation and codec are available in this build.
+      (command.kind !== 'continuation' || predecessor === undefined) &&
+      !localSource
+    ) {
+      if (
+        sourceRelease === undefined &&
+        command.kind === 'system' &&
+        command.origin === 'system' &&
+        Schema.is(ServiceReleaseSchema)(predecessor)
+      ) {
+        preparedReplayInput = yield* prepareServiceReplaySource(predecessor, {
+          command,
+          receivingActorVersion: null,
+          receivingContractVersion:
+            findServiceExecutionContract(serviceRelease, command)?.version ??
+            null,
+        });
+      } else {
+        const chain = yield* (yield* ServiceChains).getRepo({ key });
+        preparedReplayInput = yield* Effect.tryPromise({
+          try: () =>
+            chain.prepareServiceReplayInput({
+              systemId: key.systemId,
+              serviceName: key.serviceName,
+              serviceIndex: command.serviceIndex,
+              commandId: command.id,
+              receivingServiceVersion: key.serviceVersion,
             }),
+          catch: error =>
+            ensureZerospinError({
+              code: 'service-replay-adapter-failed',
+              error,
+            }),
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: '5 seconds',
+            orElse: () =>
+              Effect.fail(makeZerospinError('service-replay-adapter-timeout')),
+          }),
+          Effect.flatMap(readRpcEnvelope),
+          Effect.flatMap(reply =>
+            Schema.decodeUnknownEffect(PreparedServiceReplayInputSchema)(
+              reply,
+              {
+                onExcessProperty: 'error',
+              },
+            ).pipe(
+              mapParseError({
+                code: 'service-replay-adapter-output-invalid',
+                prefix: 'Invalid Service replay adapter output',
+              }),
+            ),
           ),
-        ),
-      );
+        );
+      }
     }
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();
 

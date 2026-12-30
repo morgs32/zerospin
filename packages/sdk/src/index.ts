@@ -1,3 +1,7 @@
+export type {
+  IContinuationInput,
+  IContinuationRelease,
+} from '@zerospin/core/contracts/continuation';
 export { makeContract } from '@zerospin/core/contracts/make/makeContract';
 export { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 export { whereSource } from '@zerospin/core/models/selectionModels';

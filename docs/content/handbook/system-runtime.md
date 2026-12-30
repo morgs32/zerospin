@@ -16,7 +16,11 @@ with different callback bodies, so a deployment needs both identities.
    finalizes the contract lineages the releases can reach.
 2. `makeSystemSpec` projects those declarations into a portable snapshot.
    Each owner has its own version registries. A release selects exact versions
-   from that owner. The [snapshot hash](/handbook/releases-and-systems#accept-the-complete-systemspec)
+   from that owner. An executable release lists only owned models in `models`.
+   The portable release lists versions for all local models, including
+   subscriptions. Each standalone `ReleaseSpec` includes those definitions
+   so an owner release Worker can read them without loading the publisher.
+   The [snapshot hash](/handbook/releases-and-systems#accept-the-complete-systemspec)
    covers portable facts. Executable callbacks, credentials and Effect Layers
    stay out of the snapshot.
 3. The CLI resolves named release imports. The framework SystemWorker
@@ -98,6 +102,8 @@ and clears only the pending request it covered. See
 ## Deliver an Actor selection
 
 [Users subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). In the [other direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), each Organization subscribes to the profiles Users selects for its ID. The source VersionRepo tracks each selection by Actor name, Actor version and Aggregate ID. In both directions the source VersionRepo and the consuming Chain check the binding against their addresses and the accepted declaration. The binding identifies the System, both releases, the Aggregate instance and the publishing Actor by name and version. The subscription key is the Actor name.
+
+Both directions keep the publisher’s `createdAt` and `updatedAt` on each selected row. A change to a timestamp alone is enough to update that row. The generated System command records these values in its model operations so replay and Actor and Agent projections use the same times.
 
 SystemRepo opens the required owners and enrolls existing instances during initialization. When AggregateChain registers a new instance, `SystemRepo.registerAggregate` records pending enrollments for both directions in the registration transaction. Its alarm calls the source VersionRepos once AggregateChain can accept callbacks. Each source arms its own alarm before committing enrollment. Repeating enrollment preserves the original position and any acknowledgement.
 

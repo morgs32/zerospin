@@ -9,10 +9,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
-import { rejectProbeObservation } from '../service-external-delivery/rejectProbeObservationV1.ts';
 import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
 
 import { employeeReservationV1 } from './employeeReservationV1.ts';
+import { reviewProbeObservation } from './reviewProbeObservationV1.ts';
 
 const db = makeQueryDbVersion({
   models: { reservation: reservationV1, reservationNote: reservationNoteV1 },
@@ -61,5 +61,5 @@ export const employeeV1 = makeActor({
   },
   exposedModels: { reservation: employeeReservationV1 },
   session: {},
-  contracts: { rejectProbeObservation },
+  contracts: { reviewProbeObservation },
 });

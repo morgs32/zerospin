@@ -1,3 +1,4 @@
+import { ContinuationReferenceSchema } from '@zerospin/core/contracts/ContractOperationsSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import * as Schema from 'effect/Schema';
 
@@ -10,4 +11,12 @@ export const CommandOperationSchema = Schema.Struct({
     Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
   ),
   command: RecordedCommandSchema,
-});
+  continuation: Schema.optionalKey(ContinuationReferenceSchema),
+}).check(
+  Schema.makeFilter(
+    operation =>
+      (operation.command.continuation === undefined) ===
+        (operation.continuation === undefined) ||
+      'The recorded operation must retain its exact continuation reference',
+  ),
+);

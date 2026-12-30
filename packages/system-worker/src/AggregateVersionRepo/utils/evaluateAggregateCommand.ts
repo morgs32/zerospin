@@ -3,6 +3,7 @@ import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActor
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { validateAggregateCommand } from '@zerospin/core/contracts/validateAggregateCommand';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
 
@@ -17,7 +18,12 @@ export const evaluateAggregateCommand = makeFn(
   executionAggregateRelease: Parameters<typeof resolveAggregateExecution>[1],
   execution: Effect.Success<ReturnType<typeof resolveAggregateExecution>>,
 ) {
-  const { executionContract: contract, actorClaims, invocation } = execution;
+  const {
+    executionContract: contract,
+    actorClaims,
+    access,
+    invocation,
+  } = execution;
   const selection = yield* validateAggregateCommand({
     aggregateRelease: executionAggregateRelease,
     command: invocation.command,
@@ -25,11 +31,15 @@ export const evaluateAggregateCommand = makeFn(
     db: tx,
     payload: invocation.payload,
     claims: actorClaims,
-    actorAccess: invocation.command.actorAccess,
+    actorAccess:
+      access === undefined ? undefined : { _tag: 'Authorized', access },
   });
   const db =
     selection === undefined
-      ? makeContractReadDb({ db: tx, models: executionAggregateRelease.models })
+      ? makeContractReadDb({
+          db: tx,
+          ...resolveModels(executionAggregateRelease),
+        })
       : makeActorContractReadDb({
           db: tx,
           ...selection,

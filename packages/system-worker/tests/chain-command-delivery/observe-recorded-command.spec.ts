@@ -31,7 +31,6 @@ const delivery = {
   delivery: {
     sourceIndex: 7,
     operationIndex: 2,
-    destinationOutcome: null,
     command: {
       type: 'service',
       command: {
@@ -293,10 +292,9 @@ describe('Recorded Service command acknowledgements', () => {
             id: assignment.id,
             serviceIndex: assignment.destinationIndex,
             ...delivery.delivery.command.command,
-            kind: 'actor',
+            kind: 'system',
             origin: 'recorded',
-            actorName: 'system',
-            actorVersion: 1,
+
             operations: [],
             dispositionChainHash: '0'.repeat(64),
             source: '["shop","checkout"]',
@@ -358,10 +356,9 @@ describe('Recorded Service command acknowledgements', () => {
           id: assignment.id,
           aggregateIndex: assignment.destinationIndex,
           ...recorded.command,
-          kind: 'actor',
+          kind: 'system',
           origin: 'recorded',
-          actorName: 'system',
-          actorVersion: 1,
+
           operations: [],
           dispositionChainHash: '0'.repeat(64),
           source: '["shop","checkout"]',

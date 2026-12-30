@@ -12,7 +12,12 @@ import {
   scopeContractReadDb,
   type IContractReadDb,
 } from './make/makeContractReadDb.ts';
-import type { IOperationDefinitions } from './operationDefinition.ts';
+import {
+  isOperationDefinition,
+  type IOperationDefinitions,
+  type IProgramServices,
+  type IRecordsOperations,
+} from './operationDefinition.ts';
 import { deriveOperationsSchema } from './operationSchema.ts';
 import {
   assertReadProjection,
@@ -36,8 +41,7 @@ export type IExtensionProgramProps<
   MODELS extends IReadProjections,
   OPERATIONS extends IOperationDefinitions,
   INPUT extends IContractExtensionIdentity,
-  ERROR,
-  SERVICES,
+  PROGRAM extends Effect.Effect<void, IContractFailure, unknown>,
 > = {
   models: MODELS & IAssertReadProjections<NoInfer<MODELS>>;
   operations: OPERATIONS;
@@ -49,9 +53,9 @@ export type IExtensionProgramProps<
         CONTRACT['failures'],
         INPUT
       >,
-      OPERATIONS
+      NoInfer<OPERATIONS>
     >,
-  ): Effect.Effect<void, ERROR, SERVICES>;
+  ): PROGRAM;
 };
 
 export function bindContractExtension<
@@ -59,23 +63,40 @@ export function bindContractExtension<
   MODELS extends IReadProjections,
   OPERATIONS extends IOperationDefinitions,
   INPUT extends IContractExtensionIdentity,
-  ERROR extends IContractFailure,
-  SERVICES,
+  PROGRAM extends Effect.Effect<void, IContractFailure, unknown>,
 >(
   source: CONTRACT,
-  props: IExtensionProgramProps<
-    CONTRACT,
-    MODELS,
-    OPERATIONS,
-    INPUT,
-    ERROR,
-    SERVICES
-  >,
+  props: IExtensionProgramProps<CONTRACT, MODELS, OPERATIONS, INPUT, PROGRAM>,
   spanName: string,
   extensionIdentity: (input: INPUT) => INPUT,
 ) {
-  const { operations, program } = props;
+  const operations = Object.freeze({ ...props.operations });
+  const program = Schema.decodeUnknownSync(
+    Schema.declare(
+      (
+        value,
+      ): value is (
+        input: IContractProgramInput<
+          INPUT & {
+            db: IContractReadDb;
+            failures: IContractRelease['failures'];
+            payload: unknown;
+          },
+          OPERATIONS
+        >,
+      ) => Effect.Effect<
+        void,
+        Effect.Error<PROGRAM>,
+        IProgramServices<PROGRAM>
+      > => typeof value === 'function',
+    ),
+  )(props.program);
   const models: MODELS = props.models;
+  mapValues(operations, operation => {
+    if (!isOperationDefinition(operation)) {
+      throw new Error('An extension requires canonical operation declarations');
+    }
+  });
   const operationSchema = deriveOperationsSchema(operations);
   const payloadSchema = Schema.toType(
     makeShapeCodecs<CONTRACT['payload']>(source.payload).portableCompleteCodec,
@@ -134,10 +155,14 @@ export function bindContractExtension<
     );
     return Object.freeze([...batch]);
   });
-  return Object.freeze({
+  const extension = Object.freeze({
     source,
     models: { ...models },
-    operations: { ...operations },
+    operations,
     evaluate,
   });
+  const declaration: typeof extension & {
+    readonly __recordsOperations?: IRecordsOperations<PROGRAM>;
+  } = extension;
+  return declaration;
 }

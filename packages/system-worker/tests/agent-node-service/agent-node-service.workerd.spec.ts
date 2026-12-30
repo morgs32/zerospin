@@ -100,9 +100,8 @@ const reservation = {
 const change = {
   ...address,
   serviceVersion: 1,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
+
   origin: 'system',
   commandName: 'changeServiceReservation',
   contractVersion: 1,
@@ -783,7 +782,6 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
     command: {
       ...change,
       serviceVersion: 2,
-      actorVersion: 2,
       commandName: 'performReservationWork',
       payload: JSON.stringify({
         reservationId: 'rsv_provider',
@@ -803,10 +801,10 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   expect(
     rows.map(row => [row?.serviceVersion, row?.kind, row?.commandName]),
   ).toEqual([
-    [1, 'actor', 'changeServiceReservation'],
+    [1, 'system', 'changeServiceReservation'],
     [2, 'actor', 'createReservation'],
     [1, 'agent', 'expireServiceReservation'],
-    [2, 'actor', 'performReservationWork'],
+    [2, 'system', 'performReservationWork'],
     [2, 'continuation', 'recordReservationObservation'],
   ]);
   const ids = rows.map(row => row?.id);
@@ -819,12 +817,18 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   });
   expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
   expect(rows[4]).toMatchObject({
-    externalOrigin: { parentCommandId: ids[3], operationIndex: 1 },
+    sourceIndex: 4,
+    operationIndex: 1,
   });
   expect(await commandAt(6)).toBeNull();
 }, 20_000);
 
 it('restores the 10:00 wake after a 9:59 recovery alarm and admits the Service Agent command', async () => {
+  const release = system.services['agent-reservations'].releases[1];
+  expect(release.contracts).not.toHaveProperty(expiry.commandName);
+  expect(release.scheduled.expireServiceReservation).toBe(
+    agent.commandSchedules.expireServiceReservation.contract,
+  );
   const ten = Date.UTC(2030, 0, 1, 10);
   const nineFiftyNine = ten - 60_000;
   vi.mocked(Date.now).mockReturnValue(nineFiftyNine);
@@ -872,10 +876,23 @@ it('restores the 10:00 wake after a 9:59 recovery alarm and admits the Service A
     payload: JSON.stringify({ resourceId: 'arv_1', dueAt: ten }),
   });
   await expect.poll(ownerTip).toBe(3);
+  const { result } = await ownerHistory().getEvaluatedCommand({
+    serviceIndex: 3,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      ...admitted.command,
+      serviceIndex: 3,
+      pushIndex: 1,
+      outcome: { _tag: 'Success' },
+    },
+  });
   await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(3);
   await agentRepo().onAlarm();
   expect((await state()).producer).toBe(1);
+  expect(await commandAt(4)).toBeNull();
 }, 20000);
 async function tableRows(tableName: string) {
   const { result }: IRpcEnvelope<IRepoTableData> =
@@ -2830,7 +2847,7 @@ it.each([
     fault: 'before',
     tip: 2,
     binding: { serviceVersion: 2, agentVersion: 2 },
-    secondCommandKind: 'actor',
+    secondCommandKind: 'system',
   },
   {
     transition: 'remove',

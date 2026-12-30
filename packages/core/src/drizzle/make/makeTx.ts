@@ -95,6 +95,7 @@ export function makeTx<SQL_ERROR extends IZerospinError = never>(
                     transaction.close,
                   );
 
+                  transaction.verifyReads();
                   // 3 — Keep the full Exit across SQL rollback. Only a successful
                   // return from db.transaction reaches the row observers.
                   if (Exit.isFailure(exit)) {
@@ -179,6 +180,7 @@ export const rehearse = Effect.fn('rehearse')(function* <
               Effect.runSyncExitWith(context),
               transaction.close,
             );
+            transaction.verifyReads();
             throw rollback;
           } finally {
             transaction.close();

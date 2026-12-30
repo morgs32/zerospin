@@ -9,6 +9,8 @@ export const reservationsV2 = upgradeService({
   version: 2,
   rebuildFrom: reservationsV1,
   models: { reservationNote: null },
+  endSupport: ['reviewProbeObservation'],
+  extensions: { reviewProbeObservation: null },
   actors: {
     booker: bookerV2,
     employee: employeeV2,

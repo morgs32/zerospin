@@ -19,12 +19,44 @@ Declaration constructors capture native codecs, callbacks and references.
 continue to validate values because portable schemas cannot capture arbitrary
 executable predicates.
 
-An Aggregate or Service release assembles its `contracts` inventory from
-Actor grants and its `contracts` and `external` maps. Repeated uses
-of the same canonical declaration coalesce. Conflicting objects or versions
-under one name fail validation. Each fresh command requires a grant for its
-exact version on the addressed release. Replay can decode and adapt historical
-versions without a fresh grant.
+An executable release keeps ownership in `models` and the publisher declarations
+in [`subscriptions`](/reference/sdk#pin-a-source-and-name-its-models).
+For example, Users owns `address` and `emailCheck`. Users reads Team invitations
+through the exact Actor it pinned on Team release 2.
+
+```ts
+const source = usersV1.subscriptions.invitationPublisher;
+const { teamInvitation } = source.actor.exposedModels;
+const db = sdk.makeQueryDbVersion(usersV1);
+const offer = db.findFirst(teamInvitation, {
+  where: sdk.whereSource(teamInvitation, { aggregateId: 'red', id: 'inv_offer' }),
+});
+```
+
+Both `makeQueryDbVersion` and `makeResourceDbConfig` derive the visible models
+from these two declarations. An Actor's database describes what the Actor reads.
+To give an upgraded release ownership of a new model, add it to the
+[release's `models` patch](/handbook/versioning-and-deployment#upgrade-domain-declarations-explicitly).
+
+An Aggregate or Service release exposes explicit trusted grants in `release.contracts`.
+Each Actor keeps its own grants in `actor.contracts`. When a release and an Actor
+both grant a command, use the same canonical contract object in both maps.
+Composition rejects conflicting objects or versions under one command name.
+
+Execution derives its inventory from those declarations, Agent-only registrations,
+external implementations, generated subscription commands, private continuations
+and supported history. A named command operation or external implementation
+that declares a private continuation registers it implicitly. Only that exact
+recorded operation can issue the continuation. Each fresh command needs its
+applicable grant for the exact version on the addressed release. Replay uses the execution inventory to
+decode and adapt admitted commands across releases.
+
+In both `ReleaseSpec` and `SystemSpec`, each owner release entry serializes
+explicit trusted grants as `trustedContracts` and executable versions as
+`contracts`. Both maps use command names and version numbers. The `ReleaseSpec`
+top-level `contracts` and the `SystemSpec` owner-level `contractVersions` contain
+the command definitions and their codec metadata. An isolated owner build
+validates its native declaration against the accepted release facts.
 
 Use the vocabulary consistently:
 
@@ -48,11 +80,13 @@ Cloudflare deployment identities remain separate.
 
 A frontend session selects the same canonical ordinary contract exposed by its
 backend Actor. The owner derives that contract's inventory entry from the Actor
-grant. To allow an administrative or recorded command to invoke the same
-contract, grant its claims-free version in `actors.system.contracts`. Register external
-implementations under `external`. For a [scheduled command](#register-agents),
-register an Agent-only contract in `contracts` and grant it through a schedule.
-Emitting an operation grants no authority to invoke its destination.
+grant. Declare ordinary commands for trusted SystemApi calls and recorded
+destinations in the owner release’s `contracts` map. The execution inventory
+also includes Actor grants, generated subscription inputs and replay-only
+implementations. Register external implementations under
+`external`. A [scheduled command](#register-agents) needs both the owner's
+Agent-only implementation and the Agent's schedule. The destination declaration
+supplies the grant for a recorded command.
 
 ## Recommended file structure
 
@@ -114,6 +148,11 @@ predecessor. It inherits that release’s current resources and evaluated histor
 through the same checkpoint, then evaluates subsequent admitted commands with
 its own contracts. Use `rebuildFrom` to change the model bindings. Registry keys must
 match release names and versions.
+
+Branch checks cover every locally visible model. Changing a subscribed model's
+version, its publishing Actor name or its ownership requires a rebuild.
+A Service also needs a rebuild to change the source Aggregate. A new pin on
+the same source can branch when those bindings stay the same.
 [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reuse-the-owner-chain-across-releases)
 
 `makeSystem` validates registry consistency, contract wiring, actor declarations,
@@ -155,8 +194,8 @@ export const system = makeSystem({
 ```
 
 `makeSystem` checks that each schedule points to the exact registered model
-and Agent-only contract on the named owner version. The schedule grants
-that Agent permission to submit the command. Its fields control the
+and Agent-only contract in `release.scheduled` on the named owner version.
+The schedule grants that Agent permission to submit the command. Its fields control the
 deadline calculation. They grant no writes and do not limit the owner
 contract’s independent reads or operations.
 
@@ -169,23 +208,24 @@ See [initialization and activation](/handbook/checkpointed-agent-initialization)
 
 Use `aggregate-contract-unsupported` and `service-contract-unsupported` as the
 consistent public codes when an executing release does not support a command's
-contract. The same codes apply to the ordinary continuation admitted after an
-external invocation. Describe the missing support in the diagnostic
-message rather than introducing separate public names for administrative,
-external or lineage support failures.
+contract. The same codes apply when a private continuation is unsupported on
+the receiving release, an adapter explicitly refuses a valid down-conversion
+or evaluation consumes an `Unrecorded` fact. Describe administrative, external
+and lineage support failures in the diagnostic message.
 
 For a valid admitted command whose source declaration and input have been
 verified, absence from another release is an expected release-local refusal.
 That release must retain its failed `outcome` and continue replay. It must not
 retry the unsupported command indefinitely, repeat the provider request, or
 change the original supporting release's `outcome`. Missing or invalid source
-history, invalid authority, malformed input and adapter failures remain distinct
-failures; the contract-support category must not conceal them.
+history, invalid authority, malformed input and invalid adapter results stop
+the receiving release at the previous checkpoint.
 
-AggregateVersionRepo and ServiceVersionRepo replay an external continuation
-using its admitted ordinary contract and payload. Its source release already
-mapped the recorded response or failure. A mapper or encoding failure travels
-as `payloadFailure` with a null payload and produces zero operations.
+Withdrawing an operation leaves its continuation available for replay.
+`AggregateVersionRepo` and `ServiceVersionRepo` evaluate the admitted
+continuation from its frozen input at its own position. The receiving
+release can reach a different `outcome`. Invalid input or provenance stops
+progress.
 
 Administrative invocation authority remains a separate check: having a contract
 in a release does not grant its System or Actor entry point.
@@ -197,20 +237,26 @@ in a release does not grant its System or Actor entry point.
 `modelVersions`, `contractVersions`, `actorVersions` and `agentVersions`, keyed
 by declaration name and exact version. Both owner families retain every registered
 release in `releases`. Release `models`, `contracts` and `actors` bind numeric
-versions from those registries. For a System command, the Chain reads
-`release.actors.system` and looks up the exact contract version in
-`owner.actorVersions.system[version].contracts`. The `release.external` map
-pins external contracts. The compiler derives each Agent installation's owner and
+versions from those registries. For a System command, the Chain reads that
+release’s `trustedContracts` in the accepted SystemSpec and checks the exact
+command version. The `release.external` map
+pins external contracts. A continuation's `continues` records the source operation kind, contract name, version and input schemas. The compiler derives each Agent installation's owner and
 Agent versions from the single release in the owner's `agents` map.
 Each entry in `agentVersions` includes `ownerReleaseVersion` and the
 `commandSchedules` that grant specific contract versions. Each schedule
 records its model name, version and fields. The executable `dueAt` function
 stays in the Agent release. Mutation metadata carries `{ modelName, version }`.
 Each Actor version keeps its own `exposedModels` so a limited projection
-can expose fewer fields.
+can expose fewer fields. It also serializes `accessSchema` when declared,
+including on Actors without pinned reads. SystemSpec retains the declaration.
+The access values belong to original execution history.
 
-The compiler collects canonical models from registered releases and
-mutation operations throughout reachable contract lineage. Historical
+Each portable release lists all locally visible models, including the models
+exposed through its subscriptions. For example, the Users release binds
+`address`, `emailCheck` and `teamInvitation`. Its isolated `ReleaseSpec` includes
+the definitions of all three so the hosted release can run independently.
+The compiler also collects models from mutation operations throughout reachable
+contract lineage. Historical
 source, intermediate and descendant Contract codecs are included automatically,
 without another authored registry. It rejects conflicting definitions under one
 owner-local version identity. Receiving boundaries validate registry identities,
@@ -226,7 +272,7 @@ See [how the catalog commits](/handbook/system-runtime#what-the-catalog-commits)
 
 ## Supply backend dependencies
 
-Supply Effect services required by Actor guards, authorization, or external requests through `layer` on `makeAggregate` or `makeService`. Releases with no application requirements can omit it. Tic Tac Toe's Game releases set `layer: deterministicComputerMove`. Shopping's User releases reuse [`ShoppingProvidersLive`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/ShoppingProvidersLive.ts) for payment and shipping.
+Supply Effect services required by Actor guards, authorization, or external requests through `layer` on `makeAggregate` or `makeService`. Releases with no application requirements can omit it. Tic Tac Toe's Game releases set `layer: deterministicComputerMove`. Shopping's Marketplace Service release uses [`ShoppingProvidersLive`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/ShoppingProvidersLive.ts) for payment and shipping.
 
 The server acquires the Layer lazily for each release. Releases can bind different implementations of the same service. The Layer is executable configuration and is excluded from the portable SystemSpec.
 

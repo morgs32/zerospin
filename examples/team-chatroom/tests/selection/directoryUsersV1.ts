@@ -6,12 +6,13 @@ import { users } from '../../src/zerospin/users.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directoryPublisherV1 } from './directoryPublisherV1.ts';
-import { directorySystem } from './directorySystemV1.ts';
+import { directoryReaderV1 } from './directoryReaderV1.ts';
+import { invitationObservationV1 } from './invitationObservationV1.ts';
 
 export const directoryUsers = makeService({
   definition: users,
   version: 1,
-  models: {},
+  models: { invitationObservation: invitationObservationV1 },
   subscriptions: {
     directoryPublisher: {
       aggregate: team,
@@ -19,5 +20,5 @@ export const directoryUsers = makeService({
       actor: directoryPublisherV1,
     },
   },
-  actors: { system: directorySystem },
+  actors: { directoryReader: directoryReaderV1 },
 });

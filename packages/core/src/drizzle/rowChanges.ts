@@ -2,6 +2,7 @@ type IRow = Readonly<Record<string, unknown>>;
 
 export interface IRowChange {
   readonly before?: IRow;
+  readonly encodedBefore?: IRow;
   readonly after?: IRow;
 }
 

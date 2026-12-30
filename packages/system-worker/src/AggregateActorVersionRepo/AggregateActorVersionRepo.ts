@@ -4,6 +4,7 @@ import type {
 } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import type { IAggregateSessionSnapshot } from '@zerospin/core/aggregateSession/types';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -117,7 +118,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
         aggregateRelease: release,
       });
       return {
-        models: release.models,
+        models: visibleModels(release),
         seedSelection(tx: ITx, index: number) {
           recordSelectionChanges(tx, index, {
             upserted: Effect.runSync(select(tx)),

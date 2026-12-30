@@ -11,7 +11,7 @@ import { recordReservationWorkDefinitionV1 } from '../declarations/contracts/rec
 import { reservationSlotV1 } from '../declarations/models/reservationSlotV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
-import { reservationsSystemActorV2 } from './reservationsSystemActorV2.ts';
+import { bookingClerkV3 } from './bookingClerkV3.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 
 export const extensionInputs: unknown[] = [];
@@ -30,7 +30,8 @@ export function observeExtensionInput(
 export const reservationsV2 = upgradeService({
   version: 2,
   rebuildFrom: reservationsV1,
-  actors: { system: reservationsSystemActorV2 },
+  contracts: { performReservationWork: null },
+  actors: { bookingClerk: bookingClerkV3 },
   models: { reservationSlot: reservationSlotV1 },
 
   extensions: {

@@ -27,6 +27,7 @@ export const requestReceiptV1 = makeContract({
         deliveryState: 'pending',
         providerReference: null,
         failureMessage: null,
+        continuationCommandId: null,
       },
     });
     yield* operations.sendReceipt({ payload });

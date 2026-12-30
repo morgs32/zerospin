@@ -25,6 +25,7 @@ import { validateActorContracts } from '../../declaration/validateActorContracts
 import type { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import { runAuthoredCallback } from '../../execution/runAuthoredCallback.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
+import { isSubscribed, resolveModels } from '../../models/selectionModels.ts';
 import { MonotonicFactory } from '../../services/MonotonicFactory.ts';
 import type { ISessionPayload } from '../../sessionExecution/bindSessionPayload.ts';
 import type { ISystem } from '../../system/types.ts';
@@ -82,9 +83,11 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
       }
       const { exposedModels } = actor;
       mapValues(models, (model, name) => {
+        const fromService = !Object.hasOwn(release.models, name);
         if (
           !Object.hasOwn(exposedModels, name) ||
-          model !== exposedModels[name]
+          model !== exposedModels[name] ||
+          isSubscribed(definition, name) !== fromService
         ) {
           throw makeZerospinError('actor-capability-mismatch');
         }
@@ -92,13 +95,17 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
       mapValues(contracts, (contract, name) => {
         if (
           !Object.hasOwn(actor.contracts, name) ||
-          contract !== actor.contracts[name] ||
-          contract !== release.contracts[name]
+          contract !== actor.contracts[name]
         ) {
           throw makeZerospinError('system-harness-command-forbidden');
         }
       });
-      assertValidModels({ models, context: sessionName, projected: true });
+      assertValidModels({
+        models,
+        serviceModels: definition.serviceModels,
+        context: sessionName,
+        projected: true,
+      });
       validateActorContracts({
         actorName,
         contracts,
@@ -152,6 +159,7 @@ export const openHarnessAggregateSession = Effect.fn(
     definition.systemName !== system.name ||
     !release ||
     !actor ||
+    actor.name !== actorName ||
     !actor.authentication ||
     !actor.claimsSchema ||
     !definition.claimsSchema.fields.identity ||
@@ -191,7 +199,6 @@ export const openHarnessAggregateSession = Effect.fn(
   const owner = { aggregateName, aggregateVersion, aggregateId };
   const store = yield* stores.forAggregate(owner);
   const context = yield* Effect.context<unknown>();
-  const db = makeContractReadDb({ db: store.db, models: actor.db.models });
   const executeCommand = Effect.fn(
     'systemHarness.authorization.executeCommand',
   )(function* (command: Omit<ICommand, 'id'>) {
@@ -243,7 +250,11 @@ export const openHarnessAggregateSession = Effect.fn(
       program: Effect.suspend(() =>
         initialize({
           aggregateId,
-          db,
+          db: makeContractReadDb({
+            db: store.db,
+            models: actor.db.models,
+            serviceModels: resolveModels(release).serviceModels,
+          }),
           executeCommand,
           identity: actorClaims.identity,
           claims: actorClaims.claims,

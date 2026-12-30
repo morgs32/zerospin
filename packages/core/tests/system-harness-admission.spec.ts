@@ -22,25 +22,26 @@ import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSyst
 import type { ISystemHarnessApplicationApi } from '@zerospin/core/testing/systemHarness/types';
 import { Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
+import { assert, type Equals } from 'tsafe';
 
+import { readCommandIdV1 } from './fixtures/harness/readCommandIdV1.ts';
+import { readerV1 } from './fixtures/harness/readerV1.ts';
+import { mailboxMessageV1 } from './fixtures/mailboxMessageV1.ts';
 import { binding, makeInbox } from './fixtures/makeInbox.ts';
+import { messageV1 } from './fixtures/messageV1.ts';
+
+const invalidGrant = 'command-admission-grant-invalid';
+const facts = { identity: { userId: 'bob' }, claims: {} };
 
 describe('Service harness admission', () => {
   const orders = defineService({ name: 'orders' });
   const setup = Effect.gen(function* () {
     const commandIds: string[] = [];
-    const readCommandId = makeContract({
-      definition: defineServiceContract('readCommandId'),
-      version: 1,
-      payload: {},
-      result: Schema.String,
-      program: () => Effect.succeed('executed'),
-    });
-    const extension = makeServiceContractExtension(readCommandId, {
+    const extension = makeServiceContractExtension(readCommandIdV1, {
       models: {},
-      operations: {},
+      operations: { create: messageV1.operations.create },
       program: input =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           expect(Object.keys(input).sort()).toEqual([
             'commandId',
             'db',
@@ -49,25 +50,22 @@ describe('Service harness admission', () => {
             'payload',
           ]);
           commandIds.push(input.commandId);
+          yield* input.operations.create({
+            resourceId: `msg_${input.commandId}`,
+            attributes: { author: 'reader', body: 'command executed' },
+          });
         }),
     });
     const props = {
       version: 1,
-      models: {},
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { readCommandId },
-        }),
-      },
+      models: { message: messageV1 },
+      contracts: { readCommandId: readCommandIdV1 },
+      actors: { reader: readerV1 },
       extensions: { readCommandId: extension },
     } as const;
     const release = makeService({ definition: orders, ...props });
     const boundApi = yield* Deferred.make<ISystemHarnessApplicationApi>();
-    yield* makeSystemHarness({
+    const harness = yield* makeSystemHarness({
       system: makeSystem({
         name: 'shop',
         aggregates: {},
@@ -76,14 +74,135 @@ describe('Service harness admission', () => {
       layer: api => Layer.effectDiscard(Deferred.succeed(boundApi, api)),
     });
     const api = yield* Deferred.await(boundApi);
-    return { props, release, api, commandIds };
+    return { props, release, api, commandIds, harness };
   });
+  const origins = [
+    { origin: 'direct' },
+    {
+      origin: 'session',
+      sessionName: 'orders',
+      sessionId: 'sesn_orders',
+      nodeId: 'node_orders',
+      sessionIndex: 1,
+      pushIndex: 1,
+    },
+  ] as const;
+  it.effect.each(origins)('checks $origin grant before payload', origin =>
+    Effect.gen(function* () {
+      const { harness, commandIds } = yield* setup;
+      const command = {
+        ...origin,
+        id: 'cmd_read',
+        kind: 'actor',
+        serviceName: 'orders',
+        serviceVersion: 1,
+        actorName: 'reader',
+        actorVersion: 1,
+        claims: facts,
+        commandName: 'readCommandId',
+        contractVersion: 1,
+        payload: {},
+      } as const;
+      const stale = harness.push({
+        ...command,
+        contractVersion: 2,
+        payload: null,
+      });
+      assert<Equals<Effect.Success<typeof stale>, never>>();
+      const refused = yield* Effect.exit(stale);
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: invalidGrant },
+      });
+      expect(commandIds).toEqual([]);
+      const result = yield* harness.push(command);
+      assert<Equals<typeof result, string>>();
+      expect(result).toBe('executed');
+      expect(commandIds).toEqual(['cmd_read']);
+    }),
+  );
+
+  it.effect.each(origins)(
+    'checks the $origin payload before comparing the protected author',
+    origin =>
+      Effect.gen(function* () {
+        const calls: string[] = [];
+        const models = { message: messageV1 };
+        const db = makeQueryDbVersion({ models });
+        const recordAuthor = makeContract({
+          definition: defineServiceContract('recordAuthor'),
+          version: 1,
+          payload: { authorId: readerV1.authentication.identity.userId },
+          operations: { create: messageV1.operations.create },
+          program: ({ payload, operations }) => {
+            calls.push(payload.authorId);
+            return operations.create({
+              resourceId: 'msg_authored',
+              attributes: { author: payload.authorId, body: 'Submitted' },
+            });
+          },
+        });
+        const author = makeActor({
+          definition: defineServiceActor({ name: 'author' }),
+          version: 1,
+          db,
+          selections: { message: db.findMany(messageV1) },
+          exposedModels: models,
+          session: {},
+          authentication: readerV1.authentication,
+          authorize: () =>
+            Effect.sync(() => {
+              calls.push('authorize');
+            }),
+          contracts: { recordAuthor },
+        });
+        const release = makeService({
+          definition: orders,
+          version: 1,
+          actors: { author },
+          models,
+        });
+        const harness = yield* makeSystemHarness({
+          system: makeSystem({
+            name: 'shop',
+            aggregates: {},
+            services: { orders: { releases: { 1: release } } },
+          }),
+        });
+        const command = {
+          ...origin,
+          id: 'cmd_author',
+          kind: 'actor',
+          serviceName: 'orders',
+          serviceVersion: 1,
+          actorName: 'author',
+          actorVersion: 1,
+          claims: facts,
+          commandName: 'recordAuthor',
+          contractVersion: 1,
+        } as const;
+        for (const [payload, code] of [
+          [{}, 'encode-command-payload-failed'],
+          [{ authorId: 'other' }, 'command-payload-identity-mismatch'],
+        ] as const) {
+          const refused = yield* Effect.exit(
+            harness.push({ ...command, payload }),
+          );
+          expect(Exit.findErrorOption(refused)).toMatchObject({
+            value: { code },
+          });
+          expect(calls).toEqual([]);
+        }
+        yield* harness.push({ ...command, payload: { authorId: 'bob' } });
+        expect(calls).toEqual(['authorize', 'authorize', 'bob']);
+      }),
+  );
+
   it.effect('refuses a lookalike release before the extension runs', () =>
     Effect.gen(function* () {
       const { api, props, commandIds } = yield* setup;
       const other = makeService({ definition: orders, ...props });
       const error = yield* Effect.flip(
-        api.getServiceApi(other).actors.system().readCommandId({}),
+        api.getServiceApi(other).readCommandId({}),
       );
       expect(error.code).toBe('system-harness-owner-unregistered');
       expect(commandIds).toEqual([]);
@@ -92,10 +211,10 @@ describe('Service harness admission', () => {
   it.effect('refuses excess fields on an empty direct payload', () =>
     Effect.gen(function* () {
       const { api, release, commandIds } = yield* setup;
-      const actor = api.getServiceApi(release).actors.system();
+      const service = api.getServiceApi(release);
       const error = yield* Effect.flip(
         // @ts-expect-error A zero-field payload rejects unexpected input at both boundaries.
-        actor.readCommandId({ unexpected: true }),
+        service.readCommandId({ unexpected: true }),
       );
       expect(error.code).toBe('validate-command-payload-failed');
       expect(commandIds).toEqual([]);
@@ -106,10 +225,7 @@ describe('Service harness admission', () => {
     () =>
       Effect.gen(function* () {
         const { api, release, commandIds } = yield* setup;
-        const invocation = api
-          .getServiceApi(release)
-          .actors.system()
-          .readCommandId({});
+        const invocation = api.getServiceApi(release).readCommandId({});
         const outcomes = yield* Effect.all([invocation, invocation], {
           concurrency: 2,
         });
@@ -131,8 +247,7 @@ describe('Service harness admission', () => {
 
 describe('Aggregate harness admission', () => {
   const claims = {
-    identity: { userId: 'bob' },
-    claims: {},
+    ...facts,
     projection: {},
     identityBindings: {},
     aggregateId: 'box',
@@ -153,7 +268,44 @@ describe('Aggregate harness admission', () => {
     pushIndex: 1,
   } as const;
 
-  const forbidden = 'system-harness-command-forbidden';
+  it.effect(
+    'refuses a direct call to another Actor’s grant before decoding',
+    () =>
+      Effect.gen(function* () {
+        const { system, reads, state } = makeInbox();
+        const harness = yield* makeSystemHarness({ system });
+        const command = {
+          id: 'cmd_append',
+          kind: 'actor',
+          origin: 'direct',
+          aggregateName: 'mailbox',
+          aggregateVersion: 1,
+          aggregateId: 'box',
+          actorName: 'web',
+          actorVersion: 1,
+          claims: facts,
+          commandName: 'append',
+          contractVersion: 1,
+          payload: {},
+        } as const;
+        const archive = harness.push({
+          ...command,
+          commandName: 'archive',
+          payload: null,
+        });
+        assert<Equals<Effect.Success<typeof archive>, never>>();
+        const refused = yield* Effect.exit(archive);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: invalidGrant },
+        });
+        expect(reads).toEqual([]);
+        expect(state.executions).toBe(0);
+        const result = yield* harness.push(command);
+        assert<Equals<typeof result, number>>();
+        expect(result).toBe(1);
+      }),
+  );
+
   const unregistered = 'system-harness-owner-unregistered';
   const invalidClaims = 'command-claims-unsupported';
   const invalid = 'system-harness-command-invalid';
@@ -161,22 +313,20 @@ describe('Aggregate harness admission', () => {
     { changed: { aggregateName: 'other' }, code: unregistered },
     { changed: { aggregateVersion: 2 }, code: unregistered },
     { changed: { aggregateId: '' }, code: unregistered },
-    { changed: { actorName: 'other' }, code: forbidden },
-    { changed: { actorVersion: 2 }, code: forbidden },
-    { changed: { commandName: 'archive' }, code: forbidden },
-    {
-      changed: { commandName: 'other' },
-      code: 'system-harness-contract-unregistered',
-    },
-    {
-      changed: { contractVersion: 2 },
-      code: 'contract-payload-version-unsupported',
-    },
+    { changed: { actorName: 'other' }, code: invalidGrant },
+    { changed: { actorVersion: 2 }, code: invalidGrant },
+    { changed: { commandName: 'archive', payload: null }, code: invalidGrant },
+    { changed: { commandName: 'other' }, code: invalidGrant },
+    { changed: { contractVersion: 2 }, code: invalidGrant },
     {
       changed: { claims: { ...claims, unexpected: true } },
       code: invalidClaims,
     },
     { changed: { claims: { ...claims, userId: '' } }, code: invalidClaims },
+    {
+      changed: { claims: { ...claims, expiresAt: 0 } },
+      code: 'session-access-expired',
+    },
     {
       changed: { aggregateId: 'other' },
       code: 'aggregate-command-scope-mismatch',
@@ -217,6 +367,35 @@ describe('Aggregate harness admission', () => {
       expect(yield* harness.push(command)).toBe(1);
       expect(state.executions).toBe(1);
     }),
+  );
+
+  it.effect(
+    'refuses a push that expires during authorization without retaining its outcome',
+    () =>
+      Effect.gen(function* () {
+        const { system, state } = makeInbox();
+        const harness = yield* makeSystemHarness({ system });
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<boolean>();
+        state.access = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
+
+        const command = { ...submission, id: 'cmd_expiring' } as const;
+        const pending = yield* harness
+          .push({ ...command, claims: { ...claims, expiresAt: 1 } })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust('1 milli');
+        yield* Deferred.succeed(release, true);
+
+        const refused = yield* Fiber.await(pending);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'session-access-expired' },
+        });
+        expect(state.executions).toBe(0);
+        expect(yield* harness.push(command)).toBe(1);
+      }),
   );
 
   it.effect('rechecks access between session admission and execution', () =>
@@ -323,22 +502,15 @@ describe('Scheduled Agent harness admission', () => {
       ...behavior,
     });
     const { mailbox: inbox, organization } = makeInbox().system.aggregates;
-    const { actors } = inbox.releases[1];
-    const props = {
-      models: { letter },
-      actors,
-      contracts: { expire, unscheduled },
-    };
+    const { actors, contracts } = inbox.releases[1];
     const first = makeAggregate({
       definition: { name: 'mailbox' },
-      ...props,
       version: 1,
+      models: { letter, mailboxMessage: mailboxMessageV1 },
+      actors,
+      contracts: { archive: contracts.archive, expire, unscheduled },
     });
-    const second = upgradeAggregate({
-      ...props,
-      version: 2,
-      branchFrom: first,
-    });
+    const second = upgradeAggregate({ version: 2, branchFrom: first });
     const expiry = makeAggregateAgentRelease({
       ...producer,
       ...mailbox,
@@ -432,15 +604,19 @@ describe('Scheduled Agent harness admission', () => {
               attributes: {},
             }),
         });
+        const copied: Array<{ resourceId: string; dueAt: number }> = [];
         const copy = makeContract({
           definition: defineServiceContract('copy'),
           version: 1,
           resource,
           operations: { create: letter.operations.create },
           program: ({ payload, operations }) =>
-            operations.create({
-              resourceId: `${payload.resourceId}_copy`,
-              attributes: {},
+            Effect.gen(function* () {
+              copied.push(payload);
+              yield* operations.create({
+                resourceId: `${payload.resourceId}_copy`,
+                attributes: {},
+              });
             }),
         });
         const owner = makeService({
@@ -473,6 +649,8 @@ describe('Scheduled Agent harness admission', () => {
             delivery: { releases: { 1: owner }, agents: { expiry } },
           },
         });
+        expect(owner.contracts).not.toHaveProperty('copy');
+        expect(expiry.commandSchedules.copy.contract).toBe(copy);
         const harness = yield* makeSystemHarness({ system });
         const command = { ...delivery, ...push, commandName: 'issue' } as const;
         yield* harness.push(command);
@@ -510,6 +688,11 @@ describe('Scheduled Agent harness admission', () => {
             }),
           }),
         ).toMatchObject({ id: 'ltr_two_copy' });
+        yield* harness.flush();
+        expect(copied).toEqual([
+          { resourceId: 'ltr_one', dueAt: 1 },
+          { resourceId: 'ltr_two', dueAt: 2 },
+        ]);
       }),
   );
 
@@ -520,9 +703,7 @@ describe('Scheduled Agent harness admission', () => {
         harness.push({
           ...original,
           ...delivery,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
+          kind: 'system',
           origin: 'system',
         }),
       );
@@ -550,7 +731,7 @@ describe('Scheduled Agent harness admission', () => {
         value: { code: forbidden },
       });
       expect(Exit.findErrorOption(actor)).toMatchObject({
-        value: { code: forbidden },
+        value: { code: invalidGrant },
       });
       expect(calls).toEqual([]);
     }),

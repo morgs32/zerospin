@@ -1,7 +1,8 @@
 import * as sdk from '@zerospin/sdk';
 import * as Schema from 'effect/Schema';
 
-import { purchase } from '../purchase/purchase';
+import { promotionReservation } from '../../../../services/marketplace/models/promotionReservation/promotionReservation';
+import { PromotionSchema } from '../../../../services/marketplace/promotionPolicy';
 
 import { cart } from './cart';
 
@@ -12,16 +13,17 @@ export const cartV1 = sdk.makeModel({
     promotion: sdk.primitives.json({
       nullable: true,
       schema: Schema.Struct({
-        reservationId: Schema.TemplateLiteral(['prv_', Schema.String]),
-        action: Schema.Literals(['apply', 'remove']),
+        promotion: PromotionSchema,
+        reservationId: Schema.TemplateLiteral([
+          `${promotionReservation.abbreviation}_` as const,
+          Schema.String,
+        ]),
       }),
     }),
-    checkoutPurchaseId: sdk.modelRef({
+    // Keep the exact Marketplace release observable after clearing the selection.
+    lastRemovedReservationId: sdk.modelId({
+      model: promotionReservation,
       nullable: true,
-      unique: true,
-      model: purchase,
-      relation: 'checkoutPurchase',
-      inverse: 'checkoutCart',
     }),
   },
   indexes: [],

@@ -4,14 +4,19 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { VersionSchema } from '../declaration/VersionSchema.ts';
-import { aggregateSourceModel } from '../models/selectionModels.ts';
-import type { IAnyModels, IModel } from '../models/types.ts';
+import { restoreEncodedFields } from '../models/restoreEncodedFields.ts';
+import {
+  isSubscribed,
+  resolveModels,
+  type IModelDeclarations,
+} from '../models/selectionModels.ts';
+import type { IModel } from '../models/types.ts';
 
 import { operationCodecs } from './operationCodecs.ts';
-import type { IEncodedAppliedOperation } from './types.ts';
+import type { IEncodedOperation, IOperation } from './types.ts';
 
 type IReplayOperation = Pick<
-  IEncodedAppliedOperation,
+  IEncodedOperation,
   'modelName' | 'modelVersion' | 'resourceId' | 'operationName' | 'body'
 >;
 
@@ -32,9 +37,14 @@ export const prepareBoundReplayAppliedOperation = Effect.fn(
   preserveSourceTime: boolean;
 }) {
   const { operation, model, preserveSourceTime } = props;
-  const codecs = operationCodecs(model, preserveSourceTime).operations;
-  return yield* Schema.decodeUnknownEffect(
-    Schema.Union([codecs.create, codecs.update, codecs.delete, codecs.move]),
+  const { stored, operations } = operationCodecs(model, preserveSourceTime);
+  const decoded = yield* Schema.decodeUnknownEffect(
+    Schema.Union([
+      stored.create,
+      stored.update,
+      operations.delete,
+      operations.move,
+    ]),
   )(
     {
       modelName: operation.modelName,
@@ -51,6 +61,24 @@ export const prepareBoundReplayAppliedOperation = Effect.fn(
       prefix: 'Invalid complete replay operation',
     }),
   );
+  if (
+    decoded.operationName !== 'create' &&
+    decoded.operationName !== 'update'
+  ) {
+    return decoded;
+  }
+  const { attributes } = decoded.body;
+  const restored: IOperation<IModel, 'create' | 'update'> & {
+    encodedAttributes: Readonly<Record<string, unknown>>;
+  } = {
+    model,
+    modelVersion: decoded.modelVersion,
+    operationName: decoded.operationName,
+    resourceId: decoded.resourceId,
+    body: { ...decoded.body, attributes: attributes.decoded },
+    encodedAttributes: restoreEncodedFields(model, attributes),
+  };
+  return restored;
 });
 
 /** Resolve independently supplied replay identity once, then decode its bound body. */
@@ -58,7 +86,7 @@ export const prepareReplayAppliedOperation = Effect.fn(
   'prepareReplayAppliedOperation',
 )(function* (props: {
   operation: IReplayOperation;
-  controller: { models: IAnyModels };
+  controller: IModelDeclarations;
 }) {
   const { controller, operation: inputOperation } = props;
   const operation = yield* Schema.decodeUnknownEffect(ReplayOperationSchema)(
@@ -70,7 +98,8 @@ export const prepareReplayAppliedOperation = Effect.fn(
       prefix: 'Invalid replay operation envelope',
     }),
   );
-  const model = controller.models[operation.modelName];
+  const declarations = resolveModels(controller);
+  const model = declarations.models[operation.modelName];
   if (model === undefined || model.version !== operation.modelVersion) {
     return yield* makeZerospinError({
       code: 'replay-operation-model-version-unavailable',
@@ -80,8 +109,6 @@ export const prepareReplayAppliedOperation = Effect.fn(
   return yield* prepareBoundReplayAppliedOperation({
     operation,
     model,
-    preserveSourceTime: Boolean(
-      aggregateSourceModel(controller.models, model.modelName),
-    ),
+    preserveSourceTime: isSubscribed(declarations, model.modelName),
   });
 });

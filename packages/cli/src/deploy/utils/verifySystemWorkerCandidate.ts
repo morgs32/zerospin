@@ -21,6 +21,7 @@ import { readWorkerVersionBindings } from './readWorkerVersionBindings.js';
 import { requireNamespace } from './requireNamespace.js';
 import { requireOwnerReleaseBinding } from './requireOwnerReleaseBinding.js';
 import type { ISystemPreparation } from './systemTrafficRecord.js';
+import { verifySubscriptionCatalog } from './verifySubscriptionCatalog.js';
 
 export const verifySystemWorkerCandidate = Effect.fn(
   'verifySystemWorkerCandidate',
@@ -68,6 +69,7 @@ export const verifySystemWorkerCandidate = Effect.fn(
       preflight.storageLayout,
     );
   }
+  yield* verifySubscriptionCatalog(preflight);
   if (!matchesReviewedCatalog({ ...preflight, reviewed })) {
     return yield* makeZerospinError({
       code: 'zerospin-deployment-changed',

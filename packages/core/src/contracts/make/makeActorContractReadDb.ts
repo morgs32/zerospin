@@ -6,7 +6,6 @@ import {
   type SQLiteRelationalQueryHKT,
 } from 'drizzle-orm/sqlite-core/query-builders/query';
 import { SQLiteSession } from 'drizzle-orm/sqlite-core/session';
-import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
 
 import { bindDatabaseDefinition } from '../../drizzle/definition/bindDatabaseDefinition.ts';
@@ -17,7 +16,10 @@ import type {
   IAnyQueryDbVersion,
   ISelection,
 } from '../../models/make/makeQueryDbVersion.ts';
-import type { IAnyModels } from '../../models/types.ts';
+import {
+  resourceTable,
+  type IModelSources,
+} from '../../models/selectionModels.ts';
 import {
   makeProjectedReadModels,
   type IReadProjections,
@@ -45,7 +47,7 @@ class ActorReadQuery extends SQLiteRelationalQuery<
     this.queryMode = args[7];
   }
 
-  read(db: Pick<IDb, '_'>, visible: Query) {
+  prepareRead(db: Pick<IDb, '_'>, visible: Query) {
     const { query, builtQuery } = this._toSQL();
     const compiled: Query = {
       ...builtQuery,
@@ -60,30 +62,30 @@ class ActorReadQuery extends SQLiteRelationalQuery<
       selection: query.selection,
       arrayModeRoot: true,
     });
-    return db._.session
-      .prepareQuery(compiled, 'arrays', false, 'all', mapper)
-      .all();
+    const prepared = db._.session.prepareQuery(
+      compiled,
+      'arrays',
+      false,
+      'all',
+      mapper,
+    );
+    return () => prepared.all();
   }
 }
 
 /** Shared guards and programs read selected rows and declared fields in the owning transaction. */
-export function makeActorContractReadDb(props: {
-  db: Pick<IDb, '_'>;
-  actor: {
-    db: IAnyQueryDbVersion;
-    capturedSelections: Readonly<Record<string, ISelection>>;
-  };
-  models: IReadProjections;
-  storageModels?: IAnyModels;
-  identity: Readonly<Record<string, unknown>>;
-}) {
-  const {
-    db,
-    actor,
-    identity,
-    models,
-    storageModels = actor.db.models,
-  } = props;
+export function makeActorContractReadDb(
+  props: IModelSources & {
+    db: Pick<IDb, '_'>;
+    actor: {
+      db: IAnyQueryDbVersion;
+      capturedSelections: Readonly<Record<string, ISelection>>;
+    };
+    models: IReadProjections;
+    identity: Readonly<Record<string, unknown>>;
+  },
+) {
+  const { db, actor, identity, models, aggregateModels, serviceModels } = props;
   // A Session-eligible grant already fits its exposure. A direct-only grant
   // may require private fields. Both read exactly the contract projection.
   const projected = makeProjectedReadModels(models);
@@ -100,7 +102,7 @@ export function makeActorContractReadDb(props: {
     return alias;
   });
   const definition = bindDatabaseDefinition(
-    mapValues(projected, model => model.table),
+    mapValues(projected, model => resourceTable(props, model)),
     { physicalTableNames: names, projectedModels: actor.db.models },
   );
   const schemas = renderDrizzleSchemas(definition, true);
@@ -118,6 +120,8 @@ export function makeActorContractReadDb(props: {
       const columns = Object.keys(model.table.shape)
         .map(column => dialect.escapeName(column))
         .join(', ');
+      // Keep the Actor's ordering and limit inside the selection. The outer
+      // contract query can only filter or reorder the rows it receives.
       const selected = selection.bind(identity);
       return {
         sql: `${dialect.escapeName(names[name]!)} as (select ${columns} from (${selected.sql}))`,
@@ -131,25 +135,29 @@ export function makeActorContractReadDb(props: {
   }
   return scopeContractReadDb(
     {
-      storageModels,
-      read: (model, options, first, related) =>
-        Effect.sync(() => {
-          const relation = relations[model.modelName];
-          if (relation === undefined) {
-            throw new Error(`Missing actor model query ${model.modelName}`);
-          }
-          return new ActorReadQuery(
-            'sync',
-            relations,
-            relation.table,
-            relation,
-            dialect,
-            session,
-            options,
-            first ? 'first' : 'many',
-            true,
-          ).read(db, visibleRows(model.modelName, related));
-        }),
+      db,
+      aggregateModels,
+      serviceModels,
+      aggregateResults: undefined,
+      prepareRead: (model, options, first, related) => {
+        const relation = relations[model.modelName];
+        if (relation === undefined) {
+          throw new Error(`Missing actor model query ${model.modelName}`);
+        }
+        const query = new ActorReadQuery(
+          'sync',
+          relations,
+          relation.table,
+          relation,
+          dialect,
+          session,
+          options,
+          first ? 'first' : 'many',
+          true,
+        );
+        const visible = visibleRows(model.modelName, related);
+        return query.prepareRead(db, visible);
+      },
     },
     projected,
   );

@@ -144,7 +144,7 @@ it('binds the mock Service sender before validation, prediction and journal inse
   const initialized = session.store.getState().initialized;
   if (!initialized) expect.fail('Missing Service replica');
   const { db, schema } = initialized;
-  const payload = { body: 'Hello' };
+  const payload = { id: 'msg_hello', body: 'Hello' } as const;
   const suppliedSenders = [
     { senderUserId: 'alice' },
     { senderUserId: 'other' },

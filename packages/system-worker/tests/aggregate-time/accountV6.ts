@@ -2,11 +2,11 @@ import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import * as Effect from 'effect/Effect';
 
-import { accountSystemActorV6 } from './accountSystemActorV6.ts';
 import { accountV5 } from './accountV5.ts';
+import { codecObservationV1 } from './codecObservationV1.ts';
 import { counter } from './counterV1.ts';
 import { createCounter } from './createCounterV1.ts';
-import { recordSentCounter } from './recordSentCounterV1.ts';
+import { observeCodec } from './observeCodecV1.ts';
 import { external } from './sendCounterDefinitionV1.ts';
 import { sendCounter } from './sendCounterV1.ts';
 
@@ -35,10 +35,8 @@ const extendCounterV6 = makeAggregateContractExtension(createCounter, {
 export const accountV6 = upgradeAggregate({
   version: 6,
   rebuildFrom: accountV5,
-  actors: {
-    system: accountSystemActorV6,
-  },
+  models: { codecObservation: codecObservationV1 },
+  contracts: { observeCodec },
   extensions: { createCounter: extendCounterV6 },
   external: { sendCounter },
-  contracts: { recordSentCounter },
 });

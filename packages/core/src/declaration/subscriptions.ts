@@ -10,18 +10,19 @@ import {
   isSubscriptionActor,
 } from '../actor/isSubscriptionActor.ts';
 import { isAggregateDefinition } from '../aggregate/defineAggregate.ts';
-import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import { assertNoSubscribedWrites } from '../contracts/assertOperationsUseModels.ts';
 import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
-import type { IAnyContracts } from '../contracts/types.ts';
+import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
 import {
   isSelectionCommand,
   selectionCommandName,
 } from '../models/selectionInput.ts';
-import { type ISubscriptionGroups } from '../models/selectionModels.ts';
-import type { IAnyModels, IModel } from '../models/types.ts';
+import {
+  validateOwnership,
+  type ISubscriptionGroups,
+} from '../models/selectionModels.ts';
+import type { IAnyModels } from '../models/types.ts';
 import { isServiceDefinition } from '../service/defineService.ts';
-import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { VersionSchema } from './VersionSchema.ts';
 
@@ -51,28 +52,6 @@ export type IServiceSubscriptions = Readonly<
   Record<string, typeof ServiceSubscriptionSchema.Type & { actor: IPublisher }>
 >;
 
-// Retain exact source references for composition and the authored declarations
-// for upgrades. Generated System grants are rebuilt after applying each patch.
-type IDeclarations<ACTORS, SOURCE> = {
-  actors: ACTORS;
-  models: IAnyModels;
-  sources: Readonly<Record<string, SOURCE>>;
-};
-export const aggregateDeclarations = new WeakMap<
-  object,
-  IDeclarations<
-    IAnyAggregateRelease['actors'],
-    typeof ServiceSubscriptionSchema.Type
-  >
->();
-export const serviceDeclarations = new WeakMap<
-  object,
-  IDeclarations<
-    IAnyServiceRelease['actors'],
-    typeof AggregateSubscriptionSchema.Type
-  >
->();
-
 export function bindSubscriptions(
   sources: Readonly<
     Record<
@@ -83,7 +62,8 @@ export function bindSubscriptions(
   >,
 ) {
   return Object.freeze(
-    mapValues(sources, ({ actor }, name) => {
+    mapValues(sources, (source, name) => {
+      const { actor } = Object.freeze(source);
       if (isSubscriptionActor(actor)) {
         if (name !== actor.name) {
           throw new Error(
@@ -104,26 +84,6 @@ export function bindSubscriptions(
   );
 }
 
-export function subscriptionModels(subscriptions: ISubscriptionGroups) {
-  const models: Record<string, IModel> = Object.create(null);
-  const names = new Set<string>();
-  mapValues(subscriptions, (group, actor) => {
-    mapValues(group, (model, key) => {
-      if (key !== model.modelName) {
-        throw new Error(
-          `Expected a canonical exposed model for ${actor}.${key}`,
-        );
-      }
-      if (names.has(key.toLowerCase())) {
-        throw new Error(`Duplicate subscribed model ${key}`);
-      }
-      names.add(key.toLowerCase());
-      models[model.modelName] = model;
-    });
-  });
-  return models;
-}
-
 export function validateSubscriptionModels(props: {
   owned: IAnyModels;
   selected: IAnyModels;
@@ -136,17 +96,7 @@ export function validateSubscriptionModels(props: {
       throw new Error(`Subscription reserves command ${name}`);
     }
   }
-  const names = new Set(Object.keys(selected).map(name => name.toLowerCase()));
-  mapValues(owned, (model, name) => {
-    if (
-      names.has(name.toLowerCase()) ||
-      names.has(model.modelName.toLowerCase())
-    ) {
-      throw new Error(
-        `Subscribed model ${name} cannot be owned by the consuming release`,
-      );
-    }
-  });
+  const names = validateOwnership(owned, selected);
   assertNoSubscribedWrites(
     [...Object.values(contracts), ...Object.values(extensions)],
     names,
@@ -155,32 +105,35 @@ export function validateSubscriptionModels(props: {
 
 // A successor replays commands from its predecessor only while the entire
 // binding is unchanged. Equal model shapes alone do not identify the source.
-export function inheritedSelectionGrants<
+export function compileSubscriptionContracts<
   SOURCE extends { version: number; actor: object },
-  ACTOR extends { contracts: IAnyContracts },
->(
-  sources: Readonly<Record<string, SOURCE>>,
-  previous: IDeclarations<Readonly<Record<string, ACTOR>>, SOURCE> | undefined,
-  definition: (source: SOURCE) => object,
-  system: ACTOR | undefined,
-  predecessor: ACTOR | undefined,
-) {
-  const inherited = mapValues(sources, (source, name) => {
-    const prior = previous?.sources[name];
-    return prior?.actor === source.actor &&
+  CONTRACT extends IContractRelease,
+>(props: {
+  sources: Readonly<Record<string, SOURCE>>;
+  modelsByPublisher: ISubscriptionGroups;
+  previous:
+    | {
+        subscriptions: Readonly<Record<string, NoInfer<SOURCE>>>;
+        selectionContracts: Readonly<Record<string, NoInfer<CONTRACT>>>;
+      }
+    | undefined;
+  publisher: (source: SOURCE) => object;
+  makeContract: (name: string, selection: IAnyModels) => CONTRACT;
+}): Readonly<Record<string, CONTRACT>> {
+  const { sources, modelsByPublisher, previous, publisher, makeContract } =
+    props;
+  const contracts = mapValues(sources, (source, namespace) => {
+    const name = selectionCommandName(namespace);
+    const prior = previous?.subscriptions[namespace];
+    const inherited =
+      prior?.actor === source.actor &&
       prior.version === source.version &&
-      definition(source) === definition(prior)
-      ? predecessor?.contracts[selectionCommandName(name)]
-      : undefined;
+      publisher(source) === publisher(prior)
+        ? previous?.selectionContracts[name]
+        : undefined;
+    return inherited ?? makeContract(name, modelsByPublisher[namespace]!);
   });
-  return {
-    contracts: mapKeys(inherited, (_, name) => selectionCommandName(name)),
-    system:
-      previous &&
-      previous.actors.system === system &&
-      Object.keys(previous.sources).length === Object.keys(sources).length &&
-      Object.values(inherited).every(Boolean)
-        ? predecessor
-        : undefined,
-  };
+  return Object.freeze(
+    mapKeys(contracts, (_, namespace) => selectionCommandName(namespace)),
+  );
 }

@@ -11,7 +11,6 @@ import {
   runSynchronousExit,
   type IPrimitiveDescriptor,
   type IShape,
-  type ITypeError,
 } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -24,6 +23,7 @@ import { patchRecord } from '../../declaration/patchRecord.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { isIdentityField } from '../../identity/makeIdentity.ts';
 import { Model, ModelIdentitySchema } from '../../models/defineModel.ts';
+import { isModel } from '../../models/make/makeModel.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import { agentContractPayload } from '../agentContract.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
@@ -35,10 +35,15 @@ import {
   EncodedAggregateSessionSubmissionSchema,
   ServiceSessionSubmissionSchema,
 } from '../CommandSchema.ts';
+import {
+  makeContinuationCodec,
+  type IContinuationSource,
+} from '../continuation.ts';
 import { adaptPayload } from '../decodeAndAdaptPayload/adaptPayload/adaptPayload.ts';
 import { defineAggregateContract } from '../defineAggregateContract.ts';
 import { isAggregateExternalContractDefinition } from '../defineAggregateExternalContract.ts';
 import { defineServiceContract } from '../defineServiceContract.ts';
+import { isServiceExternalContractDefinition } from '../defineServiceExternalContract.ts';
 import {
   isAggregateContractDefinition,
   isServiceContractDefinition,
@@ -74,17 +79,6 @@ import type {
   IServiceContractRelease,
 } from '../types.ts';
 
-export type IResultSchemaType<S> = [S] extends [never]
-  ? void
-  : S extends Schema.Codec<infer A, unknown>
-    ? A
-    : void;
-export type IValidProgramOutput<P, S> =
-  P extends Effect.Effect<infer A, unknown, unknown>
-    ? [A] extends [IResultSchemaType<S>]
-      ? unknown
-      : ITypeError<'Contract program result must match its declared result codec'>
-    : never;
 export type IPayloadFieldDescriptor = IPrimitiveDescriptor & {
   references?: never;
   primaryKey?: false;
@@ -151,8 +145,18 @@ export function isOrdinaryContract<CONTRACT extends IContractRelease>(
 ): value is CONTRACT & {
   readonly external?: never;
   readonly agentResource?: never;
+  readonly continues?: never;
 } {
-  return isNonExternalContract(value) && value.agentResource === undefined;
+  return (
+    isNonExternalContract(value) &&
+    value.agentResource === undefined &&
+    value.continues === undefined
+  );
+}
+
+export function hasSharedProgram(contract: IContractRelease): boolean {
+  const callbacks = contractCallbacks.get(contract);
+  return callbacks !== undefined && callbacks.program !== emptyCallback;
 }
 
 export function isExternalContract<C extends IContractRelease>(
@@ -197,13 +201,13 @@ const OperationsSchema = Schema.Record(
   Schema.String,
   Schema.declare(isOperationDefinition),
 );
+type IEvaluationProgram = Parameters<
+  typeof evaluateContract
+>[0]['callbacks']['program'];
 const emptyCallback = () => Effect.void;
 const contractCallbacks = new WeakMap<
   object,
-  {
-    guard: typeof GuardSchema.Type;
-    program: typeof ContractProgramSchema.Type;
-  }
+  { guard: typeof GuardSchema.Type; program: IEvaluationProgram }
 >();
 export const MakeReleasePropsSchema = Schema.Struct({
   guard: Schema.optionalKey(GuardSchema),
@@ -284,10 +288,18 @@ const evaluationCommandSchema = Schema.Union([
     pushIndex: Schema.optionalKey(Schema.Never),
   }),
 ]);
-function agentInvocationError(
+function invocationError(
   contract: IContractRelease,
   command: IContractEvaluationRequest['command'],
 ) {
+  if (
+    (command.kind === 'continuation') !== (contract.continues !== undefined) ||
+    (command.kind === 'continuation' &&
+      contract.continues !== undefined &&
+      (command.origin === 'external') !== 'response' in contract.continues)
+  ) {
+    return makeZerospinError('command-continuation-unregistered');
+  }
   if (contract.agentResource === undefined) return;
   if (command.kind === 'agent' && !('claims' in command)) {
     return;
@@ -304,7 +316,7 @@ function makeKnownCommandSchema(contract: IContractRelease) {
       return false;
     }
     if (value.commandName !== contract.commandName) return false;
-    if (agentInvocationError(contract, value)) return false;
+    if (invocationError(contract, value)) return false;
     let source: IContractRelease | undefined = contract;
     while (source !== undefined && source.version !== value.contractVersion) {
       source = source.previous;
@@ -312,7 +324,10 @@ function makeKnownCommandSchema(contract: IContractRelease) {
     if (
       source === undefined ||
       !Schema.is(
-        Schema.toType(makeShapeCodecs(source.payload).portableCompleteCodec),
+        Schema.toType(
+          source.continuationCodec ??
+            makeShapeCodecs(source.payload).portableCompleteCodec,
+        ),
       )(value.payload)
     ) {
       return false;
@@ -376,6 +391,10 @@ function finishContractDefinition(
     agentResource?: IContractRelease['agentResource'];
   },
   external?: IExternalContractDefinition,
+  continuation?: Readonly<{
+    source: IContinuationSource;
+    program: IEvaluationProgram;
+  }>,
 ) {
   const aggregate = isAggregateContractDefinition(definition);
   const commandName = Schema.decodeUnknownSync(Schema.NonEmptyString)(
@@ -411,11 +430,19 @@ function finishContractDefinition(
     operations,
     operationsSchema,
     ...(result === undefined ? {} : { result }),
-    ...(external === undefined ? {} : { external: { ...external } }),
+    ...(external === undefined
+      ? {}
+      : { external: Object.freeze({ ...external }) }),
+    ...(continuation === undefined
+      ? {}
+      : {
+          continues: continuation.source,
+          continuationCodec: makeContinuationCodec(continuation.source),
+        }),
   };
   const callbacks = {
     guard: guard ?? emptyCallback,
-    program: program ?? emptyCallback,
+    program: continuation?.program ?? program ?? emptyCallback,
   };
   const instance = aggregate
     ? new AggregateContractRelease()
@@ -459,17 +486,19 @@ export type IPatchedModels<
 export type IPatchedPayload<
   PAYLOAD extends IShape,
   PATCH extends Record<string, IPayloadFieldDescriptor | null>,
-> = {
-  readonly [K in keyof PAYLOAD | keyof PATCH as K extends keyof PATCH
-    ? PATCH[K] extends null
-      ? never
-      : K
-    : K]: K extends keyof PATCH
-    ? Exclude<PATCH[K], null>
-    : K extends keyof PAYLOAD
-      ? PAYLOAD[K]
-      : never;
-};
+> = [PATCH] extends [never]
+  ? PAYLOAD
+  : {
+      readonly [K in keyof PAYLOAD | keyof PATCH as K extends keyof PATCH
+        ? PATCH[K] extends null
+          ? never
+          : K
+        : K]: K extends keyof PATCH
+        ? Exclude<PATCH[K], null>
+        : K extends keyof PAYLOAD
+          ? PAYLOAD[K]
+          : never;
+    };
 
 const UpgradeReleasePropsSchema = Schema.Struct({
   ...MakeReleasePropsSchema.fields,
@@ -527,7 +556,10 @@ export function constructUpgradedContractRelease(
   contract: IContractRelease,
   input: unknown,
 ): IContractRelease {
-  if (contract.agentResource !== undefined) {
+  if (
+    contract.agentResource !== undefined ||
+    contract.continues !== undefined
+  ) {
     throw new Error('An ordinary command requires a new contract name');
   }
   checkModels(input);
@@ -606,31 +638,6 @@ function upgradeContract(
   const nextFailures = Schema.decodeUnknownSync(FailuresSchema)(
     patchRecord<unknown>(contract.failures, failures),
   );
-  // An authored callback may still read every input it was originally given.
-  // Refuse before recording the edge so the author can correct the upgrade.
-  const inheritedGuard =
-    guard === undefined && previousCallbacks.guard !== emptyCallback;
-  const inheritedProgram =
-    program === undefined && previousCallbacks.program !== emptyCallback;
-  if (inheritedProgram) {
-    for (const key of Object.keys(contract.operations)) {
-      if (!Object.hasOwn(operations, key)) {
-        throw new Error(
-          `Inherited program on ${contract.commandName} requires operation ${key}`,
-        );
-      }
-    }
-  }
-  if (inheritedGuard || inheritedProgram) {
-    const callback = inheritedGuard ? 'guard' : 'program';
-    for (const key of Object.keys(contract.failures)) {
-      if (!Object.hasOwn(nextFailures, key)) {
-        throw new Error(
-          `Inherited ${callback} on ${contract.commandName} requires failure ${key}`,
-        );
-      }
-    }
-  }
   const next = finishContractDefinition(
     isAggregateContract(contract)
       ? defineAggregateContract(contract.commandName)
@@ -664,23 +671,88 @@ function readConstructedContract<C>(value: unknown): C {
     Schema.declare<C>((input): input is C => isContract(input)),
   )(value);
 }
+export function constructContinuation(input: unknown) {
+  const { definition, continues, program, ...props } = Schema.decodeUnknownSync(
+    Schema.Struct({
+      definition: Schema.declare(
+        (value): value is IContractDefinition =>
+          isAggregateContractDefinition(value) ||
+          isServiceContractDefinition(value),
+      ),
+      continues: Schema.declare(
+        (value): value is IContinuationSource =>
+          (isContract(value) && isOrdinaryContract(value)) ||
+          isAggregateExternalContractDefinition(value) ||
+          isServiceExternalContractDefinition(value),
+      ),
+      version: VersionSchema,
+      models: Schema.Unknown,
+      operations: OperationsSchema,
+      failures: Schema.optionalKey(FailuresSchema),
+      program: ContractProgramSchema,
+    }),
+    { onExcessProperty: 'error' },
+  )(input);
+  checkModels(input);
+  if (
+    'response' in continues &&
+    isAggregateContractDefinition(definition) !==
+      isAggregateExternalContractDefinition(continues)
+  ) {
+    throw new Error('External continuations must belong to the request family');
+  }
+  assertLocalOperations(props.operations);
+  const contract = finishContractDefinition(
+    definition,
+    { ...props, payload: {} },
+    undefined,
+    {
+      source: continues,
+      program: (input, commandId) => {
+        if (commandId === undefined) {
+          return Effect.fail(
+            makeZerospinError('command-continuation-unregistered'),
+          );
+        }
+        const continuationInput = {
+          commandId,
+          db: input.db,
+          failures: input.failures,
+          operations: input.operations,
+          ...(input.aggregateId === undefined
+            ? {}
+            : { aggregateId: input.aggregateId }),
+          payload: input.payload.payload,
+          outcome: input.payload.outcome,
+        };
+        return program(continuationInput);
+      },
+    },
+  );
+  Object.freeze(contract.operations);
+  return Object.freeze(contract);
+}
+
+function assertLocalOperations(operations: IOperationDefinitions) {
+  for (const operation of getOperationLeaves(operations)) {
+    if (
+      !('model' in operation) ||
+      !isModel(operation.model) ||
+      operation.model.operations[operation.operationName] !== operation
+    ) {
+      throw new Error('Continuations can record only local model operations');
+    }
+  }
+}
+
 export function constructExternalContract(
   definition: IExternalContractDefinition['definition'],
   implementation: Pick<
     IExternalContractDefinition,
-    'serviceApis' | 'request' | 'onSuccess' | 'onFailure'
+    'serviceApis' | 'request' | 'continuation'
   >,
 ) {
   const aggregate = isAggregateExternalContractDefinition(definition);
-  const continuation = Schema.Struct({
-    contract: Schema.declare(
-      (value: unknown): value is IContractRelease =>
-        isContract(value) &&
-        aggregate === isAggregateContract(value) &&
-        isOrdinaryContract(value),
-    ),
-    payload: Schema.declare((value: unknown) => typeof value === 'function'),
-  });
   Schema.decodeUnknownSync(
     Schema.Struct({
       serviceApis: Schema.optionalKey(
@@ -696,8 +768,15 @@ export function constructExternalContract(
         ),
       ),
       request: Schema.declare((value: unknown) => typeof value === 'function'),
-      onSuccess: continuation,
-      onFailure: continuation,
+      continuation: Schema.optionalKey(
+        Schema.declare(
+          (value: unknown): value is IContractRelease =>
+            isContract(value) &&
+            aggregate === isAggregateContract(value) &&
+            value.continues === definition,
+          { expected: 'A continuation of the exact external definition' },
+        ),
+      ),
     }),
     { onExcessProperty: 'error' },
   )(implementation);
@@ -724,7 +803,7 @@ function validateEvaluationArguments(
     if (command.commandName !== contract.commandName) {
       return yield* makeZerospinError('contract-command-name-mismatch');
     }
-    const invalid = agentInvocationError(contract, command);
+    const invalid = invocationError(contract, command);
     if (invalid !== undefined) return yield* invalid;
     const source = resolveContractVersion(contract, command.contractVersion);
     if (source === undefined) {
@@ -777,6 +856,8 @@ function aggregateEvaluator(
       return yield* evaluateDirectContract({
         contract,
         callbacks,
+        commandId:
+          input.command.kind === 'continuation' ? input.command.id : undefined,
         input: {
           payload: arguments_.payload,
           db: arguments_.db,
@@ -800,6 +881,8 @@ function serviceEvaluator(
       return yield* evaluateDirectContract({
         contract,
         callbacks,
+        commandId:
+          input.command.kind === 'continuation' ? input.command.id : undefined,
         input: {
           payload: arguments_.payload,
           db: arguments_.db,
@@ -814,7 +897,7 @@ export function evaluatePreparedContract(
   db: IContractInput['db'],
 ) {
   const { contract, command } = invocation;
-  const invalid = agentInvocationError(contract, command);
+  const invalid = invocationError(contract, command);
   if (invalid !== undefined) return Effect.fail(invalid);
   const callbacks = contractCallbacks.get(contract);
   if (callbacks === undefined) {
@@ -823,6 +906,7 @@ export function evaluatePreparedContract(
   return evaluateContract({
     contract,
     callbacks,
+    commandId: command.kind === 'continuation' ? command.id : undefined,
     input: {
       payload: invocation.payload,
       ...(invocation.aggregateId === undefined

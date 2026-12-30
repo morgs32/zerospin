@@ -25,7 +25,10 @@ import * as Schema from 'effect/Schema';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the Team’s own selection and grants. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { invitationPublisherV1 } from '../src/zerospin/actors/invitationPublisherV1.ts';
-import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
+import {
+  teamInvitation,
+  teamInvitationV1,
+} from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { team } from '../src/zerospin/team.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
@@ -127,8 +130,10 @@ describe('Team invitation subscription', () => {
     const remove = sdk.makeContract({
       definition: sdk.defineServiceContract('remove'),
       version: 1,
-      payload: {},
+      payload: { invitationId: sdk.modelId({ model: teamInvitation }) },
       operations: { erase: teamInvitationV1.operations.delete },
+      program: ({ payload, operations }) =>
+        operations.erase({ resourceId: payload.invitationId }),
     });
     expect(() =>
       makeServiceSessionDefinition({
@@ -158,10 +163,10 @@ describe('Team invitation subscription', () => {
       expect(actors.invitationPublisher).toBeUndefined();
     }
     const service = direct.getServiceApi(usersV1);
-    const systemActor = Reflect.get(service.actors, 'system');
-    expect(systemActor?.()).not.toHaveProperty(
+    expect(service).not.toHaveProperty(
       selectionCommandName('invitationPublisher'),
     );
+    expect(service.actors).not.toHaveProperty('system');
     expect(credential.getServiceApi(usersV1).actors).not.toHaveProperty(
       'system',
     );
@@ -174,19 +179,18 @@ describe('Team invitation subscription', () => {
     ['a command guard', { guards: { inviteMember: () => Effect.void } }],
     ['Session', { session: adminV1.session }],
     ['grants', { contracts: adminV1.contracts }],
-    ['deprecated grants', { deprecated: { contracts: adminV1.contracts } }],
   ] as const)('refuses an unauthenticated selection with %s', (_, fields) => {
     expect(() =>
       constructAggregateActor(name, { ...declaration, ...fields }),
     ).toThrow('Subscription requires a read-only Actor');
   });
 
-  it('refuses exposed models on both System Actors', () => {
+  it('rejects the reserved System name for both Actor families', () => {
     expect(() => constructAggregateActor('system', declaration)).toThrow(
-      'Subscription requires a read-only Actor',
+      /system/iu,
     );
     expect(() => constructServiceActor('system', declaration)).toThrow(
-      'Subscription requires a read-only Actor',
+      /system/iu,
     );
   });
 
@@ -246,10 +250,12 @@ describe('Team invitation subscription', () => {
         },
       },
     });
-    expect(Object.keys(complete.models).sort()).toEqual([
-      'membership',
-      'teamInvitation',
-    ]);
+    expect(complete.models).toEqual({});
+    expect(
+      Object.keys(
+        complete.subscriptions.directoryPublisher.actor.exposedModels,
+      ).sort(),
+    ).toEqual(['membership', 'teamInvitation']);
     const spec = server.makeSystemSpec({
       system: server.makeSystem({
         name: 'chatroom',
@@ -407,9 +413,10 @@ describe('Team invitation subscription', () => {
       spec.services.users?.contractVersions.refreshInvitations?.[1];
     assert(refresh);
     const decode = Schema.decodeUnknownSync(SystemSpecSchema);
+    const commandOperations = refresh.commandOperations;
     Object.assign(refresh, {
-      operations: [
-        {
+      commandOperations: {
+        invokeSubscription: {
           operationName: 'command',
           family: 'service',
           destinationName: 'users',
@@ -418,12 +425,13 @@ describe('Team invitation subscription', () => {
           contractVersion: 1,
           payloadJsonSchema: {},
         },
-      ],
+      },
     });
     expect(() => decode(spec)).toThrow(
       'Command operations cannot invoke a subscription',
     );
     Object.assign(refresh, {
+      commandOperations,
       operations: [
         {
           operationName: 'delete',

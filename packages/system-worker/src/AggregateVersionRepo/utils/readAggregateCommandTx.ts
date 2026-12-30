@@ -1,4 +1,4 @@
-import { AggregateChainedCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -51,8 +51,8 @@ export const readAggregateCommandTx = makeFn(
     });
   }
   const decodedSourceCommand = yield* Schema.decodeUnknownEffect(
-    Schema.toType(AggregateChainedCommandSchema),
-  )({ ...row, dispositionChainHash: null }).pipe(
+    Schema.toType(AdmittedAggregateCommandSchema),
+  )(row, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'aggregate-admitted-input-invalid',
       prefix: 'Invalid admitted input',
@@ -66,7 +66,7 @@ export const readAggregateCommandTx = makeFn(
     return yield* makeZerospinError('aggregate-replay-command-pending');
   }
   return {
-    command: { ...decodedSourceCommand, outcome: null },
+    command: decodedSourceCommand,
     materializationHead,
     finalizedAt,
   };

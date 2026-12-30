@@ -1,18 +1,19 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
-import { assembleOwnerContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeOwnerReleaseLayerProvider } from '@zerospin/core/execution/provideReleaseLayer';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
@@ -35,9 +36,9 @@ import type { IQueuedHarnessWork } from '@zerospin/core/testing/systemHarness/ex
 import { makeHarnessExecutor } from '@zerospin/core/testing/systemHarness/makeHarnessExecutor';
 import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
+import { prepareHarnessOutput } from '@zerospin/core/testing/systemHarness/prepareHarnessOutput';
 import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcileHarnessAgents';
-import { runHarnessExternal } from '@zerospin/core/testing/systemHarness/runHarnessExternal';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, type IAnyError } from '@zerospin/error';
 import { CuidFactory, encodeShape, primitives } from '@zerospin/shapes';
 import { Context, Effect, Exit, Layer, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
@@ -45,6 +46,7 @@ import { vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
+import { messageV1 } from './fixtures/messageV1.ts';
 import { ReceiptDelivery } from './fixtures/receipts/ReceiptDelivery.ts';
 import { receiptsServiceReleaseV1 as release } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
 import {
@@ -69,6 +71,7 @@ const pending = {
   deliveryState: 'pending',
   providerReference: null,
   failureMessage: null,
+  continuationCommandId: null,
 } as const;
 const recordedAt = new Date('2026-10-17T12:00:00Z');
 const receiptsSystem = { name: 'receipts', aggregates: {} } as const;
@@ -78,9 +81,7 @@ const system = makeSystem({
 });
 const systemCall = {
   ...address,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
   contractVersion: 1,
 } as const;
@@ -142,10 +143,62 @@ describe('Receipt delivery', () => {
         ]);
         expect(deliver).not.toHaveBeenCalled();
         yield* harness.flush();
+        yield* harness.flush();
         expect(deliver).toHaveBeenCalledExactlyOnceWith(payload);
         expect(yield* read).toMatchObject([
           { id: payload.receiptId, recipient: payload.recipient, ...expected },
         ]);
+      }),
+  );
+
+  it.effect('keeps the private continuation off direct Service calls', () =>
+    Effect.gen(function* () {
+      const deliver = vi.fn(() => success);
+      const harness = yield* makeSystemHarness({
+        system,
+        layer: api => {
+          expect(api.getServiceApi(release)).not.toHaveProperty(
+            'recordReceiptDelivery',
+          );
+          return Layer.succeed(ReceiptDelivery, deliver);
+        },
+      });
+      expect(
+        yield* harness.systemApi.executeServiceQuery(receiptQuery),
+      ).toEqual([]);
+      expect(deliver).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect(
+    'refuses a private continuation push before writing or dispatching',
+    () =>
+      Effect.gen(function* () {
+        const { harness, deliver, read } = yield* openDelivery(success);
+        const refusal = yield* Effect.flip(
+          harness.push({
+            ...address,
+            id: 'cmd_direct',
+            commandName: 'recordReceiptDelivery',
+            contractVersion: 1,
+            kind: 'continuation',
+            origin: 'external',
+            sourceIndex: 1,
+            operationIndex: 1,
+            payload: {
+              payload,
+              outcome: {
+                _tag: 'Success',
+                success: { reference: 'forged' },
+                recordedAt,
+              },
+            },
+          }),
+        );
+        expect(refusal.code).toBe('system-harness-command-forbidden');
+        yield* harness.flush();
+        expect(yield* read).toEqual([]);
+        expect(deliver).not.toHaveBeenCalled();
       }),
   );
 
@@ -193,8 +246,7 @@ describe('Receipt delivery', () => {
           layer: Layer.succeed(ReceiptDelivery, () =>
             Effect.die('Unexpected provider call'),
           ),
-          actors: { system: release.actors.system },
-          contracts: { recordReceiptDelivery },
+          contracts: release.contracts,
           external: { sendExternalReceipt: sendExternalReceiptV1 },
           extensions: { requestReceipt: copy },
         });
@@ -202,21 +254,19 @@ describe('Receipt delivery', () => {
           definition: defineServiceContract('ping'),
           version: 1,
           payload: {},
-          program: () => Effect.void,
+          operations: { create: messageV1.operations.create },
+          program: ({ operations }) =>
+            operations.create({
+              resourceId: 'msg_ping',
+              attributes: { author: 'monitor', body: 'online' },
+            }),
         });
         const other = makeService({
           definition: defineService({ name: 'other' }),
           version: 1,
-          models: {},
-          actors: {
-            system: makeActor({
-              definition: defineServiceActor({ name: 'system' }),
-              version: 1,
-              db: makeQueryDbVersion({ models: {} }),
-              selections: {},
-              contracts: { ping },
-            }),
-          },
+          models: { message: messageV1 },
+          contracts: { ping },
+          actors: {},
         });
         const system = makeSystem({
           ...receiptsSystem,
@@ -276,7 +326,14 @@ describe('Receipt delivery', () => {
     },
     {
       commandName: 'recordReceiptDelivery',
-      input: { ...payload, providerReference: 'forged', failureMessage: null },
+      input: {
+        payload,
+        outcome: {
+          _tag: 'Success',
+          success: { reference: 'forged' },
+          recordedAt,
+        },
+      },
     },
   ])('refuses a forbidden or conflicting push to $commandName', row =>
     Effect.gen(function* () {
@@ -295,7 +352,7 @@ describe('Receipt delivery', () => {
         id = 'cmd_direct',
         expected = {
           code: 'system-harness-command-forbidden',
-          message: `No actor grant for ${commandName}@1`,
+          message: `No system grant for ${commandName}@1`,
         },
       } = row;
       const command = {
@@ -316,35 +373,31 @@ describe('Receipt delivery', () => {
   const decode = Schema.decodeUnknownSync(SystemSpecSchema);
   it('preserves exact grant identities and portable versions', () => {
     expect(release.contracts.requestReceipt).toBe(requestReceiptV1);
-    expect(release.contracts.sendExternalReceipt).toBe(sendExternalReceiptV1);
+    expect(release.external.sendExternalReceipt).toBe(sendExternalReceiptV1);
     const portable = spec.services.receipts!.releases[1]!;
-    expect(spec.services.receipts!.actorVersions.system![1]!.contracts).toEqual(
-      { requestReceipt: 1 },
-    );
+    expect(portable.actors).toEqual({});
     expect(portable.external).toEqual({ sendExternalReceipt: 1 });
+    expect(portable.trustedContracts).toEqual({ requestReceipt: 1 });
   });
 
-  it('requires the portable System grant registry', () => {
-    const invalid = structuredClone(spec);
-    Reflect.deleteProperty(invalid.services.receipts!.actorVersions, 'system');
-    expect(() => decode(invalid)).toThrow(/system/);
-  });
-
-  const systemKind = 'Invalid Actor contract version';
+  const ordinary =
+    'Trusted contract grant requires an ordinary invocation contract';
+  const exact = 'Trusted contract grant must match its exact release binding';
   const externalKind =
     'External grant contract has incompatible contract metadata';
-  const bound = 'Invalid Actor contract version';
-  const indirect =
-    'Continuation contracts cannot have direct invocation grants';
   const required = 'External operation must match the owner external grant';
   it.each([
     [
       'external System grant',
-      { system: { sendExternalReceipt: 1 } },
-      systemKind,
+      { trustedContracts: { sendExternalReceipt: 1 } },
+      ordinary,
     ],
-    ['direct continuation', { system: { recordReceiptDelivery: 1 } }, indirect],
-    ['wrong version', { system: { requestReceipt: 2 } }, bound],
+    [
+      'direct continuation',
+      { trustedContracts: { recordReceiptDelivery: 1 } },
+      ordinary,
+    ],
+    ['wrong version', { trustedContracts: { requestReceipt: 2 } }, exact],
     [
       'ordinary external grant',
       { external: { requestReceipt: 1 } },
@@ -355,13 +408,7 @@ describe('Receipt delivery', () => {
     'refuses portable metadata with %s',
     (_issue, changed, message) => {
       const invalid = structuredClone(spec);
-      if ('system' in changed) {
-        Object.assign(invalid.services.receipts!.actorVersions.system![1]!, {
-          contracts: changed.system,
-        });
-      } else {
-        Object.assign(invalid.services.receipts!.releases[1]!, changed);
-      }
+      Object.assign(invalid.services.receipts!.releases[1]!, changed);
       expect(() => decode(invalid)).toThrow(message);
     },
   );
@@ -385,21 +432,18 @@ describe('Service contract evaluation', () => {
         version: 1,
         payload: {},
         result: nativeResult,
-        program: () => Effect.succeed(result),
+        operations: { create: receiptV1.operations.create },
+        program: ({ operations }) =>
+          operations
+            .create({ resourceId: payload.receiptId, attributes: pending })
+            .pipe(Effect.as(result)),
       });
       const release = makeService({
         definition: receiptsService,
         version: 1,
-        models: {},
-        actors: {
-          system: makeActor({
-            definition: defineServiceActor({ name: 'system' }),
-            version: 1,
-            db: makeQueryDbVersion({ models: {} }),
-            selections: {},
-            contracts: { readNative: contract },
-          }),
-        },
+        models,
+        contracts: { readNative: contract },
+        actors: {},
       });
       const system = makeSystem({
         ...receiptsSystem,
@@ -728,7 +772,17 @@ describe('Optimistic receipt operations', () => {
     definition: defineServiceContract('suspendedReceipt'),
     version: 1,
     payload: {},
-    program: () => Effect.promise(() => Promise.resolve()),
+    operations: { create: receiptV1.operations.create },
+    program: ({ operations }) =>
+      Effect.gen(function* () {
+        const recipient = yield* Effect.promise(() =>
+          Promise.resolve(payload.recipient),
+        );
+        yield* operations.create({
+          resourceId: payload.receiptId,
+          attributes: { ...pending, recipient },
+        });
+      }),
   });
   it.effect.each([
     { contract: invalid, code: 'contract-program-failed' },
@@ -758,10 +812,14 @@ describe('Optimistic receipt operations', () => {
 
 describe('Exact command destination registration', () => {
   const owner = defineService({ name: 'receipts' });
+  const childOps = { create: receiptV1.operations.create };
   const child = makeContract({
     definition: defineServiceContract('child'),
     version: 1,
     payload: {},
+    operations: childOps,
+    program: ({ operations }) =>
+      operations.create({ resourceId: payload.receiptId, attributes: pending }),
   });
   const operation = makeCommandOperation({
     destination: { service: owner, version: 1 },
@@ -772,56 +830,63 @@ describe('Exact command destination registration', () => {
     version: 1,
     payload: {},
     operations: { child: operation },
+    program: ({ operations }) => operations.child({ payload: {} }),
   });
   const contracts = { child, source };
   const props = {
     version: 1,
-    models: {},
-    actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts,
-      }),
-    },
+    models,
+    contracts,
+    actors: {},
   } as const;
   const other = makeContract({
     definition: defineServiceContract('child'),
     version: 1,
     payload: {},
+    operations: childOps,
+    program: ({ operations }) =>
+      operations.create({ resourceId: payload.receiptId, attributes: pending }),
   });
   const mismatch =
-    'Command operation receipts@1.child@1 must reference its exact ordinary contract System grant in this System';
+    'Command operation receipts@1.child@1 must reference its exact trusted release contract in this System';
+
+  const db = makeQueryDbVersion({ models });
+  const operator = {
+    definition: defineServiceActor({ name: 'operator' }),
+    version: 1,
+    db,
+    selections: { receipt: db.findMany(receiptV1) },
+    authentication: {
+      identity: makeIdentity({ userId: primitives.text() }),
+      credentialsSchema: Schema.String,
+      authenticate: () => Effect.die('unused'),
+    },
+  };
 
   it('coalesces identical grants on the same command owner', () => {
-    const release = makeService({ definition: owner, ...props, contracts });
-    const coalesced = assembleOwnerContracts({
-      ...release,
-      actors: { selected: { contracts, deprecated: { contracts: {} } } },
-      declaredContracts: release.contracts,
+    const release = makeService({
+      definition: owner,
+      ...props,
+      actors: { operator: makeActor({ ...operator, contracts: { child } }) },
     });
-    expect(Object.keys(coalesced)).toEqual(['child', 'source']);
-    expect(coalesced.child).toBe(child);
-    expect(coalesced.source).toBe(source);
+    expect(release.contracts.child).toBe(
+      release.actors.operator.contracts.child,
+    );
     const services = { receipts: { releases: { 1: release } } };
     expect(() => makeSystem({ ...receiptsSystem, services })).not.toThrow();
   });
 
   const lookalike = {
     ...props,
+    contracts: { source, child: other },
+    actors: {},
+  };
+  const conflict = {
+    ...props,
     actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { source, child: other },
-      }),
+      operator: makeActor({ ...operator, contracts: { child: other } }),
     },
   };
-  const conflict = { ...props, contracts: { child: other } };
   it.each([
     [
       'lookalike owner',
@@ -860,62 +925,94 @@ const failedRequest = {
   },
 } as const;
 
-describe('Ordinary continuation payloads', () => {
-  const continuation = makeContract({
+describe('Frozen external inputs', () => {
+  const observed = vi.fn(
+    (_requestedAt: number, _result: string) => Effect.void,
+  );
+  const definition = defineServiceExternalContract({
+    name: 'loadExternalCount',
+    version: 1,
+    payload: { requestedAt: primitives.date() },
+    response: Schema.NumberFromString,
+  });
+  const continuation = makeContinuation({
     definition: defineServiceContract('recordExternalResponse'),
     version: 1,
-    payload: { observedAt: primitives.text(), count: primitives.integer() },
+    continues: definition,
+    models: {},
+    operations: {},
+    program: props => {
+      const { payload, outcome } = props;
+      return observed(
+        payload.requestedAt.getTime(),
+        outcome._tag === 'Success'
+          ? outcome.success.toFixed()
+          : outcome.failure.code,
+      );
+    },
   });
   const source = makeExternalContract({
-    definition: defineServiceExternalContract({
-      name: 'loadExternalCount',
-      version: 1,
-      payload: { requestedAt: primitives.date() },
-      response: Schema.NumberFromString,
-    }),
+    definition,
     request: () => Effect.succeed(12),
-    onSuccess: {
-      contract: continuation,
-      payload: ({ payload, response }) => ({
-        observedAt: payload.requestedAt.toISOString(),
-        count: response,
-      }),
-    },
-    onFailure: {
-      contract: continuation,
-      payload: ({ payload }) => ({
-        observedAt: payload.requestedAt.toISOString(),
-        count: 0,
-      }),
-    },
+    continuation,
   });
-  const declarations = {
+  const declarations = makeService({
+    definition: defineService({ name: 'counts' }),
+    version: 1,
+    models: {},
     external: { loadExternalCount: source },
-    contracts: { recordExternalResponse: continuation },
-  };
+  });
   const success = { _tag: 'Success', success: '12', recordedAt } as const;
   it.effect.each([
-    { externalOutcome: success, count: 12 },
-    { externalOutcome: failedRequest, count: 0 },
+    {
+      externalOutcome: success,
+      expected: { ...success, success: 12 },
+      result: '12',
+    },
+    {
+      externalOutcome: failedRequest,
+      expected: failedRequest,
+      result: 'external-request-failed',
+    },
   ])(
-    'rebuilds identical bytes from a frozen request and $externalOutcome._tag',
-    ({ externalOutcome, count }) =>
+    'preserves the request timestamp and $externalOutcome._tag across replay',
+    ({ externalOutcome, expected, result }) =>
       Effect.gen(function* () {
-        const observedAt = '2026-11-01T12:00:00.000Z';
+        observed.mockClear();
+        const requestedAt = '2026-11-01T12:00:00.000Z';
         const build = buildExternalContinuation(declarations, {
           externalContractName: 'loadExternalCount',
           externalContractVersion: 1,
-          payload: { requestedAt: observedAt },
+          payload: { requestedAt },
           externalOutcome,
         });
-        for (const ordinary of [yield* build, yield* build]) {
-          expect(ordinary).toEqual({
-            commandName: 'recordExternalResponse',
-            contractVersion: 1,
-            failure: null,
-            payload: JSON.stringify({ observedAt, count }),
-          });
-        }
+        const command = yield* build;
+        if (command === null) expect.fail('Expected a frozen continuation');
+        expect(yield* build).toEqual(command);
+        const input = yield* decodeAndAdaptPayload(continuation, { command });
+        expect(input).toEqual({
+          payload: { requestedAt: new Date(requestedAt) },
+          outcome: expected,
+        });
+        const { readDb } = yield* openTestDb({});
+        yield* continuation.evaluate({
+          command: {
+            serviceName: 'counts',
+            serviceVersion: 1,
+            id: 'cmd_count',
+            ...command,
+            kind: 'continuation',
+            origin: 'external',
+            sourceIndex: 1,
+            operationIndex: 0,
+            payload: input,
+          },
+          db: readDb,
+        });
+        expect(observed).toHaveBeenCalledExactlyOnceWith(
+          Date.parse(requestedAt),
+          result,
+        );
       }),
   );
 });
@@ -929,25 +1026,25 @@ describe('Receipt continuations', () => {
     payload,
     externalOutcome: success,
   };
-  const late = {
-    ...payload,
-    providerReference: null,
-    failureMessage: 'Mail provider unavailable',
-  };
+  const late = { payload, outcome: failedRequest };
   it.effect(
-    'retains a saved failure message in the ordinary continuation',
+    'freezes the request and its recorded failure without projecting fields',
     () =>
       Effect.gen(function* () {
         const saved = yield* buildExternalContinuation(release, {
           ...work,
           externalOutcome: failedRequest,
         });
-        expect(saved).toEqual({
+        if (!saved) expect.fail('Missing private continuation');
+        expect(saved).toMatchObject({
           commandName: 'recordReceiptDelivery',
           contractVersion: 1,
-          failure: null,
-          payload: JSON.stringify(late),
         });
+        expect(
+          Schema.decodeUnknownSync(recordReceiptDelivery.continuationCodec)(
+            saved.payload,
+          ),
+        ).toEqual(late);
       }),
   );
 
@@ -978,9 +1075,14 @@ describe('Receipt continuations', () => {
         .values(yield* receiptV1.table.encodeRow(seed))
         .run();
       const command = {
-        ...systemCall,
+        ...address,
+        kind: 'continuation',
+        origin: 'external',
+        sourceIndex: 1,
+        operationIndex: 1,
         id: 'cmd_late',
         commandName: 'recordReceiptDelivery',
+        contractVersion: 1,
         payload: late,
       } as const;
       const failure = yield* Effect.flip(
@@ -1010,12 +1112,12 @@ describe('Receipt continuations', () => {
     {
       field: 'payload',
       changed: { payload: { ...payload, forged: true } },
-      code: 'external-payload-invalid',
+      code: 'validate-command-payload-failed',
     },
     {
       field: 'response',
       changed: { externalOutcome: invalidResponse },
-      code: 'external-continuation-response-invalid',
+      code: 'validate-command-payload-failed',
     },
   ])('refuses a malformed retained $field', ({ changed, code }) =>
     Effect.gen(function* () {
@@ -1028,16 +1130,17 @@ describe('Receipt continuations', () => {
 
   it.effect('requires the exact registered continuation', () =>
     Effect.gen(function* () {
-      const lookalike = makeContract({
-        definition: defineServiceContract('recordReceiptDelivery'),
-        version: 1,
-        payload: recordReceiptDelivery.payload,
-      });
+      const external = {
+        ...sendExternalReceiptV1.external,
+        definition: { ...sendExternalReceiptDefinitionV1 },
+      };
       const failure = yield* Effect.flip(
         buildExternalContinuation(
           {
-            external: release.external,
-            contracts: { recordReceiptDelivery: lookalike },
+            ...release,
+            external: {
+              sendExternalReceipt: { ...sendExternalReceiptV1, external },
+            },
           },
           work,
         ),
@@ -1049,126 +1152,316 @@ describe('Receipt continuations', () => {
     parentCommandId: 'cmd_request',
     operationIndex: 1,
   } as const;
-  const wrongParent = {
-    ...externalOrigin,
-    parentCommandId: 'cmd_other',
-  } as const;
-  const wrongIndex = { ...externalOrigin, operationIndex: 3 };
+  const send = makeCommandOperation({
+    destination: { service: receiptsService, version: 1 },
+    contract: requestReceiptV1,
+  });
   it.effect.each([
-    { field: 'parent', changed: { externalOrigin: wrongParent } },
-    { field: 'operation', changed: { externalOrigin: wrongIndex } },
-    { field: 'name', changed: { commandName: 'requestReceipt' } },
-    { field: 'version', changed: { contractVersion: 2 } },
-  ])(
-    'reserves the failed continuation ID against a different $field',
-    ({ changed }) =>
-      Effect.gen(function* () {
-        const unmappable = {
-          contract: recordReceiptDelivery,
-          payload: () => {
-            throw new Error('mapper-refused');
+    { name: 'command', operation: send },
+    {
+      name: 'external request',
+      operation: sendExternalReceiptDefinitionV1.externalOperation,
+    },
+  ])('rejects a $name emitted by a continuation', ({ operation }) =>
+    Effect.gen(function* () {
+      const queue: IQueuedHarnessWork[] = [];
+      const stores = yield* makeHarnessStores({ system, queue });
+      const store = yield* stores.forService(address);
+      const failure = yield* Effect.flip(
+        prepareHarnessOutput({
+          store,
+          command: {
+            ...address,
+            id: 'cmd_private',
+            kind: 'continuation',
+            origin: 'external',
+            sourceIndex: 1,
+            operationIndex: 1,
+            commandName: 'recordReceiptDelivery',
+            contractVersion: 1,
+            payload: { payload, outcome: success },
           },
-        };
-        const request = makeExternalContract({
-          definition: sendExternalReceiptDefinitionV1,
-          request: () => Effect.succeed({ reference: 'delivered' }),
-          onSuccess: unmappable,
-          onFailure: unmappable,
-        });
-        const owner = makeService({
-          definition: receiptsService,
-          version: 1,
-          models,
-          actors: { system: release.actors.system },
-          contracts: { recordReceiptDelivery },
-          external: { sendExternalReceipt: request },
-        });
-        const system = makeSystem({
-          ...receiptsSystem,
-          services: { receipts: { releases: { 1: owner } } },
-        });
-        const queue: IQueuedHarnessWork[] = [];
-        const stores = yield* makeHarnessStores({ system, queue });
-        const store = yield* stores.forService(address);
-        const countExecution = vi.fn((_name: string) => Effect.void);
-        const provideReleaseLayer = makeOwnerReleaseLayerProvider(
-          yield* Effect.scope,
-        );
-        const executor = makeHarnessExecutor({
-          system,
-          readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
-          stores,
-          agents: yield* makeHarnessAgents(system),
-          queue,
-          countExecution,
-          provideReleaseLayer,
-        });
-        const read = () =>
-          store.db.select().from(receiptV1.drizzleSchema).all();
+          operations: [yield* operation.make({ payload })],
+        }),
+      );
+      expect(failure.code).toBe('continuation-outgoing-operation-forbidden');
+      expect(queue).toEqual([]);
+    }),
+  );
 
+  const sourcePosition = { sourceIndex: 1, operationIndex: 1 };
+  const wrongSource = { ...sourcePosition, sourceIndex: 3 };
+  const wrongOperation = { ...sourcePosition, operationIndex: 3 };
+  const openExecutor = Effect.fn('receiptDelivery.openExecutor')(function* () {
+    const queue: IQueuedHarnessWork[] = [];
+    const stores = yield* makeHarnessStores({ system, queue });
+    const store = yield* stores.forService(address);
+    const provideReleaseLayer = makeOwnerReleaseLayerProvider(
+      yield* Effect.scope,
+    );
+    const deliver = vi.fn(() => Effect.succeed(response));
+    const countExecution = vi.fn(
+      (_name: string): Effect.Effect<void, IAnyError> => Effect.void,
+    );
+    const executor = makeHarnessExecutor({
+      system,
+      stores,
+      agents: yield* makeHarnessAgents(system),
+      readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
+      queue,
+      countExecution,
+      provideReleaseLayer,
+    });
+    return {
+      executor,
+      store,
+      queue,
+      countExecution,
+      deliver,
+    };
+  });
+
+  it.effect.each([
+    { field: 'parent position', position: wrongSource },
+    { field: 'operation position', position: wrongOperation },
+    { field: 'unsettled request', position: sourcePosition },
+  ])(
+    'rejects a fresh private ID for a forged $field before execution',
+    ({ position }) =>
+      Effect.gen(function* () {
+        const { executor, store, queue, countExecution, deliver } =
+          yield* openExecutor();
         yield* executor.execute({
           ...systemCall,
           id: 'cmd_request',
           commandName: 'requestReceipt',
           payload,
         });
-        const before = read();
-        expect(before).toMatchObject([{ id: payload.receiptId, ...pending }]);
-        const work = queue.shift();
+        const before = store.db.select().from(receiptV1.drizzleSchema).all();
+        const continuation = {
+          kind: 'continuation',
+          origin: 'external',
+          id: 'cmd_forged',
+          ...position,
+          commandName: 'recordReceiptDelivery',
+          contractVersion: 1,
+          payload: JSON.stringify({ payload, outcome: success }),
+        } as const;
+        // Even a test with access to the queue cannot manufacture a settlement.
+        const work = queue[0];
+        if (work?.kind !== 'external') {
+          expect.fail('Expected an external request');
+        }
+        expect(Reflect.set(work, 'continuation', continuation)).toBe(false);
+        expect(
+          Reflect.set(work.externalOrigin, 'parentCommandId', 'cmd_other'),
+        ).toBe(false);
+        expect(Reflect.set(work.externalOrigin, 'operationIndex', 3)).toBe(
+          false,
+        );
+        const refusal = yield* Effect.exit(
+          executor.executeContinuation({ store, continuation }),
+        );
+        expect(Exit.findErrorOption(refusal)).toMatchObject({
+          value: { code: 'system-harness-command-forbidden' },
+        });
+        const direct = yield* Effect.exit(
+          executor.execute({
+            ...address,
+            ...continuation,
+            payload: { payload, outcome: success },
+          }),
+        );
+        expect(Exit.findErrorOption(direct)).toMatchObject({
+          value: { code: 'system-harness-command-forbidden' },
+        });
+        expect(store.db.select().from(receiptV1.drizzleSchema).all()).toEqual(
+          before,
+        );
+        expect(countExecution.mock.calls.flat()).toEqual(['requestReceipt']);
+        expect(deliver).not.toHaveBeenCalled();
+        expect(queue).toHaveLength(1);
+        yield* executor.execute({
+          ...systemCall,
+          id: 'cmd_next',
+          commandName: 'requestReceipt',
+          payload: { ...payload, receiptId: 'rcp_next' },
+        });
+        expect(
+          queue.map(work => 'sourceIndex' in work && work.sourceIndex),
+        ).toEqual([1, 2]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideContext(Context.makeUnsafe<unknown>(new Map())),
+      ),
+  );
+
+  // 1. Hold the settled request before the private write.
+  // 2. Check each binding against the queued settlement.
+  // 3. Retry with the original ID and frozen input.
+  // 4. Check retained identity and repeat the same delivery.
+  it.effect(
+    'resumes a settled request once and preserves its operation identity',
+    () =>
+      Effect.gen(function* () {
+        const { executor, store, queue, countExecution, deliver } =
+          yield* openExecutor();
+        // 1 — The provider returns once while the local command is held.
+        countExecution.mockImplementation((name: string) =>
+          name === 'recordReceiptDelivery'
+            ? Effect.fail(makeZerospinError('system-harness-work-limit'))
+            : Effect.void,
+        );
+        yield* executor.execute({
+          ...systemCall,
+          id: 'cmd_request',
+          commandName: 'requestReceipt',
+          payload,
+        });
+        const work = queue[0];
         if (work?.kind !== 'external') {
           expect.fail('Expected delivery after creation');
         }
         expect(work.externalOrigin).toEqual(externalOrigin);
-        expect(work.contract).toBe(request);
+        expect(work.contract).toBe(sendExternalReceiptV1);
         expect(work.payload).toEqual(payload);
-        const result = yield* runHarnessExternal({
-          readServiceApi: () => Effect.die('Unexpected read'),
-          executor,
-          countExecution,
-          provideReleaseLayer,
-          work,
+        const run = executor
+          .executeExternal({
+            work,
+            readServiceApi: () => Effect.die('Unexpected read'),
+          })
+          .pipe(Effect.provideService(ReceiptDelivery, deliver));
+        const stopped = yield* Effect.exit(run);
+        expect(Exit.findErrorOption(stopped)).toMatchObject({
+          value: { code: 'system-harness-work-limit' },
         });
-        const { id } = result.command;
-        expect(result.command).toMatchObject({
+        const before = store.db.select().from(receiptV1.drizzleSchema).all();
+        expect(before).toMatchObject([{ id: payload.receiptId, ...pending }]);
+        const held = executor.pendingContinuation(work);
+        if (held === undefined) expect.fail('Expected a queued continuation');
+        expect(held).toMatchObject({
           id: expect.stringMatching(/^cmd_receipts_/),
-          externalOrigin,
-          ...address,
+          ...sourcePosition,
           commandName: 'recordReceiptDelivery',
           contractVersion: 1,
-          payload: null,
         });
-        expect(result.outcome.finalizedAt).toBeInstanceOf(Date);
-        if (result.outcome._tag !== 'Failure') {
-          expect.fail('Expected a mapper refusal');
-        }
-        const { failure } = result.outcome;
-        expect(failure.code).toBe('external-continuation-payload-failed');
-        const retained = {
-          kind: 'continuation' as const,
-          origin: 'external' as const,
-          branch: 'onSuccess' as const,
-          externalOrigin,
-          id,
-          commandName: 'recordReceiptDelivery',
-          contractVersion: 1,
-          payload: null,
-          failure,
-        };
-        const conflict = yield* Effect.flip(
-          executor.executeContinuation(store, { ...retained, ...changed }),
+
+        expect(held).not.toHaveProperty('parentCommandId');
+        // 2 — A private name and a valid payload alone confer no authority.
+        countExecution.mockImplementation(() => Effect.void);
+        const changes = [
+          {
+            field: 'outcome',
+            changed: {
+              payload: JSON.stringify({ payload, outcome: failedRequest }),
+            },
+          },
+          { field: 'parent position', changed: wrongSource },
+          { field: 'operation position', changed: wrongOperation },
+          { field: 'contract', changed: { commandName: 'requestReceipt' } },
+          { field: 'version', changed: { contractVersion: 2 } },
+          { field: 'payload', changed: { payload: held.payload + ' ' } },
+        ];
+        const wrongStore = yield* Effect.exit(
+          executor.executeContinuation({
+            store: { ...store },
+            continuation: held,
+          }),
         );
-        expect(conflict).toMatchObject({
-          code: 'system-harness-command-identity-conflict',
+        expect(Exit.findErrorOption(wrongStore)).toMatchObject({
+          value: { code: 'system-harness-command-forbidden' },
         });
-        yield* TestClock.adjust('1 second');
-        const retry = yield* executor.executeContinuation(store, retained);
-        expect(retry.command).toEqual(result.command);
-        expect(retry.outcome).toEqual(result.outcome);
-        expect(read()).toEqual(before);
-        expect(queue).toEqual([]);
+        // A changing field must never pass validation under a different ID.
+        const readId = vi.fn(() => held.id).mockReturnValueOnce('cmd_other');
+        const changing = yield* Effect.exit(
+          executor.executeContinuation({
+            store,
+            continuation: {
+              ...held,
+              get id() {
+                return readId();
+              },
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(changing)).toMatchObject({
+          value: { code: 'system-harness-command-forbidden' },
+        });
+        expect(readId).toHaveBeenCalledTimes(1);
+        for (const { field, changed } of [
+          ...changes,
+          { field: 'id', changed: { id: 'cmd_other' as const } },
+        ]) {
+          const refusal = yield* Effect.exit(
+            executor.executeContinuation({
+              store,
+              continuation: { ...held, ...changed },
+            }),
+          );
+          expect(Exit.findErrorOption(refusal), field).toMatchObject({
+            value: { code: 'system-harness-command-forbidden' },
+          });
+        }
+        expect(store.db.select().from(receiptV1.drizzleSchema).all()).toEqual(
+          before,
+        );
+        expect(queue).toHaveLength(1);
+        expect(executor.pendingContinuation(work)).toEqual(held);
+        expect(deliver).toHaveBeenCalledExactlyOnceWith(payload);
         expect(countExecution.mock.calls.flat()).toEqual([
           'requestReceipt',
           'sendExternalReceipt',
+          'recordReceiptDelivery',
+        ]);
+
+        // 3 — The original provider time survives the delayed local write.
+        yield* TestClock.adjust('1 second');
+        const result = yield* run;
+        if (!result) expect.fail('Expected the settled continuation');
+        expect(result.outcome._tag).toBe('Success');
+        expect(result.command).toEqual({ ...address, ...held });
+        expect(JSON.parse(held.payload)).toEqual({
+          payload,
+          outcome: {
+            _tag: 'Success',
+            success: response,
+            recordedAt: '1970-01-01T00:00:00.000Z',
+          },
+        });
+        const after = store.db.select().from(receiptV1.drizzleSchema).all();
+        expect(after).toMatchObject([
+          {
+            id: payload.receiptId,
+            deliveryState: 'sent',
+            providerReference: response.reference,
+            continuationCommandId: held.id,
+          },
+        ]);
+
+        // 4 — A changed binding conflicts with the committed command.
+        for (const { field, changed } of changes) {
+          const conflict = yield* Effect.exit(
+            executor.executeContinuation({
+              store,
+              continuation: { ...held, ...changed },
+            }),
+          );
+          expect(Exit.findErrorOption(conflict), field).toMatchObject({
+            value: { code: 'system-harness-command-identity-conflict' },
+          });
+        }
+        yield* TestClock.adjust('1 second');
+        expect(yield* run).toEqual(result);
+        expect(store.db.select().from(receiptV1.drizzleSchema).all()).toEqual(
+          after,
+        );
+        expect(deliver).toHaveBeenCalledExactlyOnceWith(payload);
+        expect(queue).toHaveLength(1);
+        expect(executor.pendingContinuation(work)).toEqual(held);
+        expect(countExecution.mock.calls.flat()).toEqual([
+          'requestReceipt',
+          'sendExternalReceipt',
+          'recordReceiptDelivery',
           'recordReceiptDelivery',
         ]);
       }).pipe(

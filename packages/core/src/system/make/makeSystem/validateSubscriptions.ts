@@ -5,12 +5,7 @@ import {
   isSubscriptionActor,
 } from '../../../actor/isSubscriptionActor.ts';
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
-import {
-  aggregateDeclarations,
-  serviceDeclarations,
-  type IPublisher,
-} from '../../../declaration/subscriptions.ts';
-import { isSubscribed } from '../../../models/selectionModels.ts';
+import type { IPublisher } from '../../../declaration/subscriptions.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
 
@@ -36,11 +31,11 @@ export type ICheckedSubscriptions<
   RELEASE,
   REGISTRY,
   FIELD extends 'aggregate' | 'service',
-> = RELEASE extends { readonly __subscriptionSources?: infer SOURCES }
+> = RELEASE extends { readonly subscriptions: infer SOURCES }
   ? string extends keyof SOURCES
     ? unknown
     : {
-        readonly __subscriptionSources?: {
+        readonly subscriptions: {
           [N in keyof SOURCES]: IRegisteredSubscription<REGISTRY, FIELD>;
         };
       }
@@ -51,7 +46,7 @@ function validatePublishers(
 ) {
   const checked = checkSubscriptionPublishers(
     Object.values(release.actors),
-    name => isSubscribed(release.models, name),
+    name => !Object.hasOwn(release.models, name),
   );
   if (checked !== true) throw new Error(checked);
 }
@@ -61,7 +56,7 @@ export function validateSubscriptions(system: ISystem) {
     mapValues(registry.releases, consumer => {
       validatePublishers(consumer);
       mapValues(
-        serviceDeclarations.get(consumer)?.sources ?? {},
+        consumer.subscriptions,
         ({ aggregate, version, actor }, name) => {
           const release = system.aggregates[aggregate.name]?.releases[version];
           if (release?.definition !== aggregate) {
@@ -84,25 +79,22 @@ export function validateSubscriptions(system: ISystem) {
   mapValues(system.aggregates, registry =>
     mapValues(registry.releases, consumer => {
       validatePublishers(consumer);
-      mapValues(
-        aggregateDeclarations.get(consumer)?.sources ?? {},
-        ({ service, version, actor }, name) => {
-          const release = system.services[service.name]?.releases[version];
-          if (release?.definition !== service) {
-            throw new Error(
-              `Aggregate subscription ${name} requires the exact registered Service ${service.name}@${version}`,
-            );
-          }
-          if (
-            release.actors[actor.name] !== actor ||
-            !isSubscriptionActor(actor)
-          ) {
-            throw new Error(
-              `Aggregate subscription ${name} requires the exact Actor ${service.name}@${version}.${actor.name}@${actor.version}`,
-            );
-          }
-        },
-      );
+      mapValues(consumer.subscriptions, ({ service, version, actor }, name) => {
+        const release = system.services[service.name]?.releases[version];
+        if (release?.definition !== service) {
+          throw new Error(
+            `Aggregate subscription ${name} requires the exact registered Service ${service.name}@${version}`,
+          );
+        }
+        if (
+          release.actors[actor.name] !== actor ||
+          !isSubscriptionActor(actor)
+        ) {
+          throw new Error(
+            `Aggregate subscription ${name} requires the exact Actor ${service.name}@${version}.${actor.name}@${actor.version}`,
+          );
+        }
+      });
     }),
   );
 }

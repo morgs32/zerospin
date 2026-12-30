@@ -5,7 +5,6 @@ import { userAggregateReleaseV1 } from './aggregates/user/userAggregateReleaseV1
 import { userAggregateReleaseV2 } from './aggregates/user/userAggregateReleaseV2';
 import { userAggregateReleaseV3 } from './aggregates/user/userAggregateReleaseV3';
 import { marketplaceServiceReleaseV1 } from './services/marketplace/marketplaceServiceReleaseV1';
-import { promotionServiceReleaseV1 } from './services/promotion/promotionServiceReleaseV1';
 import { latestUserRelease } from './userReleaseSelection';
 
 const userReleasesByLatestVersion = {
@@ -26,9 +25,8 @@ export const system = sdk.makeSystem({
     },
   },
   services: {
-    marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
-    promotion: {
-      releases: { 1: promotionServiceReleaseV1 },
+    marketplace: {
+      releases: { 1: marketplaceServiceReleaseV1 },
       agents: { reservations: reservationsAgentV1 },
     },
   },

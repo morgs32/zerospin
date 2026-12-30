@@ -7,16 +7,13 @@ import {
   recoverStagedCommands,
   type IStagedCommandRecovery,
 } from '@zerospin/browser/stagedCommandJournal/recoverStagedCommands';
-import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import type { IServiceNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import { makeServiceSession } from '@zerospin/core/serviceSession/make/makeServiceSession';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
@@ -58,15 +55,8 @@ const release = makeService({
   definition: defineService({ name: 'replica' }),
   version: 1,
   models,
-  actors: {
-    system: makeActor({
-      definition: defineServiceActor({ name: 'system' }),
-      version: 1,
-      db: makeQueryDbVersion({ models }),
-      selections: {},
-      contracts: { increment },
-    }),
-  },
+  actors: {},
+  contracts: { increment },
 });
 const definition = makeServiceSessionDefinition({
   identity: makeIdentity({ userId: primitives.text() }),
@@ -74,7 +64,7 @@ const definition = makeServiceSessionDefinition({
   serviceName: release.name,
   serviceVersion: release.version,
   models,
-  contracts: release.contracts,
+  contracts: { increment },
 });
 const initial: Extract<IServiceNodeDelivery, { _tag: 'Snapshot' }> = {
   ...snapshot,

@@ -96,7 +96,7 @@ export type IActorRelease<
   MODELS extends IAnyModels | undefined,
   SELECTIONS extends IQuerySelections,
   CONTRACTS extends IAnyContracts,
-  DEPRECATED extends IAnyContracts,
+  HISTORY extends IAnyContracts,
   GUARDS extends Readonly<Record<string, unknown>>,
   CREDENTIALS extends Schema.Codec<unknown, unknown>,
   IDENTITY extends IIdentityShape,
@@ -114,7 +114,7 @@ export type IActorRelease<
   readonly selections: SELECTIONS;
   readonly capturedSelections: ICapturedSelections<DB['models'], SELECTIONS>;
   readonly contracts: CONTRACTS;
-  readonly deprecated: { readonly contracts: DEPRECATED };
+  readonly historicalContracts: HISTORY;
   readonly guards: {
     readonly [P in keyof GUARDS]: Extract<GUARDS[P], IAnyOwnerGuard>;
   };
@@ -170,7 +170,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly selections: IQuerySelections;
   readonly capturedSelections: Readonly<Record<string, ISelection>>;
   readonly contracts: IActorContracts<K>;
-  readonly deprecated: { readonly contracts: IActorContracts<K> };
+  readonly historicalContracts: IActorContracts<K>;
   readonly guards: Readonly<Record<string, IAnyOwnerGuard | undefined>>;
   readonly __contractRequirements?: unknown;
   readonly exposedModels?: IAnyModels;

@@ -1,5 +1,6 @@
 import { mapValues } from 'es-toolkit';
 
+import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
 import { getOperationLeaves } from '../contracts/operationSchema.ts';
 import { assertReadProjection } from '../contracts/readProjection.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
@@ -41,13 +42,18 @@ export function validateContractModels(props: {
 /** Deferred work requires the exact external contract in the emitting release. */
 export function validateContractExternalOperations(props: {
   contracts: IAnyContracts;
+  external: IAnyContracts;
+  extensions: Readonly<Record<string, { operations: IOperationDefinitions }>>;
   context: string;
 }): void {
-  const { contracts, context } = props;
-  mapValues(contracts, contract => {
+  const { contracts, external, extensions, context } = props;
+  for (const contract of [
+    ...Object.values(contracts),
+    ...Object.values(extensions),
+  ]) {
     for (const leaf of getOperationLeaves(contract.operations)) {
       if (leaf.operationName !== 'external') continue;
-      const implementation = contracts[leaf.contractName];
+      const implementation = external[leaf.contractName];
       if (
         implementation === undefined ||
         implementation.version !== leaf.contractVersion ||
@@ -58,7 +64,7 @@ export function validateContractExternalOperations(props: {
         );
       }
     }
-  });
+  }
 }
 
 /** Check projected reads, and exact mutation models of public Actor contracts. */
@@ -78,6 +84,7 @@ export function validateActorContracts(props: {
       );
     }
     if (
+      contract.continues !== undefined ||
       contract.agentResource !== undefined ||
       contract.external !== undefined
     ) {
@@ -103,12 +110,11 @@ export function validateActorContracts(props: {
       context: `Actor ${actorName}`,
     });
     if (
-      actorName !== 'system' &&
       !identityBindings?.[contractName] &&
       protectedKeys(contract.payload).length
     ) {
       throw new Error(
-        `Actor ${actorName} contract ${contractName} requires an authenticated identity`,
+        `Actor ${actorName} contract ${contractName} requires protected identity bindings`,
       );
     }
   });
@@ -118,12 +124,13 @@ export function validateActorContracts(props: {
 export function compileIdentityBindings(props: {
   actorName: string;
   contracts: IAnyContracts;
+  historicalContracts?: IAnyContracts;
   identity: IIdentityShape;
 }): IIdentityBindings {
-  const { actorName, contracts, identity } = props;
+  const { actorName, contracts, historicalContracts, identity } = props;
   const sources = Object.keys(identity);
   const grants: Record<string, IIdentityBindings[string]> = Object.create(null);
-  mapValues(contracts, (contract, name) => {
+  mapValues({ ...historicalContracts, ...contracts }, (contract, name) => {
     const keys = protectedKeys(contract.payload);
     if (!keys.length) return;
     const bindings: Record<string, string> = Object.create(null);
@@ -133,6 +140,8 @@ export function compileIdentityBindings(props: {
       );
       const [source] = matches;
       if (source === undefined || matches.length !== 1) {
+        // An owner release can end support while the Actor keeps other grants.
+        if (!Object.hasOwn(contracts, name)) return;
         throw new Error(
           `Actor ${actorName} contract ${name}@${contract.version} field ${key} requires exactly one identity source`,
         );

@@ -398,7 +398,7 @@ export class StandaloneAggregateNode {
           const retained = await retainAggregateFinalTx({
             nodeTables,
             db: this.db,
-            models: this.execution.sessionDefinition.models,
+            sessionDefinition: this.execution.sessionDefinition,
             tables: this.storage.tables,
             command: { ...command, pushIndex: original.pushIndex },
             definition: this.definition,

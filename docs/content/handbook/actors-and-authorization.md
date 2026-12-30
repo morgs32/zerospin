@@ -6,7 +6,7 @@ order: 5
 
 ## An actor is a capability
 
-A versioned Actor selects data and can grant commands on one Aggregate or Service release. Register the Actor in the release’s `actors` map. Reserve `actors.system` for trusted commands. It has its own version, selections, contracts and guards. It never authenticates or opens a Session.
+A versioned Actor selects data and can grant commands on one Aggregate or Service release. Register the Actor in the release’s `actors` map. Declare trusted commands in the addressed release’s `contracts` map.
 
 Use `makeIdentity` to declare at least one required field. Share the declaration between the authenticated Actor, its Session and any command payloads that use those fields.
 
@@ -155,7 +155,8 @@ structs and refinements with a serializable Effect schema representation. Zerosp
 the result, including refinements, and discards extra fields before guards
 run or execution records the facts. Invalid output withholds the operation
 for retry. The schema is part of the Actor version even without pinned reads.
-Use `upgradeActor` for a schema change. Yield
+Use `upgradeActor` for a schema change. The private access facts stay out of
+Session snapshots, Node submissions and public command history. Yield
 `new ActorAccessDenied()` only when the verified user has no access.
 Let other failures propagate so an outage withholds the operation and
 leaves pending work available for retry.
@@ -283,9 +284,11 @@ guards: {
 },
 ```
 
-Declare `adminRequired` on the granted contract. The `system` Actor supplies
-the whole payload and has no identity or claims. Shared contract guards
-enforce business rules using the completed payload and selected reads.
+Declare `adminRequired` on the granted contract. A trusted caller supplies the complete payload. Shared contract guards enforce business rules using the completed payload and the contract’s declared reads.
+
+See [how a receiving release evaluates a finalized command](/handbook/version-history#replay-a-finalized-command)
+and [how to adapt the historical facts](/reference/sdk#historical-adapters) used
+by its Actor guard.
 
 Shopping verifies that `aggregateId` equals the authenticated Clerk subject. Personal cart and purchase commands then execute only within that user aggregate.
 
@@ -293,21 +296,19 @@ Declare scoped error schemas at their actual use sites: `ContractError` for cont
 
 ## Keep exact release capabilities explicit
 
-Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and `actors.system` may grant the same claims-free ordinary command. System callers supply every payload field. External implementations belong in the owner’s `external` map. An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate Agent-only command.
+Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and the owner release may grant the same ordinary command. The Actor binds protected payload fields from verified identity. System callers supply every payload field. External implementations belong in the owner’s `external` map. An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate Agent-only command.
 
 Give every shared read and mutation an explicit selection, including write-only models, private models and deprecated commands. Use `db.findMany(model)` for all rows. Placeholders may reference string fields from the declared identity. Aggregate Actors and Service publishers can also use `aggregateId`. The query for a public model may depend on a private relation. That relation stays private.
 
 A Session can choose any subset of active grants, including none. Each chosen command must be able to read its declared fields and mutate its exact models within the selected public models. For example, a Session can select `sendMessage` while `reportAbuse` writes a private report and remains direct-only. Registration and Session locks carry exact versions and the protected field mapping.
 
-Use `upgradeActor` to patch `exposedModels`, `contracts`, `deprecated.contracts`, `selections` and `guards` by key. Moving an inherited grant to `deprecated.contracts` removes it from active grants. A command cannot appear explicitly in both maps. Use `exposedModels: { membership: null }` to hide a model while retaining its canonical query database entry and selection. A Session with no active grants remains read-only. To withdraw the whole Actor, deprecate all remaining grants and set `session: null`. This also removes the authenticated Actor’s exposed models. A [later upgrade](/handbook/versioning-and-deployment#withdraw-an-actor-grant) can remove each deprecated grant explicitly. The same grant lifecycle applies to `system`.
-
-Once an Actor has no active grants, you can remove it from a later owner release with `actors: { member: null }`. This ends replay for all of that Actor’s remaining grants in that release. The owner keeps the executable contracts. Replacing the Actor with a new declaration that silently omits those grants is invalid.
+Use `upgradeActor` to patch `exposedModels`, `contracts`, `selections` and `guards` by key. A `null` contract entry withdraws the Actor's grant on adopting releases. The Actor keeps its historical grant, guard, identity bindings and selections for replay. Use `exposedModels: { membership: null }` to hide a model while retaining its canonical query database entry and selection. A Session with no active grants is read-only. Use `session: null` to remove the Session and its exposed models. The owning release can [end command support](/handbook/versioning-and-deployment#withdraw-an-actor-grant) explicitly and remove the Actor once none of its historical grants are needed.
 
 Both families reuse an inherited capture as long as its original database models remain bound to the same declarations. An added model preserves compatible captures. Replacing a dependency requires a new selection from the chosen database. Changing closed-over values or query options after capture leaves the previous selection unchanged. `makeSystem` checks the complete composition before `makeSystemSpec` projects its portable metadata.
 
 ## Provision through an owner command during authorization
 
-Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. On a fresh Aggregate or Service open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact `actors.system.contracts` grant. Check `outcome._tag` and handle `outcome.failure` before completing open.
+Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. On a fresh Aggregate or Service open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact release `contracts` grant. Check `outcome._tag` and handle `outcome.failure` before completing open.
 
 Two concurrent opens can request the same welcome message. Give it a stable ID and check the existing content in the command transaction. An identical retry can succeed without emitting operations. Reject conflicting content and fail that open. A failed open cannot undo a command that already committed.
 

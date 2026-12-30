@@ -87,7 +87,7 @@ export const admitRecordedServiceCommand = Effect.fn(
   }
   if (
     retained.serviceIndex !== destinationIndex ||
-    retained.kind !== 'actor' ||
+    retained.kind !== 'system' ||
     retained.origin !== 'recorded' ||
     retained.source !== source ||
     retained.sourceIndex !== position.sourceIndex ||

@@ -9,8 +9,10 @@ import { mapValues } from 'es-toolkit';
 
 import { emptyObjectCheck } from '../utils/emptyObjectCheck.ts';
 
+import type { IContractRelease } from './types.ts';
+
 // Every replayer must read the same instant regardless of its local time zone.
-const CommandDate = Schema.String.check(
+export const CommandDate = Schema.String.check(
   Schema.isPattern(/(?:Z|[+-]\d{2}:\d{2})$/),
 ).pipe(Schema.decodeTo(Schema.DateFromString));
 
@@ -32,5 +34,12 @@ export function makeCommandPayloadCodec(payload: IShape) {
   const shape = Schema.Struct(fields);
   return Schema.fromJsonString(
     Object.keys(fields).length ? shape : shape.check(emptyObjectCheck),
+  );
+}
+
+/** Ordinary commands use authored fields. A continuation owns the complete frozen input. */
+export function commandPayloadCodec(contract: IContractRelease) {
+  return (
+    contract.continuationCodec ?? makeCommandPayloadCodec(contract.payload)
   );
 }

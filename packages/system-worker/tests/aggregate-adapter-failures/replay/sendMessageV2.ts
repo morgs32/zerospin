@@ -43,5 +43,11 @@ export const sendMessageV2 = upgradeContract({
         sender: facts?.identity.userId ?? payload.senderUserId,
       };
     }),
-  program: ({ payload }) => Effect.succeed(payload.senderUserId),
+  program: ({ operations, payload }) =>
+    operations
+      .send({
+        resourceId: `rpl_message_${payload.senderUserId}`,
+        attributes: { observation: payload.senderUserId },
+      })
+      .pipe(Effect.as(payload.senderUserId)),
 });

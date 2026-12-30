@@ -1,7 +1,5 @@
-import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import {
   aggregateNodeCommands,
@@ -22,10 +20,8 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
@@ -119,29 +115,15 @@ const aggregate = makeAggregate({
   definition: defineAggregate({ name: 'pair' }),
   version: 1,
   models,
-  actors: {
-    system: makeActor({
-      definition: defineAggregateActor({ name: 'system' }),
-      version: 1,
-      db: makeQueryDbVersion({ models }),
-      selections: {},
-      contracts: { incrementPair: aggregateIncrement },
-    }),
-  },
+  contracts: { incrementPair: aggregateIncrement },
+  actors: {},
 });
 const service = makeService({
   definition: defineService({ name: 'pair' }),
   version: 1,
   models,
-  actors: {
-    system: makeActor({
-      definition: defineServiceActor({ name: 'system' }),
-      version: 1,
-      db: makeQueryDbVersion({ models }),
-      selections: {},
-      contracts: { incrementPair: serviceIncrement },
-    }),
-  },
+  contracts: { incrementPair: serviceIncrement },
+  actors: {},
 });
 const aggregateAddress = {
   aggregateName: aggregate.name,

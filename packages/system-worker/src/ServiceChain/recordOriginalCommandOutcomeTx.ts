@@ -97,14 +97,6 @@ export function recordOriginalCommandOutcomeTx(
     if (!validOriginalAccess(command)) {
       throw makeZerospinError('service-original-output-invalid');
     }
-    if (
-      command.payload === null &&
-      (input.payloadFailure === undefined ||
-        command.outcome._tag !== 'Failure' ||
-        !isEqual(command.outcome.failure, input.payloadFailure))
-    ) {
-      throw makeZerospinError('service-original-output-mismatch');
-    }
     if (command.outcome._tag === 'Failure' && command.operations.length !== 0) {
       throw makeZerospinError('service-original-output-invalid');
     }
@@ -117,6 +109,16 @@ export function recordOriginalCommandOutcomeTx(
         throw makeZerospinError('service-original-operation-index-invalid');
       }
       previous = operation.operationIndex;
+      if (operation.operationName === 'command') {
+        const binding = operation.command.continuation;
+        if (
+          binding !== undefined &&
+          (binding.ownerVersion !== command.serviceVersion ||
+            binding.declaration.commandName !== command.commandName)
+        ) {
+          throw makeZerospinError('command-continuation-unregistered');
+        }
+      }
     }
 
     // 4 — Replay can see this outcome as soon as the transaction commits.
@@ -174,9 +176,10 @@ export function recordOriginalCommandOutcomeTx(
               serviceVersion: input.serviceVersion,
               serviceIndex: command.serviceIndex,
               operationIndex: operation.operationIndex,
+              parentCommandId: command.id,
               command: operation.command,
+              continuation: operation.continuation ?? null,
               destinationOutcome: null,
-              continuationFailure: null,
             }),
           )
           .run();
@@ -219,9 +222,11 @@ export function recordOriginalCommandOutcomeTx(
         parentServiceIndex: input.serviceIndex,
         enqueueIndex,
       };
-      tx.insert(serviceChainDbConfig.schema.pendingExternalOperations)
-        .values(pending)
-        .run();
+      if (operation.continuation !== undefined) {
+        tx.insert(serviceChainDbConfig.schema.pendingExternalOperations)
+          .values(pending)
+          .run();
+      }
       tx.insert(externalOperationOutbox)
         .values(
           Schema.encodeSync(

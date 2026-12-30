@@ -22,6 +22,7 @@ import { projectModelSpec } from '../system/project/projectModelSpec.ts';
 
 import { applyNodeResourceDeltaTx } from './applyNodeResourceDeltaTx.ts';
 import { makeEncodedRowFromResource } from './resourceEnvelope.ts';
+import type { INodeSessionModels } from './types.ts';
 import { validateNodeStorageSchema } from './validateNodeStorageSchema.ts';
 
 // Bump when the confirmed-resource decoder or delta materializer changes meaning with identical DDL.
@@ -176,7 +177,7 @@ export async function retainConnectedReadBaselineTx(
  */
 export async function rebuildConnectedReadTablesTx(props: {
   db: SqliteRemoteDatabase;
-  models: IAnyModels;
+  sessionDefinition: INodeSessionModels;
   tables: Record<string, SQLiteTable>;
   definitions: readonly ISqliteTableDefinition[];
   nodeId: string;
@@ -197,7 +198,7 @@ export async function rebuildConnectedReadTablesTx(props: {
     nodeId,
     definitions,
     tables,
-    models,
+    sessionDefinition,
     position,
     dispositionChainHash,
     fresh,
@@ -206,6 +207,8 @@ export async function rebuildConnectedReadTablesTx(props: {
     readOriginalProgress,
     readResources,
   } = props;
+
+  const { models } = sessionDefinition;
 
   // 1 — A cached view belonging to another producer cannot establish coverage.
   const declarations = connectedReadDeclarations(definitions, models);
@@ -480,7 +483,7 @@ export async function rebuildConnectedReadTablesTx(props: {
     await applyNodeResourceDeltaTx({
       db,
       tables,
-      models,
+      sessionDefinition,
       delta: {
         upserted: delta.value.upserted.filter(resource =>
           dirty.has(resource.modelName),

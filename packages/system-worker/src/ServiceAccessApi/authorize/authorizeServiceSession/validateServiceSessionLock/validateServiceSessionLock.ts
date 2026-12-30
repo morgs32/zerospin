@@ -1,3 +1,4 @@
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';
 import { makeServiceSessionLockKey } from '@zerospin/core/serviceSession/make/makeServiceSessionLockKey';
 import { makeServiceSessionSpec } from '@zerospin/core/serviceSession/make/makeServiceSessionSpec';
@@ -62,27 +63,27 @@ export const validateServiceSessionLock = Effect.fn(
     return yield* makeZerospinError('service-session-lock-unsupported');
   }
   // 2 — Every selected contract needs its exact read and mutation models.
+  const { aggregateModels } = resolveModels(serviceRelease);
   const selection = yield* selectServiceLockMembers({
+    aggregateModels,
     actor,
     lock: serviceSessionLock,
     lockKey: serviceSessionLockKey,
     serviceName,
   });
-  const sessionSpec = makeServiceSessionSpec(
-    {
-      kind: 'service',
-      serviceName,
-      serviceVersion,
-      sessionName,
-      actorName: actor.name,
-      actorVersion: actor.version,
-      identity: actor.authentication?.identity,
-      claimsSchema: actor.claimsSchema,
-      ...selection,
-      modelNames: Object.keys(selection.models).toSorted(),
-    },
-    serviceRelease.models,
-  );
+  const sessionSpec = makeServiceSessionSpec({
+    kind: 'service',
+    serviceName,
+    serviceVersion,
+    sessionName,
+    actorName: actor.name,
+    actorVersion: actor.version,
+    identity: actor.authentication?.identity,
+    claimsSchema: actor.claimsSchema,
+    ...selection,
+    aggregateModels,
+    modelNames: Object.keys(selection.models).toSorted(),
+  });
 
   // 3 — A matching key and version alone cannot prove the definition is unchanged.
   yield* requireSupportedSessionLock({

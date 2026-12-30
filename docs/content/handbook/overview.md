@@ -38,7 +38,7 @@ You still build the application: routing, screens, authentication UI, notificati
 
 ## Read a runnable example first
 
-Start with the [workspace quickstart](/guides/quickstart), then [build the first feature](/guides/build-first-feature). The [Tic Tac Toe source](https://github.com/morgs32/zerospin/tree/main/examples/tic-tac-toe) shows the whole path without a commerce domain: X stages a move locally; authoritative validation accepts it; an external server command chooses and applies O's response, even after the tab closes.
+Start with the [workspace quickstart](/guides/quickstart), then [build the first feature](/guides/build-first-feature). The [Tic Tac Toe source](https://github.com/morgs32/zerospin/tree/main/examples/tic-tac-toe) shows the whole path without a commerce domain: X stages a move locally; authoritative validation accepts it; an external request chooses O's move and a private continuation applies it, even after the tab closes.
 
 Use [Shopping](https://github.com/morgs32/zerospin/tree/main/examples/shopping) when you need authenticated users, shared services, cart ownership, checkout, payment, or fulfillment. Its contracts show where business rules must run against authoritative data and how a user aggregate requests authoritative catalog pricing before payment.
 

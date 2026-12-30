@@ -1,9 +1,9 @@
-import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
+import { validateServiceReplayDecision } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import {
   decodeServiceEvaluatedCommandRow,
   EvaluatedServiceCommandSchema,
@@ -69,9 +69,14 @@ export const findEvaluatedCommand = Effect.fn(
   if (evaluatedCommand.serviceIndex !== serviceIndex) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }
+  yield* validateServiceReplayDecision(evaluatedCommand).pipe(
+    Effect.mapError(() =>
+      makeZerospinError('service-evaluated-command-invalid'),
+    ),
+  );
   if (
-    evaluatedCommand.serviceVersion === key.serviceVersion &&
-    !validOriginalAccess(evaluatedCommand)
+    evaluatedCommand.outcome._tag === 'Failure' &&
+    evaluatedCommand.operations.length !== 0
   ) {
     return yield* makeZerospinError('service-evaluated-command-invalid');
   }

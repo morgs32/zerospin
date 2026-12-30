@@ -1,18 +1,35 @@
 import { describe, expect, expectTypeOf, it } from '@effect/vitest';
 import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
+import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
+import {
+  makeAggregateSpec,
+  makeServiceSpec,
+} from '@zerospin/core/declaration/makeReleaseSpecs';
+import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
+import { projectModelSpec } from '@zerospin/core/system/project/projectModelSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import * as Schema from 'effect/Schema';
+import { assert, type Equals } from 'tsafe';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom’s registered Aggregate and Session Actor. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { invitationPublisherV1 } from '../src/zerospin/actors/invitationPublisherV1.ts';
+import { memberIdentity } from '../src/zerospin/memberIdentity.ts';
+import { teamAdminV1 } from '../src/zerospin/models/teamAdminV1.ts';
 import {
   teamInvitation,
   teamInvitationV1,
 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { team } from '../src/zerospin/team.ts';
+import { teamV1 } from '../src/zerospin/teamV1.ts';
+import { teamV2 } from '../src/zerospin/teamV2.ts';
+import { usersV1 } from '../src/zerospin/usersV1.ts';
+import { userV1 } from '../src/zerospin/userV1.ts';
+import { VerifiedEmailProviderLive } from '../src/zerospin/verifiedEmailProvider.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directoryPublisherCopyV1 } from './selection/directoryPublisherCopyV1.ts';
@@ -21,12 +38,16 @@ import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { exposed } from './selection/exposedProfileV1.ts';
+import { linkedNoteV1 } from './selection/linkedNoteV1.ts';
 import { memberProfilePublisherCopyV1 } from './selection/memberProfilePublisherCopyV1.ts';
 import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import {
   organizationAggregate,
   usersService,
 } from './selection/mutualDefinitions.ts';
+import { noteSearchV1 } from './selection/noteSearchV1.ts';
+import { noteV1 } from './selection/noteV1.ts';
+import { organization } from './selection/organizationV1.ts';
 import {
   profileService,
   users as registeredUsers,
@@ -35,6 +56,51 @@ import { subscribedOrganizationV3 } from './selection/subscribedOrganizationV3.t
 import { subscribedUsersV1 } from './selection/subscribedUsersV1.ts';
 
 describe('Whole Actor subscriptions', () => {
+  it.each(['copy', 'unchanged upgrade'])(
+    'preserves the Users pin in an Organization %s',
+    change => {
+      const release =
+        change === 'copy'
+          ? { ...organization }
+          : server.upgradeAggregate({ branchFrom: organization, version: 2 });
+      expect(makeAggregateSpec(release).subscriptions).toEqual({
+        memberProfilePublisher: {
+          serviceName: 'users',
+          serviceVersion: 1,
+          actorName: 'memberProfilePublisher',
+          actorVersion: 1,
+        },
+      });
+      const source = release.subscriptions.memberProfilePublisher;
+      expect(source.service).toBe(registeredUsers);
+      expect(source.actor).toBe(memberProfilePublisherV1);
+    },
+  );
+
+  it.each(['copy', 'unchanged upgrade'])(
+    'preserves the Team pin in a Search %s',
+    change => {
+      const release =
+        change === 'copy'
+          ? { ...directorySearchV1 }
+          : server.upgradeService({
+              branchFrom: directorySearchV1,
+              version: 2,
+            });
+      expect(makeServiceSpec(release).subscriptions).toEqual({
+        directoryPublisher: {
+          aggregateName: 'team',
+          aggregateVersion: 2,
+          actorName: 'directoryPublisher',
+          actorVersion: 1,
+        },
+      });
+      const source = release.subscriptions.directoryPublisher;
+      expect(source.aggregate).toBe(team);
+      expect(source.actor).toBe(directoryPublisherV1);
+    },
+  );
+
   it('composes mutually subscribed releases from standalone Actors', () => {
     const system = server.makeSystem({
       name: 'chatroom',
@@ -61,7 +127,12 @@ describe('Whole Actor subscriptions', () => {
         actorVersion: 1,
       },
     });
-    const directory = subscribedUsersV1.models;
+    expect(Object.keys(subscribedUsersV1.models)).toEqual(['profile']);
+    expect(Object.keys(subscribedOrganizationV3.models)).toEqual([
+      'membership',
+      'teamInvitation',
+    ]);
+    const directory = sdk.makeQueryDbVersion(subscribedUsersV1).models;
     expectTypeOf<keyof typeof directory>().toEqualTypeOf<
       'membership' | 'teamInvitation' | 'profile'
     >();
@@ -71,10 +142,132 @@ describe('Whole Actor subscriptions', () => {
     expect(directory.teamInvitation).toBe(
       directoryPublisherV1.exposedModels.teamInvitation,
     );
-    const { profile } = subscribedOrganizationV3.models;
+    const { profile } = sdk.makeQueryDbVersion(subscribedOrganizationV3).models;
     expectTypeOf<keyof typeof profile.attributes>().toEqualTypeOf<'username'>();
     expect(profile).toBe(memberProfilePublisherV1.exposedModels.profile);
     expect(Object.keys(profile.attributes)).toEqual(['username']);
+
+    const inventory = { membership: 1, teamInvitation: 1, profile: 1 };
+    const users = spec.services.users!;
+    const organization = spec.aggregates.organization!;
+    expect(users.releases[1]?.models).toEqual(inventory);
+    expect(organization.releases[3]?.models).toEqual(inventory);
+    const isolatedUsers = makeReleaseSpec(subscribedUsersV1);
+    const isolatedOrganization = makeReleaseSpec(subscribedOrganizationV3);
+    expect(isolatedUsers.models).toEqual(users.modelVersions);
+    expect(isolatedOrganization.models).toEqual(organization.modelVersions);
+    expect(isolatedUsers.models.teamInvitation?.[1]?.modelName).toBe(
+      'teamInvitation',
+    );
+    expect(isolatedOrganization.models.profile?.[1]?.attributes).toEqual([
+      'username',
+    ]);
+    expect(Schema.is(ReleaseSpecSchema)(isolatedUsers)).toBe(true);
+    expect(Schema.is(ReleaseSpecSchema)(isolatedOrganization)).toBe(true);
+  });
+
+  it('refuses an explicit trusted grant for generated subscription delivery', () => {
+    const isolated = makeReleaseSpec(subscribedUsersV1);
+    assert('service' in isolated);
+    const binding = { importSelection_directoryPublisher: 1 };
+    expect(isolated.service.contracts).toEqual(binding);
+    expect(isolated.service.trustedContracts).toEqual({});
+    const decode = Schema.decodeUnknownSync(ReleaseSpecSchema);
+    expect(() => decode(isolated)).not.toThrow();
+    Object.assign(isolated.service.trustedContracts, binding);
+    expect(() => decode(isolated)).toThrow(
+      'Subscription directoryPublisher requires its generated internal command',
+    );
+  });
+
+  it('rejects a query database mixing Service and Aggregate subscriptions', () => {
+    expect(() =>
+      sdk.makeQueryDbVersion({
+        models: {},
+        // @ts-expect-error One release cannot subscribe to both kinds of publisher.
+        subscriptions: {
+          ...organization.subscriptions,
+          ...directorySearchV1.subscriptions,
+        },
+      }),
+    ).toThrow(/^Subscriptions require exactly one publisher kind per release$/);
+  });
+
+  describe('References to a subscribed invitation', () => {
+    const invalid =
+      'Owned field note.invitationId cannot reference subscribed model teamInvitation';
+    const declarations = {
+      models: { note: linkedNoteV1 },
+      subscriptions: noteSearchV1.subscriptions,
+    };
+
+    it('rejects an owned foreign key on a Service release', () => {
+      expect(() =>
+        server.makeService({
+          definition: noteSearchV1.definition,
+          version: 1,
+          subscriptions: declarations.subscriptions,
+          // @ts-expect-error The referenced model must belong to the same owner.
+          models: declarations.models,
+        }),
+      ).toThrow(invalid);
+    });
+
+    it('rejects the foreign key when creating the resource schema', () => {
+      expect(() => makeResourceDbConfig(declarations)).toThrow(invalid);
+    });
+
+    it('rejects the foreign key when creating the query database', () => {
+      expect(() => sdk.makeQueryDbVersion(declarations)).toThrow(invalid);
+    });
+
+    it('allows the ID and rejects the foreign key in a Service Session', () => {
+      const session = {
+        identity: memberIdentity,
+        systemName: 'chatroom',
+        serviceName: 'search',
+        serviceVersion: 1,
+        actorName: 'reader',
+        actorVersion: 1,
+        sessionName: 'search',
+        aggregateModels: { teamInvitation: teamInvitationV1 },
+      };
+      expect(() =>
+        makeServiceSessionDefinition({
+          ...session,
+          models: { note: linkedNoteV1 },
+        }),
+      ).toThrow(invalid);
+      expect(
+        makeServiceSessionDefinition({ ...session, models: { note: noteV1 } })
+          .models.note,
+      ).toBe(noteV1);
+    });
+
+    it('allows the ID and rejects the foreign key in a ReleaseSpec', () => {
+      const spec = makeReleaseSpec(noteSearchV1);
+      expect(Schema.is(ReleaseSpecSchema)(spec)).toBe(true);
+      Object.assign(spec.models.note!, { 1: projectModelSpec(linkedNoteV1) });
+      expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(spec)).toThrow(
+        invalid,
+      );
+    });
+
+    it('allows the ID and rejects the foreign key in a SystemSpec', () => {
+      const system = server.makeSystem({
+        name: 'chatroom',
+        aggregates: { team: { releases: { 2: directoryTeamV2 } } },
+        services: { search: { releases: { 1: noteSearchV1 } } },
+      });
+      const spec = server.makeSystemSpec({ system });
+      expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+      Object.assign(spec.services.search!.modelVersions.note!, {
+        1: projectModelSpec(linkedNoteV1),
+      });
+      expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+        invalid,
+      );
+    });
   });
 
   it('refuses an Aggregate publisher that relays a subscribed profile', () => {
@@ -201,6 +394,29 @@ describe('Whole Actor subscriptions', () => {
     );
   });
 
+  it('requires the exposed model key to match the original model name', () => {
+    const actor = server.upgradeActor({
+      from: memberProfilePublisherV1,
+      db: memberProfilePublisherV1.db,
+      exposedModels: { profile: null, alias: exposed },
+    });
+    expect(() =>
+      server.upgradeAggregate({
+        rebuildFrom: organization,
+        version: 2,
+        subscriptions: {
+          memberProfilePublisher: {
+            service: registeredUsers,
+            version: 2,
+            actor,
+          },
+        },
+      }),
+    ).toThrow(
+      'Expected a canonical exposed model for memberProfilePublisher.alias',
+    );
+  });
+
   it('refuses the same model exposed by two Actors', () => {
     expect(() =>
       server.makeService({
@@ -316,6 +532,118 @@ describe('Whole Actor subscriptions', () => {
       }),
     ).toThrow(
       'Subscription admin requires a read-only Actor without user authentication',
+    );
+  });
+});
+
+describe('Explicit model ownership on upgrade', () => {
+  it.each([
+    ['teamAdmin', { teamInvitation: teamInvitationV1 }],
+    ['teamInvitation', { teamAdmin: teamAdminV1 }],
+  ] as const)('cannot adopt Team V2 without %s', (missing, models) => {
+    expect(() =>
+      server.upgradeAggregate({
+        rebuildFrom: teamV1,
+        version: 2,
+        models,
+        actors: teamV2.actors,
+        extensions: teamV2.extensions,
+        layer: VerifiedEmailProviderLive,
+      }),
+    ).toThrow(
+      `Extension acceptInvitation read model ${missing} is unavailable`,
+    );
+  });
+
+  it.each([
+    ['branchFrom', { branchFrom: organization }],
+    ['rebuildFrom', { rebuildFrom: organization }],
+  ] as const)(
+    '%s cannot retain profile through the Member read',
+    (_, predecessor) => {
+      const next = server.upgradeAggregate({
+        ...predecessor,
+        version: 2,
+        subscriptions: { memberProfilePublisher: null },
+      });
+      assert<Equals<Extract<'profile', keyof typeof next.models>, never>>();
+      expect(next.models).not.toHaveProperty('profile');
+      expect(() =>
+        server.makeSystem({
+          name: 'chatroom',
+          aggregates: {
+            organization: { releases: { 1: organization, 2: next } },
+          },
+          services: { users: { releases: { 1: profileService } } },
+        }),
+      ).toThrow('Aggregate organization@2 read model profile is unavailable');
+    },
+  );
+
+  it.each([
+    ['branchFrom', { branchFrom: usersV1 }],
+    ['rebuildFrom', { rebuildFrom: usersV1 }],
+  ] as const)(
+    '%s cannot retain teamInvitation through the Account read',
+    (_, predecessor) => {
+      const next = server.upgradeService({
+        ...predecessor,
+        version: 2,
+        subscriptions: { invitationPublisher: null },
+      });
+      assert<
+        Equals<Extract<'teamInvitation', keyof typeof next.models>, never>
+      >();
+      expect(next.models).not.toHaveProperty('teamInvitation');
+      expect(() =>
+        server.makeSystem({
+          name: 'chatroom',
+          aggregates: {
+            team: { releases: { 1: teamV1, 2: teamV2 } },
+            user: { releases: { 1: userV1 } },
+          },
+          services: { users: { releases: { 1: usersV1, 2: next } } },
+        }),
+      ).toThrow(
+        'Actor account database model teamInvitation must reference users@2',
+      );
+    },
+  );
+
+  it('checks a Service Actor read against the declared models', () => {
+    const empty = server.makeService({
+      definition: registeredUsers,
+      version: 1,
+      models: {},
+    });
+    const next = server.upgradeService({
+      branchFrom: empty,
+      version: 2,
+      actors: {
+        memberProfilePublisher: {
+          actor: memberProfilePublisherV1,
+          selections: db => {
+            assert<
+              Equals<
+                typeof db.models.profile,
+                typeof profileService.models.profile
+              >
+            >();
+            return {};
+          },
+        },
+      },
+    });
+    assert<Equals<Extract<'profile', keyof typeof next.models>, never>>();
+    expect(next.models).toEqual({});
+    expect(() =>
+      server.makeSystem({
+        name: 'chatroom',
+        aggregates: {},
+        services: { users: { releases: { 1: empty, 2: next } } },
+      }),
+    ).toThrow(
+      'Actor memberProfilePublisher database model profile must reference users@2',
     );
   });
 });

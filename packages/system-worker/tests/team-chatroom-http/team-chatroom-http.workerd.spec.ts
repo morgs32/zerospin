@@ -162,20 +162,9 @@ it.each([
 
 it('requires System to provide the sender before sending', async () => {
   // @ts-expect-error System must supply a sender.
-  const incomplete = directTeam.actors.system().sendMessage(forgedMessage);
+  const incomplete = directTeam.sendMessage(forgedMessage);
   expect(await Effect.runPromise(incomplete.pipe(Effect.flip))).toMatchObject({
     code: 'validate-command-payload-failed',
-  });
-  expect(fetch).not.toHaveBeenCalled();
-});
-
-it('rejects System assertions before sending', async () => {
-  const invalid = directTeam.actors
-    // @ts-expect-error No user facts are allowed for System.
-    .system(aliceFacts)
-    .addTeamMember({ userId: 'user_bob' });
-  expect(await Effect.runPromise(invalid.pipe(Effect.flip))).toMatchObject({
-    code: 'system-actor-facts-forbidden',
   });
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -245,8 +234,8 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
   const invitationId = 'inv_offer';
   const userId = aliceFacts.identity.userId;
   const users = system.services.users.releases[1];
-  const db = makeQueryDbVersion({ models: users.models });
-  const teamDb = makeQueryDbVersion({ models: teamV2.models });
+  const db = makeQueryDbVersion(users);
+  const teamDb = makeQueryDbVersion(teamV2);
   const release = { serviceName: 'users', serviceVersion: 1 };
   const offers = api.executeServiceQuery({
     ...release,
@@ -265,8 +254,8 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
     [otherTeamId, 'admin'],
     [teamId, 'member'],
   ] as const) {
-    const actors = instance.getAggregateApi(teamV2, aggregateId).actors;
-    const owner = actors.system();
+    const owner = instance.getAggregateApi(teamV2, aggregateId);
+    const { actors } = owner;
     expect(
       (await Effect.runPromise(owner.addTeamMember({ userId })))._tag,
     ).toBe('Success');
@@ -332,10 +321,8 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
       payload,
       serviceName,
       serviceVersion,
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
     },
   });
   expect(direct.result).toMatchObject({
@@ -502,7 +489,7 @@ it('serves ready copies only to current members of the addressed Team', async ()
     const outcome = await Effect.runPromise(
       instance
         .getAggregateApi(teamV2, aggregateId)
-        .actors.system()
+
         .addTeamMember({ userId }),
     );
     expect(outcome._tag).toBe('Success');
@@ -575,7 +562,7 @@ it('serves ready copies only to current members of the addressed Team', async ()
     expect(denied.headers.get('Cache-Control')).toBe('private, no-store');
   }
   const removed = await Effect.runPromise(
-    team.actors.system().removeTeamMember({ userId: 'user_alice' }),
+    team.removeTeamMember({ userId: 'user_alice' }),
   );
   expect(removed._tag).toBe('Success');
   const chain = Effect.runSync(
@@ -652,7 +639,7 @@ it('leaves the first HTTP send uncertain and creates no second message on explic
   const aggregateId = 'lost-reply';
   const team = instance.getAggregateApi(teamV2, aggregateId);
   const joined = await Effect.runPromise(
-    team.actors.system().addTeamMember({ userId: 'user_alice' }),
+    team.addTeamMember({ userId: 'user_alice' }),
   );
   expect(joined._tag).toBe('Success');
   const member = team.actors.member(aliceFacts);
@@ -725,9 +712,7 @@ it('continues a committed Team copy after the foreground caller disconnects', as
   const userId = 'user_alice';
   const assetId = 'held.txt';
   const messageId = 'msg_disconnect';
-  const joined = await Effect.runPromise(
-    team.actors.system().addTeamMember({ userId }),
-  );
+  const joined = await Effect.runPromise(team.addTeamMember({ userId }));
   expect(joined._tag).toBe('Success');
   const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
   expect(upload.status).toBe(201);
@@ -743,17 +728,15 @@ it('continues a committed Team copy after the foreground caller disconnects', as
   const { checking, release } = holdOwnershipRead(userId);
   // 1 — A pending attachment proves a committed send before loss of the caller.
   const command = {
-    kind: 'actor',
+    kind: 'system',
     origin: 'system',
-    actorName: 'system',
-    actorVersion: teamV2.actors.system.version,
     aggregateName: teamV2.name,
     aggregateVersion: teamV2.version,
     aggregateId,
     commandName: 'sendMessage',
     contractVersion: 2,
     payload: Effect.runSync(
-      encodePayload(teamV2.actors.system.contracts.sendMessage, {
+      encodePayload(teamV2.contracts.sendMessage, {
         version: 2,
         payload: {
           messageId,
@@ -816,9 +799,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
   const userId = 'user_alice';
   const assetId = 'before-departure';
   const team = instance.getAggregateApi(teamV2, teamId);
-  const joined = await Effect.runPromise(
-    team.actors.system().addTeamMember({ userId }),
-  );
+  const joined = await Effect.runPromise(team.addTeamMember({ userId }));
   expect(joined._tag).toBe('Success');
   const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
   expect(upload.status).toBe(201);
@@ -826,7 +807,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
   const { checking, release } = holdOwnershipRead(userId);
   const messageId = 'msg_departure';
   const sent = Effect.runPromise(
-    team.actors.system().sendMessage({
+    team.sendMessage({
       messageId,
       senderUserId: userId,
       body: 'Before leaving',
@@ -839,9 +820,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
       team.queries.welcomeAttachments({ messageId }),
     );
     expect(result).toMatchObject({ success: [{ assetId, status: 'pending' }] });
-    const removed = await Effect.runPromise(
-      team.actors.system().removeTeamMember({ userId }),
-    );
+    const removed = await Effect.runPromise(team.removeTeamMember({ userId }));
     expect(removed._tag).toBe('Success');
   } finally {
     release();
@@ -916,7 +895,6 @@ it('reports the failed welcome file after foreground continuations and retains t
       row => row.commandName === 'sendMessage',
     );
     expect(sent).toMatchObject({
-      actorName: 'system',
       contractVersion: 2,
       outcome: { _tag: 'Success' },
     });
@@ -989,7 +967,7 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
   const membership = await Effect.runPromise(
     instance
       .getAggregateApi(teamV2, aggregateId)
-      .actors.system()
+
       .addTeamMember({ userId: 'user_alice' }),
   );
   expect(membership._tag).toBe('Success');
@@ -1200,8 +1178,8 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
   });
 
   const { team, binding } = invitationSubscription('new-team');
-  const actors = instance.getAggregateApi(teamV2, team.aggregateId).actors;
-  const owner = actors.system();
+  const owner = instance.getAggregateApi(teamV2, team.aggregateId);
+  const { actors } = owner;
   const userId = aliceFacts.identity.userId;
   expect((await Effect.runPromise(owner.addTeamMember({ userId })))._tag).toBe(
     'Success',
@@ -1241,7 +1219,7 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
   );
   expect(offered._tag).toBe('Success');
   const users = system.services.users.releases[1];
-  const db = makeQueryDbVersion({ models: users.models });
+  const db = makeQueryDbVersion(users);
   const offers = api.executeServiceQuery({
     serviceName: 'users',
     serviceVersion: 1,

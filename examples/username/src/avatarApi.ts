@@ -154,7 +154,7 @@ async function uploadAvatar(
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const sha256 = hex(digest);
   const objectKey = 'avatars/' + id;
-  const assets = api.getServiceApi(assetsV1).actors.system();
+  const assets = api.getServiceApi(assetsV1);
   const reservation = await callApi(
     assets.reserveAsset({
       assetId: id,
@@ -192,9 +192,7 @@ async function uploadAvatar(
   if (ready._tag === 'Failure') {
     return new Response(ready.failure.message, { status: 503 });
   }
-  const selected = await callApi(
-    user.actors.system().setAvatar({ assetId: id }),
-  );
+  const selected = await callApi(user.setAvatar({ assetId: id }));
   if (selected instanceof Response) return selected;
   if (selected._tag === 'Failure') {
     return new Response(selected.failure.message, { status: 503 });

@@ -87,6 +87,7 @@ describe('Agent-only contracts', () => {
                   deliveryState: 'pending',
                   providerReference: null,
                   failureMessage: null,
+                  continuationCommandId: null,
                 },
               });
             }),
@@ -134,9 +135,7 @@ describe('Agent-only contracts', () => {
       reason: 'System command',
       command: {
         ...serviceCommand,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
       },
     },
@@ -203,9 +202,7 @@ describe('Agent-only contracts', () => {
     expect(
       known({
         ...serviceCommand,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
       }),
     ).toBe(false);
@@ -450,13 +447,14 @@ describe('Portable extension sources', () => {
   const owner = makeService({
     definition: defineService({ name: 'promotion' }),
     version: 1,
-    models: {},
+    models: { receipt: receiptV1 },
     contracts: { release },
     extensions: {
       release: makeServiceContractExtension(release, {
         models: {},
-        operations: {},
-        program: () => Effect.void,
+        operations: { delete: receiptV1.operations.delete },
+        program: ({ operations }) =>
+          operations.delete({ resourceId: 'rcp_abandoned' }),
       }),
     },
   });
@@ -465,8 +463,7 @@ describe('Portable extension sources', () => {
   const continuation = { commandName: 'release', version: 1 };
   const external = {
     responseJsonSchema: {},
-    onSuccess: continuation,
-    onFailure: continuation,
+    continuation,
   };
 
   it('accepts an ordinary source', () => {
@@ -484,7 +481,7 @@ describe('Portable extension sources', () => {
   ])('rejects a $name in ReleaseSpec', ({ versions }) => {
     const invalid = { ...spec, contracts: { release: versions } };
     expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
-      /Extension source.*ordinary/,
+      'Extension source must match an exact ordinary contract in its owner release',
     );
   });
 
@@ -493,7 +490,7 @@ describe('Portable extension sources', () => {
     if (!('service' in invalid)) throw new Error('Expected a Service release');
     Reflect.set(invalid.service.contracts, 'release', 2);
     expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
-      /Extension source.*ordinary/,
+      'Extension source must match an exact ordinary contract in its owner release',
     );
   });
 });
@@ -520,10 +517,57 @@ describe('Agent-only owner declarations', () => {
     makeSystemSpec({ system }),
   );
 
-  it('registers the current version in the owner inventory', () => {
+  it('registers the current version for execution without an explicit grant', () => {
+    expect(owner.contracts).not.toHaveProperty('release');
+    expect(owner.scheduled.release).toBe(release);
+    expect(local).toHaveProperty('service.contracts.release', 2);
+    expect(local).not.toHaveProperty('service.trustedContracts.release');
     expect(spec.services.promotion!.releases[1]!.contracts).toEqual({
       release: 2,
     });
+    expect(spec.services.promotion!.releases[1]).not.toHaveProperty(
+      'trustedContracts.release',
+    );
+  });
+
+  it.each([
+    {
+      name: 'a trusted patch with a scheduled implementation',
+      patch: { contracts: { release } },
+      error: 'Agent-only implementations must be patched in scheduled',
+    },
+    {
+      name: 'a scheduled patch with an ordinary implementation',
+      patch: {
+        scheduled: {
+          release: makeContract({
+            definition: releaseService,
+            version: 1,
+            payload: {},
+          }),
+        },
+      },
+      error: 'Scheduled registrations require an Agent-only contract',
+    },
+  ])('refuses $name', ({ patch, error }) => {
+    expect(() =>
+      Reflect.apply(upgradeService, undefined, [
+        {
+          branchFrom: owner,
+          version: 2,
+          ...patch,
+        },
+      ]),
+    ).toThrow(error);
+  });
+
+  it('refuses a portable trusted grant for a scheduled implementation', () => {
+    const invalid = structuredClone(local);
+    if (!('service' in invalid)) throw new Error('Expected a Service release');
+    Reflect.set(invalid.service.trustedContracts, 'release', 2);
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
+      'Trusted contract grant requires an ordinary invocation contract',
+    );
   });
 
   it.each([
@@ -538,7 +582,12 @@ describe('Agent-only owner declarations', () => {
   });
 
   const extensions = {
-    release: { sourceVersion: 2, models: {}, operations: [] },
+    release: {
+      sourceVersion: 2,
+      models: {},
+      operations: [],
+      commandOperations: {},
+    },
   };
   it('rejects an Agent-only extension source in SystemSpec', () => {
     const invalid = structuredClone(spec);
@@ -548,7 +597,7 @@ describe('Agent-only owner declarations', () => {
       extensions,
     );
     expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(invalid)).toThrow(
-      /Extension source.*ordinary/,
+      'Extension source must match an exact ordinary contract in its owner release',
     );
   });
 
@@ -557,7 +606,7 @@ describe('Agent-only owner declarations', () => {
     if (!('service' in invalid)) throw new Error('Expected a Service release');
     Reflect.set(invalid.service, 'extensions', extensions);
     expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
-      /Extension source.*ordinary/,
+      'Extension source must match an exact ordinary contract in its owner release',
     );
   });
 
@@ -580,8 +629,7 @@ describe('Agent-only owner declarations', () => {
       key: 'external',
       value: {
         responseJsonSchema: {},
-        onSuccess: continuation,
-        onFailure: continuation,
+        continuation,
       },
     },
   ])('rejects incompatible $key in ReleaseSpec', ({ key, value }) => {
@@ -592,22 +640,53 @@ describe('Agent-only owner declarations', () => {
     );
   });
 
-  it.each([
-    {
-      name: 'switching an ordinary command to Agent-only',
-      firstContract: makeContract({
+  it('requires a new name when a Service switches from ordinary to Agent-only', () => {
+    const ordinary = makeContract({
+      definition: releaseService,
+      version: 1,
+      payload: {},
+      operations: { delete: receiptV1.operations.delete },
+      program: ({ operations }) =>
+        operations.delete({ resourceId: 'rcp_released' }),
+    });
+    const first = makeService({
+      definition: promotion,
+      version: 1,
+      models: { receipt: receiptV1 },
+      contracts: { release: ordinary },
+    });
+    const scheduled = {
+      release: makeContract({
         definition: releaseService,
-        version: 1,
-        payload: {},
+        version: 2,
+        resource,
       }),
-      error: /new contract name/,
-    },
-    {
-      name: 'restarting the Agent-only lineage',
-      firstContract: makeContract({ definition: releaseService, ...initial }),
-      error: /disconnected/i,
-    },
-  ])('rejects $name across Service releases', ({ firstContract, error }) => {
+    };
+    expect(() =>
+      upgradeService({
+        branchFrom: first,
+        version: 2,
+        scheduled,
+      }),
+    ).toThrow('Contract "release" cannot be both trusted and scheduled');
+    expect(() =>
+      upgradeService({
+        branchFrom: first,
+        version: 2,
+        contracts: { release: null },
+        scheduled,
+      }),
+    ).toThrow(
+      'Cannot replace replay contract release with a different execution kind',
+    );
+    expect(ordinary.next).toBeUndefined();
+  });
+
+  it('rejects restarting the Agent-only lineage across Service releases', () => {
+    const firstContract = makeContract({
+      definition: releaseService,
+      ...initial,
+    });
     const first = makeService({
       definition: promotion,
       version: 1,
@@ -615,10 +694,9 @@ describe('Agent-only owner declarations', () => {
       contracts: { release: firstContract },
     });
     const second = upgradeService({
-      version: 2,
-      models: {},
       branchFrom: first,
-      contracts: {
+      version: 2,
+      scheduled: {
         release: makeContract({
           definition: releaseService,
           version: 2,
@@ -632,7 +710,7 @@ describe('Agent-only owner declarations', () => {
         aggregates: {},
         services: { promotion: { releases: { 1: first, 2: second } } },
       }),
-    ).toThrow(error);
+    ).toThrow(/disconnected/i);
     expect(firstContract.next).toBeUndefined();
   });
 
@@ -651,7 +729,7 @@ describe('Agent-only owner declarations', () => {
       version: 2,
       actors: {},
       branchFrom: first,
-      contracts: {
+      scheduled: {
         release: makeContract({
           definition,
           version: 2,
@@ -693,22 +771,34 @@ it('patches operations and failures by key without mutating the earlier contract
   expect(send.failures).toEqual({ stale });
 });
 
-it('refuses unknown removals and removal of an active grant from inventory', () => {
+it('refuses to remove declarations the release did not grant', () => {
+  const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
   const deliver = makeContract({
     definition: defineServiceContract('deliver'),
     version: 1,
     payload: {},
+    operations: { update: receiptV1.operations.update },
+    program: ({ operations }) =>
+      operations.update({
+        resourceId: 'rcp_mail',
+        attributes: { deliveryState: 'sent' },
+      }),
   });
   const owner = makeService({
     definition: defineService({ name: 'mail' }),
     version: 1,
-    models: {},
+    models: db.models,
     actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
+      operator: makeActor({
+        definition: defineServiceActor({ name: 'operator' }),
         version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
+        db,
+        selections: { receipt: db.findMany(receiptV1) },
+        authentication: {
+          identity: makeIdentity({ userId: primitives.text() }),
+          credentialsSchema: Schema.String,
+          authenticate: () => Effect.die('unused'),
+        },
         contracts: { deliver },
       }),
     },
@@ -719,17 +809,15 @@ it('refuses unknown removals and removal of an active grant from inventory', () 
     ]),
   ).toThrow('Cannot remove unknown declaration "missing"');
   expect(() =>
-    upgradeService({
-      branchFrom: owner,
-      version: 2,
-      contracts: { deliver: null },
-    }),
-  ).toThrow('Cannot remove granted contract "deliver"');
-  expect(owner.actors.system.contracts.deliver).toBe(deliver);
-  expect(owner.contracts.deliver).toBe(deliver);
+    Reflect.apply(upgradeService, undefined, [
+      { branchFrom: owner, version: 2, contracts: { deliver: null } },
+    ]),
+  ).toThrow('Cannot remove unknown declaration "deliver"');
+  expect(owner.contracts).not.toHaveProperty('deliver');
+  expect(owner.actors.operator.contracts.deliver).toBe(deliver);
 });
 
-it('requires a replacement program when a recorded operation is withdrawn', () => {
+it('replaces a program and its declared operation together', () => {
   const send = makeContract({
     definition: defineServiceContract('deliver'),
     version: 1,
@@ -743,25 +831,25 @@ it('requires a replacement program when a recorded operation is withdrawn', () =
           deliveryState: 'pending',
           providerReference: null,
           failureMessage: null,
+          continuationCommandId: null,
         },
       }),
   });
-  expect(() =>
-    upgradeContract({ from: send, version: 2, operations: { create: null } }),
-  ).toThrow('Inherited program on deliver requires operation create');
-  expect(send.next).toBeUndefined();
-  expect(send.operations.create).toBe(receiptV1.operations.create);
   const next = upgradeContract({
     from: send,
     version: 2,
-    operations: { create: null },
-    program: () => Effect.void,
+    operations: { create: null, update: receiptV1.operations.update },
+    program: ({ operations }) =>
+      operations.update({
+        resourceId: 'rcp_1',
+        attributes: { deliveryState: 'pending' },
+      }),
   });
-  expect(next.operations).toEqual({});
+  expect(next.operations).toEqual({ update: receiptV1.operations.update });
   expect(next.previous).toBe(send);
 });
 
-it('requires replacement callbacks before withdrawing a failure', () => {
+it('replaces callbacks and their declared failure together', () => {
   const stale = ContractError.schema({ code: 'stale' });
   const reserve = makeContract({
     definition: defineServiceContract('reserve'),
@@ -771,20 +859,6 @@ it('requires replacement callbacks before withdrawing a failure', () => {
     guard: ({ failures }) => Effect.fail(failures.stale.make()),
     program: ({ failures }) => Effect.fail(failures.stale.make()),
   });
-  expect(() =>
-    upgradeContract({ from: reserve, version: 2, failures: { stale: null } }),
-  ).toThrow('Inherited guard on reserve requires failure stale');
-  expect(reserve.next).toBeUndefined();
-  expect(() =>
-    upgradeContract({
-      from: reserve,
-      version: 2,
-      failures: { stale: null },
-      guard: () => Effect.void,
-    }),
-  ).toThrow('Inherited program on reserve requires failure stale');
-  expect(reserve.next).toBeUndefined();
-  expect(reserve.failures.stale).toBe(stale);
   const next = upgradeContract({
     from: reserve,
     version: 2,
@@ -795,7 +869,7 @@ it('requires replacement callbacks before withdrawing a failure', () => {
   expect(next.failures).toEqual({});
 });
 
-it('rejects an inherited Service guard after removing its grant or a required failure', () => {
+it('checks inherited Service guard inputs and retains the guard after withdrawal', () => {
   const stale = ContractError.schema({ code: 'stale' });
   const reserve = makeContract({
     definition: defineServiceContract('reserve'),
@@ -830,24 +904,13 @@ it('rejects an inherited Service guard after removing its grant or a required fa
   ).toThrow(
     'Inherited guard reader.reserve requires its original failure stale',
   );
-  const deprecated = upgradeActor({
-    from: reader,
-    deprecated: { contracts: { reserve } },
-  });
-  expect(deprecated.guards.reserve).toBe(guard);
-  expect(() =>
-    upgradeActor({
-      from: deprecated,
-      deprecated: { contracts: { reserve: null } },
-    }),
-  ).toThrow('Inherited guard reader.reserve requires its original grant');
   const withdrawn = upgradeActor({
-    from: deprecated,
-    deprecated: { contracts: { reserve: null } },
-    guards: { reserve: null },
+    from: reader,
+    contracts: { reserve: null },
   });
-  expect(withdrawn.guards).toEqual({});
+  expect(withdrawn.guards.reserve).toBe(guard);
   expect(withdrawn.contracts).toEqual({});
+  expect(withdrawn.historicalContracts.reserve).toBe(reserve);
   expect(reader.guards.reserve).toBe(guard);
   expect(reader.contracts.reserve).toBe(reserve);
 });

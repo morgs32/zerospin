@@ -8,7 +8,6 @@ import type { IOperationDefinitions } from '../contracts/operationDefinition.ts'
 import type {
   IContractRelease,
   IInferContractExecutionRequirements,
-  IInferContractOperations,
 } from '../contracts/types.ts';
 import type { MonotonicFactory } from '../services/MonotonicFactory.ts';
 import type { System } from '../system/System.ts';
@@ -31,35 +30,34 @@ type ICallbackServices<CALLBACK> = CALLBACK extends (
   ? R
   : never;
 
-type IContinuationServices<DECLARATION> = DECLARATION extends {
-  readonly onSuccess?: { readonly payload: infer SUCCESS };
-  readonly onFailure?: { readonly payload: infer FAILURE };
-}
-  ? ICallbackServices<SUCCESS> | ICallbackServices<FAILURE>
-  : never;
-
 export type IOwnerContractRequirements<CONTRACTS> = {
   [K in keyof CONTRACTS]-?: CONTRACTS[K] extends {
     readonly external: infer EXTERNAL extends { readonly request: unknown };
   }
-    ? IRequiredOwnerServices<ICallbackServices<EXTERNAL['request']>>
+    ?
+        | IRequiredOwnerServices<ICallbackServices<EXTERNAL['request']>>
+        | (EXTERNAL extends { readonly continuation?: infer CONTINUATION }
+            ? IOwnerContractRequirements<{
+                continuation: NonNullable<CONTINUATION>;
+              }>
+            : never)
     : CONTRACTS[K] extends IContractRelease
       ?
           | IRequiredOwnerServices<
               IInferContractExecutionRequirements<CONTRACTS[K]>
             >
-          | IRequiredOwnerServices<
-              IContinuationServices<IInferContractOperations<CONTRACTS[K]>>
-            >
+          | IOwnerOperationRequirements<CONTRACTS[K]['operations']>
       : never;
 }[keyof CONTRACTS];
 
 export type IOwnerOperationRequirements<
   OPERATIONS extends IOperationDefinitions,
 > = {
-  [K in keyof OPERATIONS]-?: IRequiredOwnerServices<
-    IContinuationServices<OPERATIONS[K]['schema']['Type']>
-  >;
+  [K in keyof OPERATIONS]-?: OPERATIONS[K] extends {
+    readonly continuation?: infer CONTINUATION;
+  }
+    ? IOwnerContractRequirements<{ continuation: NonNullable<CONTINUATION> }>
+    : never;
 }[keyof OPERATIONS];
 
 type IActorGuardRequirements<ACTOR> = ACTOR extends {
@@ -87,7 +85,7 @@ export type IOwnerActorRequirements<
     | IRequiredOwnerServices<NonNullable<ACTORS[K]['__authorizeRequirements']>>
     | IActorGuardRequirements<ACTORS[K]>
     | IOwnerContractRequirements<ACTORS[K]['contracts']>
-    | (ACTORS[K] extends { deprecated: { contracts: infer C } }
+    | (ACTORS[K] extends { historicalContracts: infer C }
         ? IOwnerContractRequirements<C>
         : never);
 }[keyof ACTORS];

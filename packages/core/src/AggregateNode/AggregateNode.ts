@@ -225,7 +225,7 @@ export class AggregateNode {
     const restored = await rebuildConnectedReadTablesTx({
       db: this.db,
       tables: this.storage.tables,
-      models: this.sessionDefinition.models,
+      sessionDefinition: this.sessionDefinition,
       definitions: this.storage.readTableDefinitions,
       projection: this.projection,
       nodeId: metadata.nodeId,
@@ -620,7 +620,7 @@ export class AggregateNode {
               nodeTables: this.nodeTables,
               db: this.db,
               definition: this.definition,
-              models: this.sessionDefinition.models,
+              sessionDefinition: this.sessionDefinition,
               tables: this.storage.tables,
               command,
             });

@@ -1,4 +1,5 @@
 import '@zerospin/server-only';
+import type { IContinuationRelease } from '../continuation.ts';
 import {
   isAggregateExternalContractDefinition,
   type IAggregateExternalContractDefinition,
@@ -24,11 +25,15 @@ type IExternalRelease<
   ? IAggregateContractRelease<CONTRACT>
   : IServiceContractRelease<CONTRACT>;
 
-/** Bind a portable external declaration to its request and ordinary continuations. */
+/** Bind a portable external declaration to its request and its private continuation. */
 export function makeExternalContract<
   const DEFINITION extends IExternalContractDefinition['definition'],
-  const SUCCESS extends IExternalRelease<DEFINITION>,
-  const FAILURE extends IExternalRelease<DEFINITION>,
+  const CONTINUATION extends
+    | (IContinuationRelease &
+        IExternalRelease<DEFINITION> & {
+          readonly continues: NoInfer<DEFINITION>;
+        })
+    | undefined = undefined,
   SERVICES = never,
   const DEPENDENCIES extends IServiceApiDependencies = {},
 >(
@@ -38,8 +43,7 @@ export function makeExternalContract<
       : unknown,
     DEFINITION['payload'],
     DEFINITION['response'],
-    SUCCESS,
-    FAILURE,
+    CONTINUATION,
     SERVICES,
     DEPENDENCIES
   >,
@@ -53,13 +57,13 @@ export function makeExternalContract<
     >,
     'external'
   > & {
+    readonly continues?: never;
     readonly external: {
       readonly serviceApis?: DEPENDENCIES;
       readonly definition: DEFINITION;
       readonly response: DEFINITION['response'];
       readonly request: typeof props.request;
-      readonly onSuccess: typeof props.onSuccess;
-      readonly onFailure: typeof props.onFailure;
+      readonly continuation?: NonNullable<CONTINUATION>;
     };
   }
 >;
@@ -68,7 +72,7 @@ export function makeExternalContract({
   ...implementation
 }: Pick<
   IExternalContractDefinition,
-  'definition' | 'serviceApis' | 'request' | 'onSuccess' | 'onFailure'
+  'definition' | 'serviceApis' | 'request' | 'continuation'
 >): unknown {
   if (
     !isAggregateExternalContractDefinition(definition) &&

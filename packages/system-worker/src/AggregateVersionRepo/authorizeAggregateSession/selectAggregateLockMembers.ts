@@ -2,6 +2,7 @@ import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { validateContractModels } from '@zerospin/core/declaration/validateActorContracts';
 import { assertValidModels } from '@zerospin/core/models/assertValidModels';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
@@ -51,9 +52,11 @@ export const selectAggregateLockMembers = Effect.fn(
       }),
     ),
   );
+  const { serviceModels } = resolveModels(aggregateRelease);
   yield* Effect.try({
     try: () =>
       assertValidModels({
+        serviceModels,
         models,
         projected: true,
         context: `Aggregate session ${lock.sessionName}`,
@@ -99,5 +102,5 @@ export const selectAggregateLockMembers = Effect.fn(
       }),
     ),
   );
-  return { models, contracts };
+  return { models, contracts, serviceModels };
 });

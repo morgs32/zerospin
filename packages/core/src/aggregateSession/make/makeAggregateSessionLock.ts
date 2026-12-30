@@ -1,13 +1,12 @@
 import { encodeShape } from '@zerospin/shapes';
 
 import { compileIdentityBindings } from '../../declaration/validateActorContracts.ts';
-import { isSubscribed } from '../../models/selectionModels.ts';
 import {
   projectSessionContracts,
   projectSessionModels,
+  projectSessionSourceNames,
 } from '../../system/project/projectSessionFacts.ts';
 import type { IAggregateSessionLock } from '../AggregateSessionLockSchema.ts';
-import { getAggregateSessionModels } from '../executionDefinition.ts';
 import type { IAggregateSessionDefinition } from '../types.ts';
 
 export const makeAggregateSessionLock = (
@@ -15,12 +14,12 @@ export const makeAggregateSessionLock = (
     IAggregateSessionDefinition,
     'systemName' | 'identityBindings'
   >,
-  storageModels = getAggregateSessionModels(sessionDefinition),
 ): IAggregateSessionLock => {
-  const models = getAggregateSessionModels(sessionDefinition);
-  const serviceModels = Object.keys(models)
-    .filter(name => isSubscribed(storageModels, name))
-    .sort();
+  const { models } = sessionDefinition;
+  const serviceModels = projectSessionSourceNames(
+    models,
+    sessionDefinition.serviceModels,
+  );
   return {
     ...(serviceModels.length ? { serviceModels } : {}),
     aggregateName: sessionDefinition.aggregateName,

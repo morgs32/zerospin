@@ -9,6 +9,6 @@ export const paymentResource = defineModel({
 export const payment = makeModel({
   definition: paymentResource,
   version: 1,
-  attributes: { decision: primitives.text() },
+  attributes: { decision: primitives.text(), commandId: primitives.text() },
   indexes: [],
 });

@@ -1,4 +1,32 @@
+import * as Cause from 'effect/Cause';
+import * as Context from 'effect/Context';
+import * as Effect from 'effect/Effect';
+
 import { RowChanges, transactionRows } from './rowChanges.ts';
+
+const reportReadFailure = Symbol('reportReadFailure');
+const storedReadFailure = Context.Service<true>(
+  '@zerospin/core/StoredReadFailure',
+);
+
+export function isStoredReadFailure(reason: Cause.Die): boolean {
+  return reason.annotations.has(storedReadFailure.key);
+}
+
+/** Keep the original defect and report caught read failures to the transaction. */
+export function readStoredRows<A>(db: object, read: () => A): Effect.Effect<A> {
+  return Effect.suspend(() => {
+    try {
+      return Effect.succeed(read());
+    } catch (cause) {
+      const report: unknown = Reflect.get(db, reportReadFailure);
+      if (typeof report === 'function') report(cause);
+      return Effect.failCause(
+        Cause.annotate(Cause.die(cause), Context.make(storedReadFailure, true)),
+      );
+    }
+  });
+}
 
 const queryMethods = [
   'getSQL',
@@ -27,6 +55,10 @@ export function fenceTransaction<TX extends object>(
   changes?: RowChanges,
 ) {
   let open = true;
+  let failedRead: { cause: unknown } | undefined;
+  const report = (cause: unknown) => {
+    failedRead ??= { cause };
+  };
   const proxies = new WeakMap<object, object>();
   const wrap = (value: unknown, queryRecord = false): unknown => {
     if (
@@ -51,6 +83,7 @@ export function fenceTransaction<TX extends object>(
   };
   const handler: ProxyHandler<object> = {
     get(source, key) {
+      if (key === reportReadFailure) return report;
       if (key === transactionRows && changes) return changes;
       const member: unknown = Reflect.get(source, key, source);
       if (typeof member !== 'function') return wrap(member, key === 'query');
@@ -84,6 +117,10 @@ export function fenceTransaction<TX extends object>(
   proxies.set(transaction, tx);
   return {
     tx,
+    verifyReads() {
+      // oxlint-disable-next-line eslint/no-throw-literal -- Rethrow the first read failure outside authored code.
+      if (failedRead) throw failedRead.cause;
+    },
     close() {
       open = false;
     },

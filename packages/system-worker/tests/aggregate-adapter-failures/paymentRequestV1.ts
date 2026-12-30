@@ -6,8 +6,7 @@ import * as Effect from 'effect/Effect';
 
 import { PaymentProvider } from './paymentLayer.ts';
 import { paymentRequest } from './paymentRequestDefinitionV1.ts';
-import { recordPaymentV2 } from './recordPaymentV2.ts';
-import { reviewPayment } from './reviewPaymentV1.ts';
+import { recordPayment } from './recordPaymentV1.ts';
 
 export const paymentRequestV1 = makeExternalContract({
   definition: paymentRequest,
@@ -27,30 +26,10 @@ export const paymentRequestV1 = makeExternalContract({
     yield* Effect.promise(() =>
       env.PINNED_PROVIDER.put('provider/' + crypto.randomUUID(), ''),
     );
-    if (
-      payload.paymentId === 'pay_review' ||
-      payload.paymentId === 'pay_review_mapper_failure'
-    ) {
+    if (payload.paymentId === 'pay_review') {
       return yield* makeZerospinError('payment-provider-unavailable');
     }
     return 'declined' as const;
   }),
-  onSuccess: {
-    contract: recordPaymentV2,
-    payload: ({ payload, response }) => {
-      if (payload.paymentId === 'pay_mapper_failure') {
-        throw new Error('Payment continuation mapper threw');
-      }
-      return { paymentId: payload.paymentId, providerDecision: response };
-    },
-  },
-  onFailure: {
-    contract: reviewPayment,
-    payload: ({ payload, failure }) => {
-      if (payload.paymentId === 'pay_review_mapper_failure') {
-        throw new Error('Review continuation mapper threw');
-      }
-      return { paymentId: payload.paymentId, reason: failure.code };
-    },
-  },
+  continuation: recordPayment,
 });

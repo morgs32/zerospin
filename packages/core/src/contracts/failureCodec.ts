@@ -16,8 +16,8 @@ import * as Schema from 'effect/Schema';
 
 import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
 
+import { commandRefusalCodes } from './commandRefusalCodes.ts';
 import { getFailuresCodec } from './failures.ts';
-import { modelOperationConflictCodes } from './modelOperationConflictCodes.ts';
 import type { IContractRelease, IInferFailure } from './types.ts';
 
 /** Codec execution cannot borrow services from the caller's runtime. */
@@ -44,7 +44,7 @@ export const encodeFailure = (
     ? encodeError(failure)
     : encodeBusinessFailure(contract, failure);
 
-/** A single declared refusal or model conflict settles the command. Preserve all other causes for retry. */
+/** Only an ordinary command can settle a declared refusal, authored failure or model conflict. */
 export function encodeCommandRefusal<E>(props: {
   contract: IContractRelease;
   cause: Cause.Cause<E>;
@@ -57,7 +57,7 @@ export function encodeCommandRefusal<E>(props: {
     !Cause.isFailReason(reason) ||
     !isZerospinError(reason.error) ||
     (!('scope' in reason.error) &&
-      !modelOperationConflictCodes.includes(reason.error.code))
+      !commandRefusalCodes.includes(reason.error.code))
   ) {
     return Effect.failCause(cause);
   }

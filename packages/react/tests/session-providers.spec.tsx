@@ -17,6 +17,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import type { IAnyOperation } from '@zerospin/core/contracts/types';
 import { makeTx, rehearse } from '@zerospin/core/drizzle/make/makeTx';
+import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
@@ -40,7 +41,13 @@ import {
   useSession,
   useSessionState,
 } from '@zerospin/react';
-import { defineModel, makeModel, primitives, RowNotFound } from '@zerospin/sdk';
+import {
+  defineModel,
+  makeModel,
+  primitives,
+  RowNotFound,
+  whereSource,
+} from '@zerospin/sdk';
 import { CuidFactory } from '@zerospin/shapes';
 import { eq } from 'drizzle-orm';
 import * as Context from 'effect/Context';
@@ -52,7 +59,12 @@ import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { draftV1 } from '../../core/tests/fixtures/recovery/draftV1.ts';
 import { openReplica } from '../../core/tests/nodeDb.ts';
+
+import { directorySession } from './directorySession.ts';
+import { memberV1 } from './memberV1.ts';
+import { subscribedDraftsSession } from './subscribedDraftsSession.ts';
 
 const connected = vi.hoisted(() => vi.fn(construct));
 
@@ -290,29 +302,20 @@ const room = makeModel({
   indexes: [],
 });
 
-const member = makeModel({
-  definition: defineModel({ name: 'member', abbreviation: 'mem' }),
-  version: 1,
-  attributes: {
-    userId: primitives.text(),
-    role: primitives.text({ nullable: true }),
-  },
-  indexes: [],
-});
+function readyStore(db: ISqliteDrizzleDb) {
+  return createStore(() => ({
+    status: 'ready' as const,
+    failure: null,
+    initialized: { db },
+  }));
+}
 
 function openMembers() {
   return Effect.gen(function* () {
-    const models = { member, room };
+    const models = { member: memberV1, room };
     const read = vi.fn();
     const { db, config } = yield* openTestDb(models);
-    const session = {
-      models,
-      store: createStore(() => ({
-        status: 'ready' as const,
-        failure: null,
-        initialized: { db },
-      })),
-    };
+    const session = { models, store: readyStore(db) };
     function Member({ userId }: { userId: string }) {
       const { data } = useLiveQuery({
         session,
@@ -320,12 +323,12 @@ function openMembers() {
         query: (db, key) =>
           Effect.gen(function* () {
             read(key);
-            db.findMany(member); // Constructing a read alone tracks nothing.
+            db.findMany(memberV1); // Constructing a read alone tracks nothing.
             const where = {
               userId: { eq: key },
               NOT: { role: { OR: ['reader', 'guest'] } },
             };
-            const row = yield* db.findFirst(member, { where });
+            const row = yield* db.findFirst(memberV1, { where });
             return row?.role ?? 'missing';
           }),
       });
@@ -339,7 +342,7 @@ const write = makeTx('changeMember')(function* (tx, operation: IAnyOperation) {
   yield* applyOperationTx({ tx, operation, appliedAt: new Date(0) });
 });
 const row = {
-  model: member,
+  model: memberV1,
   modelVersion: 1,
   resourceId: 'mem_one',
 } as const;
@@ -357,6 +360,90 @@ const updateBob = (role: string | null) =>
   ({ ...row, operationName: 'update', body: bobRole(role) }) as const;
 
 describe('React live queries', () => {
+  it.effect.each(['Service Session', 'direct models'] as const)(
+    'useLiveQuery returns the selected Aggregate’s member through %s',
+    source =>
+      Effect.gen(function* () {
+        const { models, aggregateModels } = directorySession;
+        const { db } = yield* openTestDb(models);
+        const store = readyStore(db);
+        const session =
+          source === 'Service Session'
+            ? { models, store, sessionDefinition: directorySession }
+            : { models, store, aggregateModels };
+        for (const aggregateId of ['red', 'blue']) {
+          const where = whereSource(memberV1, {
+            aggregateId,
+            id: row.resourceId,
+          });
+          yield* write(db, {
+            ...createMember,
+            resourceId: where.id.eq,
+            body: bobRole(aggregateId === 'red' ? 'reader' : 'writer'),
+          });
+        }
+        function Member() {
+          const { data } = useLiveQuery({
+            session,
+            query: db =>
+              db.findFirstOrThrow(memberV1, {
+                where: whereSource(memberV1, {
+                  aggregateId: 'blue',
+                  id: row.resourceId,
+                }),
+              }),
+          });
+          return (
+            <p>
+              {data.aggregateId} {data.resource.id} {data.resource.role}
+            </p>
+          );
+        }
+        yield* Effect.promise(async () => {
+          await act(async () => root.render(<Member />));
+          expect(container.textContent).toBe('blue mem_one writer');
+        });
+      }),
+  );
+
+  it.effect(
+    'useLiveQuery sends an out-of-scope Service join to the React error boundary',
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb(subscribedDraftsSession.models);
+        const session = {
+          sessionDefinition: subscribedDraftsSession,
+          store: readyStore(db),
+        };
+        function Drafts() {
+          useLiveQuery({
+            session,
+            query: db =>
+              db.findMany(draftV1, {
+                // @ts-expect-error Only the publishing Service can join drafts to folders.
+                with: { folder: true },
+              }),
+          });
+          return null;
+        }
+        yield* Effect.promise(async () => {
+          await act(async () =>
+            root.render(
+              <UiBoundary>
+                <Drafts />
+              </UiBoundary>,
+            ),
+          );
+          expect(container.textContent).toBe('App fallback');
+          expect(caught).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              code: 'contract-read-relation-out-of-scope',
+            }),
+          );
+        });
+      }),
+  );
+
   it.effect(
     'reruns only for committed changes entering or leaving the current predicate',
     () =>
@@ -713,7 +800,7 @@ describe('React live queries', () => {
                 if (current.state === 'unavailable') {
                   return yield* Effect.fail(failure);
                 }
-                return (yield* db.findFirstOrThrow(member)).role;
+                return (yield* db.findFirstOrThrow(memberV1)).role;
               }),
           });
           return <p>{data}</p>;
@@ -721,7 +808,7 @@ describe('React live queries', () => {
         function Sibling() {
           const { data } = useLiveQuery({
             session,
-            query: db => db.findFirstOrThrow(member),
+            query: db => db.findFirstOrThrow(memberV1),
           });
           return <aside>{data.role}</aside>;
         }

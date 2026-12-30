@@ -231,11 +231,12 @@ Browser staging validates the full batch and applies only the X update. Original
 canonical execution freezes the request under the originating aggregate instance
 and release with the source changes and `outcome`.
 
-Backend `playExternalOMove` consumes that exact pure definition, requests a square
-from `ChooseComputerMove`, then validates the recorded response against the current
-board, turn and identity before recording O's update. Both actor and owner register
-the ordinary `playX` object directly. Provider code and the recorded continuation
-remain in the backend graph.
+Backend `playExternalOMove` consumes that exact pure definition and requests
+a square from `ChooseComputerMove`. Its `continuation` registers
+`applyComputerMoveV1` on the Game release. That program checks the frozen board
+against the current game, then applies a valid O move or records a request
+failure. The `human` Actor grants `playX`. The provider and continuation
+implementations stay on the backend.
 
 Read [the ordinary X move](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playXV1.ts),
 [the pure O definition](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playExternalOMoveDefinitionV1.ts),

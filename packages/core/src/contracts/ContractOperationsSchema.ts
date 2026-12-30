@@ -6,14 +6,14 @@ const jsonSchema = Schema.Unknown.check(
   Schema.makeFilter(Schema.is(Schema.Json)),
 );
 
-const continuationBranch = Schema.optionalKey(
-  Schema.Struct({
-    commandName: Schema.NonEmptyString,
-    version: VersionSchema,
-  }),
-);
+export const ContinuationReferenceSchema = Schema.Struct({
+  commandName: Schema.NonEmptyString,
+  version: VersionSchema,
+});
 
-export const CommandOperationSpecSchema = Schema.Struct({
+export type IContinuationReference = typeof ContinuationReferenceSchema.Type;
+
+const CommandOperationSpecSchema = Schema.Struct({
   operationName: Schema.Literal('command'),
   family: Schema.Literals(['aggregate', 'service']),
   destinationName: Schema.NonEmptyString,
@@ -21,11 +21,16 @@ export const CommandOperationSpecSchema = Schema.Struct({
   contractName: Schema.NonEmptyString,
   contractVersion: VersionSchema,
   payloadJsonSchema: jsonSchema,
-  onSuccess: continuationBranch,
-  onFailure: continuationBranch,
+  continuation: Schema.optionalKey(ContinuationReferenceSchema),
 });
 
-/** Portable operation declarations retained in SystemSpec. */
+/** The authored key identifies a send within its contract or extension. */
+export const CommandOperationsSchema = Schema.Record(
+  Schema.NonEmptyString,
+  CommandOperationSpecSchema,
+);
+
+/** Local and external permissions are independent of their recording method names. */
 export const ContractOperationsSchema = Schema.Array(
   Schema.Union([
     Schema.Struct({
@@ -42,6 +47,5 @@ export const ContractOperationsSchema = Schema.Array(
       contractVersion: VersionSchema,
       payloadJsonSchema: jsonSchema,
     }),
-    CommandOperationSpecSchema,
   ]),
 );
