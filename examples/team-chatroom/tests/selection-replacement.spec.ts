@@ -21,6 +21,7 @@ import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise both VersionRepos with the Team and Organization branches. */
 import { readPage } from '../../../packages/owner-release-worker/src/AggregateVersionRepo/readPage.ts';
+import { materializeCommandTx as materializeService } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
 import { readPage as readServicePage } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readPage.ts';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx as materializeAggregate } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
@@ -72,20 +73,87 @@ const initial = {
   outcome: null,
 } as const;
 
+const replay = {
+  mode: 'replay',
+  retainedCommand: null,
+  commitWithRecovery: identity,
+} as const;
+const initialCommand = {
+  ...initial,
+  id: 'cmd_initial',
+  actorVersion: 1,
+  contractVersion: 1,
+  outcome: { _tag: 'Success', success: null, finalizedAt: new Date(1) },
+} as const;
+
 describe('Initial selection replacement across source versions', () => {
+  const organizationModels: IAnyModels = organization.models;
+  const openOrganization = openHarnessDb(
+    makeResourceDbConfig({
+      models: organizationModels,
+      otherTables: aggregateVersionRepoDbConfig.tables,
+    }),
+  );
+  const aliceProfile = {
+    modelName: 'profile',
+    version: 1,
+    id: 'pro_alice',
+    username: 'alice',
+    ...timestamp,
+  };
+
+  it.effect.each([1, 2])(
+    'replays a profile on Organization V1 only from its pinned Users release (Users V%i)',
+    serviceVersion =>
+      Effect.gen(function* () {
+        const key = {
+          systemId: system.name,
+          aggregateName: 'organization',
+          aggregateId: 'acme',
+          aggregateVersion: 1,
+        };
+        const [binding] = getServiceSelectionSubscriptions(spec, key);
+        assert.isDefined(binding);
+        const db = yield* openOrganization;
+        const result = yield* materializeAggregate(db, {
+          ...replay,
+          key,
+          aggregateRelease: { ...organization },
+          row: {
+            ...initialCommand,
+            ...key,
+            aggregateIndex: 1,
+            commandName: selectionCommandName(binding.namespace),
+            payload: yield* encodeSelectionPayload(
+              { ...binding, serviceVersion },
+              {
+                _tag: 'Initial',
+                sourceIndex: 0,
+                changes: { upserted: [aliceProfile], deleted: [] },
+              },
+            ),
+          },
+        });
+        const rows = db.select().from(profile.drizzleSchema).all();
+        if (serviceVersion === 1) {
+          expect(result?.outcome._tag).toBe('Success');
+          expect(rows).toMatchObject([{ id: 'pro_alice' }]);
+        } else {
+          expect(result?.outcome).toMatchObject({
+            failure: { code: 'aggregate-contract-unsupported' },
+          });
+          expect(result?.operations).toEqual([]);
+          expect(rows).toEqual([]);
+        }
+      }).pipe(Effect.provide(runtime)),
+  );
+
   it.effect(
     'clears the branched Organization profile without erasing the predecessor’s selection',
     () =>
       Effect.gen(function* () {
-        const models: IAnyModels = organizationV2.models;
-        const open = openHarnessDb(
-          makeResourceDbConfig({
-            models,
-            otherTables: aggregateVersionRepoDbConfig.tables,
-          }),
-        );
-        const original = yield* open;
-        const inherited = yield* open;
+        const original = yield* openOrganization;
+        const inherited = yield* openOrganization;
         for (const release of [organization, organizationV2]) {
           const key = {
             systemId: system.name,
@@ -100,13 +168,6 @@ describe('Initial selection replacement across source versions', () => {
               .system;
           assert.isDefined(actorVersion);
           const previous = release === organization;
-          const row = {
-            modelName: 'profile',
-            id: 'pro_alice',
-            version: 1,
-            username: 'alice',
-            ...timestamp,
-          };
           const result = yield* materializeAggregate(
             previous ? original : inherited,
             {
@@ -125,7 +186,10 @@ describe('Initial selection replacement across source versions', () => {
                 payload: yield* encodeSelectionPayload(binding, {
                   _tag: 'Initial',
                   sourceIndex: 0,
-                  changes: { upserted: previous ? [row] : [], deleted: [] },
+                  changes: {
+                    upserted: previous ? [aliceProfile] : [],
+                    deleted: [],
+                  },
                 }),
               },
             },
@@ -149,9 +213,7 @@ describe('Initial selection replacement across source versions', () => {
             const replayed = yield* materializeAggregate(original, {
               key: { ...key, aggregateVersion: 1 },
               aggregateRelease: organization,
-              mode: 'replay',
-              retainedCommand: null,
-              commitWithRecovery: identity,
+              ...replay,
               row: result,
             });
             expect(replayed?.outcome).toMatchObject({
@@ -210,6 +272,75 @@ describe('Initial selection replacement across source versions', () => {
   const blueId = 'inv_3:red:inv_bob';
   const bea = { ...bob, id: blueId, targetUserId: 'bea' } as const;
 
+  const userModels: IAnyModels = usersV1.models;
+  const openUsers = openHarnessDb(
+    makeResourceDbConfig({
+      models: userModels,
+      otherTables: serviceVersionRepoDbConfig.tables,
+    }),
+  );
+
+  it.effect.each([1, 2])(
+    'replays an invitation on Users V1 only from its pinned Team Actor (Actor V%i)',
+    actorVersion =>
+      Effect.gen(function* () {
+        const source = {
+          systemId: repinned.name,
+          aggregateName: 'team',
+          aggregateVersion: 2,
+          aggregateId: 'red',
+        };
+        const [binding] = getAggregateSelectionSubscriptions(
+          registered,
+          source,
+        );
+        assert.isDefined(binding);
+        const key = {
+          systemId: repinned.name,
+          serviceName: 'users',
+          serviceVersion: 1,
+        };
+        const db = yield* openUsers;
+        const result = yield* materializeService(db, {
+          ...replay,
+          key,
+          serviceRelease: { ...usersV1 },
+          row: {
+            ...initialCommand,
+            ...key,
+            serviceIndex: 1,
+            commandName: selectionCommandName(binding.namespace),
+            payload: yield* encodeSelectionPayload(
+              { ...binding, actorVersion },
+              {
+                _tag: 'Initial',
+                sourceIndex: 0,
+                changes: { upserted: [bob], deleted: [] },
+              },
+            ),
+          },
+        });
+        const rows = yield* makeContractReadDb({
+          db,
+          models: userModels,
+        }).findMany(teamInvitationV1);
+        if (actorVersion === 1) {
+          expect(result?.outcome._tag).toBe('Success');
+          expect(rows).toMatchObject([
+            { aggregateId: 'red', resource: { id: 'inv_bob' } },
+          ]);
+        } else {
+          expect(result?.outcome).toMatchObject({
+            failure: { code: 'service-contract-unsupported' },
+          });
+          expect(result?.operations).toEqual([]);
+          expect(rows).toEqual([]);
+        }
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
   // 1. Branch Users with both Team copies from the old pin.
   // 2. Switch Blue and commit two changes on Red while its baseline waits.
   // 3. Abort Red's first apply, retry it and observe each following commit.
@@ -220,13 +351,6 @@ describe('Initial selection replacement across source versions', () => {
         const key = { systemId: repinned.name, serviceName: 'users' };
         const db = yield* openHarnessDb(serviceChainDbConfig);
         const chain = { db, key, registered, commitWithRecovery: identity };
-        const userModels: IAnyModels = usersV1.models;
-        const openUsers = openHarnessDb(
-          makeResourceDbConfig({
-            models: userModels,
-            otherTables: serviceVersionRepoDbConfig.tables,
-          }),
-        );
         const original = yield* openUsers;
 
         const openPublisher = Effect.fn(function* (props: {
