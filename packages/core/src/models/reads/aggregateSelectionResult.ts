@@ -27,7 +27,7 @@ export function aggregateSelectionResult(
   const { modelName, version } = model.aggregateSource;
   const read = (row: unknown) => {
     if (projected && row && typeof row === 'object' && !('id' in row))
-      return row;
+      {return row;}
     if (
       !row ||
       typeof row !== 'object' ||
