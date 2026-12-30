@@ -17,6 +17,7 @@ export function makeActorSpec(
   return {
     name: actor.name,
     version: actor.version,
+    ...(actor.subscribable ? { subscribable: true } : {}),
     ...(actor.accessSchema
       ? {
           accessSchema: serializeAccessSchema(actor.accessSchema),

@@ -46,6 +46,7 @@ export const ActorSpecSchema = Schema.Struct({
   guards: Schema.Array(Schema.String),
   identityBindings: Schema.optionalKey(IdentityBindingsSchema),
   name: Schema.String,
+  subscribable: Schema.optionalKey(Schema.Literal(true)),
   version: VersionSchema,
   authentication: Schema.optionalKey(
     Schema.Struct({
@@ -189,6 +190,9 @@ export function checkActorSpec(
   addressFields: readonly string[],
 ) {
   const fields = new Set(addressFields);
+  if (actor.subscribable && !fields.has('aggregateId')) {
+    return 'Only an Aggregate Actor can declare subscribable';
+  }
   const subscription = isSubscriptionActor(actor);
   if (subscription) fields.add('aggregateId');
   const identity = actor.authentication?.identity;
@@ -206,9 +210,9 @@ export function checkActorSpec(
   });
   const all = { ...actor.contracts, ...actor.deprecated.contracts };
   if (
-    actor.exposedModels &&
     !subscription &&
-    !(actor.authentication && actor.session)
+    (actor.subscribable ||
+      (actor.exposedModels && !(actor.authentication && actor.session)))
   ) {
     return 'Subscription requires a read-only Actor';
   }
@@ -281,6 +285,9 @@ export function checkActorSpec(
       return 'Actor model is unavailable';
     }
     const exposed = exposedModels[name];
+    if (actor.subscribable && exposed && !isEqual(exposed, model)) {
+      return 'A subscribable Actor must expose the exact Aggregate model';
+    }
     if (exposed && !validProjection(exposed, model)) {
       return 'Actor projection must retain its canonical model facts';
     }
