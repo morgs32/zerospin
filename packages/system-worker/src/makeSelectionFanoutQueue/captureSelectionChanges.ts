@@ -4,8 +4,8 @@ import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
-import { mapParseError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { countDistinct, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { selectionDbConfig } from './selectionStorage.js';
@@ -20,8 +20,9 @@ export const captureSelectionChanges = Effect.fn('captureSelectionChanges')(
     tx: ITx;
     release: IAnyAggregateRelease | IAnyServiceRelease;
     sourceIndex: number;
+    backlogLimit?: number;
   }) {
-    const { tx, release, sourceIndex } = props;
+    const { tx, release, sourceIndex, backlogLimit } = props;
     if (!Object.values(release.actors).some(isSubscriptionActor)) {
       return Effect.void;
     }
@@ -33,12 +34,28 @@ export const captureSelectionChanges = Effect.fn('captureSelectionChanges')(
       },
     );
     return Effect.gen(function* () {
+      let capacityChecked = false;
       for (const { selection, before, read } of graphs) {
         const changes = makeSelectedResourceDelta({
           before,
           after: yield* read,
         });
         if (!changes.upserted.length && !changes.deleted.length) continue;
+        // All selections changed by this commit share one position. Count
+        // it once until the last subscriber releases its final pending delta.
+        if (backlogLimit !== undefined && !capacityChecked) {
+          const { pending } = tx
+            .select({ pending: countDistinct(pendingChanges.sourceIndex) })
+            .from(pendingChanges)
+            .get()!;
+          if (pending >= backlogLimit) {
+            return yield* makeZerospinError({
+              code: 'selection-backlog-full',
+              extra: { retryable: true },
+            });
+          }
+          capacityChecked = true;
+        }
         const { selectionId, tip } = selection;
         const row = yield* selectionDbConfig.tables.pendingChanges
           .encodeRow({

@@ -35,6 +35,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     props: {
       row: IAdmittedAggregateCommand;
       aggregateRelease: IAnyAggregateRelease;
+      selectionBacklogLimit?: number;
       key: {
         systemId: string;
         aggregateId: string;
@@ -60,6 +61,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     const {
       row,
       aggregateRelease,
+      selectionBacklogLimit = 64,
       key,
       mode,
       retainedCommand,
@@ -84,6 +86,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       tx,
       release: aggregateRelease,
       sourceIndex: row.aggregateIndex,
+      backlogLimit: selectionBacklogLimit,
     });
     const execution = denied
       ? {
@@ -105,6 +108,8 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       commandContext,
       execution,
     );
+    // A full selection backlog must roll back the whole transaction so
+    // AggregateChain can retry this admitted command at the same position.
     yield* retainChanges;
     return yield* retainEvaluatedCommandTx(tx, command);
   },
