@@ -34,12 +34,16 @@ export function GameStatus(props: { gameId: `gam_${string}` }) {
 ```
 
 `findFirst` produces a row or `undefined`; `findMany` produces a collection.
-Rows contain authored attributes and `id`, `createdAt` and `updatedAt`, without
-`modelName` or `version`. JSON attributes are decoded through their authored
-codecs, including selected columns and nested relations; invalid selected JSON
-fails the query. Use stored row fields in filters and ordering. Contract reads
-and portable read requests also validate column/filter/order names against the
-bound model table, including relations.
+Ordinary rows contain authored attributes and `id`, `createdAt` and `updatedAt`.
+Full [Aggregate subscription reads](/reference/sdk#read-an-aggregate-subscription)
+return the source Aggregate ID alongside a resource that also includes
+`modelName` and `version`.
+
+Queries decode JSON attributes through their authored codecs, including selected
+columns and nested relations. Invalid selected JSON fails the query.
+Use stored row fields in filters and ordering. Contract reads and portable read
+requests also validate column, filter and order names against the bound model
+table, including relations.
 
 In a trusted backend, use [named release reads](/reference/sdk#release-api-reads)
 such as `yield* api.getServiceApi(marketplaceV1).queries.findQuoteProducts({ productIds })`.
