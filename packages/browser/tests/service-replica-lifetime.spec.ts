@@ -74,7 +74,7 @@ const definition = makeServiceSessionDefinition({
   serviceName: release.name,
   serviceVersion: release.version,
   models,
-  contracts: release.contracts,
+  contracts: { increment },
 });
 const initial: Extract<IServiceNodeDelivery, { _tag: 'Snapshot' }> = {
   ...snapshot,

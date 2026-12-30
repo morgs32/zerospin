@@ -166,6 +166,18 @@ describe('Whole Actor subscriptions', () => {
     expect(Schema.is(ReleaseSpecSchema)(isolatedOrganization)).toBe(true);
   });
 
+  it('refuses an explicit trusted grant for generated subscription delivery', () => {
+    const isolated = makeReleaseSpec(subscribedUsersV1);
+    assert('service' in isolated);
+    const binding = { importSelection_directoryPublisher: 1 };
+    expect(isolated.service.contracts).toEqual(binding);
+    expect(isolated.service.trustedContracts).toEqual({});
+    Object.assign(isolated.service.trustedContracts, binding);
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(isolated)).toThrow(
+      'Trusted contract grant requires an ordinary invocation contract',
+    );
+  });
+
   it('rejects a query database mixing Service and Aggregate subscriptions', () => {
     expect(() =>
       sdk.makeQueryDbVersion({

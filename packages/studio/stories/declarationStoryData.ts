@@ -225,6 +225,7 @@ const organizationReleaseV2 = {
   models: { roster: 2, audit: 1 },
   actors: { mentor: 2 },
   contracts: { updateRoster: 2, sendDigest: 1 },
+  trustedContracts: {},
   external: {},
 } satisfies ISystemSpec['aggregates'][string]['releases'][number];
 
@@ -240,6 +241,7 @@ export const filteringSystemSpec = {
           models: { roster: 1, audit: 1, digest: 1 },
           actors: { mentor: 1, administrator: 1 },
           contracts: { updateRoster: 1, sendDigest: 1 },
+          trustedContracts: {},
           external: {},
         },
         2: organizationReleaseV2,

@@ -39,7 +39,7 @@ export function supportsAggregateInput(
     command.aggregateName === binding.aggregateName &&
     command.aggregateVersion === binding.aggregateVersion &&
     command.contractVersion === binding.aggregateVersion &&
-    release.contracts[command.commandName]?.version ===
+    release.actors.system?.contracts[command.commandName]?.version ===
       command.contractVersion &&
     source.service.name === binding.serviceName &&
     source.version === binding.serviceVersion &&
@@ -67,7 +67,7 @@ export function supportsServiceInput(
     command.serviceName === binding.serviceName &&
     command.serviceVersion === binding.serviceVersion &&
     command.contractVersion === binding.serviceVersion &&
-    release.contracts[command.commandName]?.version ===
+    release.actors.system?.contracts[command.commandName]?.version ===
       command.contractVersion &&
     source.aggregate.name === binding.aggregateName &&
     source.version === binding.aggregateVersion &&

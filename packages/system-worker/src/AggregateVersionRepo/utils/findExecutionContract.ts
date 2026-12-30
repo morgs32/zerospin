@@ -4,7 +4,7 @@ import {
   isNonExternalContract,
 } from '@zerospin/core/contracts/make/constructContractRelease';
 import type { IAggregateCommand } from '@zerospin/core/contracts/types';
-import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 
 import { findActorReplayGrant } from '../../ownerOperations/findActorReplayGrant.js';
 

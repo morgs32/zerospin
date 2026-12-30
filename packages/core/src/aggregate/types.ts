@@ -1,7 +1,7 @@
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IAggregateContractExtension } from '../contracts/makeAggregateContractExtension.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
-import type { IExecutionDeclarations } from '../declaration/assembleOwnerContracts.ts';
+import type { IExecutionDeclarations } from '../declaration/executionContracts.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IServiceSubscriptions } from '../declaration/subscriptions.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
@@ -38,6 +38,7 @@ export type IAggregateRelease<
   EXTENSIONS extends Readonly<Record<string, IAggregateContractExtension>> =
     Readonly<Record<string, IAggregateContractExtension>>,
   SUBSCRIPTIONS extends IServiceSubscriptions = IServiceSubscriptions,
+  SCHEDULED extends IAggregateContracts = IAggregateContracts,
 > = {
   readonly subscriptions: SUBSCRIPTIONS;
   readonly layer?: LAYER;
@@ -48,6 +49,7 @@ export type IAggregateRelease<
   readonly api: API;
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
+  readonly scheduled: Readonly<SCHEDULED>;
   readonly external: Readonly<EXTERNAL>;
   readonly extensions: Readonly<EXTENSIONS>;
   readonly actors: Readonly<ACTORS>;
@@ -63,6 +65,7 @@ export type IAnyAggregateRelease = {
   readonly api: IReleaseApi;
   readonly models: IAnyModels;
   readonly contracts: IAggregateContracts;
+  readonly scheduled: IAggregateContracts;
   readonly external: IAggregateContracts;
   readonly extensions: Readonly<Record<string, IAggregateContractExtension>>;
   readonly actors: Readonly<Record<string, IAnyAggregateActorRelease>>;

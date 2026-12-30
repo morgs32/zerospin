@@ -4,7 +4,7 @@ import type { IContractRelease } from '../../../contracts/types.ts';
 import {
   executionContracts,
   type IExecutionDeclarations,
-} from '../../../declaration/assembleOwnerContracts.ts';
+} from '../../../declaration/executionContracts.ts';
 
 /** Independent roots can bypass upgrade checks when authors assemble multiple releases. */
 export function validateOwnerContractVersions(

@@ -16,7 +16,7 @@ import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
-import { executionContracts } from './assembleOwnerContracts.ts';
+import { executionContracts } from './executionContracts.ts';
 
 type IAggregateSpecDeclaration = Pick<
   IAnyAggregateRelease,
@@ -31,6 +31,7 @@ type IAggregateSpecDeclaration = Pick<
   | 'actors'
   | 'external'
   | 'extensions'
+  | 'scheduled'
 > & { readonly contracts: IAnyContracts };
 
 type IServiceSpecDeclaration = Pick<
@@ -46,6 +47,7 @@ type IServiceSpecDeclaration = Pick<
   | 'actors'
   | 'external'
   | 'extensions'
+  | 'scheduled'
 > & { readonly contracts: IAnyContracts };
 
 type IAgentSpecDeclaration = {
@@ -80,6 +82,10 @@ export function makeAggregateSpec(
       executionContracts(release),
       contract => contract.version,
     ),
+    trustedContracts: projectSortedRecord(
+      release.contracts,
+      contract => contract.version,
+    ),
     external: projectSortedRecord(
       release.external,
       contract => contract.version,
@@ -112,6 +118,10 @@ export function makeServiceSpec(
     models: projectSortedRecord(visibleModels(release), model => model.version),
     contracts: projectSortedRecord(
       executionContracts(release),
+      contract => contract.version,
+    ),
+    trustedContracts: projectSortedRecord(
+      release.contracts,
       contract => contract.version,
     ),
     external: projectSortedRecord(

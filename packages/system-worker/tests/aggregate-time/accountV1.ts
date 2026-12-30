@@ -13,5 +13,6 @@ export const accountV1 = makeAggregate({
     system: accountSystemActorV1,
   },
 
+  contracts: { reserveBatch: accountSystemActorV1.contracts.reserveBatch },
   external: {},
 });

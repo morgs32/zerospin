@@ -34,6 +34,7 @@ function aggregate(name: string) {
         models: {},
         actors: {},
         contracts: {},
+        trustedContracts: {},
         external: {},
         apiMethods: ['findUsername'],
         aggregateApiGrants: [grant],

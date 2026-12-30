@@ -310,9 +310,10 @@ describe('Service original execution', () => {
             }),
           },
         });
-        expect(reservationsV3.contracts.reserve).toBe(
-          reservations.contracts.reserve,
-        );
+        expect(reservationsV3.contracts).not.toHaveProperty('reserve');
+        expect(
+          reservationsV3.actors.reader.deprecated.contracts,
+        ).not.toHaveProperty('reserve');
         const unsupported = {
           outcome: {
             _tag: 'Failure',

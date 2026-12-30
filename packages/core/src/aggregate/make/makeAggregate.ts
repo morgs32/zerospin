@@ -17,16 +17,16 @@ import '@zerospin/server-only';
 
 import type {
   IAggregateContracts,
-  IGrantedContracts,
   IUnscheduledGrants,
 } from '../../contracts/types.ts';
-import {
-  assembleOwnerContracts,
-  executionContracts,
-  type IActorGrants,
-  type IExplicitContracts,
-} from '../../declaration/assembleOwnerContracts.ts';
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
+import {
+  executionContracts,
+  partitionDeclaredContracts,
+  type IExplicitContracts,
+  type IScheduledContracts,
+  type ITrustedContracts,
+} from '../../declaration/executionContracts.ts';
 import {
   patchRecord,
   type IExistingRemovals,
@@ -197,13 +197,14 @@ export function makeAggregate<
   MODELS,
   ACTORS,
   VERSION,
-  IGrantedContracts<EXTERNAL | IActorGrants<ACTORS> | CONTRACTS>,
+  ITrustedContracts<CONTRACTS>,
   EXTERNAL,
   { readonly branchFrom?: never; readonly rebuildFrom?: never },
   API,
   LAYER,
   EXTENSIONS,
-  SOURCES
+  SOURCES,
+  IScheduledContracts<CONTRACTS>
 >;
 
 export function makeAggregate({
@@ -243,8 +244,6 @@ export function upgradeAggregate<
   >,
   NEXT_CONTRACTS extends IAggregateContracts = IReleaseContracts<
     FROM,
-    NEXT_ACTORS,
-    NEXT_EXTERNAL,
     CONTRACTS
   >,
   NEXT_EXTENSIONS extends IAnyAggregateRelease['extensions'] = IPatched<
@@ -271,7 +270,7 @@ export function upgradeAggregate<
       IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
     contracts?: CONTRACTS &
       IExplicitContracts<NoInfer<CONTRACTS>> &
-      IExistingRemovals<FROM['contracts'], CONTRACTS>;
+      IExistingRemovals<FROM['contracts'] & FROM['scheduled'], CONTRACTS>;
     extensions?: EXTENSIONS & IExistingRemovals<FROM['extensions'], EXTENSIONS>;
     api?: API &
       IExistingRemovals<FROM['api'], API> &
@@ -294,6 +293,7 @@ export function upgradeAggregate<
       | IOwnerOperationRequirements<
           NoInfer<NEXT_EXTENSIONS>[keyof NEXT_EXTENSIONS]['operations']
         >
+      | IOwnerContractRequirements<NoInfer<NEXT_EXTERNAL>>
       | IOwnerContractRequirements<NoInfer<NEXT_CONTRACTS>>
       | IOwnerActorRequirements<NoInfer<NEXT_ACTORS>>
     >,
@@ -302,7 +302,7 @@ export function upgradeAggregate<
   NEXT_MODELS,
   NEXT_ACTORS,
   VERSION,
-  NEXT_CONTRACTS,
+  ITrustedContracts<NEXT_CONTRACTS>,
   NEXT_EXTERNAL,
   [REBUILD] extends [never]
     ? { readonly branchFrom: FROM; readonly rebuildFrom?: never }
@@ -310,7 +310,8 @@ export function upgradeAggregate<
   IPatched<FROM['api'], API>,
   LAYER,
   NEXT_EXTENSIONS,
-  IPatched<FROM['subscriptions'], SOURCES>
+  IPatched<FROM['subscriptions'], SOURCES>,
+  IScheduledContracts<NEXT_CONTRACTS>
 >;
 export function upgradeAggregate(
   props: IPredecessor<IAnyAggregateRelease> & { subscriptions?: unknown },
@@ -378,15 +379,14 @@ function constructAggregate(
   } = decodedRelease;
   const modelsByPublisher = bindSubscriptions(sources);
   const selected = subscriptionModels(modelsByPublisher);
-  const declared = assembleOwnerContracts({
-    actors: declaredActors,
-    declaredContracts,
-    external,
-  });
+  const { contracts, scheduled } =
+    partitionDeclaredContracts(declaredContracts);
   const inventory = executionContracts({
     branchFrom,
     rebuildFrom,
-    contracts: declared,
+    contracts,
+    scheduled,
+    actors: declaredActors,
     external,
     extensions,
   });
@@ -441,7 +441,6 @@ function constructAggregate(
         ),
       );
   }
-  const contracts = { ...declared, ...generated };
   validateContractExtensions(extensions, inventory, visible);
   const externalGrants: IAggregateContracts = Object.assign(
     Object.create(null),
@@ -459,6 +458,7 @@ function constructAggregate(
     ...(rebuildFrom === undefined ? {} : { rebuildFrom }),
     models: Object.freeze(models),
     contracts,
+    scheduled,
     external: externalGrants,
     extensions: { ...extensions },
     actors: { ...actors },

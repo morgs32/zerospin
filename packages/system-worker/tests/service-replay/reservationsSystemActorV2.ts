@@ -7,7 +7,8 @@ export const reservationsSystemActorV2 = upgradeActor({
   version: 2,
   deprecated: {
     contracts: {
-      performReservationWork: reservationsV1.contracts.performReservationWork,
+      performReservationWork:
+        reservationsV1.actors.system.contracts.performReservationWork,
     },
   },
 });

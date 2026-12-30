@@ -156,14 +156,14 @@ const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
   ...actor,
   ...aggregateAddress,
   models,
-  contracts: aggregate.contracts,
+  contracts: aggregate.actors.system.contracts,
 });
 const serviceDefinition = makeServiceSessionDefinition({
   identity: makeIdentity({ userId: primitives.text() }),
   ...actor,
   ...serviceAddress,
   models,
-  contracts: service.contracts,
+  contracts: service.actors.system.contracts,
 });
 
 function readCounters(db: ISqliteDrizzleDb) {

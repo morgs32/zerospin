@@ -32,6 +32,10 @@ export const reservationsV1 = makeService({
     operator: operatorV1,
   },
 
+  contracts: {
+    requestReservationUsername:
+      reservationsSystemActorV1.contracts.requestReservationUsername,
+  },
   extensions: {
     dispatchReservationProbe: dispatchReservationProbeExtensionV1,
     performReservationWork: makeServiceContractExtension(

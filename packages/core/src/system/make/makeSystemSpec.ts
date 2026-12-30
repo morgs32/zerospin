@@ -8,7 +8,7 @@ import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import { isContractFinalized } from '../../contracts/make/constructContractRelease.ts';
 import { getOperationLeaves } from '../../contracts/operationSchema.ts';
 import type { IContractRelease, IContractSpec } from '../../contracts/types.ts';
-import { executionContracts } from '../../declaration/assembleOwnerContracts.ts';
+import { executionContracts } from '../../declaration/executionContracts.ts';
 import { makeActorSpec } from '../../declaration/makeActorSpec.ts';
 import { makeContractSpec } from '../../declaration/makeContractSpec.ts';
 import {

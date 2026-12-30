@@ -67,7 +67,7 @@ const definition = makeAggregateSessionDefinition<ISystem>()({
   aggregateName: release.name,
   aggregateVersion: release.version,
   models,
-  contracts: release.contracts,
+  contracts: { increment },
 });
 const claims = { ...memberClaims, projection: {}, aggregateId: 'account' };
 const initial: Extract<IAggregateNodeDelivery, { _tag: 'Snapshot' }> = {

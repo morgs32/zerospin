@@ -15,6 +15,7 @@ import { isSelectionField } from '../identity/actorClaimsSchema.ts';
 import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { SelectionDefinitionSchema } from '../models/SelectionDefinitionSchema.ts';
+import { isSelectionCommand } from '../models/selectionInput.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 import { AuthoredNameSchema } from './AuthoredNameSchema.ts';
@@ -355,6 +356,35 @@ export function checkActorSpec(
   return true;
 }
 
+/** A portable trusted grant selects one exact ordinary executable declaration. */
+export function checkTrustedContractGrants(
+  release: typeof AggregateSpecSchema.Type | typeof ServiceSpecSchema.Type,
+  contracts: Readonly<
+    Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
+  >,
+) {
+  let failure: string | undefined;
+  mapValues(release.trustedContracts, (version, name) => {
+    const contract = contracts[name]?.[version];
+    if (
+      release.contracts[name] !== version ||
+      contract?.commandName !== name ||
+      contract.version !== version
+    ) {
+      failure ??= 'Trusted contract grant must match its exact release binding';
+    } else if (
+      contract.external !== undefined ||
+      contract.continues !== undefined ||
+      contract.agentResource !== undefined ||
+      isSelectionCommand(name)
+    ) {
+      failure ??=
+        'Trusted contract grant requires an ordinary invocation contract';
+    }
+  });
+  return failure ?? true;
+}
+
 /** Resolve the executable declarations shared by a SystemSpec and an independent ReleaseSpec. */
 export function checkReleaseOperations(
   release: typeof AggregateSpecSchema.Type | typeof ServiceSpecSchema.Type,
@@ -539,6 +569,12 @@ export const ReleaseSpecSchema = Schema.Union([
       'aggregate' in spec ? spec.aggregate : spec.service,
       spec.contracts,
       'aggregate' in spec ? 'aggregate' : 'service',
+    ),
+  ),
+  Schema.makeFilter(spec =>
+    checkTrustedContractGrants(
+      'aggregate' in spec ? spec.aggregate : spec.service,
+      spec.contracts,
     ),
   ),
 );

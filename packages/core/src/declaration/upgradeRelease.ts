@@ -7,13 +7,11 @@ import {
 } from '../actor/upgradeActor.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
-import type { IGrantedContracts } from '../contracts/types.ts';
 import type {
   ICapturedSelections,
   IQueryDbVersion,
   IQuerySelections,
 } from '../models/make/makeQueryDbVersion.ts';
-import { isSelectionCommand } from '../models/selectionInput.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
@@ -66,20 +64,8 @@ export type IAdoptedActors<FROM extends IRelease, CHANGES> = IPatched<
   }
 >;
 
-export type IReleaseContracts<
-  FROM extends IRelease,
-  ACTORS extends Record<string, IActor>,
-  EXTERNAL,
-  CONTRACTS,
-> = IPatched<
-  IPatched<
-    FROM['contracts'],
-    IGrantedContracts<
-      | EXTERNAL
-      | ACTORS[keyof ACTORS]['contracts']
-      | ACTORS[keyof ACTORS]['deprecated']['contracts']
-    >
-  >,
+export type IReleaseContracts<FROM extends IRelease, CONTRACTS> = IPatched<
+  FROM['contracts'] & FROM['scheduled'],
   CONTRACTS
 >;
 
@@ -110,8 +96,7 @@ export function predecessor(props: {
   return props.branchFrom ?? props.rebuildFrom;
 }
 
-/** Carry inventory forward independently of any one grant. A replacement grant
- * supplies the new canonical version unless the owner explicitly chose one. */
+/** Patch authored release declarations independently of the Actors. */
 export function upgradeRelease<A extends IActor>(
   from: IRelease,
   changes: unknown,
@@ -146,33 +131,15 @@ export function upgradeRelease<A extends IActor>(
     return decodeActor(value);
   });
   const current: Record<string, IActor> = { ...from.actors };
-  const inventory = patchRecord<unknown>(from.contracts, contracts);
   if (current.system && Object.keys(from.subscriptions).length) {
     const original = authoredSystemActors.get(current.system);
     if (original) current.system = original;
     else delete current.system;
-    for (const name of Object.keys(from.contracts)) {
-      if (isSelectionCommand(name) && !Object.hasOwn(contracts ?? {}, name)) {
-        delete inventory[name];
-      }
-    }
   }
   const nextActors = patchRecord<IActor>(current, replacements);
   mapValues(current, (actor, name) => {
     assertActorGrantTransition(actor, nextActors[name]);
   });
-  const nextExternal = patchRecord<unknown>(from.external, external);
-  const grants = new Set([...Object.keys(nextExternal)]);
-  mapValues(nextActors, actor => {
-    for (const key of Object.keys(actor.contracts)) grants.add(key);
-    for (const key of Object.keys(actor.deprecated.contracts)) grants.add(key);
-  });
-  for (const key of grants) {
-    if (contracts?.[key] === null) {
-      throw new Error(`Cannot remove granted contract "${key}"`);
-    }
-    if (!Object.hasOwn(contracts ?? {}, key)) delete inventory[key];
-  }
   return {
     ...(from.layer === undefined ? {} : { layer: from.layer }),
     ...(from.aggregateApiGrants === undefined
@@ -180,9 +147,12 @@ export function upgradeRelease<A extends IActor>(
       : { aggregateApiGrants: from.aggregateApiGrants }),
     ...fields,
     actors: nextActors,
-    contracts: inventory,
+    contracts: patchRecord<unknown>(
+      { ...from.contracts, ...from.scheduled },
+      contracts,
+    ),
     models: patchRecord<unknown>(from.models, models),
-    external: nextExternal,
+    external: patchRecord<unknown>(from.external, external),
     api: patchRecord<unknown>(from.api, api),
     extensions: patchRecord<unknown>(from.extensions, extensions),
   };

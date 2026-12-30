@@ -16,7 +16,6 @@ export const accountV2 = upgradeAggregate({
   external: { countReservations: null },
   contracts: {
     expireAggregateReservation: null,
-    countReservations: null,
     requestCount: null,
   },
   api: { accountSummary: null, countReservations: null },

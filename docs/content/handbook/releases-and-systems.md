@@ -38,13 +38,23 @@ from these two declarations. An Actor's database describes what the Actor reads.
 To give an upgraded release ownership of a new model, add it to the
 [release's `models` patch](/handbook/versioning-and-deployment#upgrade-domain-declarations-explicitly).
 
-An Aggregate or Service release assembles its `contracts` inventory from
-Actor grants, its `contracts` and `external` maps, and private continuations named by operations or their extensions. Repeated ordinary grants
-for the same canonical declaration coalesce. A continuation has exactly one
-operation binding, even across a contract and its extension. Conflicting objects or versions
-under one name fail validation. Each fresh command requires a grant for its
-exact version on the addressed release. Replay can decode and adapt historical
-versions without a fresh grant.
+An Aggregate or Service release exposes explicit trusted grants in `release.contracts`.
+Each Actor keeps its own grants in `actor.contracts`. When a release and an Actor
+both grant a command, use the same canonical contract object in both maps.
+Composition rejects conflicting objects or versions under one command name.
+
+Execution derives its inventory from those declarations, Agent-only registrations,
+external implementations, generated subscription commands, private continuations
+and supported history. Each fresh command needs its applicable grant for the
+exact version on the addressed release. Replay uses the execution inventory to
+decode and adapt admitted commands across releases.
+
+In both `ReleaseSpec` and `SystemSpec`, each owner release entry serializes
+explicit trusted grants as `trustedContracts` and executable versions as
+`contracts`. Both maps use command names and version numbers. The `ReleaseSpec`
+top-level `contracts` and the `SystemSpec` owner-level `contractVersions` contain
+the command definitions and their codec metadata. An isolated owner build
+validates its native declaration against the accepted release facts.
 
 Use the vocabulary consistently:
 
@@ -68,11 +78,11 @@ Cloudflare deployment identities remain separate.
 
 A frontend session selects the same canonical ordinary contract exposed by its
 backend Actor. The owner derives that contract's inventory entry from the Actor
-grant. To allow an administrative or recorded command to invoke the same
-contract, grant its claims-free version in `actors.system.contracts`. Register external
-implementations under `external`. For a [scheduled command](#register-agents),
-register an Agent-only contract in `contracts` and grant it through a schedule.
-Emitting an operation grants no authority to invoke its destination.
+grant. The current administrative and recorded command paths resolve their
+grants in `actors.system.contracts`. Register external implementations under
+`external`. A [scheduled command](#register-agents) needs both the owner's
+Agent-only implementation and the Agent's schedule. The destination declaration
+supplies the grant for a recorded command.
 
 ## Recommended file structure
 
@@ -180,8 +190,8 @@ export const system = makeSystem({
 ```
 
 `makeSystem` checks that each schedule points to the exact registered model
-and Agent-only contract on the named owner version. The schedule grants
-that Agent permission to submit the command. Its fields control the
+and Agent-only contract in `release.scheduled` on the named owner version.
+The schedule grants that Agent permission to submit the command. Its fields control the
 deadline calculation. They grant no writes and do not limit the owner
 contract’s independent reads or operations.
 

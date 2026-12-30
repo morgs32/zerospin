@@ -1,8 +1,9 @@
 import { AggregateReleaseSchema } from '@zerospin/core/aggregate/AggregateReleaseSchema';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { finalizeContractLineage } from '@zerospin/core/contracts/make/constructContractRelease';
-import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
+import { validateReleaseContractGrants } from '@zerospin/core/declaration/validateReleaseContractGrants';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
 import type {
@@ -31,9 +32,9 @@ export function configureOwnerReleaseRuntime(
   release: IAnyAggregateRelease | IAnyServiceRelease,
   serviceBuilds?: ReadonlyMap<string, IAnyServiceRelease>,
 ) {
-  for (const contract of Object.values(executionContracts(release))) {
-    finalizeContractLineage(contract);
-  }
+  const inventory = executionContracts(release);
+  validateReleaseContractGrants(release, inventory);
+  const contracts = new Set(Object.values(inventory));
   const system: ISystem = {
     name: config.systemName,
     ...(Schema.is(AggregateReleaseSchema)(release)
@@ -70,15 +71,20 @@ export function configureOwnerReleaseRuntime(
       if (Object.keys(build.external).length !== 0) {
         throw new Error('service-build-external-operations-unsupported');
       }
-      for (const contract of Object.values(executionContracts(build))) {
-        finalizeContractLineage(contract);
-      }
+      const buildInventory = executionContracts(build);
+      validateReleaseContractGrants(build, buildInventory);
       if (!isEqual(makeReleaseSpec(build), expected)) {
         throw new Error(
           'Service build declarations do not match the configured release',
         );
       }
+      for (const contract of Object.values(buildInventory)) {
+        contracts.add(contract);
+      }
     }
+  }
+  for (const contract of contracts) {
+    finalizeContractLineage(contract);
   }
   const services = Layer.mergeAll(
     Layer.succeed(System, system),

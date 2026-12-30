@@ -14,7 +14,7 @@ import {
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import type { IContractRelease } from '@zerospin/core/contracts/types';
-import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';

@@ -29,5 +29,6 @@ export const accountV1 = makeAggregate({
     }),
   },
 
+  contracts: { requestProbe: accountSystemActorV1.contracts.requestProbe },
   external: { probeAggregateReservationWork: probeAggregateReservationWorkV1 },
 });

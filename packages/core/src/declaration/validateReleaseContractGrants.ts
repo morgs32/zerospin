@@ -1,0 +1,70 @@
+import { mapValues } from 'es-toolkit';
+
+import { isOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
+import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
+import { isSelectionCommand } from '../models/selectionInput.ts';
+
+import type { IExecutionDeclarations } from './executionContracts.ts';
+
+/** Every release and Actor binding must select the same canonical implementation. */
+export function validateReleaseContractGrants(
+  release: IExecutionDeclarations,
+  inventory: IAnyContracts,
+): void {
+  const validate = (
+    grants: IAnyContracts,
+    context: string,
+    kind: string,
+    accepts: (contract: IContractRelease) => boolean,
+  ) => {
+    mapValues(grants, (contract, name) => {
+      if (name !== contract.commandName) {
+        throw new Error(
+          `Contract key ${name} must match ${contract.commandName}`,
+        );
+      }
+      if (!accepts(contract)) {
+        throw new Error(`${context} contract ${name} must be ${kind}`);
+      }
+      if (inventory[name] !== contract) {
+        throw new Error(`Conflicting canonical contract ${name}`);
+      }
+    });
+  };
+  for (const name of [
+    ...Object.keys(release.contracts),
+    ...Object.keys(release.scheduled),
+  ]) {
+    if (isSelectionCommand(name)) {
+      throw new Error(`Subscription reserves command ${name}`);
+    }
+  }
+  validate(release.contracts, 'Trusted grant', 'ordinary', isOrdinaryContract);
+  validate(
+    release.external,
+    'External grant',
+    'external',
+    contract =>
+      contract.external !== undefined &&
+      contract.agentResource === undefined &&
+      contract.continues === undefined,
+  );
+  validate(
+    release.scheduled,
+    'Scheduled registration',
+    'Agent-only',
+    contract =>
+      contract.agentResource !== undefined &&
+      contract.external === undefined &&
+      contract.continues === undefined,
+  );
+  mapValues(release.actors, (actor, name) => {
+    validate(actor.contracts, `Actor ${name}`, 'ordinary', isOrdinaryContract);
+    validate(
+      actor.deprecated.contracts,
+      `Actor ${name}`,
+      'ordinary',
+      isOrdinaryContract,
+    );
+  });
+}

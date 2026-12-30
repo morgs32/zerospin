@@ -6,14 +6,14 @@ import {
   isAggregateContract,
   isServiceContract,
 } from '../../../contracts/make/constructContractRelease.ts';
-import type { IAnyContracts } from '../../../contracts/types.ts';
-import { executionContracts } from '../../../declaration/assembleOwnerContracts.ts';
+import { executionContracts } from '../../../declaration/executionContracts.ts';
 import {
   validateActorContracts,
   validateContractExternalOperations,
   validateContractModels,
 } from '../../../declaration/validateActorContracts.ts';
 import { validateActorModels } from '../../../declaration/validateActorModels.ts';
+import { validateReleaseContractGrants } from '../../../declaration/validateReleaseContractGrants.ts';
 import { assertValidModels } from '../../../models/assertValidModels.ts';
 import { assertSelectionQueryModels } from '../../../models/makeSelection.ts';
 import {
@@ -85,39 +85,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
     releases.add(release);
     const contracts = executionContracts(release);
     const { models, ...sources } = resolveModels(release);
-    const validateGrants = (
-      grants: IAnyContracts,
-      grantContext: string,
-      external: boolean,
-    ): void => {
-      mapValues(grants, (contract, name) => {
-        if (name !== contract.commandName) {
-          throw new Error(
-            `Contract key ${name} must match ${contract.commandName}`,
-          );
-        }
-        if (
-          contract.continues !== undefined ||
-          contract.agentResource !== undefined ||
-          (contract.external !== undefined) !== external
-        ) {
-          throw new Error(
-            `${grantContext} contract ${name} must be ${external ? 'external' : 'ordinary'}`,
-          );
-        }
-        if (contracts[name] !== contract) {
-          throw new Error(`Conflicting canonical contract ${name}`);
-        }
-      });
-    };
-    validateGrants(release.external, 'External grant', true);
-    mapValues(release.actors, (actor, name) =>
-      validateGrants(
-        { ...actor.contracts, ...actor.deprecated.contracts },
-        `Actor ${name}`,
-        false,
-      ),
-    );
+    validateReleaseContractGrants(release, contracts);
     assertValidModels({ models, ...sources, context });
     validateContractExternalOperations({
       contracts,

@@ -69,25 +69,26 @@ export const createNote = makeContract({
 
 This example teaches the program shape. A production owner adds its actor and authorization rules; the [first-feature guide](/guides/build-first-feature) does that for the game.
 
-Grant ordinary contracts through `actors[name].contracts`. Keep verified
-identity and claims in the Actor's authorization policy and guards.
-External implementations belong only in the owner's `external` map.
+Declare authenticated grants in `actors[name].contracts`. Keep verified
+identity and claims in the Actor's authorization policy and guards. To declare
+an explicit trusted grant for the same command, put the same canonical object
+in the [owner release's `contracts` map](/handbook/releases-and-systems#releases-compose-executable-declarations).
+Put external implementations in the owner's `external` map.
 
-The execution inventory combines explicit `contracts` entries, Actor grants,
-external implementations and private continuations. An ordinary command or its
-server-only extension can declare an operation that names a private continuation.
-A name resolves to one canonical implementation per release. Only the declaring
-operation can issue its continuation when the recorded work settles.
+An ordinary command or its server-only extension can declare an operation
+that names a private continuation. Only the declaring operation can issue
+its continuation when the recorded work settles.
 
 ## Agent-only contracts
 
-Register a scheduled command in the owner's `contracts` map. Pass the unversioned
-model identity to the [Agent contract factory](/reference/sdk#contract-authoring)
-as `resource`. Its abbreviation types `payload.resourceId`. The other payload
-field, `dueAt`, records the original scheduled time even if execution runs late.
+Pass the unversioned model identity to the
+[Agent contract factory](/reference/sdk#contract-authoring) as `resource`.
+Register the resulting command in the owner's `contracts` input. The constructor
+puts the implementation in `release.scheduled` based on its resource binding.
+The resource's abbreviation types `payload.resourceId`. The other payload field,
+`dueAt`, records the original scheduled time even if execution runs late.
 Only an Agent with a [matching schedule](/reference/sdk#agent-command-schedules)
-can submit a fresh command. Actor and System grants, recorded command
-destinations and continuations cannot use this contract.
+can submit a fresh command.
 The owner declares its own reads, operations and dependencies. For example,
 the owner can recheck whether a reservation has already been purchased and
 return `{ released: false }` under its result codec or report a declared failure.

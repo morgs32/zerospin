@@ -190,6 +190,8 @@ describe('Service selection subscriptions', () => {
     expect(makeAggregateSpec(next).contracts).toEqual({
       importSelection_memberProfilePublisher: 1,
     });
+    expect(next.contracts).toEqual({});
+    expect(makeAggregateSpec(next).trustedContracts).toEqual({});
     expect(next.models).toEqual({});
     const selected =
       next.subscriptions.memberProfilePublisher.actor.exposedModels.profile;
@@ -214,6 +216,7 @@ describe('Service selection subscriptions', () => {
     expect(rebuilt.models).toEqual({});
     expect(rebuilt.contracts).toEqual({});
     expect(rebuilt.actors).toEqual({});
+    expect(makeAggregateSpec(rebuilt).contracts).toEqual({});
   });
 
   it('refuses a caller-selected Aggregate ID', () => {

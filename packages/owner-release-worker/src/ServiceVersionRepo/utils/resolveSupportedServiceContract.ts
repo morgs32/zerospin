@@ -1,5 +1,5 @@
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
-import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import type { IServiceRegistry } from '@zerospin/core/service/types';
 
 /** Historical declarations remain supported independently of their original Service release. */

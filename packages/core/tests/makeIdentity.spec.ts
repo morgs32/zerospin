@@ -267,7 +267,14 @@ describe('makeIdentity', () => {
       actors: { member: null },
     });
     expect(retired.actors).not.toHaveProperty('member');
-    expect(retired.contracts.send).toBe(send);
+    expect(retired.contracts).toEqual({});
+    const spec = Schema.decodeUnknownSync(ReleaseSpecSchema)(
+      makeReleaseSpec(retired),
+    );
+    assert('aggregate' in spec);
+    expect(spec.aggregate.trustedContracts).toEqual({});
+    expect(spec.aggregate.contracts).toEqual({ send: 2 });
+    expect(spec.contracts.send?.[2]?.protectedKeys).toEqual(['sender']);
   });
 
   it('requires a new deprecation after reactivating a grant on a different branch', () => {
@@ -329,6 +336,7 @@ describe('makeIdentity', () => {
     const team = makeAggregate({
       definition: { name: 'team' },
       version: 2,
+      contracts: { send },
       actors: {
         member,
         system: makeActor({
@@ -368,7 +376,23 @@ describe('makeIdentity', () => {
     });
     expect(local.actors.system).not.toHaveProperty('session');
     expect(local.actors.system).not.toHaveProperty('authentication');
+    assert('aggregate' in local);
+    expect(local.aggregate.trustedContracts).toEqual({ send: 2 });
+    expect(projected.aggregates.team?.releases[2]?.trustedContracts).toEqual({
+      send: 2,
+    });
     expect(local.contracts.send?.[2]?.protectedKeys).toEqual(['sender']);
+    const wrongReleaseGrant = structuredClone(local);
+    Object.assign(wrongReleaseGrant.aggregate.trustedContracts, { send: 1 });
+    expect(Schema.is(ReleaseSpecSchema)(wrongReleaseGrant)).toBe(false);
+    const wrongSystemGrant = structuredClone(spec);
+    Object.assign(
+      wrongSystemGrant.aggregates.team!.releases[2]!.trustedContracts,
+      {
+        send: 1,
+      },
+    );
+    expect(Schema.is(SystemSpecSchema)(wrongSystemGrant)).toBe(false);
     const invalid = JSON.parse(JSON.stringify(release));
     invalid.actors.member.identityBindings.send.contractVersion = 3;
     expect(Schema.is(ReleaseSpecSchema)(invalid)).toBe(false);
@@ -659,6 +683,10 @@ describe('makeIdentity', () => {
       },
     });
     expect(release.actors.operator?.session).toBeUndefined();
+    expect(service.contracts).toEqual({});
+    assert('service' in release);
+    expect(release.service.trustedContracts).toEqual({});
+    expect(release.service.contracts).toEqual({ sendMessage: 2 });
   });
 
   it('permits only string identities and the Aggregate address as placeholders', () => {

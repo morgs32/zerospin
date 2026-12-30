@@ -30,7 +30,7 @@ import type {
 } from '../../contracts/types.ts';
 import { validateAggregateCommand } from '../../contracts/validateAggregateCommand.ts';
 import { validateServiceCommand } from '../../contracts/validateServiceCommand.ts';
-import { executionContracts } from '../../declaration/assembleOwnerContracts.ts';
+import { executionContracts } from '../../declaration/executionContracts.ts';
 import { validateContractModels } from '../../declaration/validateActorContracts.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';

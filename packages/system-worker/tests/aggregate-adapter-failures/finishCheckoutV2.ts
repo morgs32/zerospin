@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect';
 import { stableOlderRelease } from './checkoutV1.ts';
 
 export const finishCheckoutV2 = upgradeContract({
-  from: stableOlderRelease.contracts.finishCheckout,
+  from: stableOlderRelease.actors.system.contracts.finishCheckout,
   version: 2,
   payload: { reason: primitives.text() },
   up: () => Effect.succeed({ reason: 'completed' }),

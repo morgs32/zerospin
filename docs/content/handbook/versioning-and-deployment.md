@@ -135,6 +135,29 @@ on `makeCommandOperation`. When replacing a source declaration, give the new
 continuation a distinct command name so the release can retain the historical
 implementation. See [external work](/handbook/external-work).
 
+### Withdraw an explicit trusted grant
+
+An upgrade inherits the predecessor's explicit grants for omitted keys. Set a
+key to `null` to withdraw its explicit grant on the new release.
+
+```ts
+const teamV2 = upgradeAggregate({
+  branchFrom: teamV1,
+  version: 2,
+  contracts: { sendMessage: null },
+});
+```
+
+Here `teamV1.contracts.sendMessage` and the Member Actor's grant reference the
+same contract object. Team V2 keeps Member's grant, so Member can still send
+messages. Team V1 keeps both grants. An admitted command can still replay on
+releases that support its implementation.
+
+To upgrade a command granted by both the release and an Actor, give both the
+same new version in the new release or withdraw one grant. An upgrade of only
+one grant leaves conflicting contract versions on that release and fails
+composition. `upgradeService` uses the same rules.
+
 ### Withdraw an Actor grant
 
 First move the command to `deprecated.contracts`. This withdraws the inherited active grant. Adopt the new Actor in the release that should refuse fresh calls. Keep the selections and guard needed for [replay](/handbook/version-history#replay-a-finalized-command), even if the Session no longer exposes the model.

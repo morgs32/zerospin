@@ -700,7 +700,7 @@ testPinnedOwners(
     const original = owners.olderSystem.aggregates.checkout;
     expect(Object.keys(original.releases)).toEqual(['1']);
     expect(
-      original.releases[1].contracts.reviewScheduledPayment.next,
+      original.releases[1].scheduled.reviewScheduledPayment.next,
     ).toBeUndefined();
     expect(original).not.toHaveProperty('agents');
     const agentName = 'payment-reviewer';

@@ -23,7 +23,7 @@ type ICheckedAgentRelease<
       releases: Record<
         V,
         {
-          contracts: infer CONTRACTS extends IAnyContracts;
+          scheduled: infer SCHEDULED extends IAnyContracts;
           models: infer MODELS extends IAnyModels;
           subscriptions: infer SOURCES;
         }
@@ -39,9 +39,9 @@ type ICheckedAgentRelease<
               >;
             };
           }
-            ? NAME extends keyof CONTRACTS
+            ? NAME extends keyof SCHEDULED
               ? {
-                  contract: CONTRACTS[NAME];
+                  contract: SCHEDULED[NAME];
                   model: IVisibleModels<MODELS, SOURCES>[MODEL];
                 }
               : never
@@ -65,7 +65,7 @@ export type ICheckedAgentGrants<
     }
   : never;
 
-/** Agent declarations bind an exact owner release without entering its immutable composition. */
+/** Bind every Agent schedule to its executable release and visible model. */
 export function validateAgentReleases(system: ISystem): void {
   mapValues(system.aggregates, ({ agents, releases }, aggregateName) =>
     mapValues(agents ?? {}, (agent, agentName) => {
@@ -105,7 +105,7 @@ function validateCommandSchedules(
 ) {
   const models = visibleModels(owner);
   mapValues(agent.commandSchedules, ({ contract, model }, name) => {
-    if (owner.contracts[name] !== contract) {
+    if (owner.scheduled[name] !== contract) {
       throw new Error(
         `Agent ${agent.agentName} schedule ${name} must reference its exact registered contract`,
       );

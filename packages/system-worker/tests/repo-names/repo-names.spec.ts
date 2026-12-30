@@ -520,7 +520,7 @@ describe('Actor Release specs', () => {
     models: reservationsV1.models,
     contracts: {
       observeReservationExpiry:
-        reservationsV1.contracts.observeReservationExpiry,
+        reservationsV1.scheduled.observeReservationExpiry,
     },
     external: reservationsV1.external,
   };
@@ -752,7 +752,8 @@ describe('Actor Release specs', () => {
     ).toBe(1);
     expect(JSON.parse(JSON.stringify(spec))).toEqual(spec);
     expect(spec.services.reservations!.releases[3]!.actors.operator).toBe(2);
-    expect(release.contracts.createReservation).toBe(
+    expect(release.contracts).not.toHaveProperty('createReservation');
+    expect(release.actors.operator.contracts.createReservation).toBe(
       service.contracts.createReservation,
     );
     expect(release.actors.system.contracts.createReservation).toBe(

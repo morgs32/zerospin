@@ -54,9 +54,11 @@ Call each factory directly with one named object. Pass the stable definition to 
 | `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                                                 | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
 | `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                                                                 | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                                 |
 
-For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. For Actor grants, first move the command to `deprecated.contracts` to withdraw its inherited active grant. An explicit grant in both maps is invalid. Only `deprecated.contracts` accepts `null` for [grant removal](/handbook/versioning-and-deployment#withdraw-an-actor-grant). The release retains its command inventory for replay.
+For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. `release.contracts` contains explicit trusted grants. Both owner upgrade factories patch those grants by name. Use `contracts: { sendMessage: null }` to withdraw that [release grant](/handbook/versioning-and-deployment#withdraw-an-explicit-trusted-grant).
 
-Register trusted commands on a separately versioned `actors.system` with its own `db`, `selections` and `contracts`. It takes the complete payload and has no authentication, identity, claims, authorization hook or Session.
+For an [Actor grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant), first move the command to `deprecated.contracts` to withdraw its inherited active grant. Each Actor grant belongs to exactly one of the active or deprecated maps. Use `null` in `deprecated.contracts` for the later removal. The release retains supported implementations for replay.
+
+The current trusted `SystemApi` resolves commands through the separately versioned `actors.system`. Declare its own `db`, `selections` and `contracts`. It takes the complete payload and omits authentication, identity, claims, authorization hooks and Session configuration.
 
 On authenticated Actors, declare `authentication.identity`, `credentialsSchema`, optional `claimsSchema` and `authenticate`. The result contains `{ identity, claims, expiresAt? }`. Use the same pure identity shape in each Session, including read-only Sessions. Both Session factories derive the client schema from that shape and reject a caller-supplied `claimsSchema`. A protected payload field takes its value from the one identity field with the same reference.
 
@@ -84,15 +86,12 @@ Selections can bind declared string identity fields with Drizzle placeholders. A
 
 Do not read “selection” as write authorization. Exposing a cart query does not grant permission to mutate any cart ID. See [actors and authorization](/handbook/actors-and-authorization), [the aggregate actor](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/actors/userActorV1.ts).
 
-Register Agent-only commands in the owner's `contracts` map. Ordinary contracts
-can also be granted through an authenticated Actor or `actors.system`. The owner combines these
-declarations with `external` and the continuations named by operations into
-one execution inventory. Repeated references
-to one canonical object coalesce. A command name must resolve to one contract
-version in that release. External implementations belong only in
-`external`. The operation registers its private continuation implicitly.
-Do not list it in `contracts` or grant it to an Actor or Agent.
-Session definitions and locks contain the selected Actor capabilities.
+Place Agent-only implementations in the owner's `contracts` input. The release
+constructor puts those implementations in `release.scheduled`. On upgrade,
+omit an Agent-only key to keep its registration or set it to `null` to remove
+it. The matching Agent schedule supplies the grant. Place provider implementations in `external`.
+The operation registers its private continuation implicitly. Session definitions
+and locks contain the selected Actor capabilities.
 
 ## Actor subscriptions
 

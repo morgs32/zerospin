@@ -12,7 +12,7 @@ export const accountSystemActorV3 = upgradeActor({
   deprecated: {
     contracts: {
       reserveBatch: null,
-      observeTime: accountV2.contracts.observeTime,
+      observeTime: accountV2.actors.system.contracts.observeTime,
     },
   },
   guards: { reserveBatch: null },

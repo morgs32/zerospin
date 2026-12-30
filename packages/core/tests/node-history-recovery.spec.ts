@@ -160,7 +160,7 @@ const aggregate = makeAggregateSessionDefinition<ISystem>()({
   aggregateName: aggregateRelease.name,
   aggregateVersion: aggregateRelease.version,
   models,
-  contracts: aggregateRelease.contracts,
+  contracts: aggregateRelease.actors.system.contracts,
 });
 const service = makeServiceSessionDefinition({
   identity: author,
@@ -169,7 +169,7 @@ const service = makeServiceSessionDefinition({
   serviceName: serviceRelease.name,
   serviceVersion: serviceRelease.version,
   models,
-  contracts: serviceRelease.contracts,
+  contracts: serviceRelease.actors.system.contracts,
 });
 const aggregateIdentity = {
   ...connection,
@@ -1850,7 +1850,7 @@ const draftStorage = Effect.gen(function* () {
     actorVersion: 1,
     sessionName: 'draft',
     models: release.models,
-    contracts: release.contracts,
+    contracts: release.actors.system.contracts,
   });
   const storage = yield* standaloneStorage(definition, draftRequest.path);
   return { ...storage, fault };

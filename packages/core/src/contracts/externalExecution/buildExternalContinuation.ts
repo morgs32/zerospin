@@ -5,7 +5,7 @@ import * as Schema from 'effect/Schema';
 import {
   executionContracts,
   type IExecutionDeclarations,
-} from '../../declaration/assembleOwnerContracts.ts';
+} from '../../declaration/executionContracts.ts';
 import { encodeContinuationPayload } from '../encodeContinuationPayload.ts';
 import {
   ExternalOutcomeSchema,

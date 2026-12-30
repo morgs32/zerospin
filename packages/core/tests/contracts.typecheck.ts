@@ -584,10 +584,83 @@ export function authorizationExamples(
   void props.sessionName;
 }
 
+export function explicitReleaseGrantExamples() {
+  const sendMessage = makeContract({
+    definition: defineAggregateContract('sendMessage'),
+    version: 1,
+    payload: {},
+  });
+  const sendNotice = makeContract({
+    definition: defineServiceContract('sendMessage'),
+    version: 1,
+    payload: {},
+  });
+  const db = makeQueryDbVersion({ models: {} });
+  const team = makeAggregate({
+    definition: defineAggregate({ name: 'team' }),
+    version: 1,
+    contracts: { sendMessage },
+    actors: {
+      system: makeActor({
+        definition: defineAggregateActor({ name: 'system' }),
+        version: 1,
+        db,
+        selections: {},
+        contracts: { sendMessage },
+      }),
+    },
+  });
+  const directory = makeService({
+    definition: defineService({ name: 'directory' }),
+    version: 1,
+    models: {},
+    contracts: { sendMessage: sendNotice },
+    actors: {
+      system: makeActor({
+        definition: defineServiceActor({ name: 'system' }),
+        version: 1,
+        db,
+        selections: {},
+        contracts: { sendMessage: sendNotice },
+      }),
+    },
+  });
+  const teamV2 = upgradeAggregate({ branchFrom: team, version: 2 });
+  const directoryV2 = upgradeService({ rebuildFrom: directory, version: 2 });
+  const teamV3 = upgradeAggregate({
+    branchFrom: teamV2,
+    version: 3,
+    contracts: { sendMessage: null },
+  });
+  const directoryV3 = upgradeService({
+    rebuildFrom: directoryV2,
+    version: 3,
+    contracts: { sendMessage: null },
+  });
+  const teamV4 = upgradeAggregate({ branchFrom: teamV3, version: 4 });
+  const directoryV4 = upgradeService({ rebuildFrom: directoryV3, version: 4 });
+  assert<Equals<typeof teamV2.contracts.sendMessage, typeof sendMessage>>();
+  assert<Equals<typeof directoryV2.contracts.sendMessage, typeof sendNotice>>();
+  assert<Equals<keyof typeof teamV4.contracts, never>>();
+  assert<Equals<keyof typeof directoryV4.contracts, never>>();
+  assert<
+    Equals<
+      typeof teamV4.actors.system.contracts.sendMessage,
+      typeof sendMessage
+    >
+  >();
+  assert<
+    Equals<
+      typeof directoryV4.actors.system.contracts.sendMessage,
+      typeof sendNotice
+    >
+  >();
+}
+
 export function acceptedExternalContractExamples() {
-  const move = aggregateRelease.contracts.playExternalOMove;
-  const { getExternalPurchaseQuote } = userAggregateReleaseV1.contracts;
-  const { sendExternalReceipt } = receiptsServiceReleaseV1.contracts;
+  const move = aggregateRelease.external.playExternalOMove;
+  const { getExternalPurchaseQuote } = userAggregateReleaseV1.external;
+  const { sendExternalReceipt } = receiptsServiceReleaseV1.external;
   move.external.definition.externalOperation.make({
     payload: { id: 'gam_one', board: 'X........' },
   });
@@ -877,9 +950,9 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
     // @ts-expect-error Private continuations have no System grant.
     contractName: 'recordReceiptDelivery',
   });
+  const receiptGrant = receipts.actors.system.contracts.requestReceipt;
   // @ts-expect-error Completed grant maps are readonly.
-  receipts.actors.system.contracts.requestReceipt =
-    receipts.contracts.requestReceipt;
+  receipts.actors.system.contracts.requestReceipt = receiptGrant;
 
   const user = userAggregateReleaseV1;
   assert<
@@ -1122,8 +1195,8 @@ export function agentContractProgramExamples(useBoolean: boolean) {
     models: {},
     contracts: { release: makeContract({ definition: service, ...initial }) },
   });
-  const { expire } = bookings.contracts;
-  const { release } = promotion.contracts;
+  const { expire } = bookings.scheduled;
+  const { release } = promotion.scheduled;
   upgradeContract({ from: expire, version: 2 });
   upgradeContract({ from: release, version: 2 });
   const changeResult = { version: 2, result: Schema.Boolean };
@@ -1204,11 +1277,13 @@ export function agentContractExamples() {
   const bookings = defineAggregate({ name: 'bookings' });
   // @ts-expect-error The Aggregate must supply the Agent contract's dependency.
   makeAggregate({ definition: bookings, ...inventory });
-  makeAggregate({
+  const scheduledRelease = makeAggregate({
     definition: bookings,
     ...inventory,
     layer: Layer.succeed(ReleasePolicy, false),
   });
+  assert<Equals<keyof typeof scheduledRelease.contracts, never>>();
+  assert<Equals<typeof scheduledRelease.scheduled.expire, typeof expire>>();
 
   makeContract({
     definition: defineAggregateContract('invalid'),

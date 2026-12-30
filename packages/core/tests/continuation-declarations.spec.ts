@@ -53,6 +53,25 @@ describe('External continuation declarations', () => {
     }),
   });
 
+  it.each(['sendExternalReceipt', 'recordReceiptDelivery'])(
+    'refuses a trusted grant for %s in the execution inventory',
+    name => {
+      const local = structuredClone(release);
+      if (!('service' in local)) expect.fail('Expected a Service ReleaseSpec');
+      const registered = structuredClone(system);
+      const registeredRelease = registered.services.receipts!.releases[1]!;
+      expect(local.service.contracts[name]).toBe(1);
+      expect(local.service.trustedContracts).not.toHaveProperty(name);
+      for (const spec of [local.service, registeredRelease]) {
+        Reflect.set(spec.trustedContracts, name, 1);
+      }
+      const error =
+        'Trusted contract grant requires an ordinary invocation contract';
+      expect(() => decodeRelease(local)).toThrow(error);
+      expect(() => decodeSystem(registered)).toThrow(error);
+    },
+  );
+
   it.each([
     {
       field: 'payload',
@@ -223,7 +242,7 @@ describe('Command continuation declarations', () => {
   const nextShop = upgradeAggregate({
     branchFrom: shop,
     version: 2,
-    contracts: { checkout: null, charge: null },
+    contracts: { checkout: null },
     external: { charge: null },
     extensions: { confirm: null },
   });

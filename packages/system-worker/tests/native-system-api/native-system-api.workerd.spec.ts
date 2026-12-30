@@ -1418,7 +1418,10 @@ describeSystem?.('Native typed SystemApi', () => {
     const schedule =
       aggregateExpiry1.commandSchedules.expireScheduledReservation;
     expect(schedule.contract).toBe(
-      agentAccount.contracts.expireScheduledReservation,
+      agentAccount.scheduled.expireScheduledReservation,
+    );
+    expect(agentAccount.contracts).not.toHaveProperty(
+      'expireScheduledReservation',
     );
     expect(agentAccount.actors.system.contracts).not.toHaveProperty(
       'expireScheduledReservation',

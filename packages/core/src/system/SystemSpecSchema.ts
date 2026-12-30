@@ -22,6 +22,7 @@ import {
   ActorSpecSchema,
   checkActorSpec,
   checkReleaseOperations,
+  checkTrustedContractGrants,
 } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
@@ -520,6 +521,8 @@ function validateOwner(
       validateContractModels(contract, release);
       mapValues(contract.commandOperations, validateCommandOperation);
     });
+    const checked = checkTrustedContractGrants(release, owner.contractVersions);
+    if (checked !== true) reject(checked);
   });
   // Branches inherit physical rows. Names and versions alone cannot distinguish
   // owned rows from the same declaration supplied by a subscription.

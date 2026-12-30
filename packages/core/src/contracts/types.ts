@@ -100,17 +100,6 @@ export type IAppliedOperation = IAnyOperation &
     inverseOperation: IInverseOperation | null;
   }>;
 export type IAnyContracts = Readonly<Record<string, IContractRelease>>;
-type IGrantKeys<SOURCE> = SOURCE extends unknown ? keyof SOURCE : never;
-type IGrantValue<SOURCE, KEY extends PropertyKey> = SOURCE extends unknown
-  ? KEY extends keyof SOURCE
-    ? SOURCE[KEY]
-    : never
-  : never;
-/** Preserve every exact canonical release across the four explicit grant sources. */
-export type IGrantedContracts<SOURCE> = {
-  readonly [KEY in IGrantKeys<SOURCE>]: IGrantValue<SOURCE, KEY>;
-};
-
 export type IUnscheduledGrants<CONTRACTS extends IAnyContracts> = {
   [K in keyof CONTRACTS]: CONTRACTS[K] extends
     | {

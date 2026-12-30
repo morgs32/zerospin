@@ -4,7 +4,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
-import { executionContracts } from '../declaration/assembleOwnerContracts.ts';
+import {
+  executionContracts,
+  getCommandOperationDeclarations,
+} from '../declaration/executionContracts.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
@@ -15,7 +18,6 @@ import {
   isOrdinaryContract,
   isServiceContract,
 } from './make/constructContractRelease.ts';
-import { getCommandOperationDeclarations } from './operationSchema.ts';
 import { RecordedCommandSchema } from './RecordedCommandSchema.ts';
 
 export const CommandSettlementSchema = Schema.Union([
@@ -79,7 +81,7 @@ export const prepareCommandSettlement = Effect.fn('prepareCommandSettlement')(
       return yield* buildCommandContinuation(release, input);
     }
     const { command } = recorded;
-    const contract = release.contracts[command.commandName];
+    const contract = executionContracts(release)[command.commandName];
     const matches =
       recorded.type === 'aggregate'
         ? isAggregateContract(contract) &&

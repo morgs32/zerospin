@@ -17,5 +17,9 @@ export const accountV1 = makeAggregate({
     failure: failureActor,
   },
 
+  contracts: {
+    dispatchWithContinuation:
+      accountSystemActorV1.contracts.dispatchWithContinuation,
+  },
   external: {},
 });

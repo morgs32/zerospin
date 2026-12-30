@@ -8,7 +8,7 @@ import {
 import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
-import { findExecutionPredecessor } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { findExecutionPredecessor } from '@zerospin/core/declaration/executionContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';

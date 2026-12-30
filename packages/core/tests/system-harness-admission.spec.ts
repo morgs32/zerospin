@@ -610,15 +610,19 @@ describe('Scheduled Agent harness admission', () => {
               attributes: {},
             }),
         });
+        const copied: Array<{ resourceId: string; dueAt: number }> = [];
         const copy = makeContract({
           definition: defineServiceContract('copy'),
           version: 1,
           resource,
           operations: { create: letter.operations.create },
           program: ({ payload, operations }) =>
-            operations.create({
-              resourceId: `${payload.resourceId}_copy`,
-              attributes: {},
+            Effect.gen(function* () {
+              copied.push(payload);
+              yield* operations.create({
+                resourceId: `${payload.resourceId}_copy`,
+                attributes: {},
+              });
             }),
         });
         const owner = makeService({
@@ -651,6 +655,8 @@ describe('Scheduled Agent harness admission', () => {
             delivery: { releases: { 1: owner }, agents: { expiry } },
           },
         });
+        expect(owner.contracts).not.toHaveProperty('copy');
+        expect(expiry.commandSchedules.copy.contract).toBe(copy);
         const harness = yield* makeSystemHarness({ system });
         const command = { ...delivery, ...push, commandName: 'issue' } as const;
         yield* harness.push(command);
@@ -688,6 +694,11 @@ describe('Scheduled Agent harness admission', () => {
             }),
           }),
         ).toMatchObject({ id: 'ltr_two_copy' });
+        yield* harness.flush();
+        expect(copied).toEqual([
+          { resourceId: 'ltr_one', dueAt: 1 },
+          { resourceId: 'ltr_two', dueAt: 2 },
+        ]);
       }),
   );
 

@@ -28,7 +28,6 @@ export function bindServiceSubscriptions(props: {
   selected: IAnyModels;
   models: IAnyModels;
   actors: IAnyServiceRelease['actors'];
-  contracts: IAnyContracts;
   inventory: IAnyContracts;
   extensions: IAnyServiceRelease['extensions'];
   previous: IAnyServiceRelease | undefined;
@@ -39,7 +38,6 @@ export function bindServiceSubscriptions(props: {
 }) {
   const {
     actors,
-    contracts,
     extensions,
     selected,
     modelsByPublisher,
@@ -56,7 +54,7 @@ export function bindServiceSubscriptions(props: {
   });
   const system = actors.system;
   if (!needsSelectionActor(modelsByPublisher, system, previous)) {
-    return { actors, contracts };
+    return actors;
   }
   mapValues(actors, actor =>
     mapValues(actor.capturedSelections, selection =>
@@ -76,24 +74,21 @@ export function bindServiceSubscriptions(props: {
       }),
   );
   return {
-    actors: {
-      ...actors,
-      system:
-        inherited.system ??
-        Schema.decodeUnknownSync(ServiceActorReleaseSchema)(
-          constructServiceActor(
-            'system',
-            selectionActorProps({
-              system,
-              version,
-              previousVersion: previous?.actors.system?.version,
-              aggregateModels: selected,
-              generated,
-            }),
+    ...actors,
+    system:
+      inherited.system ??
+      Schema.decodeUnknownSync(ServiceActorReleaseSchema)(
+        constructServiceActor(
+          'system',
+          selectionActorProps({
             system,
-          ),
+            version,
+            previousVersion: previous?.actors.system?.version,
+            aggregateModels: selected,
+            generated,
+          }),
+          system,
         ),
-    },
-    contracts: { ...contracts, ...generated },
+      ),
   };
 }

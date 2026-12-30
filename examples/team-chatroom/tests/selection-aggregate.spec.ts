@@ -202,7 +202,7 @@ describe('Team invitation subscriptions', () => {
     });
   });
 
-  it('merges the hidden subscription grant with authored System selections and grants', () => {
+  it('keeps the generated subscription grant alongside authored System selections and grants', () => {
     const profile = sdk.makeLimitedModel({
       definition: { name: 'profile', abbreviation: 'pro' },
       version: 1,
@@ -237,12 +237,15 @@ describe('Team invitation subscriptions', () => {
       version: 2,
     });
     expect(upgraded.actors.system).toBe(authored.actors.system);
-    expect(upgraded.contracts[command]).toBe(authored.contracts[command]);
+    expect(upgraded.contracts).toEqual({});
     expect(authored.actors.system?.version).toBe(system.version);
     expect(authored.actors.system?.contracts.refresh).toBe(refresh);
-    expect(authored.actors.system?.contracts[command]).toBe(
-      authored.contracts[command],
+    expect(authored.actors.system?.contracts[command]?.commandName).toBe(
+      command,
     );
+    const spec = makeServiceSpec(upgraded);
+    expect(spec.trustedContracts).toEqual({});
+    expect(spec.contracts).toEqual({ [command]: 1, refresh: 1 });
     expect(authored.actors.system?.capturedSelections.profile).toBe(
       system.capturedSelections.profile,
     );
@@ -282,8 +285,9 @@ describe('Team invitation subscriptions', () => {
     const second = server.upgradeService({ branchFrom: users, version: 2 });
     const one: IAnyServiceRelease = users;
     const two: IAnyServiceRelease = second;
-    assert(one.contracts[command]);
-    expect(two.contracts[command]).toBe(one.contracts[command]);
+    const generated = one.actors.system?.contracts[command];
+    assert(generated);
+    expect(two.actors.system?.contracts[command]).toBe(generated);
     expect(two.actors.system).toBe(one.actors.system);
     const rebuilt = server.upgradeService({
       rebuildFrom: second,
@@ -293,6 +297,7 @@ describe('Team invitation subscriptions', () => {
     expect(rebuilt.models).toEqual({});
     expect(rebuilt.contracts).toEqual({});
     expect(rebuilt.actors).toEqual({});
+    expect(makeServiceSpec(rebuilt).contracts).toEqual({});
   });
 
   it('requires the Team as well as the invitation ID for a Users lookup', () => {

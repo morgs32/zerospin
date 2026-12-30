@@ -3,7 +3,7 @@ import '@zerospin/server-only';
 
 import type { IAggregateReleaseIdentity } from '../../../aggregate/types.ts';
 import { finalizeContractLineage } from '../../../contracts/make/constructContractRelease.ts';
-import { executionContracts } from '../../../declaration/assembleOwnerContracts.ts';
+import { executionContracts } from '../../../declaration/executionContracts.ts';
 import type {
   IAggregateRegistryEntry,
   IServiceRegistryEntry,

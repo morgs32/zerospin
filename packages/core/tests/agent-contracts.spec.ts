@@ -520,10 +520,26 @@ describe('Agent-only owner declarations', () => {
     makeSystemSpec({ system }),
   );
 
-  it('registers the current version in the owner inventory', () => {
+  it('registers the current version for execution without an explicit grant', () => {
+    expect(owner.contracts).not.toHaveProperty('release');
+    expect(owner.scheduled.release).toBe(release);
+    expect(local).toHaveProperty('service.contracts.release', 2);
+    expect(local).not.toHaveProperty('service.trustedContracts.release');
     expect(spec.services.promotion!.releases[1]!.contracts).toEqual({
       release: 2,
     });
+    expect(spec.services.promotion!.releases[1]).not.toHaveProperty(
+      'trustedContracts.release',
+    );
+  });
+
+  it('refuses a portable trusted grant for a scheduled implementation', () => {
+    const invalid = structuredClone(local);
+    if (!('service' in invalid)) throw new Error('Expected a Service release');
+    Reflect.set(invalid.service.trustedContracts, 'release', 2);
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
+      'Trusted contract grant requires an ordinary invocation contract',
+    );
   });
 
   it.each([
@@ -697,7 +713,7 @@ it('patches operations and failures by key without mutating the earlier contract
   expect(send.failures).toEqual({ stale });
 });
 
-it('refuses unknown removals and removal of an active grant from inventory', () => {
+it('refuses to remove declarations the release did not grant', () => {
   const deliver = makeContract({
     definition: defineServiceContract('deliver'),
     version: 1,
@@ -723,14 +739,12 @@ it('refuses unknown removals and removal of an active grant from inventory', () 
     ]),
   ).toThrow('Cannot remove unknown declaration "missing"');
   expect(() =>
-    upgradeService({
-      branchFrom: owner,
-      version: 2,
-      contracts: { deliver: null },
-    }),
-  ).toThrow('Cannot remove granted contract "deliver"');
+    Reflect.apply(upgradeService, undefined, [
+      { branchFrom: owner, version: 2, contracts: { deliver: null } },
+    ]),
+  ).toThrow('Cannot remove unknown declaration "deliver"');
+  expect(owner.contracts).not.toHaveProperty('deliver');
   expect(owner.actors.system.contracts.deliver).toBe(deliver);
-  expect(owner.contracts.deliver).toBe(deliver);
 });
 
 it('requires a replacement program when a recorded operation is withdrawn', () => {

@@ -8,7 +8,7 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectModelAndContractVersions } from '../system/make/makeSystemSpec.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
-import { executionContracts } from './assembleOwnerContracts.ts';
+import { executionContracts } from './executionContracts.ts';
 import { makeActorSpec } from './makeActorSpec.ts';
 import { makeAggregateSpec, makeServiceSpec } from './makeReleaseSpecs.ts';
 import type { ReleaseSpecSchema } from './ReleaseSpecSchemas.ts';

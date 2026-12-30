@@ -14,7 +14,6 @@ import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternal
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
-import { assembleOwnerContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeOwnerReleaseLayerProvider } from '@zerospin/core/execution/provideReleaseLayer';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
@@ -375,14 +374,17 @@ describe('Receipt delivery', () => {
   const spec = makeSystemSpec({ system });
   const decode = Schema.decodeUnknownSync(SystemSpecSchema);
   it('preserves exact grant identities and portable versions', () => {
-    expect(release.contracts.requestReceipt).toBe(requestReceiptV1);
-    expect(release.contracts.sendExternalReceipt).toBe(sendExternalReceiptV1);
-    expect(release.contracts).not.toHaveProperty('recordReceiptDelivery');
+    expect(release.actors.system.contracts.requestReceipt).toBe(
+      requestReceiptV1,
+    );
+    expect(release.external.sendExternalReceipt).toBe(sendExternalReceiptV1);
+    expect(release.contracts).toEqual({});
     const portable = spec.services.receipts!.releases[1]!;
     expect(spec.services.receipts!.actorVersions.system![1]!.contracts).toEqual(
       { requestReceipt: 1 },
     );
     expect(portable.external).toEqual({ sendExternalReceipt: 1 });
+    expect(portable.trustedContracts).toEqual({});
   });
 
   it('requires the portable System grant registry', () => {
@@ -860,14 +862,7 @@ describe('Exact command destination registration', () => {
 
   it('coalesces identical grants on the same command owner', () => {
     const release = makeService({ definition: owner, ...props, contracts });
-    const coalesced = assembleOwnerContracts({
-      external: release.external,
-      actors: { selected: { contracts, deprecated: { contracts: {} } } },
-      declaredContracts: release.contracts,
-    });
-    expect(Object.keys(coalesced)).toEqual(['child', 'source']);
-    expect(coalesced.child).toBe(child);
-    expect(coalesced.source).toBe(source);
+    expect(release.contracts.child).toBe(release.actors.system.contracts.child);
     const services = { receipts: { releases: { 1: release } } };
     expect(() => makeSystem({ ...receiptsSystem, services })).not.toThrow();
   });

@@ -8,4 +8,5 @@ export const accountV1 = makeAggregate({
   version: 1,
   models: {},
   actors: { system: systemActorV1, viewer: viewerV1 },
+  contracts: { missingHere: systemActorV1.contracts.missingHere },
 });

@@ -1,12 +1,12 @@
-import { getCommandOperationDeclarations } from '@zerospin/core/contracts/operationSchema';
 import type {
   IAggregateCommand,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
 import {
   executionContracts,
+  getCommandOperationDeclarations,
   type IExecutionDeclarations,
-} from '@zerospin/core/declaration/assembleOwnerContracts';
+} from '@zerospin/core/declaration/executionContracts';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 

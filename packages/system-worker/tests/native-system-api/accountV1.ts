@@ -40,5 +40,10 @@ export const accountV1 = makeAggregate({
     holder: holderV1,
   },
 
+  contracts: {
+    expireAggregateReservation:
+      accountSystemActorV1.contracts.expireAggregateReservation,
+    requestCount: accountSystemActorV1.contracts.requestCount,
+  },
   external: { countReservations: countReservationsV1 },
 });

@@ -3,7 +3,7 @@ import {
   isNonExternalContract,
   isServiceContract,
 } from '@zerospin/core/contracts/make/constructContractRelease';
-import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 
 import { findActorReplayGrant } from '../../ownerOperations/findActorReplayGrant.js';

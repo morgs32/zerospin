@@ -2,7 +2,7 @@ import { makeShapeCodecs, type IShape } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import type { IExecutionDeclarations } from '../declaration/assembleOwnerContracts.ts';
+import type { IExecutionDeclarations } from '../declaration/executionContracts.ts';
 
 import {
   continuationRef,
@@ -16,7 +16,6 @@ import type {
   IInferOperationEncoded,
   IOperationDefinitions,
 } from './operationDefinition.ts';
-import type { CommandOperationDeclarationSchema } from './RecordedCommandSchema.ts';
 import type { IAnyContracts, IContractSpec, IOperationSpec } from './types.ts';
 
 function canonicalOperations(records: readonly IOperationDefinitions[]) {
@@ -222,13 +221,13 @@ function getCommandOperationIdentity(
   });
 }
 
-export function getReleaseCommandOperations(release: {
-  contracts: IAnyContracts;
-  extensions?: Readonly<Record<string, { operations: IOperationDefinitions }>>;
-}) {
+export function getReleaseCommandOperations(
+  contracts: IAnyContracts,
+  extensions: IExecutionDeclarations['extensions'],
+) {
   const declarations = [
-    ...Object.values(release.contracts),
-    ...Object.values(release.extensions ?? {}),
+    ...Object.values(contracts),
+    ...Object.values(extensions),
   ];
   // Aliases must remain visible until the private bindings have been checked.
   return declarations.flatMap(({ operations }) =>
@@ -236,16 +235,4 @@ export function getReleaseCommandOperations(release: {
       operation => operation.operationName === 'command',
     ),
   );
-}
-
-export function getCommandOperationDeclarations(
-  release: Pick<IExecutionDeclarations, 'contracts' | 'extensions'>,
-  declaration: typeof CommandOperationDeclarationSchema.Type,
-): IOperationDefinitions | undefined {
-  const registry = declaration.extension
-    ? release.extensions
-    : release.contracts;
-  return Object.hasOwn(registry, declaration.commandName)
-    ? registry[declaration.commandName]?.operations
-    : undefined;
 }

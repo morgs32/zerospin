@@ -146,7 +146,11 @@ describe('Aggregate operation inventory', () => {
       }),
     },
   });
-  const origin = makeAggregate({ definition: aggregate, ...sender });
+  const origin = makeAggregate({
+    definition: aggregate,
+    ...sender,
+    contracts: { send },
+  });
   const services = { destination: { releases: { 1: destination } } };
   const address = {
     aggregateName: 'sender',

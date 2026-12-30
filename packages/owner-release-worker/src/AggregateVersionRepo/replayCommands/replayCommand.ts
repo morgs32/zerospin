@@ -1,5 +1,5 @@
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { findExecutionPredecessor } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { findExecutionPredecessor } from '@zerospin/core/declaration/executionContracts';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';

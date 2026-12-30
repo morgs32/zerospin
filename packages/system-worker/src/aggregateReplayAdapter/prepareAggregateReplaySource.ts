@@ -9,7 +9,7 @@ import { isNonExternalContract } from '@zerospin/core/contracts/make/constructCo
 import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
-import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { makeZerospinError } from '@zerospin/error';

@@ -1,6 +1,6 @@
 import type { IAggregateRegistry } from '@zerospin/core/aggregate/types';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
-import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
+import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 
 /** Owner-scoped declarations remain supported independently of their original release. */
 export function resolveSupportedAggregateContract(

@@ -4,13 +4,15 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
-import { executionContracts } from '../declaration/assembleOwnerContracts.ts';
+import {
+  executionContracts,
+  getCommandOperationDeclarations,
+} from '../declaration/executionContracts.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 import type { ICommandOperation } from './commandOperation.ts';
 import { encodePayload } from './encodePayload.ts';
 import { isOrdinaryContract } from './make/constructContractRelease.ts';
-import { getCommandOperationDeclarations } from './operationSchema.ts';
 import {
   RecordedCommandSchema,
   type CommandOperationDeclarationSchema,

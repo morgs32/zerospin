@@ -12,7 +12,6 @@ export const pinnedNewerRelease = upgradeAggregate({
   extensions: { settleCheckout: null },
   external: { checkoutAuthorization: null },
   contracts: {
-    checkoutAuthorization: null,
     reviewScheduledPayment: reviewScheduledPaymentV2,
   },
   actors: {

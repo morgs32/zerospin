@@ -223,7 +223,7 @@ const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
   aggregateName: aggregateRelease.name,
   aggregateVersion: aggregateRelease.version,
   models,
-  contracts: aggregateRelease.contracts,
+  contracts: aggregateRelease.actors.system.contracts,
 });
 const serviceDefinition = makeServiceSessionDefinition({
   identity: makeIdentity({ userId: primitives.text() }),
@@ -231,7 +231,7 @@ const serviceDefinition = makeServiceSessionDefinition({
   serviceName: serviceRelease.name,
   serviceVersion: serviceRelease.version,
   models,
-  contracts: serviceRelease.contracts,
+  contracts: serviceRelease.actors.system.contracts,
 });
 
 const original = {
