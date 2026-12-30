@@ -66,7 +66,7 @@ import { assert, type Equals } from 'tsafe';
 
 import { userAggregateReleaseV1 } from '../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 import { type catalogSessionDefinition } from '../../../examples/shopping/src/zerospin/catalogSessionDefinition.ts';
-import { type promotionSessionDefinition } from '../../../examples/shopping/src/zerospin/promotionSessionDefinition.ts';
+import { type marketplaceSessionDefinition } from '../../../examples/shopping/src/zerospin/marketplaceSessionDefinition.ts';
 import { playExternalOMoveV1 } from '../../../examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts';
 import { aggregateRelease } from '../../../examples/tic-tac-toe/src/gameAggregateReleaseV1.ts';
 import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
@@ -839,11 +839,11 @@ export function storedModelQueryExamples(
 /** The selected System grant owns command names and payload inference. */
 export function systemGrantExecutionExamples(api: ISystemApi) {
   type ICatalog = typeof catalogSessionDefinition;
-  type IPromotion = typeof promotionSessionDefinition;
+  type IMarketplace = typeof marketplaceSessionDefinition;
   assert<Equals<keyof ICatalog['contracts'], never>>();
-  assert<Equals<keyof IPromotion['contracts'], never>>();
+  assert<Equals<keyof IMarketplace['contracts'], never>>();
   assert<Equals<IServiceSessionReplayRequirements<ICatalog>, never>>();
-  assert<Equals<IServiceSessionReplayRequirements<IPromotion>, never>>();
+  assert<Equals<IServiceSessionReplayRequirements<IMarketplace>, never>>();
 
   const receipts = receiptsServiceReleaseV1;
   assert<
