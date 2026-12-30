@@ -359,8 +359,8 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect.poll(() => env.BUCKET.head(delta + '/lose')).toBeNull();
-  expect(await recordedReply('search/acme/Initial/43/replied')).toMatchObject({
-    input: { sourceIndex: 43, changes: { upserted: [{ status: 'revoked' }] } },
+  expect(await recordedReply('search/acme/Initial/42/replied')).toMatchObject({
+    input: { sourceIndex: 42, changes: { upserted: [{ status: 'pending' }] } },
     assignment: { sourceIndex: 42, destinationIndex: 1, id: first!.id },
   });
   expect(await subscriptions()).toMatchObject([

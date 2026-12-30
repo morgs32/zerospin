@@ -2555,11 +2555,13 @@ const physicalLayouts = [
   },
   {
     test: aggregateTest,
-    layout: 'AggregateVersionRepo selection queue',
+    layout: 'AggregateVersionRepo pinned selection baseline',
     binding: 'AGGREGATE_VERSION_REPO',
     name: `avr_${systemId}/acc_layout/account/1`,
     Repo: AggregateVersionRepo,
-    ...missingSelectionQueue,
+    change: 'DROP TABLE pendingBaselines',
+    conflict:
+      /Database tables differ from their declaration: expected .*pendingBaselines.*found /,
   },
   {
     test: serviceTest,
