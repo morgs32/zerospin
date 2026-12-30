@@ -42,17 +42,17 @@ Call each factory directly with one named object. Pass the stable definition to 
 
 ## Owner and actor authoring
 
-| Export                                        | Inputs                                                                                                                                             | Result and failure boundary                                                                                                                           |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `defineAggregate` / `defineService`           | `{ name }`                                                                                                                                         | Stable owner definition; invalid declaration input throws                                                                                             |
-| `makeAggregate`                               | `{ definition, version, models?, subscriptions?, actors, contracts?, external?, layer? }`                                                          | Exact Aggregate release with declared contracts and invocation grants                                                                                 |
-| `makeService`                                 | `{ definition, version, models, subscriptions?, actors?, contracts?, external?, layer? }`                                                          | Service release with owned models, optional read-only subscriptions and explicit invocation grants                                                    |
-| `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                                                         | Stable actor definition                                                                                                                               |
-| `makeIdentity`                                | A record of required fields                                                                                                                        | Share these pure fields between contracts, Actors and browser Session definitions.                                                                    |
-| `makeActor`                                   | `{ definition, version, db, selections, exposedModels?, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Authenticate the Actor unless it is `system` or supplies a [background selection](#actor-subscriptions).                                              |
-| `upgradeActor`                                | `{ from, version?, exposedModels?, session?, contracts?, deprecated?, selections?, guards?, up?, down?, ... }`                                     | Patch maps by name. The default version is the previous version plus one.                                                                             |
-| `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                                  | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
-| `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                                                  | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                                 |
+| Export                                        | Inputs                                                                                                                                                            | Result and failure boundary                                                                                                                           |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defineAggregate` / `defineService`           | `{ name }`                                                                                                                                                        | Stable owner definition; invalid declaration input throws                                                                                             |
+| `makeAggregate`                               | `{ definition, version, models?, subscriptions?, actors, contracts?, external?, layer? }`                                                                         | Exact Aggregate release with declared contracts and invocation grants                                                                                 |
+| `makeService`                                 | `{ definition, version, models, subscriptions?, actors?, contracts?, external?, layer? }`                                                                         | Service release with owned models, optional read-only subscriptions and explicit invocation grants                                                    |
+| `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                                                                        | Stable actor definition                                                                                                                               |
+| `makeIdentity`                                | A record of required fields                                                                                                                                       | Share these pure fields between contracts, Actors and browser Session definitions.                                                                    |
+| `makeActor`                                   | `{ definition, version, db, selections, exposedModels?, subscribable?, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Authenticate the Actor unless it is `system` or supplies a [background selection](#actor-subscriptions).                                              |
+| `upgradeActor`                                | `{ from, version?, exposedModels?, subscribable?, session?, contracts?, deprecated?, selections?, guards?, up?, down?, ... }`                                     | Patch maps by name. The default version is the previous version plus one.                                                                             |
+| `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                                                 | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
+| `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                                                                 | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                                 |
 
 For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. For Actor grants, first move the command to `deprecated.contracts` to withdraw its inherited active grant. An explicit grant in both maps is invalid. Only `deprecated.contracts` accepts `null` for [grant removal](/handbook/versioning-and-deployment#withdraw-an-actor-grant). The release retains its command inventory for replay.
 
@@ -93,44 +93,98 @@ version in that release. External implementations belong only in
 
 ## Actor subscriptions
 
-An Aggregate or Service release can subscribe to the complete selection of an Actor on the other kind of owner in the same System. Declare `exposedModels` on the source Actor. Use `makeLimitedModel` to restrict the fields of any selected model. A background selection requires a read-only Actor other than `system`, with at least one exposed model. Omit authentication, authorization, Aggregate API bindings, Session, guards and active or deprecated command grants.
+A subscription gives one release read-only access to every model exposed by a [background Actor](/handbook/actors-and-authorization#publish-to-other-releases) in the same System. Choose a name other than `system`. Declare at least one `exposedModels` entry and a whole-row `db.findMany` selection for each exposed model. Omit `authentication`, `authorize`, `accessSchema`, `aggregateApis`, `session`, guards and active or deprecated command grants.
 
-A Service release can subscribe to the directory Actor on Organization version 3.
+**Aggregate to Service.** Set `subscribable: true` in `server.makeActor` on the Aggregate. `upgradeActor` inherits the opt-in. Use the exact Aggregate model object in both `db` and `exposedModels`. You can filter which rows the Actor selects. Substituting a `makeLimitedModel` projection or a separately constructed copy of the original model fails `makeSystem` validation.
 
-```ts
-subscriptions: {
-  organizations: {
-    aggregate: organizationAggregate,
-    version: 3,
-    actor: directoryV1,
-  },
-},
-```
-
-An Aggregate release can subscribe to the profile Actor on Users version 1.
+In [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection), Team release 2 registers `invitationPublisherV1` as `actors.invitationPublisher`. Users release 1 subscribes to every instance of that Team release through `server.makeService`.
 
 ```ts
 subscriptions: {
-  profiles: {
-    service: usersService,
-    version: 1,
-    actor: memberProfilesV1,
-  },
+  teamInvitations: { aggregate: team, version: 2, actor: invitationPublisherV1 },
 },
 ```
 
-Pass the definition from `defineAggregate` or `defineService` and the standalone Actor declaration. `version` selects the source owner release. `makeSystem` checks that the release uses this exact definition and registers this exact Actor object. Recreating either object with the same name and version fails composition.
+**Service to Aggregate.** Omit `subscribable` on the Service Actor. It can use `makeLimitedModel` to expose fewer fields and `sql.placeholder('aggregateId')` to select rows for the verified subscribing Aggregate instance. For example, [Organization](/handbook/aggregates-and-services#subscribe-to-a-service-selection) declares this entry in `server.makeAggregate`.
 
-The key under `subscriptions` names a read-only namespace. Start it with an ASCII letter and use only ASCII letters or digits. Access each model as `release.subscriptions[namespace][modelName]`. Its key in a query database or Session model map is `<namespace>_<modelName>`, so two subscriptions can expose the same model independently. Application commands can read these models. Only the framework can apply writes, with one [admitted input per namespace](/handbook/system-runtime#deliver-an-actor-selection) for the complete initial selection or each subsequent change.
+```ts
+subscriptions: {
+  profiles: { service: usersService, version: 1, actor: memberProfilesV1 },
+},
+```
 
-Use `upgradeService` or `upgradeAggregate` to patch `subscriptions` by namespace. Omit a key to keep its source and set it to `null` to remove it. Use `rebuildFrom` when changing a Service namespace to another Aggregate. A branch copies existing rows, and the new Aggregate cannot clear rows belonging to instances of the previous Aggregate. The framework reserves command names beginning with `importSelection_`.
+Use `sdk.serviceSelectionModels(namespace, exposedModels)` to share the Service Actor’s exposed models with contracts and Sessions. An Aggregate reads ordinary rows with their original IDs and can filter directly by `id`.
 
-For shared contracts and browser Session definitions, use the same namespace and the same exposed model declarations with these helpers from `@zerospin/sdk`. They return model values without importing the executable Actor. Only the consuming release’s `subscriptions` declaration establishes delivery.
+### Pin a source and name its models
 
-| Helper                                                   | Row identity                                                                                                                                                                                                                         |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sdk.aggregateSelectionModels(namespace, exposedModels)` | Each row gets a local `id`. Reserve `aggregateId` and `resourceId` for its source instance and original prefixed ID. See [Team Chatroom’s inbox](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection).             |
-| `sdk.serviceSelectionModels(namespace, exposedModels)`   | Each row retains its original ID. The Service Actor can bind `sql.placeholder('aggregateId')` to the verified subscribing instance. See [Organization profiles](/handbook/aggregates-and-services#subscribe-to-a-service-selection). |
+Pass the definition from `defineAggregate` or `defineService` and the standalone Actor declaration. `version` pins the source owner release. `makeSystem` requires that exact definition and Actor object on the registered release. A newer source release does not change the pin.
+
+Each key under `subscriptions` defines a namespace. Start it with an ASCII letter and use only ASCII letters or digits. Access each model as `release.subscriptions[namespace][modelName]`. Use `<namespace>_<modelName>` as the key in query databases, contracts and Sessions. Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write to these models. A consuming release cannot own a subscribed model or grant mutations on it. Command names beginning with `importSelection_` are reserved.
+
+Use `upgradeService` or `upgradeAggregate` to patch `subscriptions` by namespace. Omit a key to keep its source, replace the entry to change its pin or set it to `null` to remove it. Use `rebuildFrom` when adding a Service namespace or switching one to a different Aggregate. A branch copies existing rows, and the new Aggregate cannot clear rows belonging to instances of the previous Aggregate.
+
+### Read an Aggregate subscription
+
+`usersV1.subscriptions.teamInvitations.teamInvitation` is the read-only model. To share it with contracts and browser Sessions without importing executable declarations, pass the same namespace and source model to `sdk.aggregateSelectionModels`. Only the release’s `subscriptions` declaration establishes delivery.
+
+```ts title="src/zerospin/models/subscribedTeamInvitation.ts"
+import { aggregateSelectionModels } from '@zerospin/sdk';
+
+import { teamInvitationV1 } from './teamInvitationV1.ts';
+
+export const { teamInvitation: subscribedTeamInvitation } =
+  aggregateSelectionModels('teamInvitations', {
+    teamInvitation: teamInvitationV1,
+  });
+```
+
+Use `teamInvitations_teamInvitation: subscribedTeamInvitation` in the Actor and Session model maps. A full Service or Session query returns each match as `{ aggregateId, resource }`. The resource retains the original `id`, `modelName`, `version`, timestamps and attributes. Two Teams can both issue `inv_offer`. The namespace, model, Aggregate instance and original ID together identify one copy.
+
+To filter by ID, pass `model.whereSource({ aggregateId, id })` to `where`. A plain `id` filter is rejected. With explicit `columns`, the query returns a flat projection. Selecting `id` gives the original ID. Keep the Team ID alongside it if you need to route a response.
+
+This [System harness](/guides/test-authored-behavior#execute-a-command-and-query-its-owner) example uses `setup` and `invite` from [Team Chatroom’s invitation tests](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/tests/invitations.spec.ts). It reads the complete Users subscription. The [browser inbox](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) sees only the rows selected by `account@1`.
+
+```ts title="tests/invitations.spec.ts"
+import { assert, expect, it } from '@effect/vitest';
+import * as sdk from '@zerospin/sdk';
+import * as Effect from 'effect/Effect';
+
+import { usersV1 } from '../src/zerospin/usersV1.ts';
+
+it.effect('reads the original invitation and a projected status', () =>
+  Effect.gen(function* () {
+    const { push, flush, systemApi } = yield* setup;
+    yield* push(invite);
+    yield* flush();
+
+    const db = sdk.makeQueryDbVersion({ models: usersV1.models });
+    const { teamInvitation } = usersV1.subscriptions.teamInvitations;
+    const users = { serviceName: usersV1.name, serviceVersion: usersV1.version };
+    const [offer] = yield* systemApi.executeServiceQuery({
+      ...users,
+      query: db.findMany(teamInvitation),
+    });
+    assert.isDefined(offer);
+    expect(offer.aggregateId).toBe('red');
+    expect(offer.resource.id).toBe('inv_offer');
+    expect(offer.resource.requestedByUserId).toBe('alice');
+
+    const projected = yield* systemApi.executeServiceQuery({
+      ...users,
+      query: db.findFirst(teamInvitation, {
+        where: teamInvitation.whereSource({
+          aggregateId: offer.aggregateId,
+          id: offer.resource.id,
+        }),
+        columns: { id: true, status: true },
+      }),
+    });
+    expect(projected).toEqual({ id: 'inv_offer', status: 'pending' });
+  }),
+);
+```
+
+[Contract reads](#contract-authoring) are also projections. For example, [respondToInvitation@1](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/contracts/respondToInvitationV1.ts) declares `fields: ['targetEmail', 'targetUserId', 'status', 'expiresAt']` on `teamInvitations_teamInvitation`. Its program uses `subscribedTeamInvitation.whereSource({ aggregateId: teamId, id: invitationId })`. Even without `columns`, the result is a flat row with `id` and those four fields. Read the status as `offer.status`.
 
 ## Agent command schedules
 

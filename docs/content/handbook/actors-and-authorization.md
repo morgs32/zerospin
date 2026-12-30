@@ -22,7 +22,17 @@ Using `chatIdentity.userId` for the contract’s `senderUserId` binds that paylo
 
 Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-only Actor. For a browser Session, declare `exposedModels` on the authenticated Actor alongside `session: {}` or `session: { initialize }`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
 
-A [subscription](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) lets a consuming release read a complete selection in the background. Within one trusted System, the validated subscription grants this access without a user token or extra credentials. The source Actor declares `exposedModels` and `selections` and has no authentication, authorization policy, Session or command grants. The consuming release’s authenticated Actors still decide which rows and fields each signed-in user can see. A Service Actor serving an Aggregate subscription can restrict rows to the verified subscribing instance using `sql.placeholder('aggregateId')`.
+## Publish to other releases
+
+An Aggregate Actor with `subscribable: true` lets any Service release in the same System [subscribe to its selection](/reference/sdk#actor-subscriptions). The Service must declare the exact Aggregate release and Actor. Each Aggregate instance supplies the selected rows with every source field. Check that all those fields can be shared before opting in. The publisher has no user identity, Session or command authority and cannot be called through the direct or credential APIs.
+
+[Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) separates three decisions.
+
+1. Team’s `invitationPublisher@1` publishes every invitation. It has no signed-in recipient to check.
+2. The authenticated `account@1` Actor on Users selects invitations addressed to the user, invitations they answered and pending offers matching one of their verified email addresses. This selection controls the inbox and scopes the invitation reads in `respondToInvitation@1`.
+3. The caller chooses a Team and invitation from the inbox. Those IDs [address the offer](/reference/sdk#read-an-aggregate-subscription). The Actor binds `userId` from verified identity. Team’s `applyInvitationAction@1` checks the recipient, status and expiry against the current invitation before granting membership.
+
+In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), a Service Actor can expose a limited set of fields. Its selection can bind `sql.placeholder('aggregateId')` to the verified subscribing Aggregate instance. Neither direction needs a user token for background delivery.
 
 ## Authenticate credentials on the server
 
