@@ -1,3 +1,4 @@
+import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -16,6 +17,7 @@ import {
   type IPreparedAggregateReplayPayload,
 } from '@zerospin/system-worker/AggregateVersionRepo/utils/resolveAggregateExecution';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import type { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -52,6 +54,10 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     execution: Semaphore.Semaphore;
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     source: 'pull' | 'push' | 'predecessor';
+    selectionFanout?: Pick<
+      ReturnType<typeof makeSelectionFanoutQueue>,
+      'drainBacklog'
+    >;
     prepareReplayPayload?: IPrepareReplayPayload | undefined;
   }) {
     const {
@@ -61,6 +67,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
       execution,
       commitWithRecovery,
       source,
+      selectionFanout,
       prepareReplayPayload,
     } = props;
 
@@ -178,7 +185,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
 
     // 4 — materializeCommandTx rechecks the head under the permit. If a
     // concurrent delivery won, compare its retained output after release.
-    const committed = yield* execution.withPermits(1)(
+    const materialize = execution.withPermits(1)(
       materializeCommandTx(db, {
         row: command,
         commitWithRecovery,
@@ -188,6 +195,22 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
         retainedCommand,
         preparedReplayPayload,
       }).pipe(Effect.provideContext(context)),
+    );
+    // Startup must finish this pull before the alarm can deliver a full
+    // backlog. Release the execution permit for delivery and retry the same
+    // prepared command once. A continuing outage still returns backpressure.
+    const committed = yield* materialize.pipe(
+      Effect.catch(error => {
+        if (
+          error === DownAdapterRefused ||
+          error.code !== 'selection-backlog-full' ||
+          source !== 'pull' ||
+          !selectionFanout
+        ) {
+          return Effect.fail(error);
+        }
+        return selectionFanout.drainBacklog.pipe(Effect.andThen(materialize));
+      }),
     );
     if (committed === undefined) {
       yield* readEvaluatedCommand({

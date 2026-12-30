@@ -347,6 +347,7 @@ export class AggregateVersionRepo
           Effect.gen({ self: this }, function* () {
             yield* replayCommands({
               source,
+              selectionFanout: this.#selectionFanout,
               rows,
               db: this.db,
               key: this.key,

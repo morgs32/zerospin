@@ -113,6 +113,8 @@ AggregateVersionRepo deletes a saved baseline only after ServiceChain confirms t
 
 The default backlog limit is **64 distinct pending source commits per AggregateVersionRepo**. A commit counts once across all selections and subscribers. At capacity, a command that would add a delta rolls back its entire materialization transaction with the retryable error `selection-backlog-full`. AggregateChain can retry that admitted command at the same position once delivery frees space. A command that leaves every selection unchanged needs no backlog space.
 
+Startup replay can reach this limit before the Repo alarm can run. AggregateVersionRepo releases the execution permit, asks the same selection queue to deliver pending changes and retries the same prepared command once. If the backlog is still full, startup reports backpressure and keeps the pending changes for recovery.
+
 ### From Users to an Organization
 
 `ServiceVersionRepo.subscribeSelection` records the enrollment position. On each initial delivery attempt ServiceVersionRepo reads the complete current selection and its tip together. It keeps no baseline snapshot. It uses the same change capture as Team, but sends one input at a time to `AggregateChain.admitServiceSelection` and acknowledges **durable admission**. The addressed AggregateVersionRepo applies each generated System command atomically and records its own `outcome`. The initial input replaces that Organization’s rows, removing inherited profiles absent from the snapshot.

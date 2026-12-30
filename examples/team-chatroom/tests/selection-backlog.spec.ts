@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
@@ -7,13 +7,14 @@ import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { makeZerospinError } from '@zerospin/error';
-import { makeSystemSpec, upgradeAggregate } from '@zerospin/sdk/server';
+import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
-import { Effect, Exit, Layer } from 'effect';
+import { Effect, Exit, Layer, Semaphore } from 'effect';
 import { identity } from 'effect/Function';
 import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise Team admission, materialization and Users delivery together. */
+import { replayCommands } from '../../../packages/owner-release-worker/src/AggregateVersionRepo/replayCommands/replayCommands.ts';
 import { admitDirectAggregateCommandTx } from '../../../packages/system-worker/src/AggregateChain/admitDirectAggregateCommandTx.ts';
 import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
 import { readAdmittedAggregateCommand } from '../../../packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts';
@@ -23,24 +24,39 @@ import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/sr
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import { enrollAggregateSelectionTx } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { AggregateChains } from '../../../packages/system-worker/src/repoServices/AggregateChains.ts';
+import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
-import { system } from '../src/zerospin/system.ts';
+import { system as chatroom } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { directory } from './selection/directoryV1.ts';
+import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
+import { openInvitationTeam } from './selection/openInvitationTeam.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
-import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
+const system = makeSystem({
+  ...chatroom,
+  aggregates: {
+    ...chatroom.aggregates,
+    team: {
+      releases: {
+        ...chatroom.aggregates.team.releases,
+        3: dualPublisherTeamV3,
+      },
+    },
+  },
+});
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
 const registered = makeSystemSpec({ system });
@@ -65,37 +81,6 @@ const {
   aggregateVersionChainOutbox,
 } = aggregateVersionRepoDbConfig.schema;
 
-const openTeam = Effect.gen(function* () {
-  const models: IAnyModels = teamV2.models;
-  const team = yield* openSelectionStorage(
-    makeResourceDbConfig({
-      models,
-      otherTables: aggregateVersionRepoDbConfig.tables,
-    }),
-  );
-  for (const userId of ['amy', 'bob', 'cyd']) {
-    team.db
-      .insert(teamInvitationV1.drizzleSchema)
-      .values(
-        yield* teamInvitationV1.table.encodeRow({
-          id: `inv_${userId}`,
-          requestedByUserId: 'admin',
-          targetUserId: userId,
-          targetEmail: null,
-          role: 'member',
-          status: 'pending',
-          expiresAt: Number.MAX_SAFE_INTEGER,
-          respondedByUserId: null,
-          responseActionId: null,
-          createdAt: new Date(0),
-          updatedAt: new Date(0),
-        }),
-      )
-      .run();
-  }
-  return team;
-});
-
 const systemActor = {
   kind: 'actor',
   origin: 'system',
@@ -115,262 +100,379 @@ function acceptance(userId: string) {
   };
 }
 
-it.effect(
-  'counts a Team commit once even when both subscribed Actors change',
-  () =>
-    Effect.gen(function* () {
-      const { db } = yield* openTeam;
-      const release = upgradeAggregate({
-        rebuildFrom: teamV2,
-        version: 3,
-        actors: { directory },
-      });
-      for (const actorName of ['invitationPublisher', 'directory']) {
-        yield* enrollAggregateSelectionTx(
-          db,
-          {
-            ...binding,
-            aggregateVersion: 3,
-            actorName,
-            namespace: actorName,
-          },
-          release,
+describe('Aggregate selection backlog', () => {
+  it.effect(
+    'counts a Team commit once even when both subscribed Actors change',
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openInvitationTeam();
+        for (const actorName of ['invitationPublisher', 'directory']) {
+          yield* enrollAggregateSelectionTx(
+            db,
+            {
+              ...binding,
+              aggregateVersion: 3,
+              actorName,
+              namespace: actorName,
+            },
+            dualPublisherTeamV3,
+          );
+        }
+
+        for (const [aggregateIndex, userId] of [
+          [1, 'amy'],
+          [2, 'bob'],
+        ] as const) {
+          const committed = yield* materializeCommandTx(db, {
+            ...materialization,
+            key: { ...source, aggregateVersion: 3 },
+            aggregateRelease: dualPublisherTeamV3,
+            row: {
+              ...address,
+              ...systemActor,
+              aggregateVersion: 3,
+              commandName: 'applyInvitationAction',
+              aggregateIndex,
+              id: `cmd_${userId}`,
+              payload: JSON.stringify(acceptance(userId)),
+              outcome: null,
+            },
+          });
+          expect(committed?.outcome._tag).toBe('Success');
+        }
+        expect(db.select().from(selections).all()).toMatchObject([
+          { tip: 2 },
+          { tip: 2 },
+        ]);
+        expect(db.select().from(pendingChanges).all()).toHaveLength(4);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
+  it.effect(
+    'drains a full backlog during cold replay before the Team alarm can run',
+    () =>
+      Effect.gen(function* () {
+        const recipients = Array.from({ length: 65 }, (_, i) => String(i + 1));
+        const team = yield* openInvitationTeam(recipients);
+        yield* enrollAggregateSelectionTx(team.db, binding, teamV2);
+        const rows = recipients.map(
+          (userId, i) =>
+            ({
+              ...address,
+              ...systemActor,
+              aggregateVersion: 3,
+              commandName: 'applyInvitationAction',
+              aggregateIndex: i + 1,
+              id: `cmd_${userId}`,
+              payload: JSON.stringify(acceptance(userId)),
+              outcome: {
+                _tag: 'Success',
+                success: 'accepted',
+                finalizedAt: new Date(i + 1),
+              },
+            }) as const,
         );
-      }
-
-      for (const [aggregateIndex, userId] of [
-        [1, 'amy'],
-        [2, 'bob'],
-      ] as const) {
-        const committed = yield* materializeCommandTx(db, {
-          ...materialization,
-          key: { ...source, aggregateVersion: 3 },
-          aggregateRelease: release,
-          row: {
-            ...address,
-            ...systemActor,
-            aggregateVersion: 3,
-            commandName: 'applyInvitationAction',
-            aggregateIndex,
-            id: `cmd_${userId}`,
-            payload: JSON.stringify(acceptance(userId)),
-            outcome: null,
-          },
-        });
-        expect(committed?.outcome._tag).toBe('Success');
-      }
-      expect(db.select().from(selections).all()).toMatchObject([
-        { tip: 2 },
-        { tip: 2 },
-      ]);
-      expect(db.select().from(pendingChanges).all()).toHaveLength(4);
-    }).pipe(Effect.provide(Layer.effectContext(managedRuntime.contextEffect))),
-);
-
-it.effect(
-  'retains admitted Team commands at capacity until Users applies the pending selection',
-  () =>
-    Effect.gen(function* () {
-      const chain = yield* openHarnessDb(aggregateChainDbConfig);
-      chain
-        .insert(aggregateChainDbConfig.schema.commandProgress)
-        .values({
-          singleton: 1,
-          aggregateName: address.aggregateName,
-          admittedThroughIndex: 0,
-          compactedThroughIndex: 0,
-          finalizedThroughIndex: 0,
-          lastUuidV7: null,
-        })
-        .run();
-      const team = yield* openTeam;
-      yield* enrollAggregateSelectionTx(team.db, binding, teamV2);
-      const nextCommand = () => {
-        const next = readDeliverableAggregateCommand(chain);
-        assert.isDefined(next);
-        return readAdmittedAggregateCommand(next, source);
-      };
-
-      for (const [commandName, payload] of [
-        ['applyInvitationAction', acceptance('amy')],
-        ['applyInvitationAction', acceptance('bob')],
-        ['addTeamMember', { userId: 'dan' }],
-        ['applyInvitationAction', acceptance('cyd')],
-      ] as const) {
-        yield* admitDirectAggregateCommandTx(chain, {
+        const execution = yield* Semaphore.make(1);
+        const pull = {
+          source: 'pull',
           key: source,
-          systemSpec: registered,
-          command: {
-            ...address,
-            ...systemActor,
-            commandName,
-            payload: JSON.stringify(payload),
-          },
+          execution,
+          commitWithRecovery: identity,
+        } as const;
+        yield* replayCommands({
+          ...pull,
+          db: team.db,
+          rows: rows.slice(0, 64),
         });
-      }
+        const full = team.db.select().from(pendingChanges).all();
+        expect(full).toHaveLength(64);
+        const offline = makeSelectionFanoutQueue({
+          db: team.db,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+          admitAggregateSelection: () =>
+            Effect.fail(makeZerospinError('users-unavailable')),
+        });
+        const blocked = yield* Effect.exit(
+          replayCommands({
+            ...pull,
+            db: team.db,
+            rows: rows.slice(64),
+            selectionFanout: offline,
+          }),
+        );
+        expect(Exit.findErrorOption(blocked)).toMatchObject({
+          value: { code: 'selection-backlog-full' },
+        });
+        expect(
+          team.db.select().from(materializationHead).get()?.aggregateIndex,
+        ).toBe(64);
+        expect(team.db.select().from(pendingChanges).all()).toEqual(full);
+        yield* team.reopen;
+        const delivered: number[] = [];
+        const { db } = team;
+        const selectionFanout = makeSelectionFanoutQueue({
+          db,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+          admitAggregateSelection: offer =>
+            Effect.sync(() => {
+              delivered.push(...offer.inputs.map(input => input.sourceIndex));
+              return appliedAssignments(offer);
+            }),
+        });
 
-      for (const aggregateIndex of [1, 2]) {
-        const committed = yield* materializeCommandTx(team.db, {
+        // Startup pulls the next finalized command before the alarm is allowed
+        // to run. Only the pull itself can free capacity for this command.
+        const pending = { ...pull, db, rows: rows.slice(64), selectionFanout };
+        yield* replayCommands(pending);
+        expect(
+          db.select().from(materializationHead).get()?.aggregateIndex,
+        ).toBe(65);
+        expect(delivered.length).toBeGreaterThan(1);
+        expect(yield* selectionFanout.catchup(binding)).toBe(65);
+        expect(delivered).toEqual(Array.from({ length: 66 }, (_, i) => i));
+        expect(db.select().from(pendingChanges).all()).toEqual([]);
+      }).pipe(
+        Effect.provideService(AggregateChains, {
+          getRepo: () => Effect.die('Unexpected push'),
+        }),
+        Effect.provideService(AggregateVersionChains, {
+          getRepo: () =>
+            Effect.succeed({
+              getEvaluatedCommand: async () => ({
+                result: { _tag: 'Success', success: null },
+                telemetry: { logs: [], spans: [], links: [] },
+              }),
+              getEvaluatedCommandPage: () =>
+                Promise.reject(new Error('Unexpected history page')),
+              getRepoTableRows: () =>
+                Promise.reject(new Error('Unexpected table read')),
+            }),
+        }),
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
+  it.effect(
+    'retains admitted Team commands at capacity until Users applies the pending selection',
+    () =>
+      Effect.gen(function* () {
+        const chain = yield* openHarnessDb(aggregateChainDbConfig);
+        chain
+          .insert(aggregateChainDbConfig.schema.commandProgress)
+          .values({
+            singleton: 1,
+            aggregateName: address.aggregateName,
+            admittedThroughIndex: 0,
+            compactedThroughIndex: 0,
+            finalizedThroughIndex: 0,
+            lastUuidV7: null,
+          })
+          .run();
+        const team = yield* openInvitationTeam();
+        yield* enrollAggregateSelectionTx(team.db, binding, teamV2);
+        const nextCommand = () => {
+          const next = readDeliverableAggregateCommand(chain);
+          assert.isDefined(next);
+          return readAdmittedAggregateCommand(next, source);
+        };
+
+        for (const [commandName, payload] of [
+          ['applyInvitationAction', acceptance('amy')],
+          ['applyInvitationAction', acceptance('bob')],
+          ['addTeamMember', { userId: 'dan' }],
+          ['applyInvitationAction', acceptance('cyd')],
+        ] as const) {
+          yield* admitDirectAggregateCommandTx(chain, {
+            key: source,
+            systemSpec: registered,
+            command: {
+              ...address,
+              ...systemActor,
+              commandName,
+              payload: JSON.stringify(payload),
+            },
+          });
+        }
+
+        for (const aggregateIndex of [1, 2]) {
+          const committed = yield* materializeCommandTx(team.db, {
+            ...materialization,
+            row: nextCommand(),
+          });
+          assert.isDefined(committed);
+          expect(committed.outcome._tag).toBe('Success');
+          recordOriginalCommandOutcomeTx(
+            chain,
+            [aggregateIndex],
+            [committed],
+            source,
+          );
+        }
+        const pending = () =>
+          team.db
+            .select()
+            .from(pendingChanges)
+            .orderBy(pendingChanges.sourceIndex)
+            .all();
+        const full = pending();
+        expect(full).toMatchObject([
+          { sourceIndex: 1, previousSourceIndex: 0 },
+          { sourceIndex: 2, previousSourceIndex: 1 },
+        ]);
+        yield* team.reopen;
+        expect(pending()).toEqual(full);
+
+        const db = yield* openHarnessDb(serviceChainDbConfig);
+        const key = { systemId: system.name, serviceName: 'users' };
+        const userModels: IAnyModels = usersV1.models;
+        const repo = yield* openHarnessDb(
+          makeResourceDbConfig({
+            models: userModels,
+            otherTables: serviceVersionRepoDbConfig.tables,
+          }),
+        );
+        const { executeCommandOutbox, applied } = selectionExecution({
+          db,
+          repo,
+          key,
+          serviceRelease: usersV1,
+          managedRuntime,
+        });
+        let available = true;
+        const queue = makeSelectionFanoutQueue({
+          db: team.db,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+          admitAggregateSelection: delivery =>
+            applyAggregateSelectionBatch({
+              db,
+              key,
+              registered,
+              commitWithRecovery: identity,
+              delivery: { source, ...delivery },
+              executeCommandOutbox: available
+                ? executeCommandOutbox
+                : {
+                    drain: () =>
+                      Effect.fail(makeZerospinError('users-unavailable')),
+                  },
+            }).pipe(
+              Effect.provideService(ServiceVersionChains, {
+                getRepo: () => Effect.die('Unexpected compacted history'),
+              }),
+            ),
+        });
+        const [subscriber] = queue.due();
+        assert.isDefined(subscriber);
+        expect(yield* queue.deliver(subscriber)).toBe(0);
+        available = false;
+        const outage = yield* Effect.exit(queue.deliver(subscriber));
+        expect(Exit.findErrorOption(outage)).toMatchObject({
+          value: { code: 'users-unavailable' },
+        });
+        const [, assigned] = readSelectionAssignments({
+          db,
+          binding,
+          through: 1,
+        });
+        expect(assigned).toMatchObject({ sourceIndex: 1, destinationIndex: 2 });
+        expect(applied).toHaveLength(1);
+        expect(pending()).toEqual(full);
+
+        // Dan's membership doesn't affect the invitation selection.
+        const added = yield* materializeCommandTx(team.db, {
           ...materialization,
           row: nextCommand(),
         });
-        assert.isDefined(committed);
-        expect(committed.outcome._tag).toBe('Success');
-        recordOriginalCommandOutcomeTx(
-          chain,
-          [aggregateIndex],
-          [committed],
-          source,
+        assert.isDefined(added);
+        expect(added.outcome._tag).toBe('Success');
+        recordOriginalCommandOutcomeTx(chain, [3], [added], source);
+
+        const state = () => ({
+          members: team.db.select().from(membershipV1.drizzleSchema).all(),
+          invitations: team.db
+            .select()
+            .from(teamInvitationV1.drizzleSchema)
+            .all(),
+          head: team.db.select().from(materializationHead).get(),
+          publications: team.db
+            .select()
+            .from(aggregateVersionChainOutbox)
+            .all(),
+          selection: team.db.select().from(selections).get(),
+          pending: pending(),
+          command: nextCommand(),
+        });
+        const before = state();
+        expect(before.members).toContainEqual(
+          expect.objectContaining({ userId: 'dan' }),
         );
-      }
-      const pending = () =>
-        team.db
-          .select()
-          .from(pendingChanges)
-          .orderBy(pendingChanges.sourceIndex)
-          .all();
-      const full = pending();
-      expect(full).toMatchObject([
-        { sourceIndex: 1, previousSourceIndex: 0 },
-        { sourceIndex: 2, previousSourceIndex: 1 },
-      ]);
-      yield* team.reopen;
-      expect(pending()).toEqual(full);
+        expect(before.head?.aggregateIndex).toBe(3);
+        expect(before.selection?.tip).toBe(2);
+        expect(before.pending).toEqual(full);
+        const blocked = yield* Effect.exit(
+          materializeCommandTx(team.db, {
+            ...materialization,
+            row: before.command,
+          }),
+        );
+        expect(Exit.findErrorOption(blocked)).toMatchObject({
+          value: { code: 'selection-backlog-full', extra: { retryable: true } },
+        });
+        expect(state()).toEqual(before);
 
-      const db = yield* openHarnessDb(serviceChainDbConfig);
-      const key = { systemId: system.name, serviceName: 'users' };
-      const userModels: IAnyModels = usersV1.models;
-      const repo = yield* openHarnessDb(
-        makeResourceDbConfig({
-          models: userModels,
-          otherTables: serviceVersionRepoDbConfig.tables,
-        }),
-      );
-      const { executeCommandOutbox, applied } = selectionExecution({
-        db,
-        repo,
-        key,
-        serviceRelease: usersV1,
-        managedRuntime,
-      });
-      let available = true;
-      const queue = makeSelectionFanoutQueue({
-        db: team.db,
-        recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-        admitAggregateSelection: delivery =>
-          applyAggregateSelectionBatch({
-            db,
-            key,
-            registered,
-            commitWithRecovery: identity,
-            delivery: { source, ...delivery },
-            executeCommandOutbox: available
-              ? executeCommandOutbox
-              : {
-                  drain: () =>
-                    Effect.fail(makeZerospinError('users-unavailable')),
-                },
-          }).pipe(
-            Effect.provideService(ServiceVersionChains, {
-              getRepo: () => Effect.die('Unexpected compacted history'),
-            }),
-          ),
-      });
-      const [subscriber] = queue.due();
-      assert.isDefined(subscriber);
-      expect(yield* queue.deliver(subscriber)).toBe(0);
-      available = false;
-      const outage = yield* Effect.exit(queue.deliver(subscriber));
-      expect(Exit.findErrorOption(outage)).toMatchObject({
-        value: { code: 'users-unavailable' },
-      });
-      const [, assigned] = readSelectionAssignments({
-        db,
-        binding,
-        through: 1,
-      });
-      expect(assigned).toMatchObject({ sourceIndex: 1, destinationIndex: 2 });
-      expect(applied).toHaveLength(1);
-      expect(pending()).toEqual(full);
-
-      // Dan's membership doesn't affect the invitation selection.
-      const added = yield* materializeCommandTx(team.db, {
-        ...materialization,
-        row: nextCommand(),
-      });
-      assert.isDefined(added);
-      expect(added.outcome._tag).toBe('Success');
-      recordOriginalCommandOutcomeTx(chain, [3], [added], source);
-
-      const state = () => ({
-        members: team.db.select().from(membershipV1.drizzleSchema).all(),
-        invitations: team.db
-          .select()
-          .from(teamInvitationV1.drizzleSchema)
-          .all(),
-        head: team.db.select().from(materializationHead).get(),
-        publications: team.db.select().from(aggregateVersionChainOutbox).all(),
-        selection: team.db.select().from(selections).get(),
-        pending: pending(),
-        command: nextCommand(),
-      });
-      const before = state();
-      expect(before.members).toContainEqual(
-        expect.objectContaining({ userId: 'dan' }),
-      );
-      expect(before.head?.aggregateIndex).toBe(3);
-      expect(before.selection?.tip).toBe(2);
-      expect(before.pending).toEqual(full);
-      const blocked = yield* Effect.exit(
-        materializeCommandTx(team.db, {
+        available = true;
+        expect(yield* queue.catchup(binding)).toBe(2);
+        expect(pending()).toEqual([]);
+        const resumed = yield* materializeCommandTx(team.db, {
           ...materialization,
-          row: before.command,
-        }),
-      );
-      expect(Exit.findErrorOption(blocked)).toMatchObject({
-        value: { code: 'selection-backlog-full', extra: { retryable: true } },
-      });
-      expect(state()).toEqual(before);
-
-      available = true;
-      expect(yield* queue.catchup(binding)).toBe(2);
-      expect(pending()).toEqual([]);
-      const resumed = yield* materializeCommandTx(team.db, {
-        ...materialization,
-        row: nextCommand(),
-      });
-      assert.isDefined(resumed);
-      expect(resumed).toMatchObject({
-        id: before.command.id,
-        aggregateIndex: 4,
-        outcome: { _tag: 'Success', success: 'accepted' },
-      });
-      recordOriginalCommandOutcomeTx(chain, [4], [resumed], source);
-      expect(readDeliverableAggregateCommand(chain)).toBeUndefined();
-      expect(pending()).toMatchObject([
-        { sourceIndex: 4, previousSourceIndex: 2 },
-      ]);
-      expect(yield* queue.deliver(subscriber)).toBe(4);
-      expect(pending()).toEqual([]);
-      expect(applied).toMatchObject([
-        { sourceIndex: 0, serviceIndex: 1 },
-        { sourceIndex: 1, serviceIndex: 2, id: assigned?.id },
-        { sourceIndex: 2, serviceIndex: 3 },
-        { sourceIndex: 4, serviceIndex: 4 },
-      ]);
-      const query = makeQueryDbVersion({ models: usersV1.models });
-      const invitations = yield* executeQuerySelection({
-        db: repo,
-        models: userModels,
-        selection: query.findMany(
-          usersV1.subscriptions.teamInvitations.teamInvitation,
-          { orderBy: { id: 'asc' } },
-        ),
-      });
-      expect(invitations).toMatchObject([
-        { aggregateId: 'red', resource: { id: 'inv_amy', status: 'accepted' } },
-        { aggregateId: 'red', resource: { id: 'inv_bob', status: 'accepted' } },
-        { aggregateId: 'red', resource: { id: 'inv_cyd', status: 'accepted' } },
-      ]);
-    }).pipe(Effect.provide(Layer.effectContext(managedRuntime.contextEffect))),
-);
+          row: nextCommand(),
+        });
+        assert.isDefined(resumed);
+        expect(resumed).toMatchObject({
+          id: before.command.id,
+          aggregateIndex: 4,
+          outcome: { _tag: 'Success', success: 'accepted' },
+        });
+        recordOriginalCommandOutcomeTx(chain, [4], [resumed], source);
+        expect(readDeliverableAggregateCommand(chain)).toBeUndefined();
+        expect(pending()).toMatchObject([
+          { sourceIndex: 4, previousSourceIndex: 2 },
+        ]);
+        expect(yield* queue.deliver(subscriber)).toBe(4);
+        expect(pending()).toEqual([]);
+        expect(applied).toMatchObject([
+          { sourceIndex: 0, serviceIndex: 1 },
+          { sourceIndex: 1, serviceIndex: 2, id: assigned?.id },
+          { sourceIndex: 2, serviceIndex: 3 },
+          { sourceIndex: 4, serviceIndex: 4 },
+        ]);
+        const query = makeQueryDbVersion({ models: usersV1.models });
+        const invitations = yield* executeQuerySelection({
+          db: repo,
+          models: userModels,
+          selection: query.findMany(
+            usersV1.subscriptions.teamInvitations.teamInvitation,
+            { orderBy: { id: 'asc' } },
+          ),
+        });
+        expect(invitations).toMatchObject([
+          {
+            aggregateId: 'red',
+            resource: { id: 'inv_amy', status: 'accepted' },
+          },
+          {
+            aggregateId: 'red',
+            resource: { id: 'inv_bob', status: 'accepted' },
+          },
+          {
+            aggregateId: 'red',
+            resource: { id: 'inv_cyd', status: 'accepted' },
+          },
+        ]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+});
