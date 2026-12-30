@@ -10,46 +10,56 @@ import {
 } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import * as server from '@zerospin/sdk/server';
+import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
+import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
-/* oxlint-disable eslint/no-restricted-imports -- Exercise both VersionRepos with the Team directory and Organization branch. */
+/* oxlint-disable eslint/no-restricted-imports -- Exercise both VersionRepos with the Team and Organization branches. */
 import { readPage } from '../../../packages/owner-release-worker/src/AggregateVersionRepo/readPage.ts';
-import { materializeCommandTx as materializeService } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
+import { readPage as readServicePage } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readPage.ts';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx as materializeAggregate } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import { encodeSelectionPayload } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
+import { enrollAggregateSelectionTx } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
+import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
+import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
+import { system as chatroom } from '../src/zerospin/system.ts';
+import { teamV2 } from '../src/zerospin/teamV2.ts';
+import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { directorySearchV1 } from './selection/directorySearchV1.ts';
-import { directorySearchV2 } from './selection/directorySearchV2.ts';
-import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
-import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
+import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { organization } from './selection/organizationV1.ts';
 import { organizationV2 } from './selection/organizationV2.ts';
+import { pendingTeamV3 } from './selection/pendingTeamV3.ts';
+import { pendingUsersV2 } from './selection/pendingUsersV2.ts';
 import { profileService } from './selection/profileServiceV1.ts';
 import { profileServiceV2 } from './selection/profileServiceV2.ts';
+import { selectionExecution } from './selection/selectionExecution.ts';
+
+vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const system = server.makeSystem({
   name: 'chatroom',
   aggregates: {
     organization: { releases: { 1: organization, 2: organizationV2 } },
-    team: { releases: { 2: directoryTeamV2, 3: directoryTeamV3 } },
   },
   services: {
     users: { releases: { 1: profileService, 2: profileServiceV2 } },
-    search: { releases: { 1: directorySearchV1, 2: directorySearchV2 } },
   },
 });
 const spec = server.makeSystemSpec({ system });
-const { managedRuntime } = makeConfig({ system });
-afterAll(() => managedRuntime.dispose());
-const runtime = Layer.effectContext(managedRuntime.contextEffect);
+const { managedRuntime: profiles } = makeConfig({ system });
+afterAll(() => profiles.dispose());
+const runtime = Layer.effectContext(profiles.contextEffect);
 const timestamp = { createdAt: new Date(0), updatedAt: new Date(0) };
 const initial = {
   kind: 'actor',
@@ -169,104 +179,188 @@ describe('Initial selection replacement across source versions', () => {
       }).pipe(Effect.provide(runtime)),
   );
 
+  const noHistory = { getRepo: () => Effect.die('Unexpected history lookup') };
+  const repinned = server.makeSystem({
+    ...chatroom,
+    aggregates: {
+      ...chatroom.aggregates,
+      team: {
+        releases: { ...chatroom.aggregates.team.releases, 3: pendingTeamV3 },
+      },
+    },
+    services: { users: { releases: { 1: usersV1, 2: pendingUsersV2 } } },
+  });
+  const registered = server.makeSystemSpec({ system: repinned });
+  const { managedRuntime } = makeConfig({ system: repinned });
+  afterAll(() => managedRuntime.dispose());
+
+  const bob = {
+    id: 'inv_bob',
+    modelName: 'teamInvitation',
+    version: 1,
+    requestedByUserId: 'admin',
+    targetUserId: 'bob',
+    targetEmail: null,
+    role: 'member',
+    status: 'pending',
+    expiresAt: Number.MAX_SAFE_INTEGER,
+    respondedByUserId: null,
+    responseActionId: null,
+    ...timestamp,
+  } as const;
+  const alice = {
+    ...bob,
+    id: 'inv_alice',
+    targetUserId: 'alice',
+    status: 'revoked',
+  } as const;
+  const cyd = { ...bob, id: 'inv_cyd', targetUserId: 'cyd' } as const;
+  // Blue's original ID also addresses Red's Bob in storage.
+  const blueId = 'inv_3:red:inv_bob';
+  const bea = { ...bob, id: blueId, targetUserId: 'bea' } as const;
+
+  // 1. Branch Users with both Team copies from the old pin.
+  // 2. Switch Blue and commit two changes on Red while its baseline waits.
+  // 3. Abort Red's first apply, retry it and observe each following commit.
   it.effect(
-    'replaces rows only for the subscribed Team instance and version',
+    'replaces one Team’s invitations atomically before applying later changes',
     () =>
       Effect.gen(function* () {
-        const { membership } = directorySearchV1.subscriptions.directory;
-        const models: IAnyModels = directorySearchV1.models;
-        const open = openHarnessDb(
+        const key = { systemId: repinned.name, serviceName: 'users' };
+        const db = yield* openHarnessDb(serviceChainDbConfig);
+        const chain = { db, key, registered, commitWithRecovery: identity };
+        const userModels: IAnyModels = usersV1.models;
+        const openUsers = openHarnessDb(
           makeResourceDbConfig({
-            models,
+            models: userModels,
             otherTables: serviceVersionRepoDbConfig.tables,
           }),
         );
-        const db = yield* open;
-        // Blue's original membership ID also addresses Red's Alice in storage.
-        const blueId = 'mem_3:red:mem_alice';
-        for (const aggregateId of ['red', 'blue']) {
-          for (const userId of ['alice', 'bob']) {
-            db.insert(membership.drizzleSchema)
-              .values(
-                yield* membership.table.encodeRow({
-                  id: membership.whereSource({
-                    aggregateId,
-                    id:
-                      aggregateId === 'blue' && userId === 'bob'
-                        ? blueId
-                        : `mem_${userId}`,
-                  }).id.eq,
-                  userId,
-                  ...timestamp,
-                }),
-              )
+        const original = yield* openUsers;
+
+        const openPublisher = Effect.fn(function* (props: {
+          release: typeof teamV2 | typeof pendingTeamV3;
+          aggregateId: string;
+          offers: readonly (typeof teamInvitationV1.table.codec.Type)[];
+          execution: ReturnType<typeof selectionExecution>;
+        }) {
+          const { release, aggregateId, offers, execution } = props;
+          const source = {
+            systemId: key.systemId,
+            aggregateName: 'team',
+            aggregateVersion: release.version,
+            aggregateId,
+          };
+          const [binding] = getAggregateSelectionSubscriptions(
+            registered,
+            source,
+          );
+          assert.isDefined(binding);
+          const models: IAnyModels = release.models;
+          const repo = yield* openHarnessDb(
+            makeResourceDbConfig({
+              models,
+              otherTables: aggregateVersionRepoDbConfig.tables,
+            }),
+          );
+          for (const offer of offers) {
+            repo
+              .insert(teamInvitationV1.drizzleSchema)
+              .values(yield* teamInvitationV1.table.encodeRow(offer))
               .run();
           }
-        }
-        const [binding] = getAggregateSelectionSubscriptions(spec, {
-          systemId: system.name,
-          aggregateName: 'team',
-          aggregateId: 'red',
-          aggregateVersion: 2,
+          yield* enrollAggregateSelectionTx(repo, binding, release);
+          const queue = makeSelectionFanoutQueue({
+            db: repo,
+            recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+            admitAggregateSelection: delivery =>
+              applyAggregateSelectionBatch({
+                ...chain,
+                executeCommandOutbox: execution.executeCommandOutbox,
+                delivery: { source, ...delivery },
+              }).pipe(Effect.provideService(ServiceVersionChains, noHistory)),
+          });
+          const [subscriber] = queue.due();
+          assert.isDefined(subscriber);
+          return { repo, source, queue, subscriber };
         });
-        assert.isDefined(binding);
-        const key = {
-          systemId: system.name,
-          serviceName: 'search',
-          serviceVersion: 1,
-        };
-        const result = yield* materializeService(db, {
-          key,
-          serviceRelease: directorySearchV1,
-          mode: 'original',
-          commitWithRecovery: identity,
-          row: {
-            ...initial,
-            ...key,
-            id: 'cmd_red',
-            serviceIndex: 1,
-            contractVersion: binding.serviceVersion,
-            actorVersion: 1,
-            commandName: 'importSelection_directory',
-            payload: yield* encodeSelectionPayload(binding, {
-              _tag: 'Initial',
-              sourceIndex: 0,
-              changes: {
-                upserted: [
-                  {
-                    modelName: 'membership',
-                    id: 'mem_alice',
-                    version: 1,
-                    userId: 'alice',
-                    ...timestamp,
-                  },
-                ],
-                deleted: [],
-              },
-            }),
-          },
-        });
-        assert.isDefined(result);
-        expect(result.outcome._tag).toBe('Success');
-        expect(result.operations).toMatchObject([{ operationName: 'delete' }]);
-        const reads = makeContractReadDb({
+
+        // 1 — Each Team publishes the same two original IDs.
+        const previous = selectionExecution({
           db,
-          models: directorySearchV1.models,
+          key,
+          managedRuntime,
+          repo: original,
+          serviceRelease: usersV1,
         });
-        const members = yield* reads.findMany(membership, {
-          orderBy: { createdAt: 'desc' },
+        for (const aggregateId of ['red', 'blue']) {
+          const { queue, subscriber } = yield* openPublisher({
+            aggregateId,
+            release: teamV2,
+            offers: [alice, bob],
+            execution: previous,
+          });
+          yield* queue.deliver(subscriber);
+        }
+        const users = yield* openUsers;
+        importBranchPage(
+          users,
+          pendingUsersV2.models,
+          null,
+          readServicePage(original, usersV1, null),
+          serviceVersionRepoDbConfig.schema.materializationHead.serviceIndex,
+        );
+        const { teamInvitation } = pendingUsersV2.subscriptions.teamInvitations;
+        const reads = makeContractReadDb({
+          db: users,
+          models: pendingUsersV2.models,
         });
-        expect(
-          members
-            .map(({ aggregateId, resource }) => [aggregateId, resource.id])
-            .sort(),
-        ).toEqual([
-          ['blue', blueId],
-          ['blue', 'mem_alice'],
-          ['red', 'mem_alice'],
-        ]);
+        const invitations = reads
+          .findMany(teamInvitation, { orderBy: { id: 'asc' } })
+          .pipe(
+            Effect.map(rows => ({
+              red: rows
+                .filter(row => row.aggregateId === 'red')
+                .map(row => row.resource),
+              blue: rows
+                .filter(row => row.aggregateId === 'blue')
+                .map(row => row.resource),
+            })),
+          );
+        expect(yield* invitations).toEqual({
+          red: [alice, bob],
+          blue: [alice, bob],
+        });
+        const visible: Effect.Success<typeof invitations>[] = [];
+        const execution = selectionExecution({
+          db,
+          key,
+          managedRuntime,
+          repo: users,
+          serviceRelease: pendingUsersV2,
+          afterApply: invitations.pipe(
+            Effect.map(rows => void visible.push(rows)),
+          ),
+        });
+
+        // 2 — Enrollment freezes Red's pending invitations while Blue switches.
+        const red = yield* openPublisher({
+          aggregateId: 'red',
+          release: pendingTeamV3,
+          offers: [alice, bob, cyd],
+          execution,
+        });
+        const blue = yield* openPublisher({
+          aggregateId: 'blue',
+          release: pendingTeamV3,
+          offers: [alice, bob, bea],
+          execution,
+        });
+        expect(yield* blue.queue.deliver(blue.subscriber)).toBe(0);
+        const mixed = { red: [alice, bob], blue: [bea, bob] };
+        expect(yield* invitations).toEqual(mixed);
         const ambiguous = yield* Effect.exit(
-          reads.findFirst(membership, { where: { id: { eq: blueId } } }),
+          reads.findFirst(teamInvitation, { where: { id: { eq: blueId } } }),
         );
         expect(Exit.findDefect(ambiguous)).toMatchObject({
           success: {
@@ -276,8 +370,8 @@ describe('Initial selection replacement across source versions', () => {
           },
         });
         expect(
-          yield* reads.findFirst(membership, {
-            where: membership.whereSource({
+          yield* reads.findFirst(teamInvitation, {
+            where: teamInvitation.whereSource({
               aggregateId: 'blue',
               id: blueId,
             }),
@@ -285,24 +379,81 @@ describe('Initial selection replacement across source versions', () => {
           }),
         ).toEqual({ id: blueId });
 
-        const rebuilt = yield* open;
-        const replayed = yield* materializeService(rebuilt, {
-          key: { ...key, serviceVersion: 2 },
-          serviceRelease: directorySearchV2,
-          mode: 'replay',
-          retainedCommand: null,
-          commitWithRecovery: identity,
-          row: result,
-        });
-        expect(replayed?.outcome).toMatchObject({
-          _tag: 'Failure',
-          finalizedAt: result.outcome.finalizedAt,
-          failure: { code: 'service-contract-unsupported' },
-        });
-        expect(replayed?.operations).toEqual([]);
-        expect(rebuilt.select().from(membership.drizzleSchema).all()).toEqual(
-          [],
+        for (const [aggregateIndex, userId] of [
+          [1, 'bob'],
+          [2, 'cyd'],
+        ] as const) {
+          const result = yield* materializeAggregate(red.repo, {
+            key: red.source,
+            aggregateRelease: pendingTeamV3,
+            mode: 'original',
+            commitWithRecovery: identity,
+            row: {
+              ...red.source,
+              id: `cmd_${userId}`,
+              aggregateIndex,
+              kind: 'actor',
+              origin: 'system',
+              actorName: 'system',
+              actorVersion: 2,
+              contractVersion: 1,
+              commandName: 'applyInvitationAction',
+              outcome: null,
+              payload: JSON.stringify({
+                invitationId: `inv_${userId}`,
+                actionId: `iva_${userId}`,
+                userId,
+                action: 'decline',
+                verifiedEmail: null,
+                observedAt: 0,
+              }),
+            },
+          });
+          expect(result?.outcome).toMatchObject({
+            _tag: 'Success',
+            success: 'declined',
+          });
+        }
+
+        // 3 — Publication is inside the same transaction as the insert and removal.
+        users.run(sql`CREATE TRIGGER interrupt_replacement BEFORE INSERT ON serviceVersionChainOutbox
+          BEGIN SELECT RAISE(ABORT, 'interrupt replacement'); END`);
+        const interrupted = yield* Effect.exit(
+          red.queue.deliver(red.subscriber),
         );
-      }).pipe(Effect.provide(runtime)),
+        expect(Exit.findDefect(interrupted)).toMatchObject({
+          success: {
+            cause: {
+              message: expect.stringContaining('interrupt replacement'),
+            },
+          },
+        });
+        expect(yield* invitations).toEqual(mixed);
+        users.run(sql`DROP TRIGGER interrupt_replacement`);
+
+        expect(yield* red.queue.deliver(red.subscriber)).toBe(0);
+        expect(yield* red.queue.deliver(red.subscriber)).toBe(2);
+        expect(visible).toEqual([
+          mixed,
+          { ...mixed, red: [bob, cyd] },
+          { ...mixed, red: [cyd] },
+          { ...mixed, red: [] },
+        ]);
+        expect(execution.applied).toMatchObject([
+          { sourceIndex: 0, serviceIndex: 3 },
+          {
+            sourceIndex: 0,
+            serviceIndex: 4,
+            operations: [
+              { operationName: 'create' },
+              { operationName: 'delete' },
+            ],
+          },
+          { sourceIndex: 1, serviceIndex: 5 },
+          { sourceIndex: 2, serviceIndex: 6 },
+        ]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
   );
 });
