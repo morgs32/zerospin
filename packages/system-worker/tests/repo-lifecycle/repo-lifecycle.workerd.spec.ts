@@ -4488,6 +4488,7 @@ it.each([
         acceptedOwnerReleases: [acceptedPin],
         incumbentSystemSpec: spec,
         storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
+        verifiedSubscriptionTimestamps: true,
       },
     };
     expect((await repo.registerSystemSpec(original)).result._tag).toBe(
