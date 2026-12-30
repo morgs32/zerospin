@@ -37,12 +37,15 @@ import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { exposed } from './selection/exposedProfileV1.ts';
+import { linkedNoteV1 } from './selection/linkedNoteV1.ts';
 import { memberProfilePublisherCopyV1 } from './selection/memberProfilePublisherCopyV1.ts';
 import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import {
   organizationAggregate,
   usersService,
 } from './selection/mutualDefinitions.ts';
+import { noteSearchV1 } from './selection/noteSearchV1.ts';
+import { noteV1 } from './selection/noteV1.ts';
 import { organization } from './selection/organizationV1.ts';
 import {
   profileService,
@@ -176,41 +179,19 @@ describe('Whole Actor subscriptions', () => {
   });
 
   describe('References to a subscribed invitation', () => {
-    const definition = sdk.defineModel({ name: 'note', abbreviation: 'nte' });
-    const note = sdk.makeModel({
-      definition,
-      version: 1,
-      indexes: [],
-      attributes: { invitationId: sdk.modelId({ model: teamInvitation }) },
-    });
-    const linkedNote = sdk.makeModel({
-      definition,
-      version: 1,
-      indexes: [],
-      attributes: {
-        invitationId: sdk.modelRef({
-          model: teamInvitation,
-          relation: 'invitation',
-          inverse: 'notes',
-        }),
-      },
-    });
-    const search = {
-      definition: directorySearchV1.definition,
-      version: 1,
-      subscriptions: directorySearchV1.subscriptions,
-    } as const;
     const invalid =
       'Owned field note.invitationId cannot reference subscribed model teamInvitation';
     const declarations = {
-      models: { note: linkedNote },
-      subscriptions: search.subscriptions,
+      models: { note: linkedNoteV1 },
+      subscriptions: noteSearchV1.subscriptions,
     };
 
     it('rejects an owned foreign key on a Service release', () => {
       expect(() =>
         server.makeService({
-          ...search,
+          definition: noteSearchV1.definition,
+          version: 1,
+          subscriptions: declarations.subscriptions,
           // @ts-expect-error The referenced model must belong to the same owner.
           models: declarations.models,
         }),
@@ -239,36 +220,34 @@ describe('Whole Actor subscriptions', () => {
       expect(() =>
         makeServiceSessionDefinition({
           ...session,
-          models: { note: linkedNote },
+          models: { note: linkedNoteV1 },
         }),
       ).toThrow(invalid);
       expect(
-        makeServiceSessionDefinition({ ...session, models: { note } }).models
-          .note,
-      ).toBe(note);
+        makeServiceSessionDefinition({ ...session, models: { note: noteV1 } })
+          .models.note,
+      ).toBe(noteV1);
     });
 
     it('allows the ID and rejects the foreign key in a ReleaseSpec', () => {
-      const release = server.makeService({ ...search, models: { note } });
-      const spec = makeReleaseSpec(release);
+      const spec = makeReleaseSpec(noteSearchV1);
       expect(Schema.is(ReleaseSpecSchema)(spec)).toBe(true);
-      Object.assign(spec.models.note!, { 1: projectModelSpec(linkedNote) });
+      Object.assign(spec.models.note!, { 1: projectModelSpec(linkedNoteV1) });
       expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(spec)).toThrow(
         invalid,
       );
     });
 
     it('allows the ID and rejects the foreign key in a SystemSpec', () => {
-      const release = server.makeService({ ...search, models: { note } });
       const system = server.makeSystem({
         name: 'chatroom',
         aggregates: { team: { releases: { 2: directoryTeamV2 } } },
-        services: { search: { releases: { 1: release } } },
+        services: { search: { releases: { 1: noteSearchV1 } } },
       });
       const spec = server.makeSystemSpec({ system });
       expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
       Object.assign(spec.services.search!.modelVersions.note!, {
-        1: projectModelSpec(linkedNote),
+        1: projectModelSpec(linkedNoteV1),
       });
       expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
         invalid,

@@ -5,17 +5,11 @@ import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
+import { defineAggregate } from '@zerospin/sdk';
 import {
-  defineAggregate,
-  makeQueryDbVersion,
-  upgradeModel,
-} from '@zerospin/sdk';
-import {
-  makeAggregate,
   makeService,
   makeSystem,
   makeSystemSpec,
-  upgradeActor,
   upgradeAggregate,
   upgradeService,
 } from '@zerospin/sdk/server';
@@ -45,6 +39,8 @@ import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { exposed } from './selection/exposedProfileV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
+import { invitationTeamV2 } from './selection/invitationTeamV2.ts';
+import { invitationTeamV3 } from './selection/invitationTeamV3.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileService, users } from './selection/profileServiceV1.ts';
@@ -208,34 +204,15 @@ describe('Subscription upgrades', () => {
   });
 
   it('requires a rebuild for a subscribed model version change even when the shape is identical', () => {
-    const { invitationPublisher } = invitationSearchV1.subscriptions;
-    const first = makeAggregate({
-      definition: team,
-      version: 2,
-      models: { teamInvitation: teamInvitationV1 },
-      actors: { invitationPublisher: invitationPublisher.actor },
-    });
-    const teamInvitation = upgradeModel({
-      from: teamInvitationV1,
-      version: 2,
-      attributes: {},
-    });
-    const db = makeQueryDbVersion({ models: { teamInvitation } });
-    const actor = upgradeActor({
-      from: invitationPublisher.actor,
-      db,
-      exposedModels: { teamInvitation },
-      selections: { teamInvitation: db.findMany(teamInvitation) },
-    });
-    const next = upgradeAggregate({
-      rebuildFrom: first,
-      version: 3,
-      models: { teamInvitation },
-      actors: { invitationPublisher: actor },
-    });
-    const aggregates = { team: { releases: { 2: first, 3: next } } };
+    const aggregates = {
+      team: { releases: { 2: invitationTeamV2, 3: invitationTeamV3 } },
+    };
     const subscriptions = {
-      invitationPublisher: { aggregate: team, version: 3, actor },
+      invitationPublisher: {
+        aggregate: team,
+        version: 3,
+        actor: invitationTeamV3.actors.invitationPublisher,
+      },
     } as const;
     const branch = upgradeService({
       branchFrom: invitationSearchV1,

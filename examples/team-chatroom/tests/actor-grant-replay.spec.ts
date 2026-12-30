@@ -1,53 +1,34 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { resolveActorAdmission } from '@zerospin/core/actor/resolveActorAdmission';
-import {
-  makeSystem,
-  makeSystemSpec,
-  upgradeActor,
-  upgradeAggregate,
-} from '@zerospin/sdk/server';
+import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import { Effect, Exit } from 'effect';
 
 /* oxlint-disable eslint/no-restricted-imports -- Check the Chain's grant decisions against Team Chatroom's releases. */
 import { resolveAdmissionGrant } from '../../../packages/system-worker/src/ownerOperations/admissionGrant.ts';
 import { findReplayContractVersion } from '../../../packages/system-worker/src/ownerOperations/findReplayContractVersion.ts';
-import { system } from '../src/zerospin/system.ts';
+import { teamV1 } from '../src/zerospin/teamV1.ts';
+import { teamV2 } from '../src/zerospin/teamV2.ts';
+import { usersV1 } from '../src/zerospin/usersV1.ts';
+import { userV1 } from '../src/zerospin/userV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
+
+import { teamV3 } from './grants/teamV3.ts';
+import { teamV4 } from './grants/teamV4.ts';
 
 describe('Team member grants', () => {
   it.effect(
     'replays a deprecated sendMessage until the member grant is removed',
     () =>
       Effect.gen(function* () {
-        const { releases } = system.aggregates.team;
-        const member = releases[2].actors.member;
-        const memberV3 = upgradeActor({
-          from: member,
-          deprecated: {
-            contracts: { sendMessage: member.contracts.sendMessage },
-          },
-        });
-        const teamV3 = upgradeAggregate({
-          rebuildFrom: releases[2],
-          version: 3,
-          actors: { member: memberV3 },
-        });
-        const teamV4 = upgradeAggregate({
-          rebuildFrom: teamV3,
-          version: 4,
-          actors: {
-            member: upgradeActor({
-              from: memberV3,
-              deprecated: { contracts: { sendMessage: null } },
-            }),
-          },
-        });
         const systemSpec = makeSystemSpec({
           system: makeSystem({
-            ...system,
+            name: 'team-chatroom',
+            services: { users: { releases: { 1: usersV1 } } },
             aggregates: {
-              ...system.aggregates,
-              team: { releases: { ...releases, 3: teamV3, 4: teamV4 } },
+              team: {
+                releases: { 1: teamV1, 2: teamV2, 3: teamV3, 4: teamV4 },
+              },
+              user: { releases: { 1: userV1 } },
             },
           }),
         });
@@ -93,7 +74,7 @@ describe('Team member grants', () => {
           findReplayContractVersion(team, team.releases[3], admitted),
         ).toBe(2);
         expect(teamV4.actors.system.contracts.sendMessage).toBe(
-          member.contracts.sendMessage,
+          teamV2.actors.member.contracts.sendMessage,
         );
         expect(
           findReplayContractVersion(team, team.releases[4], admitted),
