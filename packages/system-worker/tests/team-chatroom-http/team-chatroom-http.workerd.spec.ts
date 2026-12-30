@@ -351,24 +351,28 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
   const input = first.inputs[0]!;
   const [invitation] = input.changes.upserted;
   if (!invitation) expect.fail('Missing source invitation');
-  const leaked = await chain.admitAggregateSelection({
-    ...first,
-    inputs: [
-      {
-        _tag: 'Delta',
-        previousSourceIndex: input.sourceIndex,
-        sourceIndex: input.sourceIndex + 1,
-        changes: {
-          upserted: [{ ...invitation, undeclaredField: userId }],
-          deleted: [],
+  for (const { name, patch } of [
+    { name: 'undeclared field', patch: { undeclaredField: userId } },
+    { name: 'invalid role', patch: { role: 'owner' } },
+    { name: 'non-integer expiry', patch: { expiresAt: 'tomorrow' } },
+    { name: 'non-text recipient', patch: { targetUserId: 42 } },
+  ]) {
+    const refused = await chain.admitAggregateSelection({
+      ...first,
+      inputs: [
+        {
+          _tag: 'Delta',
+          previousSourceIndex: input.sourceIndex,
+          sourceIndex: input.sourceIndex + 1,
+          changes: { upserted: [{ ...invitation, ...patch }], deleted: [] },
         },
-      },
-    ],
-  });
-  expect(leaked.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'selection-binding-mismatch' },
-  });
+      ],
+    });
+    expect(refused.result, name).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'selection-binding-mismatch' },
+    });
+  }
   expect(
     (await chain.getServiceCommand({ serviceIndex: destinationIndex + 1 }))
       .result,

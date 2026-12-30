@@ -16,9 +16,14 @@ import {
 import type { IRef } from '@zerospin/core/models/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
+import {
+  descriptorToJsonEffectSchema,
+  PrimitiveKind,
+  type IEncodedShape,
+} from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual } from 'es-toolkit';
+import { isEqual, mapValues } from 'es-toolkit';
 
 import { aggregateVersionRepoName } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { serviceVersionRepoName } from '../ServiceVersionRepo/serviceVersionRepoName.js';
@@ -63,6 +68,39 @@ export const SelectionPayloadSchema = makeCommandPayloadCodec(
   selectionCommandPayload,
 );
 
+const PublisherDate = Schema.Union([Schema.Date, Schema.DateFromString]);
+
+function publisherField(descriptor: IEncodedShape[string]) {
+  if (descriptor.kind === PrimitiveKind.Date) {
+    // The envelope decodes the two framework timestamps. Authored dates
+    // remain strings after crossing the pending selection's JSON column.
+    return descriptor.nullable ? Schema.NullOr(PublisherDate) : PublisherDate;
+  }
+  if (descriptor.kind === PrimitiveKind.Json) {
+    // ServiceChain checks the JSON wire format. Only the consuming release
+    // has the authored codec for the value inside that column.
+    return descriptorToJsonEffectSchema({ ...descriptor, schema: Schema.Json });
+  }
+  return descriptorToJsonEffectSchema(descriptor);
+}
+
+// An invalid value would occupy its source position permanently. Compile
+// the accepted publisher declaration once for all rows sharing the shape.
+const publisherChecks = new WeakMap<IEncodedShape, (row: unknown) => boolean>();
+
+function matchesPublisherRow(shape: IEncodedShape, row: unknown) {
+  let matches = publisherChecks.get(shape);
+  if (!matches) {
+    const decode = Schema.decodeUnknownOption(
+      Schema.Struct(mapValues(shape, publisherField)),
+      { onExcessProperty: 'error' },
+    );
+    matches = value => decode(value)._tag === 'Some';
+    publisherChecks.set(shape, matches);
+  }
+  return matches(row);
+}
+
 export function matchesActorSelection(
   actor: IActorSpec | undefined,
   input: ISelectionInput,
@@ -80,20 +118,10 @@ export function matchesActorSelection(
   return upserted.every(row => {
     const model = selectedModel(row);
     if (!model || model.version !== row.version) return false;
-    // The Chain retains the full payload, even when execution later fails.
-    // Reject private fields before assigning a destination position.
     const shape = model.propertiesShape;
-    if (!Object.keys(row).every(field => Object.hasOwn(shape, field))) {
-      return false;
-    }
-    // Aggregate publishers deliver complete source rows, including nulls.
-    if (!actor.subscribable) return true;
-    return Object.keys(shape).every(
-      field =>
-        Object.hasOwn(row, field) &&
-        row[field] !== undefined &&
-        (row[field] !== null || shape[field]?.nullable),
-    );
+    if (actor.subscribable) return matchesPublisherRow(shape, row);
+    // A Service Actor may expose a limited projection.
+    return Object.keys(row).every(field => Object.hasOwn(shape, field));
   });
 }
 

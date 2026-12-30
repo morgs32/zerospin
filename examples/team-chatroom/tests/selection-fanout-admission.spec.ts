@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { assert, describe, expect, it } from '@effect/vitest';
 import { CommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
@@ -10,6 +10,7 @@ import {
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystemSpec } from '@zerospin/sdk/server';
+import { encodeShape, primitives } from '@zerospin/shapes';
 import { Deferred, Effect, Exit, Fiber, Schema } from 'effect';
 import { identity } from 'effect/Function';
 import { afterAll, vi } from 'vitest';
@@ -264,217 +265,282 @@ const openDelivery = Effect.gen(function* () {
   };
 });
 
-it.effect(
-  'ServiceChain acknowledges only the verified prefix and resumes a disconnected suffix after reopening',
-  () =>
-    Effect.gen(function* () {
-      const { binding, source, history, reopen, connect } = yield* openDelivery;
-      let count = 0;
-      const { request, applied } = connect(
-        Effect.sync(() => {
-          if (++count === 3) throw new Error('Lost Users reply');
-        }),
-      );
-      yield* applyAggregateSelectionBatch({
-        ...request,
-        delivery: { source, binding, inputs: [initial] },
-      });
-      const prefix = yield* applyAggregateSelectionBatch({
-        ...request,
-        delivery: { source, binding, inputs: [add, remove, restore] },
-      });
-      expect(prefix).toEqual([
-        {
-          binding,
-          sourceIndex: 45,
-          destinationIndex: 2,
-          id: applied[1]!.id,
-          applied: true,
-        },
-      ]);
-      expect(history()).toHaveLength(3);
-      const lostId = applied[2]!.id;
-      yield* reopen;
-      const resumed = connect();
-      const suffix = yield* applyAggregateSelectionBatch({
-        ...resumed.request,
-        delivery: { source, binding, inputs: [remove, restore] },
-      });
-      expect(suffix).toMatchObject([
-        { id: lostId, sourceIndex: 47, destinationIndex: 3, applied: true },
-        { sourceIndex: 55, destinationIndex: 4, applied: true },
-      ]);
-      expect(resumed.applied.map(command => command.serviceIndex)).toEqual([4]);
-    }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
-);
-
-it.effect(
-  'ServiceChain refuses to skip a failed Users application in a later batch',
-  () =>
-    Effect.gen(function* () {
-      const { binding, source, history, reopen, connect } = yield* openDelivery;
-      const { request } = connect();
-      yield* applyAggregateSelectionBatch({
-        ...request,
-        delivery: { source, binding, inputs: [initial] },
-      });
-      const other = { ...invitation, id: 'inv_other' };
-      const duplicate = {
-        ...remove,
-        changes: { upserted: [other, other], deleted: [] },
-      };
-      const prefix = yield* applyAggregateSelectionBatch({
-        ...request,
-        delivery: { source, binding, inputs: [add, duplicate, restore] },
-      });
-      expect(prefix).toMatchObject([{ sourceIndex: 45, applied: true }]);
-      const before = history();
-      expect(before).toMatchObject([
-        { sourceIndex: 42 },
-        { sourceIndex: 45 },
-        { sourceIndex: 47, outcome: { _tag: 'Failure' } },
-      ]);
-      yield* reopen;
-      const resumed = connect();
-      for (const { name, inputs, code } of [
-        {
-          name: 'retry failed application',
-          inputs: [duplicate, restore],
-          code: 'selection-outcome-failed',
-        },
-        {
-          name: 'skip failed application',
-          inputs: [restore],
-          code: 'selection-outcome-failed',
-        },
-        {
-          name: 'missing predecessor',
-          inputs: [{ ...restore, previousSourceIndex: 50 }],
-          code: 'selection-predecessor-mismatch',
-        },
-      ]) {
-        const result = yield* Effect.exit(
-          applyAggregateSelectionBatch({
-            ...resumed.request,
-            delivery: { source, binding, inputs },
+describe('ServiceChain application of Team selections', () => {
+  it.effect(
+    'ServiceChain acknowledges only the verified prefix and resumes a disconnected suffix after reopening',
+    () =>
+      Effect.gen(function* () {
+        const { binding, source, history, reopen, connect } =
+          yield* openDelivery;
+        let count = 0;
+        const { request, applied } = connect(
+          Effect.sync(() => {
+            if (++count === 3) throw new Error('Lost Users reply');
           }),
         );
-        expect(Exit.findErrorOption(result), name).toMatchObject({
-          value: { code },
+        yield* applyAggregateSelectionBatch({
+          ...request,
+          delivery: { source, binding, inputs: [initial] },
         });
-        expect(history(), name).toEqual(before);
-      }
-      expect(resumed.applied).toEqual([]);
-    }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
-);
+        const prefix = yield* applyAggregateSelectionBatch({
+          ...request,
+          delivery: { source, binding, inputs: [add, remove, restore] },
+        });
+        expect(prefix).toEqual([
+          {
+            binding,
+            sourceIndex: 45,
+            destinationIndex: 2,
+            id: applied[1]!.id,
+            applied: true,
+          },
+        ]);
+        expect(history()).toHaveLength(3);
+        const lostId = applied[2]!.id;
+        yield* reopen;
+        const resumed = connect();
+        const suffix = yield* applyAggregateSelectionBatch({
+          ...resumed.request,
+          delivery: { source, binding, inputs: [remove, restore] },
+        });
+        expect(suffix).toMatchObject([
+          { id: lostId, sourceIndex: 47, destinationIndex: 3, applied: true },
+          { sourceIndex: 55, destinationIndex: 4, applied: true },
+        ]);
+        expect(resumed.applied.map(command => command.serviceIndex)).toEqual([
+          4,
+        ]);
+      }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
+  );
 
-it.effect(
-  'ServiceChain accepts a single baseline or up to 16 linked Team deltas',
-  () =>
-    Effect.gen(function* () {
-      const { source, binding } = yield* openUsers;
-      const valid = Schema.is(AggregateSelectionBatchSchema);
-      const deltas = Array.from({ length: 17 }, (_, index) => ({
-        ...add,
-        previousSourceIndex: index * 2,
-        sourceIndex: index * 2 + 2,
-      }));
-      expect(valid({ source, binding, inputs: [initial] })).toBe(true);
-      expect(valid({ source, binding, inputs: deltas.slice(0, 16) })).toBe(
-        true,
-      );
-      for (const { name, inputs } of [
-        { name: 'empty', inputs: [] },
-        { name: 'over limit', inputs: deltas },
-        { name: 'mixed baseline', inputs: [initial, add] },
-        { name: 'trailing baseline', inputs: [add, initial] },
-        {
-          name: 'unlinked deltas',
-          inputs: [add, { ...remove, previousSourceIndex: 46 }],
-        },
-        { name: 'repeated delta', inputs: [add, add] },
-      ]) {
-        expect(valid({ source, binding, inputs }), name).toBe(false);
-      }
-    }),
-);
+  it.effect(
+    'ServiceChain refuses to skip a failed Users application in a later batch',
+    () =>
+      Effect.gen(function* () {
+        const { binding, source, history, reopen, connect } =
+          yield* openDelivery;
+        const { request } = connect();
+        yield* applyAggregateSelectionBatch({
+          ...request,
+          delivery: { source, binding, inputs: [initial] },
+        });
+        const other = { ...invitation, id: 'inv_other' };
+        const duplicate = {
+          ...remove,
+          changes: { upserted: [other, other], deleted: [] },
+        };
+        const prefix = yield* applyAggregateSelectionBatch({
+          ...request,
+          delivery: { source, binding, inputs: [add, duplicate, restore] },
+        });
+        expect(prefix).toMatchObject([{ sourceIndex: 45, applied: true }]);
+        const before = history();
+        expect(before).toMatchObject([
+          { sourceIndex: 42 },
+          { sourceIndex: 45 },
+          { sourceIndex: 47, outcome: { _tag: 'Failure' } },
+        ]);
+        yield* reopen;
+        const resumed = connect();
+        for (const { name, inputs, code } of [
+          {
+            name: 'retry failed application',
+            inputs: [duplicate, restore],
+            code: 'selection-outcome-failed',
+          },
+          {
+            name: 'skip failed application',
+            inputs: [restore],
+            code: 'selection-outcome-failed',
+          },
+          {
+            name: 'missing predecessor',
+            inputs: [{ ...restore, previousSourceIndex: 50 }],
+            code: 'selection-predecessor-mismatch',
+          },
+        ]) {
+          const result = yield* Effect.exit(
+            applyAggregateSelectionBatch({
+              ...resumed.request,
+              delivery: { source, binding, inputs },
+            }),
+          );
+          expect(Exit.findErrorOption(result), name).toMatchObject({
+            value: { code },
+          });
+          expect(history(), name).toEqual(before);
+        }
+        expect(resumed.applied).toEqual([]);
+      }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
+  );
 
-it.effect(
-  'ServiceChain rejects incomplete or misaddressed Team changes before admission',
-  () =>
-    Effect.gen(function* () {
-      const { admit, history, assignments } = yield* openUsers;
-      yield* admit({ input: initial });
-      const before = history();
-      const retained = assignments();
-      const { responseActionId: _omitted, ...incomplete } = invitation;
-      for (const { name, upserted = [], deleted = [] } of [
-        { name: 'missing nullable attribute', upserted: [incomplete] },
-        {
-          name: 'null required attribute',
-          upserted: [{ ...invitation, requestedByUserId: null }],
-        },
-        {
-          name: 'undeclared attribute',
-          upserted: [{ ...invitation, private: true }],
-        },
-        {
-          name: 'foreign upsert ID',
-          upserted: [{ ...invitation, id: 'mem_offer' }],
-        },
-        {
-          name: 'foreign deletion ID',
-          deleted: [{ modelName: 'teamInvitation', id: 'mem_offer' }],
-        },
-      ]) {
-        const result = yield* Effect.exit(
-          admit({
+  it.effect(
+    'ServiceChain accepts a single baseline or up to 16 linked Team deltas',
+    () =>
+      Effect.gen(function* () {
+        const { source, binding } = yield* openUsers;
+        const valid = Schema.is(AggregateSelectionBatchSchema);
+        const deltas = Array.from({ length: 17 }, (_, index) => ({
+          ...add,
+          previousSourceIndex: index * 2,
+          sourceIndex: index * 2 + 2,
+        }));
+        expect(valid({ source, binding, inputs: [initial] })).toBe(true);
+        expect(valid({ source, binding, inputs: deltas.slice(0, 16) })).toBe(
+          true,
+        );
+        for (const { name, inputs } of [
+          { name: 'empty', inputs: [] },
+          { name: 'over limit', inputs: deltas },
+          { name: 'mixed baseline', inputs: [initial, add] },
+          { name: 'trailing baseline', inputs: [add, initial] },
+          {
+            name: 'unlinked deltas',
+            inputs: [add, { ...remove, previousSourceIndex: 46 }],
+          },
+          { name: 'repeated delta', inputs: [add, add] },
+        ]) {
+          expect(valid({ source, binding, inputs }), name).toBe(false);
+        }
+      }),
+  );
+
+  it.effect(
+    'ServiceChain rejects incomplete or misaddressed Team changes before admission',
+    () =>
+      Effect.gen(function* () {
+        const { admit, history, assignments } = yield* openUsers;
+        yield* admit({ input: initial });
+        const before = history();
+        const retained = assignments();
+        const { responseActionId: _omitted, ...incomplete } = invitation;
+        for (const { name, upserted = [], deleted = [] } of [
+          { name: 'missing nullable attribute', upserted: [incomplete] },
+          {
+            name: 'null required attribute',
+            upserted: [{ ...invitation, requestedByUserId: null }],
+          },
+          {
+            name: 'undeclared attribute',
+            upserted: [{ ...invitation, private: true }],
+          },
+          {
+            name: 'foreign upsert ID',
+            upserted: [{ ...invitation, id: 'mem_offer' }],
+          },
+          {
+            name: 'foreign deletion ID',
+            deleted: [{ modelName: 'teamInvitation', id: 'mem_offer' }],
+          },
+        ]) {
+          const result = yield* Effect.exit(
+            admit({
+              input: {
+                _tag: 'Delta',
+                previousSourceIndex: 42,
+                sourceIndex: 43,
+                changes: { upserted, deleted },
+              },
+            }),
+          );
+          expect(Exit.findErrorOption(result), name).toMatchObject({
+            value: { code: 'selection-binding-mismatch' },
+          });
+          expect(history(), name).toEqual(before);
+          expect(assignments(), name).toEqual(retained);
+        }
+      }),
+  );
+
+  it.effect(
+    'ServiceChain checks date and JSON columns before assigning the Team position',
+    () =>
+      Effect.gen(function* () {
+        const { registered, admit, history, assignments } = yield* openUsers;
+        const actor =
+          registered.aggregates.team?.actorVersions.invitationPublisher?.[1];
+        const model = actor?.exposedModels?.teamInvitation;
+        assert.isDefined(model);
+        // Extend this admission fixture with the wire forms retained by the source.
+        Object.assign(
+          model.propertiesShape,
+          encodeShape({
+            offeredAt: primitives.date(),
+            labels: primitives.json({ schema: Schema.Array(Schema.String) }),
+          }),
+        );
+        const offer = {
+          ...invitation,
+          offeredAt: '2026-01-01T00:00:00.000Z',
+          labels: '["welcome"]',
+        };
+        for (const { name, patch } of [
+          { name: 'invalid date', patch: { offeredAt: 'yesterday' } },
+          { name: 'malformed JSON', patch: { labels: '[' } },
+          { name: 'unencoded JSON', patch: { labels: ['welcome'] } },
+        ]) {
+          const result = yield* Effect.exit(
+            admit({
+              input: {
+                ...initial,
+                changes: { upserted: [{ ...offer, ...patch }], deleted: [] },
+              },
+            }),
+          );
+          expect(Exit.findErrorOption(result), name).toMatchObject({
+            value: { code: 'selection-binding-mismatch' },
+          });
+          expect(history(), name).toEqual([]);
+          expect(assignments(), name).toEqual([]);
+        }
+        const input = {
+          ...initial,
+          changes: { upserted: [offer], deleted: [] },
+        };
+        const first = yield* admit({ input });
+        expect(yield* admit({ input })).toEqual(first);
+        expect(history()).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    'ServiceChain recovers only the exact Team enrollment snapshot',
+    () =>
+      Effect.gen(function* () {
+        const { admit, history, assignments, reopen } = yield* openUsers;
+        const baseline = {
+          ...initial,
+          changes: { upserted: [invitation], deleted: [] },
+        };
+        const first = yield* admit({ input: baseline });
+        const before = history();
+        const retained = assignments();
+        yield* reopen;
+        const revoked = { ...invitation, status: 'revoked' };
+        for (const { name, input } of [
+          {
+            name: 'different position',
+            input: { ...baseline, sourceIndex: 43 },
+          },
+          {
+            name: 'different content',
             input: {
-              _tag: 'Delta',
-              previousSourceIndex: 42,
-              sourceIndex: 43,
-              changes: { upserted, deleted },
+              ...baseline,
+              changes: { upserted: [revoked], deleted: [] },
             },
-          }),
-        );
-        expect(Exit.findErrorOption(result), name).toMatchObject({
-          value: { code: 'selection-binding-mismatch' },
-        });
-        expect(history(), name).toEqual(before);
-        expect(assignments(), name).toEqual(retained);
-      }
-    }),
-);
-
-it.effect('ServiceChain recovers only the exact Team enrollment snapshot', () =>
-  Effect.gen(function* () {
-    const { admit, history, assignments, reopen } = yield* openUsers;
-    const baseline = {
-      ...initial,
-      changes: { upserted: [invitation], deleted: [] },
-    };
-    const first = yield* admit({ input: baseline });
-    const before = history();
-    const retained = assignments();
-    yield* reopen;
-    const revoked = { ...invitation, status: 'revoked' };
-    for (const { name, input } of [
-      { name: 'different position', input: { ...baseline, sourceIndex: 43 } },
-      {
-        name: 'different content',
-        input: { ...baseline, changes: { upserted: [revoked], deleted: [] } },
-      },
-    ]) {
-      const result = yield* Effect.exit(admit({ input }));
-      expect(Exit.findErrorOption(result), name).toMatchObject({
-        value: { code: 'selection-initial-conflict' },
-      });
-      expect(history(), name).toEqual(before);
-      expect(assignments(), name).toEqual(retained);
-    }
-    expect(yield* admit({ input: baseline })).toEqual(first);
-  }),
-);
+          },
+        ]) {
+          const result = yield* Effect.exit(admit({ input }));
+          expect(Exit.findErrorOption(result), name).toMatchObject({
+            value: { code: 'selection-initial-conflict' },
+          });
+          expect(history(), name).toEqual(before);
+          expect(assignments(), name).toEqual(retained);
+        }
+        expect(yield* admit({ input: baseline })).toEqual(first);
+      }),
+  );
+});
 
 describe.each([
   {
