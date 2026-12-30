@@ -1,5 +1,9 @@
 import { describe, expect, expectTypeOf, it } from '@effect/vitest';
 import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
+import {
+  makeAggregateSpec,
+  makeServiceSpec,
+} from '@zerospin/core/declaration/makeReleaseSpecs';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
@@ -27,6 +31,7 @@ import {
   organizationAggregate,
   usersService,
 } from './selection/mutualDefinitions.ts';
+import { organization } from './selection/organizationV1.ts';
 import {
   profileService,
   users as registeredUsers,
@@ -35,6 +40,44 @@ import { subscribedOrganizationV3 } from './selection/subscribedOrganizationV3.t
 import { subscribedUsersV1 } from './selection/subscribedUsersV1.ts';
 
 describe('Whole Actor subscriptions', () => {
+  it('preserves both publisher pins through copies and unchanged upgrades', () => {
+    const nextOrganization = server.upgradeAggregate({
+      branchFrom: organization,
+      version: 2,
+    });
+    for (const release of [{ ...organization }, nextOrganization]) {
+      expect(makeAggregateSpec(release).subscriptions).toEqual({
+        memberProfilePublisher: {
+          serviceName: 'users',
+          serviceVersion: 1,
+          actorName: 'memberProfilePublisher',
+          actorVersion: 1,
+        },
+      });
+      const source = release.subscriptions.memberProfilePublisher;
+      expect(source.service).toBe(registeredUsers);
+      expect(source.actor).toBe(memberProfilePublisherV1);
+    }
+
+    const nextSearch = server.upgradeService({
+      branchFrom: directorySearchV1,
+      version: 2,
+    });
+    for (const release of [{ ...directorySearchV1 }, nextSearch]) {
+      expect(makeServiceSpec(release).subscriptions).toEqual({
+        directoryPublisher: {
+          aggregateName: 'team',
+          aggregateVersion: 2,
+          actorName: 'directoryPublisher',
+          actorVersion: 1,
+        },
+      });
+      const source = release.subscriptions.directoryPublisher;
+      expect(source.aggregate).toBe(team);
+      expect(source.actor).toBe(directoryPublisherV1);
+    }
+  });
+
   it('composes mutually subscribed releases from standalone Actors', () => {
     const system = server.makeSystem({
       name: 'chatroom',

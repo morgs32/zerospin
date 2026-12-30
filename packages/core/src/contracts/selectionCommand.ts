@@ -1,10 +1,6 @@
 import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
-import {
-  aggregateDeclarations,
-  serviceDeclarations,
-} from '../declaration/subscriptions.ts';
 import { SelectionBindingSchema } from '../models/selectionBinding.ts';
 import {
   isSelectionCommand,
@@ -33,8 +29,7 @@ export function supportsAggregateInput(
   }
   if (!isSelectionPayload(payload)) return false;
   const { binding, input } = payload;
-  const declarations = aggregateDeclarations.get(release);
-  const source = declarations?.sources[binding.namespace];
+  const source = release.subscriptions[binding.namespace];
   return (
     source !== undefined &&
     command.actorName === 'system' &&
@@ -63,8 +58,7 @@ export function supportsServiceInput(
   }
   if (!isSelectionPayload(payload)) return false;
   const { binding, input } = payload;
-  const declarations = serviceDeclarations.get(release);
-  const source = declarations?.sources[binding.namespace];
+  const source = release.subscriptions[binding.namespace];
   return (
     source !== undefined &&
     command.actorName === 'system' &&

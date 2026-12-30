@@ -29,8 +29,8 @@ import {
 } from '../../declaration/releaseApi.ts';
 import {
   AggregateSubscriptionSchema,
+  authoredDeclarations,
   bindSubscriptions,
-  serviceDeclarations as declarations,
   inheritedSelectionGrants,
   subscriptionModels,
   type IAggregateSubscriptions,
@@ -194,7 +194,6 @@ export function makeService<
   API,
   LAYER,
   EXTENSIONS,
-  ISubscriptionModels<SOURCES>,
   SOURCES
 >;
 
@@ -209,12 +208,6 @@ export function makeService({
   }
   return constructService(definition, props);
 }
-
-type INextSubscriptions<FROM extends IAnyServiceRelease, SOURCES> = Omit<
-  FROM['subscriptions'],
-  keyof SOURCES
-> &
-  ISubscriptionModels<SOURCES>;
 
 export function upgradeService<
   const VERSION extends number,
@@ -232,11 +225,15 @@ export function upgradeService<
     FROM,
     ACTORS
   >,
+  NEXT_SUBSCRIPTIONS extends IAggregateSubscriptions = IPatched<
+    FROM['subscriptions'],
+    SOURCES
+  >,
   NEXT_MODELS extends IAnyModels = Omit<
     IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
-    Exclude<keyof IFlatModels<FROM['subscriptions']>, keyof MODELS>
+    Exclude<keyof ISubscribedModels<FROM['subscriptions']>, keyof MODELS>
   > &
-    IAggregateSourceModels<IFlatModels<INextSubscriptions<FROM, SOURCES>>>,
+    ISubscribedModels<NEXT_SUBSCRIPTIONS>,
   NEXT_EXTERNAL extends IServiceContracts = IPatched<
     FROM['external'],
     EXTERNAL
@@ -274,7 +271,7 @@ export function upgradeService<
       IReleaseApiDefinition<NEXT_MODELS, IPatched<{}, API>>;
   } & ([NEXT_MODELS] extends [
       IAssertValidModels<
-        Omit<NEXT_MODELS, keyof IFlatModels<INextSubscriptions<FROM, SOURCES>>>
+        Omit<NEXT_MODELS, keyof ISubscribedModels<NEXT_SUBSCRIPTIONS>>
       >,
     ]
       ? unknown
@@ -307,8 +304,7 @@ export function upgradeService<
   IPatched<FROM['api'], API>,
   LAYER,
   NEXT_EXTENSIONS,
-  INextSubscriptions<FROM, SOURCES>,
-  IPatched<NonNullable<FROM['__subscriptionSources']>, SOURCES>
+  NEXT_SUBSCRIPTIONS
 >;
 export function upgradeService(
   props: IPredecessor<IAnyServiceRelease> & { subscriptions?: unknown },
@@ -317,9 +313,8 @@ export function upgradeService(
     predecessor(props),
   );
   const { branchFrom, rebuildFrom, subscriptions: patch, ...changes } = props;
-  const declaration = declarations.get(from);
-  const sources = patchRecord(
-    declaration?.sources ?? {},
+  const sources = patchRecord<typeof AggregateSubscriptionSchema.Type>(
+    from.subscriptions,
     Schema.decodeUnknownSync(
       Schema.Record(
         Schema.NonEmptyString,
@@ -332,7 +327,7 @@ export function upgradeService(
     from,
     changes,
     ServiceActorReleaseSchema,
-    declaration,
+    authoredDeclarations.get(from),
     sources,
   );
   return constructService(from.definition, {
@@ -380,13 +375,11 @@ function constructService(
   const authored = {
     actors: declaredActors,
     models: declaredModels,
-    sources,
   };
   const previous = branchFrom ?? rebuildFrom;
-  const original = previous && declarations.get(previous);
   if (branchFrom) {
     mapValues(sources, ({ aggregate }, actorName) => {
-      if (original?.sources[actorName]?.aggregate !== aggregate) {
+      if (branchFrom.subscriptions[actorName]?.aggregate !== aggregate) {
         throw new Error(
           `Service subscription ${actorName} requires rebuildFrom to change Aggregate`,
         );
@@ -407,10 +400,9 @@ function constructService(
     previous,
     inherited: inheritedSelectionGrants(
       sources,
-      original,
+      previous,
       source => source.aggregate,
       declaredActors.system,
-      previous?.actors.system,
     ),
   });
   assertValidModels({ models, context: `Service ${name}@${version}` });
@@ -420,7 +412,7 @@ function constructService(
     external,
   );
   const fields = {
-    subscriptions,
+    subscriptions: Object.freeze(sources),
     aggregateApiGrants: decodedProps.aggregateApiGrants ?? [],
     api: { ...decodedProps.api },
     extensions: { ...extensions },
@@ -437,6 +429,8 @@ function constructService(
   };
   validateReleaseContinuations(fields, declaredContracts);
   const release = Object.assign(new ServiceRelease(), fields);
-  if (Object.keys(subscriptions).length) declarations.set(release, authored);
+  if (Object.keys(subscriptions).length) {
+    authoredDeclarations.set(release, authored);
+  }
   return release;
 }

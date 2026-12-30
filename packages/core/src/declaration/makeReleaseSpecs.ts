@@ -15,8 +15,6 @@ import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
-import { aggregateDeclarations, serviceDeclarations } from './subscriptions.ts';
-
 type IAggregateSpecDeclaration = Pick<
   IAnyAggregateRelease,
   | 'api'
@@ -25,6 +23,7 @@ type IAggregateSpecDeclaration = Pick<
   | 'branchFrom'
   | 'rebuildFrom'
   | 'models'
+  | 'subscriptions'
   | 'aggregateApiGrants'
   | 'actors'
   | 'external'
@@ -39,6 +38,7 @@ type IServiceSpecDeclaration = Pick<
   | 'branchFrom'
   | 'rebuildFrom'
   | 'models'
+  | 'subscriptions'
   | 'aggregateApiGrants'
   | 'actors'
   | 'external'
@@ -55,15 +55,12 @@ type IAgentSpecDeclaration = {
 export function makeAggregateSpec(
   release: IAggregateSpecDeclaration,
 ): IAggregateSpec {
-  const subscriptions = projectSortedRecord(
-    aggregateDeclarations.get(release)?.sources ?? {},
-    source => ({
-      serviceName: source.service.name,
-      serviceVersion: source.version,
-      actorName: source.actor.name,
-      actorVersion: source.actor.version,
-    }),
-  );
+  const subscriptions = projectSortedRecord(release.subscriptions, source => ({
+    serviceName: source.service.name,
+    serviceVersion: source.version,
+    actorName: source.actor.name,
+    actorVersion: source.actor.version,
+  }));
   return {
     ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
     ...projectReleaseApi(release),
@@ -92,15 +89,12 @@ export function makeAggregateSpec(
 export function makeServiceSpec(
   release: IServiceSpecDeclaration,
 ): IServiceSpec {
-  const subscriptions = projectSortedRecord(
-    serviceDeclarations.get(release)?.sources ?? {},
-    source => ({
-      aggregateName: source.aggregate.name,
-      aggregateVersion: source.version,
-      actorName: source.actor.name,
-      actorVersion: source.actor.version,
-    }),
-  );
+  const subscriptions = projectSortedRecord(release.subscriptions, source => ({
+    aggregateName: source.aggregate.name,
+    aggregateVersion: source.version,
+    actorName: source.actor.name,
+    actorVersion: source.actor.version,
+  }));
   return {
     ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
     ...projectReleaseApi(release),
