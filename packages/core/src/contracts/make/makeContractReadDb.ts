@@ -211,7 +211,7 @@ export function scopeContractReadDb<M extends IReadModels>(
 export function scopeContractReadDb(
   source: IReadSource | IContractReadDb,
   declaredModels: IReadModels,
-) {
+): unknown {
   const models = Object.freeze({ ...declaredModels });
   const relations: Record<string, Record<string, string>> = Object.fromEntries(
     Object.keys(models).map(name => [name, {}]),
@@ -448,10 +448,11 @@ export function scopeContractReadDb(
         // A nested projection already received decoded IDs from the owning read.
         if (!('read' in source)) return visible;
         const declared = models[name]!;
+        const original = readModelDeclaration(declared);
         return aggregateSelectionResult(
-          readModelDeclaration(declared),
+          original,
           visible,
-          'columns' in options || readModelDeclaration(declared) !== declared,
+          'columns' in options || original !== declared,
         );
       });
     });
