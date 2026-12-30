@@ -75,6 +75,7 @@ export const contractCard = {
       resultJsonSchema: {},
       models: {},
       operations: [],
+      commandOperations: {},
       operationsJsonSchema: {},
     },
   ],
@@ -149,6 +150,7 @@ const updateRosterV1 = {
   resultJsonSchema: {},
   models: {},
   operations: [],
+  commandOperations: {},
   operationsJsonSchema: {},
 } satisfies IStoryContract;
 const updateRosterV2 = {

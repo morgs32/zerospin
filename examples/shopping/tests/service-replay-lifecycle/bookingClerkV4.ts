@@ -2,7 +2,7 @@ import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import { bookingClerkV3 } from '../service-replay/bookingClerkV3.ts';
+import { bookingClerkV3 } from '../../../../packages/system-worker/tests/service-replay/bookingClerkV3.ts';
 
 export const bookingClerkV4 = upgradeActor({
   from: bookingClerkV3,

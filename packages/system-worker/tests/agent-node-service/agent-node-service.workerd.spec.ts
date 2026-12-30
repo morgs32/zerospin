@@ -801,10 +801,10 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   expect(
     rows.map(row => [row?.serviceVersion, row?.kind, row?.commandName]),
   ).toEqual([
-    [1, 'actor', 'changeServiceReservation'],
+    [1, 'system', 'changeServiceReservation'],
     [2, 'actor', 'createReservation'],
     [1, 'agent', 'expireServiceReservation'],
-    [2, 'actor', 'performReservationWork'],
+    [2, 'system', 'performReservationWork'],
     [2, 'continuation', 'recordReservationObservation'],
   ]);
   const ids = rows.map(row => row?.id);
@@ -2847,7 +2847,7 @@ it.each([
     fault: 'before',
     tip: 2,
     binding: { serviceVersion: 2, agentVersion: 2 },
-    secondCommandKind: 'actor',
+    secondCommandKind: 'system',
   },
   {
     transition: 'remove',

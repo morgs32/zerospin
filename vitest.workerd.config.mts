@@ -241,7 +241,7 @@ const replayReleases = [replayOriginalRelease, replayParallelRelease];
 const serviceReplayLifecycleV1 = serviceRelease(
   'reservations',
   1,
-  '../service-replay/reservationsV1.ts',
+  resolve('packages/system-worker/tests/service-replay/reservationsV1.ts'),
   'reservationsV1',
 );
 const serviceReplayLifecycleReleases = [

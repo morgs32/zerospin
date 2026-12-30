@@ -115,7 +115,7 @@ test('a direct-only system command allocates no Actor projection or subscription
     )
     .toMatchObject({
       _tag: 'Success',
-      success: { actorName: 'system' },
+      success: { kind: 'system', origin: 'system' },
     });
   const subscribers = await runInDurableObject(history, (_, state) =>
     state.storage.sql

@@ -4,19 +4,19 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import { getServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
+import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { getServiceVersionRepo } from '@zerospin/system-worker/ServiceVersionRepo/getServiceVersionRepo';
+import { serviceVersionRepoNameUtils } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoName';
+import type { SystemRepo } from '@zerospin/system-worker/SystemRepo/SystemRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
-import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
-import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
-import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
-import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
-import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
-import { bookingClerkV1 } from '../service-replay/bookingClerkV1.ts';
+import { bookingClerkV1 } from '../../../../packages/system-worker/tests/service-replay/bookingClerkV1.ts';
 
 import { pinnedOlderConfig, system } from './system.ts';
 

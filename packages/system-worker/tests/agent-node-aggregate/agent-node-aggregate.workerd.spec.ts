@@ -288,10 +288,10 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   expect(
     rows.map(row => [row?.aggregateVersion, row?.kind, row?.commandName]),
   ).toEqual([
-    [1, 'actor', 'changeAggregateReservation'],
+    [1, 'system', 'changeAggregateReservation'],
     [2, 'actor', 'receiveCommand'],
     [1, 'agent', 'expireScheduledReservation'],
-    [2, 'actor', 'requestProbe'],
+    [2, 'system', 'requestProbe'],
     [2, 'continuation', 'recordAggregateProbe'],
   ]);
   const ids = rows.map(row => row?.id);
