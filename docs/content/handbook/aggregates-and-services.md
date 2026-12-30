@@ -53,7 +53,7 @@ A service uses `defineService({ name })` and `makeService({ definition, version,
 
 ## Subscribe to an Aggregate selection
 
-In Team Chatroom, Red and Blue can each invite the same person using the ID `inv_offer`. Users needs to show both offers in one inbox and send the response to the right Team. Each Team owns its invitations and membership.
+In Team Chatroom, Red and Blue can each invite the same person using the ID `inv_offer`. The inbox reads both offers from Users and sends each response directly to the corresponding Team. Each Team owns its invitations and membership.
 
 Team release 2 registers `invitationPublisherV1` under `actors.invitationPublisher`. The [publisher](/handbook/actors-and-authorization#publish-to-other-releases) opts in to subscriptions from Services in the same System. It selects every invitation, including answered and revoked offers.
 
@@ -77,13 +77,13 @@ export const invitationPublisherV1 = server.makeActor({
 });
 ```
 
-[Users release 1](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersV1.ts) pins `subscriptions.teamInvitations` to `{ aggregate: team, version: 2, actor: invitationPublisherV1 }`. Zerospin automatically [enrolls existing and newly registered Teams](/handbook/system-runtime#deliver-an-actor-selection).
+[Users release 1](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersV1.ts) pins `subscriptions.invitationPublisher` to `{ aggregate: team, version: 2, actor: invitationPublisherV1 }`. Zerospin automatically [enrolls existing and newly registered Teams](/handbook/system-runtime#deliver-an-actor-selection).
 
-The read-only model is `usersV1.subscriptions.teamInvitations.teamInvitation`. The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/accountV1.ts), its response contract and its [browser Session](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersSession.ts) need this model before Users is assembled. They use the [shared declaration](/reference/sdk#read-an-aggregate-subscription) `subscribedTeamInvitation` under the key `teamInvitations_teamInvitation`.
+The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/accountV1.ts) and its [browser Session](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersSession.ts) import the same [model declaration](/reference/sdk#read-an-aggregate-subscription) as Team and list `teamInvitation: teamInvitationV1`. Team owns the model. Users can read the selected rows, and only its generated System command can apply changes to them.
 
 ### Route a response to the right Team
 
-After Team commits `admin.inviteMember`, Users receives the complete invitation, including `requestedByUserId` and `responseActionId`. The `account@1` Actor selects direct invitations for the signed-in user, invitations they answered and pending invitations matching one of their verified addresses. Verifying an address can reveal an existing offer without another Team command.
+After Team commits `admin.inviteMember`, Users receives the complete invitation, including `requestedByUserId` and `respondedByUserId`. The `account@1` Actor selects direct invitations for the signed-in user, invitations they answered and pending invitations matching one of their verified addresses. Verifying an address can reveal an existing offer without another Team command.
 
 The [inbox](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/InvitationInbox.tsx) reads the account’s selection.
 
@@ -92,34 +92,39 @@ const session = useSession(usersSession);
 const { data: invitations } = useLiveQuery({
   session,
   query: db =>
-    db.findMany(subscribedTeamInvitation, {
+    db.findMany(teamInvitationV1, {
       orderBy: { createdAt: 'desc' },
     }),
 });
 ```
 
-Each result pairs `aggregateId` with `resource`. Both invitations keep `resource.id === 'inv_offer'`, their original attributes and their Team timestamps. The inbox keys each row by both IDs. When the recipient accepts an `offer`, the click handler passes both IDs to `users.respondToInvitation@1`.
+Each result pairs `aggregateId` with `resource`. Both offers keep `resource.id === 'inv_offer'`. The inbox opens one [invitee Session](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/inviteeSession.ts) per Team using `aggregateId`. The button supplies the invitation ID within that Team.
 
-```ts title="src/InvitationInbox.tsx"
-const { aggregateId, resource: invitation } = offer;
-stageServiceSessionCommand({
-  session,
-  contractName: 'respondToInvitation',
-  payload: {
-    teamId: aggregateId,
-    invitationId: invitation.id,
-    actionId: makeServiceSessionModelId({
-      session,
-      model: invitationActionV1,
-    }),
-    action: 'accept',
-  },
+```tsx title="src/InvitationInbox.tsx"
+const invitee = useConnectedAggregateSession(inviteeSession, {
+  layer,
+  aggregateId: teamId,
+  sharedWorkerUrl: inviteeWorker,
 });
+if (invitee.error) throw invitee.error;
+const { session } = invitee;
+if (!session) return online ? 'Preparing response…' : 'Connect to respond';
+
+const accept = () => {
+  const result = stageAggregateSessionCommand({
+    session,
+    contractName: 'acceptInvitation',
+    payload: { invitationId },
+  });
+  if (result._tag === 'Failure') setError(result.failure.message);
+};
+
+return <Button onClick={accept}>Accept</Button>;
 ```
 
-[Users looks up the offer](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/contracts/respondToInvitationV1.ts) with `subscribedTeamInvitation.whereSource({ aggregateId: teamId, id: invitationId })`, checks the recipient and requests fresh verification for an email invitation.
+The same Session stages `declineInvitation`. A prepared Session can stage either response offline. If only the Users inbox is available offline, the invitation says **Connect to respond**. A queued response grants no access.
 
-Delivery is asynchronous, so the inbox can still show an offer that Team has revoked. `Team.applyInvitationAction` rechecks the recipient, status and expiry before granting membership. Accepting Red’s offer leaves Blue’s offer pending. `Users.finishInvitationAction` records the result for that attempt, including a refusal.
+Team’s [invitee Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/inviteeV1.ts) checks the current recipient, status and expiry. The [acceptance extension](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/contracts/acceptInvitationExtensionV1.ts) records the decision and grants the offered role in one transaction. Declining changes only the invitation. The invitee Session receives the command outcome, including any refusal. The subscription delivers the changed invitation to Users. Accepting Red’s offer leaves Blue’s offer pending.
 
 [Try the invitation flow](/guides/media-library#invite-someone-to-read-team-attachments) in the example or see the [SDK declaration rules](/reference/sdk#actor-subscriptions).
 
@@ -142,19 +147,34 @@ export const memberProfilePublisherV1 = server.makeActor({
 });
 ```
 
-Users release 1 registers `memberProfilePublisherV1` under `actors.memberProfilePublisher`. Organization subscribes under `profiles` in `makeAggregate`.
+Users release 1 registers `memberProfilePublisherV1` under `actors.memberProfilePublisher`. Organization uses the same key in `makeAggregate`.
 
 ```ts
 subscriptions: {
-  profiles: {
-    service: usersService,
+  memberProfilePublisher: {
+    service: users,
     version: 1,
     actor: memberProfilePublisherV1,
   },
 },
 ```
 
-Acme and Beacon use this same declaration. Each instance receives only the profiles selected for its own ID. [Hosted initialization](/handbook/system-runtime#when-the-application-can-use-a-selection) checks the admitted commands’ outcomes for that instance before opening application access.
+Acme and Beacon each receive the rows selected for their own ID. The publisher uses the full `profile` to filter by `organizationId`, but shares only `username` through `exposedProfile`. Organization imports that limited declaration directly. The send guard uses the verified sender’s profile ID to read Jo’s username.
+
+```ts
+import { exposedProfile as profile } from './models/exposedProfile.ts';
+
+// Inside the send guard
+const sender = yield* db.findFirst(profile, {
+  where: { id: { eq: senderProfileId } },
+});
+```
+
+Membership controls access to Acme. Only sending requires a username. [Hosted initialization](/handbook/system-runtime#when-the-application-can-use-a-selection) checks the admitted commands’ outcomes for each Organization. Applying an empty initial selection succeeds.
+
+If Acme evaluates Jo’s send at `aggregateIndex` 42 before Jo has a username, the guard refuses it. At 43 the generated System command applies Jo’s profile. A fresh send at 44 succeeds. The message stores no username.
+
+During [replay](/handbook/system-runtime#recovery-and-replay), the guard sees the rows available at that command’s position. When restoring an already evaluated command, AggregateVersionRepo applies its recorded operations without rerunning the guard.
 
 ## Keep commands inside their owner
 

@@ -5,32 +5,26 @@ import type { IAnyContracts } from '../contracts/types.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { makeQueryDbVersion } from './make/makeQueryDbVersion.ts';
-import type { ISelectionModel } from './makeSelectionContract.ts';
 import { selectionCommandName } from './selectionInput.ts';
-import { selectionSource, type INamespaces } from './selectionModels.ts';
+import type { ISubscriptionGroups } from './selectionModels.ts';
 import type { IAnyModels } from './types.ts';
 
 export function selectionGroups(props: {
-  subscriptions: INamespaces;
+  subscriptions: ISubscriptionGroups;
   system:
     | IAnyAggregateRelease['actors'][string]
     | IAnyServiceRelease['actors'][string]
     | undefined;
 }) {
   const { subscriptions, system } = props;
-  const groups: Record<string, Record<string, ISelectionModel>> = Object.create(
-    null,
-  );
-  mapValues(subscriptions, (models, namespace) => {
-    const command = selectionCommandName(namespace);
+  const groups: Record<string, IAnyModels> = Object.create(null);
+  mapValues(subscriptions, (models, actorName) => {
+    const command = selectionCommandName(actorName);
     if (Object.hasOwn(system?.guards ?? {}, command)) {
       throw new Error(`Subscription reserves command ${command}`);
     }
-    const selection: Record<string, ISelectionModel> = Object.create(null);
-    mapValues(models, (model, key) => {
+    mapValues(models, model => {
       const { modelName } = model;
-      const exposed = selectionSource(model);
-      if (!exposed) throw new Error(`Missing subscription model ${modelName}`);
       if (system && Object.hasOwn(system.db.models, modelName)) {
         const query = system.selections[modelName];
         if (
@@ -42,9 +36,8 @@ export function selectionGroups(props: {
           );
         }
       }
-      selection[key] = { model, exposed };
     });
-    groups[command] = selection;
+    groups[command] = models;
   });
   return groups;
 }
@@ -52,7 +45,7 @@ export function selectionGroups(props: {
 // Removing the final subscription can restore an authored System Actor. The
 // earlier augmented Actor already occupies the original version in the registry.
 export function needsSelectionActor(
-  subscriptions: INamespaces,
+  subscriptions: ISubscriptionGroups,
   system: object | undefined,
   previous: IAnyAggregateRelease | IAnyServiceRelease | undefined,
 ) {

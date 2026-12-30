@@ -6,10 +6,11 @@ import { desc, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { originalSessionPush } from '../AggregateVersionArchive/aggregateSubmission.js';
-
 import { aggregateVersionChainDbConfig } from './aggregateVersionChainDbConfig.js';
-import type { IEvaluatedAggregateCommand } from './evaluatedAggregateCommand.js';
+import {
+  originalSessionPush,
+  type IEvaluatedAggregateCommand,
+} from './evaluatedAggregateCommand.js';
 
 /** Validate the complete fresh suffix before any Archive can commit part of it. */
 export const validateEvaluatedCommandPublication = Effect.fn(
@@ -37,12 +38,6 @@ export const validateEvaluatedCommandPublication = Effect.fn(
       return yield* makeZerospinError(
         'aggregate-evaluated-command-operations-invalid',
       );
-    }
-    if (
-      'claims' in evaluatedCommand &&
-      !Schema.is(Schema.JsonObject)(evaluatedCommand.claims.identity)
-    ) {
-      return yield* makeZerospinError('aggregate-submission-identity-invalid');
     }
     // A duplicate across two Archives would bypass either Archive's unique index.
     const push = originalSessionPush(evaluatedCommand, aggregateVersion);

@@ -10,7 +10,7 @@ export const usersV3 = upgradeService({
   branchFrom: usersV2,
   version: 3,
   subscriptions: {
-    teamInvitations: {
+    invitationPublisher: {
       aggregate: team,
       version: 3,
       actor: teamV3.actors.invitationPublisher,

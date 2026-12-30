@@ -23,11 +23,16 @@ import type { IIdentityShape } from '../../identity/makeIdentity.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
+import {
+  bindAggregateSources,
+  type IAggregateSourceModels,
+} from '../../models/selectionModels.ts';
 import type {
   IAnyModels,
   IAssertValidModels,
   IModel,
 } from '../../models/types.ts';
+import { validateSessionSubscriptions } from '../../sessionDefinition/validateSessionSubscriptions.ts';
 import type { IServiceSessionDefinition } from '../types.ts';
 function serviceClaimsSchema<I extends IIdentityShape>(identity: I) {
   return Schema.Struct({
@@ -57,6 +62,7 @@ export const ServiceSessionPropsSchema = Schema.Struct({
     ),
   ),
   models: ModelsRecordSchema,
+  aggregateModels: Schema.optionalKey(ModelsRecordSchema),
 });
 /**
  * Authored service session definition. No app, Provider, or runtime.
@@ -72,6 +78,7 @@ export function makeServiceSessionDefinition<
   const DEFINITION_NAME extends string,
   const MODELS extends IAnyModels,
   const CONTRACTS extends IServiceContracts = {},
+  const AGGREGATE_MODELS extends IAnyModels = {},
 >(props: {
   systemName: SYSTEM_NAME;
   identity: IDENTITY;
@@ -86,12 +93,14 @@ export function makeServiceSessionDefinition<
       [K in keyof CONTRACTS & string]: K extends CONTRACTS[K]['commandName']
         ? IInvalidReadProjectionNames<
             CONTRACTS[K]['models'],
-            MODELS
+            MODELS & AGGREGATE_MODELS
           > extends never
           ? IAssertContractOperationsInModels<CONTRACTS[K], MODELS>
           : never
         : never;
     };
+  aggregateModels?: AGGREGATE_MODELS &
+    IAssertValidModels<NoInfer<AGGREGATE_MODELS>, true>;
   models: MODELS &
     IAssertValidModels<NoInfer<MODELS>, true> & {
       [K in keyof MODELS]: MODELS[K];
@@ -102,7 +111,7 @@ export function makeServiceSessionDefinition<
       SYSTEM_NAME,
       SERVICE_NAME,
       DEFINITION_NAME,
-      MODELS,
+      MODELS & IAggregateSourceModels<AGGREGATE_MODELS>,
       SERVICE_VERSION,
       ReturnType<typeof serviceClaimsSchema<IDENTITY>>
     >,
@@ -135,6 +144,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     sessionName,
     contracts = {},
     models: authoredModels,
+    aggregateModels = {},
   } = decodedProps;
   if (actorName === 'system') {
     throw new Error('System Actor cannot open a Session');
@@ -145,6 +155,12 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     identity: decodedProps.identity,
   });
   assertOrdinaryContracts(contracts, `Service session ${sessionName}`);
+  validateSessionSubscriptions({
+    owned: authoredModels,
+    selected: aggregateModels,
+    contracts,
+  });
+  const models = bindAggregateSources(authoredModels, aggregateModels);
   mapValues(contracts, (contract, name) => {
     if (name !== contract.commandName) {
       throw new Error(
@@ -153,11 +169,10 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     }
     validateContractModels({
       entry: contract,
-      models: authoredModels,
+      models,
       context: `Service session ${sessionName}.${name}`,
     });
   });
-  const models = { ...authoredModels };
   const modelNames = Object.keys(models);
   assertValidModels({
     models,

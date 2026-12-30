@@ -30,21 +30,6 @@ export const aggregateVersionChainDbConfig = makeDbConfig({
         firstAggregateIndex: primitives.integer({ primaryKey: true }),
       },
     }),
-    actorSubmissionArchives: makeTable({
-      name: 'actorSubmissionArchives',
-      shape: {
-        actorName: primitives.text(),
-        identityKey: primitives.text(),
-        firstAggregateIndex: primitives.integer(),
-      },
-      indexes: [
-        {
-          name: 'actor_submission_archive',
-          columns: ['actorName', 'identityKey', 'firstAggregateIndex'],
-          unique: true,
-        },
-      ],
-    }),
     nodePushArchives: makeTable({
       name: 'nodePushArchives',
       shape: {

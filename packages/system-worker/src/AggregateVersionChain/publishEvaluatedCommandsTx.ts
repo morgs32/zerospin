@@ -2,11 +2,13 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
-
-import { aggregateSubmission } from '../AggregateVersionArchive/aggregateSubmission.js';
+import * as Schema from 'effect/Schema';
 
 import { aggregateVersionChainDbConfig } from './aggregateVersionChainDbConfig.js';
-import type { IEvaluatedAggregateCommand } from './evaluatedAggregateCommand.js';
+import {
+  originalSessionPush,
+  type IEvaluatedAggregateCommand,
+} from './evaluatedAggregateCommand.js';
 
 export interface IArchiveAppend {
   firstAggregateIndex: number;
@@ -25,26 +27,25 @@ export const publishEvaluatedCommandsTx = makeTx(
   },
 ) {
   const { appends, aggregateVersion, last } = props;
-  const { historyHead, nodePushArchives, actorSubmissionArchives } =
+  const { historyHead, nodePushArchives } =
     aggregateVersionChainDbConfig.schema;
+  const encodeRange = Schema.encodeSync(
+    aggregateVersionChainDbConfig.tables.nodePushArchives.codec,
+  );
   for (const { firstAggregateIndex, commands } of appends) {
     for (const command of commands) {
-      const submission = aggregateSubmission(command, aggregateVersion);
-      if (!submission) continue;
-      const { actorName, identityKey, push } = submission;
-      tx.insert(actorSubmissionArchives)
-        .values({ actorName, identityKey, firstAggregateIndex })
-        .onConflictDoNothing()
-        .run();
+      const push = originalSessionPush(command, aggregateVersion);
       if (!push) continue;
       const { nodeId, pushIndex } = push;
       tx.insert(nodePushArchives)
-        .values({
-          nodeId,
-          firstAggregateIndex,
-          firstPushIndex: pushIndex,
-          lastPushIndex: pushIndex,
-        })
+        .values(
+          encodeRange({
+            nodeId,
+            firstAggregateIndex,
+            firstPushIndex: pushIndex,
+            lastPushIndex: pushIndex,
+          }),
+        )
         .onConflictDoUpdate({
           target: [
             nodePushArchives.nodeId,

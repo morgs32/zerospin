@@ -36,7 +36,7 @@ const users = {
   serviceVersion: 1,
   actorName: 'directoryPublisher',
   actorVersion: 1,
-  namespace: 'offers',
+  namespace: 'directoryPublisher',
 };
 
 describe('Actor selection source', () => {
@@ -109,11 +109,11 @@ describe('Actor selection source', () => {
           if (!binding) throw new Error('Missing profile binding');
           yield* enrollServiceSelectionTx(db, binding);
         }
-        for (const [serviceIndex, organizationId, username] of [
-          [40, 'acme', 'alice'],
-          [41, 'beacon', 'bob'],
-          [42, 'acme', 'amber'],
-          [43, 'beacon', 'bob'],
+        for (const [serviceIndex, organizationId, userId, username] of [
+          [40, 'acme', 'alice', 'alice'],
+          [41, 'beacon', 'bob', 'bob'],
+          [42, 'acme', 'alice', 'amber'],
+          [43, 'beacon', 'bob', 'bob'],
         ] as const) {
           const result = yield* materializeService(db, {
             key,
@@ -130,7 +130,7 @@ describe('Actor selection source', () => {
               contractVersion: 1,
               serviceIndex,
               id: `cmd_${serviceIndex}`,
-              payload: JSON.stringify({ organizationId, username }),
+              payload: JSON.stringify({ organizationId, userId, username }),
               outcome: null,
             },
           });
@@ -155,17 +155,17 @@ describe('Actor selection source', () => {
           {
             sourceIndex: 40,
             previousSourceIndex: 0,
-            changes: { upserted: [{ id: 'pro_acme', username: 'alice' }] },
+            changes: { upserted: [{ id: 'pro_alice', username: 'alice' }] },
           },
           {
             sourceIndex: 41,
             previousSourceIndex: 0,
-            changes: { upserted: [{ id: 'pro_beacon', username: 'bob' }] },
+            changes: { upserted: [{ id: 'pro_bob', username: 'bob' }] },
           },
           {
             sourceIndex: 42,
             previousSourceIndex: 40,
-            changes: { upserted: [{ id: 'pro_acme', username: 'amber' }] },
+            changes: { upserted: [{ id: 'pro_alice', username: 'amber' }] },
           },
         ]);
       }).pipe(

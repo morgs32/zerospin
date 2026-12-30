@@ -13,6 +13,7 @@ import * as Exit from 'effect/Exit';
 import { afterEach, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Same-package Worker classes, one extra level under repo-lifecycle. */
+import { exposed as profile } from '../../../../../examples/team-chatroom/tests/selection/exposedProfileV1.ts';
 import { AggregateChain } from '../../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionRepoNameUtils } from '../../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getAggregateVersionRepo } from '../../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
@@ -140,9 +141,7 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     const read = api.executeAggregateQuery({
       ...branch,
       aggregateId: 'acme',
-      query: makeQueryDbVersion({ models }).findMany(
-        organizationV2.subscriptions.members.profile,
-      ),
+      query: makeQueryDbVersion({ models }).findMany(profile),
     });
     const write = api.executeSystemAggregateCommand(organizationV2, {
       aggregateId: 'acme',
@@ -575,7 +574,7 @@ it('resolves an omitted Organization subscription through the pinned Users issue
         ...users,
         actorName: 'memberProfilePublisher',
         actorVersion: 1,
-        namespace: 'members',
+        namespace: 'memberProfilePublisher',
       },
     ]);
 
@@ -671,7 +670,8 @@ it('refuses a retained Organization subscription missing its Actor version befor
     );
     const retained = { ...structuredClone(spec) };
     const members =
-      retained.aggregates.organization?.releases[1]?.subscriptions?.members;
+      retained.aggregates.organization?.releases[1]?.subscriptions
+        ?.memberProfilePublisher;
     if (!members) expect.fail('Missing Organization subscription');
     Reflect.deleteProperty(members, 'actorVersion');
     retained.hash = hashSystemSpec(retained);
@@ -719,7 +719,11 @@ it('refuses a retained Organization subscription missing its Actor version befor
       actorVersion: 1,
       commandName: 'saveProfile',
       contractVersion: 1,
-      payload: JSON.stringify({ organizationId: 'acme', username: 'Alice' }),
+      payload: JSON.stringify({
+        userId: 'alice',
+        organizationId: 'acme',
+        username: 'Alice',
+      }),
     },
   });
   expect(saved.result).toMatchObject({

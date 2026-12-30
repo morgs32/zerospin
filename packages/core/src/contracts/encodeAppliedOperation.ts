@@ -5,7 +5,10 @@ import * as Schema from 'effect/Schema';
 
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 
-import { operationCodecs, OperationIndexSchema } from './operationCodecs.ts';
+import {
+  boundOperationCodecs,
+  OperationIndexSchema,
+} from './operationCodecs.ts';
 import type {
   IAnyOperation,
   IAppliedOperation,
@@ -37,7 +40,7 @@ export const encodeOperation = Effect.fn('encodeOperation')(function* (props: {
   operation: IAnyOperation;
 }) {
   const { operation, commandId, operationIndex } = props;
-  const codecs = operationCodecs(operation.model).operations;
+  const codecs = boundOperationCodecs(operation).operations;
   const portable = yield* Schema.encodeUnknownEffect(
     Schema.Union([codecs.create, codecs.update, codecs.delete, codecs.move]),
   )(
@@ -70,7 +73,7 @@ export const encodeOperation = Effect.fn('encodeOperation')(function* (props: {
 
 const encodeInverseOperationBody = Effect.fn('encodeInverseOperationBody')(
   function* (operation: IAppliedOperation) {
-    const codecs = operationCodecs(operation.model);
+    const codecs = boundOperationCodecs(operation);
     const inverse = operation.inverseOperation;
     switch (operation.operationName) {
       case 'create':
@@ -109,7 +112,7 @@ export const encodeAppliedOperation = Effect.fn('encodeAppliedOperation')(
   }) {
     const { operation } = props;
     yield* Schema.decodeUnknownEffect(
-      Schema.toType(operationCodecs(operation.model).appliedBodies),
+      Schema.toType(boundOperationCodecs(operation).appliedBodies),
     )(
       {
         resourceId: operation.resourceId,

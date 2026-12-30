@@ -2,6 +2,8 @@ import type { ITypeError } from '@zerospin/shapes';
 
 import type { IAnyModels, IModel } from '../models/types.ts';
 
+import type { IOperationDefinitions } from './operationDefinition.ts';
+import { getOperationLeaves } from './operationSchema.ts';
 import type { IContractRelease, IInferContractOperations } from './types.ts';
 export type IAssertOperationModelInModels<
   OPERATION,
@@ -35,3 +37,19 @@ export type IAssertContractOperationsInModels<
         ? ITypeError<`Contract "${CONTRACT['commandName']}" ${MESSAGE}`>
         : Extract<RESULT, ITypeError<string>>
     : never;
+
+/** A different descriptor for the same table must not bypass the write guard. */
+export function assertNoSubscribedWrites(
+  declarations: readonly { operations: IOperationDefinitions }[],
+  subscribedNames: ReadonlySet<string>,
+) {
+  for (const declaration of declarations) {
+    for (const operation of getOperationLeaves(declaration.operations)) {
+      if (!('model' in operation)) continue;
+      const { model } = operation;
+      if (subscribedNames.has(model.modelName.toLowerCase())) {
+        throw new Error(`Subscribed model ${model.modelName} is read-only`);
+      }
+    }
+  }
+}

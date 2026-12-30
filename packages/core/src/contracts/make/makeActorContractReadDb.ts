@@ -17,6 +17,7 @@ import type {
   IAnyQueryDbVersion,
   ISelection,
 } from '../../models/make/makeQueryDbVersion.ts';
+import type { IAnyModels } from '../../models/types.ts';
 import {
   makeProjectedReadModels,
   type IReadProjections,
@@ -73,9 +74,16 @@ export function makeActorContractReadDb(props: {
     capturedSelections: Readonly<Record<string, ISelection>>;
   };
   models: IReadProjections;
+  storageModels?: IAnyModels;
   identity: Readonly<Record<string, unknown>>;
 }) {
-  const { db, actor, identity, models } = props;
+  const {
+    db,
+    actor,
+    identity,
+    models,
+    storageModels = actor.db.models,
+  } = props;
   // A Session-eligible grant already fits its exposure. A direct-only grant
   // may require private fields. Both read exactly the contract projection.
   const projected = makeProjectedReadModels(models);
@@ -123,6 +131,7 @@ export function makeActorContractReadDb(props: {
   }
   return scopeContractReadDb(
     {
+      storageModels,
       read: (model, options, first, related) =>
         Effect.sync(() => {
           const relation = relations[model.modelName];

@@ -64,7 +64,6 @@ const invitation = {
   status: 'pending',
   expiresAt: 100,
   respondedByUserId: null,
-  responseActionId: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 };
@@ -83,7 +82,7 @@ const openUsers = Effect.gen(function* () {
     serviceVersion: 1,
     actorName: 'invitationPublisher',
     actorVersion: 1,
-    namespace: 'teamInvitations',
+    namespace: 'invitationPublisher',
   };
   const registered = makeSystemSpec({ system });
   const store = yield* openSelectionStorage(serviceChainDbConfig);
@@ -146,7 +145,7 @@ const openOrganization = Effect.gen(function* () {
     aggregateVersion: 1,
     actorName: 'memberProfilePublisher',
     actorVersion: 1,
-    namespace: 'members',
+    namespace: 'memberProfilePublisher',
   };
   const registered = makeSystemSpec({ system: profileSystem });
   const store = yield* openSelectionStorage(aggregateChainDbConfig);
@@ -418,7 +417,7 @@ describe('ServiceChain application of Team selections', () => {
         yield* admit({ input: initial });
         const before = history();
         const retained = assignments();
-        const { responseActionId: _omitted, ...incomplete } = invitation;
+        const { respondedByUserId: _omitted, ...incomplete } = invitation;
         for (const { name, upserted = [], deleted = [] } of [
           { name: 'missing nullable attribute', upserted: [incomplete] },
           {

@@ -7,6 +7,7 @@ export const saveProfile = sdk.makeContract({
   definition: sdk.defineServiceContract('saveProfile'),
   version: 1,
   payload: {
+    userId: sdk.primitives.text(),
     organizationId: sdk.primitives.text(),
     username: sdk.primitives.text(),
   },
@@ -19,14 +20,18 @@ export const saveProfile = sdk.makeContract({
   },
   program: Effect.fn('saveProfile')(function* (props) {
     const { db, operations, payload } = props;
-    const resourceId = sdk.prefixId(profile, payload.organizationId);
+    const { userId, ...attributes } = payload;
+    const resourceId = sdk.prefixId(profile, userId);
     const existing = yield* db.findFirst(profile, {
       where: { id: { eq: resourceId } },
     });
     if (!existing) {
-      yield* operations.create({ resourceId, attributes: payload });
-    } else if (existing.username !== payload.username) {
-      yield* operations.update({ resourceId, attributes: payload });
+      yield* operations.create({ resourceId, attributes });
+    } else if (
+      existing.username !== attributes.username ||
+      existing.organizationId !== attributes.organizationId
+    ) {
+      yield* operations.update({ resourceId, attributes });
     }
   }),
 });

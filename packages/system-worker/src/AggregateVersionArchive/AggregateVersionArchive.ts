@@ -17,6 +17,7 @@ import {
 } from '../AggregateVersionChain/aggregateHistoryStorage.js';
 import {
   EvaluatedAggregateCommandSchema,
+  hasInvalidActorIdentity,
   type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
@@ -88,6 +89,11 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
         ) {
           return yield* makeZerospinError(
             'aggregate-version-archive-owner-mismatch',
+          );
+        }
+        if (commands.some(hasInvalidActorIdentity)) {
+          return yield* makeZerospinError(
+            'aggregate-submission-identity-invalid',
           );
         }
         yield* Effect.promise(this.activate);

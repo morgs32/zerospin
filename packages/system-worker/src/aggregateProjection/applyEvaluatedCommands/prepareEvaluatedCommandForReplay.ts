@@ -62,6 +62,7 @@ export const prepareEvaluatedCommandForReplay = makeFn(
     const operation = yield* prepareBoundReplayAppliedOperation({
       model,
       operation: output,
+      preserveSourceTime: false,
     });
     modelOperations.push({
       operation,

@@ -1,11 +1,17 @@
 import { mapValues } from 'es-toolkit';
 
-import { isSubscriptionActor } from '../../../actor/isSubscriptionActor.ts';
+import {
+  checkSubscriptionPublishers,
+  isSubscriptionActor,
+} from '../../../actor/isSubscriptionActor.ts';
+import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import {
   aggregateDeclarations,
   serviceDeclarations,
   type IPublisher,
 } from '../../../declaration/subscriptions.ts';
+import { isSubscribed } from '../../../models/selectionModels.ts';
+import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
 
 // Compare each source declaration with the Actors on one registered release.
@@ -40,9 +46,20 @@ export type ICheckedSubscriptions<
       }
   : unknown;
 
+function validatePublishers(
+  release: IAnyAggregateRelease | IAnyServiceRelease,
+) {
+  const checked = checkSubscriptionPublishers(
+    Object.values(release.actors),
+    name => isSubscribed(release.models, name),
+  );
+  if (checked !== true) throw new Error(checked);
+}
+
 export function validateSubscriptions(system: ISystem) {
   mapValues(system.services, registry =>
     mapValues(registry.releases, consumer => {
+      validatePublishers(consumer);
       mapValues(
         serviceDeclarations.get(consumer)?.sources ?? {},
         ({ aggregate, version, actor }, name) => {
@@ -66,6 +83,7 @@ export function validateSubscriptions(system: ISystem) {
   );
   mapValues(system.aggregates, registry =>
     mapValues(registry.releases, consumer => {
+      validatePublishers(consumer);
       mapValues(
         aggregateDeclarations.get(consumer)?.sources ?? {},
         ({ service, version, actor }, name) => {

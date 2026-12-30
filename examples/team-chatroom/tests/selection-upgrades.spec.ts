@@ -10,6 +10,7 @@ import {
   makeService,
   makeSystem,
   makeSystemSpec,
+  upgradeAggregate,
   upgradeService,
 } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
@@ -23,6 +24,8 @@ import { subscribeAggregateSelection } from '../../../packages/system-worker/src
 import { aggregateSelectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import type { IAggregateOperations } from '../../../packages/system-worker/src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import { initializeInstanceSelections } from '../../../packages/system-worker/src/SystemRepo/initialize/initializeSelections.ts';
+import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { team } from '../src/zerospin/team.ts';
 import { teamV1 } from '../src/zerospin/teamV1.ts';
@@ -34,7 +37,9 @@ import { appliedAssignments } from './selection/appliedAssignments.ts';
 import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
+import { exposed } from './selection/exposedProfileV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
+import { organization } from './selection/organizationV1.ts';
 import { profileService, users } from './selection/profileServiceV1.ts';
 import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 import { profile } from './selection/profileV1.ts';
@@ -150,7 +155,7 @@ describe('Subscription upgrades', () => {
           serviceVersion,
           actorName: 'invitationPublisher',
           actorVersion: 1,
-          namespace: 'teamInvitations',
+          namespace: 'invitationPublisher',
         };
         const disconnected = new Error('lost catch-up reply');
         const publisher = yield* openPublisher({
@@ -196,7 +201,7 @@ describe('Subscription upgrades', () => {
         branchFrom: directorySearchV1,
         version: 2,
         subscriptions: {
-          directory: {
+          directoryPublisher: {
             aggregate: defineAggregate({ name: 'other' }),
             version: 2,
             actor: directoryPublisherV1,
@@ -204,7 +209,69 @@ describe('Subscription upgrades', () => {
         },
       }),
     ).toThrow(
-      'Service subscription directory requires rebuildFrom to change Aggregate',
+      'Service subscription directoryPublisher requires rebuildFrom to change Aggregate',
+    );
+  });
+
+  it('refuses to branch selected rows into owned tables with the same declarations', () => {
+    const next = upgradeService({
+      branchFrom: directorySearchV1,
+      version: 2,
+      subscriptions: { directoryPublisher: null },
+      models: { membership: membershipV1, teamInvitation: teamInvitationV1 },
+    });
+    expect(() =>
+      makeSystem({
+        name: 'chatroom',
+        aggregates: { team: { releases: { 2: directoryTeamV2 } } },
+        services: { search: { releases: { 1: directorySearchV1, 2: next } } },
+      }),
+    ).toThrow(
+      'Service search@2 requires rebuildFrom to change subscribed models',
+    );
+  });
+
+  it('requires a rebuild to take ownership of a selected profile in native and portable Aggregates', () => {
+    const services = { users: { releases: { 1: profileService } } };
+    const branch = upgradeAggregate({
+      branchFrom: organization,
+      version: 2,
+      subscriptions: { memberProfilePublisher: null },
+      models: { profile: exposed },
+    });
+    const mismatch =
+      'organization@2 requires rebuildFrom to change subscribed models';
+    expect(() =>
+      makeSystem({
+        name: 'chatroom',
+        aggregates: {
+          organization: { releases: { 1: organization, 2: branch } },
+        },
+        services,
+      }),
+    ).toThrow(`Aggregate ${mismatch}`);
+
+    const rebuilt = upgradeAggregate({
+      rebuildFrom: organization,
+      version: 2,
+      subscriptions: { memberProfilePublisher: null },
+      models: { profile: exposed },
+    });
+    const spec = makeSystemSpec({
+      system: makeSystem({
+        name: 'chatroom',
+        aggregates: {
+          organization: { releases: { 1: organization, 2: rebuilt } },
+        },
+        services,
+      }),
+    });
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+    const next = spec.aggregates.organization!.releases[2]!;
+    Reflect.deleteProperty(next, 'rebuildFrom');
+    Object.assign(next, { branchFrom: 1 });
+    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+      mismatch,
     );
   });
 
@@ -213,7 +280,11 @@ describe('Subscription upgrades', () => {
       rebuildFrom: profileService,
       version: 2,
       subscriptions: {
-        directory: { aggregate: team, version: 2, actor: directoryPublisherV1 },
+        directoryPublisher: {
+          aggregate: team,
+          version: 2,
+          actor: directoryPublisherV1,
+        },
       },
     });
     const system = makeSystem({
@@ -226,7 +297,7 @@ describe('Subscription upgrades', () => {
     expect(releases?.[2]?.actors.system).toBe(2);
     expect(releases?.[2]?.contracts).toMatchObject({
       saveProfile: 1,
-      importSelection_directory: 2,
+      importSelection_directoryPublisher: 2,
     });
   });
 
@@ -237,13 +308,17 @@ describe('Subscription upgrades', () => {
       models: { profile },
       actors: { system: profileSystemActorV1 },
       subscriptions: {
-        directory: { aggregate: team, version: 2, actor: directoryPublisherV1 },
+        directoryPublisher: {
+          aggregate: team,
+          version: 2,
+          actor: directoryPublisherV1,
+        },
       },
     });
     const next = upgradeService({
       rebuildFrom: first,
       version: 2,
-      subscriptions: { directory: null },
+      subscriptions: { directoryPublisher: null },
     });
     const system = makeSystem({
       name: 'chatroom',
@@ -264,21 +339,25 @@ describe('Subscription upgrades', () => {
     const spec = makeSystemSpec({ system });
     Reflect.deleteProperty(spec.services.search!.releases[1]!, 'subscriptions');
     expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-      'Missing subscription for importSelection_directory',
+      'Missing subscription for importSelection_directoryPublisher',
     );
   });
 
-  it('makes a restored namespace a new subscriber, even for the same source', () => {
+  it('makes a restored subscription a new subscriber, even for the same source', () => {
     const removed = upgradeService({
       rebuildFrom: directorySearchV1,
       version: 2,
-      subscriptions: { directory: null },
+      subscriptions: { directoryPublisher: null },
     });
     const restored = upgradeService({
       rebuildFrom: removed,
       version: 3,
       subscriptions: {
-        directory: { aggregate: team, version: 2, actor: directoryPublisherV1 },
+        directoryPublisher: {
+          aggregate: team,
+          version: 2,
+          actor: directoryPublisherV1,
+        },
       },
     });
     const system = makeSystem({
@@ -289,8 +368,8 @@ describe('Subscription upgrades', () => {
       },
     });
     const releases = makeSystemSpec({ system }).services.search?.releases;
-    expect(releases?.[1]?.contracts.importSelection_directory).toBe(1);
+    expect(releases?.[1]?.contracts.importSelection_directoryPublisher).toBe(1);
     expect(releases?.[2]?.subscriptions).toBeUndefined();
-    expect(releases?.[3]?.contracts.importSelection_directory).toBe(3);
+    expect(releases?.[3]?.contracts.importSelection_directoryPublisher).toBe(3);
   });
 });

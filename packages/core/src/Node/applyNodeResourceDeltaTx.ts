@@ -54,7 +54,7 @@ export async function applyNodeResourceDeltaTx(props: {
   for (const row of deleted) {
     await db.delete(row.table).where(eq(row.id, row.resourceId));
   }
-  for (const { row, releasesKey } of uniqueKeyUpdates(upserted)) {
+  for (const { row, releasesKey } of uniqueKeyUpdates(upserted, models)) {
     const { table, id, resourceId } = row;
     const current = await db
       .select()

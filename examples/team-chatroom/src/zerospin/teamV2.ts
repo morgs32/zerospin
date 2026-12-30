@@ -2,9 +2,13 @@ import * as server from '@zerospin/sdk/server';
 
 import { adminV1 } from './actors/adminV1.ts';
 import { invitationPublisherV1 } from './actors/invitationPublisherV1.ts';
+import { inviteeV1 } from './actors/inviteeV1.ts';
 import { memberV2 } from './actors/memberV2.ts';
+import { acceptInvitationExtensionV1 } from './contracts/acceptInvitationExtensionV1.ts';
+import { declineInvitationExtensionV1 } from './contracts/declineInvitationExtensionV1.ts';
 import { teamSystemActorV2 } from './teamSystemActorV2.ts';
 import { teamV1 } from './teamV1.ts';
+import { VerifiedEmailProviderLive } from './verifiedEmailProvider.ts';
 
 export const teamV2 = server.upgradeAggregate({
   rebuildFrom: teamV1,
@@ -13,6 +17,12 @@ export const teamV2 = server.upgradeAggregate({
     system: teamSystemActorV2,
     member: memberV2,
     admin: adminV1,
+    invitee: inviteeV1,
     invitationPublisher: invitationPublisherV1,
   },
+  extensions: {
+    acceptInvitation: acceptInvitationExtensionV1,
+    declineInvitation: declineInvitationExtensionV1,
+  },
+  layer: VerifiedEmailProviderLive,
 });

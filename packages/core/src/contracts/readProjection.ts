@@ -200,10 +200,6 @@ export function captureReadProjections(input: unknown): IReadProjections {
 
 const projectedDeclarations = new WeakMap<IReadModel, IModel>();
 
-export function readModelDeclaration(model: IReadModel) {
-  return projectedDeclarations.get(model) ?? model;
-}
-
 /** A projected read accepts the scoped model or its exact authored declaration. */
 export function matchesReadModel(
   scoped: IReadModel | undefined,

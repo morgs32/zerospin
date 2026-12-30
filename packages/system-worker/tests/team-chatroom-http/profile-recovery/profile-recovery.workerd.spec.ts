@@ -54,7 +54,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
       subscription: { subscriber, binding },
       binding,
       assignments: () => rows(chain, 'selectionAssignments'),
-      profiles: () => rows(repo, 'members_profile'),
+      profiles: () => rows(repo, 'profile'),
       async command(aggregateIndex: number) {
         const { result } = await chain.getAggregateCommand({ aggregateIndex });
         if (result._tag === 'Failure') {
@@ -100,6 +100,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
       command: {
         ...save,
         payload: JSON.stringify({
+          userId: 'other',
           organizationId: 'other',
           username: 'Private',
         }),
@@ -112,8 +113,8 @@ it('recovers each Organization’s own profiles without advancing the other subs
   }
   const succeeded = { _tag: 'Success' };
   for (const profile of [
-    { organizationId: 'beacon', username: 'Blair' },
-    { organizationId: 'acme', username: 'Alice' },
+    { userId: 'blair', organizationId: 'beacon', username: 'Blair' },
+    { userId: 'alice', organizationId: 'acme', username: 'Alice' },
   ]) {
     const written = await usersChain.executeDirectCommand({
       command: { ...save, payload: JSON.stringify(profile) },
@@ -148,8 +149,8 @@ it('recovers each Organization’s own profiles without advancing the other subs
   expect(await rows(source, 'pendingChanges')).toMatchObject([
     { sourceIndex: 42, previousSourceIndex: 0 },
   ]);
-  const alice = { id: 'pro_acme', username: 'Alice' };
-  const blair = { id: 'pro_beacon', username: 'Blair' };
+  const alice = { id: 'pro_alice', username: 'Alice' };
+  const blair = { id: 'pro_blair', username: 'Blair' };
   await expect.poll(acme.profiles).toMatchObject([alice]);
   await expect.poll(beacon.profiles).toMatchObject([blair]);
   await expect.poll(() => env.BUCKET.head(initial + '/lose')).toBeNull();
@@ -213,6 +214,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
     command: {
       ...save,
       payload: JSON.stringify({
+        userId: 'alice',
         organizationId: 'acme',
         username: amber.username,
       }),

@@ -10,6 +10,10 @@ export const directorySearchV2 = upgradeService({
   rebuildFrom: directorySearchV1,
   version: 2,
   subscriptions: {
-    directory: { aggregate: team, version: 3, actor: directoryPublisherV1 },
+    directoryPublisher: {
+      aggregate: team,
+      version: 3,
+      actor: directoryPublisherV1,
+    },
   },
 });

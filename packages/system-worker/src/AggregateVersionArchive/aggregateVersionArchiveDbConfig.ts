@@ -16,21 +16,6 @@ export const nativeAggregateArchiveDbConfig = makeDbConfig({
 export const aggregateVersionArchiveDbConfig = makeDbConfig({
   tables: {
     commands,
-    actorSubmissions: makeTable({
-      name: 'actorSubmissions',
-      shape: {
-        actorName: primitives.text(),
-        identityKey: primitives.text(),
-        aggregateIndex: primitives.integer({ primaryKey: true }),
-      },
-      indexes: [
-        {
-          name: 'actor_submission',
-          columns: ['actorName', 'identityKey', 'aggregateIndex'],
-          unique: true,
-        },
-      ],
-    }),
     nodePushes: makeTable({
       name: 'nodePushes',
       shape: {

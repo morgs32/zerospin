@@ -7,10 +7,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { originalSessionPush } from '../AggregateVersionArchive/aggregateSubmission.js';
-
 import type { aggregateVersionChainName } from './aggregateVersionChainName.js';
-import type { IEvaluatedAggregateCommand } from './evaluatedAggregateCommand.js';
+import {
+  originalSessionPush,
+  type IEvaluatedAggregateCommand,
+} from './evaluatedAggregateCommand.js';
 
 const Cursor = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PushResolutionRequest = Schema.Struct({

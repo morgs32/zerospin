@@ -4,18 +4,15 @@ import { sql } from 'drizzle-orm';
 
 import { authentication } from '../authenticate.ts';
 import { refreshInvitationsV1 } from '../contracts/refreshInvitationsV1.ts';
-import { respondToInvitationV1 } from '../contracts/respondToInvitationV1.ts';
 import { addressV1 } from '../models/addressV1.ts';
 import { emailCheckV1 } from '../models/emailCheckV1.ts';
-import { invitationActionV1 } from '../models/invitationActionV1.ts';
-import { subscribedTeamInvitation } from '../models/subscribedTeamInvitation.ts';
+import { teamInvitationV1 } from '../models/teamInvitationV1.ts';
 
 const db = sdk.makeQueryDbVersion({
   models: {
     address: addressV1,
-    teamInvitations_teamInvitation: subscribedTeamInvitation,
+    teamInvitation: teamInvitationV1,
     emailCheck: emailCheckV1,
-    invitationAction: invitationActionV1,
   },
 });
 const userId = sql.placeholder('userId');
@@ -31,17 +28,13 @@ export const accountV1 = server.makeActor({
   session: {},
   contracts: {
     refreshInvitations: refreshInvitationsV1,
-    respondToInvitation: respondToInvitationV1,
   },
   selections: {
     address: db.findMany(addressV1, { where: { userId: { eq: userId } } }),
     emailCheck: db.findMany(emailCheckV1, {
       where: { userId: { eq: userId } },
     }),
-    invitationAction: db.findMany(invitationActionV1, {
-      where: { userId: { eq: userId } },
-    }),
-    teamInvitations_teamInvitation: db.findMany(subscribedTeamInvitation, {
+    teamInvitation: db.findMany(teamInvitationV1, {
       where: {
         OR: [
           { targetUserId: { eq: userId } },

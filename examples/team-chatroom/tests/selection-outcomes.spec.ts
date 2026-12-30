@@ -133,7 +133,7 @@ const serviceEvidence = Effect.gen(function* () {
     actorName: 'system',
     actorVersion: 1,
     contractVersion: 1,
-    commandName: 'importSelection_teamInvitations',
+    commandName: 'importSelection_invitationPublisher',
     dispositionChainHash: '0'.repeat(64),
     operations: [],
   }));
@@ -189,7 +189,7 @@ const aggregateEvidence = Effect.gen(function* () {
     aggregateId: 'acme',
     sourceIndex: 43,
     contractVersion: 1,
-    commandName: 'importSelection_members',
+    commandName: 'importSelection_memberProfilePublisher',
     outcome: success,
     operations: [],
     dispositionChainHash: '0'.repeat(64),

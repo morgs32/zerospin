@@ -2,6 +2,7 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import { whereSource } from '@zerospin/sdk';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
@@ -11,6 +12,8 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
+// oxlint-disable-next-line eslint/no-restricted-imports -- Read the same model in Team and its subscribers.
+import { teamInvitationV1 } from '../../../../../examples/team-chatroom/src/zerospin/models/teamInvitationV1.ts';
 import {
   decodeSelection,
   deferAlarms,
@@ -105,12 +108,11 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     const chain = Effect.runSync(getServiceChain({ key: subscriber }));
     const release = system.services[serviceName].releases[1];
     const db = makeQueryDbVersion({ models: release.models });
-    const { teamInvitation } = release.subscriptions.teamInvitations;
     const offers = api.executeServiceQuery({
       serviceName,
       serviceVersion: 1,
-      query: db.findMany(teamInvitation, {
-        where: teamInvitation.whereSource({
+      query: db.findMany(teamInvitationV1, {
+        where: whereSource(teamInvitationV1, {
           aggregateId: team.aggregateId,
           id: 'inv_acme',
         }),
@@ -262,7 +264,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
       id: 'inv_acme',
       requestedByUserId: userId,
       status: 'pending',
-      responseActionId: null,
+      respondedByUserId: null,
     },
   };
   const revokedInvitation = {

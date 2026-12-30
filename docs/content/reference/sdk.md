@@ -48,7 +48,7 @@ Call each factory directly with one named object. Pass the stable definition to 
 | `makeAggregate`                               | `{ definition, version, models?, subscriptions?, actors, contracts?, external?, layer? }`                                                                         | Exact Aggregate release with declared contracts and invocation grants                                                                                 |
 | `makeService`                                 | `{ definition, version, models, subscriptions?, actors?, contracts?, external?, layer? }`                                                                         | Service release with owned models, optional read-only subscriptions and explicit invocation grants                                                    |
 | `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                                                                        | Stable actor definition                                                                                                                               |
-| `makeIdentity`                                | A record of required fields                                                                                                                                       | Share these pure fields between contracts, Actors and browser Session definitions.                                                                    |
+| `makeIdentity`                                | At least one required field                                                                                                                                       | Share these pure fields between contracts, Actors and browser Session definitions.                                                                    |
 | `makeActor`                                   | `{ definition, version, db, selections, exposedModels?, subscribable?, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Authenticate the Actor unless it is `system` or supplies a [background selection](#actor-subscriptions).                                              |
 | `upgradeActor`                                | `{ from, version?, exposedModels?, subscribable?, session?, contracts?, deprecated?, selections?, guards?, up?, down?, ... }`                                     | Patch maps by name. The default version is the previous version plus one.                                                                             |
 | `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                                                 | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
@@ -103,7 +103,7 @@ In [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-s
 
 ```ts
 subscriptions: {
-  teamInvitations: { aggregate: team, version: 2, actor: invitationPublisherV1 },
+  invitationPublisher: { aggregate: team, version: 2, actor: invitationPublisherV1 },
 },
 ```
 
@@ -111,38 +111,52 @@ subscriptions: {
 
 ```ts
 subscriptions: {
-  profiles: { service: usersService, version: 1, actor: memberProfilePublisherV1 },
+  memberProfilePublisher: { service: users, version: 1, actor: memberProfilePublisherV1 },
 },
 ```
 
-Use `sdk.serviceSelectionModels(namespace, exposedModels)` to share the Service Actor’s exposed models with contracts and Sessions. An Aggregate reads ordinary rows with their original IDs and can filter directly by `id`.
+An Aggregate reads the Service’s selected rows with their original IDs and can filter directly by `id`. If the Actor exposes a limited declaration, import that exact declaration. Use its canonical model name in the consuming Actor, contract and Aggregate Session. List these models under `serviceModels` in `makeAggregateSessionDefinition`. A contract that reads only `username` declares `profile: { model: profile, fields: ['username'] }` and calls `yield* db.findFirst(profile, { where: { id: { eq: profileId } } })`.
 
 ### Pin a source and name its models
 
-Pass the definition from `defineAggregate` or `defineService` and the standalone Actor declaration. `version` pins the source owner release. `makeSystem` requires that exact definition and Actor object on the registered release. A newer source release does not change the pin.
+Key each entry in `subscriptions` by the publishing Actor’s exact name. Pass the definition from `defineAggregate` or `defineService` and the standalone Actor declaration. `version` pins the source owner release. `makeSystem` requires that exact definition and Actor object on the registered release. A newer source release does not change the pin.
 
-Each key under `subscriptions` defines a namespace. Start it with an ASCII letter and use only ASCII letters or digits. Access each model as `release.subscriptions[namespace][modelName]`. Use `<namespace>_<modelName>` as the key in query databases, contracts and Sessions. Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write to these models. A consuming release cannot own a subscribed model or grant mutations on it. Command names beginning with `importSelection_` are reserved.
+`makeAggregate` and `makeService` reject aliases and duplicate model names. One release cannot subscribe to two Actors with the same name or receive the same model name from two publishers. List only owned models in the release’s `models` input. A subscribed model cannot also be owned there. The release binds each exposed model under its original name for local reads. A publishing Actor can expose only models its release owns.
 
-Use `upgradeService` or `upgradeAggregate` to patch `subscriptions` by namespace. Omit a key to keep its source, replace the entry to change its pin or set it to `null` to remove it. Use `rebuildFrom` when adding a Service namespace or switching one to a different Aggregate. A branch copies existing rows, and the new Aggregate cannot clear rows belonging to instances of the previous Aggregate.
+Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write subscribed rows. The consumer cannot grant mutations on them, even through a different declaration with the same name. Command names beginning with `importSelection_` are reserved.
+
+Use `upgradeService` or `upgradeAggregate` to patch `subscriptions` by Actor name. Omit a key to keep its source, replace the entry to change its pin or set it to `null` to remove it. In either direction, use `rebuildFrom` to add or remove a subscribed model, switch between owned and subscribed rows, or move a model to a different publishing Actor name. A Service also needs `rebuildFrom` to change the source Aggregate. A branch copies existing rows, including any that the new source cannot clear.
 
 ### Read an Aggregate subscription
 
-`usersV1.subscriptions.teamInvitations.teamInvitation` is the read-only model. To share it with contracts and browser Sessions without importing executable declarations, pass the same namespace and source model to `sdk.aggregateSelectionModels`. Only the release’s `subscriptions` declaration establishes delivery.
+Import `teamInvitationV1` from the shared model module in contracts, Actors, queries and Sessions. Keep executable release and Actor declarations out of the browser. The [Users Session](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersSession.ts) lists Aggregate subscriptions in `aggregateModels` so it can distinguish rows from different Teams offline.
 
-```ts title="src/zerospin/models/subscribedTeamInvitation.ts"
-import { aggregateSelectionModels } from '@zerospin/sdk';
+```ts title="src/zerospin/usersSession.ts"
+import { makeServiceSessionDefinition } from '@zerospin/browser';
 
-import { teamInvitationV1 } from './teamInvitationV1.ts';
+import { refreshInvitationsV1 } from './contracts/refreshInvitationsV1.ts';
+import { memberIdentity } from './memberIdentity.ts';
+import { addressV1 } from './models/addressV1.ts';
+import { emailCheckV1 } from './models/emailCheckV1.ts';
+import { teamInvitationV1 } from './models/teamInvitationV1.ts';
 
-export const { teamInvitation: subscribedTeamInvitation } =
-  aggregateSelectionModels('teamInvitations', {
-    teamInvitation: teamInvitationV1,
-  });
+export const usersSession = makeServiceSessionDefinition({
+  identity: memberIdentity,
+  systemName: 'team-chatroom',
+  serviceName: 'users',
+  serviceVersion: 1,
+  actorName: 'account',
+  actorVersion: 1,
+  sessionName: 'users',
+  models: { address: addressV1, emailCheck: emailCheckV1 },
+  aggregateModels: { teamInvitation: teamInvitationV1 },
+  contracts: { refreshInvitations: refreshInvitationsV1 },
+});
 ```
 
-Use `teamInvitations_teamInvitation: subscribedTeamInvitation` in the Actor and Session model maps. A full Service or Session query returns each match as `{ aggregateId, resource }`. The resource retains the original `id`, `modelName`, `version`, timestamps and attributes. Two Teams can both issue `inv_offer`. The namespace, model, Aggregate instance and original ID together identify one copy.
+A full Service or Session query returns each match as `{ aggregateId, resource }`. The resource retains the original `id`, `modelName`, `version`, timestamps and attributes. Two Teams can both issue `inv_offer`. To read one offer, supply both its Team ID and its original ID with `sdk.whereSource(teamInvitationV1, { aggregateId, id })`. A plain `id` filter is rejected.
 
-To filter by ID, pass `model.whereSource({ aggregateId, id })` to `where`. A plain `id` filter is rejected. With explicit `columns`, the query returns a flat projection. Selecting `id` gives the original ID. Keep the Team ID alongside it if you need to route a response.
+With explicit `columns`, the query returns a flat projection. Selecting `id` gives the original ID. Keep the Team ID alongside it if you need to route a response.
 
 This [System harness](/guides/test-authored-behavior#execute-a-command-and-query-its-owner) example uses `setup` and `invite` from [Team Chatroom’s invitation tests](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/tests/invitations.spec.ts). It reads the complete Users subscription. The [browser inbox](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) sees only the rows selected by `account@1`.
 
@@ -151,6 +165,7 @@ import { assert, expect, it } from '@effect/vitest';
 import * as sdk from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 
 it.effect('reads the original invitation and a projected status', () =>
@@ -160,11 +175,10 @@ it.effect('reads the original invitation and a projected status', () =>
     yield* flush();
 
     const db = sdk.makeQueryDbVersion({ models: usersV1.models });
-    const { teamInvitation } = usersV1.subscriptions.teamInvitations;
     const users = { serviceName: usersV1.name, serviceVersion: usersV1.version };
     const [offer] = yield* systemApi.executeServiceQuery({
       ...users,
-      query: db.findMany(teamInvitation),
+      query: db.findMany(teamInvitationV1),
     });
     assert.isDefined(offer);
     expect(offer.aggregateId).toBe('red');
@@ -173,8 +187,8 @@ it.effect('reads the original invitation and a projected status', () =>
 
     const projected = yield* systemApi.executeServiceQuery({
       ...users,
-      query: db.findFirst(teamInvitation, {
-        where: teamInvitation.whereSource({
+      query: db.findFirst(teamInvitationV1, {
+        where: sdk.whereSource(teamInvitationV1, {
           aggregateId: offer.aggregateId,
           id: offer.resource.id,
         }),
@@ -186,7 +200,7 @@ it.effect('reads the original invitation and a projected status', () =>
 );
 ```
 
-[Contract reads](#contract-authoring) are also projections. For example, [respondToInvitation@1](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/contracts/respondToInvitationV1.ts) declares `fields: ['targetEmail', 'targetUserId', 'status', 'expiresAt']` on `teamInvitations_teamInvitation`. Its program uses `subscribedTeamInvitation.whereSource({ aggregateId: teamId, id: invitationId })`. Even without `columns`, the result is a flat row with `id` and those four fields. Read the status as `offer.status`.
+[Contract reads](#contract-authoring) are also projections. For a contract that declares `fields: ['status', 'expiresAt']` on `teamInvitation`, use `sdk.whereSource(teamInvitationV1, { aggregateId: teamId, id: invitationId })`. Even without `columns`, the result is a flat row with `id` and those two fields. Read the status as `offer.status`.
 
 ## Agent command schedules
 

@@ -1198,44 +1198,68 @@ async function registerPhone(aggregateId: string) {
   };
 }
 
-it('rejects a malformed submission identity before any Archive commits', async () => {
-  const aggregateId = 'acc_malformed';
-  const { phone, history, binding } = await registerPhone(aggregateId);
-  const rows = dispositions(2);
-  const append = vi.spyOn(
-    AggregateVersionArchive.prototype,
-    'appendEvaluatedCommands',
-  );
-  const { result } = await history.appendEvaluatedCommands({
-    commands: [
-      { ...systemInput, ...rows[0]!, aggregateId },
-      {
-        ...phone,
-        ...receive,
-        ...rows[1]!,
-        aggregateId,
-        kind: 'actor',
-        origin: 'session',
-        claims: { ...binding.claims, identity: null },
-        sessionId: 'sesn_broken',
-        sessionIndex: 1,
-        pushIndex: 1,
-        operations: [],
-      },
-    ],
-  });
-  expect(result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'aggregate-submission-identity-invalid' },
-  });
-  expect(append).not.toHaveBeenCalled();
-  expect(
-    (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: { rows: [], lastIndex: 0 },
-  });
-});
+it.each([
+  { repoType: 'AggregateVersionChain', identity: null },
+  { repoType: 'AggregateVersionArchive', identity: null },
+  { repoType: 'AggregateVersionChain', identity: {} },
+  { repoType: 'AggregateVersionArchive', identity: {} },
+] as const)(
+  'rejects a malformed submission identity $identity before activating $repoType',
+  async ({ repoType, identity }) => {
+    const catalog = await registerAccount();
+    const aggregateId = 'acc_malformed';
+    const { claims } = viewerIdentity(aggregateId);
+    const rows = dispositions(2);
+    const append = vi.spyOn(
+      AggregateVersionArchive.prototype,
+      'appendEvaluatedCommands',
+    );
+    const repo =
+      repoType === 'AggregateVersionChain'
+        ? versionChain(aggregateId)
+        : versionArchive(aggregateId, 1);
+    const { result } = await repo.appendEvaluatedCommands({
+      commands: [
+        { ...systemInput, ...rows[0]!, aggregateId },
+        {
+          ...actor,
+          ...receive,
+          ...rows[1]!,
+          aggregateId,
+          kind: 'actor',
+          origin: 'session',
+          claims: { ...claims, identity },
+          nodeId: 'phone',
+          sessionName: 'viewer',
+          sessionId: 'sesn_broken',
+          sessionIndex: 1,
+          pushIndex: 1,
+          operations: [],
+        },
+      ],
+    });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-submission-identity-invalid' },
+    });
+    if (repoType === 'AggregateVersionChain') {
+      expect(append).not.toHaveBeenCalled();
+    }
+    expect((await catalog.getRepoRegistrations({ repoType })).result).toEqual({
+      _tag: 'Success',
+      success: [],
+    });
+    expect(
+      await runInDurableObject(repo, (_, { storage }) =>
+        storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%'",
+          )
+          .toArray(),
+      ),
+    ).toEqual([]);
+  },
+);
 
 it('recovers only the phone pushes after compaction across full Archives', async () => {
   const aggregateId = 'acc_phone';
@@ -1493,7 +1517,7 @@ it('resolves an empty-delta failure only for the registered Session and refuses 
     (await archive.getEvaluatedCommand({ aggregateIndex: 2 })).result,
   ).toEqual({ _tag: 'Success', success: null });
 
-  // The Archive already belongs to both directories. Its unacknowledged tail must stay hidden.
+  // The Archive already has published pushes. Its unacknowledged tail must stay hidden.
   const next = {
     ...command,
     id: 'cmd_next' as const,
@@ -1557,7 +1581,7 @@ it('returns one indivisible evaluation over 1 MiB and resumes at the next push',
   }
 });
 
-it('rolls back commands and both indexes when an Archive push position conflicts', async () => {
+it('rolls back commands and the Node push index when an Archive push position conflicts', async () => {
   const aggregateId = 'acc_conflict';
   const { binding, phone } = await registerPhone(aggregateId);
   const archive = versionArchive(aggregateId, 1);
@@ -1579,9 +1603,8 @@ it('rolls back commands and both indexes when an Archive push position conflicts
   const retained = await runInDurableObject(archive, ({ db, schema }) => ({
     commands: db.select().from(schema.commands).all(),
     nodes: db.select().from(schema.nodePushes).all(),
-    actors: db.select().from(schema.actorSubmissions).all(),
   }));
-  expect(retained).toEqual({ commands: [], nodes: [], actors: [] });
+  expect(retained).toEqual({ commands: [], nodes: [] });
 });
 
 it('bounds reads within one Archive and rejects a truncated or overlapping reply', async () => {
@@ -1787,32 +1810,11 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
     runInDurableObject(history, ({ db, schema }) => ({
       head: db.select().from(schema.historyHead).get()?.aggregateIndex,
       nodes: db.select().from(schema.nodePushArchives).all(),
-      actors: db
-        .select()
-        .from(schema.actorSubmissionArchives)
-        .orderBy(
-          schema.actorSubmissionArchives.firstAggregateIndex,
-          schema.actorSubmissionArchives.identityKey,
-        )
-        .all(),
     }));
-  const indexes = (first: number) =>
-    runInDurableObject(
-      versionArchive('acc_archive', first),
-      ({ db, schema }) => ({
-        nodes: db.select().from(schema.nodePushes).all(),
-        actors: db
-          .select()
-          .from(schema.actorSubmissions)
-          .orderBy(schema.actorSubmissions.aggregateIndex)
-          .all(),
-      }),
+  const nodePushes = (first: number) =>
+    runInDurableObject(versionArchive('acc_archive', first), ({ db, schema }) =>
+      db.select().from(schema.nodePushes).all(),
     );
-  const one = { actorName: 'viewer', identityKey: '{"userId":"one"}' };
-  const other = {
-    actorName: 'viewer',
-    identityKey: '{"team":"other","userId":"one"}',
-  };
   // The first Archive committed index 1, but AVC has not received that acknowledgement.
   expect(
     (await firstArchive.appendEvaluatedCommands({ commands: [commands[0]!] }))
@@ -1886,18 +1888,12 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
     (await history.getEvaluatedCommand({ aggregateIndex: 3 })).result,
   ).toEqual({ _tag: 'Success', success: null });
   dropAvaReply.mockRestore();
-  expect(await indexes(1)).toEqual({
-    nodes: [{ nodeId: 'phone', pushIndex: 1, aggregateIndex: 1 }],
-    actors: [{ ...one, aggregateIndex: 1 }],
-  });
-  expect(await indexes(2)).toEqual({
-    nodes: [],
-    actors: [
-      { ...other, aggregateIndex: 2 },
-      { ...one, aggregateIndex: 3 },
-    ],
-  });
-  expect(await published()).toEqual({ head: 0, nodes: [], actors: [] });
+  expect(await nodePushes(1)).toEqual([
+    { nodeId: 'phone', pushIndex: 1, aggregateIndex: 1 },
+  ]);
+  // Direct commands and evaluations from another release have no original pushes here.
+  expect(await nodePushes(2)).toEqual([]);
+  expect(await published()).toEqual({ head: 0, nodes: [] });
   expect((await history.readPushResolutions(request)).result).toEqual({
     _tag: 'Success',
     success: { through: 0, resolutions: [], hasMore: false },
@@ -1934,11 +1930,6 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
         firstPushIndex: 1,
         lastPushIndex: 1,
       },
-    ],
-    actors: [
-      { ...one, firstAggregateIndex: 1 },
-      { ...other, firstAggregateIndex: 2 },
-      { ...one, firstAggregateIndex: 2 },
     ],
   };
   expect(await published()).toEqual(complete);

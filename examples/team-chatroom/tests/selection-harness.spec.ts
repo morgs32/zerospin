@@ -4,6 +4,7 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import { exposed as profile } from './selection/exposedProfileV1.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileSystem } from './selectionFixtures.ts';
 
@@ -28,31 +29,39 @@ describe('Actor inputs in the System harness', () => {
         yield* push({
           ...save,
           id: 'cmd_alice',
-          payload: { organizationId: 'acme', username: 'alice' },
+          payload: {
+            userId: 'alice',
+            organizationId: 'acme',
+            username: 'alice',
+          },
         });
         const db = makeQueryDbVersion({ models: organization.models });
         const acme = {
           aggregateName: 'organization',
           aggregateVersion: 1,
           aggregateId: 'acme',
-          query: db.findMany(organization.subscriptions.members.profile),
+          query: db.findMany(profile),
         };
         const beacon = { ...acme, aggregateId: 'beacon' };
         yield* systemApi.executeAggregateQuery(acme);
         yield* systemApi.executeAggregateQuery(beacon);
         yield* flush();
         expect(yield* systemApi.executeAggregateQuery(acme)).toMatchObject([
-          { id: 'pro_acme', username: 'alice' },
+          { id: 'pro_alice', username: 'alice' },
         ]);
         expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
         yield* push({
           ...save,
           id: 'cmd_amber',
-          payload: { organizationId: 'acme', username: 'amber' },
+          payload: {
+            userId: 'alice',
+            organizationId: 'acme',
+            username: 'amber',
+          },
         });
         yield* flush();
         expect(yield* systemApi.executeAggregateQuery(acme)).toMatchObject([
-          { id: 'pro_acme', username: 'amber' },
+          { id: 'pro_alice', username: 'amber' },
         ]);
         expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
       }),
@@ -75,7 +84,7 @@ describe('Actor inputs in the System harness', () => {
         const db = makeQueryDbVersion({ models: organization.models });
         const query = {
           ...address,
-          query: db.findMany(organization.subscriptions.members.profile),
+          query: db.findMany(profile),
         };
         yield* systemApi.executeAggregateQuery(query);
         yield* flush();
@@ -87,7 +96,7 @@ describe('Actor inputs in the System harness', () => {
             kind: 'actor',
             actorName: 'system',
             actorVersion: 1,
-            commandName: 'importSelection_members',
+            commandName: 'importSelection_memberProfilePublisher',
             contractVersion: 1,
             payload: {},
           }),

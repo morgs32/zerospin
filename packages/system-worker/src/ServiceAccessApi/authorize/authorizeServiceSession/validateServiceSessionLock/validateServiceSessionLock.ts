@@ -68,18 +68,21 @@ export const validateServiceSessionLock = Effect.fn(
     lockKey: serviceSessionLockKey,
     serviceName,
   });
-  const sessionSpec = makeServiceSessionSpec({
-    kind: 'service',
-    serviceName,
-    serviceVersion,
-    sessionName,
-    actorName: actor.name,
-    actorVersion: actor.version,
-    identity: actor.authentication?.identity,
-    claimsSchema: actor.claimsSchema,
-    ...selection,
-    modelNames: Object.keys(selection.models).toSorted(),
-  });
+  const sessionSpec = makeServiceSessionSpec(
+    {
+      kind: 'service',
+      serviceName,
+      serviceVersion,
+      sessionName,
+      actorName: actor.name,
+      actorVersion: actor.version,
+      identity: actor.authentication?.identity,
+      claimsSchema: actor.claimsSchema,
+      ...selection,
+      modelNames: Object.keys(selection.models).toSorted(),
+    },
+    serviceRelease.models,
+  );
 
   // 3 — A matching key and version alone cannot prove the definition is unchanged.
   yield* requireSupportedSessionLock({

@@ -2,7 +2,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import type { IInferIdFromAbbreviation, IShape } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual, mapKeys, mapValues, pick } from 'es-toolkit';
+import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import type { IContractDefinition } from '../contracts/definition.ts';
 import { makeContract } from '../contracts/make/makeContract.ts';
@@ -10,11 +10,13 @@ import { modelOperationDefinitions } from '../contracts/modelOperationDefinition
 
 import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
 import { selectionCommandPayload } from './selectionInput.ts';
-import {
-  aggregateSelectionRange,
-  isAggregateSelectionModel,
-} from './selectionModels.ts';
-import type { IDecodedResource, IModel, IModelOperations } from './types.ts';
+import { aggregateSelectionRange, whereSource } from './selectionModels.ts';
+import type {
+  IAnyModels,
+  IDecodedResource,
+  IModel,
+  IModelOperations,
+} from './types.ts';
 
 type ISelectionOperations = Record<
   `create_${string}`,
@@ -23,11 +25,6 @@ type ISelectionOperations = Record<
   Record<`update_${string}`, IModelOperations<IModel<IShape>>['update']> &
   Record<`remove_${string}`, IModelOperations<IModel<IShape>>['delete']>;
 
-export type ISelectionModel = {
-  model: IModel<IShape>;
-  exposed: IModel;
-};
-
 function hasModelPrefix(
   model: IModel,
   id: unknown,
@@ -35,24 +32,28 @@ function hasModelPrefix(
   return typeof id === 'string' && id.startsWith(`${model.abbreviation}_`);
 }
 
-function bindSelectionModel(selection: ISelectionModel) {
-  const { model } = selection;
-  const fields = Object.keys(model.attributes);
-  if (isAggregateSelectionModel(model)) {
-    return {
-      ...selection,
-      fields: [...fields, 'createdAt', 'updatedAt'],
-      whereSource: model.whereSource,
-      whereBinding: (aggregateId: string) =>
-        aggregateSelectionRange(model, aggregateId),
-      timestamps: (resource: IDecodedResource) => ({
-        sourceTime: pick(resource, ['createdAt', 'updatedAt']),
-      }),
-    };
-  }
+export function bindAggregateSelection(model: IModel<IShape>) {
   return {
-    ...selection,
-    fields,
+    model,
+    definitions: modelOperationDefinitions(model, true),
+    fields: [...Object.keys(model.attributes), 'createdAt', 'updatedAt'],
+    whereSource: (props: {
+      aggregateId: string;
+      id: IInferIdFromAbbreviation;
+    }) => whereSource(model, props),
+    whereBinding: (aggregateId: string) =>
+      aggregateSelectionRange(model, aggregateId),
+    timestamps: (resource: IDecodedResource) => ({
+      sourceTime: pick(resource, ['createdAt', 'updatedAt']),
+    }),
+  };
+}
+
+export function bindServiceSelection(model: IModel<IShape>) {
+  return {
+    model,
+    definitions: modelOperationDefinitions(model),
+    fields: Object.keys(model.attributes),
     whereSource(props: { id: IInferIdFromAbbreviation }) {
       const { id } = props;
       return { id: { eq: id } };
@@ -62,23 +63,22 @@ function bindSelectionModel(selection: ISelectionModel) {
   };
 }
 
-/** A namespace owns one System command. All recorded model operations
+/** Each subscription owns one System command. All recorded model operations
  * therefore share the VersionRepo evaluation savepoint and outcome. */
 export function makeSelectionContract<
   DEFINITION extends IContractDefinition,
 >(props: {
   definition: DEFINITION;
   version: number;
-  selection: Record<string, ISelectionModel>;
+  selection: IAnyModels;
+  bind: typeof bindServiceSelection | typeof bindAggregateSelection;
 }) {
-  const { definition, version, selection: sources } = props;
-  const selection = mapValues(sources, bindSelectionModel);
+  const { definition, version, selection: sources, bind } = props;
+  const selection = mapValues(sources, model => bind(model));
   const operations: ISelectionOperations = Object.create(null);
   const models = mapValues(
-    mapKeys(selection, ({ model }) => model.modelName),
-    ({ model, fields }) => {
-      const name = model.modelName;
-      const definitions = modelOperationDefinitions(model);
+    selection,
+    ({ model, fields, definitions }, name) => {
       operations[`create_${name}`] = definitions.create;
       operations[`update_${name}`] = definitions.update;
       operations[`remove_${name}`] = definitions.delete;
@@ -125,12 +125,12 @@ export function makeSelectionContract<
             'projection-projected-resource-invalid',
           );
         }
-        const { model, exposed } = entry;
+        const { model } = entry;
         const decoded = yield* Schema.encodeEffect(ResourceEnvelopeJsonCodec)(
           resource,
         ).pipe(
           Effect.flatMap(row =>
-            Schema.decodeUnknownEffect(exposed.resourceJsonCodec)(row, {
+            Schema.decodeUnknownEffect(model.resourceJsonCodec)(row, {
               onExcessProperty: 'error',
             }),
           ),
@@ -142,7 +142,7 @@ export function makeSelectionContract<
         const where = entry.whereSource({ aggregateId, id });
         const resourceId = where.id.eq;
         retained?.[modelName]!.add(resourceId);
-        const attributes = pick(decoded, Object.keys(exposed.attributes));
+        const attributes = pick(decoded, Object.keys(model.attributes));
         const operation = {
           resourceId,
           attributes,
@@ -159,7 +159,7 @@ export function makeSelectionContract<
       }
       if (!retained) return;
       for (const entry of Object.values(selection)) {
-        const { model, exposed } = entry;
+        const { model } = entry;
         const rows = yield* db.findMany(model, {
           where: entry.whereBinding(aggregateId),
           columns: { id: true },
@@ -172,7 +172,7 @@ export function makeSelectionContract<
             );
           }
           const resourceId = entry.whereSource({ aggregateId, id }).id.eq;
-          if (!retained[exposed.modelName]!.has(resourceId)) {
+          if (!retained[model.modelName]!.has(resourceId)) {
             yield* operations[`remove_${model.modelName}`]!({ resourceId });
           }
         }

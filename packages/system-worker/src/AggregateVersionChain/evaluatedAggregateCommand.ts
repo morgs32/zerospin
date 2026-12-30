@@ -63,6 +63,26 @@ export const EvaluatedAggregateCommandSchema =
 export type IEvaluatedAggregateCommand =
   typeof EvaluatedAggregateCommandSchema.Type;
 
+const isActorIdentity = Schema.is(
+  Schema.JsonObject.check(Schema.isMinProperties(1)),
+);
+
+export function hasInvalidActorIdentity(command: IEvaluatedAggregateCommand) {
+  return 'claims' in command && !isActorIdentity(command.claims.identity);
+}
+
+/** A replay belongs to the release's history. Only the original resolves a Node push. */
+export function originalSessionPush(
+  command: IEvaluatedAggregateCommand,
+  aggregateVersion: number,
+) {
+  return command.kind === 'actor' &&
+    command.origin === 'session' &&
+    command.aggregateVersion === aggregateVersion
+    ? command
+    : null;
+}
+
 /** Each delivery retains the complete evaluated command until acknowledged. */
 export const evaluatedAggregateCommandShape = {
   aggregateIndex: primitives.integer({ primaryKey: true }),

@@ -51,7 +51,7 @@ describe('Actor selection inputs', () => {
       serviceVersion: 1,
       actorName: 'directoryPublisher',
       actorVersion: 1,
-      namespace: 'invitations',
+      namespace: 'directoryPublisher',
     };
     const delivery = Schema.fromJsonString(
       Schema.Struct({

@@ -2,6 +2,7 @@ import { type IAnyTables } from '@zerospin/shapes';
 import * as Brand from 'effect/Brand';
 import { mapValues } from 'es-toolkit';
 
+import { resourceTable } from '../../../models/selectionModels.ts';
 import type { IAnyModels } from '../../../models/types.ts';
 import { bindDatabaseDefinition, type IDatabaseBindingOptions } from '../../definition/bindDatabaseDefinition.ts';
 import { compileSqliteTableDefinition } from '../../definition/compileSqliteTableDefinition.ts';
@@ -36,7 +37,7 @@ export function composeResourceTables<MODELS extends IAnyModels, OTHER_TABLES ex
     const key = String(registryKey);
     if (key !== model.modelName) throw new Error(`Models key "${key}" must equal model.modelName "${model.modelName}"`);
     if (otherTables !== undefined && Object.hasOwn(otherTables, key)) throw new Error(`Internal table key "${key}" collides with a model`);
-    return model.table;
+    return resourceTable(models, model);
   });
   return { ...modelTables, ...otherTables } as { [KEY in keyof MODELS]: MODELS[KEY]['table'] } & OTHER_TABLES;
 }

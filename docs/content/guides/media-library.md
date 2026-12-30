@@ -34,9 +34,9 @@ The Team’s `AggregateVersionRepo` checks membership and the ready attachment i
 
 Sign in as Red and invite Blue by user ID or email. Choose the member or administrator role. Red’s Team records the invitation. Users [subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). Switch to Blue to see it in the app. Invitations expire after seven days. The example does not send email.
 
-An email invitation can predate the account. When the recipient opens or refreshes the inbox, Users checks the signed-in user’s verified Clerk addresses. Verifying a matching address makes the pending invitation visible without another Team command. Users checks the address again when the recipient responds. Direct invitations match the signed-in user ID and skip that check.
+An email invitation can predate the account. When the recipient opens or refreshes the inbox, Users checks the signed-in user’s verified Clerk addresses. Verifying a matching address makes the pending invitation visible without another Team command. Team checks the verified address again when processing a response to an email invitation. Direct invitations match the signed-in user ID.
 
-Only `Team.applyInvitationAction` can grant membership through an invitation. A pending response leaves the private attachment unavailable to a nonmember. Once Team accepts the response, the new member can open the Team and download the attachment. Revoking the invitation before Team applies the response keeps the file private.
+Choose **Accept** or **Decline** in the inbox. If the Team invitee Session is ready, you can queue either choice offline. If you see **Connect to respond**, reconnect before choosing. Only `Team.acceptInvitation` grants membership through an invitation. After the inbox shows **Accepted**, choose **Open team** to download the attachment. A queued response, a decline or an invitation revoked before acceptance leaves the file private.
 
 ## Send personal uploads to a Team
 

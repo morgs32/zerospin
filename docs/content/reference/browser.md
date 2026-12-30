@@ -136,6 +136,8 @@ A definition factory validates and captures executable declarations; it does not
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 
+In `makeServiceSessionDefinition`, list models received from [Aggregate subscriptions](/reference/sdk#read-an-aggregate-subscription) under `aggregateModels`. The Session needs the Aggregate ID to distinguish resources with the same ID from different instances. In `makeAggregateSessionDefinition`, list models received from a Service under `serviceModels`. Both use the publishing Actor’s exposed model declarations.
+
 Concrete aggregate, service and standalone constructors receive a pure session definition, an application layer and a bundler SharedWorker URL as separate props. The application worker registers that same pure session definition with its independent execution layer and SQLite WASM asset. Each connected or standalone constructor requires `sharedWorkerUrl`: the `?sharedworker&url` import.
 
 A connected worker verifies every attachment separately before selecting the Node.

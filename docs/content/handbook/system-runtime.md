@@ -97,7 +97,7 @@ and clears only the pending request it covered. See
 
 ## Deliver an Actor selection
 
-[Users subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). In the [other direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), each Organization subscribes to the profiles Users selects for its ID. The source VersionRepo tracks each selection by Actor name, Actor version and Aggregate ID. In both directions the source VersionRepo and the consuming Chain check the binding against their addresses and the accepted declaration. The binding names the System, both releases, the Aggregate instance, the Actor and its version, and the consumer’s namespace.
+[Users subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). In the [other direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), each Organization subscribes to the profiles Users selects for its ID. The source VersionRepo tracks each selection by Actor name, Actor version and Aggregate ID. In both directions the source VersionRepo and the consuming Chain check the binding against their addresses and the accepted declaration. The binding identifies the System, both releases, the Aggregate instance and the publishing Actor by name and version. The subscription key is the Actor name.
 
 SystemRepo opens the required owners and enrolls existing instances during initialization. When AggregateChain registers a new instance, `SystemRepo.registerAggregate` records pending enrollments for both directions in the registration transaction. Its alarm calls the source VersionRepos once AggregateChain can accept callbacks. Each source arms its own alarm before committing enrollment. Repeating enrollment preserves the original position and any acknowledgement.
 
@@ -131,7 +131,7 @@ On replay, the consuming VersionRepo reads the retained input so an intervening 
 
 ### Change a release pin
 
-Adding Team release 3 leaves Users pinned to Team release 2. A new Users release must explicitly change the subscription to receive Team 3’s selection. Changing the source or restoring a removed namespace starts a new binding at the new consumer version.
+Adding Team release 3 leaves Users pinned to Team release 2. A new Users release must explicitly change the subscription to receive Team 3’s selection. Changing the source or restoring a removed subscription starts a new binding at the new consumer version.
 
 Each Team captures a fresh baseline for that binding. Users keeps the inherited rows for that Team until ServiceVersionRepo can replace them in one transaction, removing rows absent from the new selection. If replacement fails, the previous rows remain intact. Other Teams keep their own rows until their replacements apply. Delivery continues from each baseline’s captured position. During replay, each consuming VersionRepo refuses delayed inputs from a superseded binding, even if both pins expose identical models.
 

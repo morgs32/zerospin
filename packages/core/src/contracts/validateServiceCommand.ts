@@ -55,6 +55,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
             db: makeContractReadDb({
               db,
               models: actor.db.models,
+              storageModels: serviceRelease.models,
             }),
             payload,
             ...(actor.authentication
@@ -71,6 +72,6 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       validateBusinessFailure: failure =>
         validateFailure(contract, failure, 'actor'),
     });
-    return { actor, identity };
+    return { actor, identity, storageModels: serviceRelease.models };
   },
 );

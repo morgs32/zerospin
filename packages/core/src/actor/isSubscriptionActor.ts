@@ -45,3 +45,19 @@ export function isSubscriptionActor<ACTOR extends IActor>(
 } {
   return actor?.subscribable === true && isBackgroundActor(actor);
 }
+
+/** A subscriber may publish its own models. Relaying a selection would
+ * attribute another owner's rows and resource IDs to the intermediate Actor. */
+export function checkSubscriptionPublishers(
+  actors: readonly IActor[],
+  isSubscribed: (name: string) => boolean,
+) {
+  for (const actor of actors) {
+    if (!isSubscriptionActor(actor)) continue;
+    const name = Object.keys(actor.exposedModels).find(isSubscribed);
+    if (name !== undefined) {
+      return `Actor ${actor.name} cannot republish subscribed model ${name}`;
+    }
+  }
+  return true;
+}

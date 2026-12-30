@@ -250,18 +250,22 @@ changes fixed storage or its compatibility is unknown.
 
 ### Check Actor and Agent storage
 
-The SystemWorker requires the fixed layout `aggregate-recovery-v1-flat-outcome-v1-selection-v1`.
-Check the retained Actor declarations for publisher opt-in, the subscribed
-models on each Service, and the selection queue on each source VersionRepo.
+The SystemWorker requires the fixed layout `aggregate-recovery-v2-flat-outcome-v1-selection-v1`.
+Check the retained Actor declarations for publisher opt-in and each subscription
+key against the publishing Actor’s name. Check that each consuming release uses
+the original exposed model names. A retained alias or prefixed model name is
+incompatible with these declarations. Inspect the selection queue on each
+source VersionRepo.
 A queue without the captured baseline cannot reproduce the initial delivery
 after the source advances. Keep incompatible storage in place and use empty
 affected storage for this cutover.
 
-Check the private lookup tables in `AggregateVersionArchive`, the matching
-directories in `AggregateVersionChain` and the live selection index in
-`AggregateActorVersionRepo`. The earlier `actor-chain-v1` layout lacks these
-structures. Its Actor projection used the change index only during enrollment,
-so a retained projection has no entries for the rows already in view.
+Check `nodePushes` in `AggregateVersionArchive`, `nodePushArchives` in
+`AggregateVersionChain` and the live selection index in `AggregateActorVersionRepo`.
+The `aggregate-recovery-v1` layout contains extra tables for looking up submissions
+by Actor identity. The earlier `actor-chain-v1` layout lacks the Node lookups
+and used the selection index only during enrollment. A retained projection from
+that layout has no entries for rows already in view.
 
 Check for `AggregateActorChain`, `ServiceActorChain` and their Archives.
 Each owner Chain needs durable pending deliveries for private command history.

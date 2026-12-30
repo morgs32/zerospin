@@ -11,10 +11,10 @@ import {
 } from '../AggregateVersionChain/aggregateHistoryStorage.js';
 import {
   encodeAggregateEvaluatedCommandRow,
+  originalSessionPush,
   type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 
-import { aggregateSubmission } from './aggregateSubmission.js';
 import {
   aggregateVersionArchiveDbConfig,
   nativeAggregateArchiveDbConfig,
@@ -37,7 +37,7 @@ function archiveAppendFailure(error: unknown) {
       });
 }
 
-/** Append evaluations and their lookup positions in the same transaction. */
+/** Append evaluations and their original Node push positions in the same transaction. */
 export const appendEvaluatedCommandsTx = makeTx(
   'AggregateVersionArchive.appendEvaluatedCommandsTx',
   archiveAppendFailure,
@@ -51,27 +51,23 @@ export const appendEvaluatedCommandsTx = makeTx(
 ) {
   yield* Effect.try({
     try: () => {
-      const { nodePushes, actorSubmissions } =
-        aggregateVersionArchiveDbConfig.schema;
+      const { nodePushes } = aggregateVersionArchiveDbConfig.schema;
       const fresh = appendCommands(
         tx,
         aggregateVersionArchiveDbConfig,
         props.commands,
         props.firstAggregateIndex,
       );
+      const encodePush = Schema.encodeSync(
+        aggregateVersionArchiveDbConfig.tables.nodePushes.codec,
+      );
       for (const command of fresh) {
-        const submission = aggregateSubmission(command, props.aggregateVersion);
-        if (!submission) continue;
-        const { actorName, identityKey, push } = submission;
-        const { aggregateIndex } = command;
-        tx.insert(actorSubmissions)
-          .values({ aggregateIndex, actorName, identityKey })
+        const push = originalSessionPush(command, props.aggregateVersion);
+        if (!push) continue;
+        const { aggregateIndex, nodeId, pushIndex } = push;
+        tx.insert(nodePushes)
+          .values(encodePush({ aggregateIndex, nodeId, pushIndex }))
           .run();
-        if (push) {
-          tx.insert(nodePushes)
-            .values({ aggregateIndex, ...push })
-            .run();
-        }
       }
     },
     catch: archiveAppendFailure,

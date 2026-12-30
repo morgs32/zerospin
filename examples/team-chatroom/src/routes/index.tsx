@@ -23,10 +23,7 @@ import {
   useLiveQuery,
   useSession,
 } from '@zerospin/react';
-import { PublishableKey, ZerospinApiUrl } from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
-import * as Layer from 'effect/Layer';
-import * as Redacted from 'effect/Redacted';
 
 import { InvitationInbox } from '../InvitationInbox.tsx';
 import { routes } from '../routes.ts';
@@ -35,6 +32,7 @@ import { TeamInvitations } from '../TeamInvitations.tsx';
 // oxlint-disable-next-line import/default -- Vite emits a URL for this SharedWorker.
 import adminWorker from '../zerospin/admin.worker?sharedworker&url';
 import { adminSession } from '../zerospin/adminSession.ts';
+import { layer } from '../zerospin/browserLayer.ts';
 // oxlint-disable-next-line import/default -- Vite emits a URL for this SharedWorker.
 import libraryWorker from '../zerospin/library.worker?sharedworker&url';
 import { librarySession } from '../zerospin/librarySession.ts';
@@ -49,21 +47,20 @@ import usersWorker from '../zerospin/users.worker?sharedworker&url';
 import { usersSession } from '../zerospin/usersSession.ts';
 
 export const Route = createFileRoute('/')({ ssr: false, component: App });
-const layer = Layer.mergeAll(
-  Layer.succeed(
-    ZerospinApiUrl,
-    import.meta.env.VITE_ZEROSPIN_SYSTEM_URL ??
-      'https://api.team-chatroom.zerospin.localhost',
-  ),
-  Layer.succeed(
-    PublishableKey,
-    Redacted.make(import.meta.env.VITE_ZEROSPIN_PUBLISHABLE_KEY ?? 'pk_dev'),
-  ),
-);
 function App() {
+  // A cold offline start needs Clerk on reconnect. Keep existing Sessions
+  // mounted when connectivity drops so they can still stage commands.
+  const [canSignIn, setCanSignIn] = useState(() => navigator.onLine);
+  useEffect(() => {
+    if (canSignIn) return;
+    const reconnect = () => setCanSignIn(true);
+    window.addEventListener('online', reconnect);
+    if (navigator.onLine) reconnect();
+    return () => window.removeEventListener('online', reconnect);
+  }, [canSignIn]);
   const key = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
   if (!key) return <output>Set VITE_CLERK_PUBLISHABLE_KEY to sign in.</output>;
-  if (!navigator.onLine) {
+  if (!canSignIn) {
     return (
       <ConnectedUserProvider>
         <TeamChooser />
@@ -222,7 +219,6 @@ function TeamChooser({ onlineControls }: { onlineControls?: ReactNode }) {
               fallback={<p>Opening invitations…</p>}
             >
               <InvitationInbox
-                canRefresh={onlineControls !== undefined}
                 onOpenTeam={openTeam}
                 clearError={() => setError('')}
               />

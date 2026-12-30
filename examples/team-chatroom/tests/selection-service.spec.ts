@@ -1,4 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeAggregateSessionDefinition } from '@zerospin/browser';
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeAggregateSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
@@ -6,18 +8,95 @@ import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependen
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
+import { validateAggregateSessionLock } from '@zerospin/system-worker/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import { exposed as profile } from './selection/exposedProfileV1.ts';
 import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import { memberProfilePublisherV2 } from './selection/memberProfilePublisherV2.ts';
+import { organizationSession } from './selection/organizationSession.ts';
 import { organization } from './selection/organizationV1.ts';
 import { users } from './selection/profileServiceV1.ts';
-import { profileSpec } from './selectionFixtures.ts';
+import { profile as fullProfile } from './selection/profileV1.ts';
+import { uniqueProfileV1 } from './selection/uniqueProfileV1.ts';
+import { profileSpec, type profileSystem } from './selectionFixtures.ts';
 
 const team = sdk.defineAggregate({ name: 'team' });
 
 describe('Service selection subscriptions', () => {
+  it.effect(
+    'keeps the Users profile read-only in the Organization Session lock',
+    () =>
+      Effect.gen(function* () {
+        expect(organizationSession.models.profile).toBe(profile);
+        const lock = makeAggregateSessionLock(organizationSession);
+        const { serviceModels, ...unqualified } = lock;
+        expect(serviceModels).toEqual(['profile']);
+        const accepted = yield* validateAggregateSessionLock({
+          aggregateRelease: organization,
+          sessionName: lock.sessionName,
+          aggregateSessionLock: lock,
+        });
+        expect(accepted.models.profile).toBe(profile);
+        const refused = yield* Effect.exit(
+          validateAggregateSessionLock({
+            aggregateRelease: organization,
+            sessionName: lock.sessionName,
+            aggregateSessionLock: unqualified,
+          }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: {
+            code: 'aggregate-session-lock-unsupported',
+            extra: { definitionPath: 'lock.serviceModels' },
+          },
+        });
+      }),
+  );
+
+  it('refuses a malformed Service model map before binding the Session', () => {
+    expect(() =>
+      // @ts-expect-error The browser must supply a keyed map of source models.
+      makeAggregateSessionDefinition<typeof profileSystem>()({
+        identity: organizationSession.identity,
+        systemName: 'chatroom',
+        aggregateName: 'organization',
+        aggregateVersion: 1,
+        actorName: 'member',
+        actorVersion: 1,
+        sessionName: 'organization',
+        models: {},
+        serviceModels: false,
+        contracts: {},
+      }),
+    ).toThrow('serviceModels');
+  });
+
+  it('rejects a Session write through the full Users profile declaration', () => {
+    const remove = sdk.makeContract({
+      definition: sdk.defineAggregateContract('remove'),
+      version: 1,
+      payload: {},
+      operations: { erase: fullProfile.operations.delete },
+    });
+    expect(() =>
+      makeAggregateSessionDefinition<typeof profileSystem>()({
+        identity: organizationSession.identity,
+        systemName: 'chatroom',
+        aggregateName: 'organization',
+        aggregateVersion: 1,
+        actorName: 'member',
+        actorVersion: 1,
+        sessionName: 'organization',
+        models: {},
+        serviceModels: { profile },
+        // @ts-expect-error A Session cannot write a selected profile.
+        contracts: { remove },
+      }),
+    ).toThrow('Subscribed model profile is read-only');
+  });
+
   it('inherits the Service publisher opt-in on upgrade', () => {
     const next = server.upgradeActor({ from: memberProfilePublisherV1 });
     expect(next.subscribable).toBe(true);
@@ -30,7 +109,7 @@ describe('Service selection subscriptions', () => {
         version: 1,
         actors: {},
         subscriptions: {
-          members: {
+          memberProfilePublisher: {
             service: users,
             version: 2,
             // @ts-expect-error A Service Actor must opt in before an Aggregate can subscribe.
@@ -39,7 +118,7 @@ describe('Service selection subscriptions', () => {
         },
       }),
     ).toThrow(
-      'Subscription members requires subscribable: true on memberProfilePublisher@2',
+      'Subscription memberProfilePublisher requires subscribable: true on memberProfilePublisher@2',
     );
   });
 
@@ -77,16 +156,16 @@ describe('Service selection subscriptions', () => {
       }),
     ).toEqual([
       {
-        caller: 'memberProfilePublisher.members',
+        caller: 'memberProfilePublisher',
         binding: 'command',
         release: { aggregateName: 'organization', aggregateVersion: 1 },
-        contractName: 'importSelection_members',
+        contractName: 'importSelection_memberProfilePublisher',
         contractVersion: 1,
       },
     ]);
   });
 
-  it('opts in on Service Actor upgrade and keeps the selection read-only through Aggregate upgrades', () => {
+  it('opts in on Service Actor upgrade and preserves the exposed declaration through Aggregate upgrades', () => {
     const memberProfilePublisherV3 = server.upgradeActor({
       from: memberProfilePublisherV2,
       subscribable: true,
@@ -97,31 +176,26 @@ describe('Service selection subscriptions', () => {
       version: 1,
       actors: {},
       subscriptions: {
-        members: {
+        memberProfilePublisher: {
           service: users,
           version: 2,
           actor: memberProfilePublisherV3,
         },
       },
     });
-    const { profile } = sdk.serviceSelectionModels(
-      'members',
-      memberProfilePublisherV3.exposedModels,
-    );
     const next = server.upgradeAggregate({ branchFrom: first, version: 2 });
     expect(makeAggregateSpec(first).contracts).toEqual({
-      importSelection_members: 1,
+      importSelection_memberProfilePublisher: 1,
     });
     expect(makeAggregateSpec(next).contracts).toEqual({
-      importSelection_members: 1,
+      importSelection_memberProfilePublisher: 1,
     });
-    expect(next.subscriptions.members.profile).toBe(profile);
-    expect(profile.attributes).toEqual({ username: sdk.primitives.text() });
-    expect(() => profile.operations).toThrow(
-      'Subscribed model members_profile is read-only',
+    expect(next.models.profile).toBe(uniqueProfileV1);
+    expect(next.models.profile.attributes.username).toEqual(
+      sdk.primitives.text({ unique: true }),
     );
     expect(makeAggregateSpec(next).subscriptions).toEqual({
-      members: {
+      memberProfilePublisher: {
         serviceName: 'users',
         serviceVersion: 2,
         actorName: 'memberProfilePublisher',
@@ -131,7 +205,7 @@ describe('Service selection subscriptions', () => {
     const rebuilt = server.upgradeAggregate({
       rebuildFrom: next,
       version: 3,
-      subscriptions: { members: null },
+      subscriptions: { memberProfilePublisher: null },
     });
     expect(makeAggregateSpec(rebuilt).subscriptions).toBeUndefined();
     expect(rebuilt.models).toEqual({});
@@ -139,7 +213,7 @@ describe('Service selection subscriptions', () => {
     expect(rebuilt.actors).toEqual({});
   });
 
-  it('refuses a caller-selected Aggregate ID and using a subscribed model as a source', () => {
+  it('refuses a caller-selected Aggregate ID', () => {
     const forged = {
       service: users,
       version: 1,
@@ -151,42 +225,41 @@ describe('Service selection subscriptions', () => {
         definition: team,
         version: 1,
         actors: {},
-        subscriptions: { members: forged },
+        subscriptions: { memberProfilePublisher: forged },
       }),
     ).toThrow('aggregateId');
-    const { profile } = organization.subscriptions.members;
-    expect(() =>
-      sdk.serviceSelectionModels('copy', { members_profile: profile }),
-    ).toThrow('Expected a canonical exposed model');
   });
 
-  it('rejects writes through a different model naming the subscribed table', () => {
-    const forged = sdk.makeModel({
-      definition: { name: 'members_profile', abbreviation: 'pro' },
-      version: 1,
-      attributes: { username: sdk.primitives.text() },
-      indexes: [],
-    });
-    const write = sdk.makeContract({
-      definition: sdk.defineAggregateContract('write'),
-      version: 1,
-      payload: {},
-      operations: { create: forged.operations.create },
-    });
-    expect(() =>
-      server.makeAggregate({
-        definition: team,
+  it.each(['profile', 'Profile'])(
+    'rejects writes through a separate %s declaration naming the subscribed table',
+    name => {
+      const forged = sdk.makeModel({
+        definition: { name, abbreviation: 'pro' },
         version: 1,
-        actors: {},
-        subscriptions: {
-          members: {
-            service: users,
-            version: 1,
-            actor: memberProfilePublisherV1,
+        attributes: { username: sdk.primitives.text() },
+        indexes: [],
+      });
+      const write = sdk.makeContract({
+        definition: sdk.defineAggregateContract('write'),
+        version: 1,
+        payload: {},
+        operations: { create: forged.operations.create },
+      });
+      expect(() =>
+        server.makeAggregate({
+          definition: team,
+          version: 1,
+          actors: {},
+          subscriptions: {
+            memberProfilePublisher: {
+              service: users,
+              version: 1,
+              actor: memberProfilePublisherV1,
+            },
           },
-        },
-        contracts: { write },
-      }),
-    ).toThrow('Subscribed model members_profile is read-only');
-  });
+          contracts: { write },
+        }),
+      ).toThrow(`Subscribed model ${name} is read-only`);
+    },
+  );
 });

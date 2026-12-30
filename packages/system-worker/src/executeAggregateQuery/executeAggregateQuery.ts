@@ -11,16 +11,8 @@ import { AggregateVersionRepos } from '../repoServices/AggregateVersionRepos.js'
 export const executeAggregateQuery = makeFn(
   'SystemWorker.executeAggregateQuery',
 )(function* (props: IAggregateQuery & { systemId: ISystemId }) {
-  const {
-    systemId,
-    aggregateName,
-    aggregateVersion,
-    aggregateId,
-    modelName,
-    mode,
-    config,
-    models,
-  } = props;
+  const { systemId, aggregateName, aggregateVersion, aggregateId, ...query } =
+    props;
   yield* requireExecutableQueryRelease({
     release: { aggregateName, aggregateVersion },
     aggregateId,
@@ -29,7 +21,7 @@ export const executeAggregateQuery = makeFn(
   const repo = yield* repos.getRepo({
     key: { systemId, aggregateName, aggregateVersion, aggregateId },
   });
-  return yield* Effect.promise(() =>
-    repo.executeAggregateQuery({ modelName, mode, config, models }),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
+  return yield* Effect.promise(() => repo.executeAggregateQuery(query)).pipe(
+    Effect.flatMap(readRpcEnvelope),
+  );
 });

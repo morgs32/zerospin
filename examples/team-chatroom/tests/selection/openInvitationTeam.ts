@@ -34,7 +34,6 @@ export function openInvitationTeam(
             status: 'pending',
             expiresAt: Number.MAX_SAFE_INTEGER,
             respondedByUserId: null,
-            responseActionId: null,
             createdAt: new Date(0),
             updatedAt: new Date(0),
           }),

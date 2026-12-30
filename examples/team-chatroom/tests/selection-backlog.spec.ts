@@ -40,6 +40,7 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 
 import { appliedAssignments } from './selection/appliedAssignments.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
+import { inviteeAccess, inviteeSession } from './selection/inviteeSession.ts';
 import { openInvitationTeam } from './selection/openInvitationTeam.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
@@ -90,34 +91,20 @@ const systemActor = {
   contractVersion: 1,
 } as const;
 
-function acceptance(userId: string) {
-  return {
-    invitationId: `inv_${userId}`,
-    actionId: `iva_${userId}`,
-    userId,
-    action: 'accept',
-    verifiedEmail: null,
-    observedAt: 0,
-  };
-}
-
 describe('Aggregate selection backlog', () => {
   it.effect(
     'counts a Team commit once even when both subscribed Actors change',
     () =>
       Effect.gen(function* () {
         const { db } = yield* openInvitationTeam();
-        for (const [actorName, namespace] of [
-          ['invitationPublisher', 'invitationPublisher'],
-          ['directoryPublisher', 'directory'],
-        ] as const) {
+        for (const actorName of ['invitationPublisher', 'directoryPublisher']) {
           yield* enrollAggregateSelectionTx(
             db,
             {
               ...binding,
               aggregateVersion: 3,
               actorName,
-              namespace,
+              namespace: actorName,
             },
             dualPublisherTeamV3,
           );
@@ -133,12 +120,16 @@ describe('Aggregate selection backlog', () => {
             aggregateRelease: dualPublisherTeamV3,
             row: {
               ...address,
-              ...systemActor,
+              ...inviteeSession(address.aggregateId, userId),
               aggregateVersion: 3,
-              commandName: 'applyInvitationAction',
+              commandName: 'acceptInvitation',
+              contractVersion: 1,
               aggregateIndex,
               id: `cmd_${userId}`,
-              payload: JSON.stringify(acceptance(userId)),
+              payload: JSON.stringify({
+                invitationId: `inv_${userId}`,
+                userId,
+              }),
               outcome: null,
             },
           });
@@ -163,13 +154,33 @@ describe('Aggregate selection backlog', () => {
         const search = {
           ...users,
           actorName: 'directoryPublisher',
-          namespace: 'directory',
+          namespace: 'directoryPublisher',
           serviceName: 'search',
         };
         // Only Users sees Amy's acceptance. Search enrolls just before Dan joins.
-        for (const [subscriber, aggregateIndex, commandName, payload] of [
-          [users, 1, 'applyInvitationAction', acceptance('amy')],
-          [search, 2, 'addTeamMember', { userId: 'dan' }],
+        for (const [subscriber, aggregateIndex, command] of [
+          [
+            users,
+            1,
+            {
+              ...inviteeSession(address.aggregateId, 'amy'),
+              commandName: 'acceptInvitation',
+              contractVersion: 1,
+              payload: JSON.stringify({
+                invitationId: 'inv_amy',
+                userId: 'amy',
+              }),
+            },
+          ],
+          [
+            search,
+            2,
+            {
+              ...systemActor,
+              commandName: 'addTeamMember',
+              payload: JSON.stringify({ userId: 'dan' }),
+            },
+          ],
         ] as const) {
           yield* enrollAggregateSelectionTx(
             team.db,
@@ -182,12 +193,10 @@ describe('Aggregate selection backlog', () => {
             aggregateRelease: dualPublisherTeamV3,
             row: {
               ...address,
-              ...systemActor,
+              ...command,
               aggregateVersion: 3,
-              commandName,
               aggregateIndex,
               id: `cmd_${aggregateIndex}`,
-              payload: JSON.stringify(payload),
               outcome: null,
             },
           }).pipe(
@@ -251,15 +260,19 @@ describe('Aggregate selection backlog', () => {
           (userId, i) =>
             ({
               ...address,
-              ...systemActor,
+              ...inviteeSession(address.aggregateId, userId),
               aggregateVersion: 3,
-              commandName: 'applyInvitationAction',
+              commandName: 'acceptInvitation',
+              contractVersion: 1,
               aggregateIndex: i + 1,
               id: `cmd_${userId}`,
-              payload: JSON.stringify(acceptance(userId)),
+              payload: JSON.stringify({
+                invitationId: `inv_${userId}`,
+                userId,
+              }),
               outcome: {
                 _tag: 'Success',
-                success: 'accepted',
+                success: null,
                 finalizedAt: new Date(i + 1),
               },
             }) as const,
@@ -365,24 +378,43 @@ describe('Aggregate selection backlog', () => {
         const nextCommand = () => {
           const next = readDeliverableAggregateCommand(chain);
           assert.isDefined(next);
-          return readAdmittedAggregateCommand(next, source);
+          const admitted = readAdmittedAggregateCommand(next, source);
+          return 'claims' in admitted
+            ? { ...admitted, actorAccess: inviteeAccess }
+            : admitted;
         };
 
-        for (const [commandName, payload] of [
-          ['applyInvitationAction', acceptance('amy')],
-          ['applyInvitationAction', acceptance('bob')],
-          ['addTeamMember', { userId: 'dan' }],
-          ['applyInvitationAction', acceptance('cyd')],
+        for (const [commandName, userId] of [
+          ['acceptInvitation', 'amy'],
+          ['acceptInvitation', 'bob'],
+          ['addTeamMember', 'dan'],
+          ['acceptInvitation', 'cyd'],
         ] as const) {
           yield* admitDirectAggregateCommandTx(chain, {
             key: source,
             systemSpec: registered,
-            command: {
-              ...address,
-              ...systemActor,
-              commandName,
-              payload: JSON.stringify(payload),
-            },
+            command:
+              commandName === 'addTeamMember'
+                ? {
+                    ...address,
+                    ...systemActor,
+                    commandName,
+                    payload: JSON.stringify({ userId }),
+                  }
+                : {
+                    ...address,
+                    kind: 'actor',
+                    origin: 'direct',
+                    actorName: 'invitee',
+                    actorVersion: 1,
+                    claims: { identity: { userId }, claims: {} },
+                    commandName,
+                    contractVersion: 1,
+                    payload: JSON.stringify({
+                      invitationId: `inv_${userId}`,
+                      userId,
+                    }),
+                  },
           });
         }
 
@@ -523,7 +555,7 @@ describe('Aggregate selection backlog', () => {
         expect(resumed).toMatchObject({
           id: before.command.id,
           aggregateIndex: 4,
-          outcome: { _tag: 'Success', success: 'accepted' },
+          outcome: { _tag: 'Success', success: null },
         });
         recordOriginalCommandOutcomeTx(chain, [4], [resumed], source);
         expect(readDeliverableAggregateCommand(chain)).toBeUndefined();
@@ -542,10 +574,9 @@ describe('Aggregate selection backlog', () => {
         const invitations = yield* executeQuerySelection({
           db: repo,
           models: userModels,
-          selection: query.findMany(
-            usersV1.subscriptions.teamInvitations.teamInvitation,
-            { orderBy: { id: 'asc' } },
-          ),
+          selection: query.findMany(teamInvitationV1, {
+            orderBy: { id: 'asc' },
+          }),
         });
         expect(invitations).toMatchObject([
           {

@@ -1,18 +1,23 @@
-import { assert, expect, it } from '@effect/vitest';
+import { expect, it } from '@effect/vitest';
+import { makeZerospinError } from '@zerospin/error';
 import * as sdk from '@zerospin/sdk';
-import { makeSystemHarness } from '@zerospin/sdk/testing';
+import {
+  executeAggregateSessionCommand,
+  makeSystemHarness,
+} from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
 import * as TestClock from 'effect/testing/TestClock';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the example’s own releases and substitute its Clerk provider. */
-import { VerifiedEmailProvider } from '../src/zerospin/contracts/readVerifiedEmailsV1.ts';
-import { invitationActionV1 } from '../src/zerospin/models/invitationActionV1.ts';
+import { inviteeSession } from '../src/zerospin/inviteeSession.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
+import { VerifiedEmailProvider } from '../src/zerospin/verifiedEmailProvider.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 const team = {
@@ -94,30 +99,33 @@ const addresses = {
 };
 const offers = {
   ...users,
-  query: usersDb.findMany(usersV1.subscriptions.teamInvitations.teamInvitation),
+  query: usersDb.findMany(teamInvitationV1),
 };
 const direct = {
   ...invite,
   payload: { ...offer, targetEmail: null, targetUserId: 'bob' },
 } as const;
-const actions = { ...users, query: usersDb.findMany(invitationActionV1) };
-const responses = { ...account, commandName: 'respondToInvitation' } as const;
-const decision = {
-  action: 'accept',
-  userId: 'bob',
-  actionId: 'iva_join',
-  invitationId: offer.invitationId,
-} as const;
-const accept = { ...decision, teamId: 'red' } as const;
+const response = { invitationId: offer.invitationId };
+const bobInvitee = {
+  definition: inviteeSession,
+  aggregateId: team.aggregateId,
+  claims: {
+    aggregateId: team.aggregateId,
+    identity: { userId: 'bob' },
+    claims: {},
+    projection: {},
+    identityBindings: teamV2.actors.invitee.identityBindings,
+  },
+};
 
 const setup = Effect.gen(function* () {
   const emails: string[] = [];
+  const provider: typeof VerifiedEmailProvider.Service = {
+    read: () => Effect.succeed([...emails]),
+  };
   const harness = yield* makeSystemHarness({
     system,
-    layer: () =>
-      Layer.succeed(VerifiedEmailProvider, {
-        read: () => Effect.succeed([...emails]),
-      }),
+    layer: () => Layer.succeed(VerifiedEmailProvider, provider),
   });
   yield* harness.push({
     ...provision,
@@ -131,65 +139,266 @@ const setup = Effect.gen(function* () {
     commandName: 'setTeamAdmin',
     payload: { userId: 'alice', admin: true },
   });
-  return { ...harness, emails };
+  return { ...harness, emails, provider };
 });
 
-it.effect(
-  'lets a later verified recipient join only after Team applies the response',
-  () =>
+it.effect('commits a direct acceptance before Users sees the decision', () =>
+  Effect.gen(function* () {
+    const { push, flush, openAggregateSession, systemApi } = yield* setup;
+    yield* push(direct);
+    yield* flush();
+    const session = yield* openAggregateSession(bobInvitee);
+    const outcome = yield* executeAggregateSessionCommand({
+      session,
+      contractName: 'acceptInvitation',
+      payload: response,
+    });
+    expect(outcome._tag).toBe('Success');
+    expect(yield* systemApi.executeAggregateQuery(members)).toMatchObject([
+      { userId: 'bob' },
+    ]);
+    expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
+      { resource: { status: 'pending' } },
+    ]);
+    yield* flush();
+    expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
+      { resource: { status: 'accepted', respondedByUserId: 'bob' } },
+    ]);
+  }),
+);
+
+it.effect.each(['acceptInvitation', 'declineInvitation'] as const)(
+  '%s rechecks the verified email after the inbox and Team Session opened',
+  contractName =>
     Effect.gen(function* () {
-      const { push, flush, systemApi, emails } = yield* setup;
+      const { push, flush, openAggregateSession, systemApi, emails } =
+        yield* setup;
       yield* push(invite);
       yield* flush();
-      const [row] = yield* systemApi.executeServiceQuery(offers);
-      assert.isDefined(row);
-      expect(row).toMatchObject({
-        aggregateId: 'red',
-        resource: {
-          id: 'inv_offer',
-          targetEmail: 'bob@example.org',
-          requestedByUserId: 'alice',
-          responseActionId: null,
-          status: 'pending',
-        },
-      });
       expect(yield* systemApi.executeServiceQuery(addresses)).toEqual([]);
       emails.push('BOB@example.org');
       yield* push(refresh);
       yield* flush();
+      const session = yield* openAggregateSession(bobInvitee);
+      emails.length = 0;
+      const denied = yield* executeAggregateSessionCommand({
+        session,
+        contractName,
+        payload: response,
+      });
+      expect(denied).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'invitation-unavailable' },
+      });
+      yield* flush();
+      expect(yield* systemApi.executeServiceQuery(addresses)).toMatchObject([
+        { email: 'bob@example.org', userId: 'bob' },
+      ]);
+      expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
+        { resource: { status: 'pending', respondedByUserId: null } },
+      ]);
+      expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
+
+      emails.push('BOB@example.org');
+      const outcome = yield* executeAggregateSessionCommand({
+        session,
+        contractName,
+        payload: response,
+      });
+      expect(outcome._tag).toBe('Success');
+      yield* flush();
+      const accepted = contractName === 'acceptInvitation';
+      expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
+        {
+          resource: {
+            status: accepted ? 'accepted' : 'declined',
+            respondedByUserId: 'bob',
+          },
+        },
+      ]);
+      expect(yield* systemApi.executeAggregateQuery(members)).toHaveLength(
+        accepted ? 1 : 0,
+      );
+    }),
+);
+
+it.effect('checks the exact email offer even when another one matches', () =>
+  Effect.gen(function* () {
+    const { push, flush, openAggregateSession, systemApi, emails } =
+      yield* setup;
+    yield* push(invite);
+    yield* push({
+      ...invite,
+      id: 'cmd_other',
+      sessionIndex: 2,
+      pushIndex: 2,
+      payload: {
+        ...offer,
+        invitationId: 'inv_other',
+        targetEmail: 'sam@example.org',
+      },
+    });
+    emails.push('bob@example.org');
+    const session = yield* openAggregateSession(bobInvitee);
+    const outcome = yield* executeAggregateSessionCommand({
+      session,
+      contractName: 'acceptInvitation',
+      payload: { invitationId: 'inv_other' },
+    });
+    expect(outcome).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'invitation-unavailable' },
+    });
+    yield* flush();
+    const rows = yield* systemApi.executeServiceQuery(offers);
+    expect(
+      rows.find(row => row.resource.id === 'inv_other')?.resource,
+    ).toMatchObject({
+      status: 'pending',
+      respondedByUserId: null,
+    });
+    expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
+  }),
+);
+
+it.effect(
+  'keeps user ID invitations usable during a Clerk email lookup outage',
+  () =>
+    Effect.gen(function* () {
+      const { push, openAggregateSession, systemApi, provider } = yield* setup;
+      yield* push(invite);
       yield* push({
-        ...responses,
-        id: 'cmd_accept',
+        ...direct,
+        id: 'cmd_direct',
         sessionIndex: 2,
         pushIndex: 2,
-        payload: accept,
+        payload: { ...direct.payload, invitationId: 'inv_direct' },
+      });
+      provider.read = () =>
+        Effect.fail(makeZerospinError('verified-emails-unavailable'));
+      const session = yield* openAggregateSession(bobInvitee);
+      const unavailable = yield* executeAggregateSessionCommand({
+        session,
+        contractName: 'acceptInvitation',
+        payload: response,
+      });
+      expect(unavailable).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'verified-emails-unavailable' },
       });
       expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
-      expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
-        { status: 'verifying' },
-      ]);
+      const directOutcome = yield* executeAggregateSessionCommand({
+        session,
+        contractName: 'acceptInvitation',
+        payload: { invitationId: 'inv_direct' },
+      });
+      expect(directOutcome._tag).toBe('Success');
+      expect(yield* systemApi.executeAggregateQuery(members)).toHaveLength(1);
+      provider.read = () => Effect.succeed(['bob@example.org']);
+      const retry = yield* executeAggregateSessionCommand({
+        session,
+        contractName: 'declineInvitation',
+        payload: response,
+      });
+      expect(retry._tag).toBe('Success');
+    }),
+);
+
+it.effect.each(['revoked', 'expired', 'another recipient'] as const)(
+  'refuses a stale or misdirected acceptance (%s)',
+  reason =>
+    Effect.gen(function* () {
+      const { push, flush, openAggregateSession, systemApi } = yield* setup;
+      yield* push(
+        reason === 'another recipient'
+          ? {
+              ...direct,
+              payload: { ...direct.payload, targetUserId: 'sam' },
+            }
+          : direct,
+      );
       yield* flush();
-      expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
-        { status: 'accepted' },
+      const session = yield* openAggregateSession(bobInvitee);
+      if (reason === 'revoked') {
+        yield* push({
+          ...admin,
+          id: 'cmd_revoke',
+          commandName: 'revokeInvitation',
+          sessionIndex: 2,
+          pushIndex: 2,
+          payload: {
+            requestedByUserId: 'alice',
+            invitationId: offer.invitationId,
+          },
+        });
+      } else if (reason === 'expired') {
+        yield* TestClock.adjust('7 days');
+      }
+      const outcome = yield* executeAggregateSessionCommand({
+        session,
+        contractName: 'acceptInvitation',
+        payload: response,
+      });
+      expect(outcome).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'invitation-unavailable' },
+      });
+      yield* flush();
+      expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
+      expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
+        {
+          resource: {
+            status: reason === 'revoked' ? 'revoked' : 'pending',
+            respondedByUserId: null,
+          },
+        },
       ]);
-      expect(yield* systemApi.executeAggregateQuery(members)).toMatchObject([
-        { userId: 'bob' },
-      ]);
+    }),
+);
+
+it.effect(
+  'a second acceptance cannot restore membership or admin rights after removal',
+  () =>
+    Effect.gen(function* () {
+      const { push, flush, openAggregateSession, systemApi } = yield* setup;
+      const admins = {
+        ...team,
+        query: teamDb.findMany(teamV2.models.teamAdmin, {
+          where: { userId: { eq: 'bob' } },
+        }),
+      };
+      yield* push({ ...direct, payload: { ...direct.payload, role: 'admin' } });
+      const session = yield* openAggregateSession(bobInvitee);
+      const joined = yield* executeAggregateSessionCommand({
+        session,
+        contractName: 'acceptInvitation',
+        payload: response,
+      });
+      expect(joined._tag).toBe('Success');
+      expect(yield* systemApi.executeAggregateQuery(members)).toHaveLength(1);
+      expect(yield* systemApi.executeAggregateQuery(admins)).toHaveLength(1);
+      yield* push({
+        ...provision,
+        contractVersion: 2,
+        id: 'cmd_remove',
+        commandName: 'removeTeamMember',
+        payload: { userId: 'bob' },
+      });
+      const retried = yield* executeAggregateSessionCommand({
+        session,
+        contractName: 'acceptInvitation',
+        payload: response,
+      });
+      expect(retried).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'invitation-unavailable' },
+      });
+      yield* flush();
+      expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
+      expect(yield* systemApi.executeAggregateQuery(admins)).toEqual([]);
       expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
         { resource: { status: 'accepted', respondedByUserId: 'bob' } },
       ]);
-      emails.length = 0;
-      yield* push({ ...refresh, id: 'cmd_remove', pushIndex: 3 });
-      yield* flush();
-      // Repeating the same action can still read Bob's prior response without the email.
-      yield* push({
-        ...responses,
-        id: 'cmd_again',
-        sessionIndex: 4,
-        pushIndex: 4,
-        payload: accept,
-      });
-      expect(yield* systemApi.executeServiceQuery(actions)).toHaveLength(1);
     }),
 );
 
@@ -214,251 +423,6 @@ it.effect(
 );
 
 it.effect(
-  'a forwarded ID cannot claim an email offer, and removal of verification prevents dispatch',
-  () =>
-    Effect.gen(function* () {
-      const { push, flush, systemApi, emails } = yield* setup;
-      yield* push(invite);
-      yield* flush();
-      const hidden = yield* Effect.exit(
-        push({
-          ...responses,
-          id: 'cmd_early',
-          sessionIndex: 1,
-          pushIndex: 1,
-          payload: accept,
-        }),
-      );
-      expect(Exit.findErrorOption(hidden)).toMatchObject({
-        value: { code: 'invitation-unavailable' },
-      });
-      expect(yield* systemApi.executeServiceQuery(actions)).toEqual([]);
-      emails.push('bob@example.org');
-      yield* push({ ...refresh, pushIndex: 2 });
-      yield* flush();
-      yield* push({
-        ...responses,
-        id: 'cmd_accept',
-        sessionIndex: 3,
-        pushIndex: 3,
-        payload: accept,
-      });
-      // Clerk loses the address between the account selection and the fresh response check.
-      emails.length = 0;
-      yield* flush();
-      expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
-        { status: 'refused' },
-      ]);
-      const retry = yield* Effect.exit(
-        push({
-          ...responses,
-          id: 'cmd_retry',
-          sessionIndex: 4,
-          pushIndex: 4,
-          payload: { ...accept, actionId: 'iva_again' },
-        }),
-      );
-      expect(Exit.findErrorOption(retry)).toMatchObject({
-        value: { code: 'invitation-unavailable' },
-      });
-      expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
-      expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { resource: { status: 'pending' } },
-      ]);
-    }),
-);
-
-it.effect.each(['revoked', 'expired'] as const)(
-  'refuses a pending acceptance when the offer is %s in transit',
-  reason =>
-    Effect.gen(function* () {
-      const { push, flush, systemApi } = yield* setup;
-      yield* push(direct);
-      yield* flush();
-      yield* push({
-        ...responses,
-        id: 'cmd_accept',
-        sessionIndex: 1,
-        pushIndex: 1,
-        payload: accept,
-      });
-      expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
-        { status: 'pending' },
-      ]);
-      if (reason === 'revoked') {
-        yield* push({
-          ...admin,
-          id: 'cmd_revoke',
-          commandName: 'revokeInvitation',
-          sessionIndex: 2,
-          pushIndex: 2,
-          payload: {
-            requestedByUserId: 'alice',
-            invitationId: offer.invitationId,
-          },
-        });
-      } else {
-        yield* TestClock.adjust('7 days');
-      }
-      yield* flush();
-      expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
-      expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
-        { status: 'refused' },
-      ]);
-      expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { resource: { status: reason === 'revoked' ? 'revoked' : 'pending' } },
-      ]);
-    }),
-);
-
-it.effect(
-  'lets a direct recipient decline without email verification or membership',
-  () =>
-    Effect.gen(function* () {
-      const { push, flush, systemApi } = yield* setup;
-      yield* push(direct);
-      yield* flush();
-      yield* push({
-        ...responses,
-        id: 'cmd_decline',
-        sessionIndex: 1,
-        pushIndex: 1,
-        payload: { ...accept, action: 'decline' },
-      });
-      yield* flush();
-      expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
-      expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { resource: { status: 'declined', respondedByUserId: 'bob' } },
-      ]);
-      expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
-        { status: 'declined' },
-      ]);
-    }),
-);
-
-it.effect('keeps equal invitation IDs from different Teams separate', () =>
-  Effect.gen(function* () {
-    const { push, flush, systemApi } = yield* setup;
-    yield* push(direct);
-    yield* push({
-      ...provision,
-      aggregateId: 'blue',
-      id: 'cmd_member_blue',
-      commandName: 'addTeamMember',
-      payload: { userId: 'alice' },
-    });
-    yield* push({
-      ...provision,
-      aggregateId: 'blue',
-      id: 'cmd_admin_blue',
-      commandName: 'setTeamAdmin',
-      payload: { userId: 'alice', admin: true },
-    });
-    yield* push({
-      ...direct,
-      id: 'cmd_offer_blue',
-      aggregateId: 'blue',
-      claims: { ...admin.claims, aggregateId: 'blue' },
-      nodeId: 'node_blue',
-      payload: { ...direct.payload, role: 'admin' },
-    });
-    // Delivery time must not replace either invitation's source timestamps.
-    yield* TestClock.adjust('1 second');
-    yield* flush();
-    const rows = yield* systemApi.executeServiceQuery(offers);
-    expect(rows).toHaveLength(2);
-    for (const aggregateId of ['red', 'blue']) {
-      const source = yield* systemApi.executeAggregateQuery({
-        ...team,
-        aggregateId,
-        query: teamDb.findFirst(teamV2.models.teamInvitation),
-      });
-      expect(source).toMatchObject({
-        id: 'inv_offer',
-        targetUserId: 'bob',
-        requestedByUserId: 'alice',
-        responseActionId: null,
-      });
-      expect(rows).toContainEqual({
-        aggregateId,
-        resource: { ...source, modelName: 'teamInvitation', version: 1 },
-      });
-    }
-
-    const denied = yield* Effect.exit(
-      push({
-        ...responses,
-        id: 'cmd_wrong_account',
-        sessionIndex: 1,
-        pushIndex: 1,
-        claims: { identity: { userId: 'sam' }, claims: {} },
-        nodeId: 'node_sam',
-        sessionId: 'sesn_sam',
-        payload: { ...decision, teamId: 'blue', userId: 'sam' },
-      }),
-    );
-    expect(Exit.findErrorOption(denied)).toMatchObject({
-      value: { code: 'invitation-unavailable' },
-    });
-    expect(yield* systemApi.executeServiceQuery(actions)).toEqual([]);
-
-    yield* push({
-      ...responses,
-      id: 'cmd_join_blue',
-      sessionIndex: 1,
-      pushIndex: 1,
-      payload: { ...decision, teamId: 'blue' },
-    });
-    yield* flush();
-    expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
-    expect(
-      yield* systemApi.executeAggregateQuery({
-        ...members,
-        aggregateId: 'blue',
-      }),
-    ).toMatchObject([{ userId: 'bob' }]);
-    const admins = {
-      ...team,
-      aggregateId: 'blue',
-      query: teamDb.findMany(teamV2.models.teamAdmin, {
-        where: { userId: { eq: 'bob' } },
-      }),
-    };
-    expect(yield* systemApi.executeAggregateQuery(admins)).toHaveLength(1);
-    const updated = yield* systemApi.executeServiceQuery(offers);
-    expect(updated).toContainEqual(rows.find(row => row.aggregateId === 'red'));
-    expect(
-      updated.find(row => row.aggregateId === 'blue')?.resource,
-    ).toMatchObject({
-      id: 'inv_offer',
-      responseActionId: decision.actionId,
-      respondedByUserId: 'bob',
-      status: 'accepted',
-    });
-
-    yield* push({
-      ...responses,
-      id: 'cmd_decline_red',
-      sessionIndex: 2,
-      pushIndex: 2,
-      payload: { ...accept, actionId: 'iva_decline_red', action: 'decline' },
-    });
-    yield* flush();
-    const answered = yield* systemApi.executeServiceQuery(offers);
-    expect(
-      answered.find(row => row.aggregateId === 'red')?.resource,
-    ).toMatchObject({
-      id: 'inv_offer',
-      responseActionId: 'iva_decline_red',
-      status: 'declined',
-    });
-    expect(answered).toContainEqual(
-      updated.find(row => row.aggregateId === 'blue'),
-    );
-  }),
-);
-
-it.effect(
   'an older email observation cannot take the address back from another account',
   () =>
     Effect.gen(function* () {
@@ -480,55 +444,6 @@ it.effect(
       yield* flush();
       expect(yield* systemApi.executeServiceQuery(addresses)).toMatchObject([
         { email: 'bob@example.org', userId: 'bob', observedAt: 200 },
-      ]);
-    }),
-);
-
-it.effect(
-  'a replayed acceptance cannot restore membership or admin rights after removal',
-  () =>
-    Effect.gen(function* () {
-      const { push, flush, systemApi } = yield* setup;
-      yield* push({ ...direct, payload: { ...direct.payload, role: 'admin' } });
-      yield* flush();
-      yield* push({
-        ...responses,
-        id: 'cmd_join',
-        sessionIndex: 1,
-        pushIndex: 1,
-        payload: accept,
-      });
-      yield* flush();
-      expect(yield* systemApi.executeAggregateQuery(members)).toHaveLength(1);
-      yield* push({
-        ...provision,
-        contractVersion: 2,
-        id: 'cmd_remove',
-        commandName: 'removeTeamMember',
-        payload: { userId: 'bob' },
-      });
-      yield* push({
-        ...provision,
-        id: 'cmd_redelivery',
-        commandName: 'applyInvitationAction',
-        payload: {
-          ...decision,
-          verifiedEmail: null,
-          observedAt: 0,
-        },
-      });
-      yield* flush();
-      expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
-      expect(
-        yield* systemApi.executeAggregateQuery({
-          ...team,
-          query: teamDb.findMany(teamV2.models.teamAdmin, {
-            where: { userId: { eq: 'bob' } },
-          }),
-        }),
-      ).toEqual([]);
-      expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
-        { resource: { status: 'accepted', respondedByUserId: 'bob' } },
       ]);
     }),
 );

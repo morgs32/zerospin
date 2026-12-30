@@ -1,7 +1,6 @@
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 
-import { applyInvitationActionV1 } from './contracts/applyInvitationActionV1.ts';
 import { removeTeamMemberV2 } from './contracts/removeTeamMemberV2.ts';
 import { setTeamAdminV1 } from './contracts/setTeamAdminV1.ts';
 import { membershipV1 } from './models/membershipV1.ts';
@@ -32,6 +31,5 @@ export const teamSystemActorV2 = server.upgradeActor({
   contracts: {
     removeTeamMember: removeTeamMemberV2,
     setTeamAdmin: setTeamAdminV1,
-    applyInvitationAction: applyInvitationActionV1,
   },
 });

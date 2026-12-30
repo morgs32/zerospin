@@ -54,7 +54,7 @@ export const applySelectedResourcesTx = Effect.fn('applySelectedResourcesTx')(
       for (const { model, id, resourceId } of deleted) {
         tx.delete(model.drizzleSchema).where(eq(id, resourceId)).run();
       }
-      for (const { row, releasesKey } of uniqueKeyUpdates(upserted)) {
+      for (const { row, releasesKey } of uniqueKeyUpdates(upserted, models)) {
         const { model, id, resourceId } = row;
         const current = tx
           .select()

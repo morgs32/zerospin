@@ -10,20 +10,11 @@ import { ServiceVersionRepos } from '../repoServices/ServiceVersionRepos.js';
 /** Resolve the exact service release in the authenticated system before dispatch. */
 export const executeServiceQuery = makeFn('SystemWorker.executeServiceQuery')(
   function* (props: IServiceQuery & { systemId: ISystemId }) {
-    const {
-      systemId,
-      serviceName,
-      serviceVersion,
-      modelName,
-      mode,
-      config,
-      models,
-    } = props;
+    const { systemId, serviceName, serviceVersion, ...query } = props;
     yield* requireExecutableQueryRelease({
       release: { serviceName, serviceVersion },
     });
     const key = { systemId, serviceName, serviceVersion };
-    const query = { modelName, mode, config, models };
     const repo = yield* (yield* ServiceVersionRepos).getRepo({ key });
     return yield* Effect.promise(() => repo.executeServiceQuery(query)).pipe(
       Effect.flatMap(readRpcEnvelope),

@@ -58,6 +58,7 @@ import { aggregateVersionChainDbConfig } from './aggregateVersionChainDbConfig.j
 import { aggregateVersionChainName } from './aggregateVersionChainName.js';
 import {
   EvaluatedAggregateCommandSchema,
+  hasInvalidActorIdentity,
   type IEvaluatedAggregateCommand,
 } from './evaluatedAggregateCommand.js';
 import { initializeBranchHistory } from './initializeBranchHistory/initializeBranchHistory.js';
@@ -552,6 +553,11 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             );
           }
           previousIndex = command.aggregateIndex;
+        }
+        if (commands.some(hasInvalidActorIdentity)) {
+          return yield* makeZerospinError(
+            'aggregate-submission-identity-invalid',
+          );
         }
         yield* Effect.promise(this.activate);
         const aggregateRelease =

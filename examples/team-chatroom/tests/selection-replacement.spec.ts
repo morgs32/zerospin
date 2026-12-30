@@ -9,6 +9,7 @@ import {
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
+import { whereSource } from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { sql } from 'drizzle-orm';
@@ -36,6 +37,8 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import { exposed as profile } from './selection/exposedProfileV1.ts';
+import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { organization } from './selection/organizationV1.ts';
 import { organizationV2 } from './selection/organizationV2.ts';
@@ -139,12 +142,7 @@ describe('Initial selection replacement across source versions', () => {
                 .aggregateIndex,
             );
             expect(
-              inherited
-                .select()
-                .from(
-                  organizationV2.subscriptions.members.profile.drizzleSchema,
-                )
-                .all(),
+              inherited.select().from(profile.drizzleSchema).all(),
             ).toMatchObject([{ id: 'pro_alice' }]);
           } else {
             // Organization V1 shares the command history but still reads Users V1.
@@ -163,19 +161,13 @@ describe('Initial selection replacement across source versions', () => {
             });
             expect(replayed?.operations).toEqual([]);
             expect(
-              original
-                .select()
-                .from(organization.subscriptions.members.profile.drizzleSchema)
-                .all(),
+              original.select().from(profile.drizzleSchema).all(),
             ).toMatchObject([{ id: 'pro_alice' }]);
           }
         }
-        expect(
-          inherited
-            .select()
-            .from(organizationV2.subscriptions.members.profile.drizzleSchema)
-            .all(),
-        ).toEqual([]);
+        expect(inherited.select().from(profile.drizzleSchema).all()).toEqual(
+          [],
+        );
       }).pipe(Effect.provide(runtime)),
   );
 
@@ -205,7 +197,6 @@ describe('Initial selection replacement across source versions', () => {
     status: 'pending',
     expiresAt: Number.MAX_SAFE_INTEGER,
     respondedByUserId: null,
-    responseActionId: null,
     ...timestamp,
   } as const;
   const alice = {
@@ -310,13 +301,12 @@ describe('Initial selection replacement across source versions', () => {
           readServicePage(original, usersV1, null),
           serviceVersionRepoDbConfig.schema.materializationHead.serviceIndex,
         );
-        const { teamInvitation } = pendingUsersV2.subscriptions.teamInvitations;
         const reads = makeContractReadDb({
           db: users,
           models: pendingUsersV2.models,
         });
         const invitations = reads
-          .findMany(teamInvitation, { orderBy: { id: 'asc' } })
+          .findMany(teamInvitationV1, { orderBy: { id: 'asc' } })
           .pipe(
             Effect.map(rows => ({
               red: rows
@@ -360,18 +350,18 @@ describe('Initial selection replacement across source versions', () => {
         const mixed = { red: [alice, bob], blue: [bea, bob] };
         expect(yield* invitations).toEqual(mixed);
         const ambiguous = yield* Effect.exit(
-          reads.findFirst(teamInvitation, { where: { id: { eq: blueId } } }),
+          reads.findFirst(teamInvitationV1, { where: { id: { eq: blueId } } }),
         );
         expect(Exit.findDefect(ambiguous)).toMatchObject({
           success: {
             message: expect.stringContaining(
-              'whereSource({ aggregateId, id })',
+              'whereSource(model, { aggregateId, id })',
             ),
           },
         });
         expect(
-          yield* reads.findFirst(teamInvitation, {
-            where: teamInvitation.whereSource({
+          yield* reads.findFirst(teamInvitationV1, {
+            where: whereSource(teamInvitationV1, {
               aggregateId: 'blue',
               id: blueId,
             }),
@@ -392,26 +382,19 @@ describe('Initial selection replacement across source versions', () => {
               ...red.source,
               id: `cmd_${userId}`,
               aggregateIndex,
-              kind: 'actor',
-              origin: 'system',
-              actorName: 'system',
-              actorVersion: 2,
+              ...inviteeSession(red.source.aggregateId, userId),
               contractVersion: 1,
-              commandName: 'applyInvitationAction',
+              commandName: 'declineInvitation',
               outcome: null,
               payload: JSON.stringify({
                 invitationId: `inv_${userId}`,
-                actionId: `iva_${userId}`,
                 userId,
-                action: 'decline',
-                verifiedEmail: null,
-                observedAt: 0,
               }),
             },
           });
           expect(result?.outcome).toMatchObject({
             _tag: 'Success',
-            success: 'declined',
+            success: null,
           });
         }
 

@@ -52,6 +52,7 @@ import { directorySearchV2 } from './selection/directorySearchV2.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
+import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
 import { usersV2 } from './selection/usersV2.ts';
@@ -71,7 +72,7 @@ const invitations = {
   serviceVersion: 1,
   actorName: 'invitationPublisher',
   actorVersion: 1,
-  namespace: 'teamInvitations',
+  namespace: 'invitationPublisher',
 };
 const openEmpty = openHarnessDb(
   makeResourceDbConfig({
@@ -88,7 +89,6 @@ const offer = {
   status: 'pending',
   expiresAt: 100,
   respondedByUserId: null,
-  responseActionId: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 } as const;
@@ -131,7 +131,7 @@ describe('Invitation selection during replay', () => {
                 ...source,
                 actorName: 'invitationPublisher',
                 actorVersion: 1,
-                namespace: 'teamInvitations',
+                namespace: 'invitationPublisher',
                 serviceName: 'users',
                 serviceVersion: 2,
               },
@@ -218,7 +218,7 @@ describe('Invitation selection during replay', () => {
           ...invitations,
           aggregateVersion: 3,
           actorName: 'directoryPublisher',
-          namespace: 'directory',
+          namespace: 'directoryPublisher',
         };
         yield* enrollAggregateSelectionTx(db, binding, dualPublisherTeamV3);
         const search = { ...binding, serviceName: 'search' };
@@ -235,32 +235,22 @@ describe('Invitation selection during replay', () => {
           mode: 'replay',
           retainedCommand: null,
         } as const;
-        const actor = {
-          ...team,
-          kind: 'actor',
-          origin: 'system',
-          actorName: 'system',
-          actorVersion: 2,
-          contractVersion: 1,
-        } as const;
         const accept = {
           ...replay,
           row: {
-            ...actor,
+            ...team,
+            ...inviteeSession(team.aggregateId, 'bob'),
+            contractVersion: 1,
             id: 'cmd_accept',
             aggregateIndex: 1,
-            commandName: 'applyInvitationAction',
+            commandName: 'acceptInvitation',
             payload: JSON.stringify({
               invitationId: 'inv_offer',
-              actionId: 'iva_accept',
               userId: 'bob',
-              action: 'accept',
-              verifiedEmail: null,
-              observedAt: 1,
             }),
             outcome: {
               _tag: 'Success',
-              success: 'accepted',
+              success: null,
               finalizedAt: new Date(1),
             },
           },
@@ -314,7 +304,11 @@ describe('Invitation selection during replay', () => {
         const last = yield* materializeCommandTx(db, {
           ...replay,
           row: {
-            ...actor,
+            ...team,
+            kind: 'actor',
+            origin: 'system',
+            actorName: 'system',
+            actorVersion: 2,
             id: 'cmd_remove',
             aggregateIndex: 2,
             commandName: 'removeTeamMember',
@@ -435,7 +429,7 @@ describe('Search directory replay after repinning Team', () => {
   );
   const readOffers = (db: Effect.Success<typeof openSearch>) =>
     makeContractReadDb({ db, models: directorySearchV1.models }).findMany(
-      directorySearchV1.subscriptions.directory.teamInvitation,
+      teamInvitationV1,
       { orderBy: { id: 'asc' } },
     );
 

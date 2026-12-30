@@ -14,6 +14,7 @@ export const AggregateSessionLockSchema = Schema.Struct({
     actorName: Schema.String,
     actorVersion: VersionSchema,
   }),
+  serviceModels: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   models: Schema.Record(
     Schema.String,
     Schema.Struct({

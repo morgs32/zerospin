@@ -83,7 +83,6 @@ export const inviteMemberV1 = sdk.makeContract({
         expiresAt: (yield* Clock.currentTimeMillis) + sevenDays,
         status: 'pending',
         respondedByUserId: null,
-        responseActionId: null,
       },
     });
   }),

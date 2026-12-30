@@ -72,6 +72,13 @@ describe('makeIdentity', () => {
     contracts: { send },
   });
 
+  it('requires at least one identity field', () => {
+    expect(() =>
+      // @ts-expect-error An empty declaration cannot identify an Actor.
+      makeIdentity({}),
+    ).toThrow('at least one identity field');
+  });
+
   it('keeps references through spread and preserves model ID validation', () => {
     const model = { name: 'organization', abbreviation: 'org' } as const;
     const moderator = makeIdentity({

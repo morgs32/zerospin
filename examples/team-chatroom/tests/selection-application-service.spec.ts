@@ -1,13 +1,26 @@
 import { assert, describe, expect, it } from '@effect/vitest';
+import { serviceAgentScheduleDbConfig } from '@zerospin/core/agent/agentScheduleDbConfig';
+import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
+import {
+  defineServiceContract,
+  makeContract,
+  whereSource,
+} from '@zerospin/sdk';
+import {
+  makeServiceAgentRelease,
+  makeSystem,
+  makeSystemSpec,
+} from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll, vi } from 'vitest';
@@ -23,6 +36,11 @@ import { applyAggregateSelectionBatch } from '../../../packages/system-worker/sr
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
+import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
+import {
+  teamInvitation,
+  teamInvitationV1,
+} from '../src/zerospin/models/teamInvitationV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
@@ -48,7 +66,6 @@ const source = {
 };
 const key = { systemId: system.name, serviceName: 'users' };
 const current = { ...key, serviceVersion: 1 };
-const { membership, teamInvitation } = directoryUsers.subscriptions.directory;
 const query = makeQueryDbVersion({ models: directoryUsers.models });
 const models: IAnyModels = directoryUsers.models;
 const openUsers = openHarnessDb(
@@ -70,7 +87,6 @@ const invitation = {
   version: 1,
   id: 'inv_bob',
   requestedByUserId: 'alice',
-  responseActionId: null,
   targetEmail: null,
   targetUserId: 'bob',
   role: 'member',
@@ -189,22 +205,22 @@ describe('Users directory history', () => {
               yield* executeQuerySelection({
                 db: inherited,
                 models,
-                selection: query.findMany(membership),
+                selection: query.findMany(membershipV1),
               }),
             ).toEqual([{ aggregateId: 'red', resource: member }]);
             expect(
               yield* executeQuerySelection({
                 db: inherited,
                 models,
-                selection: query.findMany(teamInvitation),
+                selection: query.findMany(teamInvitationV1),
               }),
             ).toEqual([{ aggregateId: 'red', resource: invitation }]);
             expect(
               yield* executeQuerySelection({
                 db: inherited,
                 models,
-                selection: query.findFirst(teamInvitation, {
-                  where: teamInvitation.whereSource({
+                selection: query.findFirst(teamInvitationV1, {
+                  where: whereSource(teamInvitationV1, {
                     aggregateId: 'red',
                     id: 'inv_bob',
                   }),
@@ -217,11 +233,11 @@ describe('Users directory history', () => {
           }
         }
         expect(
-          original.select().from(teamInvitation.drizzleSchema).all(),
+          original.select().from(teamInvitationV1.drizzleSchema).all(),
         ).toMatchObject([{ status: 'revoked' }]);
-        expect(original.select().from(membership.drizzleSchema).all()).toEqual(
-          [],
-        );
+        expect(
+          original.select().from(membershipV1.drizzleSchema).all(),
+        ).toEqual([]);
         for (const row of executed) {
           const replayed = yield* materializeCommandTx(inherited, {
             key: { ...key, serviceVersion: 2 },
@@ -246,7 +262,7 @@ describe('Users directory history', () => {
           yield* executeQuerySelection({
             db: inherited,
             models,
-            selection: query.findMany(teamInvitation),
+            selection: query.findMany(teamInvitationV1),
           }),
         ).toEqual([
           {
@@ -258,9 +274,9 @@ describe('Users directory history', () => {
             },
           },
         ]);
-        expect(inherited.select().from(membership.drizzleSchema).all()).toEqual(
-          [],
-        );
+        expect(
+          inherited.select().from(membershipV1.drizzleSchema).all(),
+        ).toEqual([]);
       }).pipe(
         Effect.provideService(ServiceVersionChains, {
           getRepo: () => Effect.die('Unexpected compacted history read'),
@@ -290,7 +306,7 @@ describe('Users directory history', () => {
           afterApply: executeQuerySelection({
             db: users,
             models,
-            selection: query.findMany(teamInvitation),
+            selection: query.findMany(teamInvitationV1),
           }).pipe(Effect.map(offers => void visible.push(offers))),
         });
         const request = {
@@ -374,6 +390,121 @@ describe('Users directory history', () => {
       ),
   );
 
+  it.effect(
+    'replays Team timestamps into the Users Agent deadline and checkpoint',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openHarnessDb(serviceChainDbConfig);
+        const [binding] = getAggregateSelectionSubscriptions(
+          registered,
+          source,
+        );
+        assert.isDefined(binding);
+        const { executeCommandOutbox, applied } = selectionExecution({
+          db,
+          repo: yield* openUsers,
+          key,
+          serviceRelease: directoryUsers,
+          managedRuntime,
+        });
+        const offer = {
+          ...invitation,
+          createdAt: new Date(10),
+          updatedAt: new Date(20),
+        };
+        yield* applyAggregateSelectionBatch({
+          db,
+          key,
+          registered,
+          executeCommandOutbox,
+          commitWithRecovery: identity,
+          delivery: {
+            source,
+            binding,
+            inputs: [
+              {
+                _tag: 'Initial',
+                sourceIndex: 1,
+                changes: { upserted: [offer], deleted: [] },
+              },
+              {
+                _tag: 'Delta',
+                previousSourceIndex: 1,
+                sourceIndex: 2,
+                changes: {
+                  upserted: [{ ...offer, updatedAt: new Date(40) }],
+                  deleted: [],
+                },
+              },
+            ],
+          },
+        });
+        expect(applied).toHaveLength(2);
+        const remind = makeContract({
+          definition: defineServiceContract('remind'),
+          resource: teamInvitation,
+          version: 1,
+          program: () => Effect.void,
+        });
+        const view = makeAgentViewMaterialization(
+          makeServiceAgentRelease({
+            serviceName: key.serviceName,
+            serviceVersion: 1,
+            agentName: 'invitations',
+            agentVersion: 1,
+            commandSchedules: {
+              remind: {
+                contract: remind,
+                model: teamInvitationV1,
+                fields: ['createdAt', 'updatedAt'],
+                dueAt: ({ row }) =>
+                  row.createdAt.getTime() + row.updatedAt.getTime(),
+              },
+            },
+          }),
+        );
+        const agent = yield* openHarnessDb(serviceAgentScheduleDbConfig);
+        const { materializationHead } = serviceAgentScheduleDbConfig.schema;
+        yield* makeTx('installInvitations')(function* (tx) {
+          yield* Effect.sync(() => view.install(tx, [], null));
+        })(agent);
+        for (const [evaluation, dueAt] of [
+          [applied[0]!, 30],
+          [applied[1]!, 50],
+        ] as const) {
+          const command = { ...evaluation, index: evaluation.serviceIndex };
+          if (command.index === 1) {
+            const refused = yield* Effect.exit(
+              makeTx('rejectUnexpectedTimestamps')(function* (tx) {
+                yield* view.applyEvaluatedCommand({
+                  tx,
+                  command: { ...command, origin: 'system' },
+                });
+              })(agent),
+            );
+            expect(Exit.findErrorOption(refused)).toMatchObject({
+              value: { code: 'replay-current-applied-operation-invalid' },
+            });
+            expect(
+              agent.select().from(materializationHead).get(),
+            ).toBeUndefined();
+          }
+          yield* makeTx('replayInvitation')(function* (tx) {
+            yield* view.applyEvaluatedCommand({ tx, command });
+          })(agent);
+          expect(view.dueCommands(agent, dueAt)).toMatchObject([{ dueAt }]);
+          expect(agent.select().from(materializationHead).get()).toMatchObject({
+            serviceIndex: command.index,
+            dispositionChainHash: command.dispositionChainHash,
+          });
+        }
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: () => Effect.die('Unexpected compacted history read'),
+        }),
+      ),
+  );
+
   it.effect('rolls back the whole selection if a later insert conflicts', () =>
     Effect.gen(function* () {
       const db = yield* openHarnessDb(serviceChainDbConfig);
@@ -421,14 +552,14 @@ describe('Users directory history', () => {
           failure: {
             code: 'operation-unique-conflict',
             extra: {
-              modelName: 'directory_membership',
+              modelName: 'membership',
               operationName: 'create',
             },
           },
         },
       });
-      expect(users.select().from(membership.drizzleSchema).all()).toEqual([]);
-      expect(users.select().from(teamInvitation.drizzleSchema).all()).toEqual(
+      expect(users.select().from(membershipV1.drizzleSchema).all()).toEqual([]);
+      expect(users.select().from(teamInvitationV1.drizzleSchema).all()).toEqual(
         [],
       );
     }).pipe(

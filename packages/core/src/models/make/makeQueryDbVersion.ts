@@ -50,8 +50,8 @@ import {
 } from '../reads/compileReadQuery.ts';
 import type { SelectionDefinitionSchema } from '../SelectionDefinitionSchema.ts';
 import {
+  aggregateSourceModel,
   assertSelectionIdFilter,
-  isAggregateSelectionModel,
 } from '../selectionModels.ts';
 import type { ISelectionQuery } from '../SelectionQuerySchema.ts';
 import type { IAnyModels, IInferEncodedResource, IModel } from '../types.ts';
@@ -86,7 +86,10 @@ class ReadDescription<
     if (!isPlainObject(options)) {
       throw new Error('Read options must be a plain object');
     }
-    if (isAggregateSelectionModel(model) && 'where' in options) {
+    if (
+      aggregateSourceModel(db.models, model.modelName) &&
+      'where' in options
+    ) {
       validateSelectionFields(db, db.config.relations[model.modelName]!, {
         where: options.where,
       });
@@ -141,10 +144,13 @@ export function isProjectionDescription(
   );
 }
 
+type ISelectionIdFilter = { name: string; filter: unknown };
+
 function validateSelectionFields(
   db: IAnyQueryDbVersion,
   table: TableRelationalConfig,
   config: true | { where?: unknown; orderBy?: unknown },
+  idFilters?: ISelectionIdFilter[],
 ): void {
   if (config === true) return;
   const fields = getColumns(table.table);
@@ -163,11 +169,17 @@ function validateSelectionFields(
     Schema.Record(Schema.String, Schema.Unknown),
   )(config.where);
   mapValues(where, (value, field) => {
-    if (field === 'id') assertSelectionIdFilter(db.models[table.name], value);
+    if (field === 'id') {
+      idFilters?.push({ name: table.name, filter: value });
+      assertSelectionIdFilter(
+        aggregateSourceModel(db.models, table.name),
+        value,
+      );
+    }
     if (field === 'RAW' || Object.hasOwn(fields, field)) return;
     if (field === 'AND' || field === 'OR' || field === 'NOT') {
       for (const branch of Array.isArray(value) ? value : [value]) {
-        validateSelectionFields(db, table, { where: branch });
+        validateSelectionFields(db, table, { where: branch }, idFilters);
       }
       return;
     }
@@ -178,7 +190,7 @@ function validateSelectionFields(
       throw new Error(`Unknown selection filter ${table.name}.${field}`);
     }
     if (typeof value === 'object' && value !== null) {
-      validateSelectionFields(db, relatedTable, { where: value });
+      validateSelectionFields(db, relatedTable, { where: value }, idFilters);
     }
   });
 }
@@ -416,7 +428,7 @@ export function prepareReadQuery<RESULT>(
         mapper
           ? values =>
               aggregateSelectionResult(
-                description.model,
+                aggregateSourceModel(models, description.model.modelName),
                 mapper(values),
                 'columns' in description.options,
               )
@@ -433,6 +445,7 @@ function projectionTable(
   description: IProjectionDescription,
   db: IAnyQueryDbVersion,
   key: string,
+  idFilters: ISelectionIdFilter[],
 ) {
   if (
     !isProjectionDescription(description) ||
@@ -444,7 +457,7 @@ function projectionTable(
     );
   }
   const table = db.config.relations[key]!;
-  validateSelectionFields(db, table, description.options);
+  validateSelectionFields(db, table, description.options, idFilters);
   return table;
 }
 
@@ -456,7 +469,10 @@ export function captureProjectionSource(
   identity?: IClaimsSchema,
 ) {
   const model = description.model;
-  const table = projectionTable(description, db, key);
+  // An Actor can be authored before the consuming Service is known. Retain
+  // the captured predicates across upgrades, independent of later option edits.
+  const idFilters: ISelectionIdFilter[] = [];
+  const table = projectionTable(description, db, key, idFilters);
   const snapshot = snapshotSelectionCallbacks({
     config: description.options,
     schema: db.config.relations,
@@ -546,6 +562,11 @@ export function captureProjectionSource(
     models: db.models,
     definition: selectionDefinition,
     query: definition,
+    validateIdFilters(models: IAnyModels) {
+      for (const { name, filter } of idFilters) {
+        assertSelectionIdFilter(aggregateSourceModel(models, name), filter);
+      }
+    },
     bind,
     all(db: Pick<IDb, '_'>, identity: Readonly<Record<string, string>>) {
       const rows = db._.session
@@ -613,9 +634,10 @@ type IFindRead<M extends IAnyModels, MODE extends 'first' | 'many'> = <
       : IPortableOptions<M, MODEL, Q>),
 ) => [IReadShapeOptions<Q>] extends [never]
   ? MODE extends 'many'
-    ? IProjectionDescription<MODEL, true>
+    ? IProjectionDescription<M[IModelName<M, MODEL>], true>
     : ReadDescription<
-        IReadRow<MODEL, MODEL['table']['codec']['Type']> | undefined
+        | IReadRow<M[IModelName<M, MODEL>], MODEL['table']['codec']['Type']>
+        | undefined
       >
   : ReadDescription<
       MODE extends 'many'
@@ -636,7 +658,7 @@ export type IQueryDbVersion<M extends IAnyModels = IAnyModels> = Readonly<{
         never
       >,
   ) => IProjectionDescription<
-    MODEL,
+    M[IModelName<M, MODEL>],
     Q extends IPortableOptions<M, MODEL, Q> ? true : false
   >) &
     IFindRead<M, 'many'>;
@@ -658,7 +680,9 @@ export function makeQueryDbVersion<const M extends IAnyModels>(props: {
   models: M;
 }): IQueryDbVersion<M> {
   const { models: declaredModels } = props;
-  const models = Object.freeze({ ...declaredModels });
+  const models = Object.isFrozen(declaredModels)
+    ? declaredModels
+    : Object.freeze({ ...declaredModels });
   // An Actor can query a child without including the parent in its query graph.
   const config = makeResourceDbConfig({ models, projected: true });
   const encoders = new Map<Column, Column['mapToDriverValue']>();
@@ -711,6 +735,7 @@ export type ISelection<
   readonly models: IAnyModels;
   readonly definition: typeof SelectionDefinitionSchema.Type;
   readonly query: ISelectionQuery;
+  validateIdFilters(models: IAnyModels): void;
   bind(identity: Readonly<Record<string, unknown>>): Query;
   all(db: Pick<IDb, '_'>, identity: IDENTITY): IInferEncodedResource<MODEL>[];
 };

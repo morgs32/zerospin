@@ -8,7 +8,7 @@ order: 5
 
 A versioned Actor selects data and can grant commands on one Aggregate or Service release. Register the Actor in the release’s `actors` map. Reserve `actors.system` for trusted commands. It has its own version, selections, contracts and guards. It never authenticates or opens a Session.
 
-For an authenticated Actor, share a pure identity declaration with the Session and the command payload.
+Use `makeIdentity` to declare at least one required field. Share the declaration between the authenticated Actor, its Session and any command payloads that use those fields.
 
 ```ts
 export const chatIdentity = makeIdentity({ userId: primitives.text() });
@@ -24,12 +24,12 @@ Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-o
 
 ## Publish to other releases
 
-We recommend the `*Publisher` suffix for Aggregate and Service Actors that other releases subscribe to. Name the Actor for what it publishes and the consumer’s namespace for the data it receives. Zerospin does not enforce the suffix.
+We recommend the `*Publisher` suffix for Aggregate and Service Actors that publish selections. The suffix is optional. The subscribing release must use the Actor’s exact name as its subscription key.
 
-| Source release | Registered Actor                | Consumer     | Subscription namespace          |
-| -------------- | ------------------------------- | ------------ | ------------------------------- |
-| Team           | `actors.invitationPublisher`    | Users        | `subscriptions.teamInvitations` |
-| Users          | `actors.memberProfilePublisher` | Organization | `subscriptions.profiles`        |
+| Source release | Registered Actor                | Consumer     | Subscription key                       |
+| -------------- | ------------------------------- | ------------ | -------------------------------------- |
+| Team           | `actors.invitationPublisher`    | Users        | `subscriptions.invitationPublisher`    |
+| Users          | `actors.memberProfilePublisher` | Organization | `subscriptions.memberProfilePublisher` |
 
 Set `subscribable: true` on the Aggregate or Service Actor to [publish its selection](/reference/sdk#actor-subscriptions). The consumer pins the exact source release and Actor in the same System. A publisher has no user identity, Session or command authority and cannot be called through the direct or credential APIs.
 
@@ -38,8 +38,8 @@ An Aggregate publisher shares the selected rows from every instance with any sub
 [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) separates three decisions.
 
 1. Team’s `invitationPublisher@1` publishes every invitation. It has no signed-in recipient to check.
-2. The authenticated `account@1` Actor on Users selects invitations addressed to the user, invitations they answered and pending offers matching one of their verified email addresses. This selection controls the inbox and scopes the invitation reads in `respondToInvitation@1`.
-3. The caller chooses a Team and invitation from the inbox. Those IDs [address the offer](/reference/sdk#read-an-aggregate-subscription). The Actor binds `userId` from verified identity. Team’s `applyInvitationAction@1` checks the recipient, status and expiry against the current invitation before granting membership.
+2. The authenticated `account@1` Actor on Users selects invitations addressed to the user, invitations they answered and pending offers matching one of their verified email addresses. The inbox reads this selection.
+3. The [Team invitee Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/inviteeV1.ts) binds `userId` from verified identity. Its Session exposes no Team models. For pending email invitations, `authorize` checks Clerk and records only matching invitation IDs as private access facts. Both response guards require a pending, unexpired invitation addressed to this user ID or included in those verified IDs. If the lookup fails, the guard asks email invitees to retry and still allows matching user IDs. A stale inbox entry cannot grant membership.
 
 In the [reverse direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), a Service publisher can expose a limited set of fields. Its selection can bind `sql.placeholder('aggregateId')` to the verified subscribing Aggregate instance. Neither direction needs a user token for background delivery.
 

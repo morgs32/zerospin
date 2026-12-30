@@ -1,7 +1,14 @@
 import { isEqual, mapValues } from 'es-toolkit';
 
 import { checkDistinctAuthoredNames } from '../../../declaration/AuthoredNameSchema.ts';
+import type { ISubscriptionGroups } from '../../../models/selectionModels.ts';
 import type { ISystem } from '../../types.ts';
+
+// Branches inherit physical rows. A rebuild is required before a table
+// changes between an owned model and a selection, or between source Actors.
+function subscriptionBindings(groups: ISubscriptionGroups) {
+  return mapValues(groups, group => Object.keys(group).sort());
+}
 
 /** Validate owner registry keys against the authored release identities. */
 export function validateReleaseRegistries(system: ISystem): void {
@@ -51,6 +58,17 @@ export function validateReleaseRegistries(system: ISystem): void {
       }
       const branchRelease =
         branchFrom && serviceRegistry.releases[branchFrom.version];
+      if (
+        branchRelease &&
+        !isEqual(
+          subscriptionBindings(serviceRelease.subscriptions),
+          subscriptionBindings(branchRelease.subscriptions),
+        )
+      ) {
+        throw new Error(
+          `Service ${serviceName}@${serviceVersion} requires rebuildFrom to change subscribed models`,
+        );
+      }
       if (
         branchRelease !== undefined &&
         !isEqual(
@@ -110,6 +128,17 @@ export function validateReleaseRegistries(system: ISystem): void {
         }
         const branchRelease =
           branchFrom && aggregateRegistry.releases[branchFrom.version];
+        if (
+          branchRelease &&
+          !isEqual(
+            subscriptionBindings(aggregateRelease.subscriptions),
+            subscriptionBindings(branchRelease.subscriptions),
+          )
+        ) {
+          throw new Error(
+            `Aggregate ${aggregateName}@${aggregateVersion} requires rebuildFrom to change subscribed models`,
+          );
+        }
         if (
           branchRelease !== undefined &&
           !isEqual(

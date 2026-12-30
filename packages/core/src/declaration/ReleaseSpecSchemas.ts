@@ -436,11 +436,12 @@ export const ReleaseSpecSchema = Schema.Union([
       );
       if (valid !== true) return valid;
     }
-    return checkSubscriptionGrants(
+    const writers = checkSubscriptionGrants(
       release,
       Object.values(spec.actors),
       spec.contracts,
     );
+    return typeof writers === 'string' ? writers : true;
   }),
   Schema.makeFilter(spec =>
     checkExtensionSources(

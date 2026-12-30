@@ -20,11 +20,14 @@ export function isIdentityField(value: unknown): value is IIdentityField {
 
 /** Each declaration owns its field, even when two properties use the same descriptor. */
 export function makeIdentity<const SHAPE extends IShape>(
-  shape: SHAPE,
+  shape: keyof SHAPE extends never ? never : SHAPE,
 ): {
   readonly [K in keyof SHAPE]: IIdentityField<SHAPE[K]>;
 };
 export function makeIdentity(shape: IShape) {
+  if (Object.keys(shape).length === 0) {
+    throw new Error('Declare at least one identity field');
+  }
   return Object.freeze(
     mapValues(shape, (field, key) => {
       if (isIdentityField(field)) return field;

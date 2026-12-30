@@ -89,7 +89,7 @@ it('enrolls a new Team once for each executable Service even when the catalog om
     serviceVersion: 1,
     actorName: 'invitationPublisher',
     actorVersion: 1,
-    namespace: 'teamInvitations',
+    namespace: 'invitationPublisher',
   };
   await runInDurableObject(catalog, async (repo, { storage }) => {
     // Inspect the durable work before the registration alarm can deliver it.
@@ -135,10 +135,10 @@ it('keeps Search pinned when a later catalog adds it to an unchanged Team select
         {
           status: 'dependency',
           source: team,
-          caller: 'invitationPublisher.teamInvitations',
+          caller: 'invitationPublisher',
           binding: 'command',
           release: search,
-          contractName: 'importSelection_teamInvitations',
+          contractName: 'importSelection_invitationPublisher',
           contractVersion: 1,
         },
       ],

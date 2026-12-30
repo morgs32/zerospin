@@ -26,7 +26,7 @@ import type { IDbConfig, ITx } from '../drizzle/types.ts';
 import type { IInferAttributesSchema } from '../models/types.ts';
 
 import { getResourceRow } from './getResourceRow.ts';
-import { operationCodecs } from './operationCodecs.ts';
+import { boundOperationCodecs } from './operationCodecs.ts';
 import type { IAnyOperation, IAppliedOperation } from './types.ts';
 
 interface IOperationApplicationProps<CONFIG extends IDbConfig> {
@@ -122,7 +122,7 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             indexes: [],
           });
     const { model, operationName, resourceId } = operation;
-    const codecs = operationCodecs(model);
+    const codecs = boundOperationCodecs(operation);
     const changes = rowChanges(tx);
     const tableName = physicalTableName ?? model.modelName;
     if (operation.modelVersion !== model.version) {

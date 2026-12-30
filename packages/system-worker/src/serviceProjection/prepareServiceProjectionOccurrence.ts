@@ -1,4 +1,5 @@
 import { prepareBoundReplayAppliedOperation } from '@zerospin/core/contracts/prepareReplayAppliedOperation';
+import { aggregateSourceModel } from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -57,6 +58,9 @@ export const prepareServiceProjectionOccurrence = makeFn(
     const operation = yield* prepareBoundReplayAppliedOperation({
       model,
       operation: output,
+      preserveSourceTime: Boolean(
+        aggregateSourceModel(serviceRelease.models, model.modelName),
+      ),
     });
     operations.push({
       operation,

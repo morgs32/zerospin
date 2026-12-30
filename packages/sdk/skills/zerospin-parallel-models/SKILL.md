@@ -68,24 +68,29 @@ model write.
 
 For either subscription direction, set `subscribable: true` on the publishing
 Actor in `makeActor` or `upgradeActor`. Later Actor versions inherit the opt-in.
-Use a `*Publisher` name and declare `exposedModels` and `selections` without a
-Session, authentication, authorization, guards or grants. Aggregate publishers
-must expose the exact source model objects. Service publishers can use
-`makeLimitedModel` to expose fewer fields. On a consuming Service,
-declare `subscriptions: { organizations: { aggregate: organizationAggregate, version: 3, actor: directoryPublisherV1 } }`.
-On a consuming Aggregate, use
-`subscriptions: { profiles: { service: usersService, version: 1, actor: memberProfilePublisherV1 } }`.
-Use the exact source definition and standalone Actor registered on that release.
-The framework binds the subscribing Aggregate ID for Service selections.
+Declare `exposedModels` and `selections` without a Session, authentication,
+authorization, guards or grants. Aggregate publishers must expose the exact
+source model objects. Service publishers can use `makeLimitedModel` to expose
+fewer fields. The framework binds the subscribing Aggregate ID for Service
+selections.
 
-Each namespace exposes every selected model in the Actor’s `exposedModels`.
-Use `release.subscriptions.profiles.profile` for a read-only profile model.
-For browser-safe sharing, call `sdk.serviceSelectionModels('profiles', exposedModels)`
-or `sdk.aggregateSelectionModels('organizations', exposedModels)` with the
-same exposed model declarations. Keep user authentication and authorization
-on the consuming Actor. Only the consuming release’s generated command
-applies or replays the admitted input. Keep business decisions such as
-accepting an invitation in explicit contracts.
+Key each subscription by the publishing Actor’s exact name and pin the source
+definition, release version and registered Actor. A consuming Service can use
+`subscriptions: { invitationPublisher: { aggregate: team, version: 2, actor: invitationPublisherV1 } }`.
+A consuming Aggregate can use
+`subscriptions: { memberProfilePublisher: { service: users, version: 1, actor: memberProfilePublisherV1 } }`.
+Each model name must be unique across owned and subscribed models.
+
+Import the exposed model directly in contracts, Actors, queries and Sessions.
+For a limited exposure, use the limited declaration. Keep executable Actor
+and release imports out of the browser. List only owned models in the release’s
+`models` input. An Aggregate Session lists models from Service subscriptions
+under `serviceModels`. A Service Session lists Aggregate subscriptions under
+`aggregateModels`. Address each such row with
+`sdk.whereSource(model, { aggregateId, id })`. Only the consuming release’s
+generated System command can update subscribed rows.
+Use the consuming Actor for user authentication and authorization. Keep
+business decisions such as accepting an invitation in explicit contracts.
 
 For cross-owner actions, an ordinary program or recorded continuation may record
 `makeCommandOperation({ destination: { service: ownerDefinition, version }, contract })`

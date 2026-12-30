@@ -17,6 +17,7 @@ import type { IModel, IPortableModelOperation } from '../models/types.ts';
 import type { ICreateOperation } from './createOperation.ts';
 import type { IDeleteOperation } from './deleteOperation.ts';
 import type { IMoveOperation } from './moveOperation.ts';
+import type { IAnyOperation } from './types.ts';
 import type { IUpdateOperation } from './updateOperation.ts';
 
 export type IModelOperationSchemas<MODEL extends IModel> = Readonly<{
@@ -55,7 +56,12 @@ const codecsByModel = new WeakMap<
   ReturnType<typeof makeOperationCodecs>
 >();
 
-function makeOperationCodecs(model: IModel) {
+const importCodecs = new WeakMap<
+  IModel,
+  ReturnType<typeof makeOperationCodecs>
+>();
+
+function makeOperationCodecs(model: IModel, preserveSourceTime: boolean) {
   const attributes = makeShapeCodecs(model.attributes);
   const resource = makeShapeCodecs(model.propertiesShape);
   const rowPatch = Schema.Struct(
@@ -64,7 +70,7 @@ function makeOperationCodecs(model: IModel) {
     ),
   );
   const create = Schema.fromJsonString(
-    'aggregateSource' in model
+    preserveSourceTime
       ? Schema.Struct({
           attributes: attributes.portableCompleteCodec,
           sourceTime: SourceTimeSchema,
@@ -72,7 +78,7 @@ function makeOperationCodecs(model: IModel) {
       : Schema.Struct({ attributes: attributes.portableCompleteCodec }),
   );
   const update = Schema.fromJsonString(
-    'aggregateSource' in model
+    preserveSourceTime
       ? Schema.Struct({
           attributes: attributes.portablePatchCodec,
           sourceTime: SourceTimeSchema,
@@ -270,20 +276,30 @@ function validateMoveValues(
   return true;
 }
 
-/** Retain one codec set for each exact completed immutable model version. */
+// The command's operation leaf has already checked whether sourceTime is allowed.
+export function boundOperationCodecs(operation: IAnyOperation) {
+  return operationCodecs(operation.model, 'sourceTime' in operation.body);
+}
+
+/** Only Aggregate imports require the source timestamps in their stored operations. */
 export function operationCodecs<MODEL extends IModel>(
   model: MODEL,
+  preserveSourceTime?: boolean,
 ): Omit<ReturnType<typeof makeOperationCodecs>, 'operations'> & {
   readonly operations: IModelOperationSchemas<MODEL>;
 };
-export function operationCodecs(model: IModel): unknown {
+export function operationCodecs(
+  model: IModel,
+  preserveSourceTime = false,
+): unknown {
+  const cache = preserveSourceTime ? importCodecs : codecsByModel;
   if (!isModel(model)) {
     throw new Error('Operation codecs require a completed Model version');
   }
-  let codecs = codecsByModel.get(model);
+  let codecs = cache.get(model);
   if (codecs === undefined) {
-    codecs = makeOperationCodecs(model);
-    codecsByModel.set(model, codecs);
+    codecs = makeOperationCodecs(model, preserveSourceTime);
+    cache.set(model, codecs);
   }
   return codecs;
 }

@@ -11,17 +11,14 @@ import {
 } from '../actor/isSubscriptionActor.ts';
 import { isAggregateDefinition } from '../aggregate/defineAggregate.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
+import { assertNoSubscribedWrites } from '../contracts/assertOperationsUseModels.ts';
 import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
-import { getOperationLeaves } from '../contracts/operationSchema.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
 import {
   isSelectionCommand,
   selectionCommandName,
 } from '../models/selectionInput.ts';
-import {
-  selectionSource,
-  type INamespaces,
-} from '../models/selectionModels.ts';
+import { type ISubscriptionGroups } from '../models/selectionModels.ts';
 import type { IAnyModels, IModel } from '../models/types.ts';
 import { isServiceDefinition } from '../service/defineService.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
@@ -84,11 +81,17 @@ export function bindSubscriptions(
       | typeof AggregateSubscriptionSchema.Type
     >
   >,
-  select: (namespace: string, models: IAnyModels) => IAnyModels,
 ) {
   return Object.freeze(
     mapValues(sources, ({ actor }, name) => {
-      if (isSubscriptionActor(actor)) return select(name, actor.exposedModels);
+      if (isSubscriptionActor(actor)) {
+        if (name !== actor.name) {
+          throw new Error(
+            `Subscription key ${name} must match Actor ${actor.name}`,
+          );
+        }
+        return Object.freeze({ ...actor.exposedModels });
+      }
       if (!isBackgroundActor(actor)) {
         throw new Error(
           `Subscription ${name} requires a read-only Actor without user authentication`,
@@ -101,17 +104,26 @@ export function bindSubscriptions(
   );
 }
 
-export function subscriptionModels(subscriptions: INamespaces) {
+export function subscriptionModels(subscriptions: ISubscriptionGroups) {
   const models: Record<string, IModel> = Object.create(null);
-  mapValues(subscriptions, namespace => {
-    mapValues(namespace, model => {
+  const names = new Set<string>();
+  mapValues(subscriptions, (group, actor) => {
+    mapValues(group, (model, key) => {
+      if (key !== model.modelName) {
+        throw new Error(
+          `Expected a canonical exposed model for ${actor}.${key}`,
+        );
+      }
+      if (names.has(key.toLowerCase())) {
+        throw new Error(`Duplicate subscribed model ${key}`);
+      }
+      names.add(key.toLowerCase());
       models[model.modelName] = model;
     });
   });
   return models;
 }
 
-/** A different descriptor for the same table must not bypass the write guard. */
 export function validateSubscriptionModels(props: {
   owned: IAnyModels;
   selected: IAnyModels;
@@ -124,25 +136,21 @@ export function validateSubscriptionModels(props: {
       throw new Error(`Subscription reserves command ${name}`);
     }
   }
+  const names = new Set(Object.keys(selected).map(name => name.toLowerCase()));
   mapValues(owned, (model, name) => {
-    if (selectionSource(model) || Object.hasOwn(selected, name)) {
+    if (
+      names.has(name.toLowerCase()) ||
+      names.has(model.modelName.toLowerCase())
+    ) {
       throw new Error(
         `Subscribed model ${name} cannot be owned by the consuming release`,
       );
     }
   });
-  for (const declaration of [
-    ...Object.values(contracts),
-    ...Object.values(extensions),
-  ]) {
-    for (const operation of getOperationLeaves(declaration.operations)) {
-      if (!('model' in operation)) continue;
-      const { model } = operation;
-      if (selectionSource(model) || Object.hasOwn(selected, model.modelName)) {
-        throw new Error(`Subscribed model ${model.modelName} is read-only`);
-      }
-    }
-  }
+  assertNoSubscribedWrites(
+    [...Object.values(contracts), ...Object.values(extensions)],
+    names,
+  );
 }
 
 // A successor replays commands from its predecessor only while the entire

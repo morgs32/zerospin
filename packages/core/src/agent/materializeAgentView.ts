@@ -5,9 +5,9 @@ import * as Schema from 'effect/Schema';
 import { mapValues, pick } from 'es-toolkit';
 
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
-import { operationCodecs } from '../contracts/operationCodecs.ts';
+import { boundOperationCodecs } from '../contracts/operationCodecs.ts';
 import { prepareBoundReplayAppliedOperation } from '../contracts/prepareReplayAppliedOperation.ts';
-import type { IEncodedOperation } from '../contracts/types.ts';
+import type { IEncodedOperation, IServiceCommand } from '../contracts/types.ts';
 import { makeDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IDb, ITx } from '../drizzle/types.ts';
 import type { IEncodedResourceShape, IRef } from '../models/types.ts';
@@ -38,6 +38,7 @@ type IProjectedResource = Pick<
 type IModelOutput = Omit<IEncodedOperation, 'commandId'>;
 type IAgentEvaluation = IAgentCheckpoint &
   Readonly<{
+    origin?: Extract<IServiceCommand, { origin: string }>['origin'];
     outcome: ICommandOutcome;
     operations: readonly (
       | IModelOutput
@@ -161,8 +162,13 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
   }
 
   const applyProjectedOperation = Effect.fn('Agent.applyProjectedOperation')(
-    function* (props: { tx: ITx; output: IModelOutput; finalizedAt: Date }) {
-      const { tx, output, finalizedAt } = props;
+    function* (props: {
+      tx: ITx;
+      output: IModelOutput;
+      finalizedAt: Date;
+      preserveSourceTime: boolean;
+    }) {
+      const { tx, output, finalizedAt, preserveSourceTime } = props;
       const { modelName, resourceId } = output;
       const projection = projections.get(modelName);
       if (!projection) return false;
@@ -170,6 +176,7 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
       const operation = yield* prepareBoundReplayAppliedOperation({
         model,
         operation: output,
+        preserveSourceTime,
       });
       const matchesResourceId = eq(table.id!, resourceId);
       if (operation.operationName === 'delete') {
@@ -189,24 +196,27 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
           ? { [operation.body.property]: operation.body.nextId }
           : operation.body.attributes;
       const patch = yield* Schema.encodeUnknownEffect(
-        operationCodecs(model).rowPatch,
+        boundOperationCodecs(operation).rowPatch,
       )(attributes).pipe(
         mapParseError({
           code: 'failed-to-encode-update-attributes',
           prefix: 'Invalid Agent projection attributes',
         }),
       );
-      const row: Record<string, unknown> = { ...patch, updatedAt: finalizedAt };
+      const row: Record<string, unknown> = {
+        ...patch,
+        updatedAt: finalizedAt,
+        ...(operation.operationName === 'create'
+          ? { id: resourceId, createdAt: finalizedAt }
+          : {}),
+        ...('sourceTime' in operation.body ? operation.body.sourceTime : {}),
+      };
+      const values = pick(row, fields);
       if (operation.operationName === 'create') {
-        row.id = resourceId;
-        row.createdAt = finalizedAt;
-        tx.insert(table)
-          .values(validate(pick(row, fields)))
-          .run();
+        tx.insert(table).values(validate(values)).run();
         return true;
       }
 
-      const values = pick(row, fields);
       if (Object.keys(values).length === 0) return false;
       const changed = tx
         .update(table)
@@ -227,7 +237,11 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
   const applyEvaluatedCommand = Effect.fn('Agent.applyEvaluatedCommand')(
     function* (props: { tx: ITx; command: IAgentEvaluation }) {
       const { tx, command } = props;
-      const { operations, outcome } = command;
+      const { operations, outcome, origin } = command;
+      // Agent Workers receive the published evaluation without its owner
+      // executable. Only a Service selection imports Aggregate timestamps.
+      const preserveSourceTime =
+        'serviceVersion' in agent && origin === 'selection';
       const touched = new Map<string, Set<string>>();
       let previousIndex = -1;
       for (const output of operations) {
@@ -243,6 +257,7 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
           tx,
           output,
           finalizedAt: outcome.finalizedAt,
+          preserveSourceTime,
         });
         if (!changed) continue;
         const ids = touched.get(output.modelName) ?? new Set<string>();

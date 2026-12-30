@@ -7,8 +7,12 @@ export function makeAggregateSessionSpec(
     IAggregateSessionDefinition,
     'systemName' | 'identityBindings'
   >,
+  storageModels = definition.models,
 ) {
-  const aggregateSessionLock = makeAggregateSessionLock(definition);
+  const aggregateSessionLock = makeAggregateSessionLock(
+    definition,
+    storageModels,
+  );
   const modelNames: readonly string[] = definition.modelNames.toSorted();
 
   return {

@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { VersionSchema } from '../declaration/VersionSchema.ts';
+import { aggregateSourceModel } from '../models/selectionModels.ts';
 import type { IAnyModels, IModel } from '../models/types.ts';
 
 import { operationCodecs } from './operationCodecs.ts';
@@ -25,9 +26,13 @@ const ReplayOperationSchema = Schema.Struct({
 /** The receiving owner already guarantees the exact model binding. */
 export const prepareBoundReplayAppliedOperation = Effect.fn(
   'prepareBoundReplayAppliedOperation',
-)(function* (props: { operation: IReplayOperation; model: IModel }) {
-  const { operation, model } = props;
-  const codecs = operationCodecs(model).operations;
+)(function* (props: {
+  operation: IReplayOperation;
+  model: IModel;
+  preserveSourceTime: boolean;
+}) {
+  const { operation, model, preserveSourceTime } = props;
+  const codecs = operationCodecs(model, preserveSourceTime).operations;
   return yield* Schema.decodeUnknownEffect(
     Schema.Union([codecs.create, codecs.update, codecs.delete, codecs.move]),
   )(
@@ -75,5 +80,8 @@ export const prepareReplayAppliedOperation = Effect.fn(
   return yield* prepareBoundReplayAppliedOperation({
     operation,
     model,
+    preserveSourceTime: Boolean(
+      aggregateSourceModel(controller.models, model.modelName),
+    ),
   });
 });

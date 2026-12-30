@@ -49,6 +49,12 @@ For a Service, `ServiceChain` reserves the initialization prefix when it enrolls
 
 For an Actor command, `AggregateVersionRepo` and `ServiceVersionRepo` reuse the admitted identity and claims and the original execution-time access decision. Replay never calls `authenticate` or `authorize`. An original `ActorAccessDenied` remains a denial with zero operations. A guard refusal can change because the receiving Actor runs its own guard with the recorded access facts.
 
+Even identical guards can produce different outcomes when they read different local rows. Suppose Acme V1 and V3 are releases of the same Organization Aggregate and [subscribe to different Users releases](/handbook/system-runtime#change-a-release-pin). A member chooses their first username after both subscriptions are active.
+
+1. At `aggregateIndex` 81, Acme V1 imports the member’s profile from Users V1.
+2. At 82, the member calls `sendMessage` on Acme V1. The guard finds the username, so V1 creates the message. Acme V3 replays the same command at 82, finds no username yet and records `username-required`.
+3. At 83, Acme V3 imports the profile from Users V2. The username is now available for future sends. Both releases keep their own `outcome` for 82.
+
 The receiving Actor, including `system`, must have an active or [deprecated grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant). Its selections still limit shared reads and writes after Session exposure ends. An extension runs only if the source also declared one. After grant removal, a valid command records `aggregate-contract-unsupported` or `service-contract-unsupported` with zero operations and advances the checkpoint, even when another Actor still grants the command. A rebuild can therefore omit rows a branch inherited through its inclusive checkpoint.
 
 ### Adapt historical Actor commands
@@ -63,9 +69,9 @@ A fact such as an organization ID may never have been recorded. If an adapter re
 
 The VersionRepo keeps each pending page until its VersionChain acknowledges publication. The VersionChain compares old positions for exact equality and requires a contiguous new suffix.
 
-**Aggregate publication** goes directly to `AggregateVersionArchive`. Each Archive commits the evaluated commands and their lookup entries together. Original Session pushes are indexed by Node and push index. Session and direct submissions are indexed by Actor name, full verified identity and Aggregate position.
+**Aggregate publication** goes directly to `AggregateVersionArchive`. Each Archive commits evaluated commands and the `nodePushes` lookup in one transaction. Only original Session pushes on the addressed release get a lookup entry. Each entry maps `(nodeId, pushIndex)` to the command’s `aggregateIndex`. The complete `outcome` stays on the evaluated command.
 
-`AggregateVersionChain.appendEvaluatedCommands` validates the page and waits for each Archive acknowledgement. It then commits the published head and both directories in one transaction with recovery armed. One directory records the first and last push index for each Node in each Archive. The other lists Archives containing each Actor identity’s submissions. The directories follow the actual boundaries after rollover. A crash can leave durable rows above the published head. Readers cannot see them until a successful retry advances the head.
+`AggregateVersionChain.appendEvaluatedCommands` validates the page and waits for each Archive acknowledgement. It then commits the published head and the `nodePushArchives` directory in one transaction with recovery armed. The directory records each Node’s first and last push index in each Archive, using the actual boundaries after rollover. A crash can leave durable rows above the published head. Readers cannot see them until a successful retry advances the head.
 
 For example, suppose a phone has applied results through push 50. `readPushResolutions` uses the phone’s producer binding to look up pushes 51–52 in one Archive and 53–55 in another. If the requested Aggregate checkpoint falls between pushes 54 and 55, the read stops at 54. A failed push can supply a result even when the [Actor selection](/handbook/selected-views) stayed the same. Direct submissions and evaluations inherited or replayed on another release cannot resolve the phone’s pushes.
 

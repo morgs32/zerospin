@@ -1,6 +1,7 @@
 import { encodeShape } from '@zerospin/shapes';
-import { isEqual, mapValues, pick } from 'es-toolkit';
+import { isEqual } from 'es-toolkit';
 
+import { checkSubscriptionPublishers } from '../actor/isSubscriptionActor.ts';
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import type { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
 import {
@@ -8,36 +9,22 @@ import {
   selectionCommandName,
   selectionCommandPayload,
 } from '../models/selectionInput.ts';
-import type { IModelSpec } from '../models/types.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 
 import type { IActorSpec } from './ReleaseSpecSchemas.ts';
 
-export function matchesSelectedModel(source: IModelSpec, selected: IModelSpec) {
-  const { abbreviation, attributesShape, propertiesShape } = source;
-  const framework = pick(propertiesShape, [
-    'id',
-    'modelName',
-    'version',
-    'createdAt',
-    'updatedAt',
-  ]);
-  const attributes = mapValues(attributesShape, descriptor => {
-    const column = { ...descriptor, unique: false };
-    if ('references' in column) delete column.references;
-    return column;
-  });
-  return (
-    source.version === selected.version &&
-    abbreviation === selected.abbreviation &&
-    isEqual(Object.keys(attributes).sort(), selected.attributes) &&
-    isEqual(selected.attributesShape, attributes) &&
-    isEqual(selected.propertiesShape, { ...framework, ...attributes }) &&
-    selected.indexes.length === 0
+export function checkSubscriptionKeys(
+  subscriptions: Readonly<Record<string, { actorName: string }>>,
+) {
+  const key = Object.keys(subscriptions).find(
+    name => name !== subscriptions[name]?.actorName,
   );
+  return key === undefined
+    ? true
+    : `Subscription key ${key} must match Actor ${subscriptions[key]!.actorName}`;
 }
 
-/** Only the generated System grant can write the models in one namespace. */
+/** Each subscribed model has exactly one writer, its Actor's generated System command. */
 export function checkSubscriptionGrants(
   release: IServiceSpec | IAggregateSpec,
   actors: readonly IActorSpec[],
@@ -47,9 +34,11 @@ export function checkSubscriptionGrants(
 ) {
   const system = actors.find(actor => actor.name === 'system');
   const writers = new Map<string, string>();
+  // SQLite resolves table names case-insensitively even for quoted identifiers.
+  const subscribedTables = new Set<string>();
   const grants = new Set<string>();
-  for (const namespace of Object.keys(release.subscriptions ?? {})) {
-    const command = selectionCommandName(namespace);
+  for (const actorName of Object.keys(release.subscriptions ?? {})) {
+    const command = selectionCommandName(actorName);
     grants.add(command);
     const version = release.contracts[command];
     const contract =
@@ -76,11 +65,14 @@ export function checkSubscriptionGrants(
           operation.model.version !== release.models[operation.model.modelName],
       )
     ) {
-      return `Subscription ${namespace} requires its generated System grant`;
+      return `Subscription ${actorName} requires its generated System grant`;
     }
     for (const name of Object.keys(contract.models)) {
+      const table = name.toLowerCase();
+      if (subscribedTables.has(table)) {
+        return `Duplicate subscribed model ${name}`;
+      }
       if (
-        !name.startsWith(`${namespace}_`) ||
         !isEqual(
           contract.operations
             .filter(
@@ -92,9 +84,15 @@ export function checkSubscriptionGrants(
           ['create', 'delete', 'update'],
         )
       ) {
-        return `Subscription ${namespace} requires its generated System grant`;
+        return `Subscription ${actorName} requires its generated System grant`;
       }
+      subscribedTables.add(table);
       writers.set(name, command);
+    }
+  }
+  for (const name of Object.keys(release.models)) {
+    if (subscribedTables.has(name.toLowerCase()) && !writers.has(name)) {
+      return `Subscribed model ${name} cannot be owned by the consuming release`;
     }
   }
   for (const command of Object.keys(release.contracts)) {
@@ -107,7 +105,7 @@ export function checkSubscriptionGrants(
     for (const operation of contract?.operations ?? []) {
       if (
         'model' in operation &&
-        writers.has(operation.model.modelName) &&
+        subscribedTables.has(operation.model.modelName.toLowerCase()) &&
         writers.get(operation.model.modelName) !== command
       ) {
         return 'Subscribed models are read-only';
@@ -118,11 +116,15 @@ export function checkSubscriptionGrants(
     if (
       extension.operations.some(
         operation =>
-          'model' in operation && writers.has(operation.model.modelName),
+          'model' in operation &&
+          subscribedTables.has(operation.model.modelName.toLowerCase()),
       )
     ) {
       return 'Subscribed models are read-only';
     }
   }
-  return true;
+  const publishers = checkSubscriptionPublishers(actors, name =>
+    writers.has(name),
+  );
+  return publishers === true ? writers : publishers;
 }

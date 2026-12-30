@@ -5,6 +5,7 @@ import { ModelSpecSchema } from '../ModelSpecSchema.ts';
 /** The request binds each model traversed by the read to its portable declaration. */
 export const ReadQuerySchema = Schema.Struct({
   modelName: Schema.NonEmptyString,
+  aggregateSource: Schema.optionalKey(Schema.Literal(true)),
   mode: Schema.Literals(['first', 'many']),
   config: Schema.Record(Schema.String, Schema.Unknown),
   models: Schema.Record(Schema.String, ModelSpecSchema),

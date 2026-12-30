@@ -11,11 +11,14 @@ import {
   type IReadRow,
 } from '../../models/reads/aggregateSelectionResult.ts';
 import type { IPredicateDependencies } from '../../models/reads/predicateDependencies.ts';
-import { assertSelectionIdFilter } from '../../models/selectionModels.ts';
+import {
+  aggregateSourceModel,
+  assertSelectionIdFilter,
+  type aggregateSource,
+} from '../../models/selectionModels.ts';
 import type { IAnyModels } from '../../models/types.ts';
 import {
   matchesReadModel,
-  readModelDeclaration,
   type IReadModel,
   type IReadModels,
 } from '../readProjection.ts';
@@ -187,7 +190,7 @@ type IFindRows<
 export interface IContractReadDb<M extends IReadModels = IReadModels> {
   readonly models: {
     readonly [K in keyof M]: Readonly<
-      Pick<M[K], 'modelName' | 'table' | ('aggregateSource' & keyof M[K])>
+      Pick<M[K], 'modelName' | 'table' | (typeof aggregateSource & keyof M[K])>
     >;
   };
   readonly findFirst: IFindRows<this['models'], 'first'>;
@@ -196,6 +199,7 @@ export interface IContractReadDb<M extends IReadModels = IReadModels> {
 }
 
 type IReadSource = {
+  storageModels: IAnyModels;
   dependencies?: IPredicateDependencies | undefined;
   read(
     model: IReadModel,
@@ -292,8 +296,11 @@ export function scopeContractReadDb(
           return;
         }
         if (field === 'where' && Object.hasOwn(config.table.shape, key)) {
-          if (key === 'id') {
-            assertSelectionIdFilter(readModelDeclaration(config), value);
+          if (key === 'id' && 'read' in source) {
+            assertSelectionIdFilter(
+              aggregateSourceModel(source.storageModels, name),
+              value,
+            );
           }
           // Authored JSON codecs can map distinct decoded values to the same SQLite value.
           if (config.table.shape[key]?.kind === PrimitiveKind.Json) {
@@ -451,12 +458,10 @@ export function scopeContractReadDb(
         const visible = limitResult(name, options, rows);
         // A nested projection already received decoded IDs from the owning read.
         if (!('read' in source)) return visible;
-        const declared = models[name]!;
-        const original = readModelDeclaration(declared);
         return aggregateSelectionResult(
-          original,
+          aggregateSourceModel(source.storageModels, name),
           visible,
-          'columns' in options || original !== declared,
+          'columns' in options || !aggregateSourceModel(declaredModels, name),
         );
       });
     });
@@ -480,13 +485,15 @@ export function scopeContractReadDb(
 export function makeContractReadDb<M extends IAnyModels>(props: {
   db: Readonly<Pick<IDb, 'query'>>;
   models: M;
+  storageModels?: IAnyModels;
   dependencies?: IPredicateDependencies;
 }): IContractReadDb<M> {
-  const { db, models, dependencies } = props;
+  const { db, models, dependencies, storageModels = models } = props;
 
   return scopeContractReadDb(
     {
       dependencies,
+      storageModels,
       read: (model, options, first) =>
         Effect.sync(() => {
           const query = db.query[model.modelName];

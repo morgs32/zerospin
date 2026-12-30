@@ -7,8 +7,9 @@ export function makeServiceSessionSpec(
     IServiceSessionDefinition,
     'systemName' | 'identityBindings'
   >,
+  storageModels = definition.models,
 ) {
-  const serviceSessionLock = makeServiceSessionLock(definition);
+  const serviceSessionLock = makeServiceSessionLock(definition, storageModels);
   const modelNames: readonly string[] = definition.modelNames.toSorted();
 
   return {

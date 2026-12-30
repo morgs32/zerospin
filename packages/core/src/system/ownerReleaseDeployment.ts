@@ -8,7 +8,7 @@ import { sha256 } from '../utils/sha256.ts';
 
 /** The retained publisher declarations and pending selection baselines must agree before enrollment. */
 export const SYSTEM_WORKER_STORAGE_LAYOUT =
-  'aggregate-recovery-v1-flat-outcome-v1-selection-v1';
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

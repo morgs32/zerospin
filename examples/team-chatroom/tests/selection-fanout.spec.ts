@@ -38,6 +38,7 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 import { appliedAssignments } from './selection/appliedAssignments.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
+import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { profileService } from './selection/profileServiceV1.ts';
@@ -68,7 +69,7 @@ const users = {
   serviceVersion: 1,
   actorName: 'invitationPublisher',
   actorVersion: 1,
-  namespace: 'teamInvitations',
+  namespace: 'invitationPublisher',
 };
 const models: IAnyModels = teamV2.models;
 const teamDb = makeResourceDbConfig({
@@ -93,7 +94,6 @@ const offer = {
   status: 'pending',
   expiresAt: Number.MAX_SAFE_INTEGER,
   respondedByUserId: null,
-  responseActionId: null,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 } as const;
@@ -290,10 +290,8 @@ describe('Whole Actor selection delivery', () => {
         const searchChain = yield* openSelectionStorage(serviceChainDbConfig);
         const usersRepo = yield* openService(usersV1.models);
         const searchRepo = yield* openService(invitationSearchV1.models);
-        const { teamInvitation } =
-          invitationSearchV1.subscriptions.teamInvitations;
         const searchRows = () =>
-          searchRepo.db.select().from(teamInvitation.drizzleSchema).all();
+          searchRepo.db.select().from(teamInvitationV1.drizzleSchema).all();
         const registered = makeSystemSpec({ system: fanoutSystem });
         const admitted = yield* Deferred.make<void>();
         const applyBaseline = yield* Deferred.make<void>();
@@ -444,21 +442,14 @@ describe('Whole Actor selection delivery', () => {
             aggregateName: source.aggregateName,
             aggregateId: source.aggregateId,
             aggregateVersion: source.aggregateVersion,
-            kind: 'actor',
-            origin: 'system',
-            actorName: 'system',
-            actorVersion: 2,
+            ...inviteeSession(source.aggregateId, 'bob'),
             id: 'cmd_accept',
             aggregateIndex: 43,
-            commandName: 'applyInvitationAction',
+            commandName: 'acceptInvitation',
             contractVersion: 1,
             payload: JSON.stringify({
               invitationId: offer.id,
-              actionId: 'iva_accept',
               userId: 'bob',
-              action: 'accept',
-              verifiedEmail: null,
-              observedAt: 0,
             }),
             outcome: null,
           },
@@ -709,7 +700,7 @@ describe('Whole Actor selection delivery', () => {
           aggregateName: 'organization',
           aggregateVersion: 1,
           actorName: 'memberProfilePublisher',
-          namespace: 'members',
+          namespace: 'memberProfilePublisher',
         };
         const observed: string[] = [];
         let forge = true;

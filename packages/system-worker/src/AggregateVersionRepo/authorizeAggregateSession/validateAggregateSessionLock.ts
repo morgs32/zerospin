@@ -52,17 +52,20 @@ export const validateAggregateSessionLock = Effect.fn(
     lock: aggregateSessionLock,
     lockKey: aggregateSessionLockKey,
   });
-  const sessionSpec = makeAggregateSessionSpec({
-    aggregateName: aggregateRelease.name,
-    aggregateVersion: aggregateRelease.version,
-    actorName: actor.name,
-    actorVersion: actor.version,
-    identity: actor.authentication?.identity,
-    claimsSchema: actor.claimsSchema,
-    sessionName,
-    ...selection,
-    modelNames: Object.keys(selection.models).toSorted(),
-  });
+  const sessionSpec = makeAggregateSessionSpec(
+    {
+      aggregateName: aggregateRelease.name,
+      aggregateVersion: aggregateRelease.version,
+      actorName: actor.name,
+      actorVersion: actor.version,
+      identity: actor.authentication?.identity,
+      claimsSchema: actor.claimsSchema,
+      sessionName,
+      ...selection,
+      modelNames: Object.keys(selection.models).toSorted(),
+    },
+    aggregateRelease.models,
+  );
 
   // 3 — Use the rebuilt definition to identify a mismatched session or declaration.
   yield* requireSupportedSessionLock({

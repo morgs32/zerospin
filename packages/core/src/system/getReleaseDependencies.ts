@@ -62,28 +62,26 @@ export function getReleaseDependencies(
       });
     }
   }
-  // Each namespace can emit one command, even if no delta is pending today.
+  // Each subscribed Actor can emit one command, even if no delta is pending today.
   const subscribers =
     'aggregateName' in source
       ? getAggregateSelectionConsumers(spec, source).map(
-          ({ actorName, namespace, serviceName, serviceVersion }) => ({
+          ({ actorName, serviceName, serviceVersion }) => ({
             actorName,
-            namespace,
             release: { serviceName, serviceVersion },
           }),
         )
       : getServiceSelectionConsumers(spec, source).map(
-          ({ actorName, namespace, aggregateName, aggregateVersion }) => ({
+          ({ actorName, aggregateName, aggregateVersion }) => ({
             actorName,
-            namespace,
             release: { aggregateName, aggregateVersion },
           }),
         );
-  for (const { actorName, namespace, release } of subscribers) {
+  for (const { actorName, release } of subscribers) {
     const { declared: consumer } = getDeclaredOwnerRelease(spec, release);
-    const contractName = selectionCommandName(namespace);
+    const contractName = selectionCommandName(actorName);
     dependencies.push({
-      caller: `${actorName}.${namespace}`,
+      caller: actorName,
       binding: 'command',
       release,
       contractName,

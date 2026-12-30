@@ -1,15 +1,18 @@
 import { makeQueryDbVersion } from '@zerospin/sdk';
 import { defineServiceActor, makeActor } from '@zerospin/sdk/server';
 
-import { readInvitation, teamInvitation } from './readInvitationV1.ts';
+// oxlint-disable-next-line eslint/no-restricted-imports -- Read the selected Team invitation declaration.
+import { teamInvitationV1 } from '../../src/zerospin/models/teamInvitationV1.ts';
+
+import { readInvitation } from './readInvitationV1.ts';
 
 const db = makeQueryDbVersion({
-  models: { directory_teamInvitation: teamInvitation },
+  models: { teamInvitation: teamInvitationV1 },
 });
 export const directorySystem = makeActor({
   definition: defineServiceActor({ name: 'system' }),
   version: 1,
   db,
-  selections: { directory_teamInvitation: db.findMany(teamInvitation) },
+  selections: { teamInvitation: db.findMany(teamInvitationV1) },
   contracts: { readInvitation },
 });

@@ -14,7 +14,6 @@ import type {
   IQuerySelections,
 } from '../models/make/makeQueryDbVersion.ts';
 import { isSelectionCommand } from '../models/selectionInput.ts';
-import { selectionSource } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
@@ -125,6 +124,7 @@ export function upgradeRelease<A extends IActor>(
   changes: unknown,
   actorSchema: Schema.Decoder<A>,
   authored?: Pick<IRelease, 'models' | 'actors'>,
+  sources: Readonly<Record<string, { actor: { exposedModels?: object } }>> = {},
 ) {
   const { models, actors, contracts, external, api, extensions, ...fields } =
     Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
@@ -168,11 +168,19 @@ export function upgradeRelease<A extends IActor>(
       }
     }
   }
+  // An Actor's query scope cannot turn previously or newly subscribed rows
+  // into owned models when a release is upgraded.
+  const subscribedNames = new Set([
+    ...Object.values(from.subscriptions).flatMap(group => Object.keys(group)),
+    ...Object.values(sources).flatMap(({ actor }) =>
+      Object.keys(actor.exposedModels ?? {}),
+    ),
+  ]);
   const actorModels: Record<string, unknown> = Object.create(null);
   const grants = new Set([...Object.keys(nextExternal)]);
   mapValues(nextActors, actor => {
     mapValues(actor.db.models, (model, name) => {
-      if (!selectionSource(model)) actorModels[name] = model;
+      if (!subscribedNames.has(name)) actorModels[name] = model;
     });
     for (const key of Object.keys(actor.contracts)) grants.add(key);
     for (const key of Object.keys(actor.deprecated.contracts)) grants.add(key);

@@ -13,7 +13,11 @@ export const directoryUsers = makeService({
   version: 1,
   models: {},
   subscriptions: {
-    directory: { aggregate: team, version: 2, actor: directoryPublisherV1 },
+    directoryPublisher: {
+      aggregate: team,
+      version: 2,
+      actor: directoryPublisherV1,
+    },
   },
   actors: { system: directorySystem },
 });

@@ -15,7 +15,7 @@ export const subscribedOrganizationV3 = server.makeAggregate({
   models: { membership: membershipV1, teamInvitation: teamInvitationV1 },
   actors: { directoryPublisher: directoryPublisherV1 },
   subscriptions: {
-    profiles: {
+    memberProfilePublisher: {
       service: usersService,
       version: 1,
       actor: memberProfilePublisherV1,

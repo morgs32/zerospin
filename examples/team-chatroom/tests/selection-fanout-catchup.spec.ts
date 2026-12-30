@@ -24,12 +24,14 @@ import { ServiceVersionChains } from '../../../packages/system-worker/src/repoSe
 import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { inviteeSession } from './selection/inviteeSession.ts';
 import { openInvitationTeam } from './selection/openInvitationTeam.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
@@ -49,7 +51,7 @@ const users = {
   serviceVersion: 1,
   actorName: 'invitationPublisher',
   actorVersion: 1,
-  namespace: 'teamInvitations',
+  namespace: 'invitationPublisher',
 };
 const models: IAnyModels = teamV2.models;
 const teamDb = makeResourceDbConfig({
@@ -604,21 +606,17 @@ describe('Bounded selection catch-up', () => {
             commitWithRecovery: identity,
             row: {
               ...address,
-              kind: 'actor',
-              origin: 'system',
-              actorName: 'system',
-              actorVersion: 2,
+              ...inviteeSession(address.aggregateId, 'bob'),
               id: `cmd_${address.aggregateId}`,
               aggregateIndex: tip + 1,
-              commandName: 'applyInvitationAction',
+              commandName:
+                address.aggregateId === 'red'
+                  ? 'declineInvitation'
+                  : 'acceptInvitation',
               contractVersion: 1,
               payload: JSON.stringify({
                 invitationId: 'inv_bob',
-                actionId: `iva_${address.aggregateId}`,
                 userId: 'bob',
-                action: 'accept',
-                verifiedEmail: null,
-                observedAt: 0,
               }),
               outcome: null,
             },
@@ -651,8 +649,8 @@ describe('Bounded selection catch-up', () => {
         const offers = yield* makeContractReadDb({
           db: repo,
           models: usersV1.models,
-        }).findMany(usersV1.subscriptions.teamInvitations.teamInvitation, {
-          orderBy: { responseActionId: 'asc' },
+        }).findMany(teamInvitationV1, {
+          orderBy: { status: 'asc' },
         });
         expect(offers).toMatchObject([
           {
@@ -660,15 +658,15 @@ describe('Bounded selection catch-up', () => {
             resource: {
               id: 'inv_bob',
               status: 'accepted',
-              responseActionId: 'iva_blue',
+              respondedByUserId: 'bob',
             },
           },
           {
             aggregateId: 'red',
             resource: {
               id: 'inv_bob',
-              status: 'accepted',
-              responseActionId: 'iva_red',
+              status: 'declined',
+              respondedByUserId: 'bob',
             },
           },
         ]);

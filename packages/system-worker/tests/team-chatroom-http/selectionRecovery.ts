@@ -47,7 +47,7 @@ const orderBy = {
   subscriptions: 'subscriberId',
   selectionAssignments: 'destinationIndex',
   pendingChanges: 'sourceIndex',
-  members_profile: undefined,
+  profile: undefined,
 };
 
 export async function rows(

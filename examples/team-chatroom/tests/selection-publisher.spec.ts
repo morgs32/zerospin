@@ -23,7 +23,7 @@ describe('Portable subscription publishers', () => {
       spec: teamSpec,
       actor: teamSpec.aggregates.team?.actorVersions.invitationPublisher?.[1],
       reason:
-        'Service subscription teamInvitations must match its exact Aggregate Actor',
+        'Service subscription invitationPublisher must match its exact Aggregate Actor',
     },
     {
       publisher: 'Users',
@@ -31,7 +31,7 @@ describe('Portable subscription publishers', () => {
       actor:
         usersSpec.services.users?.actorVersions.memberProfilePublisher?.[1],
       reason:
-        'Aggregate subscription members must match its exact Service Actor',
+        'Aggregate subscription memberProfilePublisher must match its exact Service Actor',
     },
   ])(
     'requires the opt-in on the registered $publisher Actor',

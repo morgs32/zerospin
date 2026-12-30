@@ -15,10 +15,7 @@ import {
   checkDistinctAuthoredNames,
   makeAuthoredNameRegistry,
 } from '../declaration/AuthoredNameSchema.ts';
-import {
-  checkSubscriptionGrants,
-  matchesSelectedModel,
-} from '../declaration/checkSubscriptionGrants.ts';
+import { checkSubscriptionGrants } from '../declaration/checkSubscriptionGrants.ts';
 import {
   ActorSpecSchema,
   checkActorSpec,
@@ -27,7 +24,6 @@ import {
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { selectionCommandName } from '../models/selectionInput.ts';
-import { selectionModelName } from '../models/selectionModels.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 const modelVersions = Schema.Record(
@@ -314,6 +310,7 @@ function validateOwner(
       }
     }
   }
+  const subscriptionWriters = new Map<number, ReadonlyMap<string, string>>();
   mapValues(owner.releases, (release, version) => {
     for (const grant of release.aggregateApiGrants ?? []) {
       const api =
@@ -330,31 +327,6 @@ function validateOwner(
     if (release.name !== ownerName || String(release.version) !== version) {
       reject('Owner release identity must match its registry');
     }
-    mapValues(release.models, (modelVersion, modelName) => {
-      const context = `Release ${ownerName}@${version}`;
-      const model = requireModel(modelName, modelVersion, context);
-      if (model === undefined) return;
-      mapValues(model.propertiesShape, (descriptor, field) => {
-        if (!('references' in descriptor) || !descriptor.references) return;
-        const { tableName, columnName } = descriptor.references;
-        const binding = release.models[tableName];
-        const referencedModel =
-          binding === undefined
-            ? undefined
-            : owner.modelVersions[tableName]?.[binding];
-        const id = referencedModel?.propertiesShape.id;
-        if (
-          columnName !== 'id' ||
-          id?.kind !== PrimitiveKind.Id ||
-          !id.primaryKey ||
-          id.abbreviation !== referencedModel?.abbreviation ||
-          descriptor.kind !== PrimitiveKind.Id ||
-          descriptor.abbreviation !== id.abbreviation
-        ) {
-          reject(`${context} must bind ${tableName} for ${modelName}.${field}`);
-        }
-      });
-    });
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
       if (contract === undefined) {
@@ -400,7 +372,7 @@ function validateOwner(
         binding &&
         'subscriptions' in binding &&
         Object.keys(binding.subscriptions ?? {}).some(
-          namespace => selectionCommandName(namespace) === contractName,
+          actorName => selectionCommandName(actorName) === contractName,
         )
       ) {
         reject('Command operations cannot invoke a subscription');
@@ -535,12 +507,42 @@ function validateOwner(
       );
       validateGrants(actor.contracts, 'Actor grant', false, actor);
     });
-    const grants = checkSubscriptionGrants(
+    const writers = checkSubscriptionGrants(
       release,
       actors,
       owner.contractVersions,
     );
-    if (grants !== true) reject(grants);
+    if (typeof writers === 'string') {
+      reject(writers);
+      return;
+    }
+    subscriptionWriters.set(release.version, writers);
+    mapValues(release.models, (modelVersion, modelName) => {
+      const context = `Release ${ownerName}@${version}`;
+      const model = requireModel(modelName, modelVersion, context);
+      // The source owns its relations. A selection can omit the referenced table.
+      if (model === undefined || writers.has(modelName)) return;
+      mapValues(model.propertiesShape, (descriptor, field) => {
+        if (!('references' in descriptor) || !descriptor.references) return;
+        const { tableName, columnName } = descriptor.references;
+        const binding = release.models[tableName];
+        const referencedModel =
+          binding === undefined
+            ? undefined
+            : owner.modelVersions[tableName]?.[binding];
+        const id = referencedModel?.propertiesShape.id;
+        if (
+          columnName !== 'id' ||
+          id?.kind !== PrimitiveKind.Id ||
+          !id.primaryKey ||
+          id.abbreviation !== referencedModel?.abbreviation ||
+          descriptor.kind !== PrimitiveKind.Id ||
+          descriptor.abbreviation !== id.abbreviation
+        ) {
+          reject(`${context} must bind ${tableName} for ${modelName}.${field}`);
+        }
+      });
+    });
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
       for (const operation of contract?.operations ?? []) {
@@ -559,6 +561,22 @@ function validateOwner(
       if (granted.has(commandName)) {
         reject('Continuation contracts cannot have direct invocation grants');
       }
+    }
+  });
+  // Branches inherit physical rows. Names and versions alone cannot distinguish
+  // owned rows from the same declaration supplied by a subscription.
+  mapValues(owner.releases, release => {
+    if (
+      release.branchFrom !== undefined &&
+      subscriptionWriters.has(release.branchFrom) &&
+      !isEqual(
+        subscriptionWriters.get(release.version),
+        subscriptionWriters.get(release.branchFrom),
+      )
+    ) {
+      reject(
+        `${ownerName}@${release.version} requires rebuildFrom to change subscribed models`,
+      );
     }
   });
   return failure;
@@ -598,16 +616,12 @@ function matchesSubscription(props: {
   return (
     grant &&
     Object.keys(grant.models).length === Object.keys(exposed).length &&
-    Object.values(exposed).every(model => {
-      const key = selectionModelName(name, model.modelName);
-      const selected = owner.modelVersions[key]?.[model.version];
-      return (
-        Object.hasOwn(grant.models, key) &&
-        selected?.modelName === key &&
-        consumer.models[key] === model.version &&
-        matchesSelectedModel(model, selected)
-      );
-    })
+    Object.values(exposed).every(
+      model =>
+        Object.hasOwn(grant.models, model.modelName) &&
+        consumer.models[model.modelName] === model.version &&
+        isEqual(owner.modelVersions[model.modelName]?.[model.version], model),
+    )
   );
 }
 

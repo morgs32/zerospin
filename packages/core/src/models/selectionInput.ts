@@ -33,8 +33,8 @@ export const selectionCommandPayload = {
 
 const selectionPrefix = 'importSelection_';
 
-export function selectionCommandName(namespace: string) {
-  return `${selectionPrefix}${namespace}`;
+export function selectionCommandName(actorName: string) {
+  return `${selectionPrefix}${actorName}`;
 }
 
 export function isSelectionCommand(commandName: string) {

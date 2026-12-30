@@ -208,7 +208,11 @@ export const authorizeServiceSession = Effect.fn(
         initialize({
           identity: facts.identity,
           claims: facts.claims,
-          db: makeContractReadDb({ db, models: actor.db.models }),
+          db: makeContractReadDb({
+            db,
+            models: actor.db.models,
+            storageModels: release.models,
+          }),
           executeCommand,
         }),
       ),

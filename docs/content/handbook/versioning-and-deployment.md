@@ -90,12 +90,12 @@ accepted SystemSpec does not provide executable support.
 
 Each upgrade creates a new declaration. Import the preceding declaration and name only the changes. The predecessor keeps its own grants, model bindings and selections.
 
-| Factory                                                 | Effect                                                                                                                                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `upgradeModel({ from, version, attributes, indexes? })` | Patch descriptors by name and recheck retained indexes.                                                                                           |
-| `upgradeContract({ from, version, ... })`               | Record the executable edge. Ordinary contracts can supply `up` and `down`. Agent-only contracts keep the same resource and get identity adapters. |
-| `upgradeActor({ from, ... })`                           | Patch exposed models, contracts and selections by key. Omit `version` to advance by one.                                                          |
-| `upgradeAggregate` and `upgradeService`                 | Choose exactly one predecessor. `branchFrom` requires matching model names and versions. Use `rebuildFrom` when changing that set.                |
+| Factory                                                 | Effect                                                                                                                                                                                                                                        |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `upgradeModel({ from, version, attributes, indexes? })` | Patch descriptors by name and recheck retained indexes.                                                                                                                                                                                       |
+| `upgradeContract({ from, version, ... })`               | Record the executable edge. Ordinary contracts can supply `up` and `down`. Agent-only contracts keep the same resource and get identity adapters.                                                                                             |
+| `upgradeActor({ from, ... })`                           | Patch exposed models, contracts and selections by key. Omit `version` to advance by one.                                                                                                                                                      |
+| `upgradeAggregate` and `upgradeService`                 | Choose exactly one predecessor. `branchFrom` requires matching model names, versions, ownership and publishing Actor names. Use [`rebuildFrom`](/reference/sdk#pin-a-source-and-name-its-models) to change these or switch source Aggregates. |
 
 For example, a Shopping author can grant Wishlist to a new user Actor and choose the release that adopts it. The selection callback receives that Actor's query database.
 

@@ -11,7 +11,7 @@ export const subscribedUsersV1 = server.makeService({
   models: { profile },
   actors: { memberProfilePublisher: memberProfilePublisherV1 },
   subscriptions: {
-    organizations: {
+    directoryPublisher: {
       aggregate: organizationAggregate,
       version: 3,
       actor: directoryPublisherV1,

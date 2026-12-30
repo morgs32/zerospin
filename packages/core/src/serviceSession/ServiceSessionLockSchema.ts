@@ -13,6 +13,7 @@ export const ServiceSessionLockSchema = Schema.Struct({
   actorVersion: VersionSchema,
   contracts: AggregateSessionLockSchema.fields.contracts,
   models: AggregateSessionLockSchema.fields.models,
+  aggregateModels: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 });
 
 export type IServiceSessionLock = Schema.Schema.Type<

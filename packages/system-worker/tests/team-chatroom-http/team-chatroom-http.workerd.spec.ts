@@ -4,6 +4,7 @@ import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
+import { whereSource } from '@zerospin/sdk';
 import { makeSystemApi } from '@zerospin/sdk/server';
 import { newWebSocketRpcSession } from 'capnweb';
 import {
@@ -23,6 +24,8 @@ import {
   getTeamAttachment,
   uploadPersonalAsset,
 } from '../../../../examples/team-chatroom/src/server/attachments.ts';
+// oxlint-disable-next-line eslint/no-restricted-imports -- Read the same model in Team and its subscribers.
+import { teamInvitationV1 } from '../../../../examples/team-chatroom/src/zerospin/models/teamInvitationV1.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
@@ -244,17 +247,16 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
   const users = system.services.users.releases[1];
   const db = makeQueryDbVersion({ models: users.models });
   const teamDb = makeQueryDbVersion({ models: teamV2.models });
-  const { teamInvitation } = users.subscriptions.teamInvitations;
   const release = { serviceName: 'users', serviceVersion: 1 };
   const offers = api.executeServiceQuery({
     ...release,
-    query: db.findMany(teamInvitation, { orderBy: { role: 'asc' } }),
+    query: db.findMany(teamInvitationV1, { orderBy: { role: 'asc' } }),
   });
   const sourceOffer = (aggregateId: string) =>
     api.executeAggregateQuery({
       ...team,
       aggregateId,
-      query: teamDb.findFirst(teamV2.models.teamInvitation, {
+      query: teamDb.findFirst(teamInvitationV1, {
         where: { id: { eq: invitationId } },
       }),
     });
@@ -390,20 +392,13 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
     ...account,
     credentials: credentials(alice),
   });
-  const actors = instance.getServiceApi(users).actors;
-  const accept = {
-    teamId,
-    invitationId,
-    actionId: 'iva_join',
-    action: 'accept',
-  } as const;
   for (const { aggregateId, resource } of originals) {
-    const { id } = teamInvitation.whereSource({
+    const { id } = whereSource(teamInvitationV1, {
       aggregateId,
       id: invitationId,
     });
     const request: Parameters<typeof recipient.readResource>[0] = {
-      args: [{ modelName: teamInvitation.modelName, id: id.eq }],
+      args: [{ modelName: teamInvitationV1.modelName, id: id.eq }],
       traceContext: null,
     };
     const { result } = await recipient.readResource(request);
@@ -420,58 +415,46 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
       success: null,
     });
     const denied = await Effect.runPromise(
-      actors
-        .account(aliceFacts)
-        .respondToInvitation({ ...accept, teamId: aggregateId }),
+      instance
+        .getAggregateApi(teamV2, aggregateId)
+        .actors.invitee(aliceFacts)
+        .acceptInvitation({ invitationId }),
     );
     expect(denied).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'invitation-unavailable' },
     });
+    expect(await Effect.runPromise(sourceOffer(aggregateId))).toMatchObject({
+      status: 'pending',
+      respondedByUserId: null,
+    });
   }
-  const actions = api.executeServiceQuery({
-    ...release,
-    query: db.findMany(users.models.invitationAction),
-  });
-  expect(await Effect.runPromise(actions)).toEqual([]);
   expect(await Effect.runPromise(offers)).toEqual(originals);
 
-  // 5 — Accept just the existing Team’s offer and check both Teams after delivery.
-  const inbox = actors.account({
-    identity: { userId: 'user_bob' },
-    claims: {},
-  });
-  expect(
-    (await Effect.runPromise(inbox.respondToInvitation(accept)))._tag,
-  ).toBe('Success');
-  await expect
-    .poll(() => Effect.runPromise(actions), { timeout: 8_000 })
-    .toMatchObject([
-      {
-        id: accept.actionId,
-        teamId,
-        invitationId,
-        userId: 'user_bob',
-        status: 'accepted',
-      },
-    ]);
+  // 5 — Team commits the response directly. Users learns it through the subscription.
+  const bobFacts = { identity: { userId: 'user_bob' }, claims: {} };
+  const joined = await Effect.runPromise(
+    instance
+      .getAggregateApi(teamV2, teamId)
+      .actors.invitee(bobFacts)
+      .acceptInvitation({ invitationId }),
+  );
+  expect(joined._tag).toBe('Success');
   const accepted = {
     status: 'accepted',
     respondedByUserId: 'user_bob',
-    responseActionId: accept.actionId,
   };
+  expect(await Effect.runPromise(sourceOffer(teamId))).toMatchObject(accepted);
+  expect(await Effect.runPromise(sourceOffer(otherTeamId))).toMatchObject({
+    status: 'pending',
+    respondedByUserId: null,
+  });
   await expect
     .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
     .toMatchObject([
       originals[0],
       { aggregateId: teamId, resource: { id: invitationId, ...accepted } },
     ]);
-  expect(await Effect.runPromise(sourceOffer(teamId))).toMatchObject(accepted);
-  expect(await Effect.runPromise(sourceOffer(otherTeamId))).toMatchObject({
-    status: 'pending',
-    respondedByUserId: null,
-    responseActionId: null,
-  });
   for (const aggregateId of [teamId, otherTeamId]) {
     const members = await Effect.runPromise(
       api.executeAggregateQuery({
@@ -490,12 +473,10 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
 
   // 6 — Bob can still decide the other offer independently.
   const declined = await Effect.runPromise(
-    inbox.respondToInvitation({
-      invitationId,
-      teamId: otherTeamId,
-      actionId: 'iva_skip',
-      action: 'decline',
-    }),
+    instance
+      .getAggregateApi(teamV2, otherTeamId)
+      .actors.invitee(bobFacts)
+      .declineInvitation({ invitationId }),
   );
   expect(declined._tag).toBe('Success');
   await expect
@@ -503,7 +484,11 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
     .toMatchObject([
       {
         aggregateId: otherTeamId,
-        resource: { id: invitationId, status: 'declined' },
+        resource: {
+          id: invitationId,
+          status: 'declined',
+          respondedByUserId: 'user_bob',
+        },
       },
       { aggregateId: teamId, resource: { id: invitationId, ...accepted } },
     ]);
@@ -1159,10 +1144,10 @@ it('keeps Users available for Team subscriptions even when no invitation is in f
         {
           status: 'dependency',
           source: { aggregateName: 'team', aggregateVersion: 2 },
-          caller: 'invitationPublisher.teamInvitations',
+          caller: 'invitationPublisher',
           binding: 'command',
           release,
-          contractName: 'importSelection_teamInvitations',
+          contractName: 'importSelection_invitationPublisher',
           contractVersion: 1,
         },
       ],
@@ -1257,12 +1242,11 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
   expect(offered._tag).toBe('Success');
   const users = system.services.users.releases[1];
   const db = makeQueryDbVersion({ models: users.models });
-  const { teamInvitation } = users.subscriptions.teamInvitations;
   const offers = api.executeServiceQuery({
     serviceName: 'users',
     serviceVersion: 1,
-    query: db.findMany(teamInvitation, {
-      where: teamInvitation.whereSource({
+    query: db.findMany(teamInvitationV1, {
+      where: whereSource(teamInvitationV1, {
         aggregateId: team.aggregateId,
         id: invitationId,
       }),
@@ -1304,7 +1288,7 @@ function invitationSubscription(aggregateId: string) {
     ...users,
     actorName: 'invitationPublisher',
     actorVersion: 1,
-    namespace: 'teamInvitations',
+    namespace: 'invitationPublisher',
   };
   return { team, users, binding };
 }

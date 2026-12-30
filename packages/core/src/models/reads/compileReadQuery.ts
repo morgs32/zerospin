@@ -13,7 +13,11 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import { makeDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { projectModelSpec } from '../../system/project/projectModelSpec.ts';
-import { assertSelectionIdFilter } from '../selectionModels.ts';
+import {
+  aggregateSourceModel,
+  assertSelectionIdFilter,
+  resourceTable,
+} from '../selectionModels.ts';
 import type { IAnyModels } from '../types.ts';
 
 import type { IReadQuery } from './ReadQuerySchema.ts';
@@ -189,7 +193,10 @@ function normalizeWhere(props: {
         );
       } else if (Object.hasOwn(fields, key)) {
         if (key === 'id' && traversal.authoredModels) {
-          assertSelectionIdFilter(traversal.authoredModels[table.name], value);
+          assertSelectionIdFilter(
+            aggregateSourceModel(traversal.authoredModels, table.name),
+            value,
+          );
         }
         normalized[key] = normalizeFieldFilter(value, ancestors);
       } else if (Object.hasOwn(table.relations, key)) {
@@ -343,14 +350,14 @@ function normalizeReadOptions(props: {
   modelName: string;
   config: unknown;
 }) {
-  const { relations, modelName, config } = props;
+  const { authoredModels, relations, modelName, config } = props;
   if (!Object.hasOwn(relations, modelName)) {
     throw new Error(`Unknown read model ${modelName}`);
   }
   const relatedModels = new Set<string>();
   const options = normalizeConfig({
     traversal: {
-      authoredModels: props.authoredModels,
+      authoredModels,
       schema: relations,
       relatedModels,
       ancestors: new Set(),
@@ -376,6 +383,9 @@ export function prepareReadRequest(props: {
     config,
   });
   const request: IReadQuery = {
+    ...(aggregateSourceModel(models, modelName)
+      ? { aggregateSource: true }
+      : {}),
     modelName,
     mode,
     config: options,
@@ -464,6 +474,14 @@ export function compileReadQuery(props: {
   if (read.mode !== 'first' && read.mode !== 'many') {
     throw new Error('Unsupported model read mode');
   }
+  if (
+    (read.aggregateSource === true) !==
+    Boolean(aggregateSourceModel(models, read.modelName))
+  ) {
+    throw new Error(
+      `Read model ${read.modelName} does not match the owner Aggregate source`,
+    );
+  }
   mapValues(read.models, (declaration, key) => {
     if (
       !Object.hasOwn(models, key) ||
@@ -476,7 +494,7 @@ export function compileReadQuery(props: {
   // 2 — Walk the owner's relations and require exactly the models reached by the
   // normalized options. Internal tables have no entry here.
   const { relations } = makeDbConfig({
-    tables: mapValues(models, model => model.table),
+    tables: mapValues(models, model => resourceTable(models, model)),
     ...(physicalTableNames === undefined ? {} : { physicalTableNames }),
   });
   const { options, relatedModels } = normalizeReadOptions({

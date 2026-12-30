@@ -8,6 +8,10 @@ export const organizationV2 = upgradeAggregate({
   branchFrom: organization,
   version: 2,
   subscriptions: {
-    members: { service: users, version: 2, actor: memberProfilePublisherV1 },
+    memberProfilePublisher: {
+      service: users,
+      version: 2,
+      actor: memberProfilePublisherV1,
+    },
   },
 });

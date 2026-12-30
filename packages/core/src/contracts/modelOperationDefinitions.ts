@@ -42,11 +42,15 @@ const definitionsByModel = new WeakMap<IModel, IModelOperations<IModel>>();
 /** Bind model identity once; makers validate and snapshot only when their Effect runs. */
 export function modelOperationDefinitions<MODEL extends IModel>(
   model: MODEL,
+  preserveSourceTime?: boolean,
 ): IModelOperations<MODEL>;
-export function modelOperationDefinitions(model: IModel): unknown {
-  const cached = definitionsByModel.get(model);
+export function modelOperationDefinitions(
+  model: IModel,
+  preserveSourceTime = false,
+): unknown {
+  const cached = preserveSourceTime ? undefined : definitionsByModel.get(model);
   if (cached !== undefined) return cached;
-  const schemas = operationCodecs(model).operations;
+  const schemas = operationCodecs(model, preserveSourceTime).operations;
   const definitions = {
     create: bindModelOperation(
       model,
@@ -99,7 +103,7 @@ export function modelOperationDefinitions(model: IModel): unknown {
       'Invalid move operation',
     ),
   };
-  definitionsByModel.set(model, definitions);
+  if (!preserveSourceTime) definitionsByModel.set(model, definitions);
   return definitions;
 }
 

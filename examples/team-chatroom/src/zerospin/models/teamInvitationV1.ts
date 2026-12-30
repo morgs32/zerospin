@@ -18,7 +18,6 @@ export const teamInvitationV1 = sdk.makeModel({
       values: ['pending', 'accepted', 'declined', 'revoked'],
     }),
     respondedByUserId: sdk.primitives.text({ nullable: true }),
-    responseActionId: sdk.primitives.text({ nullable: true }),
   },
   indexes: [],
 });

@@ -1,5 +1,4 @@
 import { assert, describe, expect, it } from '@effect/vitest';
-import { modelOperationDefinitions } from '@zerospin/core/contracts/modelOperationDefinitions';
 import { makeServiceSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { prepareReadQuery } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -26,7 +25,7 @@ describe('Team invitation subscriptions', () => {
     const team = system.aggregates.team.releases[2];
     const users = system.services.users.releases[1];
     expect(makeServiceSpec(users).subscriptions).toEqual({
-      teamInvitations: {
+      invitationPublisher: {
         aggregateName: 'team',
         aggregateVersion: 2,
         actorName: 'invitationPublisher',
@@ -37,12 +36,7 @@ describe('Team invitation subscriptions', () => {
     expect(team.actors.invitationPublisher.exposedModels.teamInvitation).toBe(
       teamInvitationV1,
     );
-    expect(
-      users.subscriptions.teamInvitations.teamInvitation.attributes,
-    ).toEqual(teamInvitationV1.attributes);
-    expect(
-      () => users.subscriptions.teamInvitations.teamInvitation.operations,
-    ).toThrow('read-only');
+    expect(users.models.teamInvitation).toBe(teamInvitationV1);
   });
 
   const aggregate = sdk.defineAggregate({ name: 'team' });
@@ -50,7 +44,7 @@ describe('Team invitation subscriptions', () => {
     name: 'invitation',
     abbreviation: 'inv',
   });
-  const local = sdk.makeModel({
+  const invitation = sdk.makeModel({
     definition,
     version: 1,
     attributes: {
@@ -60,7 +54,7 @@ describe('Team invitation subscriptions', () => {
     },
     indexes: [],
   });
-  const models = { invitation: local };
+  const models = { invitation };
   const db = sdk.makeQueryDbVersion({ models });
   const directoryPublisherV1 = server.makeActor({
     definition: server.defineAggregateActor({ name: 'directoryPublisher' }),
@@ -68,21 +62,24 @@ describe('Team invitation subscriptions', () => {
     db,
     subscribable: true,
     selections: {
-      invitation: db.findMany(local, { where: { visible: { eq: true } } }),
+      invitation: db.findMany(invitation, { where: { visible: { eq: true } } }),
     },
     exposedModels: models,
   });
-  const { invitation } = sdk.aggregateSelectionModels('invitations', models);
   const usersService = sdk.defineService({ name: 'users' });
   const users = server.makeService({
     definition: usersService,
     version: 1,
     models: {},
     subscriptions: {
-      invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+      directoryPublisher: {
+        aggregate,
+        version: 2,
+        actor: directoryPublisherV1,
+      },
     },
   });
-  const command = selectionCommandName('invitations');
+  const command = selectionCommandName('directoryPublisher');
   const refresh = sdk.makeContract({
     definition: sdk.defineServiceContract('refresh'),
     version: 1,
@@ -113,11 +110,11 @@ describe('Team invitation subscriptions', () => {
             models: {},
             subscriptions: {
               // @ts-expect-error An Aggregate Actor must opt in before a Service can subscribe.
-              invitations: { aggregate, version: 2, actor: unpublished },
+              unpublished: { aggregate, version: 2, actor: unpublished },
             },
           }),
         ).toThrow(
-          'Subscription invitations requires subscribable: true on unpublished@1',
+          'Subscription unpublished requires subscribable: true on unpublished@1',
         );
         const refusal = yield* Effect.exit(
           readEnrolledSelection({
@@ -142,7 +139,7 @@ describe('Team invitation subscriptions', () => {
       sdk.makeLimitedModel({
         definition,
         version: 1,
-        attributes: { email: local.attributes.email },
+        attributes: { email: invitation.attributes.email },
         indexes: [],
       }),
     ],
@@ -151,7 +148,7 @@ describe('Team invitation subscriptions', () => {
       sdk.makeModel({
         definition,
         version: 1,
-        attributes: local.attributes,
+        attributes: invitation.attributes,
         indexes: [],
       }),
     ],
@@ -183,17 +180,13 @@ describe('Team invitation subscriptions', () => {
     },
   );
 
-  it('keeps source attributes read-only without imposing global uniqueness', () => {
-    expect(users.subscriptions.invitations.invitation).toBe(invitation);
-    expect(invitation.aggregateSource).toBe(local);
-    expect(invitation.attributes).toEqual({
-      email: sdk.primitives.text(),
-      visible: local.attributes.visible,
-      note: local.attributes.note,
-    });
-    expect(() => invitation.operations).toThrow('read-only');
+  it('reuses the Aggregate declaration without changing its source constraints', () => {
+    expect(users.models.invitation).toBe(invitation);
+    expect(invitation.attributes.email).toEqual(
+      sdk.primitives.text({ unique: true }),
+    );
     expect(makeServiceSpec(users).subscriptions).toEqual({
-      invitations: {
+      directoryPublisher: {
         aggregateName: 'team',
         aggregateVersion: 2,
         actorName: 'directoryPublisher',
@@ -206,7 +199,7 @@ describe('Team invitation subscriptions', () => {
     const profile = sdk.makeLimitedModel({
       definition: { name: 'profile', abbreviation: 'pro' },
       version: 1,
-      attributes: { email: local.attributes.email },
+      attributes: { email: invitation.attributes.email },
       indexes: [],
     });
     const models = { profile };
@@ -223,7 +216,11 @@ describe('Team invitation subscriptions', () => {
       version: 1,
       models,
       subscriptions: {
-        invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+        directoryPublisher: {
+          aggregate,
+          version: 2,
+          actor: directoryPublisherV1,
+        },
       },
       actors: { system },
     });
@@ -242,19 +239,19 @@ describe('Team invitation subscriptions', () => {
     expect(authored.actors.system?.capturedSelections.profile).toBe(
       system.capturedSelections.profile,
     );
-    expect(
-      authored.actors.system?.capturedSelections.invitations_invitation?.model,
-    ).toBe(invitation);
+    expect(authored.actors.system?.capturedSelections.invitation?.model).toBe(
+      invitation,
+    );
     expect(system.contracts).not.toHaveProperty(command);
     const restricted = sdk.makeQueryDbVersion({
-      models: { invitations_invitation: invitation },
+      models: { invitation },
     });
     const filtered = server.makeActor({
       definition: server.defineServiceActor({ name: 'system' }),
       version: 1,
       db: restricted,
       selections: {
-        invitations_invitation: restricted.findMany(invitation, { limit: 1 }),
+        invitation: restricted.findMany(invitation, { limit: 1 }),
       },
     });
     expect(() =>
@@ -263,7 +260,11 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+          directoryPublisher: {
+            aggregate,
+            version: 2,
+            actor: directoryPublisherV1,
+          },
         },
         actors: { system: filtered },
       }),
@@ -280,7 +281,7 @@ describe('Team invitation subscriptions', () => {
     const rebuilt = server.upgradeService({
       rebuildFrom: second,
       version: 3,
-      subscriptions: { invitations: null },
+      subscriptions: { directoryPublisher: null },
     });
     expect(rebuilt.models).toEqual({});
     expect(rebuilt.contracts).toEqual({});
@@ -295,8 +296,8 @@ describe('Team invitation subscriptions', () => {
       usersDb.findFirst(invitation, {
         where: { AND: [{ OR: [{ NOT: { id: { eq: id } } }] }] },
       }),
-    ).toThrow('whereSource({ aggregateId, id })');
-    const where = invitation.whereSource({ aggregateId: 'blue', id });
+    ).toThrow('whereSource(model, { aggregateId, id })');
+    const where = sdk.whereSource(invitation, { aggregateId: 'blue', id });
     const query = usersDb.findFirst(invitation, { where });
     const read = prepareReadQuery(query);
     const wire = Schema.decodeUnknownSync(ReadQuerySchema)(
@@ -306,25 +307,110 @@ describe('Team invitation subscriptions', () => {
       compileReadQuery({ models: users.models, query: wire }).builtQuery,
     ).toEqual(read.builtQuery);
 
+    const unqualified = prepareReadQuery(
+      db.findFirst(invitation, {
+        where: { id: { eq: id } },
+      }),
+    );
+    expect(() =>
+      compileReadQuery({ models: users.models, query: unqualified.request }),
+    ).toThrow(
+      'Read model invitation does not match the owner Aggregate source',
+    );
+
     // The caller can still replace a nested filter before the live read.
     where.id = { eq: id };
     expect(() => prepareReadQuery(query)).toThrow(
-      'whereSource({ aggregateId, id })',
+      'whereSource(model, { aggregateId, id })',
     );
+  });
+
+  it('checks captured Actor filters against each consuming Service, including inherited selections', () => {
+    const id = 'inv_3:red:inv_offer';
+    const qualified = sdk.whereSource(invitation, { aggregateId: 'blue', id });
+    const where: typeof qualified = { id: { eq: id } };
+    const definition = server.defineServiceActor({ name: 'search' });
+    const search = server.makeActor({
+      definition,
+      version: 1,
+      db,
+      exposedModels: { invitation },
+      selections: {
+        invitation: db.findMany(invitation, { where: { OR: [where] } }),
+      },
+    });
+    where.id = qualified.id;
+    const subscriptions = {
+      directoryPublisher: {
+        aggregate,
+        version: 2,
+        actor: directoryPublisherV1,
+      },
+    };
+    const inherited = server.upgradeActor({ from: search });
+    expect(inherited.capturedSelections.invitation).toBe(
+      search.capturedSelections.invitation,
+    );
+    for (const actor of [search, inherited]) {
+      expect(() =>
+        server.makeService({
+          definition: usersService,
+          version: 1,
+          models: {},
+          subscriptions,
+          actors: { search: actor },
+        }),
+      ).toThrow('Filter invitation by ID using whereSource');
+    }
+    const scoped = server.makeActor({
+      definition,
+      version: 1,
+      db,
+      exposedModels: { invitation },
+      selections: { invitation: db.findMany(invitation, { where: qualified }) },
+    });
+    qualified.id = { eq: id };
+    const release = server.makeService({
+      definition: usersService,
+      version: 1,
+      models: {},
+      subscriptions,
+      actors: { search: scoped },
+    });
+    expect(
+      release.actors.search.capturedSelections.invitation.query.bindings,
+    ).toContainEqual({
+      type: 'literal',
+      value: 'inv_4:blue:inv_3:red:inv_offer',
+    });
   });
 
   it('allows source fields named aggregateId and resourceId', () => {
     for (const name of ['aggregateId', 'resourceId']) {
-      const model = sdk.makeLimitedModel({
+      const model = sdk.makeModel({
         definition,
         version: 1,
         attributes: { [name]: sdk.primitives.text() },
         indexes: [],
       });
-      const copy = sdk.aggregateSelectionModels('invitations', {
-        invitation: model,
+      const db = sdk.makeQueryDbVersion({ models: { invitation: model } });
+      const publisher = server.makeActor({
+        definition: server.defineAggregateActor({ name: 'publisher' }),
+        version: 1,
+        db,
+        subscribable: true,
+        exposedModels: { invitation: model },
+        selections: { invitation: db.findMany(model) },
       });
-      expect(copy.invitation.attributes).toEqual(model.attributes);
+      const release = server.makeService({
+        definition: usersService,
+        version: 1,
+        models: {},
+        subscriptions: {
+          publisher: { aggregate, version: 2, actor: publisher },
+        },
+      });
+      expect(release.models.invitation).toBe(model);
     }
   });
 
@@ -334,34 +420,13 @@ describe('Team invitation subscriptions', () => {
         definition: usersService,
         version: 1,
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+          directoryPublisher: {
+            aggregate,
+            version: 2,
+            actor: directoryPublisherV1,
+          },
         },
-        models: {
-          invitations_invitation: sdk.makeModel({
-            version: 1,
-            attributes: { email: local.attributes.email },
-            indexes: [],
-            definition: sdk.defineModel({
-              name: 'invitations_invitation',
-              abbreviation: 'inv',
-            }),
-          }),
-        },
-      }),
-    ).toThrow('cannot be owned');
-    expect(() =>
-      server.makeService({
-        definition: usersService,
-        version: 1,
-        models: { invitations_invitation: invitation },
-      }),
-    ).toThrow('cannot be owned');
-    expect(() =>
-      server.makeAggregate({
-        definition: aggregate,
-        version: 1,
-        models: { invitations_invitation: invitation },
-        actors: {},
+        models,
       }),
     ).toThrow('cannot be owned');
     const collision = sdk.makeContract({
@@ -375,7 +440,11 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+          directoryPublisher: {
+            aggregate,
+            version: 2,
+            actor: directoryPublisherV1,
+          },
         },
         contracts: { [command]: collision },
       }),
@@ -391,15 +460,19 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+          directoryPublisher: {
+            aggregate,
+            version: 2,
+            actor: directoryPublisherV1,
+          },
         },
         extensions: { [command]: extension },
       }),
     ).toThrow('reserves command');
   });
 
-  it('rejects authored operations and extensions even with the underlying model descriptors', () => {
-    const operations = { write: modelOperationDefinitions(invitation).create };
+  it('rejects authored operations and extensions on the original model', () => {
+    const operations = { write: invitation.operations.create };
     const write = sdk.makeContract({
       definition: sdk.defineServiceContract('write'),
       version: 1,
@@ -412,7 +485,11 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+          directoryPublisher: {
+            aggregate,
+            version: 2,
+            actor: directoryPublisherV1,
+          },
         },
         contracts: { write },
       }),
@@ -428,7 +505,11 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+          directoryPublisher: {
+            aggregate,
+            version: 2,
+            actor: directoryPublisherV1,
+          },
         },
         contracts: { refresh },
         extensions: { refresh: extension },
@@ -445,18 +526,18 @@ describe('Team invitation subscriptions', () => {
           version: 1,
           payload: {
             invitationId: sdk.primitives.id({ abbreviation: 'inv' }),
-            email: local.attributes.email,
-            visible: local.attributes.visible,
-            note: local.attributes.note,
+            email: invitation.attributes.email,
+            visible: invitation.attributes.visible,
+            note: invitation.attributes.note,
           },
-          models: { invitation: { model: local, fields: [] } },
+          models: { invitation: { model: invitation, fields: [] } },
           operations: {
-            create: local.operations.create,
-            update: local.operations.update,
+            create: invitation.operations.create,
+            update: invitation.operations.update,
           },
           program: Effect.fn('save')(function* ({ db, payload, operations }) {
             const { invitationId: resourceId, ...attributes } = payload;
-            const current = yield* db.findFirst(local, {
+            const current = yield* db.findFirst(invitation, {
               where: { id: { eq: resourceId } },
             });
             if (current) yield* operations.update({ resourceId, attributes });
@@ -467,7 +548,7 @@ describe('Team invitation subscriptions', () => {
           definition: server.defineAggregateActor({ name: 'system' }),
           version: 1,
           db,
-          selections: { invitation: db.findMany(local) },
+          selections: { invitation: db.findMany(invitation) },
           contracts: { save },
         });
         const team = server.makeAggregate({
@@ -484,7 +565,11 @@ describe('Team invitation subscriptions', () => {
           version: 1,
           models: {},
           subscriptions: {
-            invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
+            directoryPublisher: {
+              aggregate,
+              version: 2,
+              actor: directoryPublisherV1,
+            },
           },
         });
         const system = server.makeSystem({
@@ -551,7 +636,10 @@ describe('Team invitation subscriptions', () => {
             serviceName: 'users',
             serviceVersion: 1,
             query: usersDb.findFirst(invitation, {
-              where: invitation.whereSource({ aggregateId, id: invitationId }),
+              where: sdk.whereSource(invitation, {
+                aggregateId,
+                id: invitationId,
+              }),
             }),
           });
           expect(red, id).toMatchObject({

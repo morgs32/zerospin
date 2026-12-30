@@ -2516,23 +2516,23 @@ const physicalLayouts = [
   },
   {
     test: aggregateTest,
-    layout: 'AggregateVersionArchive private lookups',
+    layout: 'AggregateVersionArchive Node push lookup',
     binding: 'AGGREGATE_VERSION_ARCHIVE',
     name: `ava_${systemId}/acc_layout/account/1/1`,
     Repo: AggregateVersionArchive,
-    change: 'DROP TABLE nodePushes; DROP TABLE actorSubmissions',
+    change: 'DROP TABLE nodePushes',
     conflict:
-      /Database tables differ from their declaration: expected .*actorSubmissions.*nodePushes.*found /,
+      /Database tables differ from their declaration: expected applied_migrations, commands, nodePushes, found /,
   },
   {
     test: aggregateTest,
-    layout: 'AggregateVersionChain private directories',
+    layout: 'AggregateVersionChain Node push directory',
     binding: 'AGGREGATE_VERSION_CHAIN',
     name: `avc_${systemId}/acc_layout/account/1`,
     Repo: AggregateVersionChain,
-    change: 'DROP TABLE nodePushArchives; DROP TABLE actorSubmissionArchives',
+    change: 'DROP TABLE nodePushArchives',
     conflict:
-      /Database tables differ from their declaration: expected .*actorSubmissionArchives.*nodePushArchives.*found /,
+      /Database tables differ from their declaration: expected actorVersionRepoFanoutSubscribers, .*historyHead, nodePushArchives, retiredAgentSubscriptions, found /,
   },
   {
     test: aggregateTest,
@@ -2775,7 +2775,7 @@ it.each([
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'actor-chain-v1');
+        storage.kv.put(storageKey, 'aggregate-recovery-v1');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -2795,7 +2795,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported actor-chain-v1.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported aggregate-recovery-v1.`,
             ),
           }),
         },
@@ -2877,7 +2877,7 @@ it.each([
         callback => {
           state.storage.kv.delete(storageKey);
           if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-            state.storage.kv.put(storageKey, 'aggregate-recovery-v1');
+            state.storage.kv.put(storageKey, 'aggregate-recovery-v2');
           }
           changed = readPreflightState(state.storage);
           return guard(callback);

@@ -62,7 +62,11 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
       ...('aggregateId' in props ? { aggregateId: props.aggregateId } : {}),
       identity: facts.identity,
       claims: facts.claims,
-      db: makeContractReadDb({ db, models: actor.db.models }),
+      db: makeContractReadDb({
+        db,
+        models: actor.db.models,
+        storageModels: release.models,
+      }),
       aggregateApis: bindAggregateApiReads(
         actor.aggregateApis ?? {},
         readAggregateApi,

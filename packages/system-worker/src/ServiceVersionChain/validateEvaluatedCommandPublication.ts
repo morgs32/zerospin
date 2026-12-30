@@ -1,4 +1,5 @@
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
+import { aggregateSourceModel } from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -54,7 +55,10 @@ export const validateEvaluatedCommandPublication = Effect.fn(
           'service-evaluated-command-model-invalid',
         );
       }
-      const codecs = operationCodecs(model).operations;
+      const codecs = operationCodecs(
+        model,
+        Boolean(aggregateSourceModel(serviceRelease.models, model.modelName)),
+      ).operations;
       yield* Schema.decodeUnknownEffect(
         Schema.Union([
           codecs.create,

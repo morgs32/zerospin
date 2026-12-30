@@ -8,20 +8,26 @@ import {
 import { defineServiceContract } from '../../contracts/defineServiceContract.ts';
 import type { IAnyContracts } from '../../contracts/types.ts';
 import { validateSubscriptionModels } from '../../declaration/subscriptions.ts';
-import { makeSelectionContract } from '../../models/makeSelectionContract.ts';
+import {
+  bindAggregateSelection,
+  makeSelectionContract,
+} from '../../models/makeSelectionContract.ts';
 import {
   needsSelectionActor,
   selectionActorProps,
   selectionGroups,
 } from '../../models/selectionGroups.ts';
-import type { INamespaces } from '../../models/selectionModels.ts';
+import {
+  bindAggregateSources,
+  type ISubscriptionGroups,
+} from '../../models/selectionModels.ts';
 import type { IAnyModels } from '../../models/types.ts';
 import type { IAnyServiceRelease } from '../types.ts';
 
 /** Compile grants after author validation so only the framework can write subscribed models. */
 export function bindServiceSubscriptions(props: {
   version: number;
-  subscriptions: INamespaces;
+  subscriptions: ISubscriptionGroups;
   selected: IAnyModels;
   models: IAnyModels;
   actors: IAnyServiceRelease['actors'];
@@ -54,6 +60,12 @@ export function bindServiceSubscriptions(props: {
   if (!needsSelectionActor(subscriptions, system, previous)) {
     return { models, actors, contracts };
   }
+  const storageModels = bindAggregateSources(models, selected);
+  mapValues(actors, actor =>
+    mapValues(actor.capturedSelections, selection =>
+      selection.validateIdFilters(storageModels),
+    ),
+  );
   const groups = selectionGroups({ subscriptions, system });
   const generated = mapValues(
     groups,
@@ -63,10 +75,11 @@ export function bindServiceSubscriptions(props: {
         version,
         definition: defineServiceContract(command),
         selection,
+        bind: bindAggregateSelection,
       }),
   );
   return {
-    models: { ...models, ...selected },
+    models: storageModels,
     actors: {
       ...actors,
       system:

@@ -24,12 +24,15 @@ import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import { assertValidModels } from '../models/assertValidModels.ts';
 import { Model } from '../models/defineModel.ts';
 import { isModel } from '../models/make/makeModel.ts';
+import { bindSubscribedModels } from '../models/selectionModels.ts';
 import type {
   IAnyModels,
   IAssertValidModels,
   IModel,
 } from '../models/types.ts';
 import type { ISystem } from '../system/types.ts';
+
+import { validateSessionSubscriptions } from './validateSessionSubscriptions.ts';
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
@@ -50,6 +53,7 @@ const AggregateSessionPropsSchema = Schema.Struct({
   sessionName: Schema.String,
   contracts: Schema.Record(Schema.String, ContractSchema),
   models: ModelsRecordSchema,
+  serviceModels: ModelsRecordSchema,
 });
 
 /** Validate authored aggregate composition without acquiring a session lifetime. */
@@ -61,10 +65,17 @@ type IAggregateSessionDefinitionProps = {
   identity: IIdentityShape;
   claimsSchema?: never;
   models: IAnyModels;
+  serviceModels?: IAnyModels;
   aggregateName: string;
   aggregateVersion: number;
   contracts: IAggregateContracts;
 };
+
+type ISessionModels<P extends IAggregateSessionDefinitionProps> = P extends {
+  serviceModels: infer S extends IAnyModels;
+}
+  ? P['models'] & S
+  : P['models'];
 
 type ICheckedSession<
   S extends ISystem,
@@ -102,6 +113,7 @@ type ICheckedActor<
           actorVersion: Version;
           identity: Identity;
           models: ICheckedBindings<P['models'], Models>;
+          serviceModels?: ICheckedBindings<P['serviceModels'], Models>;
           contracts: ICheckedBindings<P['contracts'], Contracts>;
         }
       : never
@@ -119,12 +131,16 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
         session?: never;
         selections?: never;
         models: IAssertValidModels<NoInfer<P['models']>, true>;
+        serviceModels?: IAssertValidModels<
+          NoInfer<NonNullable<P['serviceModels']>>,
+          true
+        >;
         contracts: IUnscheduledGrants<P['contracts']> & {
           [K in keyof P['contracts'] &
             string]: K extends P['contracts'][K]['commandName']
             ? IInvalidReadProjectionNames<
                 P['contracts'][K]['models'],
-                P['models']
+                ISessionModels<P>
               > extends never
               ? IAssertContractOperationsInModels<
                   P['contracts'][K],
@@ -139,7 +155,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     P['aggregateName'],
     P['sessionName'],
     P['contracts'],
-    P['models'],
+    ISessionModels<P>,
     P['aggregateVersion'],
     ReturnType<typeof aggregateSessionClaims<P['identity']>>,
     P['identity']
@@ -152,7 +168,8 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       sessionName,
       actorName,
       actorVersion,
-      models,
+      models: owned,
+      serviceModels = {},
       systemName,
       aggregateName,
       aggregateVersion,
@@ -173,17 +190,6 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
         );
       }
     }
-    for (const model of Object.values(models)) {
-      assertSameCoreInstance({ value: model, expected: Model, kind: 'Model' });
-    }
-    for (const contract of Object.values(contracts ?? {})) {
-      Schema.decodeUnknownSync(Schema.declare(isAggregateContract))(contract);
-    }
-    assertValidModels({
-      models,
-      context: 'makeAggregateSessionDefinition',
-      projected: true,
-    });
     if (
       aggregateName === undefined ||
       aggregateVersion === undefined ||
@@ -199,23 +205,44 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     const identity = Schema.decodeUnknownSync(IdentityShapeSchema)(
       props.identity,
     );
-    const bindings = compileIdentityBindings({
-      actorName,
-      contracts,
-      identity,
-    });
+    for (const declarations of [owned, serviceModels]) {
+      if (typeof declarations !== 'object' || declarations === null) continue;
+      mapValues(declarations, value =>
+        assertSameCoreInstance({ value, expected: Model, kind: 'Model' }),
+      );
+    }
     const decodedProps = Schema.decodeUnknownSync(AggregateSessionPropsSchema)(
       {
         sessionName,
         actorName,
         actorVersion,
-        models,
+        models: owned,
+        serviceModels,
         aggregateName,
         aggregateVersion,
         contracts,
       },
       { onExcessProperty: 'error' },
     );
+    validateSessionSubscriptions({
+      owned: decodedProps.models,
+      selected: decodedProps.serviceModels,
+      contracts: decodedProps.contracts,
+    });
+    const models = bindSubscribedModels(
+      decodedProps.models,
+      decodedProps.serviceModels,
+    );
+    assertValidModels({
+      models,
+      context: 'makeAggregateSessionDefinition',
+      projected: true,
+    });
+    const bindings = compileIdentityBindings({
+      actorName,
+      contracts: decodedProps.contracts,
+      identity,
+    });
     assertOrdinaryContracts(
       decodedProps.contracts,
       `Aggregate session ${sessionName}`,
@@ -243,7 +270,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       systemName,
       claimsSchema: aggregateSessionClaims(identity, bindings),
       contracts: Object.freeze({ ...contracts }),
-      models: Object.freeze({ ...models }),
+      models,
       modelNames: Object.freeze(Object.keys(models)),
     });
   }

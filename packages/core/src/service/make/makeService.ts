@@ -63,8 +63,7 @@ import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
 import {
-  aggregateSelectionModels,
-  NamespaceSchema,
+  type IAggregateSourceModels,
   type IFlatModels,
   type ISubscriptionModels,
 } from '../../models/selectionModels.ts';
@@ -82,7 +81,9 @@ import type { IAnyServiceRelease, IServiceRelease } from '../types.ts';
 
 import { bindServiceSubscriptions } from './bindServiceSubscriptions.ts';
 
-type ISelections<S> = ISubscriptionModels<S, true>;
+type ISubscribedModels<SOURCES> = IAggregateSourceModels<
+  IFlatModels<ISubscriptionModels<SOURCES>>
+>;
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
@@ -110,7 +111,7 @@ const ServiceReleasePropsSchema = Schema.Struct({
   rebuildFrom: Schema.optionalKey(ServiceReleaseSchema),
   models: Schema.Record(Schema.String, CanonicalModelSchema),
   subscriptions: Schema.optionalKey(
-    Schema.Record(NamespaceSchema, AggregateSubscriptionSchema),
+    Schema.Record(Schema.NonEmptyString, AggregateSubscriptionSchema),
   ),
   external: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
@@ -140,9 +141,8 @@ export function makeService<
   const EXTENSIONS extends Readonly<Record<string, IServiceContractExtension>> =
     {},
   const SOURCES extends IAggregateSubscriptions = {},
-  const API extends IReleaseApi<
-    NoInfer<MODELS & IFlatModels<ISelections<SOURCES>>>
-  > = {},
+  const API extends IReleaseApi<NoInfer<MODELS & ISubscribedModels<SOURCES>>> =
+    {},
   const LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
 >(
   props: {
@@ -152,10 +152,7 @@ export function makeService<
     layer?: LAYER;
     version: VERSION;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
-    api?: IReleaseApiDefinition<
-      MODELS & IFlatModels<ISelections<SOURCES>>,
-      API
-    >;
+    api?: IReleaseApiDefinition<MODELS & ISubscribedModels<SOURCES>, API>;
     contracts?: CONTRACTS;
     models: MODELS & IAssertValidModels<NoInfer<MODELS>>;
     subscriptions?: SOURCES;
@@ -183,7 +180,7 @@ export function makeService<
   >,
 ): IServiceRelease<
   NAME,
-  MODELS & IFlatModels<ISelections<SOURCES>>,
+  MODELS & ISubscribedModels<SOURCES>,
   IGrantedContracts<
     | EXTERNAL
     | ACTORS[keyof ACTORS]['contracts']
@@ -197,7 +194,7 @@ export function makeService<
   API,
   LAYER,
   EXTENSIONS,
-  ISelections<SOURCES>,
+  ISubscriptionModels<SOURCES>,
   SOURCES
 >;
 
@@ -217,7 +214,7 @@ type INextSubscriptions<FROM extends IAnyServiceRelease, SOURCES> = Omit<
   FROM['subscriptions'],
   keyof SOURCES
 > &
-  ISelections<SOURCES>;
+  ISubscriptionModels<SOURCES>;
 
 export function upgradeService<
   const VERSION extends number,
@@ -237,9 +234,9 @@ export function upgradeService<
   >,
   NEXT_MODELS extends IAnyModels = Omit<
     IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
-    keyof IFlatModels<FROM['subscriptions']>
+    Exclude<keyof IFlatModels<FROM['subscriptions']>, keyof MODELS>
   > &
-    IFlatModels<INextSubscriptions<FROM, SOURCES>>,
+    IAggregateSourceModels<IFlatModels<INextSubscriptions<FROM, SOURCES>>>,
   NEXT_EXTERNAL extends IServiceContracts = IPatched<
     FROM['external'],
     EXTERNAL
@@ -275,7 +272,11 @@ export function upgradeService<
     api?: API &
       IExistingRemovals<FROM['api'], API> &
       IReleaseApiDefinition<NEXT_MODELS, IPatched<{}, API>>;
-  } & ([NEXT_MODELS] extends [IAssertValidModels<NEXT_MODELS>]
+  } & ([NEXT_MODELS] extends [
+      IAssertValidModels<
+        Omit<NEXT_MODELS, keyof IFlatModels<INextSubscriptions<FROM, SOURCES>>>
+      >,
+    ]
       ? unknown
       : { models: never }) &
     IUpgradeLayerProps<
@@ -321,7 +322,7 @@ export function upgradeService(
     declaration?.sources ?? {},
     Schema.decodeUnknownSync(
       Schema.Record(
-        NamespaceSchema,
+        Schema.NonEmptyString,
         Schema.NullOr(AggregateSubscriptionSchema),
       ),
       { onExcessProperty: 'error' },
@@ -332,6 +333,7 @@ export function upgradeService(
     changes,
     ServiceActorReleaseSchema,
     declaration,
+    sources,
   );
   return constructService(from.definition, {
     ...inherited,
@@ -373,7 +375,7 @@ function constructService(
     contracts: declaredContracts = {},
   } = decodedProps;
   const { name } = definition;
-  const subscriptions = bindSubscriptions(sources, aggregateSelectionModels);
+  const subscriptions = bindSubscriptions(sources);
   const selected = subscriptionModels(subscriptions);
   const authored = {
     actors: declaredActors,
@@ -383,10 +385,10 @@ function constructService(
   const previous = branchFrom ?? rebuildFrom;
   const original = previous && declarations.get(previous);
   if (branchFrom) {
-    mapValues(sources, ({ aggregate }, namespace) => {
-      if (original?.sources[namespace]?.aggregate !== aggregate) {
+    mapValues(sources, ({ aggregate }, actorName) => {
+      if (original?.sources[actorName]?.aggregate !== aggregate) {
         throw new Error(
-          `Service subscription ${namespace} requires rebuildFrom to change Aggregate`,
+          `Service subscription ${actorName} requires rebuildFrom to change Aggregate`,
         );
       }
     });
@@ -429,7 +431,7 @@ function constructService(
     ...(layer === undefined ? {} : { layer }),
     ...(branchFrom === undefined ? {} : { branchFrom }),
     ...(rebuildFrom === undefined ? {} : { rebuildFrom }),
-    models: { ...models },
+    models,
     contracts,
     external: externalGrants,
   };

@@ -1,16 +1,26 @@
 import { describe, expect, expectTypeOf, it } from '@effect/vitest';
+import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
+import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
+import * as Schema from 'effect/Schema';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom’s registered Aggregate and Session Actor. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
+import { invitationPublisherV1 } from '../src/zerospin/actors/invitationPublisherV1.ts';
+import {
+  teamInvitation,
+  teamInvitationV1,
+} from '../src/zerospin/models/teamInvitationV1.ts';
 import { team } from '../src/zerospin/team.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directoryPublisherCopyV1 } from './selection/directoryPublisherCopyV1.ts';
 import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
+import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
+import { exposed } from './selection/exposedProfileV1.ts';
 import { memberProfilePublisherCopyV1 } from './selection/memberProfilePublisherCopyV1.ts';
 import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import {
@@ -34,8 +44,9 @@ describe('Whole Actor subscriptions', () => {
       services: { users: { releases: { 1: subscribedUsersV1 } } },
     });
     const spec = server.makeSystemSpec({ system });
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
     expect(spec.services.users?.releases[1]?.subscriptions).toEqual({
-      organizations: {
+      directoryPublisher: {
         aggregateName: 'organization',
         aggregateVersion: 3,
         actorName: 'directoryPublisher',
@@ -43,66 +54,173 @@ describe('Whole Actor subscriptions', () => {
       },
     });
     expect(spec.aggregates.organization?.releases[3]?.subscriptions).toEqual({
-      profiles: {
+      memberProfilePublisher: {
         serviceName: 'users',
         serviceVersion: 1,
         actorName: 'memberProfilePublisher',
         actorVersion: 1,
       },
     });
-    const { organizations } = subscribedUsersV1.subscriptions;
-    expectTypeOf<keyof typeof organizations>().toEqualTypeOf<
-      'membership' | 'teamInvitation'
+    const directory = subscribedUsersV1.models;
+    expectTypeOf<keyof typeof directory>().toEqualTypeOf<
+      'membership' | 'teamInvitation' | 'profile'
     >();
-    expectTypeOf<typeof organizations.teamInvitation.operations>().toBeNever();
-    expectTypeOf<
-      keyof typeof organizations.teamInvitation.attributes
-    >().toEqualTypeOf<
-      keyof typeof directoryPublisherV1.exposedModels.teamInvitation.attributes
-    >();
-    expect(organizations.membership).toBe(
-      subscribedUsersV1.models.organizations_membership,
+    expect(directory.membership).toBe(
+      directoryPublisherV1.exposedModels.membership,
     );
-    expect(organizations.teamInvitation.attributes).toEqual(
-      directoryPublisherV1.exposedModels.teamInvitation.attributes,
+    expect(directory.teamInvitation).toBe(
+      directoryPublisherV1.exposedModels.teamInvitation,
     );
-    const { profiles } = subscribedOrganizationV3.subscriptions;
-    expectTypeOf<
-      keyof typeof profiles.profile.attributes
-    >().toEqualTypeOf<'username'>();
-    expectTypeOf<typeof profiles.profile.operations>().toBeNever();
-    expect(Object.keys(profiles.profile.attributes)).toEqual(['username']);
-    expect(() => profiles.profile.operations).toThrow('read-only');
+    const { profile } = subscribedOrganizationV3.models;
+    expectTypeOf<keyof typeof profile.attributes>().toEqualTypeOf<'username'>();
+    expect(profile).toBe(memberProfilePublisherV1.exposedModels.profile);
+    expect(Object.keys(profile.attributes)).toEqual(['username']);
   });
 
-  it('isolates the same model names in independent namespaces', () => {
-    const source = {
-      aggregate: organizationAggregate,
-      version: 3,
-      actor: directoryPublisherV1,
-    };
-    const users = server.makeService({
-      definition: usersService,
+  it('refuses an Aggregate publisher that relays a subscribed profile', () => {
+    const db = sdk.makeQueryDbVersion({ models: { profile: exposed } });
+    const profiles = server.makeActor({
+      definition: server.defineAggregateActor({ name: 'profiles' }),
+      version: 1,
+      db,
+      subscribable: true,
+      exposedModels: { profile: exposed },
+      selections: { profile: db.findMany(exposed) },
+    });
+    const organization = server.makeAggregate({
+      definition: organizationAggregate,
+      version: 1,
+      actors: { profiles },
+      subscriptions: {
+        memberProfilePublisher: {
+          service: registeredUsers,
+          version: 1,
+          actor: memberProfilePublisherV1,
+        },
+      },
+    });
+    expect(() =>
+      server.makeSystem({
+        name: 'chatroom',
+        aggregates: { organization: { releases: { 1: organization } } },
+        services: { users: { releases: { 1: profileService } } },
+      }),
+    ).toThrow('Actor profiles cannot republish subscribed model profile');
+  });
+
+  it('refuses a Service publisher relaying even a subset of subscribed invitation fields', () => {
+    const db = sdk.makeQueryDbVersion({
+      models: { teamInvitation: teamInvitationV1 },
+    });
+    const offers = server.makeActor({
+      definition: server.defineServiceActor({ name: 'offers' }),
+      version: 1,
+      db,
+      subscribable: true,
+      selections: { teamInvitation: db.findMany(teamInvitationV1) },
+      exposedModels: {
+        teamInvitation: sdk.makeLimitedModel({
+          definition: teamInvitation,
+          version: 1,
+          attributes: { status: teamInvitationV1.attributes.status },
+          indexes: [],
+        }),
+      },
+    });
+    const search = server.makeService({
+      definition: sdk.defineService({ name: 'search' }),
       version: 1,
       models: {},
-      subscriptions: { primary: source, secondary: source },
+      actors: { offers },
+      subscriptions: {
+        directoryPublisher: {
+          aggregate: team,
+          version: 2,
+          actor: directoryPublisherV1,
+        },
+      },
     });
-    const { primary, secondary } = users.subscriptions;
-    expectTypeOf(
-      primary.membership.modelName,
-    ).toEqualTypeOf<'primary_membership'>();
-    expectTypeOf(
-      secondary.membership.modelName,
-    ).toEqualTypeOf<'secondary_membership'>();
-    expect(primary.membership).not.toBe(secondary.membership);
-    expect(primary.membership).toBe(users.models.primary_membership);
-    expect(secondary.membership).toBe(users.models.secondary_membership);
-    expect(Object.keys(users.models).sort()).toEqual([
-      'primary_membership',
-      'primary_teamInvitation',
-      'secondary_membership',
-      'secondary_teamInvitation',
-    ]);
+    const aggregates = { team: { releases: { 2: directoryTeamV2 } } };
+    const refusal =
+      'Actor offers cannot republish subscribed model teamInvitation';
+    expect(() =>
+      server.makeSystem({
+        name: 'chatroom',
+        aggregates,
+        services: { search: { releases: { 1: search } } },
+      }),
+    ).toThrow(refusal);
+
+    const spec = server.makeSystemSpec({
+      system: server.makeSystem({
+        name: 'chatroom',
+        aggregates,
+        services: { search: { releases: { 1: directorySearchV1 } } },
+      }),
+    });
+    const owner = spec.services.search!;
+    Object.assign(owner.actorVersions, {
+      offers: { 1: makeActorSpec(offers) },
+    });
+    Object.assign(owner.releases[1]!.actors, { offers: 1 });
+    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+      refusal,
+    );
+  });
+
+  it('requires the canonical Actor key on each side of a subscription', () => {
+    expect(() =>
+      server.makeService({
+        definition: usersService,
+        version: 1,
+        models: {},
+        subscriptions: {
+          directory: {
+            aggregate: team,
+            version: 2,
+            actor: directoryPublisherV1,
+          },
+        },
+      }),
+    ).toThrow('Subscription key directory must match Actor directoryPublisher');
+    expect(() =>
+      server.makeAggregate({
+        definition: organizationAggregate,
+        version: 1,
+        actors: {},
+        subscriptions: {
+          profiles: {
+            service: registeredUsers,
+            version: 1,
+            actor: memberProfilePublisherV1,
+          },
+        },
+      }),
+    ).toThrow(
+      'Subscription key profiles must match Actor memberProfilePublisher',
+    );
+  });
+
+  it('refuses the same model exposed by two Actors', () => {
+    expect(() =>
+      server.makeService({
+        definition: usersService,
+        version: 1,
+        models: {},
+        subscriptions: {
+          directoryPublisher: {
+            aggregate: team,
+            version: 2,
+            actor: directoryPublisherV1,
+          },
+          invitationPublisher: {
+            aggregate: team,
+            version: 2,
+            actor: invitationPublisherV1,
+          },
+        },
+      }),
+    ).toThrow('Duplicate subscribed model teamInvitation');
   });
 
   it.each([
@@ -125,7 +243,7 @@ describe('Whole Actor subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          organizations: {
+          directoryPublisher: {
             aggregate: team,
             version: 3,
             actor: directoryPublisherV1,
@@ -143,7 +261,7 @@ describe('Whole Actor subscriptions', () => {
           services: { users: { releases: { 1: users } } },
         }),
       ).toThrow(
-        `Service subscription organizations requires the exact ${expected}`,
+        `Service subscription directoryPublisher requires the exact ${expected}`,
       );
     },
   );
@@ -164,7 +282,7 @@ describe('Whole Actor subscriptions', () => {
         version: 3,
         actors: {},
         subscriptions: {
-          profiles: {
+          memberProfilePublisher: {
             service: registeredUsers,
             version: 1,
             actor: memberProfilePublisherV1,
@@ -180,7 +298,7 @@ describe('Whole Actor subscriptions', () => {
           services: { users: { releases: { 1: profileService } } },
         }),
       ).toThrow(
-        `Aggregate subscription profiles requires the exact ${expected}`,
+        `Aggregate subscription memberProfilePublisher requires the exact ${expected}`,
       );
     },
   );
@@ -193,11 +311,11 @@ describe('Whole Actor subscriptions', () => {
         models: {},
         subscriptions: {
           // @ts-expect-error A Session Actor requires authenticated user context.
-          admins: { aggregate: team, version: 2, actor: adminV1 },
+          admin: { aggregate: team, version: 2, actor: adminV1 },
         },
       }),
     ).toThrow(
-      'Subscription admins requires a read-only Actor without user authentication',
+      'Subscription admin requires a read-only Actor without user authentication',
     );
   });
 });
