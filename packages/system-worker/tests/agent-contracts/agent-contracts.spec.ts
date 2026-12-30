@@ -2,6 +2,7 @@ import { it } from '@effect/vitest';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { defineModel } from '@zerospin/core/models/defineModel';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelId } from '@zerospin/core/models/modelId';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
@@ -24,10 +25,16 @@ describe('Retained Agent contract compatibility', () => {
           name: 'reservation',
           abbreviation: 'rsv',
         });
+        const reservation = makeModel({
+          definition: resource,
+          version: 1,
+          attributes: { dueAt: primitives.integer() },
+          indexes: [],
+        });
         const previous = makeService({
           definition: promotion,
           version: 1,
-          models: {},
+          models: { reservation },
           contracts: {
             release: makeContract({
               definition: release,
@@ -36,6 +43,9 @@ describe('Retained Agent contract compatibility', () => {
                 resourceId: modelId({ model: resource }),
                 dueAt: primitives.integer(),
               },
+              operations: { release: reservation.operations.delete },
+              program: ({ operations, payload }) =>
+                operations.release({ resourceId: payload.resourceId }),
             }),
           },
         });

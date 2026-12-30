@@ -21,6 +21,7 @@ import {
   executionContracts,
   resolveDeclaredContracts,
   type IExplicitContracts,
+  type IOrdinaryExecutionInventory,
   type IScheduledContractPatch,
   type IScheduledContracts,
   type ITrustedContractPatch,
@@ -52,7 +53,10 @@ import {
   type IAdoptedActors,
   type IPredecessor,
 } from '../../declaration/upgradeRelease.ts';
-import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
+import {
+  validateContractExtensions,
+  type IRequireRecordingExtensions,
+} from '../../declaration/validateContractExtensions.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import {
   OwnerReleaseLayerSchema,
@@ -181,19 +185,23 @@ export function makeAggregate<
         };
       };
     };
-  } & IOwnerReleaseLayerProps<
-    | IRequiredOwnerServices<
-        Effect.Services<
-          ReturnType<NoInfer<EXTENSIONS>[keyof EXTENSIONS]['evaluate']>
+  } & IRequireRecordingExtensions<
+    IOrdinaryExecutionInventory<NoInfer<CONTRACTS>, NoInfer<ACTORS>>,
+    NoInfer<EXTENSIONS>
+  > &
+    IOwnerReleaseLayerProps<
+      | IRequiredOwnerServices<
+          Effect.Services<
+            ReturnType<NoInfer<EXTENSIONS>[keyof EXTENSIONS]['evaluate']>
+          >
         >
-      >
-    | IOwnerOperationRequirements<
-        NoInfer<EXTENSIONS>[keyof EXTENSIONS]['operations']
-      >
-    | IOwnerContractRequirements<NoInfer<EXTERNAL>>
-    | IOwnerContractRequirements<NoInfer<CONTRACTS>>
-    | IOwnerActorRequirements<NoInfer<ACTORS>>
-  >,
+      | IOwnerOperationRequirements<
+          NoInfer<EXTENSIONS>[keyof EXTENSIONS]['operations']
+        >
+      | IOwnerContractRequirements<NoInfer<EXTERNAL>>
+      | IOwnerContractRequirements<NoInfer<CONTRACTS>>
+      | IOwnerActorRequirements<NoInfer<ACTORS>>
+    >,
 ): IAggregateRelease<
   NAME,
   MODELS,
@@ -206,7 +214,8 @@ export function makeAggregate<
   LAYER,
   EXTENSIONS,
   SOURCES,
-  IScheduledContracts<CONTRACTS>
+  IScheduledContracts<CONTRACTS>,
+  IOrdinaryExecutionInventory<CONTRACTS, ACTORS>
 >;
 
 export function makeAggregate({
@@ -228,6 +237,7 @@ export function makeAggregate({
 
 export function upgradeAggregate<
   const VERSION extends number,
+  const END_SUPPORT extends readonly string[] = [],
   const BRANCH extends IAnyAggregateRelease = never,
   const REBUILD extends IAnyAggregateRelease = never,
   const MODELS extends IPatch<IAnyModels> = {},
@@ -269,7 +279,7 @@ export function upgradeAggregate<
     | { rebuildFrom: REBUILD; branchFrom?: never }
   ) & {
     version: VERSION;
-    endSupport?: readonly string[];
+    endSupport?: END_SUPPORT;
     deprecatedContracts?: readonly string[];
     definition?: never;
     layer?: LAYER;
@@ -297,6 +307,16 @@ export function upgradeAggregate<
   } & ([NEXT_MODELS] extends [IAssertValidModels<NEXT_MODELS>]
       ? unknown
       : { models: never }) &
+    IRequireRecordingExtensions<
+      IOrdinaryExecutionInventory<
+        NoInfer<NEXT_CONTRACTS>,
+        NoInfer<NEXT_ACTORS>,
+        NoInfer<END_SUPPORT>[number],
+        NoInfer<FROM>
+      >,
+      NoInfer<EXTENSIONS>,
+      NoInfer<FROM['extensions']>
+    > &
     IUpgradeLayerProps<
       FROM,
       | IRequiredOwnerServices<
@@ -328,7 +348,13 @@ export function upgradeAggregate<
   LAYER,
   NEXT_EXTENSIONS,
   IPatched<FROM['subscriptions'], SOURCES>,
-  NEXT_SCHEDULED
+  NEXT_SCHEDULED,
+  IOrdinaryExecutionInventory<
+    NEXT_CONTRACTS,
+    NEXT_ACTORS,
+    END_SUPPORT[number],
+    FROM
+  >
 >;
 export function upgradeAggregate(
   props: IPredecessor<IAnyAggregateRelease> & { subscriptions?: unknown },

@@ -54,12 +54,22 @@ describe('Private continuations', () => {
     service: defineService({ name: 'orders' }),
     version: 1,
   };
+  const purchase = makeModel({
+    definition: defineModel({ name: 'purchase', abbreviation: 'pur' }),
+    version: 1,
+    attributes: { item: primitives.text() },
+    indexes: [],
+  });
   const order = makeContract({
     definition: defineServiceContract('order'),
     version: 1,
     payload: { item: primitives.text() },
     result: Schema.NumberFromString,
-    program: () => Effect.succeed(1),
+    operations: { create: purchase.operations.create },
+    program: ({ payload, operations }) =>
+      operations
+        .create({ resourceId: 'pur_one', attributes: payload })
+        .pipe(Effect.as(1)),
   });
   const finish = makeContinuation({
     definition: defineServiceContract('finish'),
@@ -116,6 +126,7 @@ describe('Private continuations', () => {
     version: 1,
     payload: {},
     operations: { send },
+    program: ({ operations }) => operations.send({ payload: { item: 'book' } }),
   });
   const shop = {
     definition: defineService({ name: 'shop' }),
@@ -128,7 +139,8 @@ describe('Private continuations', () => {
     const extension = makeServiceContractExtension(checkout, {
       models: {},
       operations: { again: send },
-      program: () => Effect.void,
+      program: ({ operations }) =>
+        operations.again({ payload: { item: 'book' } }),
     });
     expect(() =>
       makeService({ ...shop, extensions: { checkout: extension } }),
@@ -204,6 +216,12 @@ describe('Private continuations', () => {
           definition: defineServiceContract('checkout'),
           version: 1,
           payload: {},
+          operations: { create: purchase.operations.create },
+          program: ({ operations }) =>
+            operations.create({
+              resourceId: 'pur_checkout',
+              attributes: { item: 'book' },
+            }),
         });
         const extension = makeServiceContractExtension(checkout, {
           models: {},
@@ -214,7 +232,7 @@ describe('Private continuations', () => {
         const release = makeService({
           definition: defineService({ name: 'shop' }),
           version: 1,
-          models: {},
+          models: { purchase },
           contracts: { checkout },
           extensions: { checkout: extension },
         });
@@ -273,7 +291,8 @@ describe('Private continuations', () => {
         const updated = makeServiceContractExtension(checkout, {
           models: {},
           operations: { changed },
-          program: () => Effect.void,
+          program: ({ operations }) =>
+            operations.changed({ payload: { item: 'book' } }),
         });
         expect(() =>
           upgradeService({
@@ -657,6 +676,11 @@ describe('Private continuations', () => {
           version: 1,
           payload: { item: primitives.text() },
           result: Schema.NumberFromString,
+          operations: { create: purchase.operations.create },
+          program: ({ payload, operations }) =>
+            operations
+              .create({ resourceId: 'pur_one', attributes: payload })
+              .pipe(Effect.as(1)),
         });
         const receipt = makeModel({
           definition: defineModel({ name: 'receipt', abbreviation: 'rcp' }),
@@ -799,6 +823,8 @@ describe('Private continuations', () => {
           version: 1,
           payload: {},
           operations: { send },
+          program: ({ operations }) =>
+            operations.send({ payload: { item: 'book' } }),
         });
         const release = makeService({
           definition: defineService({ name: 'shop' }),

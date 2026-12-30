@@ -44,18 +44,32 @@ import { vi } from 'vitest';
 describe('Aggregate operation inventory', () => {
   const aggregate = defineAggregate({ name: 'sender' });
   const service = defineService({ name: 'destination' });
+  const request = makeModel({
+    definition: defineModel({ name: 'request', abbreviation: 'req' }),
+    version: 1,
+    attributes: { label: primitives.text() },
+    indexes: [],
+  });
   const receive = makeContract({
     definition: defineServiceContract('receive'),
     version: 1,
     payload: { label: primitives.text() },
     result: Schema.NullOr(Schema.NumberFromString),
+    operations: { create: request.operations.create },
     failures: { closed: ContractError.schema({ code: 'destination-closed' }) },
     guard: ({ payload, failures }) =>
       payload.label === 'closed'
         ? Effect.fail(failures.closed.make())
         : Effect.void,
-    program: ({ payload }) =>
-      Effect.succeed(payload.label === 'empty' ? null : 12),
+    program: ({ payload, operations }) =>
+      Effect.gen(function* () {
+        if (payload.label === 'empty') return null;
+        yield* operations.create({
+          resourceId: 'req_received',
+          attributes: payload,
+        });
+        return 12;
+      }),
   });
   const settlement = makeModel({
     definition: defineModel({ name: 'settlement', abbreviation: 'stlm' }),
@@ -97,11 +111,14 @@ describe('Aggregate operation inventory', () => {
     definition: defineAggregateContract('send'),
     version: 1,
     payload: receive.payload,
+    operations: { create: request.operations.create },
     failures: { blocked: ContractError.schema({ code: 'send-blocked' }) },
     guard: ({ payload, failures }) =>
       payload.label === 'blocked'
         ? Effect.fail(failures.blocked.make())
         : Effect.void,
+    program: ({ payload, operations }) =>
+      operations.create({ resourceId: 'req_sent', attributes: payload }),
   });
   const extension = makeAggregateContractExtension(send, {
     models: {},
@@ -114,7 +131,7 @@ describe('Aggregate operation inventory', () => {
     },
     program: ({ payload, operations }) => operations.receive({ payload }),
   });
-  const models = { settlement };
+  const models = { settlement, request };
   const db = makeQueryDbVersion({ models });
   const sender = {
     version: 1,
@@ -126,7 +143,7 @@ describe('Aggregate operation inventory', () => {
   const destination = makeService({
     definition: service,
     version: 1,
-    models: {},
+    models: { request },
     contracts: { receive },
     actors: {},
   });
@@ -273,7 +290,7 @@ describe('Aggregate operation inventory', () => {
         }
         expect(held).toMatchObject({
           sourceIndex: 1,
-          operationIndex: 0,
+          operationIndex: 1,
           declaration: {
             commandName: 'send',
             extension: true,
@@ -299,7 +316,7 @@ describe('Aggregate operation inventory', () => {
             },
           },
           { field: 'sourceIndex', changed: { sourceIndex: 2 } },
-          { field: 'operationIndex', changed: { operationIndex: 1 } },
+          { field: 'operationIndex', changed: { operationIndex: 2 } },
           {
             field: 'declaration',
             changed: {
@@ -355,8 +372,8 @@ describe('Aggregate operation inventory', () => {
           definition: defineAggregateActor({ name: 'member' }),
           version: 1,
           db,
-          selections: {},
-          exposedModels: {},
+          selections: { request: db.findMany(request) },
+          exposedModels: { request },
           session: {},
           authentication: {
             identity: makeIdentity({ userId: primitives.text() }),

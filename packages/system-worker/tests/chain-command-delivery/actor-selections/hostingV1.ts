@@ -7,6 +7,7 @@ import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 
 import { hostingEditorV1 } from './hostingEditorV1.ts';
 import { hostingMemberV1 } from './hostingMemberV1.ts';
+import { organizationExportV1 } from './organizationExportV1.ts';
 import { serviceTransferV1 } from './serviceTransferV1.ts';
 import { changeOwner } from './transferRepository.ts';
 
@@ -15,6 +16,7 @@ export const hostingV1 = makeService({
   version: 1,
   models: {
     organization: organizationV1,
+    organizationExport: organizationExportV1,
     repository: repositoryV1,
     agentReservation: agentReservationV1,
   },

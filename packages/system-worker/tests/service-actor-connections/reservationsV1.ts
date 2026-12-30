@@ -11,6 +11,7 @@ import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
 import { authenticatedViewerV1 } from './authenticatedViewerV1.ts';
 import { bookerV1 } from './bookerV1.ts';
 import { employeeV1 } from './employeeV1.ts';
+import { probeObservationExtensionV1 } from './probeObservationExtensionV1.ts';
 
 export const reservationsV1 = makeService({
   definition: reservationService,
@@ -29,4 +30,5 @@ export const reservationsV1 = makeService({
   },
 
   external: { recordReservationWork: recordReservationWorkV1 },
+  extensions: { reviewProbeObservation: probeObservationExtensionV1 },
 });

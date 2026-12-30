@@ -14,7 +14,10 @@ import type {
   IContractDefinition,
 } from '../definition.ts';
 import type { IFailures, IFailureType } from '../failures.ts';
-import type { ILocalOperations } from '../operationDefinition.ts';
+import type {
+  ILocalOperations,
+  IProgramServices,
+} from '../operationDefinition.ts';
 import type {
   IAssertReadProjections,
   IProjectedReadModels,
@@ -93,7 +96,7 @@ export function makeContinuation<
     Record<VERSION, {}>,
     MODELS,
     PROGRAM,
-    Effect.Services<PROGRAM>,
+    IProgramServices<PROGRAM>,
     FAILURE,
     Record<VERSION, FAILURE>,
     never,

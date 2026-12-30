@@ -82,7 +82,9 @@ const locks = ([1, 2] as const).map(version => {
     actorVersion: version,
     sessionName: 'viewer',
     claimsSchema: actor.claimsSchema,
-    contracts: { probeCapability: actor.contracts.probeCapability },
+    contracts: {
+      renewSelectedReservation: actor.contracts.renewSelectedReservation,
+    },
     models: { reservation: reservationV1 },
     modelNames: ['reservation'],
   });
@@ -242,7 +244,7 @@ it('exposes only credential bindings and rejects asserted facts locally', async 
   // @ts-expect-error Verified facts cannot be asserted even through a prebuilt value.
   const actor = service.actors.capabilityViewer(forged);
   expect(
-    await Effect.runPromise(Effect.flip(actor.probeCapability({}))),
+    await Effect.runPromise(Effect.flip(actor.renewSelectedReservation({}))),
   ).toMatchObject({
     code: 'authentication-credentials-invalid',
   });
@@ -285,7 +287,7 @@ it('skips the Session initializer on a granted Service call and rechecks access 
     expect(result.success).not.toHaveProperty(field);
   }
   expect(
-    await Effect.runPromise(Effect.flip(actor.probeCapability({}))),
+    await Effect.runPromise(Effect.flip(actor.renewSelectedReservation({}))),
   ).toMatchObject({
     code: 'session-access-revoked',
   });
@@ -568,7 +570,7 @@ it('acknowledges an exposed append and freezes the batch while the addressed rel
   const first = {
     serviceIndex: 1,
     id: 'cmd_append_1' as const,
-    commandName: 'probeCapability',
+    commandName: 'renewSelectedReservation',
     dispositionChainHash: '1'.repeat(64),
     delta: { upserted: [], deleted: [] },
     commandResolution: null,
@@ -627,7 +629,7 @@ it('keeps the same Service push retryable while application access is pending', 
       sessionId: 'sesn_writer',
       sessionIndex: 1,
       pushIndex: 1,
-      commandName: 'probeCapability',
+      commandName: 'renewSelectedReservation',
       contractVersion: 1,
       payload: '{}',
     },
@@ -745,7 +747,7 @@ it('withholds protected Service operations, fresh admissions and live frames aft
   const command = {
     ...viewer,
     kind: 'actor' as const,
-    commandName: 'probeCapability',
+    commandName: 'renewSelectedReservation',
     contractVersion: 1,
     sessionId: 'sesn_writer' as const,
     sessionIndex: 1,
@@ -764,7 +766,7 @@ it('withholds protected Service operations, fresh admissions and live frames aft
           origin: 'direct',
           ...actorIdentity,
           claims,
-          commandName: 'probeCapability',
+          commandName: 'renewSelectedReservation',
           contractVersion: 1,
           payload: '{}',
         },
@@ -856,7 +858,7 @@ it('replays a Service command published between ready and resume before the firs
         sessionId: 'sesn_writer',
         sessionIndex: 1,
         pushIndex: 1,
-        commandName: 'probeCapability',
+        commandName: 'renewSelectedReservation',
         contractVersion: 1,
         payload: '{}',
       },
@@ -1304,7 +1306,7 @@ it.each([
   },
 );
 
-const secondContract = secondLock.contracts.probeCapability!;
+const secondContract = secondLock.contracts.renewSelectedReservation!;
 it.each([
   { name: 'historical contract', contracts: lock.contracts },
   { name: 'missing dependency', models: {} },
@@ -1315,7 +1317,7 @@ it.each([
   { name: 'unknown model', models: { other: lock.models.reservation! } },
   {
     name: 'unknown contract version',
-    contracts: { probeCapability: { ...secondContract, version: 99 } },
+    contracts: { renewSelectedReservation: { ...secondContract, version: 99 } },
   },
   {
     name: 'unknown contract',
@@ -1363,7 +1365,7 @@ it.each([
     const command = {
       ...viewer,
       kind: 'actor',
-      commandName: 'probeCapability',
+      commandName: 'renewSelectedReservation',
       contractVersion: 1,
       payload: '{}',
       sessionId: 'sesn_writer',
@@ -1430,7 +1432,7 @@ it('retains exact release selections across hibernation and rejects historical c
   await evictDurableObject(chain, { webSockets: 'hibernate' });
   const command = {
     kind: 'actor',
-    commandName: 'probeCapability',
+    commandName: 'renewSelectedReservation',
     sessionId: 'sesn_writer',
     sessionIndex: 1,
     pushIndex: 1,
@@ -1800,7 +1802,12 @@ it('rejects nonportable asserted facts before sending a direct command', async (
     claims: { role: 'private-role', quota: Infinity },
   });
   const error = await Effect.runPromise(
-    Effect.flip(employee.rejectProbeObservation({ reservationId: 'rsv_red' })),
+    Effect.flip(
+      employee.reviewProbeObservation({
+        reservationId: 'rsv_red',
+        approved: false,
+      }),
+    ),
   );
   expect(error).toMatchObject({ code: 'actor-facts-invalid' });
   expect(http).not.toHaveBeenCalled();
@@ -1829,7 +1836,12 @@ it('rejects nonportable authenticated facts before a ticket or Service position 
   const reservations = makeActorApi({ url }).getServiceApi(reservationsV1);
   const unbounded = reservations.actors.employee({ credentials: 'unbounded' });
   const error = await Effect.runPromise(
-    Effect.flip(unbounded.rejectProbeObservation({ reservationId: 'rsv_red' })),
+    Effect.flip(
+      unbounded.reviewProbeObservation({
+        reservationId: 'rsv_red',
+        approved: false,
+      }),
+    ),
   );
   expect(error).toMatchObject({ code: 'identity-result-invalid' });
   expect((await source.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
@@ -1838,7 +1850,7 @@ it('rejects nonportable authenticated facts before a ticket or Service position 
   });
   const alice = reservations.actors.employee({ credentials: 'alice' });
   const outcome = await Effect.runPromise(
-    alice.rejectProbeObservation({ reservationId: 'rsv_red' }),
+    alice.reviewProbeObservation({ reservationId: 'rsv_red', approved: false }),
   );
   expect(outcome).toMatchObject({
     _tag: 'Failure',
@@ -1931,9 +1943,9 @@ it('keeps separate Service projections for employees in the same organization', 
         sessionId: 'sesn_alice',
         sessionIndex: 1,
         pushIndex: 1,
-        commandName: 'rejectProbeObservation',
+        commandName: 'reviewProbeObservation',
         contractVersion: 1,
-        payload: JSON.stringify({ reservationId: 'rsv_red' }),
+        payload: JSON.stringify({ reservationId: 'rsv_red', approved: false }),
       },
     }),
   );

@@ -73,9 +73,13 @@ pending work or continuation history in application models.
    existence, ownership and current eligibility on every evaluation. Named
    `operations` grant exact recording permissions; their `resourceId` identifies
    the resource being changed. Guards read selected state and the completed payload,
-   refusing through inline declared `failures`. Programs yield or
-   return recording Effects and return only the domain result. Declare its
-   result codec when needed; omission means void. Evaluation collects a checked
+   refusing through inline declared `failures`. An authored shared program
+   yields or returns a recording Effect on at least one path. Conditional
+   evaluation can return early with no operations. Use queries for read-only
+   work. When all command work belongs on the server, omit the shared program
+   and bind a recording extension to the exact contract on its owner release.
+   A program returns only the domain result. Declare its result codec when
+   needed. Omission means void. Evaluation collects a checked
    batch and applies nothing; the surrounding transaction applies it. Keep
    provider callbacks outside ordinary guards/programs. The same program may
    record model, command and same-family external operations. Browser

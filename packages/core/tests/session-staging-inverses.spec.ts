@@ -23,6 +23,7 @@ import { defineServiceContract } from '@zerospin/core/contracts/defineServiceCon
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
+import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
@@ -75,6 +76,7 @@ import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSes
 import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
+import { messageV1 } from './fixtures/messageV1.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
@@ -1660,12 +1662,35 @@ class StagingGreeting extends Context.Service<StagingGreeting, string>()(
   'StagingGreeting',
 ) {}
 
-const readGreeting = makeContract({
-  definition: defineAggregateContract('readGreeting'),
+const greetingInbox = defineService({ name: 'greeting-inbox' });
+const receiveGreeting = makeContract({
+  definition: defineServiceContract('receiveGreeting'),
+  version: 1,
+  payload: { body: primitives.text() },
+  operations: { create: messageV1.operations.create },
+  program: ({ payload, operations }) =>
+    operations.create({
+      resourceId: 'msg_greeting',
+      attributes: { author: 'guest', body: payload.body },
+    }),
+});
+const sendGreeting = makeContract({
+  definition: defineAggregateContract('sendGreeting'),
   version: 1,
   payload: {},
   result: Schema.String,
-  program: () => StagingGreeting,
+  operations: {
+    send: makeCommandOperation({
+      destination: { service: greetingInbox, version: 1 },
+      contract: receiveGreeting,
+    }),
+  },
+  program: ({ operations }) =>
+    Effect.gen(function* () {
+      const body = yield* StagingGreeting;
+      yield* operations.send({ payload: { body } });
+      return body;
+    }),
 });
 const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
   identity: makeIdentity({ userId: primitives.text() }),
@@ -1676,7 +1701,7 @@ const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
   actorVersion: 1,
   sessionName: 'user',
   models: {},
-  contracts: { readGreeting },
+  contracts: { sendGreeting },
 });
 
 describe('Aggregate contract-only command session', () => {
@@ -1688,11 +1713,11 @@ describe('Aggregate contract-only command session', () => {
       layer: Layer.succeed(StagingGreeting, 'hello'),
     });
     const session: IAggregateCommandSession<{
-      readGreeting: typeof readGreeting;
+      sendGreeting: typeof sendGreeting;
     }> = actual;
     return { actual, session };
   }
-  const greeting = { contractName: 'readGreeting', payload: {} } as const;
+  const greeting = { contractName: 'sendGreeting', payload: {} } as const;
   it('refuses staging before initialization', () => {
     const { actual, session } = greetingSession();
     const result = stageAggregateSessionCommand({ session, ...greeting });
@@ -1738,14 +1763,23 @@ describe('Fresh harness commands', () => {
       const greet = makeContract({
         definition: defineServiceContract('greet'),
         version: 1,
-        payload: {},
+        payload: { id: primitives.id({ abbreviation: 'msg' }) },
         result: Schema.String,
-        program: () => StagingGreeting,
+        operations: { create: messageV1.operations.create },
+        program: ({ payload, operations }) =>
+          Effect.gen(function* () {
+            const body = yield* StagingGreeting;
+            yield* operations.create({
+              resourceId: payload.id,
+              attributes: { author: 'guest', body },
+            });
+            return body;
+          }),
       });
       const first = makeService({
         definition: service,
         version: 1,
-        models: {},
+        models: { message: messageV1 },
         contracts: { greet },
         actors: {},
         layer: Layer.effect(
@@ -1759,7 +1793,7 @@ describe('Fresh harness commands', () => {
       const second = upgradeService({
         version: 2,
         rebuildFrom: first,
-        models: {},
+        models: { message: messageV1 },
         layer: Layer.succeed(StagingGreeting, 'second'),
       });
       const harness = yield* makeSystemHarness({
@@ -1778,7 +1812,6 @@ describe('Fresh harness commands', () => {
         serviceName: 'greeting',
         commandName: 'greet',
         contractVersion: 1,
-        payload: {},
       } as const;
       for (const [id, serviceVersion, expected] of [
         ['cmd_greeting_first', 1, 'first'],
@@ -1790,6 +1823,7 @@ describe('Fresh harness commands', () => {
             ...input,
             id,
             serviceVersion,
+            payload: { id: `msg_${id}` },
           }),
         ).toBe(expected);
       }
@@ -1814,24 +1848,33 @@ describe('Fresh harness commands', () => {
       definition: defineAggregateContract('create'),
       version: 1,
       payload,
+      operations: { create: folderV1.operations.create },
       guard: Effect.fn(function* ({ payload }) {
         observed.push([payload, { ...calls }]);
       }),
-      program: Effect.fn(function* ({ payload }) {
+      program: Effect.fn(function* ({ payload, operations }) {
         observed.push([payload]);
+        yield* operations.create({
+          resourceId: 'fld_created',
+          attributes: { label: payload.label },
+        });
       }),
     });
     const extension = makeAggregateContractExtension(aggregateCommand, {
       models: {},
-      operations: {},
-      program: Effect.fn(function* ({ commandId, payload }) {
+      operations: { create: messageV1.operations.create },
+      program: Effect.fn(function* ({ commandId, payload, operations }) {
         observed.push([commandId, payload]);
+        yield* operations.create({
+          resourceId: `msg_${commandId}`,
+          attributes: { author: 'staging', body: payload.label },
+        });
       }),
     });
     const aggregate = makeAggregate({
       definition: defineAggregate({ name: 'staging' }),
       version: 1,
-      models: {},
+      models: { folder: folderV1, message: messageV1 },
       contracts: { create: aggregateCommand },
       actors: {},
 
@@ -1841,17 +1884,22 @@ describe('Fresh harness commands', () => {
       definition: defineServiceContract('create'),
       version: 1,
       payload,
+      operations: { create: folderV1.operations.create },
       guard: Effect.fn(function* ({ payload }) {
         observed.push([payload]);
       }),
-      program: Effect.fn(function* ({ payload }) {
+      program: Effect.fn(function* ({ payload, operations }) {
         observed.push([payload]);
+        yield* operations.create({
+          resourceId: 'fld_created',
+          attributes: { label: payload.label },
+        });
       }),
     });
     const service = makeService({
       definition: defineService({ name: 'staging-service' }),
       version: 1,
-      models: {},
+      models: { folder: folderV1 },
       contracts: { create: serviceCommand },
       actors: {},
     });

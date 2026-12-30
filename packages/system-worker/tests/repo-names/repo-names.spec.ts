@@ -26,6 +26,7 @@ import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
+import type { IRecordingOperations } from '@zerospin/core/contracts/operationDefinition';
 import { makeContractSpec } from '@zerospin/core/declaration/makeContractSpec';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
@@ -37,6 +38,7 @@ import {
   prepareReadQuery,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
+import { prefixId } from '@zerospin/core/models/prefixId';
 import {
   makeService,
   upgradeService,
@@ -86,9 +88,10 @@ import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
 import { limitedV1 } from './projected/limitedV1.ts';
 import { limitedV2 } from './projected/limitedV2.ts';
 import {
-  definition as readDefinition,
-  readReservationV1,
-} from './projected/readReservationV1.ts';
+  definition as recordDefinition,
+  recordReservationV1,
+} from './projected/recordReservationV1.ts';
+import { reservationObservationV1 } from './projected/reservationObservationV1.ts';
 import { reservationV2 } from './projected/reservationV2.ts';
 
 it('keeps original Service delivery off shared release handles', () => {
@@ -727,7 +730,7 @@ describe('Actor Release specs', () => {
       definition: accountV1.definition,
       version: 2,
       models: accountV1.models,
-
+      extensions: { receiveCommand: accountV1.extensions.receiveCommand },
       external: accountV1.external,
       actors: { ...accountV1.actors, viewer: aggregate },
     });
@@ -817,31 +820,49 @@ const decode = Schema.decodeUnknownSync(SystemSpecSchema, {
 });
 describe('Projected reads', () => {
   it('projects identical fields from newer models', () => {
-    const readFromNewer = makeContract({
-      definition: readDefinition,
+    const recordFromNewer = makeContract({
+      definition: recordDefinition,
       version: 1,
       payload: {},
       models: { reservation: { model: reservationV2, fields: ['expiresAt'] } },
+      operations: { record: reservationObservationV1.operations.create },
+      program: Effect.fn('recordReservation')(function* ({ db, operations }) {
+        const reservation = yield* db.findFirst(reservationV2);
+        if (!reservation) return;
+        yield* operations.record({
+          resourceId: prefixId(reservationObservationV1, reservation.id),
+          attributes: {
+            reservationId: reservation.id,
+            expiresAt: reservation.expiresAt,
+          },
+        });
+      }),
     });
-    expect(makeContractSpec(readFromNewer)).toEqual(
-      makeContractSpec(readReservationV1),
+    expect(makeContractSpec(recordFromNewer)).toEqual(
+      makeContractSpec(recordReservationV1),
     );
   });
   const projected = { name: 'projected' } as const;
   const release = makeService({
     definition: projected,
     version: 1,
-    models: { reservation: reservationV2 },
+    models: {
+      reservation: reservationV2,
+      reservationObservation: reservationObservationV1,
+    },
     actors: { limited: limitedV1 },
   });
   const olderRelease = upgradeService({
     version: 2,
     rebuildFrom: release,
-    contracts: { readReservation: readReservationV1 },
+    contracts: { recordReservation: recordReservationV1 },
     actors: {
       limited: limitedV2,
     },
-    models: { reservation: reservationV1 },
+    models: {
+      reservation: reservationV1,
+      reservationObservation: reservationObservationV1,
+    },
   });
   const system = makeSystem({
     name: 'projected',
@@ -855,7 +876,7 @@ describe('Projected reads', () => {
   it('requires matching read field nullability', () => {
     const invalid = structuredClone(spec);
     const model =
-      invalid.services.projected!.contractVersions.readReservation![1]!.models
+      invalid.services.projected!.contractVersions.recordReservation![1]!.models
         .reservation!;
     Reflect.set(model.fields.expiresAt!, 'nullable', true);
     expect(() => decode(invalid)).toThrow(
@@ -865,7 +886,7 @@ describe('Projected reads', () => {
   it('requires a read identity', () => {
     const invalid = structuredClone(spec);
     const model =
-      invalid.services.projected!.contractVersions.readReservation![1]!.models
+      invalid.services.projected!.contractVersions.recordReservation![1]!.models
         .reservation!;
     Reflect.deleteProperty(model.fields, 'id');
     expect(() => decode(invalid)).toThrow(
@@ -882,7 +903,10 @@ describe('Projected reads', () => {
       definition: projected,
       version: 2,
       contracts: olderRelease.contracts,
-      models: { reservation: incompatible },
+      models: {
+        reservation: incompatible,
+        reservationObservation: reservationObservationV1,
+      },
     });
     expect(() =>
       makeSystem({
@@ -902,7 +926,7 @@ describe('Inverse cardinality', () => {
   const parentV1 = makeModel({
     definition: parent,
     version: 1,
-    attributes: {},
+    attributes: { label: primitives.text() },
     indexes: [],
   });
   const reference = {
@@ -923,6 +947,12 @@ describe('Inverse cardinality', () => {
   });
   const models = { projectionParent: parentV1, projectionChild: childV2 };
   const projectionParent = { model: parentV1, fields: [] } as const;
+  const childCount = makeModel({
+    definition: defineModel({ name: 'childCount', abbreviation: 'chc' }),
+    version: 1,
+    attributes: { count: primitives.integer() },
+    indexes: [],
+  });
   it.effect('authorizes an Aggregate Session exposing the child alone', () =>
     Effect.gen(function* () {
       const exposedModels = { projectionChild: childV2 };
@@ -972,11 +1002,20 @@ describe('Inverse cardinality', () => {
         projectionParent,
         projectionChild: { model: childV1, fields: ['parentId'] },
       },
+      operations: { record: childCount.operations.create },
+      program: Effect.fn('readMany')(function* ({ db, operations }) {
+        const row = yield* db.findFirst(parentV1, { with: { children: true } });
+        if (!row) return;
+        yield* operations.record({
+          resourceId: prefixId(childCount, row.id),
+          attributes: { count: row.children.length },
+        });
+      }),
     });
     const incompatible = makeService({
       definition: { name: 'relations' },
       version: 1,
-      models,
+      models: { ...models, childCount },
       contracts: { readMany },
     });
     expect(() =>
@@ -998,11 +1037,20 @@ describe('Inverse cardinality', () => {
         projectionParent,
         projectionChild: { model: childV2, fields: ['parentId'] },
       },
+      operations: { record: childCount.operations.create },
+      program: Effect.fn('readOne')(function* ({ db, operations }) {
+        const row = yield* db.findFirst(parentV1, { with: { children: true } });
+        if (!row) return;
+        yield* operations.record({
+          resourceId: prefixId(childCount, row.id),
+          attributes: { count: row.children ? 1 : 0 },
+        });
+      }),
     });
     const release = makeService({
       definition: { name: 'relations' },
       version: 1,
-      models,
+      models: { ...models, childCount },
       contracts: { readOne },
     });
     const spec = makeSystemSpec({
@@ -1241,24 +1289,50 @@ describe('SystemSpec bindings', () => {
   );
 });
 
+const receiptOperations = { create: receiptV1.operations.create };
+
+function recordReceipt(
+  value: string | number,
+  operations: IRecordingOperations<typeof receiptOperations>,
+) {
+  const recipient = String(value);
+  return operations.create({
+    resourceId: prefixId(receiptV1, recipient),
+    attributes: {
+      recipient,
+      deliveryState: 'pending',
+      providerReference: null,
+      failureMessage: null,
+      continuationCommandId: null,
+    },
+  });
+}
+
 function receiptHistory() {
   const claims = Schema.Struct({ userId: Schema.String });
   const v1 = makeContract({
     definition: defineServiceContract('recordReceipt'),
     version: 1,
     payload: { value: primitives.integer() },
+    operations: receiptOperations,
+    program: ({ operations, payload }) =>
+      recordReceipt(payload.value, operations),
   });
   const v2 = upgradeContract({
     from: v1,
     version: 2,
     payload: { value: primitives.text() },
     up: ({ payload }) => Effect.succeed({ value: String(payload.value) }),
+    program: ({ operations, payload }) =>
+      recordReceipt(payload.value, operations),
   });
+  const models = { receipt: receiptV1 };
+  const db = makeQueryDbVersion({ models });
   const actor = makeActor({
     definition: defineServiceActor({ name: 'reader' }),
     version: 1,
-    db: makeQueryDbVersion({ models: {} }),
-    exposedModels: {},
+    db,
+    exposedModels: models,
     session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
@@ -1270,13 +1344,13 @@ function receiptHistory() {
           claims: { userId: 'reader' },
         }),
     },
-    selections: {},
+    selections: { receipt: db.findMany(receiptV1) },
     contracts: { recordReceipt: v2 },
   });
   const oldRelease = makeService({
     definition: { name: 'receipt-history' },
     version: 2,
-    models: {},
+    models,
     actors: { reader: actor },
   });
   return { v2, actor, oldRelease };
@@ -1308,11 +1382,12 @@ describe('Actor contract history', () => {
     const release = makeService({
       definition: { name: 'receipt-history' },
       version: 3,
-      models: {},
+      models: oldRelease.models,
       actors: {
         reader: upgradeActor({
           from: actor,
           version: 2,
+          db: actor.db,
           contracts: { recordReceipt: v3 },
         }),
       },
@@ -1370,12 +1445,15 @@ describe('SystemSpec serialization', () => {
     const contract = makeContract({
       definition: defineServiceContract('__proto__'),
       version: 1,
-      payload: {},
+      payload: { value: primitives.text() },
+      operations: receiptOperations,
+      program: ({ operations, payload }) =>
+        recordReceipt(payload.value, operations),
     });
     const release = makeService({
       definition: { name: 'prototype-names' },
       version: 1,
-      models: {},
+      models: { receipt: receiptV1 },
       contracts: { ['__proto__']: contract },
     });
     const system = makeSystem({

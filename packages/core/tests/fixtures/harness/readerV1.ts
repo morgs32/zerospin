@@ -5,14 +5,18 @@ import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceAct
 import { primitives } from '@zerospin/shapes';
 import { Effect, Schema } from 'effect';
 
+import { messageV1 } from '../messageV1.ts';
+
 import { readCommandIdV1 } from './readCommandIdV1.ts';
+
+const db = makeQueryDbVersion({ models: { message: messageV1 } });
 
 export const readerV1 = makeActor({
   definition: defineServiceActor({ name: 'reader' }),
   version: 1,
-  db: makeQueryDbVersion({ models: {} }),
-  selections: {},
-  exposedModels: {},
+  db,
+  selections: { message: db.findMany(messageV1) },
+  exposedModels: db.models,
   session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),

@@ -11,6 +11,8 @@ import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import { assert, type Equals } from 'tsafe';
 
+import { messageV1 } from './fixtures/messageV1.ts';
+
 // Only extensions see the admitted command ID. Only programs can record operations.
 type IGuardKeys = 'db' | 'failures' | 'payload';
 type IProgramKeys = IGuardKeys | 'operations';
@@ -23,6 +25,7 @@ export function contractInputTypes() {
     definition: defineAggregateContract('aggregateInput'),
     version: 1,
     payload,
+    operations: { create: messageV1.operations.create },
     guard: input => {
       assert<Equals<keyof typeof input, IGuardKeys | 'aggregateId'>>();
       assert<Equals<typeof input.aggregateId, IAggregateId>>();
@@ -33,20 +36,26 @@ export function contractInputTypes() {
       assert<Equals<keyof typeof input, IProgramKeys | 'aggregateId'>>();
       assert<Equals<typeof input.aggregateId, IAggregateId>>();
       assert<Equals<typeof input.payload, { value: string }>>();
-      assert<Equals<typeof input.operations, {}>>();
-      return Effect.void;
+      assert<Equals<keyof typeof input.operations, 'create'>>();
+      return input.operations.create({
+        resourceId: 'msg_input',
+        attributes: { author: 'member', body: input.payload.value },
+      });
     },
   });
   makeAggregateContractExtension(aggregate, {
     models: {},
-    operations: {},
+    operations: { create: messageV1.operations.create },
     program: input => {
       assert<Equals<keyof typeof input, IExtensionKeys | 'aggregateId'>>();
       assert<Equals<typeof input.aggregateId, IAggregateId>>();
       assert<Equals<typeof input.commandId, IAggregateCommand['id']>>();
       assert<Equals<typeof input.payload, { readonly value: string }>>();
-      assert<Equals<typeof input.operations, {}>>();
-      return Effect.void;
+      assert<Equals<keyof typeof input.operations, 'create'>>();
+      return input.operations.create({
+        resourceId: 'msg_input',
+        attributes: { author: 'member', body: input.payload.value },
+      });
     },
   });
 
@@ -54,6 +63,7 @@ export function contractInputTypes() {
     definition: defineServiceContract('serviceInput'),
     version: 1,
     payload,
+    operations: { create: messageV1.operations.create },
     guard: input => {
       assert<Equals<keyof typeof input, IGuardKeys>>();
       assert<Equals<typeof input.payload, { value: string }>>();
@@ -62,19 +72,25 @@ export function contractInputTypes() {
     program: input => {
       assert<Equals<keyof typeof input, IProgramKeys>>();
       assert<Equals<typeof input.payload, { value: string }>>();
-      assert<Equals<typeof input.operations, {}>>();
-      return Effect.void;
+      assert<Equals<keyof typeof input.operations, 'create'>>();
+      return input.operations.create({
+        resourceId: 'msg_input',
+        attributes: { author: 'member', body: input.payload.value },
+      });
     },
   });
   makeServiceContractExtension(service, {
     models: {},
-    operations: {},
+    operations: { create: messageV1.operations.create },
     program: input => {
       assert<Equals<keyof typeof input, IExtensionKeys>>();
       assert<Equals<typeof input.commandId, IServiceCommand['id']>>();
       assert<Equals<typeof input.payload, { readonly value: string }>>();
-      assert<Equals<typeof input.operations, {}>>();
-      return Effect.void;
+      assert<Equals<keyof typeof input.operations, 'create'>>();
+      return input.operations.create({
+        resourceId: 'msg_input',
+        attributes: { author: 'member', body: input.payload.value },
+      });
     },
   });
 }

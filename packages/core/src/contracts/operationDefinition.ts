@@ -1,3 +1,4 @@
+import type { ITypeError } from '@zerospin/shapes';
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -110,13 +111,34 @@ export type IInferOperation<DEFINITION extends IAnyOperationDefinition> =
   DEFINITION['schema']['Type'];
 export type IInferOperationEncoded<DEFINITION extends IAnyOperationDefinition> =
   DEFINITION['schema']['Encoded'];
+declare const recordsOperation: unique symbol;
+export interface IRecordsOperation {
+  readonly [recordsOperation]: true;
+}
+
+// This requirement marks Effects produced by the injected recorders. The
+// evaluator supplies those recorders directly, so no owner Layer provides it.
+export type IProgramServices<PROGRAM> = Exclude<
+  Effect.Services<PROGRAM>,
+  IRecordsOperation
+>;
+export type IRecordsOperations<PROGRAM> = [
+  Extract<Effect.Services<PROGRAM>, IRecordsOperation>,
+] extends [never]
+  ? false
+  : true;
+export type IRequiresRecordingProgram<PROGRAM> =
+  IRecordsOperations<PROGRAM> extends true
+    ? unknown
+    : ITypeError<'Contract program must record an operation'>;
+
 export type IRecordingOperations<DEFINITIONS extends IOperationDefinitions> = {
   readonly [KEY in keyof DEFINITIONS]: (
     props: Parameters<DEFINITIONS[KEY]['make']>[0],
   ) => Effect.Effect<
     void,
     Effect.Error<ReturnType<DEFINITIONS[KEY]['make']>>,
-    Effect.Services<ReturnType<DEFINITIONS[KEY]['make']>>
+    Effect.Services<ReturnType<DEFINITIONS[KEY]['make']>> | IRecordsOperation
   >;
 };
 

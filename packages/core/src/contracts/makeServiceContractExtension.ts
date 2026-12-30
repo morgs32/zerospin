@@ -22,6 +22,7 @@ import type {
 export type IServiceContractExtension = Readonly<{
   source: IServiceContractRelease;
   models: IReadProjections;
+  __recordsOperations?: boolean;
   operations: IServiceOperationDefinitions;
   evaluate(
     input: Omit<IServiceContractExtensionInput, 'failures'>,
@@ -45,8 +46,7 @@ export function makeServiceContractExtension<
   },
   const MODELS extends IReadProjections,
   const OPERATIONS extends IServiceOperationDefinitions,
-  ERROR extends IContractFailure,
-  SERVICES,
+  PROGRAM extends Effect.Effect<void, IContractFailure, unknown>,
 >(
   source: CONTRACT,
   props: IExtensionProgramProps<
@@ -54,8 +54,7 @@ export function makeServiceContractExtension<
     MODELS,
     OPERATIONS,
     IContractExtensionIdentity,
-    ERROR,
-    SERVICES
+    PROGRAM
   >,
 ) {
   if (!isServiceContract(source) || !isOrdinaryContract(source)) {

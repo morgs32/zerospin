@@ -41,8 +41,10 @@ changing `system.ts`.
 3. For an existing ordinary contract, use `upgradeContract` with the exact previous declaration, a unique
    next version and only the changes. This is mandatory even when only operation
    descriptors change and the payload stays identical. Omitted
-   payload, failures, result, guard and program inherit. Model and payload
-   maps patch by key; operation maps replace supplied entries and retain others.
+   payload, failures, result, guard and program inherit. TypeScript checks
+   inherited callbacks against the resulting inputs and result type. Replace
+   a callback if its signature no longer fits. Model and payload maps patch
+   by key. Operation maps replace supplied entries and retain others.
    Omitted `up` passes the decoded payload through with destination validation;
    supply it for a real transformation or custom error mapping. A stricter
    validator can reject retained history without changing its stored bytes.

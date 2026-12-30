@@ -6,15 +6,24 @@ import * as Effect from 'effect/Effect';
 import { teamInvitationV1 } from '../../src/zerospin/models/teamInvitationV1.ts';
 
 import { directoryReaderV1 } from './directoryReaderV1.ts';
+import { invitationObservationV1 } from './invitationObservationV1.ts';
 
-const db = makeQueryDbVersion({ models: { teamInvitation: teamInvitationV1 } });
+const db = makeQueryDbVersion({
+  models: {
+    teamInvitation: teamInvitationV1,
+    invitationObservation: invitationObservationV1,
+  },
+});
 export const directoryReaderV2 = upgradeActor({
   from: directoryReaderV1,
   version: 2,
   db,
-  selections: { teamInvitation: db.findMany(teamInvitationV1) },
+  selections: {
+    teamInvitation: db.findMany(teamInvitationV1),
+    invitationObservation: db.findMany(invitationObservationV1),
+  },
   guards: {
-    readInvitation: ({ db }) =>
+    observeInvitation: ({ db }) =>
       Effect.gen(function* () {
         const offer = yield* db.findFirst(teamInvitationV1, {});
         if (offer?.id !== 'inv_bob') {

@@ -55,10 +55,25 @@ const profile = sdk.makeModel({
   },
 });
 const userDirectory = sdk.defineService({ name: 'users' });
+const notification = sdk.makeModel({
+  definition: sdk.defineModel({
+    name: 'profileNotification',
+    abbreviation: 'ntf',
+  }),
+  version: 1,
+  indexes: [],
+  attributes: { profileId: sdk.primitives.text() },
+});
 const notify = sdk.makeContract({
   definition: sdk.defineServiceContract('notify'),
   version: 1,
-  payload: {},
+  payload: { profileId: sdk.primitives.text() },
+  operations: { create: notification.operations.create },
+  program: ({ operations, payload }) =>
+    operations.create({
+      resourceId: sdk.prefixId(notification, payload.profileId),
+      attributes: payload,
+    }),
 });
 const models = { profile: { model: profile, fields: ['name'] } } as const;
 const operations = {
@@ -95,7 +110,7 @@ const save = {
       resourceId: 'pro_jo',
       attributes: { name: '/Jo' },
     });
-    yield* operations.notify({ payload: {} });
+    yield* operations.notify({ payload: { profileId: 'pro_sam' } });
     yield* operations.create({ resourceId: 'pro_sam', attributes: payload });
   }),
 } as const;
@@ -136,7 +151,7 @@ const team = server.makeAggregate({
 const directory = server.makeService({
   definition: userDirectory,
   version: 1,
-  models: { profile },
+  models: { profile, profileNotification: notification },
   contracts: { saveProfile: saveUser, notify },
   extensions: {
     saveProfile: server.makeServiceContractExtension(saveUser, extension),
@@ -155,7 +170,8 @@ const system = server.makeSystem({
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
 const runtime = Layer.effectContext(managedRuntime.contextEffect);
-const storage: IAnyModels = { profile };
+const teamStorage: IAnyModels = team.models;
+const usersStorage: IAnyModels = directory.models;
 const { materializationHead: teamHead, aggregateVersionChainOutbox } =
   aggregateVersionRepoDbConfig.schema;
 const { materializationHead: usersHead, serviceVersionChainOutbox } =
@@ -163,13 +179,13 @@ const { materializationHead: usersHead, serviceVersionChainOutbox } =
 const profiles = profile.drizzleSchema;
 const openTeam = openHarnessDb(
   makeResourceDbConfig({
-    models: storage,
+    models: teamStorage,
     otherTables: aggregateVersionRepoDbConfig.tables,
   }),
 );
 const openUsers = openHarnessDb(
   makeResourceDbConfig({
-    models: storage,
+    models: usersStorage,
     otherTables: serviceVersionRepoDbConfig.tables,
   }),
 );

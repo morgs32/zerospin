@@ -71,8 +71,14 @@ it('keeps Wishlist executable after grant withdrawal until the release ends supp
   const changed = sdk.upgradeContract({
     from: addToWishlistV1,
     version: 2,
-    payload: { product: null },
-    up: () => Effect.succeed({}),
+    payload: { product: null, item: sdk.primitives.text() },
+    up: ({ payload }) => Effect.succeed({ item: payload.product }),
+    down: ({ payload }) => Effect.succeed({ product: payload.item }),
+    program: ({ payload, operations }) =>
+      operations.add({
+        resourceId: sdk.prefixId(wishlistV1, payload.item),
+        attributes: { product: payload.item },
+      }),
   });
   expect(changed.previous).toBe(addToWishlistV1);
   expect(addToWishlistV1.next).toBe(changed);

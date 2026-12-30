@@ -46,6 +46,7 @@ import { vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
+import { messageV1 } from './fixtures/messageV1.ts';
 import { ReceiptDelivery } from './fixtures/receipts/ReceiptDelivery.ts';
 import { receiptsServiceReleaseV1 as release } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
 import {
@@ -253,12 +254,17 @@ describe('Receipt delivery', () => {
           definition: defineServiceContract('ping'),
           version: 1,
           payload: {},
-          program: () => Effect.void,
+          operations: { create: messageV1.operations.create },
+          program: ({ operations }) =>
+            operations.create({
+              resourceId: 'msg_ping',
+              attributes: { author: 'monitor', body: 'online' },
+            }),
         });
         const other = makeService({
           definition: defineService({ name: 'other' }),
           version: 1,
-          models: {},
+          models: { message: messageV1 },
           contracts: { ping },
           actors: {},
         });
@@ -426,12 +432,16 @@ describe('Service contract evaluation', () => {
         version: 1,
         payload: {},
         result: nativeResult,
-        program: () => Effect.succeed(result),
+        operations: { create: receiptV1.operations.create },
+        program: ({ operations }) =>
+          operations
+            .create({ resourceId: payload.receiptId, attributes: pending })
+            .pipe(Effect.as(result)),
       });
       const release = makeService({
         definition: receiptsService,
         version: 1,
-        models: {},
+        models,
         contracts: { readNative: contract },
         actors: {},
       });
@@ -762,7 +772,17 @@ describe('Optimistic receipt operations', () => {
     definition: defineServiceContract('suspendedReceipt'),
     version: 1,
     payload: {},
-    program: () => Effect.promise(() => Promise.resolve()),
+    operations: { create: receiptV1.operations.create },
+    program: ({ operations }) =>
+      Effect.gen(function* () {
+        const recipient = yield* Effect.promise(() =>
+          Promise.resolve(payload.recipient),
+        );
+        yield* operations.create({
+          resourceId: payload.receiptId,
+          attributes: { ...pending, recipient },
+        });
+      }),
   });
   it.effect.each([
     { contract: invalid, code: 'contract-program-failed' },
@@ -792,10 +812,14 @@ describe('Optimistic receipt operations', () => {
 
 describe('Exact command destination registration', () => {
   const owner = defineService({ name: 'receipts' });
+  const childOps = { create: receiptV1.operations.create };
   const child = makeContract({
     definition: defineServiceContract('child'),
     version: 1,
     payload: {},
+    operations: childOps,
+    program: ({ operations }) =>
+      operations.create({ resourceId: payload.receiptId, attributes: pending }),
   });
   const operation = makeCommandOperation({
     destination: { service: owner, version: 1 },
@@ -806,11 +830,12 @@ describe('Exact command destination registration', () => {
     version: 1,
     payload: {},
     operations: { child: operation },
+    program: ({ operations }) => operations.child({ payload: {} }),
   });
   const contracts = { child, source };
   const props = {
     version: 1,
-    models: {},
+    models,
     contracts,
     actors: {},
   } as const;
@@ -818,15 +843,19 @@ describe('Exact command destination registration', () => {
     definition: defineServiceContract('child'),
     version: 1,
     payload: {},
+    operations: childOps,
+    program: ({ operations }) =>
+      operations.create({ resourceId: payload.receiptId, attributes: pending }),
   });
   const mismatch =
     'Command operation receipts@1.child@1 must reference its exact trusted release contract in this System';
 
+  const db = makeQueryDbVersion({ models });
   const operator = {
     definition: defineServiceActor({ name: 'operator' }),
     version: 1,
-    db: makeQueryDbVersion({ models: {} }),
-    selections: {},
+    db,
+    selections: { receipt: db.findMany(receiptV1) },
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,

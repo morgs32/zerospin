@@ -69,56 +69,69 @@ not model-row migrations or a promise to support every historic release.
 
 Omitted payload fields, models, operations, failures, result, guard and
 program inherit from the canonical predecessor. Payload and model maps patch by
-key, with `null` removing an entry; operation maps keep omitted entries. Guard
-and program requirements and result types retain their inference. Pass the imported model from the contract's read declaration to each read. If
-an upgrade replaces that declaration, update any inherited callback that reads
-with the previous model. Use the executing contract's injected recording
-operations for writes.
+key, with `null` removing an entry. Operation maps keep omitted entries.
+TypeScript checks inherited guards and programs against the resulting inputs
+and result type. Pass the imported model from the contract's read declaration
+to each read. If an upgrade replaces that declaration, update any inherited
+callback that reads with the previous model. Use the executing contract's
+injected recording operations for writes.
 
-These complete browser-safe modules add a payload field and replace
-the program while inheriting the result codec. Each version has one defining file; neither
-performs a mutation.
+These browser-safe modules add a payload field, retain the result codec and
+record the note using the new payload. Both versions use the same `note`
+model with a `text` attribute.
 
-`describeNoteV1.ts`:
+`createNoteV1.ts`
 
 ```ts
 import {
   defineAggregateContract,
   makeContract,
+  modelId,
   primitives,
 } from '@zerospin/sdk';
 import { Effect, Schema } from 'effect';
 
-export const describeNoteV1 = makeContract({
-  definition: defineAggregateContract('describeNote'),
+import { noteModel } from './noteModel';
+import { note } from './noteV1';
+
+export const createNoteV1 = makeContract({
+  definition: defineAggregateContract('createNote'),
   version: 1,
-  payload: { title: primitives.text() },
+  payload: { id: modelId({ model: noteModel }), title: primitives.text() },
   result: Schema.String,
-  program: Effect.fn('describeNoteV1')(function* ({ payload }) {
+  operations: { create: note.operations.create },
+  program: Effect.fn('createNoteV1')(function* ({ operations, payload }) {
+    yield* operations.create({
+      resourceId: payload.id,
+      attributes: { text: payload.title },
+    });
     return payload.title;
   }),
 });
 ```
 
-`describeNoteV2.ts`:
+`createNoteV2.ts`
 
 ```ts
 import { primitives, upgradeContract } from '@zerospin/sdk';
 import { Effect } from 'effect';
 
-import { describeNoteV1 } from './describeNoteV1';
+import { createNoteV1 } from './createNoteV1';
 
-export const describeNoteV2 = upgradeContract({
-  from: describeNoteV1,
+export const createNoteV2 = upgradeContract({
+  from: createNoteV1,
   version: 2,
   payload: { subtitle: primitives.text({ nullable: true }) },
-  up: Effect.fn('describeNoteV2.up')(function* ({ payload }) {
-    return { ...payload, subtitle: null };
-  }),
-  program: Effect.fn('describeNoteV2')(function* ({ payload }) {
-    return payload.subtitle === null
-      ? payload.title
-      : `${payload.title}: ${payload.subtitle}`;
+  up: ({ payload }) => Effect.succeed({ ...payload, subtitle: null }),
+  down: ({ payload }) =>
+    Effect.succeed({ id: payload.id, title: payload.title }),
+  program: Effect.fn('createNoteV2')(function* ({ operations, payload }) {
+    const text =
+      payload.subtitle === null
+        ? payload.title
+        : `${payload.title}: ${payload.subtitle}`;
+    yield* operations.create({ resourceId: payload.id, attributes: { text } });
+    return text;
   }),
 });
 ```

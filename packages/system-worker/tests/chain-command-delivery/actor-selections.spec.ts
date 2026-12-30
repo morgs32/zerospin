@@ -34,6 +34,7 @@ import { repositoryV1 } from '../declarations/models/repositoryV1.ts';
 
 import { accountV1 as account } from './actor-selections/accountV1.ts';
 import { hostingV1 as hosting } from './actor-selections/hostingV1.ts';
+import { organizationExportV1 } from './actor-selections/organizationExportV1.ts';
 import { repositorySession } from './actor-selections/repositorySession.ts';
 
 const aggregateModels: IAnyModels = account.models;
@@ -299,15 +300,15 @@ describe('Actor selections during command execution', () => {
     name: 'edited',
     fail: false,
   };
-  const privateRead = {
+  const organizationExport = {
     ...direct,
     ...serviceAddress,
-    commandName: 'listOrganizations',
+    commandName: 'exportOrganizations',
     id: 'cmd_private',
     claims: { identity: { userId: 'alice' }, claims: {} },
   } as const;
   it.effect(
-    'Service direct-only grant reads only selected private organizations',
+    'Service direct-only export records only selected private organizations',
     () =>
       Effect.gen(function* () {
         const db = yield* openService;
@@ -315,30 +316,44 @@ describe('Actor selections during command execution', () => {
         const command = yield* materializeService(db, {
           ...serviceExecution,
           row: {
-            ...privateRead,
+            ...organizationExport,
             actorAccess: { _tag: 'Authorized', access: {} },
             outcome: null,
             serviceIndex: 1,
-            payload: '{}',
+            payload: JSON.stringify({
+              resourceId: 'oex_private',
+              requestedBy: 'alice',
+            }),
           },
         });
+        const organizations = [{ id: 'org_source', admin: 'alice' }];
         expect(command?.outcome).toMatchObject({
           _tag: 'Success',
-          success: [{ id: 'org_source', admin: 'alice' }],
+          success: organizations,
         });
-        expect(command?.operations).toEqual([]);
+        const record = db
+          .select()
+          .from(organizationExportV1.drizzleSchema)
+          .get();
+        expect(
+          yield* organizationExportV1.table.decodeRow(record),
+        ).toMatchObject({
+          id: 'oex_private',
+          requestedBy: 'alice',
+          organizations,
+        });
       }).pipe(Effect.provide(runtime)),
   );
   it.effect(
-    'A Session cannot use a private read grant through the harness',
+    'A Session cannot use the private export grant through the harness',
     () =>
       Effect.gen(function* () {
         const harness = yield* makeSystemHarness({ system });
         const exit = yield* Effect.exit(
           harness.push({
-            ...privateRead,
+            ...organizationExport,
             origin: 'session',
-            payload: {},
+            payload: { resourceId: 'oex_private', requestedBy: 'alice' },
             sessionName: 'member',
             nodeId: 'node_one',
             sessionId: 'sesn_one',

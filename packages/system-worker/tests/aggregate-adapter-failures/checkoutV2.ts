@@ -5,6 +5,7 @@ import { finishCheckoutV2 } from './finishCheckoutV2.ts';
 import { paymentLayer } from './paymentLayer.ts';
 import { requestPayment } from './requestPaymentV1.ts';
 import { reviewScheduledPaymentV2 } from './reviewScheduledPaymentV2.ts';
+import { settleCheckoutV2 } from './settleCheckoutV2.ts';
 
 export const pinnedNewerRelease = upgradeAggregate({
   version: 2,
@@ -15,6 +16,7 @@ export const pinnedNewerRelease = upgradeAggregate({
   contracts: {
     requestPayment,
     finishCheckout: finishCheckoutV2,
+    settleCheckout: settleCheckoutV2,
   },
   scheduled: {
     reviewScheduledPayment: reviewScheduledPaymentV2,

@@ -16,4 +16,5 @@ export const aggregateCheckoutV1 = makeContract({
       continuation: aggregateFinishV1,
     }),
   },
+  program: ({ operations }) => operations.submit({ payload: {} }),
 });

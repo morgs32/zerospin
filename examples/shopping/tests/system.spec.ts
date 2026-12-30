@@ -680,7 +680,13 @@ describe('Shopping checkout quantities', () => {
                     ...marketplaceServiceReleaseV1.scheduled,
                   },
                   external: marketplaceServiceReleaseV1.external,
-                  extensions: { placeOrder: placement },
+                  extensions: {
+                    placeOrder: placement,
+                    retryCheckout:
+                      marketplaceServiceReleaseV1.extensions.retryCheckout,
+                    retryPayment:
+                      marketplaceServiceReleaseV1.extensions.retryPayment,
+                  },
                 }),
               },
             },

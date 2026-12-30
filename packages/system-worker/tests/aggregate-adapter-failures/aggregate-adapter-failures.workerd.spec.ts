@@ -503,7 +503,7 @@ testPinnedOwners(
     ]);
     expect(await owners.readDestination(2)).toBeNull();
 
-    const current = { ...input, aggregateVersion: 2 };
+    const current = { ...input, aggregateVersion: 2, contractVersion: 2 };
     for (const child of [reserved, authorized]) {
       expect(
         (
@@ -511,6 +511,7 @@ testPinnedOwners(
             command: {
               ...current,
               commandName: child.commandName,
+              contractVersion: child.contractVersion,
               payload: child.payload,
             },
           })
@@ -526,7 +527,14 @@ testPinnedOwners(
     expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
     expect(
       (await chain.executeCommand({ aggregateIndex: 4 })).result,
-    ).toMatchObject({ success: { outcome: success, operations: [] } });
+    ).toMatchObject({
+      success: {
+        outcome: success,
+        operations: [
+          { operationName: 'create', resourceId: 'chs_pay_authorization' },
+        ],
+      },
+    });
     expect(await owners.readChain(5)).toBeNull();
     expect(await providerCalls()).toEqual(calls);
     expect(reservationAdmissions).toHaveBeenCalledTimes(1);
@@ -1938,6 +1946,10 @@ testAccountV2.each([
       );
       expect(next?.outcome._tag).toBe('Success');
       expect(replayProgram).toHaveBeenCalledOnce();
+      const observations = aggregateRelease.models.replayProbe.drizzleSchema;
+      expect(
+        db.select().from(observations).all(),
+      ).toMatchObject([{ id: 'rpl_adapt-payload', observation: '0' }]);
       expect(readMaterialization(instance).head).toMatchObject([
         { aggregateIndex: 2 },
       ]);

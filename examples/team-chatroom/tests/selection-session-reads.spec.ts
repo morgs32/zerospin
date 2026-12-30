@@ -16,6 +16,7 @@ import { messageV1 } from '../src/zerospin/models/messageV1.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
 import { organizationSession } from './selection/organizationSession.ts';
+import { threadStatsV1 } from './selection/threadStatsV1.ts';
 import { profileSystem } from './selectionFixtures.ts';
 
 const aggregateId = 'red';
@@ -27,16 +28,30 @@ const claims = {
 };
 
 describe('Aggregate Session source bindings', () => {
-  const readThread = sdk.makeContract({
-    definition: sdk.defineAggregateContract('readThread'),
+  const saveAttachmentCount = sdk.makeContract({
+    definition: sdk.defineAggregateContract('saveAttachmentCount'),
     version: 1,
     payload: {},
     models: {
       messageAttachment: { model: messageAttachmentV1, fields: ['messageId'] },
       message: { model: messageV1, fields: ['body'] },
     },
-    program: Effect.fn('readThread')(function* ({ db }) {
-      yield* db.findMany(messageAttachmentV1, { with: { message: true } });
+    operations: { save: threadStatsV1.operations.create },
+    program: Effect.fn('saveAttachmentCount')(function* ({
+      aggregateId,
+      db,
+      operations,
+    }) {
+      const attachments = yield* db.findMany(messageAttachmentV1, {
+        with: { message: true },
+      });
+      yield* operations.save({
+        resourceId: sdk.prefixId(threadStatsV1, aggregateId),
+        attributes: {
+          attachmentCount: attachments.filter(({ message }) => message !== null)
+            .length,
+        },
+      });
     }),
   });
   const binding = {
@@ -50,12 +65,12 @@ describe('Aggregate Session source bindings', () => {
     ...binding,
     systemName: 'chatroom',
     identity: organizationSession.identity,
-    models: {},
+    models: { threadStats: threadStatsV1 },
     serviceModels: {
       messageAttachment: messageAttachmentV1,
       message: messageV1,
     },
-    contracts: { readThread },
+    contracts: { saveAttachmentCount },
   });
 
   it.effect(
@@ -77,8 +92,8 @@ describe('Aggregate Session source bindings', () => {
                 claims,
                 encodedClaims: claims,
               },
-              contractName: 'readThread',
-              contract: readThread,
+              contractName: 'saveAttachmentCount',
+              contract: saveAttachmentCount,
               payload: {},
             }),
           );
@@ -99,13 +114,14 @@ describe('Aggregate Session source bindings', () => {
               sessionId,
               kind: 'actor',
               claims,
-              commandName: 'readThread',
+              commandName: 'saveAttachmentCount',
               contractVersion: 1,
               payload: '{}',
             },
           });
         })(db);
         expect(inverses).toBeNull();
+        expect(db.select().from(threadStatsV1.drizzleSchema).all()).toEqual([]);
       }),
   );
 

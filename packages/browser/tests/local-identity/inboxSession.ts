@@ -1,5 +1,6 @@
 import { makeServiceSessionDefinition } from '@zerospin/browser';
 
+import { messageV1 } from './messageV1.ts';
 import { member, sendMessageV2 } from './sendMessageV2.ts';
 
 export const inbox = {
@@ -10,7 +11,7 @@ export const inbox = {
   actorVersion: 1,
   sessionName: 'inbox',
   identity: member,
-  models: {},
+  models: { message: messageV1 },
   contracts: { sendMessage: sendMessageV2 },
 } as const;
 

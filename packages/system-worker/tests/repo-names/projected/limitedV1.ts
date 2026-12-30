@@ -4,18 +4,30 @@ import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceAct
 
 import { reservationsV1 } from '../../declarations/services/reservationsV1.ts';
 
-import { readReservationV1 } from './readReservationV1.ts';
+import { recordReservationV1 } from './recordReservationV1.ts';
+import { reservationObservationV1 } from './reservationObservationV1.ts';
 import { reservationV2 } from './reservationV2.ts';
 import { visibleV2 } from './visibleV2.ts';
 
-const db = makeQueryDbVersion({ models: { reservation: reservationV2 } });
+const db = makeQueryDbVersion({
+  models: {
+    reservation: reservationV2,
+    reservationObservation: reservationObservationV1,
+  },
+});
 export const limitedV1 = makeActor({
   definition: defineServiceActor({ name: 'limited' }),
   version: 1,
   db,
-  exposedModels: { reservation: visibleV2 },
+  exposedModels: {
+    reservation: visibleV2,
+    reservationObservation: reservationObservationV1,
+  },
   session: {},
   authentication: reservationsV1.actors.operator.authentication,
-  contracts: { readReservation: readReservationV1 },
-  selections: { reservation: db.findMany(reservationV2) },
+  contracts: { recordReservation: recordReservationV1 },
+  selections: {
+    reservation: db.findMany(reservationV2),
+    reservationObservation: db.findMany(reservationObservationV1),
+  },
 });

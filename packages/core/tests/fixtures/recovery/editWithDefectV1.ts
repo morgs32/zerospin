@@ -12,9 +12,15 @@ export const editWithDefectV1 = makeContract({
   payload: {},
   models: { counter: { model: counterV1, fields: [] } },
   failures: { rowNotFound: RowNotFound },
+  operations: { update: counterV1.operations.update },
   guard: ({ db }) =>
     db.findFirstOrThrow(counterV1, { where: { id: 'cnt_second' } }).pipe(
       Effect.onError(() => Effect.die(cleanupDefect)),
       Effect.asVoid,
     ),
+  program: ({ operations }) =>
+    operations.update({
+      resourceId: 'cnt_second',
+      attributes: { amount: 2 },
+    }),
 });

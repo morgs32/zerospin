@@ -191,7 +191,11 @@ export function continuationCommandExamples() {
     ...child,
     failures: { closed: ContractError.schema({ code: 'destination-closed' }) },
     result: Schema.NumberFromString,
-    program: () => Effect.succeed(1),
+    operations: { update: game.operations.update },
+    program: ({ payload, operations }) =>
+      operations
+        .update({ resourceId: 'gam_one', attributes: { board: payload.value } })
+        .pipe(Effect.as(1)),
   });
   const aggregateCommand = makeCommandOperation({
     destination: aggregate,
@@ -271,6 +275,12 @@ export function continuationCommandExamples() {
     definition: defineAggregateContract('source'),
     version: 1,
     payload: child.payload,
+    operations: { update: game.operations.update },
+    program: ({ payload, operations }) =>
+      operations.update({
+        resourceId: 'gam_one',
+        attributes: { board: payload.value },
+      }),
   });
   const extension = makeAggregateContractExtension(source, {
     models: {},

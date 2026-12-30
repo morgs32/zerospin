@@ -2099,7 +2099,14 @@ testPinnedReleases(
         .toMatchObject({ result: { success: { serviceIndex: 3 } } });
       expect(
         (await newerHistory.getEvaluatedCommand({ serviceIndex: 1 })).result,
-      ).toMatchObject({ success: { ...parent, operations: [] } });
+      ).toMatchObject({
+        success: {
+          ...parent,
+          operations: [
+            { operationName: 'create', resourceId: 'pat_rsv_withdrawn' },
+          ],
+        },
+      });
       expect(await readCommand(4)).toBeNull();
       expect(await readOutbox()).toEqual([]);
       expect(userAdmissions).toHaveBeenCalledTimes(1);
@@ -2139,6 +2146,7 @@ testPinnedReleases(
         command: {
           ...parentCommand,
           ...v2,
+          contractVersion: 2,
         },
       });
       expect(freshParent.result).toMatchObject({

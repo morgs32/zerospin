@@ -447,13 +447,14 @@ describe('Portable extension sources', () => {
   const owner = makeService({
     definition: defineService({ name: 'promotion' }),
     version: 1,
-    models: {},
+    models: { receipt: receiptV1 },
     contracts: { release },
     extensions: {
       release: makeServiceContractExtension(release, {
         models: {},
-        operations: {},
-        program: () => Effect.void,
+        operations: { delete: receiptV1.operations.delete },
+        program: ({ operations }) =>
+          operations.delete({ resourceId: 'rcp_abandoned' }),
       }),
     },
   });
@@ -644,11 +645,14 @@ describe('Agent-only owner declarations', () => {
       definition: releaseService,
       version: 1,
       payload: {},
+      operations: { delete: receiptV1.operations.delete },
+      program: ({ operations }) =>
+        operations.delete({ resourceId: 'rcp_released' }),
     });
     const first = makeService({
       definition: promotion,
       version: 1,
-      models: {},
+      models: { receipt: receiptV1 },
       contracts: { release: ordinary },
     });
     const scheduled = {
@@ -768,21 +772,28 @@ it('patches operations and failures by key without mutating the earlier contract
 });
 
 it('refuses to remove declarations the release did not grant', () => {
+  const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
   const deliver = makeContract({
     definition: defineServiceContract('deliver'),
     version: 1,
     payload: {},
+    operations: { update: receiptV1.operations.update },
+    program: ({ operations }) =>
+      operations.update({
+        resourceId: 'rcp_mail',
+        attributes: { deliveryState: 'sent' },
+      }),
   });
   const owner = makeService({
     definition: defineService({ name: 'mail' }),
     version: 1,
-    models: {},
+    models: db.models,
     actors: {
       operator: makeActor({
         definition: defineServiceActor({ name: 'operator' }),
         version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
+        db,
+        selections: { receipt: db.findMany(receiptV1) },
         authentication: {
           identity: makeIdentity({ userId: primitives.text() }),
           credentialsSchema: Schema.String,
@@ -806,7 +817,7 @@ it('refuses to remove declarations the release did not grant', () => {
   expect(owner.actors.operator.contracts.deliver).toBe(deliver);
 });
 
-it('requires a replacement program when a recorded operation is withdrawn', () => {
+it('replaces a program and its declared operation together', () => {
   const send = makeContract({
     definition: defineServiceContract('deliver'),
     version: 1,
@@ -824,22 +835,21 @@ it('requires a replacement program when a recorded operation is withdrawn', () =
         },
       }),
   });
-  expect(() =>
-    upgradeContract({ from: send, version: 2, operations: { create: null } }),
-  ).toThrow('Inherited program on deliver requires operation create');
-  expect(send.next).toBeUndefined();
-  expect(send.operations.create).toBe(receiptV1.operations.create);
   const next = upgradeContract({
     from: send,
     version: 2,
-    operations: { create: null },
-    program: () => Effect.void,
+    operations: { create: null, update: receiptV1.operations.update },
+    program: ({ operations }) =>
+      operations.update({
+        resourceId: 'rcp_1',
+        attributes: { deliveryState: 'pending' },
+      }),
   });
-  expect(next.operations).toEqual({});
+  expect(next.operations).toEqual({ update: receiptV1.operations.update });
   expect(next.previous).toBe(send);
 });
 
-it('requires replacement callbacks before withdrawing a failure', () => {
+it('replaces callbacks and their declared failure together', () => {
   const stale = ContractError.schema({ code: 'stale' });
   const reserve = makeContract({
     definition: defineServiceContract('reserve'),
@@ -849,20 +859,6 @@ it('requires replacement callbacks before withdrawing a failure', () => {
     guard: ({ failures }) => Effect.fail(failures.stale.make()),
     program: ({ failures }) => Effect.fail(failures.stale.make()),
   });
-  expect(() =>
-    upgradeContract({ from: reserve, version: 2, failures: { stale: null } }),
-  ).toThrow('Inherited guard on reserve requires failure stale');
-  expect(reserve.next).toBeUndefined();
-  expect(() =>
-    upgradeContract({
-      from: reserve,
-      version: 2,
-      failures: { stale: null },
-      guard: () => Effect.void,
-    }),
-  ).toThrow('Inherited program on reserve requires failure stale');
-  expect(reserve.next).toBeUndefined();
-  expect(reserve.failures.stale).toBe(stale);
   const next = upgradeContract({
     from: reserve,
     version: 2,

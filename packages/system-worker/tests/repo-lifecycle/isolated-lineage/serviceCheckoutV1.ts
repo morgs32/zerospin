@@ -19,5 +19,6 @@ export function makeServiceCheckoutV1(
         continuation: finish,
       }),
     },
+    program: ({ operations }) => operations.submit({ payload: {} }),
   });
 }

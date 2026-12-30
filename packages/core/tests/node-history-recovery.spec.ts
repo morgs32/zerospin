@@ -25,6 +25,11 @@ import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSessio
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import type { IProjectedReadModels } from '@zerospin/core/contracts/readProjection';
+import type {
+  IContractInput,
+  IContractProgramInput,
+} from '@zerospin/core/contracts/types';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
@@ -106,13 +111,39 @@ const connection = {
   definitionHash: 'history',
 };
 const author = makeIdentity({ memberId: primitives.text() });
+const historyPayload = { label: primitives.text(), authorId: author.memberId };
+const historyModels = {
+  counter: { model: counterV1, fields: ['amount'] },
+} as const;
+const increment = { update: counterV1.operations.update };
 const record = {
   version: 1,
-  payload: { label: primitives.text(), authorId: author.memberId },
+  payload: historyPayload,
   result: Schema.String,
-  program: ({ payload }: { payload: { label: string } }) =>
-    Effect.succeed(payload.label),
-};
+  models: historyModels,
+  operations: increment,
+  program: ({
+    db,
+    payload,
+    operations,
+  }: IContractProgramInput<
+    IContractInput<
+      typeof historyPayload,
+      IProjectedReadModels<typeof historyModels>
+    >,
+    typeof increment
+  >) =>
+    Effect.gen(function* () {
+      const counter = yield* db.findFirst(counterV1);
+      if (counter) {
+        yield* operations.update({
+          resourceId: counter.id,
+          attributes: { amount: counter.amount + 1 },
+        });
+      }
+      return payload.label;
+    }),
+} as const;
 const aggregateRecord = makeContract({
   definition: defineAggregateContract('record'),
   ...record,
@@ -905,7 +936,7 @@ describe.each(histories)('$name immutable history', setup => {
             pushIndex: 2,
             outcomeIndex: 0,
             metadata: { [index]: 1, admittedThroughPushIndex: 2 },
-            resources: [{ amount: 0 }],
+            resources: [{ amount: 1 }],
           });
           expect(snapshot.commandCoverage).toEqual([
             { ...retainedA, commandName: 'record', resolution: null },
@@ -1798,10 +1829,24 @@ const draftStorage = Effect.gen(function* () {
     version: 1,
     payload: {},
     result: Schema.Null,
-    program: () =>
-      fault.execution
-        ? Effect.die(makeZerospinError('node-command-input-missing'))
-        : Effect.succeed(null),
+    models: { counter: { model: counterV1, fields: ['amount'] } },
+    operations: { increment: counterV1.operations.update },
+    program: ({ db, operations }) =>
+      Effect.gen(function* () {
+        if (fault.execution) {
+          return yield* Effect.die(
+            makeZerospinError('node-command-input-missing'),
+          );
+        }
+        const counter = yield* db.findFirst(counterV1);
+        if (counter) {
+          yield* operations.increment({
+            resourceId: counter.id,
+            attributes: { amount: counter.amount + 1 },
+          });
+        }
+        return null;
+      }),
   });
 
   const release = makeAggregate({

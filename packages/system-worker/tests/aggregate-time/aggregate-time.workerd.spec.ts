@@ -853,7 +853,16 @@ testV2.each(['original', 'replay'] as const)(
         success: 1_000,
         finalizedAt: new Date(1_000),
       },
-      operations: [],
+      operations: [
+        {
+          operationIndex: 0,
+          operationName: 'create',
+          modelName: 'clockObservation',
+          modelVersion: 1,
+          resourceId: 'obs_latest',
+          body: JSON.stringify({ attributes: { time: 1_000 } }),
+        },
+      ],
     });
     expect(evaluated.liveTime).toBe(90_000);
     expect(

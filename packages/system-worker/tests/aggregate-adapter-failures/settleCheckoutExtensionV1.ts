@@ -7,11 +7,12 @@ import { reservationService } from '../declarations/services/reservationService.
 
 import { checkoutAuthorization } from './checkoutAuthorizationDefinitionV1.ts';
 import { recordReservation } from './recordReservationV1.ts';
-import { settleCheckout } from './settleCheckoutV1.ts';
+import type { makeSettleCheckout } from './settleCheckoutV1.ts';
 
-export const settleCheckoutExtension = makeAggregateContractExtension(
-  settleCheckout,
-  {
+export function makeSettleCheckoutExtension(
+  settleCheckout: ReturnType<typeof makeSettleCheckout>,
+) {
+  return makeAggregateContractExtension(settleCheckout, {
     models: {},
     operations: {
       authorize: checkoutAuthorization.externalOperation,
@@ -32,5 +33,5 @@ export const settleCheckoutExtension = makeAggregateContractExtension(
         },
       });
     }),
-  },
-);
+  });
+}

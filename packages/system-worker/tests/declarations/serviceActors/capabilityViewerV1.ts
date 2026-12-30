@@ -10,7 +10,7 @@ import * as Schema from 'effect/Schema';
 
 import { createReservationV1 as createReservation } from '../contracts/createReservationV1.ts';
 import { performReservationWorkV1 as performReservationWork } from '../contracts/performReservationWorkV1.ts';
-import { probeCapabilityV1 as probeCapability } from '../contracts/probeCapabilityV1.ts';
+import { renewSelectedReservationV1 as renewSelectedReservation } from '../contracts/renewSelectedReservationV1.ts';
 import { reservationV1 as reservation } from '../models/reservationV1.ts';
 
 const reservationQueries = makeQueryDbVersion({ models: { reservation } });
@@ -53,7 +53,7 @@ export const capabilityViewerV1 = makeActor({
   contracts: {
     createReservation,
     performReservationWork,
-    probeCapability,
+    renewSelectedReservation,
   },
   selections: {
     reservation: reservationQueries.findMany(reservation, {

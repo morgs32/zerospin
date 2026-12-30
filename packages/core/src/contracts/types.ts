@@ -47,6 +47,7 @@ import type {
   IInferOperation,
   IOperationDefinitions,
   IRecordingOperations,
+  IProgramServices,
 } from './operationDefinition.ts';
 import type { IPayloadHistory } from './payloadHistory.ts';
 import type {
@@ -280,6 +281,13 @@ export type IEvaluatedContractOutput<
   result: IInferContractResult<CONTRACT>;
 }>;
 
+export type IContractCallbackTypes = {
+  readonly guard: unknown;
+  readonly guardInput: unknown;
+  readonly programInput: unknown;
+  readonly hasSharedProgram: boolean;
+};
+
 /** Common schema and evaluation facts; concrete registry interfaces retain family provenance. */
 export interface IContractRelease<
   COMMAND_NAME extends string = string,
@@ -301,6 +309,7 @@ export interface IContractRelease<
   AGENT_RESOURCE extends IAgentResource | undefined =
     | IAgentResource
     | undefined,
+  CALLBACK_TYPES extends IContractCallbackTypes = IContractCallbackTypes,
 > {
   readonly agentResource?: Exclude<AGENT_RESOURCE, undefined>;
   readonly external?: IExternalContractDefinition;
@@ -312,6 +321,7 @@ export interface IContractRelease<
   readonly __failures?: FAILURES;
   readonly __historicalExecutionRequirements?: HISTORICAL_EXECUTION_REQUIREMENTS;
   readonly __program?: PROGRAM;
+  readonly __callbackTypes?: CALLBACK_TYPES;
   readonly __guardRequirements?: GUARD_REQUIREMENTS;
   readonly models: MODELS;
   readonly operations: OPERATIONS;
@@ -377,7 +387,7 @@ export interface IContractRelease<
       | (undefined extends AGENT_RESOURCE ? typeof DownAdapterRefused : never)
       | Extract<IFailureType<FAILURE>, { scope: 'contract' }>
       | Effect.Error<PROGRAM>,
-      Effect.Services<PROGRAM> | GUARD_REQUIREMENTS
+      IProgramServices<PROGRAM> | GUARD_REQUIREMENTS
     >;
   }['bivarianceHack'];
   readonly result?: Schema.Codec<RESULT, unknown>;

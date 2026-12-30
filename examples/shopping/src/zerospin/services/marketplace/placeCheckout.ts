@@ -1,7 +1,6 @@
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { IRecordingOperations } from '@zerospin/core/contracts/operationDefinition';
 import type { IProjectedReadModels } from '@zerospin/core/contracts/readProjection';
-import type { IContractFailure } from '@zerospin/core/contracts/types';
 import * as sdk from '@zerospin/sdk';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
@@ -50,6 +49,7 @@ type IPriceRefusal =
   | 'invalid-item-price'
   | 'invalid-total';
 type ICheckout = typeof checkoutV1.table.codec.Type;
+type ICheckoutOperations = IRecordingOperations<typeof checkoutV1.operations>;
 type IRefusalReason = NonNullable<ICheckout['refusalReason']>;
 type IPricedTerms = Pick<
   ICheckout,
@@ -111,7 +111,7 @@ export const placeCheckout = Effect.fn('placeCheckout')(function* (props: {
   operations: IRecordingOperations<typeof checkoutPlacementOperations>;
   writeDecision: (
     attributes: ICheckoutDecision,
-  ) => Effect.Effect<void, IContractFailure>;
+  ) => ReturnType<ICheckoutOperations['create' | 'update']>;
 }) {
   const {
     commandId,

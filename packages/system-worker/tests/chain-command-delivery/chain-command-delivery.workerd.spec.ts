@@ -617,7 +617,7 @@ it('checks the addressed Aggregate result even without a continuation', async ()
   expect(await runInDurableObject(chain, aggregateIndex)).toBe(2);
   expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
   expect(
-    (await chain.getAggregateCommand({ aggregateIndex: 2 })).result,
+    (await chain.executeCommand({ aggregateIndex: 2 })).result,
   ).toMatchObject({
     _tag: 'Success',
     success: {
@@ -625,6 +625,13 @@ it('checks the addressed Aggregate result even without a continuation', async ()
       aggregateVersion: 2,
       id: assignment,
       outcome: { _tag: 'Success', success: null },
+      operations: [
+        {
+          operationName: 'create',
+          modelName: 'receivedCommand',
+          resourceId: `rcv_${assignment}`,
+        },
+      ],
     },
   });
 }, 20_000);
@@ -2204,9 +2211,9 @@ it('retains a retryable Shopping batch after a definitive placement admission re
 it('resolves concurrent retries across compaction and leaves an execution defect pending', async () => {
   const source = await openAccount('acc_actor_failure');
   const actorCommand = {
-    commandName: 'failActorCommand',
+    commandName: 'recordActorNote',
     contractVersion: 1,
-    payload: JSON.stringify({ note: 'aggregate failure' }),
+    payload: JSON.stringify({ note: '' }),
     ...accountV1Address,
     aggregateId: 'acc_actor_failure',
     kind: 'actor' as const,
@@ -3207,7 +3214,7 @@ it.each([
     field: 'excess payload',
     changed: {
       actorName: 'failure',
-      commandName: 'failActorCommand',
+      commandName: 'recordActorNote',
       payload: '{"note":"valid","extra":true}',
     },
   },
@@ -3215,7 +3222,7 @@ it.each([
     field: 'missing payload field',
     changed: {
       actorName: 'failure',
-      commandName: 'failActorCommand',
+      commandName: 'recordActorNote',
       payload: '{}',
     },
   },
@@ -3512,7 +3519,7 @@ it('proves an ungranted Aggregate operation only for the addressed producer', as
     position: { sourceIndex: 7, operationIndex: 3 },
     command: {
       ...receive,
-      commandName: 'failActorCommand',
+      commandName: 'recordActorNote',
       payload: JSON.stringify({ note: 'ungranted operation' }),
     },
   };

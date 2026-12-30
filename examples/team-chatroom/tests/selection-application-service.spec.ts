@@ -51,6 +51,7 @@ import {
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryUsers } from './selection/directoryUsersV1.ts';
 import { directoryUsersV2 } from './selection/directoryUsersV2.ts';
+import { invitationObservationV1 } from './selection/invitationObservationV1.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -105,7 +106,7 @@ const invitation = {
 
 describe('Users directory history', () => {
   it.effect(
-    'applies one multi-model command per input and replays the read at its original position with a flat Actor guard',
+    'replays an invitation observation at its original position with a flat Actor guard',
     () =>
       Effect.gen(function* () {
         const db = yield* openHarnessDb(serviceChainDbConfig);
@@ -139,9 +140,9 @@ describe('Users directory history', () => {
               actorName: 'directoryReader',
               actorVersion: 1,
               claims: { identity: { userId: 'bob' }, claims: {} },
-              commandName: 'readInvitation',
+              commandName: 'observeInvitation',
               contractVersion: 1,
-              payload: '{}',
+              payload: '{"observationId":"ivo_bob"}',
             },
           },
           registered,
@@ -278,6 +279,13 @@ describe('Users directory history', () => {
             expect(replayed.outcome).toEqual(row.outcome);
           }
           expect(replayed.outcome._tag).toBe('Success');
+        }
+        for (const users of [original, inherited]) {
+          expect(
+            users.select().from(invitationObservationV1.drizzleSchema).all(),
+          ).toMatchObject([
+            { id: 'ivo_bob', invitationId: 'inv_bob', status: 'pending' },
+          ]);
         }
         expect(
           yield* executeQuerySelection({

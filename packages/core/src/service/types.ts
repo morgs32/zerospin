@@ -1,6 +1,9 @@
 import type { IServiceContractExtension } from '../contracts/makeServiceContractExtension.ts';
 import type { IServiceContracts } from '../contracts/types.ts';
-import type { IExecutionDeclarations } from '../declaration/executionContracts.ts';
+import type {
+  IExecutionDeclarations,
+  IOrdinaryExecution,
+} from '../declaration/executionContracts.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IAggregateSubscriptions } from '../declaration/subscriptions.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
@@ -39,7 +42,9 @@ export type IServiceRelease<
     Readonly<Record<string, IServiceContractExtension>>,
   SUBSCRIPTIONS extends IAggregateSubscriptions = IAggregateSubscriptions,
   SCHEDULED extends IServiceContracts = IServiceContracts,
+  ORDINARY_EXECUTION extends IOrdinaryExecution = IOrdinaryExecution,
 > = {
+  readonly __ordinaryExecution?: ORDINARY_EXECUTION;
   readonly subscriptions: SUBSCRIPTIONS;
   readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: API;

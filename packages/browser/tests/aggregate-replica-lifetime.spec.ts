@@ -1,10 +1,8 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeAggregatePendingReader } from '@zerospin/browser/sessionReplica/makeAggregatePendingReader';
 import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
-import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
@@ -13,7 +11,6 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
@@ -51,15 +48,8 @@ const release = makeAggregate({
   version: 1,
   models,
 
-  actors: {
-    system: makeActor({
-      definition: defineAggregateActor({ name: 'system' }),
-      version: 1,
-      db: makeQueryDbVersion({ models }),
-      selections: {},
-      contracts: { increment },
-    }),
-  },
+  actors: {},
+  contracts: { increment },
 });
 const definition = makeAggregateSessionDefinition<ISystem>()({
   identity: makeIdentity({ userId: primitives.text() }),

@@ -1,9 +1,3 @@
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeSendMessage } from './sendMessageV1.ts';
 
-import { sendMessage } from './sendMessageV1.ts';
-
-export const conflictingSendMessageV1 = makeContract({
-  definition: sendMessage,
-  version: 1,
-  payload: {},
-});
+export const conflictingSendMessageV1 = makeSendMessage();

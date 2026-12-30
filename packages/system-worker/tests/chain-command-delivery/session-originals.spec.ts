@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -214,7 +215,10 @@ describe('Aggregate original execution', () => {
         );
         yield* TestClock.adjust(10);
         const provisionRelease = makeProvisionedInMemorySqljsDb({
-          dbConfig: aggregateVersionRepoDbConfig,
+          dbConfig: makeResourceDbConfig({
+            models: first.models,
+            otherTables: aggregateVersionRepoDbConfig.tables,
+          }),
         });
         const db = yield* provisionRelease;
         const replayThrough = vi.fn(async (_index: number) =>
@@ -315,6 +319,9 @@ describe('Aggregate original execution', () => {
           _tag: 'Authorized',
           access: { role: 'writer' },
         });
+        expect(
+          db.select().from(first.models.receivedCommand.drizzleSchema).all(),
+        ).toMatchObject([{ commandId: committed.id }]);
         yield* TestClock.adjust(100);
         const recovered = yield* finalizeCommand({
           ...props,
@@ -443,7 +450,6 @@ describe('Aggregate original execution', () => {
             command: row,
           });
           expect(evaluated.actorAccess).toEqual(row.actorAccess);
-          expect(evaluated.operations).toEqual([]);
           outputs.push(evaluated);
         }
         expect(outputs.map(output => output.outcome)).toEqual([
@@ -451,6 +457,19 @@ describe('Aggregate original execution', () => {
           denied.outcome,
           { ...committed.outcome, finalizedAt: refused.outcome.finalizedAt },
         ]);
+        expect(outputs[1]!.operations).toEqual([]);
+        const replayed = parallel
+          .select()
+          .from(second.models.receivedCommand.drizzleSchema)
+          .all();
+        expect(replayed).toHaveLength(2);
+        expect(replayed).toEqual(
+          expect.arrayContaining(
+            [earlier.id, direct.id].map(commandId =>
+              expect.objectContaining({ commandId }),
+            ),
+          ),
+        );
         expect(authenticateSource).not.toHaveBeenCalled();
         expect(authenticateReplay).not.toHaveBeenCalled();
         expect(replayGuard.mock.calls).toEqual([

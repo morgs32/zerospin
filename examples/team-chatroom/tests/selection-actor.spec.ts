@@ -25,7 +25,10 @@ import * as Schema from 'effect/Schema';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the Team’s own selection and grants. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { invitationPublisherV1 } from '../src/zerospin/actors/invitationPublisherV1.ts';
-import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
+import {
+  teamInvitation,
+  teamInvitationV1,
+} from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { team } from '../src/zerospin/team.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
@@ -127,8 +130,10 @@ describe('Team invitation subscription', () => {
     const remove = sdk.makeContract({
       definition: sdk.defineServiceContract('remove'),
       version: 1,
-      payload: {},
+      payload: { invitationId: sdk.modelId({ model: teamInvitation }) },
       operations: { erase: teamInvitationV1.operations.delete },
+      program: ({ payload, operations }) =>
+        operations.erase({ resourceId: payload.invitationId }),
     });
     expect(() =>
       makeServiceSessionDefinition({

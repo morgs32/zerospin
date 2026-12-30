@@ -13,6 +13,7 @@ import * as Exit from 'effect/Exit';
 import { afterEach, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Same-package Worker classes, one extra level under repo-lifecycle. */
+import { membershipV1 } from '../../../../../examples/team-chatroom/src/zerospin/models/membershipV1.ts';
 import { exposed as profile } from '../../../../../examples/team-chatroom/tests/selection/exposedProfileV1.ts';
 import { AggregateChain } from '../../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionRepoNameUtils } from '../../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
@@ -144,8 +145,8 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     });
     const write = api.executeSystemAggregateCommand(organizationV2, {
       aggregateId: 'acme',
-      contractName: 'receiveCommand',
-      payload: {},
+      contractName: 'addTeamMember',
+      payload: { userId: 'ready-member' },
     });
     env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY = credential;
     let admitted = false;
@@ -199,6 +200,15 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     expect(await deployment).toMatchObject({ outcome: 'activated' });
     expect(await Effect.runPromise(read)).toEqual([]);
     expect((await Effect.runPromise(write))._tag).toBe('Success');
+    expect(
+      await Effect.runPromise(
+        api.executeAggregateQuery({
+          ...branch,
+          aggregateId: 'acme',
+          query: makeQueryDbVersion(organizationV2).findMany(membershipV1),
+        }),
+      ),
+    ).toMatchObject([{ userId: 'ready-member' }]);
     delete env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
     expect((await repo.registerReleaseUse(pin)).result._tag).toBe('Success');
     expect((await repo.releaseReleaseUse(pin)).result._tag).toBe('Success');

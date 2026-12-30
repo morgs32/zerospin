@@ -3,6 +3,7 @@ import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAgg
 import * as Effect from 'effect/Effect';
 
 import { accountV5 } from './accountV5.ts';
+import { codecObservationV1 } from './codecObservationV1.ts';
 import { counter } from './counterV1.ts';
 import { createCounter } from './createCounterV1.ts';
 import { observeCodec } from './observeCodecV1.ts';
@@ -34,6 +35,7 @@ const extendCounterV6 = makeAggregateContractExtension(createCounter, {
 export const accountV6 = upgradeAggregate({
   version: 6,
   rebuildFrom: accountV5,
+  models: { codecObservation: codecObservationV1 },
   contracts: { observeCodec },
   extensions: { createCounter: extendCounterV6 },
   external: { sendCounter },

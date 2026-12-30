@@ -1,12 +1,18 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import * as Effect from 'effect/Effect';
+
+import { checkoutStatusV1 } from './checkoutStatusV1.ts';
 
 export function makeFinishCheckout() {
   return makeContract({
     definition: defineAggregateContract('finishCheckout'),
     version: 1,
     payload: {},
-    program: () => Effect.void,
+    operations: { finish: checkoutStatusV1.operations.create },
+    program: ({ operations }) =>
+      operations.finish({
+        resourceId: 'chs_finished',
+        attributes: { reason: 'completed' },
+      }),
   });
 }

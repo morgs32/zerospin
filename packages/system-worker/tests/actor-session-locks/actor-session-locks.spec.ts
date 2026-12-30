@@ -75,12 +75,21 @@ const shared = {
 };
 const send = {
   version: 2,
-  payload: { sender: identity.userId },
+  payload: {
+    sender: identity.userId,
+    messageId: primitives.id({ abbreviation: 'msg' }),
+    body: primitives.text(),
+  },
   models: { message: { model: message, fields: ['body'] } },
+  operations: { send: message.operations.create },
 } as const;
 const abuse = {
   version: 1,
-  payload: {},
+  payload: {
+    reporter: primitives.text(),
+    messageId: primitives.id({ abbreviation: 'msg' }),
+    reportId: primitives.id({ abbreviation: 'rpt' }),
+  },
   operations: { create: report.operations.create },
 } as const;
 const session = {
@@ -107,10 +116,23 @@ describe('Aggregate Session eligibility', () => {
   const sendMessage = makeContract({
     definition: defineAggregateContract('sendMessage'),
     ...send,
+    program: ({ operations, payload }) =>
+      operations.send({
+        resourceId: payload.messageId,
+        attributes: { body: payload.body },
+      }),
   });
   const reportAbuse = makeContract({
     definition: defineAggregateContract('reportAbuse'),
     ...abuse,
+    program: ({ operations, payload }) =>
+      operations.create({
+        resourceId: payload.reportId,
+        attributes: {
+          reporter: payload.reporter,
+          messageId: payload.messageId,
+        },
+      }),
   });
   const member = makeActor({
     definition: defineAggregateActor({ name: 'member' }),
@@ -188,10 +210,23 @@ describe('Service Session eligibility', () => {
   const sendMessage = makeContract({
     definition: defineServiceContract('sendMessage'),
     ...send,
+    program: ({ operations, payload }) =>
+      operations.send({
+        resourceId: payload.messageId,
+        attributes: { body: payload.body },
+      }),
   });
   const reportAbuse = makeContract({
     definition: defineServiceContract('reportAbuse'),
     ...abuse,
+    program: ({ operations, payload }) =>
+      operations.create({
+        resourceId: payload.reportId,
+        attributes: {
+          reporter: payload.reporter,
+          messageId: payload.messageId,
+        },
+      }),
   });
   const member = makeActor({
     definition: defineServiceActor({ name: 'member' }),

@@ -4,7 +4,7 @@ import * as Effect from 'effect/Effect';
 
 import { capabilityViewerV1 } from '../declarations/serviceActors/capabilityViewerV1.ts';
 
-import { probeCapabilityV2 } from './probeCapabilityV2.ts';
+import { renewSelectedReservationV2 } from './renewSelectedReservationV2.ts';
 export const capabilityViewerV2 = upgradeActor({
   from: capabilityViewerV1,
   version: 2,
@@ -22,5 +22,5 @@ export const capabilityViewerV2 = upgradeActor({
         }
       }),
   },
-  contracts: { probeCapability: probeCapabilityV2 },
+  contracts: { renewSelectedReservation: renewSelectedReservationV2 },
 });

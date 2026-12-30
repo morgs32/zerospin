@@ -84,7 +84,15 @@ async function packageOwners() {
     `,
     'addToCart.mjs': `
       import * as sdk from '@zerospin/sdk';
-      export const addToCartV1 = sdk.makeContract({ definition: sdk.defineAggregateContract('addToCart'), version: 1, payload: {} });
+      import { cartV1 } from './cart.mjs';
+      export const addToCartV1 = sdk.makeContract({
+        definition: sdk.defineAggregateContract('addToCart'),
+        version: 1,
+        payload: { id: sdk.primitives.id({ abbreviation: 'crt' }) },
+        operations: { create: cartV1.operations.create },
+        program: ({ payload, operations }) =>
+          operations.create({ resourceId: payload.id, attributes: {} }),
+      });
     `,
     'remind.mjs': `
       import * as sdk from '@zerospin/sdk';
@@ -102,6 +110,7 @@ async function packageOwners() {
         definition: sdk.defineAggregate({ name: 'checkout' }),
         version: 1,
         models: { cart: cartV1 },
+        actors: {},
         contracts: { addToCart: addToCartV1, remind },
       });
       assert.equal(checkout.contracts.addToCart, addToCartV1);
@@ -287,6 +296,14 @@ async function packageOwners() {
           SYSTEM_REPO: { className: 'SystemRepo', useSQLite: true },
           SERVICE_CHAIN: serviceChain,
           AGGREGATE_CHAIN: { className: 'AggregateChain', useSQLite: true },
+          AGGREGATE_ACTOR_CHAIN: {
+            className: 'AggregateActorChain',
+            useSQLite: true,
+          },
+          SERVICE_ACTOR_CHAIN: {
+            className: 'ServiceActorChain',
+            useSQLite: true,
+          },
         },
         script: await readFile(join(resolveDir, 'probe.mjs'), 'utf8'),
         serviceBindings: {

@@ -17,6 +17,8 @@ import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 import { makeContractSpec } from '@zerospin/core/declaration/makeContractSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
+import { defineModel } from '@zerospin/core/models/defineModel';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { defineService } from '@zerospin/core/service/defineService';
 import {
   makeService,
@@ -115,12 +117,28 @@ describe('External continuation declarations', () => {
 describe('Command continuation declarations', () => {
   const orders = defineService({ name: 'orders' });
   const storefront = defineAggregate({ name: 'shop' });
+  const booking = makeModel({
+    definition: defineModel({ name: 'booking', abbreviation: 'bkg' }),
+    version: 1,
+    attributes: {
+      item: primitives.text(),
+      status: primitives.enum({ values: ['held', 'payment-requested'] }),
+    },
+    indexes: [],
+  });
   const reserve = makeContract({
     definition: defineServiceContract('reserve'),
     version: 1,
     payload: { item: primitives.text() },
     result: Schema.NumberFromString.annotate({ identifier: 'Reservation' }),
-    program: () => Effect.succeed(1),
+    operations: { create: booking.operations.create },
+    program: ({ payload, operations }) =>
+      operations
+        .create({
+          resourceId: 'bkg_reserved',
+          attributes: { item: payload.item, status: 'held' },
+        })
+        .pipe(Effect.as(1)),
   });
   const finish = makeContinuation({
     definition: defineAggregateContract('finish'),
@@ -133,7 +151,7 @@ describe('Command continuation declarations', () => {
   const checkout = makeContract({
     definition: defineAggregateContract('checkout'),
     version: 1,
-    payload: {},
+    payload: reserve.payload,
     operations: {
       send: makeCommandOperation({
         destination: { service: orders, version: 1 },
@@ -141,6 +159,7 @@ describe('Command continuation declarations', () => {
         continuation: finish,
       }),
     },
+    program: ({ payload, operations }) => operations.send({ payload }),
   });
   const charge = defineAggregateExternalContract({
     name: 'charge',
@@ -170,11 +189,17 @@ describe('Command continuation declarations', () => {
     definition: defineAggregateContract('confirm'),
     version: 1,
     payload: charge.payload,
+    operations: { create: booking.operations.create },
+    program: ({ payload, operations }) =>
+      operations.create({
+        resourceId: 'bkg_confirmed',
+        attributes: { item: payload.item, status: 'payment-requested' },
+      }),
   });
   const shop = makeAggregate({
     definition: storefront,
     version: 1,
-    models: {},
+    models: { booking },
     actors: {},
     external: {
       charge: makeExternalContract({
@@ -203,7 +228,7 @@ describe('Command continuation declarations', () => {
   const destination = makeService({
     definition: orders,
     version: 1,
-    models: {},
+    models: { booking },
     contracts: { reserve },
     actors: {},
     extensions: {
@@ -216,7 +241,15 @@ describe('Command continuation declarations', () => {
             continuation: confirmed,
           }),
         },
-        program: () => Effect.void,
+        program: ({ payload, operations }) =>
+          operations.confirm({
+            aggregateId: 'store',
+            payload: {
+              item: payload.item,
+              date: null,
+              details: { id: payload.item },
+            },
+          }),
       }),
     },
   });

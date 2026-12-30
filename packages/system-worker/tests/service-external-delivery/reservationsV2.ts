@@ -5,19 +5,27 @@ import * as Effect from 'effect/Effect';
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
 import { operatorV2 } from '../declarations/serviceActors/operatorV2.ts';
 
+import { dispatchReservationProbeV2 } from './dispatchReservationProbeV2.ts';
 import { externalProbeLayer } from './externalProbeControls.ts';
-import { failingProbeV2 } from './failingProbeV2.ts';
+import { failingProbeExtensionV2, failingProbeV2 } from './failingProbeV2.ts';
+import { probeActivityV1 } from './probeActivityV1.ts';
 import { probeReservationWorkDefinitionV2 } from './probeReservationWorkDefinitionV2.ts';
 import { probeReservationWorkV2 } from './probeReservationWorkV2.ts';
-import { recordFailedProbeV2 } from './recordFailedProbeV2.ts';
+import {
+  recordFailedProbeExtensionV2,
+  recordFailedProbeV2,
+} from './recordFailedProbeV2.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 
 export const reservationsV2 = upgradeService({
   version: 2,
   rebuildFrom: reservationsV1,
+  models: { probeActivity: probeActivityV1 },
   layer: externalProbeLayer(2),
   extensions: {
     dispatchReservationProbe: null,
+    failingProbe: failingProbeExtensionV2,
+    recordFailedProbe: recordFailedProbeExtensionV2,
     performReservationWork: makeServiceContractExtension(
       performReservationWorkV1,
       {
@@ -42,6 +50,7 @@ export const reservationsV2 = upgradeService({
   },
 
   contracts: {
+    dispatchReservationProbe: dispatchReservationProbeV2,
     requestReservationUsername: null,
     recordFailedProbe: recordFailedProbeV2,
     failingProbe: failingProbeV2,

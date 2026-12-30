@@ -11,7 +11,6 @@ import {
   runSynchronousExit,
   type IPrimitiveDescriptor,
   type IShape,
-  type ITypeError,
 } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -80,17 +79,6 @@ import type {
   IServiceContractRelease,
 } from '../types.ts';
 
-export type IResultSchemaType<S> = [S] extends [never]
-  ? void
-  : S extends Schema.Codec<infer A, unknown>
-    ? A
-    : void;
-export type IValidProgramOutput<P, S> =
-  P extends Effect.Effect<infer A, unknown, unknown>
-    ? [A] extends [IResultSchemaType<S>]
-      ? unknown
-      : ITypeError<'Contract program result must match its declared result codec'>
-    : never;
 export type IPayloadFieldDescriptor = IPrimitiveDescriptor & {
   references?: never;
   primaryKey?: false;
@@ -164,6 +152,11 @@ export function isOrdinaryContract<CONTRACT extends IContractRelease>(
     value.agentResource === undefined &&
     value.continues === undefined
   );
+}
+
+export function hasSharedProgram(contract: IContractRelease): boolean {
+  const callbacks = contractCallbacks.get(contract);
+  return callbacks !== undefined && callbacks.program !== emptyCallback;
 }
 
 export function isExternalContract<C extends IContractRelease>(
@@ -493,17 +486,19 @@ export type IPatchedModels<
 export type IPatchedPayload<
   PAYLOAD extends IShape,
   PATCH extends Record<string, IPayloadFieldDescriptor | null>,
-> = {
-  readonly [K in keyof PAYLOAD | keyof PATCH as K extends keyof PATCH
-    ? PATCH[K] extends null
-      ? never
-      : K
-    : K]: K extends keyof PATCH
-    ? Exclude<PATCH[K], null>
-    : K extends keyof PAYLOAD
-      ? PAYLOAD[K]
-      : never;
-};
+> = [PATCH] extends [never]
+  ? PAYLOAD
+  : {
+      readonly [K in keyof PAYLOAD | keyof PATCH as K extends keyof PATCH
+        ? PATCH[K] extends null
+          ? never
+          : K
+        : K]: K extends keyof PATCH
+        ? Exclude<PATCH[K], null>
+        : K extends keyof PAYLOAD
+          ? PAYLOAD[K]
+          : never;
+    };
 
 const UpgradeReleasePropsSchema = Schema.Struct({
   ...MakeReleasePropsSchema.fields,
@@ -643,31 +638,6 @@ function upgradeContract(
   const nextFailures = Schema.decodeUnknownSync(FailuresSchema)(
     patchRecord<unknown>(contract.failures, failures),
   );
-  // An authored callback may still read every input it was originally given.
-  // Refuse before recording the edge so the author can correct the upgrade.
-  const inheritedGuard =
-    guard === undefined && previousCallbacks.guard !== emptyCallback;
-  const inheritedProgram =
-    program === undefined && previousCallbacks.program !== emptyCallback;
-  if (inheritedProgram) {
-    for (const key of Object.keys(contract.operations)) {
-      if (!Object.hasOwn(operations, key)) {
-        throw new Error(
-          `Inherited program on ${contract.commandName} requires operation ${key}`,
-        );
-      }
-    }
-  }
-  if (inheritedGuard || inheritedProgram) {
-    const callback = inheritedGuard ? 'guard' : 'program';
-    for (const key of Object.keys(contract.failures)) {
-      if (!Object.hasOwn(nextFailures, key)) {
-        throw new Error(
-          `Inherited ${callback} on ${contract.commandName} requires failure ${key}`,
-        );
-      }
-    }
-  }
   const next = finishContractDefinition(
     isAggregateContract(contract)
       ? defineAggregateContract(contract.commandName)

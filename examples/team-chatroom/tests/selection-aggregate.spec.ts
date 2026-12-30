@@ -20,6 +20,12 @@ import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import {
+  definition as profileDefinition,
+  profile,
+} from './selection/profileV1.ts';
+import { saveProfile } from './selection/saveProfileV1.ts';
+
 describe('Team invitation subscriptions', () => {
   it('pins Users to the opted-in Team publisher and its complete invitation model', () => {
     const team = system.aggregates.team.releases[2];
@@ -84,11 +90,6 @@ describe('Team invitation subscriptions', () => {
     },
   });
   const command = selectionCommandName('directoryPublisher');
-  const refresh = sdk.makeContract({
-    definition: sdk.defineServiceContract('refresh'),
-    version: 1,
-    payload: {},
-  });
 
   it.effect(
     'requires explicit opt-in for subscription and retained selection reads',
@@ -206,9 +207,9 @@ describe('Team invitation subscriptions', () => {
     const first = server.makeService({
       definition: usersService,
       version: 1,
-      models: {},
+      models: { profile },
       subscriptions: users.subscriptions,
-      contracts: { refresh },
+      contracts: { saveProfile },
     });
     const second = server.upgradeService({ branchFrom: first, version: 2 });
     const systemApi = server.makeSystemApi({
@@ -216,12 +217,12 @@ describe('Team invitation subscriptions', () => {
       secretKey: 'test',
     });
     for (const release of [first, second]) {
-      expect(release.contracts).toEqual({ refresh });
-      expect(systemApi.getServiceApi(release)).toHaveProperty('refresh');
+      expect(release.contracts).toEqual({ saveProfile });
+      expect(systemApi.getServiceApi(release)).toHaveProperty('saveProfile');
       expect(systemApi.getServiceApi(release)).not.toHaveProperty(command);
       const spec = makeServiceSpec(release);
-      expect(spec.trustedContracts).toEqual({ refresh: 1 });
-      expect(spec.contracts).toEqual({ [command]: 1, refresh: 1 });
+      expect(spec.trustedContracts).toEqual({ saveProfile: 1 });
+      expect(spec.contracts).toEqual({ [command]: 1, saveProfile: 1 });
     }
   });
 
@@ -387,13 +388,16 @@ describe('Team invitation subscriptions', () => {
     const collision = sdk.makeContract({
       definition: sdk.defineServiceContract(command),
       version: 1,
-      payload: {},
+      payload: { profileId: sdk.modelId({ model: profileDefinition }) },
+      operations: { remove: profile.operations.delete },
+      program: ({ payload, operations }) =>
+        operations.remove({ resourceId: payload.profileId }),
     });
     expect(() =>
       server.makeService({
         definition: usersService,
         version: 1,
-        models: {},
+        models: { profile },
         subscriptions: {
           directoryPublisher: {
             aggregate,
@@ -406,14 +410,15 @@ describe('Team invitation subscriptions', () => {
     ).toThrow(`Reserved trusted command name ${command}`);
     const extension = server.makeServiceContractExtension(collision, {
       models: {},
-      operations: {},
-      program: () => Effect.void,
+      operations: { remove: profile.operations.delete },
+      program: ({ payload, operations }) =>
+        operations.remove({ resourceId: payload.profileId }),
     });
     expect(() =>
       server.makeService({
         definition: usersService,
         version: 1,
-        models: {},
+        models: { profile },
         subscriptions: {
           directoryPublisher: {
             aggregate,
@@ -427,12 +432,14 @@ describe('Team invitation subscriptions', () => {
   });
 
   it('rejects authored operations and extensions on the original model', () => {
-    const operations = { write: invitation.operations.create };
+    const operations = { remove: invitation.operations.delete };
     const write = sdk.makeContract({
       definition: sdk.defineServiceContract('write'),
       version: 1,
-      payload: {},
+      payload: { invitationId: sdk.modelId({ model: definition }) },
       operations,
+      program: ({ payload, operations }) =>
+        operations.remove({ resourceId: payload.invitationId }),
     });
     expect(() =>
       server.makeService({
@@ -449,16 +456,19 @@ describe('Team invitation subscriptions', () => {
         contracts: { write },
       }),
     ).toThrow('read-only');
-    const extension = server.makeServiceContractExtension(refresh, {
+    const extension = server.makeServiceContractExtension(saveProfile, {
       models: {},
       operations,
-      program: () => Effect.void,
+      program: ({ payload, operations }) =>
+        operations.remove({
+          resourceId: sdk.prefixId(invitation, payload.userId),
+        }),
     });
     expect(() =>
       server.makeService({
         definition: usersService,
         version: 1,
-        models: {},
+        models: { profile },
         subscriptions: {
           directoryPublisher: {
             aggregate,
@@ -466,8 +476,8 @@ describe('Team invitation subscriptions', () => {
             actor: directoryPublisherV1,
           },
         },
-        contracts: { refresh },
-        extensions: { refresh: extension },
+        contracts: { saveProfile },
+        extensions: { saveProfile: extension },
       }),
     ).toThrow('read-only');
   });

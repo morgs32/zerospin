@@ -10,6 +10,15 @@ export const refuseReplayV2 = upgradeContract({
     payload.phase === 'guard'
       ? failures.refused.make({ message: 'Guard refused replay' })
       : Effect.void,
-  program: ({ failures }) =>
-    failures.refused.make({ message: 'Program refused replay' }),
+  program: Effect.fn(function* ({ failures, operations, payload }) {
+    if (payload.phase === 'program') {
+      return yield* failures.refused.make({
+        message: 'Program refused replay',
+      });
+    }
+    yield* operations.record({
+      resourceId: 'rpl_review',
+      attributes: { observation: payload.phase },
+    });
+  }),
 });

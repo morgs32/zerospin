@@ -627,7 +627,11 @@ describe('Service release declarations', () => {
   const changeFolder = makeServiceContractExtension(source, {
     models: {},
     operations: { create: folderV1.operations.create },
-    program: () => Effect.void,
+    program: ({ operations }) =>
+      operations.create({
+        resourceId: 'fld_changed',
+        attributes: { label: 'Changed' },
+      }),
   });
   it.each([
     {
@@ -653,10 +657,30 @@ describe('Service release declarations', () => {
   const inventory = defineService({ name: 'inventory' });
   const book = defineServiceContract('Book');
   const destination = defineServiceContract('Hold');
-  const hold = makeContract({ definition: destination, ...emptyContract });
+  const addFolder = {
+    ...emptyContract,
+    operations: { create: folderV1.operations.create },
+  } as const;
+  const hold = makeContract({
+    definition: destination,
+    ...addFolder,
+    program: ({ operations }) =>
+      operations.create({
+        resourceId: 'fld_held',
+        attributes: { label: 'Held' },
+      }),
+  });
   const release = { version: 1, models: {} } as const;
   it('keeps the original release spec stable after composition', () => {
-    const originalBook = makeContract({ definition: book, ...emptyContract });
+    const originalBook = makeContract({
+      definition: book,
+      ...addFolder,
+      program: ({ operations }) =>
+        operations.create({
+          resourceId: 'fld_booked',
+          attributes: { label: 'Booked' },
+        }),
+    });
 
     const original = makeService({
       definition: reservations,
@@ -710,6 +734,10 @@ describe('Service release declarations', () => {
     definition: book,
     ...emptyContract,
     operations: { reserve, other },
+    program: ({ operations }) =>
+      operations
+        .reserve({ payload: {} })
+        .pipe(Effect.andThen(operations.other({ payload: {} }))),
   });
   const sourceRelease = makeService({
     definition: reservations,
@@ -723,6 +751,10 @@ describe('Service release declarations', () => {
       definition: book,
       ...emptyContract,
       operations: { reserve: other, other: reserve },
+      program: ({ operations }) =>
+        operations
+          .reserve({ payload: {} })
+          .pipe(Effect.andThen(operations.other({ payload: {} }))),
     });
     const second = makeService({
       definition: reservations,
@@ -773,12 +805,13 @@ describe('Service release declarations', () => {
     const ungranted = makeService({
       definition: inventory,
       ...release,
+      models: folderModels,
       actors: {
         operator: makeActor({
           definition: defineServiceActor({ name: 'operator' }),
           version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
+          db: folderDb,
+          selections: { folder: folderDb.findMany(folderV1) },
           authentication: {
             identity: makeIdentity({ userId: primitives.text() }),
             credentialsSchema: Schema.String,
@@ -791,6 +824,7 @@ describe('Service release declarations', () => {
     const granted = makeService({
       definition: files,
       ...release,
+      models: folderModels,
       contracts: { Hold: hold },
       actors: {},
     });

@@ -8,18 +8,25 @@ import { teamInvitationV1 } from '../../src/zerospin/models/teamInvitationV1.ts'
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directorySearchV1 } from './directorySearchV1.ts';
-import { readInvitation } from './readInvitationV1.ts';
+import { invitationObservationV1 } from './invitationObservationV1.ts';
+import { observeInvitation } from './observeInvitationV1.ts';
 
-const db = makeQueryDbVersion(directorySearchV1);
+const db = makeQueryDbVersion({
+  models: { invitationObservation: invitationObservationV1 },
+  subscriptions: directorySearchV1.subscriptions,
+});
 export const directoryReaderV1 = makeActor({
   definition: defineServiceActor({ name: 'directoryReader' }),
   version: 1,
   authentication,
   db,
-  selections: { teamInvitation: db.findMany(teamInvitationV1) },
-  contracts: { readInvitation },
+  selections: {
+    teamInvitation: db.findMany(teamInvitationV1),
+    invitationObservation: db.findMany(invitationObservationV1),
+  },
+  contracts: { observeInvitation },
   guards: {
-    readInvitation: ({ db }) =>
+    observeInvitation: ({ db }) =>
       Effect.gen(function* () {
         const offer = yield* db.findFirst(teamInvitationV1, {});
         if (offer?.aggregateId !== 'red' || offer.resource.id !== 'inv_bob') {

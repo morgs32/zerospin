@@ -26,7 +26,9 @@ import { assert, type Equals } from 'tsafe';
 
 import { readCommandIdV1 } from './fixtures/harness/readCommandIdV1.ts';
 import { readerV1 } from './fixtures/harness/readerV1.ts';
+import { mailboxMessageV1 } from './fixtures/mailboxMessageV1.ts';
 import { binding, makeInbox } from './fixtures/makeInbox.ts';
+import { messageV1 } from './fixtures/messageV1.ts';
 
 const invalidGrant = 'command-admission-grant-invalid';
 const facts = { identity: { userId: 'bob' }, claims: {} };
@@ -37,9 +39,9 @@ describe('Service harness admission', () => {
     const commandIds: string[] = [];
     const extension = makeServiceContractExtension(readCommandIdV1, {
       models: {},
-      operations: {},
+      operations: { create: messageV1.operations.create },
       program: input =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           expect(Object.keys(input).sort()).toEqual([
             'commandId',
             'db',
@@ -48,11 +50,15 @@ describe('Service harness admission', () => {
             'payload',
           ]);
           commandIds.push(input.commandId);
+          yield* input.operations.create({
+            resourceId: `msg_${input.commandId}`,
+            attributes: { author: 'reader', body: 'command executed' },
+          });
         }),
     });
     const props = {
       version: 1,
-      models: {},
+      models: { message: messageV1 },
       contracts: { readCommandId: readCommandIdV1 },
       actors: { reader: readerV1 },
       extensions: { readCommandId: extension },
@@ -120,21 +126,27 @@ describe('Service harness admission', () => {
     origin =>
       Effect.gen(function* () {
         const calls: string[] = [];
+        const models = { message: messageV1 };
+        const db = makeQueryDbVersion({ models });
         const recordAuthor = makeContract({
           definition: defineServiceContract('recordAuthor'),
           version: 1,
           payload: { authorId: readerV1.authentication.identity.userId },
-          program: ({ payload }) =>
-            Effect.sync(() => {
-              calls.push(payload.authorId);
-            }),
+          operations: { create: messageV1.operations.create },
+          program: ({ payload, operations }) => {
+            calls.push(payload.authorId);
+            return operations.create({
+              resourceId: 'msg_authored',
+              attributes: { author: payload.authorId, body: 'Submitted' },
+            });
+          },
         });
         const author = makeActor({
           definition: defineServiceActor({ name: 'author' }),
           version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          exposedModels: {},
+          db,
+          selections: { message: db.findMany(messageV1) },
+          exposedModels: models,
           session: {},
           authentication: readerV1.authentication,
           authorize: () =>
@@ -147,7 +159,7 @@ describe('Service harness admission', () => {
           definition: orders,
           version: 1,
           actors: { author },
-          models: {},
+          models,
         });
         const harness = yield* makeSystemHarness({
           system: makeSystem({
@@ -494,7 +506,7 @@ describe('Scheduled Agent harness admission', () => {
     const first = makeAggregate({
       definition: { name: 'mailbox' },
       version: 1,
-      models: { letter },
+      models: { letter, mailboxMessage: mailboxMessageV1 },
       actors,
       contracts: { archive: contracts.archive, expire, unscheduled },
     });

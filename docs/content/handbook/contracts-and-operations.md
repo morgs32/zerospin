@@ -162,11 +162,13 @@ caller-supplied input does not establish admission or authorization.
 | ----------------------------------- | ------------------------------------------------------------------------ |
 | Read state or perform a guard check | `yield* db.findFirst(model, options)` inside `Effect.gen` or `Effect.fn` |
 | Record one resource operation       | `yield* operations.createNote({ resourceId, attributes })`               |
-| Return without mutations            | `return result`                                                          |
+| Return early without mutations      | `return result` on a conditional path                                    |
 | Order operation phases              | Yield recording methods in the required order                            |
 | Record operations for each item     | A sequential `for...of` loop yielding a recording method                 |
 
 `models` grants read access independently from mutation permission. Declare `operations: { createNote: note.operations.create }` and add entries for other permitted operations. The note example grants create permission and needs no database reads. Reading a model does not grant permission to mutate it; declaring its operation definition does not grant reads. An omitted operation map supplies no recording methods. Guards receive no recording methods.
+
+Include a recording-method Effect in an ordinary shared program's inferred return type. An individual evaluation can return early with an empty batch. For a read-only action, declare a query. For a command whose work belongs entirely on the server, omit the shared program and bind a recording extension to the exact contract on its owner release.
 
 Keep callback return types inferred so the factory can check the domain result. Omit `result` only when the returned result is `undefined`; its retained wire value is then `null`. Ordinary upgrades inherit omitted operations and result codecs; explicitly supplied map entries replace matching keys. A failure escaping evaluation discards the complete batch. Retrying the complete evaluation starts with a fresh collector. Reads observe pre-application state throughout evaluation.
 

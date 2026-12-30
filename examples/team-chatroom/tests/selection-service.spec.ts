@@ -18,7 +18,10 @@ import { memberProfilePublisherV2 } from './selection/memberProfilePublisherV2.t
 import { organizationSession } from './selection/organizationSession.ts';
 import { organization } from './selection/organizationV1.ts';
 import { users } from './selection/profileServiceV1.ts';
-import { profile as fullProfile } from './selection/profileV1.ts';
+import {
+  definition as profileDefinition,
+  profile as fullProfile,
+} from './selection/profileV1.ts';
 import { uniqueProfileV1 } from './selection/uniqueProfileV1.ts';
 import { profileSpec, type profileSystem } from './selectionFixtures.ts';
 
@@ -77,8 +80,10 @@ describe('Service selection subscriptions', () => {
     const remove = sdk.makeContract({
       definition: sdk.defineAggregateContract('remove'),
       version: 1,
-      payload: {},
+      payload: { profileId: sdk.modelId({ model: profileDefinition }) },
       operations: { erase: fullProfile.operations.delete },
+      program: ({ payload, operations }) =>
+        operations.erase({ resourceId: payload.profileId }),
     });
     expect(() =>
       makeAggregateSessionDefinition<typeof profileSystem>()({
@@ -239,8 +244,9 @@ describe('Service selection subscriptions', () => {
   it.each(['profile', 'Profile'])(
     'rejects writes through a separate %s declaration naming the subscribed table',
     name => {
+      const definition = sdk.defineModel({ name, abbreviation: 'pro' });
       const forged = sdk.makeModel({
-        definition: { name, abbreviation: 'pro' },
+        definition,
         version: 1,
         attributes: { username: sdk.primitives.text() },
         indexes: [],
@@ -248,8 +254,16 @@ describe('Service selection subscriptions', () => {
       const write = sdk.makeContract({
         definition: sdk.defineAggregateContract('write'),
         version: 1,
-        payload: {},
+        payload: {
+          profileId: sdk.modelId({ model: definition }),
+          username: sdk.primitives.text(),
+        },
         operations: { create: forged.operations.create },
+        program: ({ payload, operations }) =>
+          operations.create({
+            resourceId: payload.profileId,
+            attributes: { username: payload.username },
+          }),
       });
       expect(() =>
         server.makeAggregate({

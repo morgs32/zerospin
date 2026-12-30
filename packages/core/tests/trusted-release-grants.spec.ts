@@ -25,7 +25,16 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { expect, it } from 'vitest';
 
-const db = makeQueryDbVersion({ models: {} });
+import { messageV1 as message } from './fixtures/messageV1.ts';
+
+const db = makeQueryDbVersion({ models: { message } });
+const selections = { message: db.findMany(message) };
+const send = {
+  version: 1,
+  payload: { body: primitives.text() },
+  operations: { create: message.operations.create },
+} as const;
+
 const authentication = {
   identity: makeIdentity({ userId: primitives.text() }),
   credentialsSchema: Schema.String,
@@ -44,11 +53,15 @@ const changes = [
 ] as const;
 
 it.each(changes)('checks Aggregate trusted grants after %s', change => {
-  const message = defineAggregateContract('sendMessage');
+  const definition = defineAggregateContract('sendMessage');
   const messageV1 = makeContract({
-    definition: message,
-    version: 1,
-    payload: {},
+    definition,
+    ...send,
+    program: ({ payload, operations }) =>
+      operations.create({
+        resourceId: 'msg_notice',
+        attributes: { author: 'member', body: payload.body },
+      }),
   });
   const messageV2 = upgradeContract({ from: messageV1, version: 2 });
   const member = makeActor({
@@ -57,12 +70,13 @@ it.each(changes)('checks Aggregate trusted grants after %s', change => {
     db,
     authentication,
     authorize,
-    selections: {},
+    selections,
     contracts: { sendMessage: messageV1 },
   });
   const team = makeAggregate({
     definition: defineAggregate({ name: 'team' }),
     version: 1,
+    models: db.models,
     actors: { member },
     contracts: { sendMessage: messageV1 },
   });
@@ -91,9 +105,13 @@ it.each(changes)('checks Aggregate trusted grants after %s', change => {
         ? {
             contracts: {
               sendMessage: makeContract({
-                definition: message,
-                version: 1,
-                payload: {},
+                definition,
+                ...send,
+                program: ({ payload, operations }) =>
+                  operations.create({
+                    resourceId: 'msg_notice',
+                    attributes: { author: 'member', body: payload.body },
+                  }),
               }),
             },
           }
@@ -132,8 +150,12 @@ it.each(changes)('checks Service trusted grants after %s', change => {
   const notice = defineServiceContract('sendMessage');
   const noticeV1 = makeContract({
     definition: notice,
-    version: 1,
-    payload: {},
+    ...send,
+    program: ({ payload, operations }) =>
+      operations.create({
+        resourceId: 'msg_notice',
+        attributes: { author: 'member', body: payload.body },
+      }),
   });
   const noticeV2 = upgradeContract({ from: noticeV1, version: 2 });
   const reader = makeActor({
@@ -142,13 +164,13 @@ it.each(changes)('checks Service trusted grants after %s', change => {
     db,
     authentication,
     authorize,
-    selections: {},
+    selections,
     contracts: { sendMessage: noticeV1 },
   });
   const directory = makeService({
     definition: defineService({ name: 'directory' }),
     version: 1,
-    models: {},
+    models: db.models,
     actors: { member: reader },
     contracts: { sendMessage: noticeV1 },
   });
@@ -178,8 +200,12 @@ it.each(changes)('checks Service trusted grants after %s', change => {
             contracts: {
               sendMessage: makeContract({
                 definition: notice,
-                version: 1,
-                payload: {},
+                ...send,
+                program: ({ payload, operations }) =>
+                  operations.create({
+                    resourceId: 'msg_notice',
+                    attributes: { author: 'member', body: payload.body },
+                  }),
               }),
             },
           }

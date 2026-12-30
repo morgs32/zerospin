@@ -58,6 +58,108 @@ export type IScheduledContractPatch<CONTRACTS> = {
     : never;
 };
 
+type IOrdinaryContract = IContractRelease & {
+  readonly agentResource?: never;
+  readonly continues?: never;
+  readonly external?: never;
+};
+
+export type IOrdinaryExecution = {
+  readonly contracts: IOrdinaryContract;
+  readonly endedSupport: string;
+};
+
+type IActorContracts<ACTOR, KEY extends 'contracts' | 'historicalContracts'> =
+  ACTOR extends Record<KEY, IAnyContracts>
+    ? ACTOR[KEY][keyof ACTOR[KEY]]
+    : never;
+
+type IContractNames<CONTRACT> = CONTRACT extends IContractRelease
+  ? CONTRACT['commandName']
+  : never;
+
+type IWithoutContracts<CONTRACT, NAME extends string> = Exclude<
+  CONTRACT,
+  { readonly commandName: NAME }
+>;
+
+type IPreviousInventory<RELEASE> = RELEASE extends {
+  readonly __ordinaryExecution?: infer INVENTORY extends IOrdinaryExecution;
+}
+  ? INVENTORY
+  : never;
+
+// Use the exact lineage's version keys as the type-level counterpart to
+// includesContractVersion. Runtime still checks canonical object identity.
+type IIsContractAncestor<
+  CONTRACT extends IContractRelease,
+  DESCENDANT,
+> = DESCENDANT extends IContractRelease
+  ? CONTRACT extends {
+      readonly commandName: DESCENDANT['commandName'];
+      readonly version: Exclude<
+        keyof NonNullable<DESCENDANT['__payloads']>,
+        DESCENDANT['version']
+      >;
+    }
+    ? true
+    : never
+  : never;
+
+type ILatestContracts<
+  CANDIDATE,
+  CANDIDATES = CANDIDATE,
+> = CANDIDATE extends IContractRelease
+  ? [IIsContractAncestor<CANDIDATE, CANDIDATES>] extends [never]
+    ? CANDIDATE
+    : never
+  : never;
+
+// Current grants win. Actor history can supply an absent implementation or
+// advance the retained implementation along its lineage. A name retired on an
+// earlier release cannot return from Actor history after its implementation is gone.
+type IRetainedOrdinaryContracts<
+  CURRENT,
+  HISTORY,
+  PREVIOUS,
+  ENDED extends string,
+> = ILatestContracts<
+  IWithoutContracts<
+    | PREVIOUS
+    | IWithoutContracts<HISTORY, Exclude<ENDED, IContractNames<PREVIOUS>>>,
+    IContractNames<CURRENT>
+  >
+>;
+
+export type IOrdinaryExecutionInventory<
+  CONTRACTS extends IAnyContracts,
+  ACTORS,
+  END_SUPPORT extends string = never,
+  PREDECESSOR = never,
+  ENDED extends string = string extends END_SUPPORT ? never : END_SUPPORT,
+  ENDED_SUPPORT extends string =
+    | ENDED
+    | IPreviousInventory<PREDECESSOR>['endedSupport'],
+  CURRENT = Extract<
+    | CONTRACTS[keyof CONTRACTS]
+    | IActorContracts<ACTORS[keyof ACTORS], 'contracts'>,
+    IOrdinaryContract
+  >,
+  HISTORY = Extract<
+    IActorContracts<ACTORS[keyof ACTORS], 'historicalContracts'>,
+    IOrdinaryContract
+  >,
+  PREVIOUS = IWithoutContracts<
+    IPreviousInventory<PREDECESSOR>['contracts'],
+    ENDED
+  >,
+> = {
+  readonly contracts:
+    | CURRENT
+    | IRetainedOrdinaryContracts<CURRENT, HISTORY, PREVIOUS, ENDED_SUPPORT>;
+  readonly endedSupport: ENDED_SUPPORT;
+};
+
 /** Creation classifies a single input. Upgrades provide separate patched maps. */
 export function resolveDeclaredContracts(
   declarations: IAnyContracts,

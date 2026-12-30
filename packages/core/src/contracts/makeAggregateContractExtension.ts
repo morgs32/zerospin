@@ -22,6 +22,7 @@ import type {
 export type IAggregateContractExtension = Readonly<{
   source: IAggregateContractRelease;
   models: IReadProjections;
+  __recordsOperations?: boolean;
   operations: IAggregateOperationDefinitions;
   evaluate(
     input: Omit<IAggregateContractExtensionInput, 'failures'>,
@@ -45,8 +46,7 @@ export function makeAggregateContractExtension<
   },
   const MODELS extends IReadProjections,
   const OPERATIONS extends IAggregateOperationDefinitions,
-  ERROR extends IContractFailure,
-  SERVICES,
+  PROGRAM extends Effect.Effect<void, IContractFailure, unknown>,
 >(
   source: CONTRACT,
   props: IExtensionProgramProps<
@@ -54,8 +54,7 @@ export function makeAggregateContractExtension<
     MODELS,
     OPERATIONS,
     IAggregateContractExtensionIdentity,
-    ERROR,
-    SERVICES
+    PROGRAM
   >,
 ) {
   if (!isAggregateContract(source) || !isOrdinaryContract(source)) {

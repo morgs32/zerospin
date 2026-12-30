@@ -38,17 +38,28 @@ import { sql } from 'drizzle-orm';
 import { Effect, Schema } from 'effect';
 import { assert, type Equals } from 'tsafe';
 
+import { messageV1 } from './fixtures/messageV1.ts';
 import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
 
 describe('makeIdentity', () => {
   const chat = makeIdentity({ userId: primitives.text() });
   const renamed = { chatUserId: chat.userId };
+  const messageModels = { message: messageV1 };
+  const messageDb = makeQueryDbVersion({ models: messageModels });
+  const messageSelections = { message: messageDb.findMany(messageV1) };
   const send = makeContract({
     definition: defineAggregateContract('send'),
     version: 2,
     payload: { sender: chat.userId, body: primitives.text() },
     result: Schema.String,
-    program: ({ payload }) => Effect.succeed(payload.sender),
+    operations: { create: messageV1.operations.create },
+    program: ({ payload, operations }) =>
+      operations
+        .create({
+          resourceId: `msg_${payload.sender}`,
+          attributes: { author: payload.sender, body: payload.body },
+        })
+        .pipe(Effect.as(payload.sender)),
   });
   const member = makeActor({
     definition: defineAggregateActor({ name: 'member' }),
@@ -66,10 +77,10 @@ describe('makeIdentity', () => {
       assert<Equals<typeof identity.chatUserId, string>>();
       return Effect.void;
     },
-    db: makeQueryDbVersion({ models: {} }),
-    exposedModels: {},
+    db: messageDb,
+    exposedModels: messageModels,
     session: {},
-    selections: {},
+    selections: messageSelections,
     contracts: { send },
   });
 
@@ -121,7 +132,7 @@ describe('makeIdentity', () => {
     definition: defineAggregateActor({ name: 'member' }),
     version: 1,
     db: member.db,
-    selections: {},
+    selections: messageSelections,
     authentication: login,
     contracts: { send },
     authorize: policy,
@@ -226,12 +237,13 @@ describe('makeIdentity', () => {
       version: 1,
       db: member.db,
       authentication: member.authentication,
-      selections: {},
+      selections: messageSelections,
       contracts: { send },
     });
     const team = makeAggregate({
       definition: { name: 'team' },
       version: 1,
+      models: messageModels,
       actors: { member, admin },
     });
     const replacement = makeActor({
@@ -239,7 +251,7 @@ describe('makeIdentity', () => {
       version: 2,
       db: member.db,
       authentication: member.authentication,
-      selections: {},
+      selections: messageSelections,
       contracts: { send },
     });
     expect(() =>
@@ -324,11 +336,18 @@ describe('makeIdentity', () => {
       definition: defineAggregateContract('ping'),
       version: 1,
       payload: {},
+      operations: { create: messageV1.operations.create },
+      program: ({ operations }) =>
+        operations.create({
+          resourceId: 'msg_ping',
+          attributes: { author: 'monitor', body: 'online' },
+        }),
     });
     const sender = upgradeActor({ from: member, contracts: { ping } });
     const team = makeAggregate({
       definition: { name: 'team' },
       version: 1,
+      models: messageModels,
       actors: { member: sender },
     });
     const differentIdentity = upgradeActor({
@@ -375,6 +394,7 @@ describe('makeIdentity', () => {
       definition: { name: 'team' },
       version: 2,
       contracts: { send },
+      models: messageModels,
       actors: { member },
     });
     const system = makeSystem({
@@ -455,6 +475,7 @@ describe('makeIdentity', () => {
       const team = makeAggregate({
         definition: { name: 'team' },
         version: 3,
+        models: messageModels,
         actors: { member: replaced },
       });
       expect(() =>
@@ -502,6 +523,7 @@ describe('makeIdentity', () => {
       const actorOnly = makeAggregate({
         definition: { name: 'team' },
         version: 1,
+        models: messageModels,
         actors: { member },
       });
       const trusted = upgradeAggregate({
@@ -582,17 +604,31 @@ describe('makeIdentity', () => {
   });
 
   function privateGrants() {
-    const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
+    const db = makeQueryDbVersion({
+      models: { ...messageModels, receipt: receiptV1 },
+    });
     const reportAbuse = makeContract({
       definition: defineAggregateContract('reportAbuse'),
       version: 1,
       payload: { sender: chat.userId },
       operations: { report: receiptV1.operations.create },
+      program: ({ payload, operations }) =>
+        operations.report({
+          resourceId: 'rcp_report',
+          attributes: {
+            recipient: payload.sender,
+            deliveryState: 'pending',
+            providerReference: null,
+            failureMessage: null,
+            continuationCommandId: null,
+          },
+        }),
     });
     const reporter = upgradeActor({
       from: member,
       db,
       contracts: { reportAbuse },
+      exposedModels: { message: null },
       selections: { receipt: db.findMany(receiptV1) },
     });
     const reader = upgradeActor({
@@ -664,12 +700,25 @@ describe('makeIdentity', () => {
   });
 
   it('requires a selection for a read even when the release declares its model', () => {
-    const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
+    const db = makeQueryDbVersion({
+      models: { ...messageModels, receipt: receiptV1 },
+    });
     const readReceipt = makeContract({
       definition: defineAggregateContract('readReceipt'),
       version: 1,
       payload: {},
       models: { receipt: { model: receiptV1, fields: ['recipient'] } },
+      operations: { create: messageV1.operations.create },
+      program: ({ db, operations }) =>
+        Effect.gen(function* () {
+          const receipt = yield* db.findFirst(receiptV1);
+          if (receipt) {
+            yield* operations.create({
+              resourceId: 'msg_follow_up',
+              attributes: { author: receipt.recipient, body: 'Follow up' },
+            });
+          }
+        }),
     });
     const actor = upgradeActor({
       from: member,
@@ -695,6 +744,12 @@ describe('makeIdentity', () => {
       definition: defineServiceContract('sendMessage'),
       version: 2,
       payload: { sender: chat.userId },
+      operations: { create: messageV1.operations.create },
+      program: ({ payload, operations }) =>
+        operations.create({
+          resourceId: 'msg_sent',
+          attributes: { author: payload.sender, body: 'Hello' },
+        }),
     });
     expect(sendMessage.payload.sender).toBe(chat.userId);
     const operator = makeActor({
@@ -707,13 +762,13 @@ describe('makeIdentity', () => {
           Effect.succeed({ identity: { chatUserId: credentials }, claims: {} }),
       },
       db: member.db,
-      selections: {},
+      selections: messageSelections,
       contracts: { sendMessage },
     });
     const service = makeService({
       definition: { name: 'mail' },
       version: 3,
-      models: {},
+      models: messageModels,
       actors: { operator },
     });
     const system = makeSystem({
@@ -834,6 +889,7 @@ describe('makeIdentity', () => {
           definition: { name: 'team' },
           version: 2,
           contracts: { send },
+          models: messageModels,
           actors: { member },
         });
         const system = makeSystem({
@@ -848,7 +904,7 @@ describe('makeIdentity', () => {
           actorName: 'member',
           actorVersion: 2,
           sessionName: 'team',
-          models: {},
+          models: messageModels,
           contracts: { send },
         });
         const harness = yield* makeSystemHarness({ system });
@@ -902,7 +958,12 @@ describe('makeIdentity', () => {
       definition: defineAggregateContract('post'),
       version: 1,
       payload: { author: chat.userId },
-      program: () => Effect.void,
+      operations: { create: messageV1.operations.create },
+      program: ({ payload, operations }) =>
+        operations.create({
+          resourceId: 'msg_post',
+          attributes: { author: payload.author, body: 'Welcome' },
+        }),
     });
     const moderator = makeActor({
       definition: defineAggregateActor({ name: 'moderator' }),
@@ -919,15 +980,15 @@ describe('makeIdentity', () => {
           });
         },
       },
-      db: makeQueryDbVersion({ models: {} }),
-      exposedModels: {},
+      db: messageDb,
+      exposedModels: messageModels,
       session: {
         initialize: () =>
           Effect.sync(() => {
             initialized = true;
           }),
       },
-      selections: {},
+      selections: messageSelections,
       accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),
       authorize: props => {
         const { claims } = props;
@@ -948,6 +1009,7 @@ describe('makeIdentity', () => {
     const board = makeAggregate({
       definition: { name: 'board' },
       version: 1,
+      models: messageModels,
       actors: { moderator },
     });
     const system = makeSystem({
@@ -962,7 +1024,7 @@ describe('makeIdentity', () => {
       actorName: 'moderator',
       actorVersion: 1,
       sessionName: 'edit',
-      models: {},
+      models: messageModels,
       contracts: { post },
     });
     const harness = yield* makeSystemHarness({ system });

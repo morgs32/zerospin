@@ -19,6 +19,7 @@ import {
   executionContracts,
   resolveDeclaredContracts,
   type IExplicitContracts,
+  type IOrdinaryExecutionInventory,
   type IScheduledContractPatch,
   type IScheduledContracts,
   type ITrustedContractPatch,
@@ -52,7 +53,10 @@ import {
 } from '../../declaration/upgradeRelease.ts';
 import '@zerospin/server-only';
 
-import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
+import {
+  validateContractExtensions,
+  type IRequireRecordingExtensions,
+} from '../../declaration/validateContractExtensions.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import {
   OwnerReleaseLayerSchema,
@@ -177,19 +181,23 @@ export function makeService<
         name: K;
       };
     };
-  } & IOwnerReleaseLayerProps<
-    | IRequiredOwnerServices<
-        Effect.Services<
-          ReturnType<NoInfer<EXTENSIONS>[keyof EXTENSIONS]['evaluate']>
+  } & IRequireRecordingExtensions<
+    IOrdinaryExecutionInventory<NoInfer<CONTRACTS>, NoInfer<ACTORS>>,
+    NoInfer<EXTENSIONS>
+  > &
+    IOwnerReleaseLayerProps<
+      | IRequiredOwnerServices<
+          Effect.Services<
+            ReturnType<NoInfer<EXTENSIONS>[keyof EXTENSIONS]['evaluate']>
+          >
         >
-      >
-    | IOwnerOperationRequirements<
-        NoInfer<EXTENSIONS>[keyof EXTENSIONS]['operations']
-      >
-    | IOwnerContractRequirements<NoInfer<EXTERNAL>>
-    | IOwnerContractRequirements<NoInfer<CONTRACTS>>
-    | IOwnerActorRequirements<NoInfer<ACTORS>>
-  >,
+      | IOwnerOperationRequirements<
+          NoInfer<EXTENSIONS>[keyof EXTENSIONS]['operations']
+        >
+      | IOwnerContractRequirements<NoInfer<EXTERNAL>>
+      | IOwnerContractRequirements<NoInfer<CONTRACTS>>
+      | IOwnerActorRequirements<NoInfer<ACTORS>>
+    >,
 ): IServiceRelease<
   NAME,
   MODELS,
@@ -202,7 +210,8 @@ export function makeService<
   LAYER,
   EXTENSIONS,
   SOURCES,
-  IScheduledContracts<CONTRACTS>
+  IScheduledContracts<CONTRACTS>,
+  IOrdinaryExecutionInventory<CONTRACTS, ACTORS>
 >;
 
 export function makeService({
@@ -224,6 +233,7 @@ export function makeService({
 
 export function upgradeService<
   const VERSION extends number,
+  const END_SUPPORT extends readonly string[] = [],
   const BRANCH extends IAnyServiceRelease = never,
   const REBUILD extends IAnyServiceRelease = never,
   const MODELS extends IPatch<IAnyModels> = {},
@@ -264,7 +274,7 @@ export function upgradeService<
     | { rebuildFrom: REBUILD; branchFrom?: never }
   ) & {
     version: VERSION;
-    endSupport?: readonly string[];
+    endSupport?: END_SUPPORT;
     deprecatedContracts?: readonly string[];
     definition?: never;
     layer?: LAYER;
@@ -292,6 +302,16 @@ export function upgradeService<
   } & ([NEXT_MODELS] extends [IAssertValidModels<NEXT_MODELS>]
       ? unknown
       : { models: never }) &
+    IRequireRecordingExtensions<
+      IOrdinaryExecutionInventory<
+        NoInfer<NEXT_CONTRACTS>,
+        NoInfer<NEXT_ACTORS>,
+        NoInfer<END_SUPPORT>[number],
+        NoInfer<FROM>
+      >,
+      NoInfer<EXTENSIONS>,
+      NoInfer<FROM['extensions']>
+    > &
     IUpgradeLayerProps<
       FROM,
       | IRequiredOwnerServices<
@@ -323,7 +343,13 @@ export function upgradeService<
   LAYER,
   NEXT_EXTENSIONS,
   IPatched<FROM['subscriptions'], SOURCES>,
-  NEXT_SCHEDULED
+  NEXT_SCHEDULED,
+  IOrdinaryExecutionInventory<
+    NEXT_CONTRACTS,
+    NEXT_ACTORS,
+    END_SUPPORT[number],
+    FROM
+  >
 >;
 export function upgradeService(
   props: IPredecessor<IAnyServiceRelease> & { subscriptions?: unknown },
