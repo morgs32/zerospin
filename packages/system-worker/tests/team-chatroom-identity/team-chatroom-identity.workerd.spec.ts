@@ -80,14 +80,6 @@ function readAdmissionProgress({ db, schema }: AggregateChain) {
   };
 }
 
-async function openAggregateChain(aggregateName: string, aggregateId: string) {
-  const chain = Effect.runSync(
-    AggregateChain.getRepo({ key: { systemId, aggregateName, aggregateId } }),
-  );
-  expect((await chain.awaitStartup()).result._tag).toBe('Success');
-  return chain;
-}
-
 async function readTeamSnapshot(
   session: Pick<AggregateSessionApi, 'getSnapshot'>,
   nodeId: string,
@@ -224,7 +216,12 @@ it.each(grantCases)(
       pushIndex: 1,
       ...change,
     } as const;
-    const chain = await openAggregateChain(command.aggregateName, aggregateId);
+    const chain = Effect.runSync(
+      AggregateChain.getRepo({
+        key: { systemId, aggregateName: command.aggregateName, aggregateId },
+      }),
+    );
+    expect((await chain.awaitStartup()).result._tag).toBe('Success');
     const before = await runInDurableObject(chain, readAdmissionProgress);
     const { result } = await chain.admitFromAggregateNode({
       commands: [command],
@@ -295,7 +292,12 @@ it.each([
       payload: JSON.stringify(encodedInput),
       ...change,
     } as const;
-    const chain = await openAggregateChain(command.aggregateName, aggregateId);
+    const chain = Effect.runSync(
+      AggregateChain.getRepo({
+        key: { systemId, aggregateName: command.aggregateName, aggregateId },
+      }),
+    );
+    expect((await chain.awaitStartup()).result._tag).toBe('Success');
     const before = await runInDurableObject(chain, readAdmissionProgress);
     const { result } = await new SystemApi(
       systemId,

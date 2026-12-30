@@ -2,6 +2,7 @@ import { expect, it } from '@effect/vitest';
 import * as sdk from '@zerospin/sdk';
 import { upgradeActor, upgradeAggregate } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
+import { assert, type Equals } from 'tsafe';
 import { expectTypeOf } from 'vitest';
 
 import { userActorV1 } from '../src/zerospin/aggregates/user/actors/userActorV1.ts';
@@ -54,7 +55,7 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
       user: {
         actor: userWithWishlist,
         selections: db => {
-          expectTypeOf(db.models.wishlist).toEqualTypeOf(wishlistV1);
+          assert<Equals<typeof db.models.wishlist, typeof wishlistV1>>();
           return { wishlist: db.findMany(wishlistV1) };
         },
       },

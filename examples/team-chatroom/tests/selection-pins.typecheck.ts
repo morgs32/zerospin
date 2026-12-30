@@ -5,7 +5,7 @@ import {
   upgradeAggregate,
   upgradeService,
 } from '@zerospin/sdk/server';
-import { expectTypeOf } from 'vitest';
+import { assert, type Equals } from 'tsafe';
 
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directorySearchV2 } from './selection/directorySearchV2.ts';
@@ -17,16 +17,17 @@ import { profileService } from './selection/profileServiceV1.ts';
 import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 
 export function checkSubscriptionPins() {
-  expectTypeOf<keyof typeof organization.models>().toEqualTypeOf<
-    'membership' | 'message'
+  assert<Equals<keyof typeof organization.models, 'membership' | 'message'>>();
+  assert<Equals<keyof typeof directorySearchV2.models, never>>();
+  assert<
+    Equals<
+      typeof organization.subscriptions.memberProfilePublisher.actor,
+      typeof memberProfilePublisherV1
+    >
   >();
-  expectTypeOf<keyof typeof directorySearchV2.models>().toEqualTypeOf<never>();
-  expectTypeOf(
-    organization.subscriptions.memberProfilePublisher.actor,
-  ).toEqualTypeOf(memberProfilePublisherV1);
-  expectTypeOf(
-    directorySearchV2.subscriptions.directoryPublisher.version,
-  ).toEqualTypeOf<3>();
+  assert<
+    Equals<typeof directorySearchV2.subscriptions.directoryPublisher.version, 3>
+  >();
 
   upgradeAggregate({
     rebuildFrom: organization,

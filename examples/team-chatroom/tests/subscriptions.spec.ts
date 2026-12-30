@@ -13,6 +13,7 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import * as Schema from 'effect/Schema';
+import { assert, type Equals } from 'tsafe';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom’s registered Aggregate and Session Actor. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
@@ -551,7 +552,7 @@ describe('Explicit model ownership on upgrade', () => {
         version: 2,
         subscriptions: { memberProfilePublisher: null },
       });
-      expectTypeOf(next.models).not.toHaveProperty('profile');
+      assert<Equals<Extract<'profile', keyof typeof next.models>, never>>();
       expect(next.models).not.toHaveProperty('profile');
       expect(() =>
         server.makeSystem({
@@ -576,7 +577,9 @@ describe('Explicit model ownership on upgrade', () => {
         version: 2,
         subscriptions: { invitationPublisher: null },
       });
-      expectTypeOf(next.models).not.toHaveProperty('teamInvitation');
+      assert<
+        Equals<Extract<'teamInvitation', keyof typeof next.models>, never>
+      >();
       expect(next.models).not.toHaveProperty('teamInvitation');
       expect(() =>
         server.makeSystem({
@@ -606,15 +609,18 @@ describe('Explicit model ownership on upgrade', () => {
         memberProfilePublisher: {
           actor: memberProfilePublisherV1,
           selections: db => {
-            expectTypeOf(db.models.profile).toEqualTypeOf(
-              profileService.models.profile,
-            );
+            assert<
+              Equals<
+                typeof db.models.profile,
+                typeof profileService.models.profile
+              >
+            >();
             return {};
           },
         },
       },
     });
-    expectTypeOf(next.models).not.toHaveProperty('profile');
+    assert<Equals<Extract<'profile', keyof typeof next.models>, never>>();
     expect(next.models).toEqual({});
     expect(() =>
       server.makeSystem({

@@ -4,6 +4,7 @@ import { compileIdentityBindings } from '../../declaration/validateActorContract
 import {
   projectSessionContracts,
   projectSessionModels,
+  projectSessionSourceNames,
 } from '../../system/project/projectSessionFacts.ts';
 import type { IAggregateSessionLock } from '../AggregateSessionLockSchema.ts';
 import type { IAggregateSessionDefinition } from '../types.ts';
@@ -14,10 +15,11 @@ export const makeAggregateSessionLock = (
     'systemName' | 'identityBindings'
   >,
 ): IAggregateSessionLock => {
-  const { models, serviceModels: selected = {} } = sessionDefinition;
-  const serviceModels = Object.keys(models)
-    .filter(name => Object.hasOwn(selected, name))
-    .sort();
+  const { models } = sessionDefinition;
+  const serviceModels = projectSessionSourceNames(
+    models,
+    sessionDefinition.serviceModels,
+  );
   return {
     ...(serviceModels.length ? { serviceModels } : {}),
     aggregateName: sessionDefinition.aggregateName,
