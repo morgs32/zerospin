@@ -1,14 +1,14 @@
 import * as sdk from '@zerospin/sdk';
 
 import { PaymentEvidence } from '../../../ShoppingEvidence';
-import { purchase } from '../models/purchase/purchase';
+import { order } from '../models/order/order';
 
 export const processExternalPaymentDefinitionV1 =
-  sdk.defineAggregateExternalContract({
+  sdk.defineServiceExternalContract({
     name: 'processExternalPayment',
     version: 1,
     payload: {
-      purchaseId: sdk.modelId({ model: purchase }),
+      orderId: sdk.modelId({ model: order }),
       key: sdk.primitives.text(),
       total: sdk.primitives.integer(),
     },

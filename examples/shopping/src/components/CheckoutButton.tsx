@@ -1,71 +1,62 @@
+import type { IInferModelRow } from '@zerospin/core/models/types';
 import {
-  useSession,
   makeAggregateSessionModelId,
   stageAggregateSessionCommand,
-  useLiveQuery,
+  useSession,
 } from '@zerospin/react';
 
 import { Button } from './ui/button';
 
-import { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
-import { purchaseV1 } from '@/zerospin/aggregates/user/models/purchase/PurchaseV1';
+import { formatPrice } from '@/lib/formatPrice';
+import type { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
+import type { cartItemV1 } from '@/zerospin/aggregates/user/models/cartItem/CartItemV1';
+import { cartSubmissionV1 } from '@/zerospin/aggregates/user/models/cartSubmission/CartSubmissionV1';
+import { halfOffDiscount } from '@/zerospin/services/marketplace/promotionPolicy';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
-export function CheckoutButton() {
+interface ICheckoutButtonProps {
+  cart:
+    | (IInferModelRow<typeof cartV1> & {
+        items: readonly IInferModelRow<typeof cartItemV1>[];
+      })
+    | undefined;
+  subtotal: number;
+}
+
+export function CheckoutButton({ cart, subtotal }: ICheckoutButtonProps) {
   const session = useSession(shopperSessionDefinition);
-  const { data: cart } = useLiveQuery({
-    session,
-    query: db =>
-      db.findFirst(cartV1, {
-        with: { items: true, checkoutPurchase: true },
-      }),
-  });
-  const paymentState = cart?.checkoutPurchase?.paymentState;
-  const pending = paymentState === 'preparing' || paymentState === 'pending';
-  const blocked = pending || paymentState === 'needs_reconciliation';
-  const message = paymentState
-    ? {
-        preparing: 'Checking out…',
-        pending: 'Checking out…',
-        paid: 'Payment complete.',
-        declined: 'Payment declined. Your cart is ready to edit.',
-        refused: 'Checkout could not be prepared. Your cart is ready to edit.',
-        needs_reconciliation: 'Payment needs review. Checkout is paused.',
-      }[paymentState]
-    : null;
+  const maximumTotal =
+    subtotal - (cart?.promotion ? halfOffDiscount(subtotal) : 0);
+  const ready =
+    !!cart?.items.length && Number.isSafeInteger(subtotal) && subtotal >= 0;
 
   return (
-    <div className="space-y-2">
-      <Button
-        className="w-full"
-        disabled={!cart?.items.length || blocked}
-        onClick={() => {
-          if (!cart) return;
-          stageAggregateSessionCommand({
-            session,
-            contractName: 'checkout',
-            payload: {
-              cartId: cart.id,
-              purchaseId: makeAggregateSessionModelId({
-                session,
-                model: purchaseV1,
-              }),
-              reservationId: cart.promotion?.reservationId ?? null,
-            },
-          });
-        }}
-      >
-        {pending
-          ? 'Checking out…'
-          : paymentState === 'needs_reconciliation'
-            ? 'Checkout paused'
-            : 'Checkout'}
-      </Button>
-      {message ? (
-        <p role="status" className="text-sm">
-          {message}
-        </p>
-      ) : null}
-    </div>
+    <Button
+      className="w-full"
+      disabled={!ready}
+      onClick={() => {
+        if (!cart || !ready) return;
+        stageAggregateSessionCommand({
+          session,
+          contractName: 'checkout',
+          payload: {
+            cartId: cart.id,
+            submissionId: makeAggregateSessionModelId({
+              session,
+              model: cartSubmissionV1,
+            }),
+            items: cart.items.map(({ id, productId, quantity }) => ({
+              cartItemId: id,
+              productId,
+              quantity,
+            })),
+            promotion: cart.promotion,
+            maximumTotal,
+          },
+        });
+      }}
+    >
+      {ready ? `Checkout up to ${formatPrice(maximumTotal)}` : 'Checkout'}
+    </Button>
   );
 }

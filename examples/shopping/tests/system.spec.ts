@@ -1,48 +1,35 @@
 import { describe, expect, it } from '@effect/vitest';
-import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import * as sdk from '@zerospin/sdk';
 import {
   executeAggregateSessionCommand,
   makeSystemHarness,
 } from '@zerospin/sdk/testing';
-import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Fiber from 'effect/Fiber';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
-import * as TestClock from 'effect/testing/TestClock';
-import { vi } from 'vitest';
 
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
 import { addReleaseCartItemV2 } from '../src/zerospin/aggregates/user/contracts/addReleaseCartItemV2.ts';
-import { getExternalPurchaseQuoteV1 } from '../src/zerospin/aggregates/user/contracts/getExternalPurchaseQuoteV1.ts';
 import { updateCartItemQuantityV1 } from '../src/zerospin/aggregates/user/contracts/updateCartItemQuantityV1.ts';
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
-import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
-import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 import { userAggregateReleaseV3 } from '../src/zerospin/aggregates/user/userAggregateReleaseV3.ts';
 import { seeds } from '../src/zerospin/seeds.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
 import { productV1 } from '../src/zerospin/services/marketplace/models/product/ProductV1.ts';
 import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
-import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
-import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
 import { system } from '../src/zerospin/system.ts';
 
 import {
   addToCart,
   applyPromotion,
   cartItem,
-  catalog,
   checkout,
+  checkoutHarness,
+  catalog,
   createProduct,
   marketplace,
-  openCheckout,
-  payLayer,
   positions,
   product,
-  reservations,
   selection,
   shopper,
   user,
@@ -53,36 +40,12 @@ const cart = {
   ...user,
   query: userDb.findMany(cartV1, { with: { items: true } }),
 };
-const purchases = {
-  ...user,
-  query: userDb.findMany(purchaseV1, { with: { items: true } }),
-};
 const products = {
   ...marketplace,
   query: sdk
     .makeQueryDbVersion({ models: marketplaceServiceReleaseV1.models })
     .findMany(productV1),
 };
-const purchase = { ...selection, purchaseId: 'pur_one' } as const;
-
-const shopping = Effect.gen(function* () {
-  const providers = yield* Effect.provide(
-    ShoppingProviders,
-    ShoppingProvidersLive,
-  );
-  const pay = vi.fn(providers.pay);
-  const harness = yield* makeSystemHarness({
-    system,
-    layer: () => payLayer(pay),
-  });
-  const read = Effect.all({
-    carts: harness.systemApi.executeAggregateQuery(cart),
-    purchases: harness.systemApi.executeAggregateQuery(purchases),
-    reservations: harness.systemApi.executeServiceQuery(reservations),
-  });
-  return { ...harness, read, pay };
-});
-
 describe('Shopping cart', () => {
   const { aggregateId, claims } = shopper;
   const binding = { definition: shopperSessionDefinition, aggregateId, claims };
@@ -305,432 +268,6 @@ describe('Shopping cart', () => {
   );
 });
 
-describe('Shopping checkout', () => {
-  // 1. Exhaust the Marketplace retries using TestClock.
-  // 2. Preserve the frozen lines when the request fails.
-  // 3. Reject the continuation after checkout disappears.
-  it.effect(
-    'retries a failed Marketplace read and rejects a stale continuation',
-    () =>
-      Effect.gen(function* () {
-        const snapshot = {
-          cartId: 'crt_one',
-          purchaseId: 'pur_one',
-          items: [
-            { id: 'pit_one', productId: 'prd_one', quantity: 1 },
-            { id: 'pit_two', productId: 'prd_one', quantity: 2 },
-          ],
-        } as const;
-        const { external } = getExternalPurchaseQuoteV1;
-        const attempts: number[] = [];
-        // 1. Read each distinct Product once per attempt.
-        const request = yield* executeExternalRequest({
-          address: { aggregateId: 'usr_one' },
-          external,
-          payload: { snapshot },
-          readServiceApi: (_alias, _release, _method, input) =>
-            Effect.gen(function* () {
-              expect(input).toEqual({ productIds: ['prd_one'] });
-              attempts.push(yield* Clock.currentTimeMillis);
-              return yield* sdk.makeZerospinError('service-api-read-failed');
-            }),
-        }).pipe(Effect.forkChild);
-        yield* TestClock.adjust('500 millis');
-        const observation = yield* Fiber.join(request);
-        expect(attempts).toEqual([0, 250, 500]);
-        if (observation._tag !== 'Failure') {
-          expect.fail('Expected a failed read');
-        }
-
-        // 2. Keep the original snapshot without a quote.
-        const { contract, payload } = external.onFailure;
-        const continuation = payload({
-          payload: { snapshot },
-          failure: observation.failure,
-        });
-        expect(continuation).toEqual({ snapshot, quote: null });
-
-        // 3. No preparing purchase remains.
-        const { readDb } = yield* openTestDb(userAggregateReleaseV1.models);
-        const exit = yield* Effect.exit(
-          contract.evaluate({
-            command: {
-              kind: 'continuation',
-              origin: 'external',
-              branch: 'onFailure',
-              externalOrigin: {
-                parentCommandId: 'cmd_checkout',
-                operationIndex: 4,
-              },
-              id: 'cmd_stale_quote',
-              ...user,
-              commandName: contract.commandName,
-              contractVersion: contract.version,
-              payload: continuation,
-            },
-            db: readDb,
-          }),
-        );
-        expect(Exit.findErrorOption(exit)).toMatchObject({
-          value: { code: 'stale-purchase-quote' },
-        });
-      }),
-  );
-
-  const locked = 'cart-checkout-in-progress';
-  const unsettled = 'promotion-payment-unsettled';
-  for (const [commandName, payload, code, price = 2000, total = 1000] of [
-    ['addToCart', cartItem, locked, 0, 0],
-    ['updateCartItemQuantity', { cartItemId: 'cit_one', quantity: 2 }, locked],
-    ['removeFromCart', { id: 'cit_one' }, locked],
-    ['applyPromotion', { ...selection, reservationId: 'prv_new' }, locked],
-    ['removePromotion', { cartId: 'crt_one' }, unsettled],
-    ['checkout', { ...purchase, purchaseId: 'pur_new' }, locked],
-  ] as const) {
-    it.effect(
-      `blocks ${commandName} while paying for the frozen ${price} cent Product`,
-      () =>
-        Effect.gen(function* () {
-          const { push, flush, read, pay, systemApi } = yield* shopping;
-          yield* push({
-            ...createProduct,
-            id: 'cmd_create',
-            payload: { ...product, description: 'Cotton', price },
-          });
-          expect(yield* systemApi.executeServiceQuery(products)).toMatchObject([
-            { id: 'prd_one', price },
-          ]);
-          yield* push({
-            ...addToCart,
-            ...positions[1],
-            payload: {
-              ...cartItem,
-              product: {
-                ...product,
-                name: 'Untrusted preview',
-                price: price + 123,
-              },
-            },
-          });
-          yield* push({
-            ...applyPromotion,
-            ...positions[2],
-            payload: selection,
-          });
-          yield* flush();
-          expect((yield* read).reservations).toMatchObject([
-            { id: 'prv_one', status: 'reserved' },
-          ]);
-          yield* push({ ...checkout, ...positions[3], payload: purchase });
-          const before = yield* read;
-          const denied = yield* Effect.exit(
-            push({
-              ...shopper,
-              contractVersion: 1,
-              commandName,
-              ...positions[4],
-              payload,
-            }),
-          );
-          expect(Exit.findErrorOption(denied)).toMatchObject({
-            value: { code },
-          });
-          expect(yield* read).toEqual(before);
-          yield* flush();
-          expect(yield* read).toMatchObject({
-            carts: [{ items: [], promotion: null }],
-            purchases: [
-              {
-                id: 'pur_one',
-                paymentState: 'paid',
-                reservationId: 'prv_one',
-                subtotal: price,
-                total,
-                items: [
-                  { productId: 'prd_one', name: 'T-shirt', price, quantity: 1 },
-                ],
-              },
-            ],
-            reservations: [
-              { id: 'prv_one', status: 'redeemed', purchaseId: 'pur_one' },
-            ],
-          });
-          expect(pay).toHaveBeenCalledExactlyOnceWith({
-            purchaseId: 'pur_one',
-            key: 'shopping:user_one:pur_one:payment',
-            total,
-          });
-        }),
-    );
-  }
-
-  it.effect('refuses checkout without charging an expired reservation', () =>
-    Effect.gen(function* () {
-      const { push, flush, read, pay } = yield* shopping;
-      yield* push({
-        ...createProduct,
-        id: 'cmd_create',
-        payload: { ...product, description: 'Cotton' },
-      });
-      yield* push({ ...addToCart, ...positions[1], payload: cartItem });
-      yield* push({ ...applyPromotion, ...positions[2], payload: selection });
-      yield* flush();
-      const held = (yield* read).reservations;
-      expect(held).toMatchObject([{ status: 'reserved', expiresAt: 600000 }]);
-      yield* TestClock.adjust('599999 millis');
-      yield* flush();
-      expect((yield* read).reservations).toEqual(held);
-      yield* TestClock.adjust('1 millis');
-      yield* flush();
-      expect((yield* read).reservations).toMatchObject([
-        { status: 'released' },
-      ]);
-
-      const checkoutSnapshot = yield* push({
-        ...checkout,
-        ...positions[3],
-        payload: purchase,
-      });
-      yield* flush();
-      expect(checkoutSnapshot).toEqual({
-        cartId: 'crt_one',
-        purchaseId: 'pur_one',
-        items: [{ id: 'pit_one_one', productId: 'prd_one', quantity: 1 }],
-      });
-      expect(yield* read).toMatchObject({
-        purchases: [
-          {
-            paymentState: 'refused',
-            paymentReference: null,
-            reservationId: 'prv_one',
-            subtotal: 2001,
-          },
-        ],
-        reservations: [{ id: 'prv_one', status: 'released' }],
-      });
-      expect(pay).not.toHaveBeenCalled();
-    }),
-  );
-
-  it.effect.each([
-    { name: 'removed', reservationId: null },
-    { name: 'different', reservationId: 'prv_other' },
-  ])(
-    'denies checkout with a $name reservation without starting payment',
-    ({ reservationId }) =>
-      Effect.gen(function* () {
-        const { push, flush, read, pay } = yield* shopping;
-        yield* push({ ...addToCart, ...positions[1], payload: cartItem });
-        yield* push({ ...applyPromotion, ...positions[2], payload: selection });
-        yield* flush();
-        const before = yield* read;
-        const refused = yield* Effect.exit(
-          push({
-            ...checkout,
-            ...positions[3],
-            payload: { ...purchase, reservationId },
-          }),
-        );
-        expect(Exit.findErrorOption(refused)).toMatchObject({
-          value: { code: 'checkout-promotion-selection-changed' },
-        });
-        yield* flush();
-        expect(yield* read).toEqual(before);
-        expect(pay).not.toHaveBeenCalled();
-      }),
-  );
-
-  it.effect(
-    'keeps a promotion reusable with a fresh purchase after an unsafe quote',
-    () =>
-      Effect.gen(function* () {
-        const { push, flush, read, pay } = yield* shopping;
-        yield* push({
-          ...createProduct,
-          id: 'cmd_create',
-          payload: { ...product, description: 'Sample', price: 2 },
-        });
-        yield* push({
-          ...addToCart,
-          ...positions[1],
-          payload: { ...cartItem, quantity: Number.MAX_SAFE_INTEGER },
-        });
-        yield* push({ ...applyPromotion, ...positions[2], payload: selection });
-        yield* flush();
-        const unsafe = { ...purchase, purchaseId: 'pur_unsafe' };
-        yield* push({ ...checkout, ...positions[3], payload: unsafe });
-        yield* flush();
-        expect(yield* read).toMatchObject({
-          purchases: [
-            {
-              id: 'pur_unsafe',
-              paymentState: 'refused',
-              paymentReference: null,
-              reservationId: 'prv_one',
-              subtotal: null,
-            },
-          ],
-          reservations: [{ status: 'reserved', purchaseId: null }],
-        });
-        yield* push({
-          ...shopper,
-          contractVersion: 1,
-          commandName: 'updateCartItemQuantity',
-          ...positions[4],
-          payload: { cartItemId: 'cit_one', quantity: 1 },
-        });
-        const before = yield* read;
-        const reused = yield* Effect.exit(
-          push({
-            ...checkout,
-            ...positions[5],
-            payload: unsafe,
-          }),
-        );
-        expect(Exit.findErrorOption(reused)).toMatchObject({
-          value: { code: 'checkout-cart-invalid' },
-        });
-        yield* flush();
-        expect(yield* read).toEqual(before);
-        expect(pay).not.toHaveBeenCalled();
-
-        yield* push({ ...checkout, ...positions[6], payload: purchase });
-        yield* flush();
-        const paid = yield* read;
-        expect(paid.purchases.find(row => row.id === 'pur_one')).toMatchObject({
-          paymentState: 'paid',
-          subtotal: 2,
-          discount: 1,
-          total: 1,
-        });
-        expect(pay).toHaveBeenCalledExactlyOnceWith({
-          purchaseId: 'pur_one',
-          key: 'shopping:user_one:pur_one:payment',
-          total: 1,
-        });
-        expect(paid.reservations).toMatchObject([
-          { status: 'redeemed', purchaseId: 'pur_one' },
-        ]);
-      }),
-  );
-
-  it.effect(
-    'refuses checkout when the Product is unavailable in Marketplace',
-    () =>
-      Effect.gen(function* () {
-        const { push, flush, read, pay } = yield* shopping;
-        yield* push({ ...addToCart, ...positions[1], payload: cartItem });
-        yield* push({
-          ...checkout,
-          ...positions[2],
-          payload: { ...purchase, reservationId: null },
-        });
-        yield* flush();
-        expect((yield* read).purchases).toMatchObject([
-          { paymentState: 'refused', paymentReference: null },
-        ]);
-        expect(pay).not.toHaveBeenCalled();
-      }),
-  );
-});
-
-describe('Purchase quote binding', () => {
-  const first = { id: 'pit_one', productId: 'prd_one', quantity: 1 } as const;
-  const second = { id: 'pit_two', productId: 'prd_two', quantity: 1 } as const;
-  const snapshot = {
-    cartId: 'crt_one',
-    purchaseId: 'pur_one',
-    items: [first, second],
-  } as const;
-  const quoted = { ...first, name: 'T-shirt', price: 2 };
-  const other = { ...second, name: 'Hat', price: 2 };
-  const quote = { ...snapshot, items: [quoted, other], subtotal: 4 };
-  function openQuotedCheckout(change?: Parameters<typeof openCheckout>[0]) {
-    return Effect.gen(function* () {
-      const { db, config, readDb } = yield* openCheckout(change);
-      db.insert(config.schema.purchaseItem)
-        .values(
-          snapshot.items.map(line => ({
-            ...line,
-            purchaseId: snapshot.purchaseId,
-            name: null,
-            price: null,
-            createdAt: new Date(0),
-            updatedAt: new Date(0),
-          })),
-        )
-        .run();
-      return readDb;
-    });
-  }
-  const contract = userAggregateReleaseV1.contracts.applyPurchaseQuote;
-
-  const address = {
-    ...user,
-    kind: 'continuation',
-    origin: 'external',
-    branch: 'onSuccess',
-    externalOrigin: { parentCommandId: 'cmd_checkout', operationIndex: 4 },
-    commandName: 'applyPurchaseQuote',
-    contractVersion: 1,
-  } as const;
-  for (const [field, change, stored] of [
-    ['cart', { cartId: 'crt_other' }],
-    ['purchase', { purchaseId: 'pur_other' }],
-    ['checkout purchase', {}, { checkoutPurchaseId: null }],
-    ['purchase cart', {}, { purchaseCartId: 'crt_other' }],
-    ['payment state', {}, { paymentState: 'paid' }],
-    ['line count', { items: [first] }],
-    ['line ID', { items: [{ ...first, id: 'pit_other' }, second] }],
-    ['Product', { items: [{ ...first, productId: 'prd_other' }, second] }],
-    ['quantity', { items: [{ ...first, quantity: 2 }, second] }],
-  ] as const) {
-    it.effect(`rejects a stale frozen ${field} before applying the quote`, () =>
-      Effect.gen(function* () {
-        const db = yield* openQuotedCheckout(stored);
-        const payload = { snapshot: { ...snapshot, ...change }, quote };
-        const command = { ...address, id: 'cmd_stale', payload } as const;
-        const refused = yield* Effect.exit(contract.evaluate({ command, db }));
-        expect(Exit.findErrorOption(refused)).toMatchObject({
-          value: { code: 'stale-purchase-quote' },
-        });
-      }),
-    );
-  }
-
-  for (const [field, change] of [
-    ['cart', { cartId: 'crt_other' }],
-    ['purchase', { purchaseId: 'pur_other' }],
-    ['line count', { items: [quoted], subtotal: 2 }],
-    ['duplicate line', { items: [quoted, quoted] }],
-    ['line ID', { items: [{ ...quoted, id: 'pit_other' }, other] }],
-    ['Product', { items: [{ ...quoted, productId: 'prd_other' }, other] }],
-    ['quantity', { items: [{ ...quoted, quantity: 2 }, other], subtotal: 6 }],
-    ['subtotal', { subtotal: 5 }],
-  ] as const) {
-    it.effect(
-      `refuses mismatched quote ${field} without committing or paying`,
-      () =>
-        Effect.gen(function* () {
-          const db = yield* openQuotedCheckout();
-          const payload = { snapshot, quote: { ...quote, ...change } };
-          const command = { ...address, id: 'cmd_quote', payload } as const;
-          const { operations } = yield* contract.evaluate({
-            command,
-            db,
-          });
-          expect(operations).toMatchObject([
-            {
-              operationName: 'update',
-              resourceId: 'pur_one',
-              body: { attributes: { paymentState: 'refused' } },
-            },
-          ]);
-        }),
-    );
-  }
-});
-
 describe('Shopping catalog', () => {
   it.effect.each([
     {
@@ -842,6 +379,329 @@ describe('Shopping catalog', () => {
           },
         });
         expect(yield* readProducts).toEqual(rows);
+      }),
+  );
+});
+
+describe('Shopping checkout quantities', () => {
+  const shoes = { id: 'prd_shoes', name: 'Shoes', price: 2000 } as const;
+  const socks = { id: 'prd_socks', name: 'Socks', price: 500 } as const;
+  const hat = { id: 'prd_hat', name: 'Hat', price: 1200 } as const;
+  const shoesLine = {
+    cartItemId: 'cit_shoes',
+    productId: shoes.id,
+    quantity: 1,
+  } as const;
+  const socksLine = {
+    cartItemId: 'cit_socks',
+    productId: socks.id,
+    quantity: 2,
+  } as const;
+  const submission = {
+    cartId: 'crt_one',
+    submissionId: 'csb_shoes_and_socks',
+    items: [shoesLine, socksLine],
+    promotion: null,
+    maximumTotal: 3000,
+  } as const;
+
+  const cartLines = [
+    {
+      ...cartItem,
+      product: shoes,
+      newCartItemId: shoesLine.cartItemId,
+      quantity: 1,
+    },
+    {
+      ...cartItem,
+      product: socks,
+      newCartItemId: socksLine.cartItemId,
+      quantity: 2,
+    },
+  ] as const;
+
+  it.effect.each([
+    { timing: 'before', checkoutPosition: 5, extraSocks: 3, extraHat: 4 },
+    { timing: 'after', checkoutPosition: 3, extraSocks: 4, extraHat: 5 },
+  ] as const)(
+    'keeps the extra socks and hat added $timing User executes checkout',
+    ({ timing, checkoutPosition, extraSocks, extraHat }) =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        for (const product of [shoes, socks, hat]) {
+          yield* push({
+            ...createProduct,
+            id: `cmd_create_${product.id}`,
+            payload: { ...product, description: product.name },
+          });
+        }
+        yield* push({ ...addToCart, ...positions[1], payload: cartLines[0] });
+        yield* push({ ...addToCart, ...positions[2], payload: cartLines[1] });
+        const stagedCheckout = {
+          ...checkout,
+          ...positions[checkoutPosition],
+          payload: submission,
+        };
+        if (timing === 'after') yield* push(stagedCheckout);
+        yield* push({
+          ...addToCart,
+          ...positions[extraSocks],
+          payload: {
+            ...cartItem,
+            product: socks,
+            newCartItemId: 'cit_extra_socks',
+          },
+        });
+        yield* push({
+          ...addToCart,
+          ...positions[extraHat],
+          payload: { ...cartItem, product: hat, newCartItemId: 'cit_hat' },
+        });
+        if (timing === 'before') yield* push(stagedCheckout);
+
+        const pending = yield* read;
+        expect(pending.carts[0]?.items).toHaveLength(2);
+        expect(pending.carts[0]?.items).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ productId: socks.id, quantity: 1 }),
+            expect.objectContaining({ productId: hat.id, quantity: 1 }),
+          ]),
+        );
+        expect(pending.submissions).toMatchObject([
+          { id: submission.submissionId, batch: { items: submission.items } },
+        ]);
+        expect(pending.checkouts).toEqual([]);
+        expect(pay).not.toHaveBeenCalled();
+
+        yield* flush();
+        const placed = yield* read;
+        expect(placed.carts).toEqual(pending.carts);
+        expect(placed.submissions).toEqual([]);
+        expect(placed.checkouts).toMatchObject([
+          {
+            userId: user.aggregateId,
+            cartId: submission.cartId,
+            submissionId: submission.submissionId,
+            items: submission.items,
+            promotion: null,
+            maximumTotal: 3000,
+            state: 'placed',
+            subtotal: 3000,
+            discount: 0,
+            total: 3000,
+          },
+        ]);
+        expect(placed.orders).toMatchObject([
+          { checkoutId: placed.checkouts[0]?.id, total: 3000 },
+        ]);
+        expect(pay).toHaveBeenCalledExactlyOnceWith({
+          key: placed.orders[0]?.paymentKey,
+          total: 3000,
+        });
+      }),
+  );
+
+  it.effect(
+    'settles both promoted batches and rejects reuse of their submission IDs',
+    () =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        for (const product of [shoes, socks]) {
+          yield* push({
+            ...createProduct,
+            id: `cmd_create_${product.id}`,
+            payload: { ...product, description: product.name },
+          });
+        }
+        yield* push({ ...addToCart, ...positions[1], payload: cartLines[0] });
+        yield* push({ ...addToCart, ...positions[2], payload: cartLines[1] });
+        yield* push({ ...applyPromotion, ...positions[3], payload: selection });
+        const promotion = {
+          promotion: selection.promotion,
+          reservationId: selection.reservationId,
+        };
+        const first = { ...submission, items: [shoesLine], promotion };
+        const second = {
+          ...submission,
+          submissionId: 'csb_socks',
+          items: [socksLine],
+          promotion,
+        } as const;
+        yield* push({ ...checkout, ...positions[4], payload: first });
+        yield* push({ ...checkout, ...positions[5], payload: second });
+        yield* push({
+          ...addToCart,
+          ...positions[6],
+          payload: {
+            ...cartItem,
+            product: socks,
+            newCartItemId: 'cit_extra_socks',
+          },
+        });
+
+        expect((yield* read).submissions).toMatchObject([
+          { id: first.submissionId, batch: { items: first.items } },
+          { id: second.submissionId, batch: { items: second.items } },
+        ]);
+        yield* flush();
+        const placed = yield* read;
+        expect(placed.carts).toMatchObject([
+          { items: [{ productId: socks.id, quantity: 1 }] },
+        ]);
+        expect(placed.submissions).toEqual([]);
+        expect(placed.checkouts).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              submissionId: first.submissionId,
+              items: first.items,
+              total: 1000,
+            }),
+            expect.objectContaining({
+              submissionId: second.submissionId,
+              items: second.items,
+              total: 500,
+            }),
+          ]),
+        );
+        expect(placed.orders).toHaveLength(2);
+        expect(
+          new Set(placed.orders.map(order => order.reservationId)).size,
+        ).toBe(2);
+        expect(
+          placed.reservations.filter(row => row.status === 'committed'),
+        ).toHaveLength(2);
+        expect(pay.mock.calls.map(([payload]) => payload.total)).toEqual([
+          1000, 500,
+        ]);
+        const refused = yield* Effect.exit(
+          push({
+            ...checkout,
+            id: 'cmd_reused_submission',
+            sessionIndex: 7,
+            pushIndex: 7,
+            payload: {
+              ...first,
+              items: [
+                {
+                  cartItemId: 'cit_extra_socks',
+                  productId: socks.id,
+                  quantity: 1,
+                },
+              ],
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'checkout-cart-invalid' },
+        });
+        yield* flush();
+        expect(yield* read).toEqual(placed);
+        expect(pay).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: 'reduced to one',
+      edit: {
+        commandName: 'updateCartItemQuantity',
+        payload: { cartItemId: socksLine.cartItemId, quantity: 1 },
+      },
+    },
+    {
+      name: 'removed',
+      edit: {
+        commandName: 'removeFromCart',
+        payload: { id: socksLine.cartItemId },
+      },
+    },
+  ] as const)(
+    'refuses the whole submission when socks were $name with no handoff',
+    ({ edit }) =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        for (const product of [shoes, socks]) {
+          yield* push({
+            ...createProduct,
+            id: `cmd_create_${product.id}`,
+            payload: { ...product, description: product.name },
+          });
+        }
+        yield* push({ ...addToCart, ...positions[1], payload: cartLines[0] });
+        yield* push({ ...addToCart, ...positions[2], payload: cartLines[1] });
+        yield* push({
+          ...shopper,
+          contractVersion: 1,
+          ...positions[3],
+          ...edit,
+        });
+        const before = yield* read;
+
+        const refused = yield* Effect.exit(
+          push({ ...checkout, ...positions[4], payload: submission }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'checkout-cart-changed' },
+        });
+        yield* flush();
+        expect(yield* read).toEqual(before);
+        expect(before.submissions).toEqual([]);
+        expect(before.checkouts).toEqual([]);
+        expect(before.orders).toEqual([]);
+        expect(pay).not.toHaveBeenCalled();
+      }),
+  );
+  it.effect.each([
+    {
+      name: 'a duplicate line',
+      change: { items: [shoesLine, shoesLine] },
+      code: 'checkout-cart-invalid',
+    },
+    {
+      name: 'a nonpositive quantity',
+      change: { items: [{ ...shoesLine, quantity: 0 }] },
+      code: 'checkout-cart-invalid',
+    },
+    {
+      name: 'a negative ceiling',
+      change: { maximumTotal: -1 },
+      code: 'checkout-cart-invalid',
+    },
+    {
+      name: 'a mismatched product',
+      change: { items: [{ ...shoesLine, productId: socks.id }] },
+      code: 'checkout-cart-changed',
+    },
+    {
+      name: 'a changed promotion',
+      change: {
+        promotion: {
+          promotion: selection.promotion,
+          reservationId: selection.reservationId,
+        },
+      },
+      code: 'checkout-promotion-selection-changed',
+    },
+  ] as const)(
+    'rejects $name before moving any cart quantities',
+    ({ change, code }) =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        yield* push({ ...addToCart, ...positions[1], payload: cartLines[0] });
+        const before = yield* read;
+        const refused = yield* Effect.exit(
+          push({
+            ...checkout,
+            ...positions[2],
+            payload: { ...submission, items: [shoesLine], ...change },
+          }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code },
+        });
+        yield* flush();
+        expect(yield* read).toEqual(before);
+        expect(pay).not.toHaveBeenCalled();
       }),
   );
 });

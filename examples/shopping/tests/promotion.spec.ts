@@ -45,7 +45,7 @@ import {
   userDb,
 } from './shopping.ts';
 
-// Exercise the authored cart operations independently of the old quote workflow.
+// Exercise promotion and cart edits through the User and Marketplace owners.
 const cartActor = makeActor({
   definition: defineAggregateActor({ name: 'user' }),
   version: 1,
@@ -66,8 +66,7 @@ const cartActor = makeActor({
   selections: {
     cart: userDb.findMany(userDb.models.cart),
     cartItem: userDb.findMany(userDb.models.cartItem),
-    purchase: userDb.findMany(userDb.models.purchase),
-    purchaseItem: userDb.findMany(userDb.models.purchaseItem),
+    cartSubmission: userDb.findMany(userDb.models.cartSubmission),
   },
 });
 const promotionSystem = makeSystem({

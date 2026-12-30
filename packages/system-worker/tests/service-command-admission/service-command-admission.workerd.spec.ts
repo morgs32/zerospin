@@ -15,8 +15,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userAggregateReleaseV1 } from '../../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
 import { marketplaceServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
-// oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
-import { promotionServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import {
   aggregateCommandProducer,
   serviceCommandProducer,
@@ -619,47 +617,53 @@ describe('ServiceChain admission', () => {
       aggregates: { user: { releases: { 1: userAggregateReleaseV1 } } },
       services: {
         marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
-        promotion: { releases: { 1: promotionServiceReleaseV1 } },
       },
     }),
   });
-  const commitment = {
-    id: 'prv_checkout',
-    aggregateId: 'agg_shop',
+  const submission = {
+    userId: 'user_shop',
     cartId: 'crt_checkout',
-    purchaseId: 'pur_checkout',
+    submissionId: 'csb_checkout',
+    items: [{ cartItemId: 'cit_shirt', productId: 'prd_shirt', quantity: 1 }],
+    promotion: { promotion: 'half-off', reservationId: 'prv_checkout' },
+    maximumTotal: 5000,
   } as const;
-  const promotionAddress = { serviceName: 'promotion', serviceVersion: 1 };
-  const promotionChain = () =>
-    env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/promotion`);
-  const quoteSource = aggregateCommandProducer.address({
+  const encodedSubmission = {
+    ...submission,
+    items: JSON.stringify(submission.items),
+    promotion: JSON.stringify(submission.promotion),
+  };
+  const marketplaceAddress = { serviceName: 'marketplace', serviceVersion: 1 };
+  const marketplaceChain = () =>
+    env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/marketplace`);
+  const checkoutSource = aggregateCommandProducer.address({
     systemId: getInstanceSystemId(),
     aggregateName: 'user',
-    aggregateId: commitment.aggregateId,
+    aggregateId: submission.userId,
   });
-  const quotePosition = { sourceIndex: 4, operationIndex: 2 };
+  const checkoutPosition = { sourceIndex: 4, operationIndex: 2 };
 
   const request = {
-    ...promotionAddress,
-    commandName: 'commitPromotion',
+    ...marketplaceAddress,
+    commandName: 'placeOrder',
     contractVersion: 1,
-    payload: JSON.stringify(commitment),
+    payload: JSON.stringify(encodedSubmission),
   };
-  const checkPromotionAdmission = async (
+  const checkPlacementAdmission = async (
     run: (
       admit: (evidence: typeof shoppingSpec) => Promise<unknown>,
       command: typeof request,
     ) => Promise<void>,
   ) => {
-    const chain = promotionChain();
+    const chain = marketplaceChain();
     await chain.awaitStartup();
     await runInDurableObject(chain, async instance => {
       const { db, key, repoAlarms } = instance;
       const delivery = {
         key,
         command: request,
-        source: quoteSource,
-        position: quotePosition,
+        source: checkoutSource,
+        position: checkoutPosition,
         commitWithRecovery: repoAlarms.commitWithRecovery,
       };
       const before = readAdmission(instance);
@@ -674,50 +678,50 @@ describe('ServiceChain admission', () => {
     });
   };
 
-  it('refuses a registered Shopping command without the Promotion system grant', async () => {
+  it('refuses a registered Shopping command without the Marketplace system grant', async () => {
     const missingGrant = structuredClone(shoppingSpec);
     const grants =
-      missingGrant.services.promotion!.actorVersions.system![1]!.contracts;
-    expect(Reflect.deleteProperty(grants, 'commitPromotion')).toBe(true);
-    await checkPromotionAdmission(async (admit, command) => {
+      missingGrant.services.marketplace!.actorVersions.system![1]!.contracts;
+    expect(Reflect.deleteProperty(grants, 'placeOrder')).toBe(true);
+    await checkPlacementAdmission(async (admit, command) => {
       const refused = await admit(missingGrant);
       expect(refused).toEqual({
         _tag: 'AdmissionRefused',
         destination: {
-          serviceName: 'promotion',
+          serviceName: 'marketplace',
           systemId: getInstanceSystemId(),
         },
-        source: quoteSource,
-        position: quotePosition,
+        source: checkoutSource,
+        position: checkoutPosition,
         command,
         diagnostic: 'command-admission-grant-invalid',
       });
     });
   });
 
-  it('keeps the Promotion operation pending when the Actor declaration is missing', async () => {
+  it('keeps the placement operation pending when the Actor declaration is missing', async () => {
     const incomplete = structuredClone(shoppingSpec);
-    const actors = incomplete.services.promotion!.actorVersions.system!;
+    const actors = incomplete.services.marketplace!.actorVersions.system!;
     expect(Reflect.deleteProperty(actors, '1')).toBe(true);
-    await checkPromotionAdmission(async admit => {
+    await checkPlacementAdmission(async admit => {
       await expect(admit(incomplete)).rejects.toMatchObject({
         code: 'command-admission-contract-unavailable',
       });
     });
   });
 
-  // 1. Freeze the quote operation. 2. Admit it. 3. Retry after eviction.
-  it("admits Shopping's frozen commitPromotion once when AggregateChain repeats delivery", async () => {
-    // 1. Resolve the operation from the actual quote declaration.
-    const { applyPurchaseQuote } = userAggregateReleaseV1.contracts;
+  // 1. Freeze the placement operation. 2. Admit it. 3. Retry after eviction.
+  it("admits Shopping's frozen placeOrder once when AggregateChain repeats delivery", async () => {
+    // 1. Resolve the operation from the checkout extension.
+    const { checkout } = userAggregateReleaseV1.extensions;
     const operation = await Effect.runPromise(
-      applyPurchaseQuote.operations.commitPromotion.make({
-        payload: commitment,
+      checkout.operations.placeOrder.make({
+        payload: submission,
       }),
     );
     const recorded = await Effect.runPromise(
       prepareCommandOperation({
-        declaration: { commandName: 'applyPurchaseQuote' },
+        declaration: { commandName: 'checkout', extension: true },
         sourceRelease: userAggregateReleaseV1,
         operation,
       }),
@@ -728,22 +732,27 @@ describe('ServiceChain admission', () => {
     expect(recorded.continuation).toEqual({
       ownerVersion: 1,
       declaration: {
-        commandName: 'applyPurchaseQuote',
-        operationKey: 'commitPromotion',
+        commandName: 'checkout',
+        extension: true,
+        operationKey: 'placeOrder',
       },
     });
     const { command } = recorded;
     expect(command).toMatchObject({
-      ...promotionAddress,
-      commandName: 'commitPromotion',
+      ...marketplaceAddress,
+      commandName: 'placeOrder',
       contractVersion: 1,
     });
-    expect(JSON.parse(command.payload)).toEqual(commitment);
+    expect(JSON.parse(command.payload)).toEqual(encodedSubmission);
 
-    // 2. Admit the third operation of a single-line quote.
-    const chain = promotionChain();
+    // 2. Admit the recorded Marketplace command at its original position.
+    const chain = marketplaceChain();
     await chain.awaitStartup();
-    const delivery = { command, source: quoteSource, position: quotePosition };
+    const delivery = {
+      command,
+      source: checkoutSource,
+      position: checkoutPosition,
+    };
     const first = await runInDurableObject(chain, ({ db, key, repoAlarms }) =>
       config.managedRuntime.runPromise(
         admitRecordedServiceCommand(
@@ -779,12 +788,12 @@ describe('ServiceChain admission', () => {
       expect(readAdmission(instance)).toMatchObject({
         commands: [
           {
-            ...quotePosition,
-            source: quoteSource,
+            ...checkoutPosition,
+            source: checkoutSource,
             id: first.id,
             serviceIndex: 1,
             serviceVersion: 1,
-            commandName: 'commitPromotion',
+            commandName: 'placeOrder',
             contractVersion: 1,
             payload: command.payload,
             kind: 'actor',
@@ -799,7 +808,7 @@ describe('ServiceChain admission', () => {
         ],
         position: { lastIndex: 1 },
         checkpoints: [
-          { source: quoteSource, ...quotePosition, destinationIndex: 1 },
+          { source: checkoutSource, ...checkoutPosition, destinationIndex: 1 },
         ],
         producers: [],
       });

@@ -1,7 +1,7 @@
+import type { IInferModelRow } from '@zerospin/core/models/types';
 import {
   makeAggregateSessionModelId,
   stageAggregateSessionCommand,
-  useLiveQuery,
   useSession,
   validateAggregateSessionCommand,
 } from '@zerospin/react';
@@ -9,20 +9,17 @@ import {
 import { PromotionReservationStatus } from './PromotionReservationStatus';
 import { Button } from './ui/button';
 
-import { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
+import type { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
 import { promotionReservationV1 } from '@/zerospin/services/marketplace/models/promotionReservation/PromotionReservationV1';
 import { halfOffPromotion } from '@/zerospin/services/marketplace/promotionPolicy';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
-export function PromotionControls() {
+export function PromotionControls({
+  cart,
+}: {
+  cart: IInferModelRow<typeof cartV1>;
+}) {
   const session = useSession(shopperSessionDefinition);
-  const { data: cart } = useLiveQuery({
-    session,
-    query: db => db.findFirst(cartV1),
-  });
-
-  if (!cart) return null;
-
   const promotion = cart.promotion;
   const reservationId =
     promotion?.reservationId ?? cart.lastRemovedReservationId;

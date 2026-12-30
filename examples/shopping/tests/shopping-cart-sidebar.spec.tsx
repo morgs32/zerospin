@@ -23,7 +23,7 @@ import { SidebarProvider } from '@/components/ui/sidebar';
 import { marketplaceSessionDefinition } from '@/zerospin/marketplaceSessionDefinition';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
-it('stages cart additions and promotion edits before synchronization', async () => {
+it('stages checkout at the displayed ceiling and keeps extras editable offline', async () => {
   vi.stubGlobal('crypto', webcrypto);
   vi.stubGlobal('matchMedia', () => new EventTarget());
   allowOnlyLocalSqliteWasm();
@@ -68,10 +68,10 @@ it('stages cart additions and promotion edits before synchronization', async () 
       'Your cart is empty. Add products from the catalog.',
     );
 
-    const product = { id: 'prd_one', name: 'T-shirt', price: 2000 } as const;
+    const product = { id: 'prd_one', name: 'T-shirt', price: 2001 } as const;
     for (const { id, quantity, count, subtotal } of [
-      { id: 'one', quantity: 2, count: '2', subtotal: '$40.00' },
-      { id: 'other', quantity: 3, count: '5', subtotal: '$100.00' },
+      { id: 'one', quantity: 2, count: '2', subtotal: '$40.02' },
+      { id: 'other', quantity: 3, count: '5', subtotal: '$100.05' },
     ]) {
       const staged = stageAggregateSessionCommand({
         session,
@@ -108,6 +108,35 @@ it('stages cart additions and promotion edits before synchronization', async () 
     await vi.waitFor(() => {
       expect(footer?.textContent).toContain('Promotion reservation pending.');
       expect(button('Remove promotion')).toBeDefined();
+    });
+
+    const checkout = button('Checkout up to $50.03');
+    if (!checkout) {
+      expect.fail('Expected a checkout action at the displayed total');
+    }
+    expect(checkout.disabled).toBe(false);
+    checkout.click();
+    await vi.waitFor(() => {
+      expect(content?.textContent).toContain('Your cart is empty.');
+      expect(footer?.textContent).toContain('Checkout awaiting Marketplace.');
+    });
+
+    expect(
+      stageAggregateSessionCommand({
+        session,
+        contractName: 'addToCart',
+        payload: {
+          newCartId: 'crt_extra',
+          newCartItemId: 'cit_extra',
+          product,
+          quantity: 1,
+        },
+      })._tag,
+    ).toBe('Success');
+    await vi.waitFor(() => {
+      expect(content?.querySelector('span')?.textContent).toBe('1');
+      expect(footer?.textContent).toContain('Checkout awaiting Marketplace.');
+      expect(button('Checkout up to $10.01')?.disabled).toBe(false);
     });
 
     button('Remove promotion')?.click();

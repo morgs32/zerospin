@@ -75,7 +75,7 @@ function ObservedReservationStatus({
         ? 'Promotion reservation granted.'
         : `Promotion reservation granted until ${new Date(reservation.expiresAt).toLocaleString()}.`,
     denied: 'Promotion reservation denied.',
-    committed: 'Promotion committed to its purchase.',
+    committed: 'Promotion committed to its order.',
     released: 'Promotion reservation released.',
     redeemed: 'Promotion redeemed with payment.',
     expired: 'Promotion reservation expired.',

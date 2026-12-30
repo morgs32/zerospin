@@ -8,8 +8,11 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
 import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
+import type { cartSubmissionV1 } from '../src/zerospin/aggregates/user/models/cartSubmission/CartSubmissionV1.ts';
 import { marketplaceSessionDefinition } from '../src/zerospin/marketplaceSessionDefinition.ts';
 import type { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
+import type { checkoutV1 } from '../src/zerospin/services/marketplace/models/checkout/CheckoutV1.ts';
+import type { orderV1 } from '../src/zerospin/services/marketplace/models/order/OrderV1.ts';
 import { promotionReservationV1 } from '../src/zerospin/services/marketplace/models/promotionReservation/PromotionReservationV1.ts';
 import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
 import { system } from '../src/zerospin/system.ts';
@@ -71,9 +74,33 @@ export function checkoutAuthority(api: ISystemApi) {
     system.aggregates.user.releases[3],
     'user_one',
   );
-  const systemActor = user.actors.system();
-  expectTypeOf(systemActor).not.toHaveProperty('applyPromotionCommitment');
-  expectTypeOf(systemActor).not.toHaveProperty('applyPaymentObservation');
+  expectTypeOf<IMarketplaceSession['models']['checkout']>().toEqualTypeOf<
+    typeof checkoutV1
+  >();
+  expectTypeOf<IMarketplaceSession['models']['order']>().toEqualTypeOf<
+    typeof orderV1
+  >();
+  expectTypeOf<
+    typeof shopperSessionDefinition.models.cartSubmission
+  >().toEqualTypeOf<typeof cartSubmissionV1>();
+  expectTypeOf<ReturnType<typeof user.actors.system>>().not.toHaveProperty(
+    'finishCartSubmission',
+  );
+  expectTypeOf<typeof shopperSessionDefinition.contracts>().not.toHaveProperty(
+    'finishCartSubmission',
+  );
+  const checkout = system.aggregates.user.releases[3].extensions.checkout;
+  const placement = checkout.operations.placeOrder;
+  expectTypeOf<
+    keyof IInferCommandPayload<typeof placement.contract.payload>
+  >().toEqualTypeOf<
+    | 'userId'
+    | 'cartId'
+    | 'submissionId'
+    | 'items'
+    | 'promotion'
+    | 'maximumTotal'
+  >();
 }
 
 export const systemHarnessExamples = Effect.gen(function* () {

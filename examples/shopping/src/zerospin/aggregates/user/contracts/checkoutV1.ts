@@ -1,98 +1,38 @@
 import * as sdk from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
-import { PurchaseSnapshot } from '../../../purchaseQuote';
-import { promotionReservation } from '../../../services/promotion/models/promotionReservation/promotionReservation';
-import { cart } from '../models/cart/cart';
+import {
+  checkoutSubmission,
+  validCheckoutItems,
+} from '../../../checkoutSubmission';
 import { cartV1 } from '../models/cart/CartV1';
 import { cartItemV1 } from '../models/cartItem/CartItemV1';
-import { purchase } from '../models/purchase/purchase';
-import { purchaseV1 } from '../models/purchase/PurchaseV1';
-import { purchaseItemId } from '../models/purchaseItem/purchaseItem';
-import { purchaseItemV1 } from '../models/purchaseItem/PurchaseItemV1';
-
-import { getExternalPurchaseQuoteDefinitionV1 } from './getExternalPurchaseQuoteDefinitionV1';
+import { cartSubmissionV1 } from '../models/cartSubmission/CartSubmissionV1';
 
 export const checkoutV1 = sdk.makeContract({
   definition: sdk.defineAggregateContract('checkout'),
   version: 1,
-  payload: {
-    cartId: sdk.modelId({ model: cart }),
-    purchaseId: sdk.modelId({ model: purchase }),
-    reservationId: sdk.modelId({
-      model: promotionReservation,
-      nullable: true,
-    }),
-  },
+  payload: checkoutSubmission,
   models: {
-    cart: {
-      model: cartV1,
-      fields: ['createdAt', 'updatedAt', 'promotion', 'checkoutPurchaseId'],
-    },
+    cart: { model: cartV1, fields: ['promotion'] },
     cartItem: {
       model: cartItemV1,
-      fields: [
-        'name',
-        'createdAt',
-        'updatedAt',
-        'cartId',
-        'productId',
-        'price',
-        'quantity',
-      ],
+      fields: ['cartId', 'productId', 'quantity'],
     },
-    purchase: {
-      model: purchaseV1,
-      fields: [
-        'createdAt',
-        'updatedAt',
-        'cartId',
-        'reservationId',
-        'subtotal',
-        'discount',
-        'total',
-        'paymentState',
-        'paymentReference',
-        'paymentEvidence',
-        'labelState',
-        'labelReference',
-        'trackingNumber',
-        'trackingStatus',
-        'trackingRefreshSequence',
-        'trackingRefreshPending',
-      ],
-    },
-    purchaseItem: {
-      model: purchaseItemV1,
-      fields: [
-        'name',
-        'createdAt',
-        'updatedAt',
-        'productId',
-        'price',
-        'quantity',
-        'purchaseId',
-      ],
-    },
+    cartSubmission: { model: cartSubmissionV1, fields: [] },
   },
   operations: {
-    createPurchase: purchaseV1.operations.create,
-    createPurchaseItem: purchaseItemV1.operations.create,
-    updateCart: cartV1.operations.update,
-    quotePurchase: getExternalPurchaseQuoteDefinitionV1.externalOperation,
+    deleteCartItem: cartItemV1.operations.delete,
+    updateCartItem: cartItemV1.operations.update,
+    createCartSubmission: cartSubmissionV1.operations.create,
   },
-  result: PurchaseSnapshot,
+  result: Schema.Null,
   failures: {
-    unavailable: sdk.ContractError.schema({
-      code: 'checkout-cart-unavailable',
-    }),
+    changed: sdk.ContractError.schema({ code: 'checkout-cart-changed' }),
     invalidCart: sdk.ContractError.schema({ code: 'checkout-cart-invalid' }),
-    locked: sdk.ContractError.schema({ code: 'cart-checkout-in-progress' }),
     selectionChanged: sdk.ContractError.schema({
       code: 'checkout-promotion-selection-changed',
-    }),
-    reservationClaimed: sdk.ContractError.schema({
-      code: 'promotion-reservation-claimed',
     }),
   },
   program: Effect.fn('checkoutV1.program')(function* ({
@@ -101,107 +41,76 @@ export const checkoutV1 = sdk.makeContract({
     failures,
     operations,
   }) {
-    const cart = yield* db.findFirst(cartV1, {
-      where: { id: { eq: payload.cartId } },
-      with: { items: true, checkoutPurchase: true },
-    });
-    if (!cart) {
-      return yield* failures.unavailable.make({
-        message: 'Checkout requires your cart.',
-      });
-    }
-    const state = cart.checkoutPurchase?.paymentState;
+    const { cartId, submissionId, items, promotion, maximumTotal } = payload;
     if (
-      state === 'preparing' ||
-      state === 'pending' ||
-      state === 'needs_reconciliation'
+      !validCheckoutItems(items) ||
+      !Number.isSafeInteger(maximumTotal) ||
+      maximumTotal < 0 ||
+      (yield* db.findFirst(cartSubmissionV1, {
+        where: { id: { eq: submissionId } },
+      }))
     ) {
-      return yield* failures.locked.make({
-        message: 'The cart is locked until checkout settles.',
+      return yield* failures.invalidCart.make({
+        message:
+          'Checkout requires valid quantities and total and a new submission ID.',
       });
     }
-    const selectedReservationId = cart.promotion?.reservationId ?? null;
-    if (payload.reservationId !== selectedReservationId) {
+
+    const cart = yield* db.findFirst(cartV1, {
+      where: { id: { eq: cartId } },
+      with: { items: true },
+    });
+    const cartChanged = () =>
+      failures.changed.make({
+        message:
+          'Your cart changed. Review the current quantities before checking out.',
+      });
+    if (!cart) return yield* cartChanged();
+
+    if (
+      (cart.promotion?.promotion ?? null) !== (promotion?.promotion ?? null) ||
+      (cart.promotion?.reservationId ?? null) !==
+        (promotion?.reservationId ?? null)
+    ) {
       return yield* failures.selectionChanged.make({
         message:
           'The cart promotion changed. Check the selection before checkout.',
       });
     }
-    if (payload.reservationId !== null) {
-      const purchases = yield* db.findMany(purchaseV1, {
-        where: { reservationId: { eq: payload.reservationId } },
-      });
+
+    const editableItems = new Map(cart.items.map(item => [item.id, item]));
+    const remainders = new Map<
+      (typeof cartItemV1.table.codec.fields.id)['Type'],
+      number
+    >();
+    for (const item of items) {
+      const editable = editableItems.get(item.cartItemId);
       if (
-        purchases.some(
-          purchase =>
-            purchase.reservationId !== null && purchase.subtotal !== null,
-        )
+        !editable ||
+        editable.productId !== item.productId ||
+        !Number.isSafeInteger(editable.quantity) ||
+        editable.quantity < item.quantity
       ) {
-        return yield* failures.reservationClaimed.make({
-          message:
-            'Apply a fresh reservation or explicitly remove the promotion before checkout.',
+        return yield* cartChanged();
+      }
+      remainders.set(editable.id, editable.quantity - item.quantity);
+    }
+
+    // Move just these units into the pending batch before recording placement.
+    for (const [resourceId, quantity] of remainders) {
+      if (quantity === 0) {
+        yield* operations.deleteCartItem({ resourceId });
+      } else {
+        yield* operations.updateCartItem({
+          resourceId,
+          attributes: { quantity },
         });
       }
     }
-    if (
-      cart.items.length === 0 ||
-      cart.items.some(
-        item => !Number.isSafeInteger(item.quantity) || item.quantity <= 0,
-      ) ||
-      (yield* db.findFirst(purchaseV1, {
-        where: { id: { eq: payload.purchaseId } },
-      }))
-    ) {
-      return yield* failures.invalidCart.make({
-        message:
-          'Checkout requires positive quantities and a fresh purchase identity.',
-      });
-    }
-    const snapshot = {
-      cartId: payload.cartId,
-      purchaseId: payload.purchaseId,
-      items: cart.items.map(item => ({
-        id: purchaseItemId(payload.purchaseId, item.id),
-        productId: item.productId,
-        quantity: item.quantity,
-      })),
-    };
-    yield* operations.createPurchase({
-      resourceId: payload.purchaseId,
-      attributes: {
-        cartId: cart.id,
-        reservationId: payload.reservationId,
-        subtotal: null,
-        discount: null,
-        total: null,
-        paymentState: 'preparing',
-        paymentReference: null,
-        paymentEvidence: null,
-        labelState: 'none',
-        labelReference: null,
-        trackingNumber: null,
-        trackingStatus: null,
-        trackingRefreshSequence: 0,
-        trackingRefreshPending: false,
-      },
+    yield* operations.createCartSubmission({
+      resourceId: submissionId,
+      attributes: { cartId, batch: { items, promotion, maximumTotal } },
     });
-    for (const item of snapshot.items) {
-      yield* operations.createPurchaseItem({
-        resourceId: item.id,
-        attributes: {
-          purchaseId: payload.purchaseId,
-          productId: item.productId,
-          name: null,
-          price: null,
-          quantity: item.quantity,
-        },
-      });
-    }
-    yield* operations.updateCart({
-      resourceId: cart.id,
-      attributes: { checkoutPurchaseId: payload.purchaseId },
-    });
-    yield* operations.quotePurchase({ payload: { snapshot } });
-    return snapshot;
+    return null;
   }),
 });

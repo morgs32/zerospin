@@ -41,8 +41,10 @@ it('observes private checkout history only while its DevTools tab is visible', a
       contractVersion: 1,
       payload: {
         cartId: 'crt_one',
-        purchaseId: 'pur_two',
-        reservationId: null,
+        submissionId: 'csb_two',
+        items: [{ cartItemId: 'cit_one', productId: 'prd_one', quantity: 1 }],
+        promotion: null,
+        maximumTotal: 2001,
       },
       actorName: 'user',
       actorVersion: 1,
@@ -54,8 +56,9 @@ it('observes private checkout history only while its DevTools tab is visible', a
     };
     const failure = {
       _tag: 'ZerospinError',
-      code: 'cart-empty',
-      message: 'Empty cart',
+      code: 'checkout-cart-changed',
+      message:
+        'Your cart changed. Review the current quantities before checking out.',
       status: null,
       extra: null,
     } as const;
@@ -117,7 +120,7 @@ it('observes private checkout history only while its DevTools tab is visible', a
     expect(summary.textContent).toContain('Pending');
     summary.click();
     await vi.waitFor(() =>
-      expect(panel.querySelector('pre')?.textContent).toContain('pur_two'),
+      expect(panel.querySelector('pre')?.textContent).toContain('csb_two'),
     );
 
     snapshot = {
@@ -141,7 +144,9 @@ it('observes private checkout history only while its DevTools tab is visible', a
       expect(summary.textContent).toContain('Execution failed'),
     );
     expect(panel.querySelector('details')?.open).toBe(true);
-    expect(panel.querySelector('pre')?.textContent).toContain('cart-empty');
+    expect(panel.querySelector('pre')?.textContent).toContain(
+      'checkout-cart-changed',
+    );
     panel.querySelector('button')!.click();
     await vi.waitFor(() =>
       expect(panel.querySelectorAll('summary')[1]?.textContent).toContain(

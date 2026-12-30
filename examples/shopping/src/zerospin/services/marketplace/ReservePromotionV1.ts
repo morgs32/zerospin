@@ -12,6 +12,7 @@ import {
   promotionCapacity,
   promotionDuration,
   promotionReservationStatus,
+  promotionUsesWhere,
   reservationStatuses,
 } from './promotionPolicy';
 
@@ -66,23 +67,10 @@ export const reservePromotion = sdk.makeContract({
       } as const;
     }
 
-    // Both reads use the same Marketplace transaction and execution time.
-    const committedUses = yield* db.findMany(promotionReservationV1, {
-      where: {
-        promotion: { eq: promotion },
-        status: { in: ['committed', 'redeemed'] },
-      },
+    const used = yield* db.findMany(promotionReservationV1, {
+      where: promotionUsesWhere(promotion, now),
       columns: { userId: true, cartId: true, status: true },
     });
-    const liveHolds = yield* db.findMany(promotionReservationV1, {
-      where: {
-        promotion: { eq: promotion },
-        status: { eq: 'reserved' },
-        expiresAt: { gt: now },
-      },
-      columns: { userId: true, cartId: true, status: true },
-    });
-    const used = [...committedUses, ...liveHolds];
     const alreadyHeld = used.some(
       row =>
         row.userId === userId &&

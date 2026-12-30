@@ -12,7 +12,7 @@ The [Shopping app route](src/routes/_app.tsx) displays terminal session failures
 
 ## Offline Shopping
 
-The production client installs a service worker that caches its neutral navigation shell, built route modules, session workers, and SQLite WASM. While the browser reports online, the app waits for Clerk before opening private views. Offline, the cart, catalog, and promotion status each open from that user's own previously verified session. **Remove offline access** clears those references across Shopping tabs. The next online visit can select the active Clerk account again.
+The production client installs a service worker that caches its neutral navigation shell, built route modules, session workers, and SQLite WASM. While the browser reports online, the app waits for Clerk before opening private views. Offline, the cart, catalog, and Marketplace history each open from their previously verified sessions. **Remove offline access** clears those references across Shopping tabs. The next online visit can select the active Clerk account again.
 
 Build the client and server with `pnpm --dir examples/shopping exec vite build` from the workspace root. The generated `dist/client/shopping-offline.js` contains the cache manifest for that build. The development server uses live modules.
 
@@ -65,6 +65,28 @@ keeps the reservation reference available to observe the release after sync.
 The ten-minute hold starts
 at grant and stops consuming capacity at its deadline, even while the Agent’s
 expiry command is still pending.
+
+## Check out offline
+
+The Checkout button shows the maximum total the shopper will authorize. Checkout
+stages the displayed line and product IDs, editable quantities, promotion
+selection and reservation reference under one submission ID. When User
+executes the command, it validates the entire batch against the editable
+cart. A changed line or selection leaves the cart available for review.
+
+User moves those quantities into a pending submission and records
+`Marketplace.placeOrder` in the same transaction. Other quantities stay in
+the same editable cart. Marketplace prices the frozen quantities from its
+current catalog, checks promotion capacity and saves a Checkout with the
+authorized and revised terms. When the terms are met, the same transaction
+creates the Order and records its payment request. A Checkout can also record
+a refusal without an Order. Either committed decision lets the private
+`User.finishCartSubmission` continuation remove the matching pending batch
+while payment runs separately. User keeps the used submission ID so a later command cannot attach new quantities to an earlier Checkout.
+
+Marketplace history shows the signed-in shopper their synchronized Checkout
+decisions and Orders, including when the cart is empty or the browser is
+offline.
 
 ## Portless
 

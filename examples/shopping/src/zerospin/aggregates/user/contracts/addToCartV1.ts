@@ -7,7 +7,6 @@ import { cart } from '../models/cart/cart';
 import { cartV1 } from '../models/cart/CartV1';
 import { cartItem } from '../models/cartItem/cartItem';
 import { cartItemV1 } from '../models/cartItem/CartItemV1';
-import { purchaseV1 } from '../models/purchase/PurchaseV1';
 
 export const addToCartV1 = sdk.makeContract({
   definition: sdk.defineAggregateContract('addToCart'),
@@ -25,42 +24,10 @@ export const addToCartV1 = sdk.makeContract({
     quantity: sdk.primitives.integer(),
   },
   models: {
-    cart: {
-      model: cartV1,
-      fields: ['createdAt', 'updatedAt', 'promotion', 'checkoutPurchaseId'],
-    },
+    cart: { model: cartV1, fields: [] },
     cartItem: {
       model: cartItemV1,
-      fields: [
-        'name',
-        'createdAt',
-        'updatedAt',
-        'cartId',
-        'productId',
-        'price',
-        'quantity',
-      ],
-    },
-    purchase: {
-      model: purchaseV1,
-      fields: [
-        'createdAt',
-        'updatedAt',
-        'cartId',
-        'reservationId',
-        'subtotal',
-        'discount',
-        'total',
-        'paymentState',
-        'paymentReference',
-        'paymentEvidence',
-        'labelState',
-        'labelReference',
-        'trackingNumber',
-        'trackingStatus',
-        'trackingRefreshSequence',
-        'trackingRefreshPending',
-      ],
+      fields: ['cartId', 'productId', 'quantity'],
     },
   },
   operations: {
@@ -69,7 +36,6 @@ export const addToCartV1 = sdk.makeContract({
     updateCartItem: cartItemV1.operations.update,
   },
   failures: {
-    locked: sdk.ContractError.schema({ code: 'cart-checkout-in-progress' }),
     invalidQuantity: sdk.ContractError.schema({
       code: 'cart-quantity-invalid',
     }),
@@ -82,18 +48,8 @@ export const addToCartV1 = sdk.makeContract({
     operations,
   }) {
     const cart = yield* db.findFirst(cartV1, {
-      with: { items: true, checkoutPurchase: true },
+      with: { items: true },
     });
-    const state = cart?.checkoutPurchase?.paymentState;
-    if (
-      state === 'preparing' ||
-      state === 'pending' ||
-      state === 'needs_reconciliation'
-    ) {
-      return yield* failures.locked.make({
-        message: 'The cart is locked until checkout settles.',
-      });
-    }
     const existing = cart?.items.find(item => item.productId === product.id);
     const resultingQuantity = (existing?.quantity ?? 0) + quantity;
     if (
@@ -109,7 +65,6 @@ export const addToCartV1 = sdk.makeContract({
       yield* operations.createCart({
         resourceId: newCartId,
         attributes: {
-          checkoutPurchaseId: null,
           promotion: null,
           lastRemovedReservationId: null,
         },

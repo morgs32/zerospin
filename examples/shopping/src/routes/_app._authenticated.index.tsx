@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { SessionReady } from '@zerospin/react';
 
+import { CheckoutHistory } from '@/components/CheckoutHistory';
 import { Navbar } from '@/components/Navbar';
 import { OfflineBoundary } from '@/components/OfflineBoundary';
 import { ProductList } from '@/components/ProductList';
@@ -29,6 +30,7 @@ function ShoppingRoute() {
               <ProductList />
             </SessionReady>
           </OfflineBoundary>
+          <CheckoutHistory />
         </div>
       </SidebarInset>
       <OfflineBoundary

@@ -13,6 +13,10 @@ export const reservationStatuses = [
   'expired',
 ] as const;
 
+export function halfOffDiscount(subtotal: number) {
+  return Math.floor(subtotal / 2);
+}
+
 interface IReservationTiming {
   readonly status: (typeof reservationStatuses)[number];
   readonly expiresAt: number | null;
@@ -28,4 +32,17 @@ export function promotionReservationStatus(
 ) {
   if (row.status !== 'reserved') return row.status;
   return row.expiresAt !== null && now < row.expiresAt ? 'reserved' : 'expired';
+}
+
+export function promotionUsesWhere(
+  promotion: typeof halfOffPromotion,
+  now: number,
+) {
+  return {
+    promotion: { eq: promotion },
+    OR: [
+      { status: { in: ['committed' as const, 'redeemed' as const] } },
+      { status: { eq: 'reserved' as const }, expiresAt: { gt: now } },
+    ],
+  };
 }

@@ -1,9 +1,8 @@
-import { useSession, useLiveQuery } from '@zerospin/react';
+import { useLiveQuery, useSession } from '@zerospin/react';
 
 import { CartItemQuantityControls } from './CartItemQuantityControls';
 import { CheckoutButton } from './CheckoutButton';
 import { PromotionControls } from './PromotionControls';
-import { PurchasePromotionStatus } from './PurchasePromotionStatus';
 
 import {
   Sidebar,
@@ -12,20 +11,31 @@ import {
   SidebarHeader,
   SidebarRail,
 } from '@/components/ui/sidebar';
+import { formatPrice } from '@/lib/formatPrice';
 import { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
+import { cartSubmissionV1 } from '@/zerospin/aggregates/user/models/cartSubmission/CartSubmissionV1';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
 export function ShoppingCartSidebar() {
   const shopperSession = useSession(shopperSessionDefinition);
   const { data: cart } = useLiveQuery({
     session: shopperSession,
+    query: db => db.findFirst(cartV1, { with: { items: true } }),
+  });
+  const { data: submissions } = useLiveQuery({
+    session: shopperSession,
     query: db =>
-      db.findFirst(cartV1, {
-        with: { items: true, checkoutPurchase: true },
+      db.findMany(cartSubmissionV1, {
+        columns: { id: true },
+        where: { batch: { isNotNull: true } },
       }),
   });
 
   const cartItems = cart?.items ?? [];
+  const subtotal = cartItems.reduce(
+    (total, item) => total + item.price * item.quantity,
+    0,
+  );
 
   return (
     <Sidebar side="right" collapsible="offcanvas">
@@ -64,22 +74,17 @@ export function ShoppingCartSidebar() {
       <SidebarFooter className="shrink-0 border-t border-sidebar-border p-4">
         {cartItems.length > 0 ? (
           <p className="text-right text-base font-semibold tabular-nums">
-            Subtotal:{' '}
-            {new Intl.NumberFormat('en-US', {
-              style: 'currency',
-              currency: 'USD',
-            }).format(
-              cartItems.reduce(
-                (acc, cartItem) => acc + cartItem.price * cartItem.quantity,
-                0,
-              ) / 100,
-            )}
+            Subtotal: {formatPrice(subtotal)}
           </p>
         ) : null}
-        <PromotionControls />
-        <CheckoutButton />
-        {cart?.checkoutPurchaseId ? (
-          <PurchasePromotionStatus purchaseId={cart.checkoutPurchaseId} />
+        {cart && <PromotionControls cart={cart} />}
+        <CheckoutButton cart={cart} subtotal={subtotal} />
+        {submissions.length > 0 ? (
+          <output className="text-sm">
+            {submissions.length === 1
+              ? 'Checkout awaiting Marketplace.'
+              : `${submissions.length} checkouts awaiting Marketplace.`}
+          </output>
         ) : null}
       </SidebarFooter>
       <SidebarRail />

@@ -60,7 +60,6 @@ export const recordReleaseCartItem = Effect.fn('recordReleaseCartItem')(
       yield* operations.createCart({
         resourceId: cartId,
         attributes: {
-          checkoutPurchaseId: null,
           promotion: null,
           lastRemovedReservationId: null,
         },
