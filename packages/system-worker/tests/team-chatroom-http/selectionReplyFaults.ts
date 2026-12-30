@@ -16,7 +16,7 @@ export class SelectionSystemRepo extends SystemRepo {
   }
 }
 
-// Interrupt only the return trip. The real Chain has already committed its assignment.
+// Interrupt only the return trip. ServiceChain has verified application, while AggregateChain has admitted the command.
 async function interceptReply(
   input: ISelectionInput,
   assignment: { binding: ISelectionBinding },
@@ -32,7 +32,7 @@ async function interceptReply(
   await env.BUCKET.put(key + '/admitted', record);
   while (await env.BUCKET.head(key + '/hold')) await scheduler.wait(20);
   await env.BUCKET.delete(key + '/lose');
-  throw new Error('Lost selection admission reply');
+  throw new Error('Lost selection delivery reply');
 }
 
 export class DirectoryServiceChain extends ServiceChain {

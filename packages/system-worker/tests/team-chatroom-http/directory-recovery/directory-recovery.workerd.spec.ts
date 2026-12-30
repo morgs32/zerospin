@@ -361,13 +361,19 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   await expect.poll(() => env.BUCKET.head(delta + '/lose')).toBeNull();
   expect(await recordedReply('search/acme/Initial/42/replied')).toMatchObject({
     input: { sourceIndex: 42, changes: { upserted: [{ status: 'pending' }] } },
-    assignment: { sourceIndex: 42, destinationIndex: 1, id: first!.id },
+    assignment: {
+      applied: true,
+      sourceIndex: 42,
+      destinationIndex: 1,
+      id: first!.id,
+    },
   });
   expect(await subscriptions()).toMatchObject([
     { ...users.binding, acknowledgedIndex: 43 },
     { ...search.binding, enrolledAt: 42, acknowledgedIndex: 42 },
   ]);
   expect(await rows(source, 'pendingChanges')).toEqual(pendingChanges);
+  expect(await search.invitations()).toMatchObject([revokedInvitation]);
   const assignments = await search.assignments();
   expect(assignments).toMatchObject([
     ...firstAssignment,

@@ -220,12 +220,13 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
     success: 0,
   });
 
-  // 2 — ServiceChain commits the assignment before its first reply is lost.
+  // 2 — Lose the return trip after Users has applied the exact command.
   const admin = team.actors.admin(aliceFacts);
   const admit = ServiceChain.prototype.admitAggregateSelection;
   const attempts: {
     props: Parameters<typeof admit>[0];
-    destinationIndex: number;
+    assignment: { id: string; destinationIndex: number };
+    command: Awaited<ReturnType<ServiceChain['getServiceCommand']>>['result'];
   }[] = [];
   vi.spyOn(
     ServiceChain.prototype,
@@ -238,10 +239,11 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
       props.input._tag === 'Delta' &&
       props.input.sourceIndex === 3
     ) {
-      attempts.push({
-        props,
-        destinationIndex: reply.result.success.destinationIndex,
+      const assignment = reply.result.success;
+      const { result } = await this.getServiceCommand({
+        serviceIndex: assignment.destinationIndex,
       });
+      attempts.push({ props, assignment, command: result });
       if (attempts.length === 1) {
         throw new Error('Lost selection acknowledgement');
       }
@@ -262,7 +264,18 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
   expect(attempts[1]).toEqual(attempts[0]);
 
   // 3 — Only Bob can see this offer. Forged admissions must leave it unchanged.
-  const { props: first, destinationIndex } = attempts[0]!;
+  const { props: first, assignment, command } = attempts[0]!;
+  const { destinationIndex, id } = assignment;
+  expect(assignment).toMatchObject({ applied: true, binding, sourceIndex: 3 });
+  expect(command).toMatchObject({
+    _tag: 'Success',
+    success: {
+      id,
+      serviceIndex: destinationIndex,
+      serviceVersion: 1,
+      outcome: { _tag: 'Success' },
+    },
+  });
   const users = system.services.users.releases[1];
   const db = makeQueryDbVersion({ models: users.models });
   const { teamInvitation } = users.subscriptions.teamInvitations;
