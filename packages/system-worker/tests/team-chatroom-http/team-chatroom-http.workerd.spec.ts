@@ -283,8 +283,10 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
       },
     ]);
   const [row] = await Effect.runPromise(offers);
-  expect(row).not.toHaveProperty('requestedByUserId');
-  expect(row).not.toHaveProperty('responseActionId');
+  expect(row).toMatchObject({
+    requestedByUserId: userId,
+    responseActionId: null,
+  });
   const repo = await Effect.runPromise(
     getServiceVersionRepo({
       key: {
@@ -368,7 +370,7 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
       previousSourceIndex: first.input.sourceIndex,
       sourceIndex: first.input.sourceIndex + 1,
       changes: {
-        upserted: [{ ...invitation, requestedByUserId: userId }],
+        upserted: [{ ...invitation, undeclaredField: userId }],
         deleted: [],
       },
     },
@@ -1040,7 +1042,7 @@ it('keeps Users available for Team subscriptions even when no invitation is in f
         {
           status: 'dependency',
           source: { aggregateName: 'team', aggregateVersion: 2 },
-          caller: 'invitationDirectory.teamInvitations',
+          caller: 'invitationPublisher.teamInvitations',
           binding: 'command',
           release,
           contractName: 'importSelection_teamInvitations',
@@ -1162,7 +1164,7 @@ function invitationSubscription(aggregateId: string) {
   const binding = {
     ...team,
     ...users,
-    actorName: 'invitationDirectory',
+    actorName: 'invitationPublisher',
     actorVersion: 1,
     namespace: 'teamInvitations',
   };

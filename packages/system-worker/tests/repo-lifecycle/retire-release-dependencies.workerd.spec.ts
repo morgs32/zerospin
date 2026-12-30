@@ -87,7 +87,7 @@ it('enrolls a new Team once for each executable Service even when the catalog om
     ...aggregate,
     aggregateVersion: 2,
     serviceVersion: 1,
-    actorName: 'invitationDirectory',
+    actorName: 'invitationPublisher',
     actorVersion: 1,
     namespace: 'teamInvitations',
   };
@@ -135,7 +135,7 @@ it('keeps Search pinned when a later catalog adds it to an unchanged Team select
         {
           status: 'dependency',
           source: team,
-          caller: 'invitationDirectory.teamInvitations',
+          caller: 'invitationPublisher.teamInvitations',
           binding: 'command',
           release: search,
           contractName: 'importSelection_teamInvitations',
