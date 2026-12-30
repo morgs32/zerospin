@@ -1,14 +1,8 @@
-import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
-import {
-  selectionCommandName,
-  SelectionInputSchema,
-  SelectionPositionSchema,
-} from '@zerospin/core/models/selectionInput';
+import { SelectionPositionSchema } from '@zerospin/core/models/selectionInput';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
-  mapParseError,
   type IAnyError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
@@ -18,11 +12,14 @@ import * as Schema from 'effect/Schema';
 import { isEqual, pick } from 'es-toolkit';
 
 import { getAggregateChain } from '../../AggregateChain/getAggregateChain.js';
-import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
-import { SelectionPayloadSchema } from '../../commandOperations/selectionDelivery.js';
+import {
+  invalidSelectionEvidence,
+  selectionOutcomeError,
+  verifySelectionOnService,
+  verifySelectionOutcome,
+} from '../../commandOperations/selectionOutcome.js';
 import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
-import type { IEvaluatedServiceCommand } from '../../ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 
 type ISelectionWait = { binding: ISelectionBinding; through: number };
@@ -33,47 +30,25 @@ const Assignments = Schema.Array(
     destinationIndex: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
 );
-const invalidEvidence = mapParseError({
-  code: 'selection-outcome-mismatch',
-  prefix: 'Invalid selection outcome evidence',
-});
-
-function selectionOutcomeError(error: IAnyError | IZerospinErrorJson) {
-  if (
-    error.code === 'aggregate-committed-result-missing' ||
-    error.code === 'service-committed-result-missing'
-  ) {
-    return makeZerospinError('selection-outcome-missing');
-  }
-  if (
-    error.code === 'aggregate-command-identity-mismatch' ||
-    error.code === 'service-command-identity-mismatch'
-  ) {
-    return makeZerospinError('selection-outcome-mismatch');
-  }
-  return error;
-}
+type IAssignment = (typeof Assignments.Type)[number];
 
 // Catch-up returns a selection tip, so a delta must match that exact position.
 // The first durable snapshot alone can supersede the captured tip.
 const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
-  function* (
-    props: ISelectionWait & {
-      contractVersion: number;
-      assignments: unknown;
-      read: (
-        index: number,
-      ) => Effect.Effect<
-        IEvaluatedAggregateCommand | IEvaluatedServiceCommand,
-        IAnyError | IZerospinErrorJson
-      >;
-    },
-  ) {
-    const { binding, through, assignments, read } = props;
-    const covered =
-      yield* Schema.decodeUnknownEffect(Assignments)(assignments).pipe(
-        invalidEvidence,
-      );
+  function* (props: {
+    through: number;
+    assignments: unknown;
+    read: (
+      assignment: IAssignment,
+    ) => Effect.Effect<
+      Effect.Success<ReturnType<typeof verifySelectionOutcome>>,
+      IAnyError | IZerospinErrorJson
+    >;
+  }) {
+    const { through, assignments, read } = props;
+    const covered = yield* Schema.decodeUnknownEffect(Assignments)(
+      assignments,
+    ).pipe(invalidSelectionEvidence);
     const last = covered.at(-1);
     if (!last || last.sourceIndex < through) {
       return yield* makeZerospinError('selection-outcome-missing');
@@ -81,51 +56,21 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
     if (last.sourceIndex > through && covered.length !== 1) {
       return yield* makeZerospinError('selection-outcome-mismatch');
     }
-    let previous: (typeof covered)[number] | undefined;
+    let previous: IAssignment | undefined;
     for (const assignment of covered) {
-      const { destinationIndex, sourceIndex, id } = assignment;
+      const { destinationIndex } = assignment;
       if (previous && previous.destinationIndex >= destinationIndex) {
         return yield* makeZerospinError('selection-outcome-mismatch');
       }
-      const command = yield* read(destinationIndex).pipe(
+      const { input } = yield* read(assignment).pipe(
         Effect.mapError(selectionOutcomeError),
       );
-      if (!command?.outcome) {
-        return yield* makeZerospinError('selection-outcome-missing');
-      }
-      if (
-        command.id !== id ||
-        command.kind !== 'actor' ||
-        command.origin !== 'selection' ||
-        command.actorName !== 'system' ||
-        command.commandName !== selectionCommandName(binding.namespace) ||
-        command.contractVersion !== props.contractVersion ||
-        command.sourceIndex !== sourceIndex
-      ) {
-        return yield* makeZerospinError('selection-outcome-mismatch');
-      }
-      const { binding: retained, input } = yield* Schema.decodeUnknownEffect(
-        SelectionPayloadSchema,
-      )(command.payload, { onExcessProperty: 'error' }).pipe(invalidEvidence);
-      if (
-        !isEqual(retained, binding) ||
-        !Schema.is(Schema.toType(SelectionInputSchema))(input) ||
-        input.sourceIndex !== sourceIndex
-      ) {
-        return yield* makeZerospinError('selection-outcome-mismatch');
-      }
       if (
         input._tag === 'Initial'
           ? previous !== undefined
           : input.previousSourceIndex !== previous?.sourceIndex
       ) {
         return yield* makeZerospinError('selection-outcome-missing');
-      }
-      const outcome = yield* Schema.decodeUnknownEffect(
-        Schema.toType(CommandOutcomeSchema),
-      )(command.outcome).pipe(invalidEvidence);
-      if (outcome._tag !== 'Success') {
-        return yield* makeZerospinError('selection-outcome-failed');
       }
       previous = assignment;
     }
@@ -149,35 +94,44 @@ export const verifyAggregateSelection = Effect.fn(
   const assignments = yield* Effect.promise(() =>
     chain.getAggregateSelectionAssignments({ source, binding, through }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  const repo = yield* getServiceVersionRepo({
-    key: { ...key, serviceVersion },
-  });
+  const successor =
+    serviceVersion === binding.serviceVersion
+      ? undefined
+      : yield* getServiceVersionRepo({ key: { ...key, serviceVersion } });
   yield* verifySelectionOutcomes({
-    binding,
     through,
-    contractVersion: binding.serviceVersion,
     assignments,
     read: Effect.fn('SystemRepo.readServiceSelectionOutcome')(function* (
-      serviceIndex: number,
+      assignment: IAssignment,
     ) {
-      yield* Effect.promise(() =>
-        chain.executeCommandsThrough(serviceIndex),
+      const serviceIndex = assignment.destinationIndex;
+      const command = yield* Effect.promise(() =>
+        chain.executeCommand({ serviceIndex }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      yield* Effect.promise(() => repo.catchupCommands(serviceIndex)).pipe(
+      const original = yield* verifySelectionOnService({
+        binding,
+        assignment,
+        command,
+      });
+      if (!successor) return original;
+
+      // A successor records its own outcome for the same admitted input.
+      // Its successful replay cannot replace a failed original.
+      yield* Effect.promise(() => successor.catchupCommands(serviceIndex)).pipe(
         Effect.flatMap(readRpcEnvelope),
       );
-      const command = yield* Effect.promise(() =>
-        repo.readEvaluatedCommand({ serviceIndex }),
+      const replay = yield* Effect.promise(() =>
+        successor.readEvaluatedCommand({ serviceIndex }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      if (
-        command &&
-        (command.serviceIndex !== serviceIndex ||
-          command.serviceName !== key.serviceName ||
-          command.serviceVersion !== key.serviceVersion)
-      ) {
+      const inherited = yield* verifySelectionOnService({
+        binding,
+        assignment,
+        command: replay,
+      });
+      if (!isEqual(inherited, original)) {
         return yield* makeZerospinError('selection-outcome-mismatch');
       }
-      return command;
+      return original;
     }),
   });
 });
@@ -207,13 +161,12 @@ export const verifyServiceSelection = Effect.fn(
     key: { ...key, aggregateVersion },
   });
   yield* verifySelectionOutcomes({
-    binding,
     through,
-    contractVersion: binding.aggregateVersion,
     assignments,
     read: Effect.fn('SystemRepo.readAggregateSelectionOutcome')(function* (
-      aggregateIndex: number,
+      assignment: IAssignment,
     ) {
+      const aggregateIndex = assignment.destinationIndex;
       yield* Effect.promise(() =>
         chain.executeCommandsThrough(aggregateIndex),
       ).pipe(Effect.flatMap(readRpcEnvelope));
@@ -232,7 +185,12 @@ export const verifyServiceSelection = Effect.fn(
       ) {
         return yield* makeZerospinError('selection-outcome-mismatch');
       }
-      return command;
+      return yield* verifySelectionOutcome({
+        binding,
+        assignment,
+        command,
+        contractVersion: binding.aggregateVersion,
+      });
     }),
   });
 });

@@ -4,13 +4,21 @@ import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
+import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { makeSystemSpec } from '@zerospin/sdk/server';
 import { env } from 'cloudflare:workers';
 import { Effect, Exit } from 'effect';
+import { identity } from 'effect/Function';
 import { vi } from 'vitest';
 
+/* oxlint-disable eslint/no-restricted-imports -- Check selection application and readiness at Chain and VersionRepo RPC boundaries. */
 import { encodeSelectionPayload } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
-/* oxlint-disable eslint/no-restricted-imports -- Check SystemRepo readiness at its Chain and VersionRepo RPC boundaries. */
+import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
+import { applyAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
+import { readPendingServiceCommand } from '../../../packages/system-worker/src/ServiceChain/readPendingServiceCommand.ts';
+import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
+import { recordOriginalCommandOutcomeTx } from '../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
+import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import type { IEvaluatedServiceCommand } from '../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import {
   verifyAggregateSelection,
@@ -78,12 +86,13 @@ function reply(value: unknown, error?: string) {
   };
 }
 
+const registered = makeSystemSpec({ system });
+const invitations = getAggregateSelectionSubscriptions(registered, team).find(
+  row => row.serviceName === 'users',
+)!;
+
 const serviceEvidence = Effect.gen(function* () {
-  const binding = getAggregateSelectionSubscriptions(
-    makeSystemSpec({ system }),
-    team,
-  ).find(row => row.serviceName === 'users');
-  if (!binding) throw new Error('Missing Team invitation subscription');
+  const binding = invitations;
   const evaluations: IEvaluatedServiceCommand[] = [
     {
       ...initial,
@@ -128,12 +137,11 @@ const serviceEvidence = Effect.gen(function* () {
     dispositionChainHash: '0'.repeat(64),
     operations: [],
   }));
-  const executeCommandsThrough = vi.fn(async () => reply(undefined));
+  const evaluation = async ({ serviceIndex }: { serviceIndex: number }) =>
+    reply(evaluations.find(row => row.serviceIndex === serviceIndex));
+  const executeCommand = vi.fn(evaluation);
   const catchupCommands = vi.fn(async () => reply(undefined));
-  const readEvaluatedCommand = vi.fn(
-    async ({ serviceIndex }: { serviceIndex: number }) =>
-      reply(evaluations.find(row => row.serviceIndex === serviceIndex)),
-  );
+  const readEvaluatedCommand = vi.fn(evaluation);
   const getAggregateSelectionAssignments = vi.fn(
     async ({ through }: { through: number }) =>
       reply([initial, delta, later].filter(row => row.sourceIndex <= through)),
@@ -143,7 +151,7 @@ const serviceEvidence = Effect.gen(function* () {
     SERVICE_CHAIN: {
       getByName: () => ({
         getAggregateSelectionAssignments,
-        executeCommandsThrough,
+        executeCommand,
       }),
     },
     SERVICE_VERSION_REPO: {
@@ -154,7 +162,7 @@ const serviceEvidence = Effect.gen(function* () {
   return {
     binding,
     evaluations,
-    executeCommandsThrough,
+    executeCommand,
     catchupCommands,
     readEvaluatedCommand,
     getAggregateSelectionAssignments,
@@ -216,7 +224,149 @@ const aggregateEvidence = Effect.gen(function* () {
   };
 });
 
+const localHistory = {
+  getRepo: () => Effect.die('Unexpected compacted history'),
+};
+
+const openApplication = Effect.fn('openApplication')(function* (
+  outcome: ICommandOutcome,
+) {
+  const evaluations: IEvaluatedServiceCommand[] = [];
+  const readEvaluatedCommand = vi.fn(async () => reply(evaluations[0]));
+  const serviceRepo = vi.fn(() => ({ readEvaluatedCommand }));
+  Object.assign(env, { SERVICE_VERSION_REPO: { getByName: serviceRepo } });
+  const db = yield* openHarnessDb(serviceChainDbConfig);
+  const key = { systemId: 'chatroom', serviceName: 'users' };
+  const input = { _tag: 'Initial', sourceIndex: 0, changes } as const;
+  const request = {
+    db,
+    key,
+    registered,
+    commitWithRecovery: identity,
+    delivery: { source: team, binding: invitations, input },
+    executeCommandOutbox: {
+      drain: (through?: number) =>
+        Effect.sync(() => {
+          const pending = readPendingServiceCommand(db, through)!;
+          const command = readServiceCommandOccurrence(pending, key);
+          const evaluated = {
+            ...command,
+            outcome,
+            dispositionChainHash: '0'.repeat(64),
+            operations: [],
+          };
+          recordOriginalCommandOutcomeTx(
+            db,
+            [command.serviceIndex],
+            [evaluated],
+            key,
+          );
+          evaluations.push(evaluated);
+        }),
+    },
+  };
+  return { request, evaluations, readEvaluatedCommand, serviceRepo };
+});
+
+describe('ServiceChain selection application', () => {
+  it.effect(
+    'waits for the exact Users evaluation and recovers the assignment on retry',
+    () =>
+      Effect.gen(function* () {
+        const { request, evaluations, readEvaluatedCommand, serviceRepo } =
+          yield* openApplication(success);
+        readEvaluatedCommand.mockResolvedValueOnce(
+          reply(undefined, 'service-committed-result-missing'),
+        );
+        const missing = yield* Effect.exit(applyAggregateSelection(request));
+        expect(Exit.findErrorOption(missing)).toMatchObject({
+          value: { code: 'selection-outcome-missing' },
+        });
+        expect(yield* applyAggregateSelection(request)).toEqual({
+          binding: invitations,
+          sourceIndex: 0,
+          destinationIndex: 1,
+          id: evaluations[0]!.id,
+          applied: true,
+        });
+        expect(serviceRepo).toHaveBeenCalledWith('svr_chatroom/users/1');
+      }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
+  );
+
+  it.effect.each([
+    {
+      name: 'failed apply',
+      outcome: failure,
+      patch: {},
+      code: 'selection-outcome-failed',
+    },
+    { name: 'different release', patch: { serviceVersion: 2 } },
+    { name: 'different System Actor version', patch: { actorVersion: 2 } },
+    { name: 'different command', patch: { id: 'cmd_other' } },
+    { name: 'different input', patch: { payload: '{}' } },
+  ])(
+    'refuses an acknowledgement for a $name',
+    ({ outcome = success, patch, code = 'selection-outcome-mismatch' }) =>
+      Effect.gen(function* () {
+        const { request, evaluations, readEvaluatedCommand } =
+          yield* openApplication(outcome);
+        readEvaluatedCommand.mockImplementationOnce(async () =>
+          reply({ ...evaluations[0], ...patch }),
+        );
+        const result = yield* Effect.exit(applyAggregateSelection(request));
+        expect(Exit.findErrorOption(result)).toMatchObject({ value: { code } });
+      }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
+  );
+});
+
 describe('SystemRepo selection outcomes', () => {
+  it.effect.each(['changes', 'System Actor version'] as const)(
+    'requires the same %s on the inheriting Users release',
+    field =>
+      Effect.gen(function* () {
+        const { binding, evaluations, readEvaluatedCommand } =
+          yield* serviceEvidence;
+        const payload = yield* encodeSelectionPayload(binding, {
+          _tag: 'Initial',
+          sourceIndex: 0,
+          changes: {
+            upserted: [],
+            deleted: [{ modelName: 'teamInvitation', id: 'inv_offer' }],
+          },
+        });
+        const patch = field === 'changes' ? { payload } : { actorVersion: 2 };
+        readEvaluatedCommand.mockResolvedValueOnce(
+          reply({ ...evaluations[0], ...patch }),
+        );
+        const result = yield* Effect.exit(
+          verifyAggregateSelection({ binding, through: 0, serviceVersion: 2 }),
+        );
+        expect(Exit.findErrorOption(result)).toMatchObject({
+          value: { code: 'selection-outcome-mismatch' },
+        });
+      }),
+  );
+
+  it.effect.each(['original', 'replay'] as const)(
+    'refuses a failed Users %s when the other release succeeded',
+    failed =>
+      Effect.gen(function* () {
+        const { binding, evaluations, executeCommand, readEvaluatedCommand } =
+          yield* serviceEvidence;
+        const read =
+          failed === 'original' ? executeCommand : readEvaluatedCommand;
+        read.mockResolvedValueOnce(
+          reply({ ...evaluations[0], outcome: failure }),
+        );
+        const result = yield* Effect.exit(
+          verifyAggregateSelection({ binding, through: 0, serviceVersion: 2 }),
+        );
+        expect(Exit.findErrorOption(result)).toMatchObject({
+          value: { code: 'selection-outcome-failed' },
+        });
+      }),
+  );
+
   it.effect.each([
     { through: 0, serviceVersion: 1, indices: [2] },
     { through: 42, serviceVersion: 1, indices: [2, 5, 8] },
@@ -227,7 +377,7 @@ describe('SystemRepo selection outcomes', () => {
       Effect.gen(function* () {
         const {
           binding,
-          executeCommandsThrough,
+          executeCommand,
           catchupCommands,
           readEvaluatedCommand,
           getAggregateSelectionAssignments,
@@ -239,12 +389,14 @@ describe('SystemRepo selection outcomes', () => {
           binding,
           through,
         });
-        expect(serviceRepo).toHaveBeenCalledWith(
-          'svr_chatroom/users/' + serviceVersion,
+        expect(executeCommand.mock.calls).toEqual(
+          indices.map(serviceIndex => [{ serviceIndex }]),
         );
-        expect(executeCommandsThrough.mock.calls).toEqual(
-          indices.map(index => [index]),
-        );
+        if (serviceVersion === 1) {
+          expect(serviceRepo).not.toHaveBeenCalled();
+          return;
+        }
+        expect(serviceRepo).toHaveBeenCalledWith('svr_chatroom/users/2');
         expect(catchupCommands.mock.calls).toEqual(
           indices.map(index => [index]),
         );
@@ -323,9 +475,8 @@ describe('SystemRepo selection outcomes', () => {
     { name: 'Actor', patch: { actorName: 'admin' } },
   ])('refuses a Users evaluation with a different $name', ({ patch }) =>
     Effect.gen(function* () {
-      const { binding, evaluations, readEvaluatedCommand } =
-        yield* serviceEvidence;
-      readEvaluatedCommand.mockResolvedValueOnce(
+      const { binding, evaluations, executeCommand } = yield* serviceEvidence;
+      executeCommand.mockResolvedValueOnce(
         reply({ ...evaluations[0], ...patch }),
       );
       const result = yield* Effect.exit(
@@ -344,8 +495,7 @@ describe('SystemRepo selection outcomes', () => {
     'refuses a retained payload with a different $name',
     ({ aggregateId, sourceIndex }) =>
       Effect.gen(function* () {
-        const { binding, evaluations, readEvaluatedCommand } =
-          yield* serviceEvidence;
+        const { binding, evaluations, executeCommand } = yield* serviceEvidence;
         const payload = yield* encodeSelectionPayload(
           { ...binding, aggregateId },
           {
@@ -354,7 +504,7 @@ describe('SystemRepo selection outcomes', () => {
             changes,
           },
         );
-        readEvaluatedCommand.mockResolvedValueOnce(
+        executeCommand.mockResolvedValueOnce(
           reply({ ...evaluations[0], payload }),
         );
         const result = yield* Effect.exit(
