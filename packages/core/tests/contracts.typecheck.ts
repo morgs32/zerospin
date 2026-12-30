@@ -1,4 +1,5 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
+import { Unrecorded } from '@zerospin/core/actor/Unrecorded';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 /** Compile only: accepted example calls and intentional misuse never execute. */
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
@@ -281,8 +282,12 @@ export function actorGrantExamples() {
   });
   upgradeActor({
     from: member,
-    // @ts-expect-error Actor fact adapters are synchronous and return both records.
-    up: facts => Effect.succeed(facts),
+    up: {
+      // @ts-expect-error An Actor identity adapter must return its record synchronously.
+      identity: identity => Effect.succeed(identity),
+      // @ts-expect-error An Actor access adapter must return its record synchronously.
+      access: async access => access,
+    },
   });
   upgradeContract({
     from: post,
@@ -310,18 +315,16 @@ export function actorGrantExamples() {
     authorize: () => Effect.succeed({ unrelated: true }),
     guards: { post: () => Effect.void },
   });
-  upgradeActor({
+  const changedAccess = {
     from: member,
     accessSchema: Schema.Struct({ unrelated: Schema.Boolean }),
     authorize: () => Effect.succeed({ unrelated: true }),
-    guards: { post: () => Effect.void },
-  });
+    up: { access: () => ({ unrelated: Unrecorded }) as const },
+    down: { access: () => ({ role: Unrecorded }) as const },
+  };
+  upgradeActor({ ...changedAccess, guards: { post: () => Effect.void } });
   // @ts-expect-error The inherited guard still reads access.role.
-  upgradeActor({
-    from: member,
-    accessSchema: Schema.Struct({ unrelated: Schema.Boolean }),
-    authorize: () => Effect.succeed({ unrelated: true }),
-  });
+  upgradeActor(changedAccess);
   upgradeActor({
     from: member,
     // @ts-expect-error Execution facts must be serializable even when no guard reads them.
@@ -379,6 +382,147 @@ export function actorGrantExamples() {
   });
 }
 
+export function historicalActorAdapterExamples() {
+  const identity = makeIdentity({
+    userId: primitives.text(),
+    organization: primitives.enum({ values: ['red', 'blue'] }),
+  });
+  const authentication = {
+    identity,
+    credentialsSchema: Schema.String,
+    authenticate: () => Effect.die('compile only'),
+  };
+  const accessSchema = Schema.Struct({
+    role: Schema.Literals(['admin', 'member']),
+  });
+  const authorize = () => Effect.succeed({ role: 'member' } as const);
+  const member = makeActor({
+    definition: defineAggregateActor({ name: 'historicalMember' }),
+    version: 1,
+    db: makeQueryDbVersion({ models: { receipt: receiptV1 } }),
+    selections: {},
+    authentication,
+    accessSchema,
+    authorize,
+  });
+  upgradeActor({ from: member });
+
+  const added = {
+    from: member,
+    authentication: {
+      ...authentication,
+      identity: makeIdentity({ ...identity, region: primitives.text() }),
+    },
+    accessSchema: Schema.Struct({
+      ...accessSchema.fields,
+      department: Schema.String,
+    }),
+    authorize: () =>
+      Effect.succeed({ role: 'member', department: 'moderation' } as const),
+  };
+  // @ts-expect-error Both added fields require an up adapter.
+  upgradeActor(added);
+  upgradeActor({
+    ...added,
+    // @ts-expect-error An identity adapter cannot also satisfy the access direction.
+    up: { identity: identity => ({ ...identity, region: Unrecorded }) },
+  });
+  upgradeActor({
+    ...added,
+    // @ts-expect-error An access adapter cannot also satisfy the identity direction.
+    up: { access: access => ({ ...access, department: Unrecorded }) },
+  });
+  const extended = upgradeActor({
+    ...added,
+    up: {
+      identity: identity => {
+        assert<
+          Equals<
+            typeof identity.organization,
+            'red' | 'blue' | typeof Unrecorded
+          >
+        >();
+        // @ts-expect-error Identity conversion has no access record.
+        void identity.role;
+        return { ...identity, region: Unrecorded };
+      },
+      access: access => {
+        assert<
+          Equals<typeof access.role, 'admin' | 'member' | typeof Unrecorded>
+        >();
+        // @ts-expect-error Access conversion has no identity record.
+        void access.userId;
+        return { ...access, department: Unrecorded };
+      },
+    },
+  });
+
+  const removed = { from: extended, authentication, accessSchema, authorize };
+  // @ts-expect-error Both removed fields require a down adapter.
+  upgradeActor(removed);
+  upgradeActor({
+    ...removed,
+    down: {
+      identity: identity => ({ ...identity, region: Unrecorded }),
+      access: access => ({ ...access, department: Unrecorded }),
+    },
+  });
+
+  const widened = {
+    from: member,
+    authentication: {
+      ...authentication,
+      identity: makeIdentity({
+        ...identity,
+        organization: primitives.enum({ values: ['red', 'blue', 'green'] }),
+      }),
+    },
+    accessSchema: Schema.Struct({
+      role: Schema.Literals(['admin', 'member', 'reviewer']),
+    }),
+    authorize,
+  };
+  // @ts-expect-error Both widened literal unions require a down adapter.
+  upgradeActor(widened);
+  upgradeActor({
+    ...widened,
+    down: {
+      identity: identity => ({
+        ...identity,
+        organization:
+          identity.organization === 'green'
+            ? Unrecorded
+            : identity.organization,
+      }),
+      access: ({ role }) => ({ role: role === 'reviewer' ? Unrecorded : role }),
+    },
+  });
+
+  const renamed = {
+    from: member,
+    authentication: {
+      ...authentication,
+      identity: makeIdentity({
+        userId: identity.userId,
+        team: identity.organization,
+      }),
+    },
+    accessSchema: Schema.Struct({ level: accessSchema.fields.role }),
+    authorize: () => Effect.succeed({ level: 'member' } as const),
+  };
+  upgradeActor({
+    ...renamed,
+    up: {
+      identity: ({ userId, organization }) => ({ userId, team: organization }),
+      access: ({ role }) => ({ level: role }),
+    },
+    down: {
+      identity: ({ userId, team }) => ({ userId, organization: team }),
+      access: ({ level }) => ({ role: level }),
+    },
+  });
+}
+
 export function serviceActorAuthorizationExamples() {
   const { models } = userAggregateReleaseV1;
   const read = makeContract({
@@ -426,9 +570,27 @@ export function serviceActorAuthorizationExamples() {
   });
   assert<Equals<typeof actor.claimsSchema.Type.identity.userId, string>>();
   assert<Equals<typeof actor.claimsSchema.Type.claims.department, string>>();
+  upgradeActor({
+    from: actor,
+    up: {
+      // @ts-expect-error Even an empty access record must be returned synchronously.
+      access: async () => ({}),
+    },
+  });
+  upgradeActor({
+    from: actor,
+    up: {
+      // @ts-expect-error An Effect cannot stand in for an empty access record.
+      access: () => Effect.succeed({}),
+    },
+  });
   const withAccess = upgradeActor({
     from: actor,
-    accessSchema: Schema.Struct({ canRead: Schema.Boolean }),
+    accessSchema: Schema.Struct({
+      canRead: Schema.Boolean,
+      department: Schema.optionalKey(Schema.String),
+    }),
+    up: { access: () => ({ canRead: Unrecorded }) as const },
     authorize: props => {
       const { claims } = props;
       return Effect.succeed({ canRead: claims.department === 'books' });
@@ -437,13 +599,24 @@ export function serviceActorAuthorizationExamples() {
       read: props => {
         const { access } = props;
         assert<Equals<typeof access.canRead, Effect.Effect<boolean>>>();
+        assert<
+          Equals<typeof access.department, Effect.Effect<string | undefined>>
+        >();
         return Effect.void;
       },
     },
   });
   assert<
-    Equals<typeof withAccess.accessSchema.Type, { readonly canRead: boolean }>
+    Equals<
+      typeof withAccess.accessSchema.Type,
+      { readonly canRead: boolean; readonly department?: string }
+    >
   >();
+  // @ts-expect-error The inherited guard receives an Effect for the optional department.
+  upgradeActor({
+    from: withAccess,
+    accessSchema: Schema.Struct({ canRead: Schema.Boolean }),
+  });
   upgradeActor({
     from: withAccess,
     // @ts-expect-error The Service policy must return a boolean.

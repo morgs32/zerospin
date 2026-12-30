@@ -12,6 +12,10 @@ import type { IFailureType } from './failures.ts';
 import type { IContractReadDb } from './make/makeContractReadDb.ts';
 import type { IAnyContracts } from './types.ts';
 
+export type IGuardAccessFields<ACCESS> = {
+  readonly [F in keyof ACCESS]-?: Effect.Effect<ACCESS[F]>;
+};
+
 export type IOwnerGuards<
   CONTRACTS extends IAnyContracts,
   MODELS extends IAnyModels,
@@ -27,13 +31,7 @@ export type IOwnerGuards<
       failures: CONTRACTS[COMMAND]['failures'];
       identity: IInferDecodedRow<IDENTITY>;
       claims: CLAIMS;
-    } & (ACCESS extends void
-        ? {}
-        : {
-            access: {
-              readonly [F in keyof ACCESS]: Effect.Effect<ACCESS[F]>;
-            };
-          }),
+    } & (ACCESS extends void ? {} : { access: IGuardAccessFields<ACCESS> }),
   ) => Effect.Effect<
     void,
     | IFrameworkError

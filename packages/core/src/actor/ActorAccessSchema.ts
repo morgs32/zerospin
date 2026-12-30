@@ -1,11 +1,11 @@
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as SchemaRepresentation from 'effect/SchemaRepresentation';
-import { mapValues } from 'es-toolkit';
 
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 
 import type { IAccessSchema } from './types.ts';
+import { readRecorded } from './Unrecorded.ts';
 
 function checkRefinement(check: SchemaRepresentation.Check): void {
   if (check._tag === 'FilterGroup') {
@@ -88,14 +88,24 @@ export const ActorAccessSchema = Schema.Union([
 ]);
 export type IActorAccess = typeof ActorAccessSchema.Type;
 
-export function guardAccess(decision: IActorAccess | undefined) {
-  return decision?._tag === 'Authorized'
-    ? {
-        access: mapValues(structuredClone(decision.access), value =>
-          Effect.succeed(value),
-        ),
-      }
-    : {};
+/** Construct a guard Effect for each field in the receiving Actor declaration. */
+export function guardAccess(
+  schema: IAccessSchema | undefined,
+  access: Readonly<Record<string, unknown>> | undefined,
+) {
+  if (!schema || !access) return {};
+  // A declaration can own a field named __proto__.
+  return {
+    access: Object.fromEntries(
+      Object.keys(schema.fields).map(name => [
+        name,
+        Effect.sync(() => {
+          const value = Object.hasOwn(access, name) ? access[name] : undefined;
+          return structuredClone(readRecorded(value));
+        }),
+      ]),
+    ),
+  };
 }
 
 // Only an authenticated original has a decision. A denial bypasses the entire program.

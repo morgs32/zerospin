@@ -2,8 +2,9 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as SchemaAST from 'effect/SchemaAST';
-import { mapValues } from 'es-toolkit';
+import { cloneDeep, isPlainObject } from 'es-toolkit';
 
+import { DownAdapterRefused } from '../contracts/DownAdapterRefused.ts';
 import type { IContractRelease } from '../contracts/types.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { directActorFacts } from '../identity/actorClaimsSchema.ts';
@@ -14,21 +15,34 @@ import type { IAnyActorRelease } from './types.ts';
 import { guardFacts, Unrecorded, UnrecordedFact } from './Unrecorded.ts';
 
 type IActor = IAnyActorRelease<'aggregate'> | IAnyActorRelease<'service'>;
-const Facts = Schema.Struct({
-  identity: Schema.Record(Schema.String, Schema.Unknown),
-  claims: Schema.Record(Schema.String, Schema.Unknown),
-});
+type IFactRecord = Readonly<Record<string, unknown>>;
 
-export const ActorAdapter = Schema.declare(
-  (value: unknown): value is (facts: typeof Facts.Type) => unknown =>
+// Fact names are authored schema keys. Define own properties even when a key
+// is also present on Object.prototype.
+function mapFactValues<V, U>(
+  record: Readonly<Record<string, V>>,
+  map: (value: V, name: string) => U,
+) {
+  return Object.fromEntries(
+    Object.entries(record).map(([name, value]) => [name, map(value, name)]),
+  );
+}
+
+const ActorAdapter = Schema.declare(
+  (value: unknown): value is (record: IFactRecord) => unknown =>
     typeof value === 'function',
 );
+export const ActorAdapters = Schema.Struct({
+  identity: Schema.optionalKey(ActorAdapter),
+  access: Schema.optionalKey(ActorAdapter),
+  claims: Schema.optionalKey(ActorAdapter),
+});
 export const actorUpgrades = new WeakMap<
   object,
   {
     previous: IActor;
-    up: typeof ActorAdapter.Type | undefined;
-    down: typeof ActorAdapter.Type | undefined;
+    up: typeof ActorAdapters.Type | undefined;
+    down: typeof ActorAdapters.Type | undefined;
   }
 >();
 
@@ -41,15 +55,12 @@ function* recordFilters(
   }
 }
 
-function historicalFields(schema: IClaimsSchema, values: unknown) {
-  if (
-    !Schema.is(Facts.fields.identity)(values) ||
-    !Object.values(values).includes(Unrecorded)
-  ) {
+function historicalFields(schema: IClaimsSchema, values: IFactRecord) {
+  if (!Object.values(values).includes(Unrecorded)) {
     return Schema.toType(schema);
   }
   const historical = schema.mapFields(fields =>
-    mapValues(fields, (field, name) =>
+    mapFactValues(fields, (field, name) =>
       values[name] === Unrecorded
         ? Schema.UniqueSymbol(Unrecorded)
         : Schema.toType(field),
@@ -75,65 +86,201 @@ function historicalFields(schema: IClaimsSchema, values: unknown) {
   );
 }
 
-function adaptedFactsSchema(
-  authentication: NonNullable<IActor['authentication']>,
-  output: unknown,
-) {
-  const schema = directActorFacts(authentication);
-  const facts = Schema.is(Facts)(output) ? output : undefined;
-  return Schema.Struct({
-    identity: historicalFields(schema.fields.identity, facts?.identity),
-    claims: historicalFields(schema.fields.claims, facts?.claims),
+const EmptyAccess = Schema.Struct({});
+function factSchemas(actor: IActor) {
+  if (!actor.authentication) return;
+  const { identity, claims } = directActorFacts(actor.authentication).fields;
+  return { identity, claims, access: actor.accessSchema ?? EmptyAccess };
+}
+
+type IFactName = 'identity' | 'claims' | 'access';
+type IFactError =
+  | 'actor-facts-invalid'
+  | 'actor-facts-adapter-missing'
+  | 'actor-facts-adapter-output-invalid';
+
+const decodeFactRecord = Effect.fn('decodeActorFactRecord')(function* (props: {
+  fields: IClaimsSchema;
+  input: unknown;
+  code: IFactError;
+  record: IFactName;
+  project?: boolean;
+}) {
+  const { fields, input, code, record, project = false } = props;
+  const prefix = `Invalid Actor ${record} facts`;
+  if (
+    !isPlainObject(input) ||
+    Effect.isEffect(input) ||
+    typeof input.then === 'function'
+  ) {
+    return yield* makeZerospinError({ code, message: prefix });
+  }
+  const keys = Object.keys(fields.fields);
+  const values = project
+    ? Object.fromEntries(
+        keys
+          .filter(key => Object.hasOwn(input, key))
+          .map(key => [key, input[key]]),
+      )
+    : input;
+  const historical = code !== 'actor-facts-invalid';
+  if (
+    (!keys.length && Object.keys(values).length !== 0) ||
+    (!historical && Object.values(values).includes(Unrecorded))
+  ) {
+    return yield* makeZerospinError({ code, message: prefix });
+  }
+  const schema = historical
+    ? historicalFields(fields, values)
+    : Schema.toType(fields);
+  const decoded = yield* Schema.decodeUnknownEffect(schema)(values, {
+    onExcessProperty: project ? 'ignore' : 'error',
+  }).pipe(mapParseError({ code, prefix }));
+  if (
+    record === 'access' &&
+    Object.values(project ? decoded : values).some(
+      value =>
+        !(historical && value === Unrecorded) && !Schema.is(Schema.Json)(value),
+    )
+  ) {
+    return yield* makeZerospinError({ code, message: prefix });
+  }
+  return decoded;
+});
+
+function decodeFactRecords(props: {
+  fields: NonNullable<ReturnType<typeof factSchemas>>;
+  input: { identity: unknown; claims: unknown; access: unknown };
+  code: IFactError;
+}) {
+  const { fields, input, code } = props;
+  return Effect.all({
+    identity: decodeFactRecord({
+      fields: fields.identity,
+      input: input.identity,
+      record: 'identity',
+      code,
+    }),
+    claims: decodeFactRecord({
+      fields: fields.claims,
+      input: input.claims,
+      record: 'claims',
+      code,
+    }),
+    access:
+      input.access === undefined
+        ? Effect.undefined
+        : decodeFactRecord({
+            fields: fields.access,
+            input: input.access,
+            record: 'access',
+            code,
+          }),
   });
 }
 
-const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
+const adaptFactRecord = Effect.fn('adaptActorFactRecord')(function* (props: {
+  fields: IClaimsSchema;
+  input: IFactRecord;
+  adapter: typeof ActorAdapter.Type | undefined;
+  record: IFactName;
+  upward: boolean;
+}) {
+  const { fields, input, adapter, record, upward } = props;
+  const output = adapter
+    ? yield* Effect.try({
+        try: () =>
+          adapter(
+            mapFactValues(input, value =>
+              record === 'access' && value !== Unrecorded
+                ? structuredClone(value)
+                : cloneDeep(value),
+            ),
+          ),
+        catch: () => makeZerospinError('actor-facts-adapter-failed'),
+      })
+    : input;
+  if (!upward && output === DownAdapterRefused) {
+    return yield* Effect.fail(DownAdapterRefused);
+  }
+  return yield* decodeFactRecord({
+    fields,
+    input: output,
+    record,
+    project: true,
+    code: adapter
+      ? 'actor-facts-adapter-output-invalid'
+      : 'actor-facts-adapter-missing',
+  });
+});
+
+/** Replay validates the original grant and protected payload before adapting its facts. */
+export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
   newest: IActor;
   toVersion: number;
   fromVersion: number;
-  original: Readonly<Record<string, unknown>>;
+  original: IFactRecord;
+  originalAccess?: IFactRecord | undefined;
 }) {
-  const { newest, fromVersion, toVersion, original } = props;
+  const { newest, fromVersion, toVersion, original, originalAccess } = props;
   const upward = fromVersion < toVersion;
+  const oldestVersion = Math.min(fromVersion, toVersion);
+  if (newest.version !== Math.max(fromVersion, toVersion)) {
+    return yield* makeZerospinError('actor-facts-adapter-missing');
+  }
   const steps = [];
   let current = newest;
-  while (current.version !== Math.min(fromVersion, toVersion)) {
+  while (current.version !== oldestVersion) {
     const edge = actorUpgrades.get(current);
     if (!edge) return yield* makeZerospinError('actor-facts-adapter-missing');
-    steps.push(
-      upward
-        ? { destination: current, adapter: edge.up }
-        : { destination: edge.previous, adapter: edge.down },
-    );
+    steps.push({
+      destination: upward ? current : edge.previous,
+      adapters: upward ? edge.up : edge.down,
+    });
     current = edge.previous;
   }
-  let facts = yield* Schema.decodeUnknownEffect(Facts)(original).pipe(
-    mapParseError({
-      code: 'actor-facts-invalid',
-      prefix: 'Invalid verified Actor facts',
-    }),
-  );
+  const fields = factSchemas(upward ? current : newest);
+  if (!fields) return yield* makeZerospinError('actor-facts-invalid');
+  let facts = yield* decodeFactRecords({
+    fields,
+    input: {
+      identity: original.identity,
+      claims: original.claims,
+      access: originalAccess,
+    },
+    code: 'actor-facts-invalid',
+  });
+
   if (upward) steps.reverse();
-  for (const { destination, adapter } of steps) {
-    if (!destination.authentication) {
-      return yield* makeZerospinError('actor-facts-invalid');
-    }
-    const adapted = adapter
-      ? yield* Effect.try({
-          try: () => adapter(facts),
-          catch: () => makeZerospinError('actor-facts-adapter-failed'),
-        })
-      : facts;
-    facts = yield* Schema.decodeUnknownEffect(
-      adaptedFactsSchema(destination.authentication, adapted),
-    )(adapted, { onExcessProperty: 'error' }).pipe(
-      mapParseError({
-        code: adapter
-          ? 'actor-facts-adapter-output-invalid'
-          : 'actor-facts-adapter-missing',
-        prefix: 'Invalid adapted Actor facts',
+  for (const { destination, adapters } of steps) {
+    const fields = factSchemas(destination);
+    if (!fields) return yield* makeZerospinError('actor-facts-invalid');
+    facts = yield* Effect.all({
+      identity: adaptFactRecord({
+        fields: fields.identity,
+        input: facts.identity,
+        adapter: adapters?.identity,
+        record: 'identity',
+        upward,
       }),
-    );
+      claims: adaptFactRecord({
+        fields: fields.claims,
+        input: facts.claims,
+        adapter: adapters?.claims,
+        record: 'claims',
+        upward,
+      }),
+      access:
+        facts.access === undefined
+          ? Effect.undefined
+          : adaptFactRecord({
+              fields: fields.access,
+              input: facts.access,
+              adapter: adapters?.access,
+              record: 'access',
+              upward,
+            }),
+    });
   }
   return facts;
 });
@@ -148,16 +295,18 @@ export const DownFactsSchema = Schema.Struct({
   actorVersion: VersionSchema,
   identity: PreparedFields,
   claims: PreparedFields,
+  access: Schema.NullOr(PreparedFields),
 });
 
 /** A pinned older release has no access to the newer Actor's down adapters. */
 export const prepareDownFacts = Effect.fn('prepareDownFacts')(
   function* (props: {
     actor: IActor | undefined;
-    original: Readonly<Record<string, unknown>> | undefined;
+    original: IFactRecord | undefined;
+    originalAccess?: IFactRecord | undefined;
     receivingActorVersion: number | null;
   }) {
-    const { actor, original, receivingActorVersion } = props;
+    const { actor, original, originalAccess, receivingActorVersion } = props;
     if (
       !actor ||
       !original ||
@@ -171,24 +320,30 @@ export const prepareDownFacts = Effect.fn('prepareDownFacts')(
       fromVersion: actor.version,
       toVersion: receivingActorVersion,
       original,
+      originalAccess,
     });
     const prepare = (value: unknown) =>
       value === Unrecorded ? null : { value };
     return {
       actorVersion: receivingActorVersion,
-      identity: mapValues(facts.identity, prepare),
-      claims: mapValues(facts.claims, prepare),
+      identity: mapFactValues(facts.identity, prepare),
+      claims: mapFactValues(facts.claims, prepare),
+      access:
+        facts.access === undefined
+          ? null
+          : mapFactValues(facts.access, prepare),
     };
   },
 );
 
-/** Adapt policy inputs independently of the payload. Never repair a mismatched protected field. */
+/** Keep the receiving guard’s private access separate from its identity and claims. */
 export const receivingActorFacts = Effect.fn('receivingActorFacts')(
   function* (props: {
     actor: IActor | undefined;
     source?: IActor | undefined;
     fromVersion: number;
-    original: Readonly<Record<string, unknown>> | undefined;
+    original: IFactRecord | undefined;
+    originalAccess?: IFactRecord | undefined;
     downFacts?: typeof DownFactsSchema.Type | null;
     contract: IContractRelease;
     payload: unknown;
@@ -198,45 +353,63 @@ export const receivingActorFacts = Effect.fn('receivingActorFacts')(
       source,
       fromVersion,
       original,
+      originalAccess,
       downFacts,
       contract,
       payload,
     } = props;
-    if (!actor?.authentication || !original) return original;
-    let facts = original;
+    const fields = actor && factSchemas(actor);
+    if (!actor || !fields || !original) {
+      return { actorClaims: original, access: undefined };
+    }
+    let actorClaims: IFactRecord;
+    let access: IFactRecord | undefined;
     if (fromVersion > actor.version && !source) {
-      if (downFacts?.actorVersion !== actor.version) {
+      if (
+        downFacts?.actorVersion !== actor.version ||
+        (originalAccess !== undefined && downFacts.access === null)
+      ) {
         return yield* makeZerospinError('actor-facts-adapter-missing');
       }
       const restore = (field: (typeof PreparedFields.Type)[string]) =>
         field === null ? Unrecorded : field.value;
-      const adapted = {
-        identity: mapValues(downFacts.identity, restore),
-        claims: mapValues(downFacts.claims, restore),
-      };
-      facts = yield* Schema.decodeUnknownEffect(
-        adaptedFactsSchema(actor.authentication, adapted),
-      )(adapted, { onExcessProperty: 'error' }).pipe(
-        mapParseError({
-          code: 'actor-facts-adapter-output-invalid',
-          prefix: 'Invalid prepared Actor facts',
-        }),
-      );
-    } else if (fromVersion !== actor.version) {
-      facts = yield* adaptActorFacts({
+      const adapted = yield* decodeFactRecords({
+        fields,
+        input: {
+          identity: mapFactValues(downFacts.identity, restore),
+          claims: mapFactValues(downFacts.claims, restore),
+          access:
+            downFacts.access === null
+              ? undefined
+              : mapFactValues(downFacts.access, restore),
+        },
+        code: 'actor-facts-adapter-output-invalid',
+      });
+      const { identity, claims } = adapted;
+      access = adapted.access;
+      actorClaims = { identity, claims };
+    } else {
+      const adapted = yield* adaptActorFacts({
         newest: source && fromVersion > actor.version ? source : actor,
         fromVersion,
         toVersion: actor.version,
         original,
+        originalAccess,
       });
+      const { identity, claims } = adapted;
+      access = adapted.access;
+      actorClaims =
+        fromVersion === actor.version
+          ? { ...original, identity, claims }
+          : { identity, claims };
     }
     yield* validateIdentityPayload({
       actor,
       contract,
-      claims: facts,
+      claims: actorClaims,
       payload,
       requireBindings: false,
     });
-    return facts;
+    return { actorClaims, access };
   },
 );

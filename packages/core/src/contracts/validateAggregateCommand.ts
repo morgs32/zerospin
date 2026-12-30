@@ -71,7 +71,12 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
               ? {
                   identity: guardFacts(identity),
                   claims: guardFacts(claims?.claims),
-                  ...guardAccess(actorAccess),
+                  ...guardAccess(
+                    actor.accessSchema,
+                    actorAccess?._tag === 'Authorized'
+                      ? actorAccess.access
+                      : undefined,
+                  ),
                 }
               : {}),
             failures: contract.failures,

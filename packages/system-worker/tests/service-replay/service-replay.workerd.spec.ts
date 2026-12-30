@@ -1234,7 +1234,7 @@ historical.each([
 );
 
 historical(
-  'holds Service progress when the Actor down adapter is missing',
+  'holds Service progress when prepared historical Actor facts are missing',
   async () => {
     const row = {
       ...retained,
@@ -1257,11 +1257,21 @@ historical(
         showName: false,
       }),
     } as const;
+    const prepared = prepareServiceReplaySource(historicalReservationsV2, {
+      command: row,
+      receivingContractVersion: 1,
+      receivingActorVersion: 1,
+      finalizedAt: row.outcome.finalizedAt,
+    });
+    assert(prepared._tag === 'Success' && prepared.value._tag === 'Prepared');
+    assert(prepared.value.downFacts);
+    const preparedReplayInput = { ...prepared.value, downFacts: null };
     await runInDurableObject(await openHistoricalRepo(), async repo => {
       const exit = await runtime.runPromise(
         materializeCommandTx(repo.db, {
           commitWithRecovery: repo.repoAlarms.commitWithRecovery,
           row,
+          preparedReplayInput,
           serviceRelease: historicalReservationsV1,
           key: { ...repo.key, serviceVersion: 1 },
           mode: 'replay',

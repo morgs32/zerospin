@@ -114,14 +114,14 @@ export const resolveAggregateExecution = makeFn(
       actorName,
       actorClaims:
         command.kind === 'actor'
-          ? yield* receivingActorFacts({
+          ? (yield* receivingActorFacts({
               actor: executionAggregateRelease.actors[command.actorName],
               fromVersion: command.actorVersion,
               original: actorClaims,
               downFacts: preparedReplayPayload.downFacts,
               contract: executionContract,
               payload,
-            })
+            })).actorClaims
           : undefined,
       invocation: {
         contract: executionContract,
@@ -220,14 +220,14 @@ export const resolveAggregateExecution = makeFn(
   });
   const adapted =
     command.kind === 'actor' && replay
-      ? yield* receivingActorFacts({
+      ? (yield* receivingActorFacts({
           actor: executionAggregateRelease.actors[command.actorName],
           source: actor,
           fromVersion: command.actorVersion,
           original: actorClaims,
           contract: executionContract,
           payload: invocation.payload,
-        })
+        })).actorClaims
       : actorClaims;
   return { executionContract, actorName, actorClaims: adapted, invocation };
 });

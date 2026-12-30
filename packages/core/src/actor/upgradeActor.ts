@@ -6,8 +6,10 @@ import type { Sum } from 'type-fest';
 
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
+import type { DownAdapterRefused } from '../contracts/DownAdapterRefused.ts';
 import {
   assertInheritedGuardInputs,
+  type IGuardAccessFields,
   type IOwnerGuards,
 } from '../contracts/ownerGuards.ts';
 import {
@@ -30,7 +32,7 @@ import {
 import type { IAnyModels } from '../models/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
-import { ActorAdapter, actorUpgrades } from './adaptActorFacts.ts';
+import { ActorAdapters, actorUpgrades } from './adaptActorFacts.ts';
 import {
   AggregateActorReleaseSchema,
   constructAggregateActor,
@@ -80,14 +82,52 @@ type ILogin<ACTOR extends IActor> = NonNullable<ACTOR['authentication']>;
 type IHistoricalFacts<
   IDENTITY extends IIdentityShape,
   CLAIMS extends IClaimsSchema,
+  ACCESS,
 > = {
-  identity: IHistoricalFields<IInferDecodedRow<IDENTITY>>;
-  claims: IHistoricalFields<CLAIMS['Type']>;
+  identity: IInferDecodedRow<IDENTITY>;
+  claims: CLAIMS['Type'];
+  access: ACCESS extends IAccessSchema ? ACCESS['Type'] : {};
 };
 type IPreviousFacts<ACTOR extends IActor> = IHistoricalFacts<
   ILogin<ACTOR>['identity'],
-  NonNullable<ILogin<ACTOR>['claimsSchema']>
+  NonNullable<ILogin<ACTOR>['claimsSchema']>,
+  ACTOR['accessSchema']
 >;
+type IFactRecord = { identity: unknown; claims: unknown; access: unknown };
+type IRequiredFactAdapters<FROM extends IFactRecord, TO extends IFactRecord> = {
+  [K in 'identity' | 'access']: [FROM[K]] extends [TO[K]] ? never : K;
+}['identity' | 'access'];
+type IFactAdapters<
+  FROM extends IFactRecord,
+  TO extends IFactRecord,
+  REFUSAL = never,
+> = {
+  [K in keyof IFactRecord]?: (
+    record: IHistoricalFields<FROM[K]>,
+  ) => (object & IHistoricalFields<TO[K]>) | REFUSAL;
+} & Record<IRequiredFactAdapters<FROM, TO>, unknown>;
+type ISynchronousAdapters<CHANGES> = {
+  [D in keyof CHANGES as D extends 'up' | 'down' ? D : never]: {
+    [K in keyof CHANGES[D]]: CHANGES[D][K] extends (
+      ...args: never[]
+    ) => infer OUTPUT
+      ? Extract<
+          OUTPUT,
+          PromiseLike<unknown> | Effect.Effect<unknown, unknown, unknown>
+        > extends never
+        ? unknown
+        : never
+      : unknown;
+  };
+};
+type IRequiredDirections<FROM extends IFactRecord, TO extends IFactRecord> = ([
+  IRequiredFactAdapters<FROM, TO>,
+] extends [never]
+  ? unknown
+  : { up: unknown }) &
+  ([IRequiredFactAdapters<TO, FROM>] extends [never]
+    ? unknown
+    : { down: unknown });
 type IPreviousAuthorization<ACTOR extends IActor> = ReturnType<
   NonNullable<ACTOR['authorize']>
 >;
@@ -103,9 +143,13 @@ type IAccessPolicyChanges<
       ACCESS
     > &
       (ACTOR['accessSchema'] extends IAccessSchema
-        ? IAccessFacts<ACCESS> extends ACTOR['accessSchema']['Type']
+        ? IGuardAccessFields<IAccessFacts<ACCESS>> extends IGuardAccessFields<
+            ACTOR['accessSchema']['Type']
+          >
           ? unknown
-          : { guards: Record<keyof ACTOR['guards'], unknown> }
+          : keyof ACTOR['guards'] extends never
+            ? unknown
+            : { guards: Record<keyof ACTOR['guards'], unknown> }
         : unknown)
   : unknown;
 type IHistoricalGrants<ACTOR extends IActor, CONTRACTS> = Omit<
@@ -175,12 +219,15 @@ export function upgradeActor<
       contracts?: CONTRACTS &
         IExistingRemovals<ACTOR['contracts'], CONTRACTS> &
         IValidActorContracts<NoInfer<IPatched<{}, CONTRACTS>>, DB['models']>;
-      up?: (
-        facts: IPreviousFacts<ACTOR>,
-      ) => IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>;
-      down?: (
-        facts: IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>,
-      ) => IPreviousFacts<ACTOR>;
+      up?: IFactAdapters<
+        IPreviousFacts<ACTOR>,
+        IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>, NoInfer<ACCESS>>
+      >;
+      down?: IFactAdapters<
+        IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>, NoInfer<ACCESS>>,
+        IPreviousFacts<ACTOR>,
+        typeof DownAdapterRefused
+      >;
       authentication?: IAuthentication<
         IAddress<ACTOR['kind']>,
         CREDENTIALS,
@@ -229,7 +276,12 @@ export function upgradeActor<
           >
         >;
     } & (ACTOR extends { authentication: unknown }
-      ? unknown
+      ? NoInfer<
+          IRequiredDirections<
+            IPreviousFacts<ACTOR>,
+            IHistoricalFacts<IDENTITY, CLAIMS, ACCESS>
+          >
+        >
       : {
           up?: never;
           down?: never;
@@ -241,6 +293,7 @@ export function upgradeActor<
           contracts?: never;
           guards?: never;
         }) &
+    NoInfer<ISynchronousAdapters<CHANGES>> &
     NoInfer<IRequiredPolicyChanges<ACTOR, IDENTITY, CLAIMS>> &
     NoInfer<IAccessPolicyChanges<ACTOR, CHANGES, ACCESS>> &
     (IPatched<ACTOR['selections'], SELECTIONS> extends IValidQuerySelections<
@@ -249,43 +302,45 @@ export function upgradeActor<
     >
       ? unknown
       : { selections: never }),
-): IActorRelease<
-  ACTOR['kind'],
-  ACTOR['name'],
-  VERSION,
-  DB,
-  CHANGES extends { session: null }
-    ? undefined
-    : ACTOR extends { exposedModels: IAnyModels }
-      ? IPatched<IExposed<ACTOR>, MODELS>
-      : CHANGES extends { session: object }
-        ? IPatched<{}, MODELS>
-        : undefined,
-  IPatched<ACTOR['selections'], SELECTIONS>,
-  IPatched<ACTOR['contracts'], CONTRACTS>,
-  IHistoricalGrants<ACTOR, CONTRACTS>,
-  IPatched<ACTOR['guards'], GUARDS>,
-  ACTOR extends { authentication: unknown }
-    ? [CREDENTIALS] extends [never]
-      ? ILogin<ACTOR>['credentialsSchema']
-      : CREDENTIALS
-    : never,
-  IDENTITY,
-  CLAIMS,
-  ACCESS,
-  R,
-  CHANGES extends { authorize: unknown }
-    ? DEPENDENCIES
-    : NonNullable<ACTOR['aggregateApis']>,
-  | Exclude<
-      NonNullable<ACTOR['__authoredPolicies']>,
-      CHANGES extends { session: null } ? 'initialize' : never
-    >
-  | (CHANGES extends { authorize: unknown } ? 'authorize' : never)
-  | (CHANGES extends { session: { initialize: unknown } }
-      ? 'initialize'
-      : never),
-  CHANGES extends { subscribable: true } ? true : ACTOR['subscribable']
+): NoInfer<
+  IActorRelease<
+    ACTOR['kind'],
+    ACTOR['name'],
+    VERSION,
+    DB,
+    CHANGES extends { session: null }
+      ? undefined
+      : ACTOR extends { exposedModels: IAnyModels }
+        ? IPatched<IExposed<ACTOR>, MODELS>
+        : CHANGES extends { session: object }
+          ? IPatched<{}, MODELS>
+          : undefined,
+    IPatched<ACTOR['selections'], SELECTIONS>,
+    IPatched<ACTOR['contracts'], CONTRACTS>,
+    IHistoricalGrants<ACTOR, CONTRACTS>,
+    IPatched<ACTOR['guards'], GUARDS>,
+    ACTOR extends { authentication: unknown }
+      ? [CREDENTIALS] extends [never]
+        ? ILogin<ACTOR>['credentialsSchema']
+        : CREDENTIALS
+      : never,
+    IDENTITY,
+    CLAIMS,
+    ACCESS,
+    R,
+    CHANGES extends { authorize: unknown }
+      ? DEPENDENCIES
+      : NonNullable<ACTOR['aggregateApis']>,
+    | Exclude<
+        NonNullable<ACTOR['__authoredPolicies']>,
+        CHANGES extends { session: null } ? 'initialize' : never
+      >
+    | (CHANGES extends { authorize: unknown } ? 'authorize' : never)
+    | (CHANGES extends { session: { initialize: unknown } }
+        ? 'initialize'
+        : never),
+    CHANGES extends { subscribable: true } ? true : ACTOR['subscribable']
+  >
 >;
 export function upgradeActor(props: { from: IActor }): unknown {
   const { from, ...changes } = props;
@@ -305,8 +360,8 @@ const ActorChangesSchema = Schema.Struct({
       Schema.Struct({ initialize: Schema.optionalKey(Schema.Unknown) }),
     ),
   ),
-  up: Schema.optionalKey(ActorAdapter),
-  down: Schema.optionalKey(ActorAdapter),
+  up: Schema.optionalKey(ActorAdapters),
+  down: Schema.optionalKey(ActorAdapters),
   authentication: Schema.optionalKey(Schema.Unknown),
   selections: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),

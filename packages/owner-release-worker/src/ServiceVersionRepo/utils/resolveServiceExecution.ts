@@ -87,14 +87,14 @@ export const resolveServiceExecution = makeFn(
       executionContract,
       actorClaims:
         command.kind === 'actor'
-          ? yield* receivingActorFacts({
+          ? (yield* receivingActorFacts({
               actor: executionRelease.actors[command.actorName],
               fromVersion: command.actorVersion,
               original: actorClaims,
               downFacts: preparedReplayInput.downFacts,
               contract: executionContract,
               payload,
-            })
+            })).actorClaims
           : undefined,
       invocation: {
         contract: executionContract,
@@ -193,14 +193,14 @@ export const resolveServiceExecution = makeFn(
     executionContract,
     actorClaims:
       command.kind === 'actor' && replay
-        ? yield* receivingActorFacts({
+        ? (yield* receivingActorFacts({
             actor: executionRelease.actors[command.actorName],
             source: actor,
             fromVersion: command.actorVersion,
             original: actorClaims,
             contract: executionContract,
             payload: invocation.payload,
-          })
+          })).actorClaims
         : actorClaims,
     invocation,
     sourceHasExtension:

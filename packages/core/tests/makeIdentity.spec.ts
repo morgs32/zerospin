@@ -1,7 +1,15 @@
 import { describe, expect, it } from '@effect/vitest';
 import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
+import { guardAccess } from '@zerospin/core/actor/ActorAccessSchema';
+import {
+  adaptActorFacts,
+  DownFactsSchema,
+  prepareDownFacts,
+  receivingActorFacts,
+} from '@zerospin/core/actor/adaptActorFacts';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
+import { Unrecorded, UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   makeAggregate,
@@ -10,6 +18,7 @@ import {
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
+import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
@@ -18,6 +27,7 @@ import {
   ReleaseSpecSchema,
 } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelId } from '@zerospin/core/models/modelId';
@@ -29,6 +39,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { executeAggregateSessionCommand } from '@zerospin/core/testing/systemHarness/harnessAggregateSession';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
+import { AggregateError } from '@zerospin/error';
 import {
   makeShapeCodecs,
   primitives,
@@ -121,6 +132,66 @@ describe('makeIdentity', () => {
     ).toBe(false);
   });
 
+  it.effect(
+    'preserves a known protected mismatch beside unavailable identity',
+    () =>
+      Effect.gen(function* () {
+        const identity = makeIdentity({
+          ...chat,
+          organizationId: primitives.text(),
+        });
+        const amend = makeContract({
+          definition: defineAggregateContract('amend'),
+          version: 1,
+          payload: {
+            organizationId: identity.organizationId,
+            sender: identity.userId,
+          },
+        });
+        const actor = makeActor({
+          definition: defineAggregateActor({ name: 'moderator' }),
+          version: 1,
+          authentication: {
+            identity,
+            credentialsSchema: Schema.String,
+            authenticate: () => Effect.die('unused'),
+          },
+          db: messageDb,
+          selections: {},
+          contracts: { amend },
+        });
+        const verified = {
+          actor,
+          contract: amend,
+          requireBindings: false,
+          claims: { identity: { userId: 'alice', organizationId: Unrecorded } },
+        };
+        const mismatch = yield* Effect.exit(
+          validateIdentityPayload({
+            ...verified,
+            payload: { organizationId: 'red', sender: 'bob' },
+          }),
+        );
+        expect(mismatch).toMatchObject({
+          _tag: 'Failure',
+          cause: {
+            reasons: [{ error: { code: 'command-payload-identity-mismatch' } }],
+          },
+        });
+
+        const unavailable = yield* Effect.exit(
+          validateIdentityPayload({
+            ...verified,
+            payload: { organizationId: 'red', sender: 'alice' },
+          }),
+        );
+        expect(unavailable).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ defect: expect.any(UnrecordedFact) }] },
+        });
+      }),
+  );
+
   const userId = modelId({ model: { name: 'user', abbreviation: 'usr' } });
   const login = {
     identity: makeIdentity({ ...renamed, userId }),
@@ -151,6 +222,11 @@ describe('makeIdentity', () => {
     expect(accepts({ chatUserId: 'alice', userId: 'org_alice' })).toBe(false);
   });
 
+  const unknownUserId = ({
+    chatUserId,
+  }: {
+    chatUserId: string | typeof Unrecorded;
+  }) => ({ chatUserId, userId: Unrecorded }) as const;
   const changedLogin = {
     from: protectedMember,
     authentication: {
@@ -162,6 +238,8 @@ describe('makeIdentity', () => {
         }),
       }),
     },
+    up: { identity: unknownUserId },
+    down: { identity: unknownUserId },
   };
   const authorize = () => Effect.void;
   const session = { initialize: () => Effect.void };
@@ -359,6 +437,8 @@ describe('makeIdentity', () => {
         authenticate: () => Effect.die('unused'),
       },
       authorize: policy,
+      up: { identity: ({ chatUserId }) => ({ accountId: chatUserId }) },
+      down: { identity: ({ accountId }) => ({ chatUserId: accountId }) },
     });
     const supported = upgradeAggregate({
       branchFrom: team,
@@ -471,6 +551,9 @@ describe('makeIdentity', () => {
           authenticate: () => Effect.die('unused'),
         },
         authorize: () => Effect.void,
+        up: {
+          identity: facts => ({ ...facts, alias: facts.chatUserId }),
+        },
       });
       const team = makeAggregate({
         definition: { name: 'team' },
@@ -870,8 +953,14 @@ describe('makeIdentity', () => {
       },
     });
     expect(
-      actor.capturedSelections.receipt.bind({ role: 'reviewer' }).params,
+      actor.capturedSelections.receipt.bind({
+        role: 'reviewer',
+        userId: Unrecorded,
+      }).params,
     ).toContain('reviewer');
+    expect(() =>
+      actor.capturedSelections.receipt.bind({ role: Unrecorded }),
+    ).toThrow(UnrecordedFact);
     expect(() =>
       makeActor({
         definition: defineAggregateActor({ name: 'other' }),
@@ -1070,6 +1159,11 @@ describe('makeIdentity', () => {
       code: 'session-access-unavailable',
     },
     {
+      name: 'unrecorded marker in fresh access',
+      policy: () => Effect.succeed({ role: Unrecorded }),
+      code: 'session-access-unavailable',
+    },
+    {
       name: 'explicit denial',
       policy: () => Effect.fail(new ActorAccessDenied()),
       code: 'session-access-revoked',
@@ -1144,6 +1238,47 @@ describe('makeIdentity', () => {
     ).toThrow('accessSchema');
   });
 
+  it.effect(
+    'consumes historical access only when a guard yields its field',
+    () =>
+      Effect.gen(function* () {
+        const accessSchema = Schema.Struct({
+          role: Schema.Literals(['admin', 'member']),
+          department: Schema.NullOr(Schema.String),
+        });
+        const forbidden = AggregateError.schema({ code: 'moderator-required' });
+        const guard = Effect.fnUntraced(function* (facts: {
+          role: 'admin' | 'member';
+          department: string | null | typeof Unrecorded;
+        }) {
+          const { access } = guardAccess(accessSchema, facts);
+          assert(access);
+          const { department, role } = access;
+          assert(department && role);
+          if ((yield* role) === 'admin') return;
+          if ((yield* department) !== 'moderation') {
+            return yield* forbidden.make();
+          }
+        });
+
+        yield* guard({ role: 'admin', department: Unrecorded });
+        const unavailable = yield* Effect.exit(
+          guard({ role: 'member', department: Unrecorded }),
+        );
+        expect(unavailable).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ defect: expect.any(UnrecordedFact) }] },
+        });
+        const refused = yield* Effect.exit(
+          guard({ role: 'member', department: null }),
+        );
+        expect(refused).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ error: { code: 'moderator-required' } }] },
+        });
+      }),
+  );
+
   it('retains the access schema and protects inherited guard inputs', () => {
     const accessSchema = Schema.Struct({
       role: Schema.String,
@@ -1152,6 +1287,7 @@ describe('makeIdentity', () => {
       from: member,
       accessSchema,
       authorize: () => Effect.succeed({ role: 'reader' }),
+      up: { access: () => ({ role: Unrecorded }) as const },
       guards: {
         send: ({ access }) => access.role.pipe(Effect.asVoid),
       },
@@ -1184,6 +1320,7 @@ describe('makeIdentity', () => {
         department: Schema.String,
       }),
       authorize: () => Effect.succeed({ role: 'reader', department: 'news' }),
+      up: { access: access => ({ ...access, department: Unrecorded }) },
     });
     expect(extended.guards.send).toBe(reader.guards.send);
     expect(() =>
@@ -1244,4 +1381,309 @@ describe('makeIdentity', () => {
   ])('rejects a $reason identity field', ({ field }) => {
     expect(() => makeIdentity({ userId: field })).toThrow('required');
   });
+});
+
+describe('historical Actor facts', () => {
+  const identity = makeIdentity({
+    userId: primitives.text(),
+    organizationId: primitives.text(),
+  });
+  const emptyTrash = makeContract({
+    definition: defineServiceContract('emptyTrash'),
+    version: 1,
+    payload: {},
+    operations: { create: messageV1.operations.create },
+    program: ({ operations }) =>
+      operations.create({
+        resourceId: 'msg_empty_trash',
+        attributes: { author: 'bob', body: 'emptied trash' },
+      }),
+  });
+  const member = makeActor({
+    definition: defineServiceActor({ name: 'member' }),
+    version: 1,
+    db: makeQueryDbVersion({ models: { message: messageV1 } }),
+    selections: {},
+    contracts: { emptyTrash },
+    authentication: {
+      identity,
+      credentialsSchema: Schema.String,
+      authenticate: () => Effect.die('unused'),
+    },
+    accessSchema: Schema.Struct({
+      organizationId: Schema.String,
+      role: Schema.Literals(['admin', 'member']),
+      note: Schema.NullOr(Schema.String),
+      legacyDesk: Schema.String,
+      profile: Schema.Struct({
+        desk: Schema.String,
+        building: Schema.optionalKey(Schema.String),
+      }),
+    }),
+    authorize: () => Effect.die('unused'),
+  });
+  const nextIdentity = makeIdentity({
+    userId: identity.userId,
+    teamId: identity.organizationId,
+  });
+  const { legacyDesk: _legacyDesk, ...accessFields } =
+    member.accessSchema.fields;
+  const nextAccessSchema = Schema.Struct({
+    ...accessFields,
+    department: Schema.String,
+  });
+  const next = upgradeActor({
+    from: member,
+    authentication: {
+      ...member.authentication,
+      identity: nextIdentity,
+      authenticate: () => Effect.die('unused'),
+    },
+    accessSchema: nextAccessSchema,
+    authorize: () => Effect.die('unused'),
+    up: {
+      identity: ({ userId, organizationId }) => ({
+        userId,
+        teamId: organizationId,
+      }),
+      access: access =>
+        ({
+          ...access,
+          department: Unrecorded,
+          profile:
+            access.profile === Unrecorded
+              ? Unrecorded
+              : { ...access.profile, surplus: undefined },
+        }) as const,
+    },
+    down: {
+      identity: ({ userId, teamId }) => ({ userId, organizationId: teamId }),
+      access: access => ({ ...access, legacyDesk: Unrecorded }) as const,
+    },
+  });
+  const newest = upgradeActor({
+    from: next,
+    accessSchema: Schema.Struct({
+      ...nextAccessSchema.fields,
+      profile: Schema.Struct({ desk: Schema.String }),
+    }),
+  });
+  const original = {
+    identity: { userId: 'bob', organizationId: 'red' },
+    claims: {},
+  };
+  const originalAccess = {
+    organizationId: 'blue',
+    role: 'admin',
+    note: null,
+    legacyDesk: 'north',
+    profile: { desk: 'B5', building: 'warehouse' },
+  };
+
+  it.effect(
+    'adapts the admitted identity independently of execution access across hops',
+    () =>
+      Effect.gen(function* () {
+        for (const organizationId of ['red', 'blue']) {
+          const receiving = yield* receivingActorFacts({
+            actor: newest,
+            fromVersion: 1,
+            original,
+            originalAccess: { ...originalAccess, organizationId },
+            contract: emptyTrash,
+            payload: {},
+          });
+          expect(receiving.actorClaims).toEqual({
+            identity: { userId: 'bob', teamId: 'red' },
+            claims: {},
+          });
+          expect(receiving.access).toEqual({
+            organizationId,
+            role: 'admin',
+            note: null,
+            department: Unrecorded,
+            profile: { desk: 'B5' },
+          });
+        }
+        expect(original.identity).toEqual({
+          userId: 'bob',
+          organizationId: 'red',
+        });
+        expect(originalAccess).toEqual({
+          organizationId: 'blue',
+          role: 'admin',
+          note: null,
+          legacyDesk: 'north',
+          profile: { desk: 'B5', building: 'warehouse' },
+        });
+      }),
+  );
+
+  it.effect(
+    'round-trips prepared reverse facts and projects away surplus access fields',
+    () =>
+      Effect.gen(function* () {
+        const newerAccess = {
+          organizationId: 'blue',
+          role: 'admin',
+          note: null,
+          department: 'shipping',
+          profile: { desk: 'B5' },
+        };
+        const newerFacts = {
+          identity: { userId: 'bob', teamId: 'red' },
+          claims: {},
+        };
+        const prepared = yield* prepareDownFacts({
+          actor: newest,
+          original: newerFacts,
+          originalAccess: newerAccess,
+          receivingActorVersion: 1,
+        });
+        const wire = Schema.fromJsonString(Schema.NullOr(DownFactsSchema));
+        const restored = Schema.decodeUnknownSync(wire)(
+          Schema.encodeSync(wire)(prepared),
+        );
+        expect(restored?.access?.note).toEqual({ value: null });
+        expect(restored?.access?.legacyDesk).toBeNull();
+        expect(restored?.access).not.toHaveProperty('department');
+        const receiving = yield* receivingActorFacts({
+          actor: member,
+          fromVersion: 3,
+          original: newerFacts,
+          downFacts: restored,
+          contract: emptyTrash,
+          payload: {},
+        });
+        expect(receiving).toEqual({
+          actorClaims: original,
+          access: {
+            ...originalAccess,
+            legacyDesk: Unrecorded,
+            profile: { desk: 'B5' },
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    'checks recorded values and refinements beside unavailable fields',
+    () =>
+      Effect.gen(function* () {
+        const refined = upgradeActor({
+          from: next,
+          accessSchema: Schema.Struct({
+            ...next.accessSchema.fields,
+            note: Schema.NullOr(Schema.NonEmptyString),
+          }),
+          up: {
+            access: access => ({ ...access, note: '' }),
+          },
+          authorize: () => Effect.die('unused'),
+        });
+        const error = yield* Effect.exit(
+          adaptActorFacts({
+            newest: refined,
+            fromVersion: 1,
+            toVersion: 3,
+            original,
+            originalAccess,
+          }),
+        );
+        expect(error).toMatchObject({
+          _tag: 'Failure',
+          cause: {
+            reasons: [
+              {
+                _tag: 'Fail',
+                error: { code: 'actor-facts-adapter-output-invalid' },
+              },
+            ],
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    'rejects malformed source facts before an adapter can replace their values',
+    () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.exit(
+          adaptActorFacts({
+            newest,
+            fromVersion: 1,
+            toVersion: 3,
+            original,
+            originalAccess: { ...originalAccess, note: Unrecorded },
+          }),
+        );
+        expect(error).toMatchObject({
+          _tag: 'Failure',
+          cause: {
+            reasons: [{ _tag: 'Fail', error: { code: 'actor-facts-invalid' } }],
+          },
+        });
+      }),
+  );
+
+  it.effect(
+    'keeps explicit reverse refusal distinct from defective adapters',
+    () =>
+      Effect.gen(function* () {
+        const refuse = upgradeActor({
+          from: member,
+          down: { access: (): typeof DownAdapterRefused => DownAdapterRefused },
+        });
+        const refusal = yield* Effect.exit(
+          prepareDownFacts({
+            actor: refuse,
+            original,
+            originalAccess,
+            receivingActorVersion: 1,
+          }),
+        );
+        expect(refusal).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ _tag: 'Fail', error: DownAdapterRefused }] },
+        });
+
+        for (const { code, up } of [
+          { code: 'actor-facts-adapter-missing', up: {} },
+          {
+            code: 'actor-facts-adapter-output-invalid',
+            up: { access: () => ({ department: 42 }) },
+          },
+          {
+            code: 'actor-facts-adapter-failed',
+            up: {
+              access: () => {
+                throw new Error('conversion failed');
+              },
+            },
+          },
+        ]) {
+          const newest = Reflect.apply(upgradeActor, undefined, [
+            {
+              from: member,
+              accessSchema: nextAccessSchema,
+              authorize: () => Effect.die('unused'),
+              up,
+            },
+          ]);
+          const failure = yield* Effect.exit(
+            adaptActorFacts({
+              newest,
+              fromVersion: 1,
+              toVersion: 2,
+              original,
+              originalAccess,
+            }),
+          );
+          expect(failure).toMatchObject({
+            _tag: 'Failure',
+            cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
+          });
+        }
+      }),
+  );
 });

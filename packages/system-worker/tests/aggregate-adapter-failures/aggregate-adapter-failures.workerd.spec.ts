@@ -3318,7 +3318,10 @@ testAccountV2.each([
     name: 'adapter disagreement despite an unrecorded organization',
     row: {
       ...message,
-      claims: { claims: { role: 'legacy' }, identity: { accountId: 'Alice' } },
+      claims: {
+        ...message.claims,
+        identity: { accountId: 'Legacy-alice' },
+      },
     },
     code: 'command-payload-identity-mismatch',
   },
@@ -3372,17 +3375,28 @@ const latestMessage = {
 } as const;
 
 testAccountV1.each([
-  { badge: 'writer', result: { _tag: 'Success', success: 'alice' } },
+  {
+    badge: 'writer',
+    result: { _tag: 'Success', success: 'alice' },
+    operations: [
+      {
+        modelName: 'replayProbe',
+        operationName: 'create',
+        resourceId: 'rpl_message_alice',
+      },
+    ],
+  },
   {
     badge: 'unknown',
     result: {
       _tag: 'Failure',
       failure: { code: 'aggregate-contract-unsupported' },
     },
+    operations: [],
   },
 ])(
   'adapts Team facts and payload down in the V2 source release ($badge)',
-  async ({ badge, result }) => {
+  async ({ badge, result, operations }) => {
     const row = {
       ...latestMessage,
       claims: { ...latestMessage.claims, claims: { badge } },
@@ -3409,7 +3423,7 @@ testAccountV1.each([
       );
       expect(evaluated).toMatchObject({
         ...row,
-        operations: [],
+        operations,
         outcome: result,
       });
     });
@@ -3483,14 +3497,18 @@ testAccountV1(
 );
 
 testAccountV2.each([
-  { role: 'legacy', consumer: 'protected organization binding' },
-  { role: 'guest', consumer: 'guard claim' },
+  {
+    accountId: 'legacy-alice',
+    role: 'writer',
+    consumer: 'protected organization binding',
+  },
+  { accountId: 'alice', role: 'guest', consumer: 'guard claim' },
 ])(
   'advances Team replay without operations for an unrecorded $consumer',
-  async ({ role }) => {
+  async ({ accountId, role }) => {
     const row = {
       ...message,
-      claims: { ...message.claims, claims: { role } },
+      claims: { identity: { accountId }, claims: { role } },
     };
     await runInDurableObject(await openAccountRepo(2), async instance => {
       const evaluated = await config.managedRuntime.runPromise(

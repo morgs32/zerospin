@@ -27,10 +27,17 @@ export const employeeV2 = upgradeActor({
     authenticate,
   },
   authorize,
-  up: ({ identity, claims }) => ({
-    identity: { employeeId: identity.userId, organizationId: Unrecorded },
-    claims: { team: claims.department, name: Unrecorded },
-  }),
+  up: {
+    identity: ({ userId }) => ({
+      employeeId: userId,
+      organizationId: Unrecorded,
+    }),
+    claims: ({ department }) => ({ team: department, name: Unrecorded }),
+  },
+  down: {
+    identity: ({ employeeId }) => ({ userId: employeeId }),
+    claims: ({ team }) => ({ department: team }),
+  },
   selections: {
     reservation: employeeV1.db.findMany(reservationV1, {
       where: { id: { eq: sql.placeholder('organizationId') } },

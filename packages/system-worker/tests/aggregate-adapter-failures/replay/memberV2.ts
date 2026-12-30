@@ -15,20 +15,25 @@ export const memberV2 = upgradeActor({
     authenticate,
   },
   authorize: () => authorize(),
-  up: ({ identity, claims }) => ({
-    identity: {
-      userId:
-        identity.accountId === Unrecorded
-          ? Unrecorded
-          : identity.accountId.toLowerCase(),
-      organizationId: claims.role === 'legacy' ? Unrecorded : 'staff',
+  up: {
+    identity: ({ accountId }) => {
+      const userId =
+        accountId === Unrecorded ? Unrecorded : accountId.toLowerCase();
+      // V1 used the legacy account namespace before recording organizations.
+      return {
+        userId,
+        organizationId:
+          userId === Unrecorded || userId.startsWith('legacy-')
+            ? Unrecorded
+            : 'staff',
+      };
     },
-    claims: { badge: claims.role === 'guest' ? Unrecorded : claims.role },
-  }),
-  down: ({ identity, claims }) => ({
-    identity: { accountId: identity.userId },
-    claims: { role: claims.badge === 'unknown' ? Unrecorded : claims.badge },
-  }),
+    claims: ({ role }) => ({ badge: role === 'guest' ? Unrecorded : role }),
+  },
+  down: {
+    identity: ({ userId }) => ({ accountId: userId }),
+    claims: ({ badge }) => ({ role: badge === 'unknown' ? Unrecorded : badge }),
+  },
   contracts: { sendMessage: sendMessageV2 },
   guards: {
     sendMessage: ({ claims }) =>
