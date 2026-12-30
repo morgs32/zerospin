@@ -238,6 +238,18 @@ const replayOriginalRelease = serviceRelease(
   'reservationsV1',
 );
 const replayReleases = [replayOriginalRelease, replayParallelRelease];
+const serviceReplayLifecycleV1 = serviceRelease(
+  'reservations',
+  1,
+  '../service-replay/reservationsV1.ts',
+  'reservationsV1',
+);
+const serviceReplayLifecycleReleases = [
+  { ...serviceReplayLifecycleV1, retained: true },
+  { ...replayParallelRelease, retained: true },
+  serviceRelease('reservations', 3, 'reservationsV3.ts', 'reservationsV3'),
+  serviceRelease('reservations', 4, 'reservationsV4.ts', 'reservationsV4'),
+] satisfies readonly IFixtureRelease[];
 const lifecycleService = serviceRelease(
   'reservations',
   1,
@@ -471,6 +483,10 @@ const fixturePlacements: Readonly<
   'service-replay-historical': {
     releases: replayReleases,
     runner: replayParallelRelease.release,
+  },
+  'service-replay-lifecycle': {
+    releases: serviceReplayLifecycleReleases,
+    runner: serviceReplayLifecycleV1.release,
   },
   'service-materialization': {
     releases: [materializationRelease],
@@ -951,12 +967,20 @@ async function makeFixturePlacement(
   const ownerBindings = Object.fromEntries(
     owners.map(({ binding, name }) => [binding, name]),
   );
+  const aggregateRestoreOwner =
+    project === 'aggregate-time'
+      ? ownerBindings[
+          getOwnerReleaseBindingName(aggregateTimeRelease(1).release)
+        ]
+      : undefined;
   const ownerReleases = owners.map(owner => ({
     release: owner.release,
     versionId: owner.name,
     specHash: owner.spec.hash,
   }));
-  const snapshot = JSON.stringify({ spec, ownerReleases });
+  const servingSpec =
+    project === 'service-replay-lifecycle' ? (olderSpec ?? spec) : spec;
+  const snapshot = JSON.stringify({ spec: servingSpec, ownerReleases });
   const fileSessions =
     project === 'team-chatroom-http' ? makeClerkTestSessions() : undefined;
   const teamFiles =
@@ -1023,11 +1047,20 @@ async function makeFixturePlacement(
 
       ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
       ZEROSPIN_SYSTEM_NAME: system.systemName,
-      ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
+      ZEROSPIN_SYSTEM_SPEC_HASH: servingSpec.hash,
       ZEROSPIN_VERSION_METADATA: { id: systemName },
     },
     durableObjects: {
       ...rootNamespaces,
+      ...(aggregateRestoreOwner === undefined
+        ? {}
+        : {
+            AGGREGATE_TIME_RESTORE_REPO: {
+              ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+              className: 'RestoredAggregateTimeRepo',
+              scriptName: aggregateRestoreOwner,
+            },
+          }),
       ...(externalDeliveryOlder !== undefined
         ? {
             EXTERNAL_DELIVERY_V1_REPO: {
@@ -1239,7 +1272,52 @@ async function makeFixturePlacement(
         if (owner === timedTeam) {
           contents += `\nexport { TeamClock } from ${JSON.stringify(resolve(dirname(configPath), 'TeamClock.ts'))};`;
         }
+        if (owner.name === aggregateRestoreOwner) {
+          contents += `
+            export class RestoredAggregateTimeRepo extends AggregateVersionRepo {}
+            export class AggregateTimeOriginalRepo extends AggregateVersionRepo {
+              async deliverCommands(commands) {
+                const reply = await super.deliverCommands(commands);
+                if (
+                  this.key.aggregateId === 'acc_actor_trace' &&
+                  reply.result._tag === 'Success' &&
+                  reply.result.success[0]?.kind === 'actor' &&
+                  reply.result.success[0]?.commandName === 'reserveBatch' &&
+                  !this.ctx.storage.kv.get('trace-lost-original-reply')
+                ) {
+                  this.ctx.storage.kv.put('trace-lost-original-reply', true);
+                  return {
+                    ...reply,
+                    result: {
+                      _tag: 'Failure',
+                      failure: {
+                        _tag: 'ZerospinError',
+                        code: 'outbox-delivery-unavailable',
+                        message: 'Lost the original Aggregate execution reply',
+                        status: null,
+                        extra: null,
+                      },
+                    },
+                  };
+                }
+                return reply;
+              }
+            }
+          `;
+        }
         const options = ownerOptions(owner);
+        if (owner.name === aggregateRestoreOwner) {
+          Object.assign(options.durableObjects, {
+            AGGREGATE_VERSION_REPO: {
+              ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+              className: 'AggregateTimeOriginalRepo',
+            },
+            AGGREGATE_TIME_RESTORE_REPO: {
+              ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+              className: 'RestoredAggregateTimeRepo',
+            },
+          });
+        }
         const holdUsernameReply =
           project === 'service-external-delivery-disconnect' &&
           'serviceName' in owner.release &&
@@ -1379,7 +1457,9 @@ async function makeFixturePlacement(
             ? `export { SelectionSystemRepo as SystemRepo } from ${selectionFaults};`
             : project === 'service-actor-connections'
               ? `export { ActorConnectionTestSystemRepo as SystemRepo } from ${JSON.stringify(actorConnectionWorkers)};`
-              : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,
+              : project === 'service-replay-lifecycle'
+                ? serviceReplayLifecycleCatalog(ownerReleases)
+                : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'profile-recovery'
           ? `export { ProfileAggregateChain as AggregateChain } from ${selectionFaults};`
           : project === 'agent-node-aggregate'
@@ -1429,6 +1509,20 @@ async function makeFixturePlacement(
       TEAM_RESTORE_REPO: {
         ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
         className: 'RestoredTeamRepo',
+      },
+    });
+  }
+  if (project === 'service-replay-lifecycle') {
+    Object.assign(options.serviceBindings, ownerBindings);
+    // Reconstruct V1 against its retained history in a second, empty Repo.
+    Object.assign(options.durableObjects, {
+      SERVICE_REPLAY_LIFECYCLE_CATALOG: {
+        ...workerOptions.durableObjects.SYSTEM_REPO,
+        scriptName: systemName,
+      },
+      SERVICE_RECONSTRUCTED_REPO: {
+        ...workerOptions.durableObjects.SERVICE_VERSION_REPO,
+        className: 'ReconstructedServiceRepo',
       },
     });
   }
@@ -1537,6 +1631,11 @@ async function makeFixturePlacement(
       ...(project === 'team-chatroom-recovery'
         ? ['export class RestoredTeamRepo extends AggregateVersionRepo {}']
         : []),
+      ...(project === 'service-replay-lifecycle'
+        ? [
+            'export class ReconstructedServiceRepo extends ServiceVersionRepo {}',
+          ]
+        : []),
       ...(project === 'service-replay'
         ? [
             'class PausedEnqueueRepo extends ServiceVersionRepo { async enqueueInvocation() { throw new Error("Pause replay fixture assignment"); } }',
@@ -1547,6 +1646,27 @@ async function makeFixturePlacement(
     ].join('\n'),
     miniflare: { ...options, workers },
   };
+}
+
+function serviceReplayLifecycleCatalog(
+  ownerReleases: readonly Omit<IOwnerReleaseIdentity, 'systemId'>[],
+) {
+  return `
+    import { env as fixtureEnv, withEnv } from 'cloudflare:workers';
+    import { SystemRepo as Catalog } from ${JSON.stringify(resolve(systemWorker))};
+    const fixtureOwnerReleases = ${JSON.stringify(ownerReleases)};
+    export class SystemRepo extends Catalog {
+      async selectLifecycleSystem(spec) {
+        const accepted = await super.registerSystemSpec({ spec });
+        if (accepted.result._tag === 'Success') {
+          withEnv({ ...fixtureEnv, ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash }, () => {
+            configureFixtureSnapshot(JSON.stringify({ spec, ownerReleases: fixtureOwnerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));
+          });
+        }
+        return accepted;
+      }
+    }
+  `;
 }
 
 function agentFixtureCatalog(
