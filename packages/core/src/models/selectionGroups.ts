@@ -4,7 +4,7 @@ import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
-import { makeQueryDbVersion } from './make/makeQueryDbVersion.ts';
+import { makeResolvedQueryDb } from './make/makeQueryDbVersion.ts';
 import { selectionCommandName } from './selectionInput.ts';
 import type { ISubscriptionGroups } from './selectionModels.ts';
 import type { IAnyModels } from './types.ts';
@@ -58,25 +58,39 @@ export function needsSelectionActor(
 }
 
 /** Preserve authored grants and add unrestricted access to the subscribed rows. */
-export function selectionActorProps(props: {
-  system:
-    | IAnyAggregateRelease['actors'][string]
-    | IAnyServiceRelease['actors'][string]
-    | undefined;
-  version: number;
-  previousVersion: number | undefined;
-  selected: IAnyModels;
-  generated: IAnyContracts;
-}) {
-  const { system, version, selected, generated } = props;
-  const db = makeQueryDbVersion({
+export function selectionActorProps(
+  props: {
+    system:
+      | IAnyAggregateRelease['actors'][string]
+      | IAnyServiceRelease['actors'][string]
+      | undefined;
+    version: number;
+    previousVersion: number | undefined;
+    generated: IAnyContracts;
+  } & (
+    | { serviceModels: IAnyModels; aggregateModels?: never }
+    | { aggregateModels: IAnyModels; serviceModels?: never }
+  ),
+) {
+  const {
+    system,
+    version,
+    previousVersion,
+    serviceModels,
+    aggregateModels,
+    generated,
+  } = props;
+  const selected = serviceModels ?? aggregateModels;
+  const db = makeResolvedQueryDb({
     models: { ...system?.db.models, ...selected },
+    serviceModels,
+    aggregateModels,
   });
   return {
     version:
-      props.previousVersion === undefined
+      previousVersion === undefined
         ? (system?.version ?? version)
-        : Math.max(version, system?.version ?? 0, props.previousVersion + 1),
+        : Math.max(version, system?.version ?? 0, previousVersion + 1),
     db,
     selections: {
       ...mapValues(selected, model => db.findMany(model)),

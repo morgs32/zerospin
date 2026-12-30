@@ -15,7 +15,10 @@ import {
 import { validateActorModels } from '../../../declaration/validateActorModels.ts';
 import { assertValidModels } from '../../../models/assertValidModels.ts';
 import { assertSelectionQueryModels } from '../../../models/makeSelection.ts';
-import { visibleModels } from '../../../models/selectionModels.ts';
+import {
+  resolveModels,
+  type IModelSources,
+} from '../../../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { IAnyServiceActorRelease } from '../../../serviceActor/types.ts';
 import type { ISystem } from '../../types.ts';
@@ -27,15 +30,18 @@ export function validateDeclarationMetadata(system: ISystem): void {
 
   const validateActor = (
     actor: IAnyAggregateActorRelease | IAnyServiceActorRelease,
+    sources: IModelSources,
   ): void => {
-    if (actors.has(actor)) return;
-    actors.add(actor);
     const exposedModels = actor.exposedModels ?? {};
+    // An Actor can be reused in a release that subscribes to a previously owned model.
     validateActorModels({
       actorName: actor.name,
       exposedModels,
       canonicalModels: actor.db.models,
+      ...sources,
     });
+    if (actors.has(actor)) return;
+    actors.add(actor);
     mapValues(exposedModels, (model, name) => {
       if (
         actor.kind === 'aggregate' &&
@@ -77,7 +83,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
     if (releases.has(release)) return;
     releases.add(release);
     const { contracts } = release;
-    const models = visibleModels(release);
+    const { models, ...sources } = resolveModels(release);
     const validateGrants = (
       grants: IAnyContracts,
       grantContext: string,
@@ -110,11 +116,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
         false,
       ),
     );
-    assertValidModels({
-      models: release.models,
-      subscriptions: release.subscriptions,
-      context,
-    });
+    assertValidModels({ models, ...sources, context });
     validateContractExternalOperations({ contracts, context });
     mapValues(contracts, (contract, contractName) => {
       if (contractName !== contract.commandName) {
@@ -128,7 +130,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
       if (actorName !== actor.name) {
         throw new Error(`Actor key ${actorName} must match ${actor.name}`);
       }
-      validateActor(actor);
+      validateActor(actor, sources);
       mapValues(actor.db.models, (model, modelName) => {
         if (models[modelName] !== model) {
           throw new Error(

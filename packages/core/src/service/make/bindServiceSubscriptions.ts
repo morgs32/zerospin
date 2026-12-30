@@ -86,7 +86,7 @@ export function bindServiceSubscriptions(props: {
               system,
               version,
               previousVersion: previous?.actors.system?.version,
-              selected,
+              aggregateModels: selected,
               generated,
             }),
             system,

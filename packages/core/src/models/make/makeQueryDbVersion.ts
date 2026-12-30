@@ -699,12 +699,15 @@ export function makeQueryDbVersion<
   readonly serviceModels?: never;
 }): IQueryDbVersion<IVisibleModels<M, SOURCES>>;
 export function makeQueryDbVersion(props: IModelDeclarations): unknown {
-  const { models: owned, subscriptions } = props;
-  const {
-    models: declaredModels,
-    aggregateModels,
-    serviceModels,
-  } = resolveModels({ models: owned, subscriptions });
+  const { models, subscriptions } = props;
+  return makeResolvedQueryDb(resolveModels({ models, subscriptions }));
+}
+
+/** Generated System Actors already have the source models selected by their release. */
+export function makeResolvedQueryDb(
+  props: IModelSources & { models: IAnyModels },
+) {
+  const { models: declaredModels, aggregateModels, serviceModels } = props;
   const models = Object.isFrozen(declaredModels)
     ? declaredModels
     : Object.freeze({ ...declaredModels });

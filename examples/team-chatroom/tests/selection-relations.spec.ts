@@ -48,13 +48,69 @@ it('keeps the inverse attachments relation on Files', () => {
   );
 });
 
-it('rejects an Actor that joined local messages to Files before composition', () => {
-  const archive = server.makeService({
-    definition: files,
+const archive = server.makeService({
+  definition: files,
+  version: 1,
+  models: { message, messageAttachment },
+  actors: { attachments },
+});
+const localMessage = sdk.makeModel({
+  definition: sdk.defineModel({ name: 'message', abbreviation: 'lmg' }),
+  version: 1,
+  attributes: { body: sdk.primitives.text() },
+  indexes: [],
+});
+const models = { message: localMessage };
+
+it('augments the System Actor without binding Files to an unrelated local message', () => {
+  const ownerDb = sdk.makeQueryDbVersion({ models });
+  const system = server.makeActor({
+    definition: server.defineAggregateActor({ name: 'system' }),
     version: 1,
-    models: { message, messageAttachment },
-    actors: { attachments },
+    db: ownerDb,
+    selections: { message: ownerDb.findMany(localMessage) },
   });
+  const organization = server.makeAggregate({
+    definition: sdk.defineAggregate({ name: 'organization' }),
+    version: 1,
+    models,
+    actors: { system },
+    subscriptions,
+  });
+  expect(organization.actors.system.db.models.message).toBe(localMessage);
+  expect(organization.actors.system.db.serviceModels?.messageAttachment).toBe(
+    messageAttachment,
+  );
+});
+
+it('lets an Actor expose the local message alongside an unrelated Files attachment', () => {
+  const readerDb = sdk.makeQueryDbVersion({ models, subscriptions });
+  const reader = server.makeActor({
+    definition: server.defineAggregateActor({ name: 'reader' }),
+    version: 1,
+    db: readerDb,
+    exposedModels: { message: localMessage, messageAttachment },
+    selections: {
+      message: readerDb.findMany(localMessage),
+      messageAttachment: readerDb.findMany(messageAttachment),
+    },
+  });
+  const organization = server.makeAggregate({
+    definition: sdk.defineAggregate({ name: 'organization' }),
+    version: 1,
+    models,
+    actors: { reader },
+    subscriptions,
+  });
+  const system = server.makeSystem({
+    name: 'chatroom',
+    aggregates: { organization: { releases: { 1: organization } } },
+    services: { files: { releases: { 1: archive } } },
+  });
+  expect(system.aggregates.organization.releases[1].actors.reader).toBe(reader);
+});
+
+it('rejects an Actor that joined local messages to Files before composition', () => {
   const reader = server.makeActor({
     definition: server.defineAggregateActor({ name: 'reader' }),
     version: 1,

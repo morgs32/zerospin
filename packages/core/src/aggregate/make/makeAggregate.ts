@@ -426,7 +426,7 @@ function constructAggregate(
             system,
             version,
             previousVersion: previous?.actors.system?.version,
-            selected,
+            serviceModels: selected,
             generated,
           }),
           system,
