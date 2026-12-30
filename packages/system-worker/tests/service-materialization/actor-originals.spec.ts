@@ -5,6 +5,7 @@ import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/make
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { sha256 } from '@zerospin/core/utils/sha256';
+import { encodeError, makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import { executeCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/executeCommand/executeCommand';
 import { readEvaluatedCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/readEvaluatedCommand';
@@ -15,6 +16,7 @@ import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersi
 import { env } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
+import * as Fiber from 'effect/Fiber';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import * as Semaphore from 'effect/Semaphore';
@@ -229,6 +231,31 @@ describe('Service original execution', () => {
           },
         });
         recordOriginalCommandOutcomeTx(chain, [1], [denied], key);
+
+        // One delivery waits on the predecessor while another commits it and the original.
+        const last = { ...third, outcome: null };
+        const catchingUp = Promise.withResolvers<number>();
+        const finishCatchup = Promise.withResolvers<void>();
+        const catchupFailure = yield* encodeError(
+          makeZerospinError('service-execution-gap'),
+        );
+        const racing = yield* Effect.forkChild(
+          executeCommand({
+            ...props,
+            command: last,
+            replayThrough: async index => {
+              catchingUp.resolve(index);
+              await finishCatchup.promise;
+              return {
+                result: { _tag: 'Failure', failure: catchupFailure },
+                telemetry: emptyTelemetryBatch(),
+              };
+            },
+          }),
+        );
+        expect(yield* Effect.promise(() => catchingUp.promise)).toBe(2);
+        expect(head().serviceIndex).toBe(1);
+
         role = 'reader';
         const refused = yield* executeCommand({ ...props, command: next });
         expect(guardCalls).toEqual([
@@ -261,10 +288,15 @@ describe('Service original execution', () => {
             dispositionChainHash: refused.dispositionChainHash,
           },
         });
-        // Lose the successful reply. Re-delivery after revocation must not read or create twice.
         role = 'writer';
-        const last = { ...third, outcome: null };
         const committed = yield* executeCommand({ ...props, command: last });
+        expect(committed).toMatchObject({
+          ...third,
+          actorAccess: {
+            _tag: 'Authorized',
+            access: { role: 'writer', permissions: ['writer'] },
+          },
+        });
         expect(committed.outcome).toEqual({
           _tag: 'Success',
           success: null,
@@ -273,6 +305,9 @@ describe('Service original execution', () => {
         expect(committed.operations).toHaveLength(1);
         role = 'removed';
         yield* TestClock.adjust(100);
+        finishCatchup.resolve();
+        expect(yield* Fiber.join(racing)).toEqual(committed);
+        // Lose the successful reply. Re-delivery after revocation must not read or create twice.
         const recovered = yield* executeCommand({ ...props, command: last });
         expect(recovered).toEqual(committed);
         expect(readNamedAggregateApi).toHaveBeenCalledTimes(5);
@@ -298,6 +333,15 @@ describe('Service original execution', () => {
           (yield* readReplayCommandsPage(chain, key, { afterIndex: 0 })).rows,
         ).toHaveLength(2);
         recordOriginalCommandOutcomeTx(chain, [3], [recovered], key);
+        const actorOutbox = serviceChainDbConfig.schema.actorCommandOutbox;
+        const privateDeliveries = chain.select().from(actorOutbox).all();
+        expect(privateDeliveries.map(row => row.sourceIndex)).toEqual([
+          1, 2, 3,
+        ]);
+        recordOriginalCommandOutcomeTx(chain, [3], [recovered], key);
+        expect(chain.select().from(actorOutbox).all()).toEqual(
+          privateDeliveries,
+        );
         const admittedNext = chain.transaction(tx =>
           Effect.runSync(
             appendServiceCommand(tx, {
@@ -537,6 +581,24 @@ describe('Service original execution', () => {
         expect(yield* executeCommand({ ...props, command: last })).toEqual(
           committed,
         );
+        const materialized = head();
+        history = [denied, refused, { ...committed, id: denied.id }];
+        expect(
+          yield* Effect.exit(executeCommand({ ...props, command: last })),
+        ).toMatchObject({
+          cause: {
+            reasons: [{ error: { code: 'service-command-identity-mismatch' } }],
+          },
+        });
+        history = [denied, refused];
+        expect(
+          yield* Effect.exit(executeCommand({ ...props, command: last })),
+        ).toMatchObject({
+          cause: {
+            reasons: [{ error: { code: 'service-committed-result-missing' } }],
+          },
+        });
+        expect(head()).toEqual(materialized);
         expect(readNamedAggregateApi).toHaveBeenCalledTimes(5);
         expect(db.select().from(reservation.drizzleSchema).all()).toHaveLength(
           2,

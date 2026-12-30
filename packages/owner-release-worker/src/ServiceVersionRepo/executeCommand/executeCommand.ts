@@ -11,8 +11,10 @@ import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChain
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import { decodeAndValidateActorClaims } from '@zerospin/system-worker/ServiceVersionRepo/utils/decodeAndValidateActorClaims';
 import { env } from 'cloudflare:workers';
+import * as Cause from 'effect/Cause';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import type * as Semaphore from 'effect/Semaphore';
 
 import { materializeCommandTx } from '../materializeCommandTx.js';
@@ -118,11 +120,14 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
       yield* validateCommandIdentity(admitted, command, key);
     }
 
-    // Catch-up takes the same execution permit. Await it before entering
-    // the critical section and leave this pending position to the original.
-    yield* Effect.promise(() => replayThrough(command.serviceIndex - 1)).pipe(
-      Effect.flatMap(readRpcEnvelope),
-    );
+    // Catch-up takes the same execution permit. Keep its result until we can
+    // check whether another delivery committed this command while it ran.
+    const catchup = yield* Effect.promise(() =>
+      replayThrough(command.serviceIndex - 1),
+    ).pipe(Effect.flatMap(readRpcEnvelope), Effect.exit);
+    if (Exit.isFailure(catchup) && Cause.hasInterrupts(catchup.cause)) {
+      return yield* Effect.failCause(catchup.cause);
+    }
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();
 
     // 4 — Only a fresh original needs build selection. A missing execution
@@ -131,6 +136,8 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
       Effect.gen(function* () {
         const { serviceIndex } = readServiceMaterializationHead(db);
         if (command.serviceIndex <= serviceIndex) return;
+        if (Exit.isFailure(catchup))
+          return yield* Effect.failCause(catchup.cause);
         if (command.serviceIndex !== serviceIndex + 1) {
           return yield* makeZerospinError('service-execution-gap');
         }

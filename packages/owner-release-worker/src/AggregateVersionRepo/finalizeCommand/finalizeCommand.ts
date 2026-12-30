@@ -12,8 +12,10 @@ import { readAggregateMaterializationHead } from '@zerospin/system-worker/Aggreg
 import { decodeAndValidateActorClaims } from '@zerospin/system-worker/AggregateVersionRepo/utils/decodeAndValidateActorClaims';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
+import * as Cause from 'effect/Cause';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
 
@@ -115,17 +117,23 @@ export const finalizeCommand = Effect.fn(
 
   // Catch-up takes the same execution permit. Await it before entering
   // the critical section and leave this pending position to the original.
-  yield* Effect.promise(() => replayThrough(command.aggregateIndex - 1)).pipe(
-    Effect.flatMap(readRpcEnvelope),
-  );
+  const catchup = yield* Effect.promise(() =>
+    replayThrough(command.aggregateIndex - 1),
+  ).pipe(Effect.flatMap(readRpcEnvelope), Effect.exit);
+  if (Exit.isFailure(catchup) && Cause.hasInterrupts(catchup.cause)) {
+    return yield* Effect.failCause(catchup.cause);
+  }
   const context: Context.Context<unknown> = yield* Effect.context<unknown>();
 
-  // 4 — Another delivery may have committed during catch-up. Only a fresh
-  // original needs current authority. An interrupted attempt must check again.
+  // 4 — Another delivery can commit while this catch-up is in flight, even
+  // if its reply fails. Only an uncommitted attempt needs successful catch-up
+  // and a fresh access check.
   const committed = yield* execution.withPermits(1)(
     Effect.gen(function* () {
       const { aggregateIndex } = readAggregateMaterializationHead(db);
       if (command.aggregateIndex <= aggregateIndex) return;
+      if (Exit.isFailure(catchup))
+        return yield* Effect.failCause(catchup.cause);
       if (command.aggregateIndex !== aggregateIndex + 1) {
         return yield* makeZerospinError('aggregate-execution-gap');
       }

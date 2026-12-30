@@ -464,36 +464,54 @@ it('returns the original recorded result when V2 evaluates the same position dif
     ).toBe('Success');
     const child = await openRepo(2);
     expect((await child.awaitStartup()).result._tag).toBe('Success');
-    const settled = await Effect.runPromise(
-      admitRecordedCommandFromServiceChain({
-        source: key,
-        delivery: {
-          sourceIndex: 1,
-          operationIndex: 0,
+    const delivery = {
+      source: key,
+      delivery: {
+        sourceIndex: 1,
+        operationIndex: 0,
+        command: {
+          type: 'service',
           command: {
-            type: 'service',
-            command: {
-              serviceName: key.serviceName,
-              serviceVersion: 1,
-              commandName: 'createReservation',
-              contractVersion: 1,
-              payload: JSON.stringify({
-                expiresAt: 60_000,
-                reservationId: 'rsv_recorded',
-              }),
-            },
+            serviceName: key.serviceName,
+            serviceVersion: 1,
+            commandName: 'createReservation',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              expiresAt: 60_000,
+              reservationId: 'rsv_recorded',
+            }),
           },
         },
-      }),
+      },
+    } as const;
+    const settled = await Effect.runPromise(
+      admitRecordedCommandFromServiceChain(delivery),
     );
     expect(settled).toMatchObject({
+      destinationIndex: 1,
       outcome: { _tag: 'Success', success: null },
     });
-    expect((await child.catchupCommands(1)).result._tag).toBe('Success');
-    const replay = await child.readEvaluatedCommand({ serviceIndex: 1 });
+    const position = { serviceIndex: 1 };
+    const original = (await source.executeCommand(position)).result;
+    expect(original).toMatchObject({
+      _tag: 'Success',
+      success: {
+        serviceVersion: 1,
+        outcome: { _tag: 'Success', success: null },
+      },
+    });
+
+    expect(
+      (await child.catchupCommands(position.serviceIndex)).result._tag,
+    ).toBe('Success');
+    const replay = await child.readEvaluatedCommand(position);
     expect(replay.result).toMatchObject({
       success: { outcome: { _tag: 'Success', success: 'evaluated-by-v2' } },
     });
+    expect((await source.executeCommand(position)).result).toEqual(original);
+    expect(
+      await Effect.runPromise(admitRecordedCommandFromServiceChain(delivery)),
+    ).toEqual(settled);
   } finally {
     select(active);
   }
