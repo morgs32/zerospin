@@ -6,6 +6,7 @@ import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeS
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import type { ServiceVersionRepo } from '@zerospin/owner-release-worker/ServiceVersionRepo/ServiceVersionRepo';
 import { makeSystemApi } from '@zerospin/sdk/server';
 import { advanceDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -64,7 +65,7 @@ declare global {
       EXTERNAL_DELIVERY_V1_CONTROL: Service<ExternalDeliveryControls>;
       EXTERNAL_DELIVERY_V2_CONTROL: Service<ExternalDeliveryControls>;
       EXTERNAL_DELIVERY_V1_REPO: DurableObjectNamespace<ExternalDeliveryRepo>;
-      PINNED_NEWER_SERVICE_REPO: IDORepoNamespaces['SERVICE_VERSION_REPO'];
+      PINNED_NEWER_SERVICE_REPO: DurableObjectNamespace<ServiceVersionRepo>;
       PINNED_OLDER_SERVICE_REPO: IDORepoNamespaces['SERVICE_VERSION_REPO'];
       PINNED_OLDER_SERVICE_VERSION_CHAIN: IDORepoNamespaces['SERVICE_VERSION_CHAIN'];
       PINNED_NEWER_SERVICE_VERSION_CHAIN: IDORepoNamespaces['SERVICE_VERSION_CHAIN'];
@@ -1915,7 +1916,7 @@ testPinnedReleases(
 );
 
 testPinnedReleases(
-  'rebuilds admitted command and external continuations after their declarations are withdrawn',
+  'cold rebuilds finalized Service history after both continuation declarations are withdrawn',
   async () => {
     using alarm = vi
       .spyOn(ServiceChain.prototype, 'onAlarm')
@@ -1931,6 +1932,7 @@ testPinnedReleases(
     const ownerReleases = listPinnedOwnerReleases();
     const v2 = { ...release, serviceVersion: 2 } as const;
     const blockedSource = 'replay-source-unavailable';
+    const blockedOriginals = 'pause-service-originals';
     const select = (spec: typeof older) => {
       env.ZEROSPIN_SYSTEM_SPEC_HASH = spec.hash;
       configureServingSystemSpec(JSON.stringify({ spec, ownerReleases }));
@@ -1960,7 +1962,7 @@ testPinnedReleases(
     const success = { _tag: 'Success' };
 
     try {
-      // Finalize the V1 parent with the recorded work still on ServiceChain.
+      // Finalize the original parent and both children with V1 alone enrolled.
       select(older);
       expect(
         (await systemRepo.registerSystemSpec({ spec: older })).result,
@@ -1974,42 +1976,9 @@ testPinnedReleases(
       expect((await chain.executeCommandsThrough(1)).result).toMatchObject(
         success,
       );
-      expect(
-        await runInDurableObject(chain, ({ db, schema }) =>
-          db
-            .select({ serviceVersion: schema.replaySubscribers.serviceVersion })
-            .from(schema.replaySubscribers)
-            .all(),
-        ),
-      ).toEqual([{ serviceVersion: 1 }]);
+      const parent = await readCommand(1);
+      expect(parent).toMatchObject({ ...parentCommand, outcome: success });
 
-      // Rebuild V2 through position 1 before admitting either private child.
-      select(current);
-      expect(
-        (await systemRepo.registerSystemSpec({ spec: current })).result,
-      ).toMatchObject(success);
-      expect(
-        (
-          await chain.enrollServiceReleases({
-            attemptId: crypto.randomUUID(),
-            acceptanceOrder: 1,
-            catalogOrder: 1,
-            releases: [{ version: 1 }, { version: 2, rebuildFrom: 1 }],
-          })
-        ).result,
-      ).toMatchObject(success);
-      expect((await newerRepo.awaitStartup()).result).toMatchObject(success);
-      await expect
-        .poll(() => newerHistory.getInputCheckpoint(), window)
-        .toMatchObject({ result: { success: { serviceIndex: 1 } } });
-      expect(
-        (await newerHistory.getEvaluatedCommand({ serviceIndex: 1 })).result,
-      ).toMatchObject({ success: { operations: [], outcome: success } });
-      expect(await readSettlements(newerRepo)).toEqual([]);
-      expect(await readCommand(2)).toBeNull();
-
-      // V1 can still settle the recorded work. V2 has no V1 replay adapter.
-      await env.PINNED_PROVIDER.put(blockedSource, '');
       alarm.mockRestore();
       await chain.onAlarm();
       await expect
@@ -2092,12 +2061,49 @@ testPinnedReleases(
       expect(providerCalls).toEqual([
         expect.stringMatching(/^provider\/rsv_withdrawn\/1\//),
       ]);
-      expect((await newerRepo.catchupCommands(3)).result).toMatchObject(
-        success,
+      expect(userAdmissions).toHaveBeenCalledTimes(1);
+      expect(await readCommand(4)).toBeNull();
+      expect(
+        await runInDurableObject(chain, ({ db, schema }) =>
+          db
+            .select({ serviceVersion: schema.replaySubscribers.serviceVersion })
+            .from(schema.replaySubscribers)
+            .all(),
+        ),
+      ).toEqual([{ serviceVersion: 1 }]);
+
+      // Catalog registration can activate V2, so block V1 before registering it.
+      await env.PINNED_PROVIDER.put(blockedOriginals, '');
+      await env.PINNED_PROVIDER.put(blockedSource, '');
+      select(current);
+      expect(
+        (await systemRepo.registerSystemSpec({ spec: current })).result,
+      ).toMatchObject(success);
+      expect(
+        (
+          await chain.enrollServiceReleases({
+            attemptId: crypto.randomUUID(),
+            acceptanceOrder: 1,
+            catalogOrder: 1,
+            releases: [{ version: 1 }, { version: 2, rebuildFrom: 1 }],
+          })
+        ).result,
+      ).toMatchObject(success);
+      expect((await newerRepo.awaitStartup()).result).toMatchObject(success);
+      expect(await getRepoRows(newerRepo, 'materializationHead')).toMatchObject(
+        [{ serviceIndex: 3 }],
       );
+      await newerRepo.onAlarm();
       await expect
         .poll(() => newerHistory.getInputCheckpoint(), window)
         .toMatchObject({ result: { success: { serviceIndex: 3 } } });
+      expect(
+        (await newerHistory.getEvaluatedCommand({ serviceIndex: 1 })).result,
+      ).toMatchObject({ success: { ...parent, operations: [] } });
+      expect(await readCommand(4)).toBeNull();
+      expect(await readOutbox()).toEqual([]);
+      expect(userAdmissions).toHaveBeenCalledTimes(1);
+      expect(await readProviderCalls()).toEqual(providerCalls);
       for (const [child, row] of [
         [commandChild, expectedRows[0]!],
         [externalChild, expectedRows[1]!],
@@ -2127,9 +2133,6 @@ testPinnedReleases(
         });
       }
       expect(await readSettlements(newerRepo)).toEqual(expectedRows);
-      expect(await getRepoRows(newerRepo, 'materializationHead')).toMatchObject(
-        [{ serviceIndex: 3 }],
-      );
 
       // The V2 parent can still run with its V1 extension withdrawn.
       const freshParent = await chain.admitDirectCommand({
@@ -2160,6 +2163,7 @@ testPinnedReleases(
     } finally {
       select(current);
       await env.PINNED_PROVIDER.delete(blockedSource);
+      await env.PINNED_PROVIDER.delete(blockedOriginals);
     }
   },
   20_000,

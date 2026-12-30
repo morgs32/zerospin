@@ -1944,6 +1944,7 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       release: olderRelease,
       host: olderHost,
       withOwnerFaults: true,
+      pauseServiceOriginals: true,
     }),
     bundlePinnedOwner({
       configPath,
@@ -2061,6 +2062,7 @@ async function bundlePinnedOwner({
   release,
   host,
   withOwnerFaults = false,
+  pauseServiceOriginals = false,
 }: {
   configPath: string;
   sourcePath: string;
@@ -2068,6 +2070,7 @@ async function bundlePinnedOwner({
   release: IOwnerRelease;
   host: Parameters<typeof makeOwnerReleaseEntrypoint>[0]['host'];
   withOwnerFaults?: boolean;
+  pauseServiceOriginals?: boolean;
 }) {
   const contents = makeOwnerReleaseEntrypoint({
     frameworkMain: resolve(
@@ -2079,6 +2082,7 @@ async function bundlePinnedOwner({
   });
   return bundleTestWorker({ contents }, configPath, undefined, {
     withOwnerFaults,
+    pauseServiceOriginals,
   });
 }
 
