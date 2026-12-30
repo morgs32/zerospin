@@ -598,6 +598,13 @@ const fixturePlacements: Readonly<
     releases: externalDeliveryReleases,
     runner: 'system',
   },
+  'service-external-delivery-payment': {
+    releases: [
+      serviceRelease('marketplace', 1, 'marketplaceV1.ts', 'marketplaceV1'),
+      serviceRelease('marketplace', 2, 'marketplaceV2.ts', 'marketplaceV2'),
+    ],
+    runner: 'system',
+  },
   'service-external-delivery-disconnect': {
     releases: externalDeliveryReleases,
     runner: 'system',
@@ -967,7 +974,9 @@ async function makeFixturePlacement(
     project === 'service-external-delivery' ||
     project === 'service-external-delivery-disconnect';
   const fixtureBuckets =
-    pauseServiceOriginals || externalDelivery
+    pauseServiceOriginals ||
+    externalDelivery ||
+    project === 'service-external-delivery-payment'
       ? ['BUCKET', 'PINNED_PROVIDER']
       : ['BUCKET'];
   const externalDeliveryTestWorkers = resolve(

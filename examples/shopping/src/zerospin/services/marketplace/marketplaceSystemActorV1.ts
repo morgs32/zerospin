@@ -2,6 +2,8 @@ import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 
 import { createProductV1 } from './contracts/createProduct/CreateProductV1';
+import { createTrackingLabelV1 } from './contracts/createTrackingLabelV1';
+import { updateTrackingInfoV1 } from './contracts/updateTrackingInfoV1';
 import { checkoutV1 } from './models/checkout/CheckoutV1';
 import { orderV1 } from './models/order/OrderV1';
 import { productV1 } from './models/product/ProductV1';
@@ -30,6 +32,8 @@ export const marketplaceSystemActorV1 = server.makeActor({
   },
   contracts: {
     createProduct: createProductV1,
+    createTrackingLabel: createTrackingLabelV1,
+    updateTrackingInfo: updateTrackingInfoV1,
     placeOrder,
     reservePromotion,
     releasePromotion,

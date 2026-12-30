@@ -1,16 +1,24 @@
 import { describe, expect, it } from '@effect/vitest';
+import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { marketplaceService } from '../src/zerospin/services/marketplace/marketplaceService.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
 import { checkoutV1 } from '../src/zerospin/services/marketplace/models/checkout/CheckoutV1.ts';
 import { orderV1 } from '../src/zerospin/services/marketplace/models/order/OrderV1.ts';
+import { product as productModel } from '../src/zerospin/services/marketplace/models/product/product.ts';
+import { productV1 } from '../src/zerospin/services/marketplace/models/product/ProductV1.ts';
 import { promotionCapacity } from '../src/zerospin/services/marketplace/promotionPolicy.ts';
+import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
+import { system } from '../src/zerospin/system.ts';
 
 import {
   addToCart,
@@ -19,6 +27,9 @@ import {
   checkout,
   checkoutHarness,
   createProduct,
+  makeCheckoutHarness,
+  marketplace,
+  marketplaceDb,
   positions,
   product,
   releasePromotion,
@@ -41,10 +52,91 @@ const submit = {
   },
   maximumTotal: 5000,
 } as const;
+const submitAttempt = {
+  cartId: submit.cartId,
+  submissionId: submit.submissionId,
+  attempt: {
+    items: submit.items,
+    promotion: submit.promotion,
+    maximumTotal: submit.maximumTotal,
+  },
+} as const;
+const placeOrder = { ...createProduct, commandName: 'placeOrder' } as const;
 const reservePromotion = {
   ...releasePromotion,
   commandName: 'reservePromotion',
 } as const;
+
+const retryPayment = {
+  ...marketplace,
+  kind: 'actor',
+  origin: 'session',
+  actorName: 'shopper',
+  actorVersion: 1,
+  contractVersion: 1,
+  commandName: 'retryPayment',
+  sessionName: 'marketplaceSession',
+  claims: {
+    identity: { userId: user.aggregateId },
+    claims: {},
+  },
+} as const;
+const firstDevice = { nodeId: 'node_one', sessionId: 'sesn_one' } as const;
+const secondDevice = { nodeId: 'node_two', sessionId: 'sesn_two' } as const;
+
+// The example catalog is read-only for shoppers. Give the fixture an admin price
+// edit that uses the same Marketplace transaction as an ordinary catalog command.
+const changeCatalogPrice = sdk.makeContract({
+  definition: sdk.defineServiceContract('changeCatalogPrice'),
+  version: 1,
+  payload: {
+    productId: sdk.modelId({ model: productModel }),
+    price: sdk.primitives.integer(),
+  },
+  operations: { updateProduct: productV1.operations.update },
+  program: ({ payload, operations }) =>
+    operations.updateProduct({
+      resourceId: payload.productId,
+      attributes: { price: payload.price },
+    }),
+});
+const pricingMarketplace = server.makeService({
+  definition: marketplaceService,
+  version: 1,
+  layer: ShoppingProvidersLive,
+  models: marketplaceServiceReleaseV1.models,
+  contracts: {
+    ...marketplaceServiceReleaseV1.contracts,
+    ...marketplaceServiceReleaseV1.scheduled,
+  },
+  extensions: marketplaceServiceReleaseV1.extensions,
+  external: marketplaceServiceReleaseV1.external,
+  actors: {
+    ...marketplaceServiceReleaseV1.actors,
+    system: server.makeActor({
+      definition: server.defineServiceActor({ name: 'system' }),
+      version: 1,
+      db: marketplaceServiceReleaseV1.actors.system.db,
+      selections: marketplaceServiceReleaseV1.actors.system.selections,
+      contracts: {
+        ...marketplaceServiceReleaseV1.actors.system.contracts,
+        changeCatalogPrice,
+      },
+    }),
+  },
+});
+const pricingCheckoutHarness = makeCheckoutHarness(
+  server.makeSystem({
+    name: system.name,
+    aggregates: system.aggregates,
+    services: {
+      marketplace: {
+        ...system.services.marketplace,
+        releases: { 1: pricingMarketplace },
+      },
+    },
+  }),
+);
 
 describe('Marketplace checkout', () => {
   it.effect.each([
@@ -95,7 +187,7 @@ describe('Marketplace checkout', () => {
           },
         });
         yield* push({ ...applyPromotion, ...positions[2], payload: selection });
-        yield* push({ ...checkout, ...positions[3], payload: submit });
+        yield* push({ ...checkout, ...positions[3], payload: submitAttempt });
         expect((yield* read).submissions).toMatchObject([
           { id: submit.submissionId },
         ]);
@@ -121,7 +213,7 @@ describe('Marketplace checkout', () => {
           {
             id: selection.reservationId,
             expiresAt: 600000,
-            status: state === 'placed' ? 'committed' : 'reserved',
+            status: state === 'placed' ? 'redeemed' : 'reserved',
           },
         ]);
         if (state === 'placed') {
@@ -130,7 +222,8 @@ describe('Marketplace checkout', () => {
               checkoutId: result.checkouts[0]?.id,
               items: [{ ...item, name: product.name, price }],
               userId: user.aggregateId,
-              paymentState: 'pending',
+              paymentState: 'paid',
+              paymentEvidence: { state: 'paid', total },
               reservationId: selection.reservationId,
               subtotal: price,
               discount,
@@ -167,7 +260,10 @@ describe('Marketplace checkout', () => {
         yield* push({
           ...checkout,
           ...positions[2],
-          payload: { ...submit, promotion: null },
+          payload: {
+            ...submitAttempt,
+            attempt: { ...submitAttempt.attempt, promotion: null },
+          },
         });
         yield* flush();
         const result = yield* read;
@@ -237,8 +333,11 @@ describe('Marketplace checkout', () => {
           ...checkout,
           ...positions[3],
           payload: {
-            ...submit,
-            promotion: { ...submit.promotion, reservationId },
+            ...submitAttempt,
+            attempt: {
+              ...submitAttempt.attempt,
+              promotion: { ...submit.promotion, reservationId },
+            },
           },
         });
         yield* flush();
@@ -287,7 +386,7 @@ describe('Marketplace checkout', () => {
         ]);
 
         yield* TestClock.adjust('10 minutes');
-        yield* push({ ...checkout, ...positions[3], payload: submit });
+        yield* push({ ...checkout, ...positions[3], payload: submitAttempt });
         yield* flush();
         const result = yield* read;
         const order = result.orders[0];
@@ -305,7 +404,7 @@ describe('Marketplace checkout', () => {
             }),
             expect.objectContaining({
               id: order?.reservationId,
-              status: 'committed',
+              status: 'redeemed',
             }),
           ]),
         );
@@ -343,7 +442,10 @@ describe('Marketplace checkout', () => {
         yield* push({
           ...checkout,
           ...positions[2],
-          payload: { ...submit, promotion: null },
+          payload: {
+            ...submitAttempt,
+            attempt: { ...submitAttempt.attempt, promotion: null },
+          },
         });
         const draining = yield* flush().pipe(Effect.forkChild);
         yield* Deferred.await(entered);
@@ -402,15 +504,18 @@ describe('Marketplace checkout', () => {
           payload: { ...cartItem, newCartItemId: 'cit_later' },
         });
         const later = {
-          ...submit,
+          ...submitAttempt,
           submissionId: 'csb_later',
-          items: [{ ...item, cartItemId: 'cit_later' }],
-          promotion: null,
+          attempt: {
+            ...submitAttempt.attempt,
+            items: [{ ...item, cartItemId: 'cit_later' }],
+            promotion: null,
+          },
         } as const;
         yield* push({ ...checkout, ...positions[4], payload: later });
         const stillPending = yield* read;
         expect(stillPending.submissions).toMatchObject([
-          { id: later.submissionId, batch: { items: later.items } },
+          { id: later.submissionId, batch: { items: later.attempt.items } },
         ]);
         expect(stillPending.orders).toEqual(committed.orders);
         expect(pay).toHaveBeenCalledTimes(1);
@@ -423,12 +528,543 @@ describe('Marketplace checkout', () => {
           expect.arrayContaining([
             expect.objectContaining({
               submissionId: later.submissionId,
-              items: later.items,
+              items: later.attempt.items,
             }),
           ]),
         );
         expect(settled.orders).toHaveLength(2);
         expect(pay).toHaveBeenCalledTimes(2);
+      }),
+  );
+});
+
+describe('Marketplace payment', () => {
+  it.effect.each([
+    {
+      timing: 'before',
+      delay: '6 minutes',
+      status: 'reserved',
+      sameHold: true,
+    },
+    { timing: 'at', delay: '10 minutes', status: 'expired', sameHold: false },
+  ] as const)(
+    'settles a decline $timing expiry and retries at the original agreed amount',
+    ({ delay, status, sameHold }) =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay, systemApi } =
+          yield* pricingCheckoutHarness;
+        const provider = pay.getMockImplementation()!;
+        const entered = yield* Deferred.make<void>();
+        const respond = yield* Deferred.make<void>();
+        pay.mockImplementationOnce(input =>
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(respond)),
+            Effect.andThen(provider(input)),
+            Effect.map(evidence => ({
+              ...evidence,
+              state: 'declined' as const,
+            })),
+          ),
+        );
+
+        yield* push({
+          ...createProduct,
+          id: 'cmd_product',
+          payload: { ...product, description: 'Cotton', price: 9000 },
+        });
+        yield* push({
+          ...reservePromotion,
+          id: 'cmd_hold',
+          payload: { ...selection, userId: user.aggregateId },
+        });
+        yield* push({
+          ...placeOrder,
+          id: 'cmd_place',
+          payload: { ...submit, userId: user.aggregateId },
+        });
+        const draining = yield* flush().pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* TestClock.adjust(delay);
+        const inFlight = yield* read;
+        expect(inFlight.orders).toMatchObject([
+          { paymentState: 'pending', declineId: null },
+        ]);
+        expect(inFlight.reservations).toMatchObject([
+          { status: 'committed', expiresAt: 600000 },
+        ]);
+
+        yield* Deferred.succeed(respond, undefined);
+        yield* Fiber.join(draining);
+        const declined = yield* read;
+        const [order] = declined.orders;
+        if (!order?.declineId) {
+          expect.fail('Payment did not record a decline ID.');
+        }
+        expect(order).toMatchObject({
+          paymentState: 'declined',
+          total: 4500,
+          paymentEvidence: {
+            state: 'declined',
+            key: order.paymentKey,
+            total: 4500,
+          },
+        });
+        expect(order.declineId).toMatch(/^cmd_marketplace_/);
+        expect(declined.reservations).toMatchObject([
+          { status, expiresAt: 600000 },
+        ]);
+        expect(declined.checkouts).toMatchObject([{ state: 'placed' }]);
+        yield* push({
+          ...createProduct,
+          commandName: 'changeCatalogPrice',
+          id: 'cmd_reprice',
+          payload: { productId: product.id, price: 12000 },
+        });
+        expect(
+          yield* systemApi.executeServiceQuery({
+            ...marketplace,
+            query: marketplaceDb.findFirst(productV1, {
+              where: { id: { eq: product.id } },
+            }),
+          }),
+        ).toMatchObject({ price: 12000 });
+
+        const retry = {
+          ...retryPayment,
+          ...firstDevice,
+          ...positions[1],
+          payload: {
+            userId: user.aggregateId,
+            orderId: order.id,
+            retryOf: order.declineId,
+          },
+        } as const;
+        yield* push(retry);
+        const queued = yield* read;
+        const [pending] = queued.orders;
+        expect(pending).toMatchObject({
+          id: order.id,
+          paymentState: 'pending',
+          declineId: null,
+          total: 4500,
+          paymentEvidence: null,
+        });
+        expect(pending?.paymentKey).not.toBe(order.paymentKey);
+        expect(pending?.reservationId === order.reservationId).toBe(sameHold);
+        expect(pay).toHaveBeenCalledTimes(1);
+
+        yield* flush();
+        const paid = yield* read;
+        expect(paid.orders).toMatchObject([
+          {
+            id: order.id,
+            paymentState: 'paid',
+            total: 4500,
+            items: order.items,
+          },
+        ]);
+        expect(
+          paid.reservations.filter(row => row.status === 'redeemed'),
+        ).toMatchObject([
+          { id: pending?.reservationId, expiresAt: sameHold ? 600000 : null },
+        ]);
+        expect(pay.mock.calls).toEqual([
+          [{ key: order.paymentKey, total: 4500 }],
+          [{ key: pending?.paymentKey, total: 4500 }],
+        ]);
+        yield* push(retry);
+        yield* flush();
+        expect(yield* read).toEqual(paid);
+        expect(pay).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  it.effect(
+    'uses only the latest decline across devices and enforces verified ownership',
+    () =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        const provider = pay.getMockImplementation()!;
+        const decline = (input: Parameters<typeof pay>[0]) =>
+          provider(input).pipe(
+            Effect.map(evidence => ({
+              ...evidence,
+              state: 'declined' as const,
+            })),
+          );
+        pay.mockImplementationOnce(decline).mockImplementationOnce(decline);
+        yield* push({
+          ...createProduct,
+          id: 'cmd_product',
+          payload: { ...product, description: 'Cotton' },
+        });
+        yield* push({
+          ...placeOrder,
+          id: 'cmd_place',
+          payload: { ...submit, promotion: null, userId: user.aggregateId },
+        });
+        yield* flush();
+        const [original] = (yield* read).orders;
+        if (!original?.declineId) {
+          expect.fail('Payment did not record a decline ID.');
+        }
+
+        // Both devices retain the first decision before either reconnects.
+        const payload = {
+          userId: user.aggregateId,
+          orderId: original.id,
+          retryOf: original.declineId,
+        };
+        const retryOne = {
+          ...retryPayment,
+          ...firstDevice,
+          ...positions[1],
+          payload,
+        };
+        const retryTwo = {
+          ...retryPayment,
+          ...secondDevice,
+          ...positions[1],
+          id: 'cmd_other_device',
+          payload,
+        } as const;
+        yield* push(retryOne);
+        yield* flush();
+        const [current] = (yield* read).orders;
+        if (!current?.declineId) {
+          expect.fail('Retry did not record a new decline ID.');
+        }
+        expect(current.declineId).not.toBe(original.declineId);
+        const refused = yield* Effect.exit(push(retryTwo));
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'payment-decline-not-current' },
+        });
+
+        const foreign = yield* Effect.exit(
+          push({
+            ...retryTwo,
+            ...positions[2],
+            claims: {
+              ...retryPayment.claims,
+              identity: { userId: 'user_other' },
+            },
+            payload: {
+              ...payload,
+              userId: 'user_other',
+              retryOf: current.declineId,
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(foreign)).toMatchObject({
+          value: { code: 'payment-order-unavailable' },
+        });
+        yield* flush();
+        expect((yield* read).orders).toEqual([current]);
+        expect(pay).toHaveBeenCalledTimes(2);
+
+        yield* push({
+          ...retryOne,
+          ...positions[3],
+          payload: { ...payload, retryOf: current.declineId },
+        });
+        yield* flush();
+        const [paid] = (yield* read).orders;
+        expect(paid).toMatchObject({
+          id: original.id,
+          paymentState: 'paid',
+          declineId: null,
+        });
+        expect(
+          new Set(pay.mock.calls.map(([request]) => request.key)).size,
+        ).toBe(3);
+        expect(pay.mock.calls.map(([request]) => request.total)).toEqual([
+          2001, 2001, 2001,
+        ]);
+      }),
+  );
+
+  it.effect(
+    'cannot settle the new request with a paid response for the previous attempt',
+    () =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        const provider = pay.getMockImplementation()!;
+        pay.mockImplementationOnce(input =>
+          provider(input).pipe(
+            Effect.map(evidence => ({
+              ...evidence,
+              state: 'declined' as const,
+            })),
+          ),
+        );
+        yield* push({
+          ...createProduct,
+          id: 'cmd_product',
+          payload: { ...product, description: 'Cotton' },
+        });
+        yield* push({
+          ...reservePromotion,
+          id: 'cmd_hold',
+          payload: { ...selection, userId: user.aggregateId },
+        });
+        yield* push({
+          ...placeOrder,
+          id: 'cmd_place',
+          payload: { ...submit, userId: user.aggregateId },
+        });
+        yield* flush();
+        const [order] = (yield* read).orders;
+        if (!order?.declineId) expect.fail('Expected the current decline.');
+        pay.mockImplementationOnce(({ total }) =>
+          provider({ key: order.paymentKey, total }),
+        );
+        yield* push({
+          ...retryPayment,
+          ...firstDevice,
+          ...positions[1],
+          payload: {
+            userId: user.aggregateId,
+            orderId: order.id,
+            retryOf: order.declineId,
+          },
+        });
+        yield* flush();
+        const result = yield* read;
+        const [current] = result.orders;
+        expect(current?.paymentKey).not.toBe(order.paymentKey);
+        expect(current).toMatchObject({
+          id: order.id,
+          paymentState: 'reconciliation-required',
+          declineId: null,
+          paymentEvidence: null,
+        });
+        expect(result.reservations).toMatchObject([
+          { id: order.reservationId, status: 'committed' },
+        ]);
+        expect(pay.mock.calls).toEqual([
+          [{ key: order.paymentKey, total: 1001 }],
+          [{ key: current?.paymentKey, total: 1001 }],
+        ]);
+      }),
+  );
+
+  it.effect.each([
+    { name: 'wrong amount', alter: { total: 999 } },
+    { name: 'blank evidence', alter: { evidence: '' } },
+  ])(
+    'retains the commitment after $name even when the hold expires',
+    ({ alter }) =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        const provider = pay.getMockImplementation()!;
+        pay.mockImplementationOnce(input =>
+          provider(input).pipe(
+            Effect.map(evidence => ({ ...evidence, ...alter })),
+          ),
+        );
+        yield* push({
+          ...createProduct,
+          id: 'cmd_product',
+          payload: { ...product, description: 'Cotton' },
+        });
+        yield* push({
+          ...reservePromotion,
+          id: 'cmd_hold',
+          payload: { ...selection, userId: user.aggregateId },
+        });
+        const placement = {
+          ...placeOrder,
+          id: 'cmd_place',
+          payload: { ...submit, userId: user.aggregateId },
+        } as const;
+        yield* push(placement);
+        yield* flush();
+        yield* TestClock.adjust('10 minutes');
+        yield* push(placement);
+        yield* flush();
+        const uncertain = yield* read;
+        const [order] = uncertain.orders;
+        if (!order) expect.fail('Placement did not create an Order.');
+        expect(order).toMatchObject({
+          paymentState: 'reconciliation-required',
+          declineId: null,
+          paymentEvidence: null,
+        });
+        expect(uncertain.reservations).toMatchObject([
+          {
+            id: selection.reservationId,
+            status: 'committed',
+            expiresAt: 600000,
+          },
+        ]);
+        const refusal = yield* Effect.exit(
+          push({
+            ...retryPayment,
+            ...firstDevice,
+            ...positions[1],
+            payload: {
+              userId: user.aggregateId,
+              orderId: order.id,
+              retryOf: 'cmd_guessed',
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(refusal)).toMatchObject({
+          value: { code: 'payment-decline-not-current' },
+        });
+        yield* flush();
+        expect(yield* read).toEqual(uncertain);
+        expect(pay).toHaveBeenCalledExactlyOnceWith({
+          key: order.paymentKey,
+          total: 1001,
+        });
+      }),
+  );
+
+  it.effect.each(['redeem', 'cancel'] as const)(
+    'serializes the last promotion use and can %s after another shopper competes for it',
+    mode =>
+      Effect.gen(function* () {
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        const originalHold = { ...selection, userId: user.aggregateId };
+        const other = {
+          ...submit,
+          userId: 'user_other',
+          cartId: 'crt_other',
+          submissionId: 'csb_other',
+          promotion: { ...submit.promotion, reservationId: null },
+        } as const;
+        yield* push({
+          ...createProduct,
+          id: 'cmd_product',
+          payload: { ...product, description: 'Cotton' },
+        });
+        if (mode === 'cancel') {
+          const provider = pay.getMockImplementation()!;
+          pay.mockImplementationOnce(input =>
+            provider(input).pipe(
+              Effect.map(evidence => ({
+                ...evidence,
+                state: 'declined' as const,
+              })),
+            ),
+          );
+          yield* push({
+            ...reservePromotion,
+            id: 'cmd_hold',
+            payload: originalHold,
+          });
+          yield* push({
+            ...placeOrder,
+            id: 'cmd_place',
+            payload: { ...submit, userId: user.aggregateId },
+          });
+          yield* flush();
+          yield* TestClock.adjust('10 minutes');
+          yield* flush();
+          expect((yield* read).orders).toMatchObject([
+            { paymentState: 'declined' },
+          ]);
+        }
+        for (let index = 0; index < promotionCapacity - 1; index++) {
+          yield* push({
+            ...reservePromotion,
+            id: `cmd_reserve_${index}`,
+            payload: {
+              ...selection,
+              cartId: `crt_holder_${index}`,
+              userId: `user_holder_${index}`,
+              reservationId: `prv_holder_${index}`,
+            },
+          });
+        }
+
+        if (mode === 'redeem') {
+          const provider = pay.getMockImplementation()!;
+          const entered = yield* Deferred.make<void>();
+          const respond = yield* Deferred.make<void>();
+          pay.mockImplementationOnce(input =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(respond)),
+              Effect.andThen(provider(input)),
+            ),
+          );
+          yield* push({
+            ...placeOrder,
+            id: 'cmd_place',
+            payload: { ...submit, userId: user.aggregateId },
+          });
+          const draining = yield* flush().pipe(Effect.forkChild);
+          yield* Deferred.await(entered);
+          yield* push({ ...placeOrder, id: 'cmd_place_other', payload: other });
+          const inFlight = yield* read;
+          expect(inFlight.orders).toMatchObject([{ paymentState: 'pending' }]);
+          expect(inFlight.checkouts).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                userId: other.userId,
+                state: 'refused',
+                refusalReason: 'promotion-unavailable',
+              }),
+            ]),
+          );
+          expect(inFlight.checkouts).toHaveLength(2);
+          yield* Deferred.succeed(respond, undefined);
+          yield* Fiber.join(draining);
+          const result = yield* read;
+          expect(result.orders).toMatchObject([{ paymentState: 'paid' }]);
+          expect(
+            result.reservations.filter(row => row.status === 'redeemed'),
+          ).toHaveLength(1);
+          expect(pay).toHaveBeenCalledTimes(1);
+          return;
+        }
+
+        yield* push({
+          ...reservePromotion,
+          id: 'cmd_other_hold',
+          payload: {
+            ...selection,
+            userId: other.userId,
+            cartId: other.cartId,
+            reservationId: 'prv_last',
+          },
+        });
+        const before = yield* read;
+        const [order] = before.orders;
+        if (!order?.declineId) expect.fail('Expected the current decline.');
+        yield* push({
+          ...retryPayment,
+          ...firstDevice,
+          ...positions[1],
+          payload: {
+            userId: user.aggregateId,
+            orderId: order.id,
+            retryOf: order.declineId,
+          },
+        });
+        yield* flush();
+        const cancelled = yield* read;
+        expect(cancelled.reservations).toEqual(before.reservations);
+        expect(cancelled.orders).toMatchObject([
+          {
+            id: order.id,
+            paymentState: 'cancelled',
+            declineId: null,
+            total: 1001,
+          },
+        ]);
+        expect(cancelled.checkouts).toMatchObject([
+          {
+            ...submit,
+            state: 'cancelled',
+            refusalReason: 'promotion-unavailable',
+            decisionId: positions[1].id,
+            pricedItems: order.items,
+            total: 1001,
+          },
+        ]);
+        expect(pay).toHaveBeenCalledTimes(1);
       }),
   );
 });

@@ -102,6 +102,22 @@ Marketplace history shows the signed-in shopper their synchronized Checkout
 decisions and Orders, including when the cart is empty or the browser is
 offline.
 
+### Settle and retry payment
+
+Marketplace records the agreed total, promotion capacity commitment and payment
+key before `ShoppingProviders.pay` runs. The private `finishPayment` continuation
+matches the active request and its amount. Matching paid evidence redeems the
+commitment and makes the Order eligible for tracking. A definitive decline
+preserves the original hold for any remaining time. A lost reply or unusable
+response leaves capacity committed and shows **Payment needs reconciliation**.
+
+The shopper can stage **Retry payment** from a declined Order while offline.
+Marketplace checks the shopper's ownership and consumes the current decline ID
+on execution. A retry uses a new payment key for the same Order and agreed
+total. If the hold expired, Marketplace checks capacity again. When all uses
+are held, committed or redeemed, Marketplace keeps the cancelled Order in
+history and saves the cancellation decision on the frozen Checkout.
+
 ## Portless
 
 ```sh

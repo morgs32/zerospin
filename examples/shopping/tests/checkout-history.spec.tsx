@@ -3,7 +3,11 @@
 
 import { webcrypto } from 'node:crypto';
 
-import { SessionProvider, useMockServiceSession } from '@zerospin/react';
+import {
+  SessionProvider,
+  stageServiceSessionCommand,
+  useMockServiceSession,
+} from '@zerospin/react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
@@ -12,9 +16,12 @@ import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalS
 import { CheckoutHistory } from '@/components/CheckoutHistory';
 import { marketplaceSessionDefinition } from '@/zerospin/marketplaceSessionDefinition';
 
-it('shows synchronized refusals and unpaid orders without a cart or reservation', async () => {
+vi.mock('@zerospin/react', { spy: true });
+
+it('shows synchronized payment states and stages the current decline on two offline devices', async () => {
   vi.stubGlobal('crypto', webcrypto);
   allowOnlyLocalSqliteWasm();
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   const createdAt = new Date('2026-12-30T14:00:00Z');
   const line = {
     cartItemId: 'cit_one',
@@ -33,7 +40,17 @@ it('shows synchronized refusals and unpaid orders without a cart or reservation'
     maximumTotal: 5000,
     discount: 0,
   } as const;
-  const orderedItems = [{ ...line, name: 'T-shirt', price: 4500 }];
+  const orderedItems = [{ ...line, name: 'T-shirt', price: 9000 }];
+  const payments = [
+    { state: 'pending', status: 'Payment pending.' },
+    {
+      state: 'reconciliation-required',
+      status: 'Payment needs reconciliation.',
+    },
+    { state: 'declined', status: 'Payment declined.' },
+    { state: 'paid', status: 'Payment received.' },
+    { state: 'cancelled', status: 'Order cancelled.' },
+  ] as const;
 
   function Shopper() {
     const marketplace = useMockServiceSession(marketplaceSessionDefinition, {
@@ -51,36 +68,57 @@ it('shows synchronized refusals and unpaid orders without a cart or reservation'
             subtotal: 5500,
             total: 5500,
           },
-          {
+          ...payments.map(({ state }) => ({
             ...checkout,
-            id: 'chk_placed',
-            submissionId: 'csb_placed',
-            decisionId: 'cmd_placed',
-            state: 'placed',
-            refusalReason: null,
+            id: `chk_${state}` as const,
+            submissionId: `csb_${state}` as const,
+            decisionId: `cmd_${state}`,
+            state:
+              state === 'cancelled'
+                ? ('cancelled' as const)
+                : ('placed' as const),
+            refusalReason:
+              state === 'cancelled' ? ('promotion-unavailable' as const) : null,
             pricedItems: orderedItems,
-            subtotal: 4500,
+            promotion: { promotion: 'half-off' as const, reservationId: null },
+            subtotal: 9000,
+            discount: 4500,
             total: 4500,
-          },
+          })),
         ],
-        order: [
-          {
-            id: 'ord_one',
-            modelName: 'order',
-            version: 1,
-            createdAt,
-            updatedAt: createdAt,
-            checkoutId: 'chk_placed',
-            userId: 'user_one',
-            items: orderedItems,
-            subtotal: 4500,
-            discount: 0,
-            total: 4500,
-            reservationId: null,
-            paymentKey: 'payment_one',
-            paymentState: 'pending',
-          },
-        ],
+        order: payments.map(({ state }) => ({
+          id: `ord_${state}` as const,
+          modelName: 'order',
+          version: 1,
+          createdAt,
+          updatedAt: createdAt,
+          checkoutId: `chk_${state}` as const,
+          userId: 'user_one',
+          items: orderedItems,
+          subtotal: 9000,
+          discount: 4500,
+          total: 4500,
+          reservationId: null,
+          paymentKey: `payment_${state}`,
+          paymentState: state,
+          declineId: state === 'declined' ? 'cmd_current_decline' : null,
+          paymentEvidence:
+            state === 'paid' || state === 'declined'
+              ? {
+                  key: `payment_${state}`,
+                  state,
+                  total: 4500,
+                  reference: 'payment_reference',
+                  evidence: 'provider_evidence',
+                }
+              : null,
+          labelState: 'none',
+          labelReference: null,
+          trackingNumber: null,
+          trackingStatus: null,
+          trackingRefreshSequence: 0,
+          trackingRefreshPending: false,
+        })),
       },
     });
     return (
@@ -90,13 +128,14 @@ it('shows synchronized refusals and unpaid orders without a cart or reservation'
     );
   }
 
-  const container = document.createElement('div');
-  const root = createRoot(container);
+  const firstDevice = document.createElement('div');
+  const secondDevice = document.createElement('div');
+  const roots = [createRoot(firstDevice), createRoot(secondDevice)];
   try {
-    root.render(<Shopper />);
+    for (const root of roots) root.render(<Shopper />);
     await vi.waitFor(() => {
-      const cards = [...container.querySelectorAll('[data-slot="card"]')];
-      expect(cards).toHaveLength(2);
+      const cards = [...firstDevice.querySelectorAll('[data-slot="card"]')];
+      expect(cards).toHaveLength(6);
       const refused = cards.find(card =>
         card.textContent.includes('Checkout refused'),
       );
@@ -105,14 +144,60 @@ it('shows synchronized refusals and unpaid orders without a cart or reservation'
       expect(refused?.textContent).toContain(
         'The current total exceeds your authorized maximum.',
       );
-      const placed = cards.find(card =>
-        card.textContent.includes('Order placed'),
-      );
-      expect(placed?.textContent).toContain('Order total $45.00');
-      expect(placed?.textContent).toContain('Payment pending.');
+      for (const { state, status } of payments) {
+        const card = cards.find(card => card.textContent.includes(status));
+        expect(card?.textContent).toContain('Order total $45.00');
+        expect(card?.querySelector('button')?.textContent).toBe(
+          state === 'declined' ? 'Retry payment' : undefined,
+        );
+        if (state === 'cancelled') {
+          expect(card?.textContent).toContain('Checkout cancelled');
+          expect(card?.textContent).toContain(
+            'The selected promotion is unavailable.',
+          );
+          expect(card?.textContent).toContain('1 × T-shirt · $90.00 each');
+        }
+      }
     });
+
+    for (const device of [firstDevice, secondDevice]) {
+      await vi.waitFor(() => {
+        expect(device.querySelector('button')?.textContent).toBe(
+          'Retry payment',
+        );
+      });
+      device.querySelector('button')!.click();
+      await vi.waitFor(() => {
+        expect(device.textContent).toContain(
+          'A payment retry was queued on this device.',
+        );
+        expect(device.textContent).toContain('Payment declined.');
+        const retry = device.querySelector('button');
+        expect(retry?.textContent).toBe('Retry payment');
+        expect(retry?.disabled).toBe(false);
+      });
+    }
+
+    const staged = vi.mocked(stageServiceSessionCommand).mock;
+    const submissions = staged.calls.map(([submission]) => submission);
+    const retry = {
+      session: expect.anything(),
+      contractName: 'retryPayment',
+      payload: { orderId: 'ord_declined', retryOf: 'cmd_current_decline' },
+    };
+    expect(submissions).toEqual([retry, retry]);
+    expect(new Set(submissions.map(({ session }) => session)).size).toBe(2);
+    const sessionIds = submissions.map(({ session }) => session.sessionId);
+    expect(new Set(sessionIds).size).toBe(2);
+    expect(staged.results.map(({ value }) => value)).toMatchObject(
+      sessionIds.map(sessionId => ({
+        _tag: 'Success',
+        success: { sessionId, sessionIndex: 1 },
+      })),
+    );
   } finally {
-    root.unmount();
+    for (const root of roots) root.unmount();
+    online.mockRestore();
     vi.unstubAllGlobals();
   }
 });

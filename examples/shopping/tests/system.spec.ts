@@ -584,7 +584,7 @@ describe('Shopping checkout quantities', () => {
           new Set(placed.orders.map(order => order.reservationId)).size,
         ).toBe(2);
         expect(
-          placed.reservations.filter(row => row.status === 'committed'),
+          placed.reservations.filter(row => row.status === 'redeemed'),
         ).toHaveLength(2);
         expect(pay.mock.calls.map(([payload]) => payload.total)).toEqual([
           1000, 500,

@@ -1,7 +1,7 @@
 /** Compile-only checks for Agent grants, command results and selected rows. */
 import { expectTypeOf } from '@effect/vitest';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
-import { useSession } from '@zerospin/react';
+import { stageServiceSessionCommand, useSession } from '@zerospin/react';
 import type { ICommandOutcome, IInferCommandPayload } from '@zerospin/sdk';
 import type { ISystemApi } from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
@@ -58,7 +58,13 @@ export function checkoutAuthority(api: ISystemApi) {
     identity: { userId: 'user_one' },
     claims: {},
   });
-  expectTypeOf<keyof typeof shopper>().toBeNever();
+  expectTypeOf<keyof typeof shopper>().toEqualTypeOf<'retryPayment'>();
+  expectTypeOf<ReturnType<typeof service.actors.system>>().not.toHaveProperty(
+    'retryPayment',
+  );
+  expectTypeOf<ReturnType<typeof service.actors.system>>().not.toHaveProperty(
+    'finishPayment',
+  );
   type IMarketplaceSession = typeof marketplaceSessionDefinition;
   expectTypeOf<
     IMarketplaceSession['serviceName']
@@ -69,7 +75,9 @@ export function checkoutAuthority(api: ISystemApi) {
   expectTypeOf<
     IMarketplaceSession['models']['promotionReservation']
   >().toEqualTypeOf<typeof promotionReservationV1>();
-  expectTypeOf<keyof IMarketplaceSession['contracts']>().toBeNever();
+  expectTypeOf<
+    keyof IMarketplaceSession['contracts']
+  >().toEqualTypeOf<'retryPayment'>();
   const user = api.getAggregateApi(
     system.aggregates.user.releases[3],
     'user_one',
@@ -162,6 +170,17 @@ export function shopperSessionDefinitionExamples() {
 export function useReadySessionExamples() {
   const shopper = useSession(shopperSessionDefinition);
   const market = useSession(marketplaceSessionDefinition);
+  stageServiceSessionCommand({
+    session: market,
+    contractName: 'retryPayment',
+    payload: { orderId: 'ord_one', retryOf: 'cmd_decline' },
+  });
+  stageServiceSessionCommand({
+    session: market,
+    contractName: 'retryPayment',
+    // @ts-expect-error Marketplace receives userId from the verified Session identity.
+    payload: { orderId: 'ord_one', retryOf: 'cmd_decline', userId: 'user_one' },
+  });
   expectTypeOf(shopper.identity).toEqualTypeOf<{ readonly userId: string }>();
   expectTypeOf(market.identity).toEqualTypeOf<{ readonly userId: string }>();
   expectTypeOf(shopper.aggregateId).toEqualTypeOf<string>();

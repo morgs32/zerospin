@@ -237,6 +237,14 @@ export const placeOrderExtensionV1 = server.makeServiceContractExtension(
           reservationId,
           paymentKey: key,
           paymentState: 'pending',
+          paymentEvidence: null,
+          declineId: null,
+          labelState: 'none',
+          labelReference: null,
+          trackingNumber: null,
+          trackingStatus: null,
+          trackingRefreshSequence: 0,
+          trackingRefreshPending: false,
         },
       });
       yield* operations.processExternalPayment({

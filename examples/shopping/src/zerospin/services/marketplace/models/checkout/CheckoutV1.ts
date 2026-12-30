@@ -23,7 +23,7 @@ export const checkoutV1 = sdk.makeModel({
     userId: sdk.primitives.text(),
     ...checkoutSubmission,
     decisionId: sdk.primitives.text(),
-    state: sdk.primitives.enum({ values: ['refused', 'placed'] }),
+    state: sdk.primitives.enum({ values: ['refused', 'placed', 'cancelled'] }),
     refusalReason: sdk.primitives.enum({
       values: checkoutRefusalReasons,
       nullable: true,

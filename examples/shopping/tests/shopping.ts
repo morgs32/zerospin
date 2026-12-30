@@ -130,8 +130,6 @@ export function payLayer(pay: typeof ShoppingProviders.Service.pay) {
   ).pipe(Layer.provide(ShoppingProvidersLive));
 }
 
-export const checkoutHarness = makeCheckoutHarness(system);
-
 export function makeCheckoutHarness<SYSTEM extends ISystem>(
   shoppingSystem: SYSTEM,
 ) {
@@ -170,3 +168,5 @@ export function makeCheckoutHarness<SYSTEM extends ISystem>(
     return { ...harness, read, pay };
   });
 }
+
+export const checkoutHarness = makeCheckoutHarness(system);

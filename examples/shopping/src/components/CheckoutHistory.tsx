@@ -1,11 +1,34 @@
-import { SessionReady, useLiveQuery, useSession } from '@zerospin/react';
+import { useState } from 'react';
+
+import {
+  SessionReady,
+  stageServiceSessionCommand,
+  useLiveQuery,
+  useSession,
+} from '@zerospin/react';
 
 import { OfflineBoundary } from './OfflineBoundary';
+import { Button } from './ui/button';
 import { Card, CardContent, CardHeader } from './ui/card';
 
 import { formatPrice } from '@/lib/formatPrice';
 import { marketplaceSessionDefinition } from '@/zerospin/marketplaceSessionDefinition';
 import { checkoutV1 } from '@/zerospin/services/marketplace/models/checkout/CheckoutV1';
+import type { orderV1 } from '@/zerospin/services/marketplace/models/order/OrderV1';
+
+const checkoutHeadings = {
+  refused: 'Checkout refused',
+  placed: 'Order placed',
+  cancelled: 'Checkout cancelled',
+};
+
+const paymentMessages = {
+  pending: 'Payment pending.',
+  'reconciliation-required': 'Payment needs reconciliation.',
+  declined: 'Payment declined.',
+  paid: 'Payment received.',
+  cancelled: 'Order cancelled.',
+};
 
 const refusalMessages = {
   'invalid-submission': 'Marketplace could not use the submitted cart.',
@@ -53,9 +76,7 @@ function ObservedCheckoutHistory() {
             <Card className="gap-3 py-4">
               <CardHeader className="gap-1">
                 <h3 className="font-semibold">
-                  {checkout.state === 'refused'
-                    ? 'Checkout refused'
-                    : 'Order placed'}
+                  {checkoutHeadings[checkout.state]}
                 </h3>
                 <time
                   dateTime={checkout.createdAt.toISOString()}
@@ -103,8 +124,13 @@ function ObservedCheckoutHistory() {
                     <p className="font-medium">
                       Order total {formatPrice(order.total)}
                     </p>
-                    {order.paymentState === 'pending' && (
-                      <p>Payment pending.</p>
+                    <p>{paymentMessages[order.paymentState]}</p>
+                    {order.paymentState === 'declined' && order.declineId && (
+                      <RetryPaymentButton
+                        key={order.declineId}
+                        orderId={order.id}
+                        declineId={order.declineId}
+                      />
                     )}
                   </div>
                 ))}
@@ -114,5 +140,39 @@ function ObservedCheckoutHistory() {
         ))}
       </ul>
     </section>
+  );
+}
+
+function RetryPaymentButton(props: {
+  orderId: typeof orderV1.table.codec.Type.id;
+  declineId: string;
+}) {
+  const { orderId, declineId } = props;
+  const session = useSession(marketplaceSessionDefinition);
+  const [queued, setQueued] = useState(false);
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          const staged = stageServiceSessionCommand({
+            session,
+            contractName: 'retryPayment',
+            payload: { orderId, retryOf: declineId },
+          });
+          setQueued(staged._tag === 'Success');
+        }}
+      >
+        Retry payment
+      </Button>
+      {queued && (
+        <output className="mt-1 block">
+          A payment retry was queued on this device.
+        </output>
+      )}
+    </>
   );
 }
