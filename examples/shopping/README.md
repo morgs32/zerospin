@@ -2,11 +2,11 @@
 
 Shopping serves at <https://shopping.zerospin.localhost/>.
 
-| Area      | Worker                             | Pure manifest                |
-| --------- | ---------------------------------- | ---------------------------- |
-| Shopper   | `src/zerospin/shopper.worker.ts`   | `shopperSessionDefinition`   |
-| Catalog   | `src/zerospin/catalog.worker.ts`   | `catalogSessionDefinition`   |
-| Promotion | `src/zerospin/promotion.worker.ts` | `promotionSessionDefinition` |
+| Area        | Worker                               | Pure manifest                  |
+| ----------- | ------------------------------------ | ------------------------------ |
+| Shopper     | `src/zerospin/shopper.worker.ts`     | `shopperSessionDefinition`     |
+| Catalog     | `src/zerospin/catalog.worker.ts`     | `catalogSessionDefinition`     |
+| Marketplace | `src/zerospin/marketplace.worker.ts` | `marketplaceSessionDefinition` |
 
 The [Shopping app route](src/routes/_app.tsx) displays terminal session failures from its readiness gates. Its **Reload page** button calls `window.location.reload()` to start normal initialization again.
 
@@ -39,33 +39,32 @@ otherwise falls back to `/`. The route returns 404 in production. See
 
 Apply a promotion while signed in. The reservation status panel embeds the current status and offers **Open current reservation status**. Copy that link to open the same reservation with Shopping closed. The link contains only the reservation ID.
 
-On each GET to `/reservations/<reservationId>/status`, Shopping calls Clerk’s `authenticateRequest` and passes the session token to `promotion@1` → `shopper@1`. That Actor release declares `shoppingLogin`. After admission, `ServiceAccessApi.readResource` asks `ServiceVersionRepo.readActorResource` for the current row. The repo binds the verified `userId` to the Actor selection before matching the reservation ID. A missing or invisible reservation returns 404. The prototype evaluates the shopper’s selected rows for every GET.
+On each GET to `/reservations/<reservationId>/status`, Shopping calls Clerk’s `authenticateRequest` and passes the session token to `marketplace@1` → `shopper@1`. That Actor release declares `shoppingLogin`. After admission, `ServiceAccessApi.readResource` asks `ServiceVersionRepo.readActorResource` for the current row. The repo binds the verified `userId` to the Actor selection before matching the reservation ID. A missing or invisible reservation returns 404. The request evaluates the shopper’s selected rows each time.
 
 Shopping handles Clerk handshake redirects and returns a signed-out top-level viewer to the sign-in page with the validated reservation path. An anonymous inline request returns 401 after any handshake. Responses use `private, no-store`. Only Clerk manages login cookies.
 
 ## Verify promotion expiry
 
-Run `pnpm nx run zerospin:test -- examples/shopping/tests/promotion.spec.ts`
+Run `pnpm nx test shopping -- --project node examples/shopping/tests/promotion.spec.ts`
 from the workspace root. The [reservations Agent](src/zerospin/agents/reservationsAgentV1.ts)
-schedules expiry from committed holds. The [Promotion contract](src/zerospin/services/promotion/ExpireReservationV1.ts)
-reads the reservation again at execution. The tests advance the clock beyond
-ten minutes and check that a late command releases an eligible hold once.
-To simulate delayed delivery, they commit a purchase or release the hold,
-advance past the deadline, then push the original `{ resourceId, dueAt }`
-through the System harness. The Promotion contract refuses the command
-and leaves the newer state intact.
+schedules expiry from committed reservation rows. Marketplace’s
+[expiry contract](src/zerospin/services/marketplace/ExpireReservationV1.ts)
+reads the reservation at execution and checks its status, recorded deadline
+and the current time before marking the hold expired. A stale expiry leaves
+a commitment intact. A repeated expiry leaves the already expired row intact.
 
-## Promotion during checkout
+## Apply or remove a promotion offline
 
-The shopper stages `checkout` on their User Aggregate. Its outcome contains the frozen cart lines. The quote, commitment and payment each have their own outcome. The read-only `promotionSession` uses `shopper@1` to observe only reservations whose `aggregateId` matches its verified `userId`.
-
-1. With a valid quote and a selected reservation, `applyPurchaseQuote` records `commitPromotion` against `promotion@1`. Promotion's `system@1` grant supplies authority. If the delivery reply is lost, ServiceChain recovers the same command ID from the source position. With a valid quote and no reservation, `applyPurchaseQuote` requests payment directly.
-2. A finalized success or failure invokes the corresponding `applyPromotionCommitment` branch. A matching commitment starts payment. A failed commitment refuses the preparing purchase and releases its reservation. An admission refusal produces no continuation.
-3. A payment response invokes `applyPaymentObservation`. Its guard checks the provider key and total against the request. Its program checks the pending purchase and cart lines before settling and redeeming or releasing the reservation. A failed request invokes `markPaymentForReconciliation` instead.
-
-Only the declared branches may invoke these continuations. Even the User `system` Actor cannot call them directly.
-
-[Quote program](src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) · [Commitment continuation](src/zerospin/aggregates/user/contracts/applyPromotionCommitmentV1.ts) · [Command operation authoring guide](../../docs/content/guides/server-and-external-work.md#send-an-ordinary-command-to-another-release)
+Shopping stages `applyPromotion` or `removePromotion` on the User Aggregate
+while offline. After sync, User updates the cart selection and records
+`Marketplace.reservePromotion` or `Marketplace.releasePromotion` in the same
+transaction. The Marketplace shopper Session observes that shopper’s committed
+reservation separately from the cart selection. A selected promotion stays
+pending until Marketplace records a grant or denial. Removing the selection
+keeps the reservation reference available to observe the release after sync.
+The ten-minute hold starts
+at grant and stops consuming capacity at its deadline, even while the Agent’s
+expiry command is still pending.
 
 ## Portless
 

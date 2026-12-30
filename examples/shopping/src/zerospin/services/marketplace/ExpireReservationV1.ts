@@ -18,7 +18,7 @@ export const expireReservationV1 = sdk.makeContract({
   models: {
     promotionReservation: {
       model: promotionReservationV1,
-      fields: ['status', 'purchaseId', 'expiresAt'],
+      fields: ['status', 'expiresAt'],
     },
   },
   operations: { updateReservation: promotionReservationV1.operations.update },
@@ -44,7 +44,7 @@ export const expireReservationV1 = sdk.makeContract({
     }
     yield* operations.updateReservation({
       resourceId: reservation.id,
-      attributes: { status: 'released' },
+      attributes: { status: 'expired' },
     });
   }),
 });

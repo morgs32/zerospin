@@ -1,8 +1,8 @@
 import {
-  useSession,
   makeAggregateSessionModelId,
   stageAggregateSessionCommand,
   useLiveQuery,
+  useSession,
   validateAggregateSessionCommand,
 } from '@zerospin/react';
 
@@ -10,7 +10,8 @@ import { PromotionReservationStatus } from './PromotionReservationStatus';
 import { Button } from './ui/button';
 
 import { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
-import { promotionReservationV1 } from '@/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1';
+import { promotionReservationV1 } from '@/zerospin/services/marketplace/models/promotionReservation/PromotionReservationV1';
+import { halfOffPromotion } from '@/zerospin/services/marketplace/promotionPolicy';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
 export function PromotionControls() {
@@ -23,37 +24,53 @@ export function PromotionControls() {
   if (!cart) return null;
 
   const promotion = cart.promotion;
-  const newApplicationRefused =
+  const reservationId =
+    promotion?.reservationId ?? cart.lastRemovedReservationId;
+  const applyRefused =
+    !promotion &&
     validateAggregateSessionCommand({
       session,
       contractName: 'applyPromotion',
-      payload: { cartId: cart.id, reservationId: 'prv_preview' },
-    })._tag === 'Failure';
-  const removeRefused =
-    validateAggregateSessionCommand({
-      session,
-      contractName: 'removePromotion',
-      payload: { cartId: cart.id },
+      payload: {
+        cartId: cart.id,
+        promotion: halfOffPromotion,
+        reservationId: 'prv_preview',
+      },
     })._tag === 'Failure';
 
   return (
     <section className="space-y-2 rounded-md border p-3">
       <p className="font-medium">50% promotion</p>
       <p className="text-muted-foreground text-xs">
-        Limited to 100 lifetime redemptions. Reservations last ten minutes until
-        committed to a purchase.
+        Limited to 100 lifetime uses. A reservation lasts ten minutes from
+        grant.
       </p>
-      <div className="flex flex-wrap gap-2">
+      {promotion ? (
         <Button
           variant="outline"
           size="sm"
-          disabled={newApplicationRefused}
+          onClick={() =>
+            stageAggregateSessionCommand({
+              session,
+              contractName: 'removePromotion',
+              payload: { cartId: cart.id },
+            })
+          }
+        >
+          Remove promotion
+        </Button>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={applyRefused}
           onClick={() =>
             stageAggregateSessionCommand({
               session,
               contractName: 'applyPromotion',
               payload: {
                 cartId: cart.id,
+                promotion: halfOffPromotion,
                 reservationId: makeAggregateSessionModelId({
                   session,
                   model: promotionReservationV1,
@@ -62,40 +79,14 @@ export function PromotionControls() {
             })
           }
         >
-          {promotion?.action === 'apply'
-            ? 'Apply new reservation'
-            : 'Apply promotion'}
+          Apply promotion
         </Button>
-        {promotion?.action === 'apply' ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={removeRefused}
-            onClick={() =>
-              stageAggregateSessionCommand({
-                session,
-                contractName: 'removePromotion',
-                payload: { cartId: cart.id },
-              })
-            }
-          >
-            Remove promotion
-          </Button>
-        ) : null}
-      </div>
-      {promotion ? (
-        <>
-          <p className="text-muted-foreground text-xs">
-            After denial, expiry or cancellation, apply a new reservation. An
-            earlier active hold can prevent another reservation.
-          </p>
-          {promotion.action === 'remove' ? (
-            <p className="text-sm">
-              Promotion removed from the cart selection.
-            </p>
-          ) : null}
-          <PromotionReservationStatus reservationId={promotion.reservationId} />
-        </>
+      )}
+      {reservationId ? (
+        <PromotionReservationStatus
+          reservationId={reservationId}
+          removing={promotion === null}
+        />
       ) : null}
     </section>
   );

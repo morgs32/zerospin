@@ -50,10 +50,7 @@ export function CheckoutButton() {
                 session,
                 model: purchaseV1,
               }),
-              reservationId:
-                cart.promotion?.action === 'apply'
-                  ? cart.promotion.reservationId
-                  : null,
+              reservationId: cart.promotion?.reservationId ?? null,
             },
           });
         }}

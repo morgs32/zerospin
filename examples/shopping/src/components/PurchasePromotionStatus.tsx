@@ -41,10 +41,7 @@ export function PurchasePromotionStatus({
           {currency.format(purchase.total / 100)}
         </p>
       ) : null}
-      <PromotionReservationStatus
-        reservationId={purchase.reservationId}
-        purchaseId={purchase.id}
-      />
+      <PromotionReservationStatus reservationId={purchase.reservationId} />
     </section>
   );
 }

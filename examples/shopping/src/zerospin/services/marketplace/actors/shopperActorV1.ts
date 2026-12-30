@@ -19,7 +19,7 @@ export const shopperActorV1 = server.makeActor({
   contracts: {},
   selections: {
     promotionReservation: db.findMany(promotionReservationV1, {
-      where: { aggregateId: { eq: sql.placeholder('userId') } },
+      where: { userId: { eq: sql.placeholder('userId') } },
     }),
   },
 });

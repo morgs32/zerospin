@@ -8,14 +8,13 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
 import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
-import { promotionSessionDefinition } from '../src/zerospin/promotionSessionDefinition.ts';
-import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
-import type { PromotionDecisionSchema } from '../src/zerospin/services/promotion/promotionDecision.ts';
-import type { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
+import { marketplaceSessionDefinition } from '../src/zerospin/marketplaceSessionDefinition.ts';
+import type { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
+import { promotionReservationV1 } from '../src/zerospin/services/marketplace/models/promotionReservation/PromotionReservationV1.ts';
 import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
 import { system } from '../src/zerospin/system.ts';
 
-import { promotion, promotionDb } from './shopping.ts';
+import { marketplace, marketplaceDb, selection } from './shopping.ts';
 
 export function commandOutcomeExamples(
   outcome: ICommandOutcome<number, 'refused'>,
@@ -29,12 +28,12 @@ export function commandOutcomeExamples(
 }
 
 export function agentReleaseInferenceExamples(api: ISystemApi) {
-  expectTypeOf(system.services.promotion.agents.reservations).toEqualTypeOf<
+  expectTypeOf(system.services.marketplace.agents.reservations).toEqualTypeOf<
     typeof reservationsAgentV1
   >();
   const schedule = reservationsAgentV1.commandSchedules.expireReservation;
   expectTypeOf(schedule.contract).toEqualTypeOf<
-    typeof promotionServiceReleaseV1.contracts.expireReservation
+    typeof marketplaceServiceReleaseV1.contracts.expireReservation
   >();
   type IExpiry = IInferCommandPayload<typeof schedule.contract.payload>;
   expectTypeOf<IExpiry>().toEqualTypeOf<{
@@ -42,19 +41,29 @@ export function agentReleaseInferenceExamples(api: ISystemApi) {
     readonly dueAt: number;
   }>();
   const payload: IExpiry = { resourceId: 'prv_one', dueAt: 600000 };
-  const service = api.getServiceApi(system.services.promotion.releases[1]);
+  const service = api.getServiceApi(system.services.marketplace.releases[1]);
   // @ts-expect-error An Agent schedule does not grant System execution.
   service.actors.system().expireReservation(payload);
 }
 
 export function checkoutAuthority(api: ISystemApi) {
-  const promotion = api.getServiceApi(system.services.promotion.releases[1]);
-  const shopper = promotion.actors.shopper({
+  const service = api.getServiceApi(system.services.marketplace.releases[1]);
+  const shopper = service.actors.shopper({
     identity: { userId: 'user_one' },
     claims: {},
   });
   expectTypeOf<keyof typeof shopper>().toBeNever();
-  expectTypeOf<keyof typeof promotionSessionDefinition.contracts>().toBeNever();
+  type IMarketplaceSession = typeof marketplaceSessionDefinition;
+  expectTypeOf<
+    IMarketplaceSession['serviceName']
+  >().toEqualTypeOf<'marketplace'>();
+  expectTypeOf<IMarketplaceSession['serviceVersion']>().toEqualTypeOf<1>();
+  expectTypeOf<IMarketplaceSession['actorName']>().toEqualTypeOf<'shopper'>();
+  expectTypeOf<IMarketplaceSession['actorVersion']>().toEqualTypeOf<1>();
+  expectTypeOf<
+    IMarketplaceSession['models']['promotionReservation']
+  >().toEqualTypeOf<typeof promotionReservationV1>();
+  expectTypeOf<keyof IMarketplaceSession['contracts']>().toBeNever();
   const user = api.getAggregateApi(
     system.aggregates.user.releases[3],
     'user_one',
@@ -67,7 +76,7 @@ export function checkoutAuthority(api: ISystemApi) {
 export const systemHarnessExamples = Effect.gen(function* () {
   const harness = yield* makeSystemHarness({ system });
   const decision = yield* harness.push({
-    ...promotion,
+    ...marketplace,
     id: 'cmd_reserve',
     contractVersion: 1,
     kind: 'actor',
@@ -75,20 +84,28 @@ export const systemHarnessExamples = Effect.gen(function* () {
     actorVersion: 1,
     origin: 'system',
     commandName: 'reservePromotion',
-    payload: { id: 'prv_one', aggregateId: 'user_one', cartId: 'crt_one' },
+    payload: { ...selection, userId: 'user_one' },
   } as const);
-  expectTypeOf(decision).toEqualTypeOf<typeof PromotionDecisionSchema.Type>();
+  expectTypeOf(decision).toEqualTypeOf<{
+    readonly reservationId: `prv_${string}`;
+    readonly status:
+      | 'reserved'
+      | 'denied'
+      | 'committed'
+      | 'released'
+      | 'redeemed'
+      | 'expired';
+    readonly expiresAt: number | null;
+  }>();
   const reservation = yield* harness.systemApi.executeServiceQuery({
-    ...promotion,
-    query: promotionDb.findFirst(promotionReservationV1, {
+    ...marketplace,
+    query: marketplaceDb.findFirst(promotionReservationV1, {
       where: { id: { eq: decision.reservationId } },
     }),
   });
   if (reservation !== undefined) {
     expectTypeOf(reservation.expiresAt).toEqualTypeOf<number | null>();
-    expectTypeOf(reservation.status).toEqualTypeOf<
-      typeof PromotionDecisionSchema.Type.status
-    >();
+    expectTypeOf(reservation.status).toEqualTypeOf<typeof decision.status>();
     // @ts-expect-error A selected reservation's status is not a number.
     const invalidStatus: number = reservation.status;
     void invalidStatus;
@@ -114,16 +131,16 @@ export function shopperSessionDefinitionExamples() {
 
 export function useReadySessionExamples() {
   const shopper = useSession(shopperSessionDefinition);
-  const promotion = useSession(promotionSessionDefinition);
+  const market = useSession(marketplaceSessionDefinition);
   expectTypeOf(shopper.identity).toEqualTypeOf<{ readonly userId: string }>();
-  expectTypeOf(promotion.identity).toEqualTypeOf<{ readonly userId: string }>();
+  expectTypeOf(market.identity).toEqualTypeOf<{ readonly userId: string }>();
   expectTypeOf(shopper.aggregateId).toEqualTypeOf<string>();
   // @ts-expect-error Aggregate selection is fixed for this Session.
   shopper.aggregateId = 'another';
   // @ts-expect-error The Session owns its identity.
   shopper.identity = { userId: 'another' };
   // @ts-expect-error Verified fields are readonly.
-  promotion.identity.userId = 'another';
+  market.identity.userId = 'another';
   // @ts-expect-error Services have no Aggregate address.
-  promotion.aggregateId;
+  market.aggregateId;
 }

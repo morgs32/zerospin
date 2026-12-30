@@ -4,16 +4,20 @@ import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
-import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
+import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
+import { cartItemV1 } from '../src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts';
+import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
+import { purchaseItemV1 } from '../src/zerospin/aggregates/user/models/purchaseItem/PurchaseItemV1.ts';
+import { userAggregate } from '../src/zerospin/aggregates/user/userAggregate.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
-import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
-import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
+import { promotionReservationV1 } from '../src/zerospin/services/marketplace/models/promotionReservation/PromotionReservationV1.ts';
+import { halfOffPromotion } from '../src/zerospin/services/marketplace/promotionPolicy.ts';
 import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
 import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
 
 export const user = {
-  aggregateName: userAggregateReleaseV1.name,
-  aggregateVersion: userAggregateReleaseV1.version,
+  aggregateName: userAggregate.name,
+  aggregateVersion: 1,
   aggregateId: 'user_one',
 } as const;
 export const shopper = {
@@ -48,10 +52,6 @@ export const catalog = {
   sessionName: 'catalogSession',
   sessionId: 'sesn_catalog',
 } as const;
-export const promotion = {
-  serviceName: promotionServiceReleaseV1.name,
-  serviceVersion: promotionServiceReleaseV1.version,
-} as const;
 const userContract = { ...shopper, contractVersion: 1 } as const;
 export const addToCart = { ...userContract, commandName: 'addToCart' } as const;
 export const applyPromotion = {
@@ -83,14 +83,19 @@ export const positions = {
 } as const;
 
 export const userDb = sdk.makeQueryDbVersion({
-  models: userAggregateReleaseV1.models,
+  models: {
+    cart: cartV1,
+    cartItem: cartItemV1,
+    purchase: purchaseV1,
+    purchaseItem: purchaseItemV1,
+  },
 });
-export const promotionDb = sdk.makeQueryDbVersion({
-  models: promotionServiceReleaseV1.models,
+export const marketplaceDb = sdk.makeQueryDbVersion({
+  models: marketplaceServiceReleaseV1.models,
 });
 
 export const releasePromotion = {
-  ...promotion,
+  ...marketplace,
   kind: 'actor',
   actorName: 'system',
   actorVersion: 1,
@@ -99,8 +104,8 @@ export const releasePromotion = {
   contractVersion: 1,
 } as const;
 export const reservations = {
-  ...promotion,
-  query: promotionDb.findMany(promotionReservationV1),
+  ...marketplace,
+  query: marketplaceDb.findMany(promotionReservationV1),
 };
 
 export const product = { id: 'prd_one', name: 'T-shirt', price: 2001 } as const;
@@ -113,6 +118,7 @@ export const cartItem = {
 export const selection = {
   cartId: 'crt_one',
   reservationId: 'prv_one',
+  promotion: halfOffPromotion,
 } as const;
 
 export function payLayer(pay: typeof ShoppingProviders.Service.pay) {
@@ -143,7 +149,7 @@ export function openCheckout(
     reservationId = 'prv_one',
   } = props;
   return Effect.gen(function* () {
-    const store = yield* openTestDb(userAggregateReleaseV1.models);
+    const store = yield* openTestDb(userDb.models);
     const { db, config } = store;
     const timestamps = { createdAt: new Date(0), updatedAt: new Date(0) };
     db.insert(config.schema.purchase)
@@ -165,9 +171,12 @@ export function openCheckout(
         ...timestamps,
         id: selection.cartId,
         checkoutPurchaseId,
-        promotion: Schema.encodeSync(
-          userAggregateReleaseV1.models.cart.table.codec.fields.promotion,
-        )({ action, reservationId }),
+        lastRemovedReservationId: null,
+        promotion: Schema.encodeSync(cartV1.table.codec.fields.promotion)(
+          action === 'remove'
+            ? null
+            : { promotion: halfOffPromotion, reservationId },
+        ),
       })
       .run();
     return store;

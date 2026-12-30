@@ -60,8 +60,7 @@ export const applyPromotionCommitmentV1 = sdk.makeContract({
     }
     const selected =
       cart?.checkoutPurchaseId === purchase.id &&
-      cart.promotion?.action === 'apply' &&
-      cart.promotion.reservationId === purchase.reservationId;
+      cart.promotion?.reservationId === purchase.reservationId;
     const subtotal = purchase.subtotal;
     if (
       !payload.committed ||

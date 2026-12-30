@@ -1,4 +1,11 @@
 import { describe, expect, it } from '@effect/vitest';
+import {
+  ActorAccessDenied,
+  defineAggregateActor,
+  makeActor,
+  makeAggregate,
+  makeSystem,
+} from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
 import * as Effect from 'effect/Effect';
@@ -6,19 +13,26 @@ import * as Exit from 'effect/Exit';
 import * as TestClock from 'effect/testing/TestClock';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
+import { addToCartV1 } from '../src/zerospin/aggregates/user/contracts/addToCartV1.ts';
+import { applyPromotionV1 } from '../src/zerospin/aggregates/user/contracts/applyPromotionV1.ts';
+import { removeFromCartV1 } from '../src/zerospin/aggregates/user/contracts/removeFromCartV1.ts';
+import { removePromotionV1 } from '../src/zerospin/aggregates/user/contracts/removePromotionV1.ts';
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
-import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
-import { shopperActorV1 } from '../src/zerospin/services/promotion/actors/shopperActorV1.ts';
-import { reservationExpiry } from '../src/zerospin/services/promotion/promotionPolicy.ts';
-import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
-import { system } from '../src/zerospin/system.ts';
+import { userAggregate } from '../src/zerospin/aggregates/user/userAggregate.ts';
+import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
+import {
+  halfOffPromotion,
+  promotionReservationStatus,
+} from '../src/zerospin/services/marketplace/promotionPolicy.ts';
+import { shoppingLogin } from '../src/zerospin/verifyClerkIdentity.ts';
 
 import {
   addToCart,
   applyPromotion,
   cartItem,
+  marketplace,
   positions,
-  promotion,
   releasePromotion,
   removePromotion,
   reservations,
@@ -27,43 +41,77 @@ import {
   userDb,
 } from './shopping.ts';
 
-const service = {
-  ...promotion,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
-  origin: 'system',
-  contractVersion: 1,
-} as const;
-const hold = {
-  id: 'prv_one',
-  aggregateId: 'user_one',
-  cartId: 'crt_one',
-} as const;
-const purchase = { ...hold, purchaseId: 'pur_one' } as const;
-const unclaimed = { ...hold, purchaseId: null } as const;
+// Exercise the authored cart operations independently of the old quote workflow.
+const cartActor = makeActor({
+  definition: defineAggregateActor({ name: 'user' }),
+  version: 1,
+  db: userDb,
+  exposedModels: userDb.models,
+  session: {},
+  authentication: shoppingLogin,
+  authorize: ({ identity, aggregateId }) =>
+    identity.userId === aggregateId
+      ? Effect.void
+      : Effect.fail(new ActorAccessDenied()),
+  contracts: {
+    addToCart: addToCartV1,
+    applyPromotion: applyPromotionV1,
+    removePromotion: removePromotionV1,
+    removeFromCart: removeFromCartV1,
+  },
+  selections: {
+    cart: userDb.findMany(userDb.models.cart),
+    cartItem: userDb.findMany(userDb.models.cartItem),
+    purchase: userDb.findMany(userDb.models.purchase),
+    purchaseItem: userDb.findMany(userDb.models.purchaseItem),
+  },
+});
+const promotionSystem = makeSystem({
+  name: 'shopping',
+  aggregates: {
+    user: {
+      releases: {
+        1: makeAggregate({
+          definition: userAggregate,
+          version: 1,
+          models: userDb.models,
+          actors: { user: cartActor },
+        }),
+      },
+    },
+  },
+  services: {
+    marketplace: {
+      releases: { 1: marketplaceServiceReleaseV1 },
+      agents: { reservations: reservationsAgentV1 },
+    },
+  },
+});
+const hold = { ...selection, userId: 'user_one' } as const;
 const reservePromotion = {
-  ...service,
+  ...releasePromotion,
   commandName: 'reservePromotion',
 } as const;
-const commitPromotion = { ...service, commandName: 'commitPromotion' } as const;
-const redeemPromotion = { ...service, commandName: 'redeemPromotion' } as const;
 
 const shopping = Effect.gen(function* () {
-  const harness = yield* makeSystemHarness({ system });
+  const harness = yield* makeSystemHarness({ system: promotionSystem });
   const rows = harness.systemApi.executeServiceQuery(reservations);
-  return { ...harness, rows };
+  const cart = harness.systemApi.executeAggregateQuery({
+    ...user,
+    query: userDb.findFirst(cartV1),
+  });
+  return { ...harness, rows, cart };
 });
 
 function heldRow(index: number) {
   return {
     id: `prv_${index}`,
-    aggregateId: `user_${index}`,
+    userId: `user_${index}`,
+    promotion: halfOffPromotion,
     cartId: `crt_${index}`,
     status: 'reserved',
     createdAt: new Date(0),
     updatedAt: new Date(0),
-    purchaseId: null,
     expiresAt: 600000,
   } as const;
 }
@@ -71,22 +119,24 @@ function heldRow(index: number) {
 describe('Shopping promotion reservations', () => {
   it.effect.each([1, 2])('only shows shopper %i their own reservation', index =>
     Effect.gen(function* () {
-      const { db, config } = yield* openTestDb(shopperActorV1.db.models);
+      const { db, config } = yield* openTestDb(
+        marketplaceServiceReleaseV1.actors.shopper.db.models,
+      );
       db.insert(config.schema.promotionReservation)
         .values([heldRow(1), heldRow(2)])
         .run();
       const rows = yield* readServiceResources(
         db,
-        promotionServiceReleaseV1,
-        shopperActorV1,
+        marketplaceServiceReleaseV1,
+        marketplaceServiceReleaseV1.actors.shopper,
         { userId: `user_${index}` },
       );
       expect(rows).toMatchObject([{ id: `prv_${index}`, status: 'reserved' }]);
     }),
   );
 
-  const claimed = { purchaseId: 'pur_100', expiresAt: 0 } as const;
-  const sameCart = { aggregateId: 'user_one', cartId: 'crt_one' } as const;
+  const claimed = { expiresAt: 0 } as const;
+  const sameCart = { userId: 'user_one', cartId: 'crt_one' } as const;
   const committed = { status: 'committed', ...claimed } as const;
   it.effect.each([
     { holds: 99, row: { expiresAt: 1 }, expected: 'denied' },
@@ -99,15 +149,16 @@ describe('Shopping promotion reservations', () => {
       row: { status: 'denied', expiresAt: null },
       expected: 'reserved',
     },
+    { holds: 0, row: sameCart, expected: 'denied' },
     { holds: 0, row: { ...sameCart, ...committed }, expected: 'denied' },
     { holds: 0, row: { ...sameCart, expiresAt: 0 }, expected: 'reserved' },
-    { holds: 0, row: { aggregateId: 'user_one' }, expected: 'reserved' },
+    { holds: 0, row: { userId: 'user_one' }, expected: 'reserved' },
   ] as const)(
     '$holds other holds plus $row make the next reservation $expected',
     ({ holds, row, expected }) =>
       Effect.gen(function* () {
         const { db, config, readDb } = yield* openTestDb(
-          promotionServiceReleaseV1.models,
+          marketplaceServiceReleaseV1.models,
         );
         db.insert(config.schema.promotionReservation)
           .values([
@@ -116,14 +167,20 @@ describe('Shopping promotion reservations', () => {
           ])
           .run();
         const { result, operations } =
-          yield* promotionServiceReleaseV1.contracts.reservePromotion.evaluate({
-            db: readDb,
-            command: { ...reservePromotion, id: 'cmd_reserve', payload: hold },
-          });
+          yield* marketplaceServiceReleaseV1.actors.system.contracts.reservePromotion.evaluate(
+            {
+              db: readDb,
+              command: {
+                ...reservePromotion,
+                id: 'cmd_reserve',
+                payload: hold,
+              },
+            },
+          );
         expect(result).toMatchObject({
           status: expected,
           reservationId: 'prv_one',
-          purchaseId: null,
+          expiresAt: expected === 'reserved' ? 600000 : null,
         });
         expect(operations).toMatchObject([
           {
@@ -136,7 +193,7 @@ describe('Shopping promotion reservations', () => {
   );
 
   const expireReservation = {
-    ...promotion,
+    ...marketplace,
     kind: 'agent',
     agentName: 'reservations',
     agentVersion: 1,
@@ -145,14 +202,10 @@ describe('Shopping promotion reservations', () => {
     commandName: 'expireReservation',
   } as const;
   const expiry = { resourceId: 'prv_one', dueAt: 600000 };
-  const refusal = {
-    grant: expireReservation,
-    code: 'promotion-reservation-not-releasable',
-    now: 600000,
-  };
+  const notReleasable = 'promotion-reservation-not-releasable';
 
   // 1. Drain past expiry. 2. Submit the same payload at the next Agent position.
-  it.effect('releases once on a late drain using the original deadline', () =>
+  it.effect('expires once on a late drain using the original deadline', () =>
     Effect.gen(function* () {
       const { push, rows, flush } = yield* shopping;
       yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
@@ -162,7 +215,7 @@ describe('Shopping promotion reservations', () => {
       yield* flush();
       const released = yield* rows;
       expect(released).toMatchObject([
-        { ...unclaimed, status: 'released', expiresAt: 600000 },
+        { id: 'prv_one', ...sameCart, status: 'expired', expiresAt: 600000 },
       ]);
 
       // 2. Position 2 is available only if the two drains admitted one expiry.
@@ -176,285 +229,369 @@ describe('Shopping promotion reservations', () => {
         }),
       );
       expect(Exit.findErrorOption(repeated)).toMatchObject({
-        value: { code: refusal.code },
+        value: { code: notReleasable },
       });
       expect(yield* rows).toEqual(released);
     }),
   );
 
-  it('has no expiry for a purchased reservation still marked reserved', () => {
-    expect(
-      reservationExpiry({
-        status: 'reserved',
-        purchaseId: purchase.purchaseId,
-        expiresAt: expiry.dueAt,
-      }),
-    ).toBeNull();
-  });
-
-  // 1. Capture expiry. 2. Change eligibility. 3. Deliver the original expiry late.
-  it.effect.each([
-    { grant: commitPromotion, payload: purchase, status: 'committed' },
-    { grant: releasePromotion, payload: unclaimed, status: 'released' },
-  ])(
-    'refuses a delayed expiry after the reservation was $status',
-    ({ grant, payload, status }) =>
+  it.effect(
+    'starts the ten minutes when Marketplace grants the selection',
+    () =>
       Effect.gen(function* () {
-        const { push, rows, flush } = yield* shopping;
-
-        // 1. Capture the deadline returned by reservePromotion.
-        const reserved = yield* push({
-          ...reservePromotion,
-          id: 'cmd_hold',
-          payload: hold,
+        const { push, flush, cart, rows } = yield* shopping;
+        yield* push({ ...addToCart, ...positions[1], payload: cartItem });
+        yield* push({ ...applyPromotion, ...positions[2], payload: selection });
+        expect(yield* cart).toMatchObject({
+          id: 'crt_one',
+          promotion: { promotion: 'half-off', reservationId: 'prv_one' },
         });
-        const original = {
-          resourceId: reserved.reservationId,
-          dueAt: reserved.expiresAt,
-        };
-        expect(original).toEqual(expiry);
+        expect(yield* rows).toEqual([]);
 
-        // 2. Commit or release one millisecond before expiry.
-        yield* TestClock.adjust(599999);
-        yield* push({ ...grant, id: 'cmd_decide', payload });
+        yield* TestClock.adjust('2 minutes');
         yield* flush();
-        const before = yield* rows;
-        expect(before).toMatchObject([
-          { ...payload, status, expiresAt: 600000 },
+        const granted = yield* rows;
+        expect(granted).toMatchObject([
+          { id: 'prv_one', ...sameCart, status: 'reserved', expiresAt: 720000 },
         ]);
+        const [row] = granted;
+        if (!row) expect.fail('Expected a Marketplace hold');
 
-        // 3. Drain past expiry. Cancellation leaves position 1 free for late delivery.
-        yield* TestClock.adjust(2);
+        yield* TestClock.adjust(599999);
         yield* flush();
-        const refused = yield* Effect.exit(
-          push({ ...expireReservation, id: 'cmd_due', payload: original }),
-        );
-        expect(Exit.findErrorOption(refused)).toMatchObject({
-          value: { code: refusal.code },
-        });
+        expect(yield* rows).toEqual(granted);
+        expect(promotionReservationStatus(row, 719999)).toBe('reserved');
+
+        yield* TestClock.adjust(1);
+        expect(yield* rows).toEqual(granted);
+        expect(promotionReservationStatus(row, 720000)).toBe('expired');
         yield* flush();
-        expect(yield* rows).toEqual(before);
+        expect(yield* rows).toMatchObject([
+          { id: 'prv_one', ...sameCart, status: 'expired', expiresAt: 720000 },
+        ]);
       }),
   );
 
-  const owners = [
-    { field: 'aggregateId', value: 'user_other' },
-    { field: 'cartId', value: 'crt_other' },
-  ];
-  const conflicts = [...owners, { field: 'purchaseId', value: 'pur_other' }];
-  const purchases = [...conflicts, { field: 'id', value: 'prv_missing' }];
-  const releases = [...conflicts, { field: 'purchaseId', value: null }];
-  describe.each([
-    { grant: reservePromotion, payload: hold, changes: owners },
-    { grant: commitPromotion, payload: purchase, changes: purchases },
-    { grant: redeemPromotion, payload: purchase, changes: purchases },
-    { grant: releasePromotion, payload: purchase, changes: releases },
-  ])('$grant.commandName', ({ grant, payload, changes }) => {
-    it.effect.each([...changes])(
-      'refuses a conflicting $field ($value) without changing the allocation',
-      ({ field, value }) =>
-        Effect.gen(function* () {
-          const { push, rows } = yield* shopping;
-          yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
-          yield* push({
-            ...commitPromotion,
-            id: 'cmd_lock',
-            payload: purchase,
-          });
-          yield* TestClock.adjust('10 minutes');
-          const before = yield* rows;
-          expect(before).toMatchObject([{ ...purchase, status: 'committed' }]);
-          const failure = yield* push({
-            ...grant,
-            id: 'cmd_conflict',
-            payload: { ...payload, [field]: value },
-          }).pipe(Effect.exit);
-          expect(Exit.findErrorOption(failure)).toMatchObject({
-            value: { code: 'promotion-conflict' },
-          });
-          expect(yield* rows).toEqual(before);
-        }),
-    );
-  });
+  it.effect('refuses to apply a promotion to an emptied cart', () =>
+    Effect.gen(function* () {
+      const { push, flush, cart, rows } = yield* shopping;
+      yield* push({ ...addToCart, ...positions[1], payload: cartItem });
+      yield* push({
+        ...addToCart,
+        ...positions[2],
+        commandName: 'removeFromCart',
+        payload: { id: cartItem.newCartItemId },
+      });
+      const empty = yield* cart;
+      const refused = yield* Effect.exit(
+        push({ ...applyPromotion, ...positions[3], payload: selection }),
+      );
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'promotion-cart-unavailable' },
+      });
+      expect(yield* cart).toEqual(empty);
+      yield* flush();
+      expect(yield* rows).toEqual([]);
+    }),
+  );
 
   it.effect(
-    'keeps a cancelled reservation retired when reserve and commit arrive later',
+    'refuses unavailable removal and duplicate selection without writes',
     () =>
       Effect.gen(function* () {
-        const { push, systemApi, flush, rows } = yield* shopping;
+        const { push, flush, cart, rows } = yield* shopping;
         yield* push({ ...addToCart, ...positions[1], payload: cartItem });
+        const absent = yield* cart;
+        const removal = yield* Effect.exit(
+          push({
+            ...removePromotion,
+            ...positions[2],
+            payload: { cartId: 'crt_one' },
+          }),
+        );
+        expect(Exit.findErrorOption(removal)).toMatchObject({
+          value: { code: 'promotion-selection-unavailable' },
+        });
+        expect(yield* cart).toEqual(absent);
+        yield* flush();
+        expect(yield* rows).toEqual([]);
+
+        yield* push({ ...applyPromotion, ...positions[3], payload: selection });
+        const selected = yield* cart;
+        const duplicate = yield* Effect.exit(
+          push({
+            ...applyPromotion,
+            ...positions[4],
+            payload: { ...selection, reservationId: 'prv_duplicate' },
+          }),
+        );
+        expect(Exit.findErrorOption(duplicate)).toMatchObject({
+          value: { code: 'promotion-already-selected' },
+        });
+        expect(yield* cart).toEqual(selected);
+        yield* flush();
+        expect(yield* rows).toMatchObject([
+          { id: 'prv_one', status: 'reserved' },
+        ]);
+      }),
+  );
+
+  it.effect(
+    'grants the last use once and makes it available after removal',
+    () =>
+      Effect.gen(function* () {
+        const { push, flush, cart, rows, systemApi } = yield* shopping;
+        for (let index = 0; index < 99; index += 1) {
+          const row = heldRow(index);
+          yield* push({
+            ...reservePromotion,
+            id: `cmd_seed_${index}`,
+            payload: {
+              userId: row.userId,
+              cartId: row.cartId,
+              promotion: row.promotion,
+              reservationId: row.id,
+            },
+          });
+        }
+        const other = {
+          aggregateId: 'user_two',
+          nodeId: 'node_other',
+          sessionId: 'sesn_other',
+          claims: {
+            ...applyPromotion.claims,
+            aggregateId: 'user_two',
+            identity: { userId: 'user_two' },
+          },
+        } as const;
+        const otherCart = systemApi.executeAggregateQuery({
+          ...user,
+          aggregateId: other.aggregateId,
+          query: userDb.findFirst(cartV1),
+        });
+        const otherSelection = {
+          ...selection,
+          cartId: 'crt_two',
+          reservationId: 'prv_two',
+        } as const;
+        yield* push({ ...addToCart, ...positions[1], payload: cartItem });
+        yield* push({
+          ...addToCart,
+          ...other,
+          ...positions[1],
+          payload: {
+            ...cartItem,
+            newCartId: 'crt_two',
+            newCartItemId: 'cit_two',
+          },
+        });
         yield* push({ ...applyPromotion, ...positions[2], payload: selection });
-        const cancellation = yield* push({
+        yield* push({
+          ...applyPromotion,
+          ...other,
+          ...positions[2],
+          payload: otherSelection,
+        });
+        const contenders = Effect.map(rows, current =>
+          Object.fromEntries(
+            current
+              .filter(
+                row => row.userId === 'user_one' || row.userId === 'user_two',
+              )
+              .map(row => [row.id, row.status]),
+          ),
+        );
+        expect(yield* contenders).toEqual({});
+        expect(yield* rows).toHaveLength(99);
+
+        // Both User Aggregates commit before Marketplace receives either request.
+        yield* flush();
+        expect(yield* contenders).toEqual({
+          prv_one: 'reserved',
+          prv_two: 'denied',
+        });
+        yield* push({
           ...removePromotion,
           ...positions[3],
           payload: { cartId: 'crt_one' },
         });
-        expect(cancellation).toEqual({
-          reservationId: 'prv_one',
-          purchaseId: null,
+        expect(yield* cart).toMatchObject({
+          promotion: null,
+          lastRemovedReservationId: 'prv_one',
         });
-        expect(yield* rows).toEqual([]);
-
-        // Deliver Remove's release before draining Apply's queued reserve.
-        yield* push({
-          ...releasePromotion,
-          id: 'cmd_free',
-          payload: unclaimed,
-        });
-        const before = yield* rows;
-        expect(before).toMatchObject([
-          { ...hold, status: 'released', purchaseId: null, expiresAt: null },
-        ]);
-        yield* flush();
-        const failure = yield* Effect.exit(
-          push({ ...commitPromotion, id: 'cmd_commit', payload: purchase }),
-        );
-        expect(Exit.findErrorOption(failure)).toMatchObject({
-          value: { code: 'promotion-conflict' },
-        });
-        expect(yield* rows).toEqual(before);
-        const cart = yield* systemApi.executeAggregateQuery({
-          ...user,
-          query: userDb.findFirst(cartV1, { where: { id: { eq: 'crt_one' } } }),
-        });
-        expect(cart?.promotion).toEqual({
-          reservationId: 'prv_one',
-          action: 'remove',
-        });
-        expect(
-          yield* systemApi.executeAggregateQuery({
-            ...user,
-            query: userDb.findMany(purchaseV1),
-          }),
-        ).toEqual([]);
-      }),
-  );
-
-  it.effect(
-    'retires a denied ID and expires both shoppers’ active holds together',
-    () =>
-      Effect.gen(function* () {
-        const { push, flush, rows } = yield* shopping;
-        const duplicate = { ...hold, id: 'prv_duplicate' };
-        yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
-        const denied = yield* push({
-          ...reservePromotion,
-          id: 'cmd_dup',
-          payload: duplicate,
-        });
-        expect(denied).toEqual({
-          reservationId: 'prv_duplicate',
-          status: 'denied',
-          purchaseId: null,
-          expiresAt: null,
+        expect(yield* contenders).toEqual({
+          prv_one: 'reserved',
+          prv_two: 'denied',
         });
         yield* push({
-          ...releasePromotion,
-          id: 'cmd_free',
-          payload: unclaimed,
+          ...removePromotion,
+          ...other,
+          ...positions[3],
+          payload: { cartId: 'crt_two' },
         });
-        const before = yield* rows;
-        const retired = yield* push({
-          ...reservePromotion,
-          id: 'cmd_retry',
-          payload: duplicate,
+        yield* push({
+          ...applyPromotion,
+          ...other,
+          ...positions[4],
+          payload: { ...otherSelection, reservationId: 'prv_fresh' },
         });
-        expect(retired).toEqual(denied);
-        expect(yield* rows).toEqual(before);
-        for (const payload of [
-          { ...hold, id: 'prv_new' },
-          { ...hold, id: 'prv_other', aggregateId: 'user_two' },
-        ]) {
-          const active = yield* push({
-            ...reservePromotion,
-            id: `cmd_${payload.id}`,
-            payload,
-          });
-          expect(active).toMatchObject({
-            status: 'reserved',
-            expiresAt: 600000,
-          });
-        }
-        yield* TestClock.adjust('10 minutes');
+        expect(yield* otherCart).toMatchObject({
+          promotion: { promotion: 'half-off', reservationId: 'prv_fresh' },
+          lastRemovedReservationId: null,
+        });
         yield* flush();
-        const expired = yield* rows;
-        expect(
-          Object.fromEntries(expired.map(row => [row.id, row.status])),
-        ).toEqual({
-          prv_new: 'released',
+        expect(yield* contenders).toEqual({
           prv_one: 'released',
-          prv_other: 'released',
-          prv_duplicate: 'denied',
+          prv_two: 'denied',
+          prv_fresh: 'reserved',
         });
       }),
   );
 
   it.effect.each([
-    { grant: redeemPromotion, status: 'redeemed', late: releasePromotion },
-    { grant: releasePromotion, status: 'released', late: redeemPromotion },
-  ])(
-    'stays $status through expiry, retry and late $late.commandName',
-    ({ grant, status, late }) =>
-      Effect.gen(function* () {
-        const { push, flush, rows } = yield* shopping;
-        yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
-        yield* push({ ...commitPromotion, id: 'cmd_lock', payload: purchase });
-        const decision = yield* push({
-          ...grant,
-          id: 'cmd_decide',
-          payload: purchase,
-        });
-        expect(decision).toMatchObject({ status, purchaseId: 'pur_one' });
-        const before = yield* rows;
-        expect(before).toMatchObject([{ ...purchase, status }]);
-        yield* TestClock.adjust('10 minutes');
-        yield* flush();
-        const retry = yield* push({
-          ...grant,
-          id: 'cmd_retry',
-          payload: purchase,
-        });
-        expect(retry).toEqual(decision);
-        const failure = yield* Effect.exit(
-          push({ ...late, id: 'cmd_late', payload: purchase }),
-        );
-        expect(Exit.findErrorOption(failure)).toMatchObject({
-          value: { code: 'promotion-conflict' },
-        });
-        expect(yield* rows).toEqual(before);
-      }),
-  );
-
-  it.effect.each([
-    { name: 'early expiry', ...refusal, now: 599999, payload: expiry },
+    { name: 'the hold is one millisecond early', now: 599999, payload: expiry },
     {
-      name: 'stale expiry',
-      ...refusal,
+      name: 'the original deadline differs',
+      now: 600000,
       payload: { ...expiry, dueAt: 599999 },
     },
     {
-      name: 'unknown reservation',
-      ...refusal,
+      name: 'the reservation is missing',
+      now: 600000,
       payload: { ...expiry, resourceId: 'prv_missing' },
     },
-    {
-      name: 'commit at expiry',
-      now: 600000,
-      grant: commitPromotion,
-      code: 'promotion-conflict',
-      payload: purchase,
-    },
-  ])('refuses $name before the Agent drains', ({ now, grant, code, payload }) =>
+  ] as const)('refuses expiry when $name', ({ now, payload }) =>
     Effect.gen(function* () {
       const { push, rows } = yield* shopping;
       yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
       const before = yield* rows;
       yield* TestClock.adjust(now);
-      const failure = yield* push({ ...grant, id: 'cmd_due', payload }).pipe(
-        Effect.exit,
+      const failure = yield* Effect.exit(
+        push({ ...expireReservation, id: 'cmd_due', payload }),
       );
-      expect(Exit.findErrorOption(failure)).toMatchObject({ value: { code } });
+      expect(Exit.findErrorOption(failure)).toMatchObject({
+        value: { code: notReleasable },
+      });
       expect(yield* rows).toEqual(before);
     }),
+  );
+
+  const protectedStates = ['committed', 'redeemed'] as const;
+  const readProtectedReservation = (status: (typeof protectedStates)[number]) =>
+    Effect.gen(function* () {
+      const { db, config, readDb } = yield* openTestDb(
+        marketplaceServiceReleaseV1.models,
+      );
+      const row = {
+        ...heldRow(1),
+        id: 'prv_one',
+        ...sameCart,
+        status,
+      } as const;
+      db.insert(config.schema.promotionReservation).values(row).run();
+      return {
+        readDb,
+        row,
+        rows: () => db.select().from(config.schema.promotionReservation).all(),
+      };
+    });
+
+  it.effect.each(protectedStates)(
+    'preserves %s capacity when an old expiry arrives',
+    status =>
+      Effect.gen(function* () {
+        const { readDb, row, rows } = yield* readProtectedReservation(status);
+        yield* TestClock.adjust('11 minutes');
+        const expired = yield* Effect.exit(
+          marketplaceServiceReleaseV1.contracts.expireReservation.evaluate({
+            command: { ...expireReservation, id: 'cmd_due', payload: expiry },
+            db: readDb,
+          }),
+        );
+        expect(Exit.findErrorOption(expired)).toMatchObject({
+          value: { code: notReleasable },
+        });
+        expect(rows()).toEqual([row]);
+      }),
+  );
+
+  it.effect.each(protectedStates)(
+    'preserves %s capacity when the cart removes its selection',
+    status =>
+      Effect.gen(function* () {
+        const { readDb, row, rows } = yield* readProtectedReservation(status);
+        const released = yield* Effect.exit(
+          marketplaceServiceReleaseV1.actors.system.contracts.releasePromotion.evaluate(
+            {
+              command: { ...releasePromotion, id: 'cmd_remove', payload: hold },
+              db: readDb,
+            },
+          ),
+        );
+        expect(Exit.findErrorOption(released)).toMatchObject({
+          value: { code: 'promotion-conflict' },
+        });
+        expect(rows()).toEqual([row]);
+      }),
+  );
+
+  it.effect.each(
+    [reservePromotion, releasePromotion].flatMap(
+      grant =>
+        [
+          { grant, field: 'userId', value: 'user_two' },
+          { grant, field: 'cartId', value: 'crt_two' },
+        ] as const,
+    ),
+  )(
+    'rejects $grant.commandName with another $field',
+    ({ grant, field, value }) =>
+      Effect.gen(function* () {
+        const { push, rows } = yield* shopping;
+        yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
+        const before = yield* rows;
+        const refused = yield* Effect.exit(
+          push({
+            ...grant,
+            id: 'cmd_conflict',
+            payload: { ...hold, [field]: value },
+          }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'promotion-conflict' },
+        });
+        expect(yield* rows).toEqual(before);
+      }),
+  );
+
+  it.effect.each([
+    { commandName: 'reservePromotion', payload: hold },
+    { commandName: 'releasePromotion', payload: hold },
+    { commandName: 'expireReservation', payload: expiry },
+  ] as const)(
+    'denies the shopper $commandName without changing the hold',
+    input =>
+      Effect.gen(function* () {
+        const { push, rows } = yield* shopping;
+        yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
+        const before = yield* rows;
+        const refused = yield* Effect.exit(
+          push({
+            ...marketplace,
+            ...input,
+            id: 'cmd_shopper',
+            kind: 'actor',
+            origin: 'direct',
+            actorName: 'shopper',
+            actorVersion: 1,
+            contractVersion: 1,
+            claims: { identity: { userId: 'user_two' }, claims: {} },
+          }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'command-admission-grant-invalid' },
+        });
+        expect(yield* rows).toEqual(before);
+      }),
   );
 });

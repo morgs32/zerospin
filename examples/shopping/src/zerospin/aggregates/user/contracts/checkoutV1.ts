@@ -120,8 +120,7 @@ export const checkoutV1 = sdk.makeContract({
         message: 'The cart is locked until checkout settles.',
       });
     }
-    const selectedReservationId =
-      cart.promotion?.action === 'apply' ? cart.promotion.reservationId : null;
+    const selectedReservationId = cart.promotion?.reservationId ?? null;
     if (payload.reservationId !== selectedReservationId) {
       return yield* failures.selectionChanged.make({
         message:

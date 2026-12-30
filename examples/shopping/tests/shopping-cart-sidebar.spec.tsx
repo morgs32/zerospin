@@ -10,6 +10,7 @@ import {
   SessionReady,
   stageAggregateSessionCommand,
   useMockAggregateSession,
+  useMockServiceSession,
   type useSession,
 } from '@zerospin/react';
 import { createRoot } from 'react-dom/client';
@@ -19,14 +20,10 @@ import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalS
 
 import { ShoppingCartSidebar } from '@/components/ShoppingCartSidebar';
 import { SidebarProvider } from '@/components/ui/sidebar';
+import { marketplaceSessionDefinition } from '@/zerospin/marketplaceSessionDefinition';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
-// The cart starts without a promotion. Its connected Service session is never needed.
-vi.mock('@/zerospin/applicationLayer', async () => ({
-  applicationLayer: (await import('effect/Layer')).empty,
-}));
-
-it('renders both staged additions before the User Aggregate executes either command', async () => {
+it('stages cart additions and promotion edits before synchronization', async () => {
   vi.stubGlobal('crypto', webcrypto);
   vi.stubGlobal('matchMedia', () => new EventTarget());
   allowOnlyLocalSqliteWasm();
@@ -40,17 +37,22 @@ it('renders both staged additions before the User Aggregate executes either comm
       aggregateId: 'user_one',
       identity: { userId: 'user_one' },
     });
+    const marketplace = useMockServiceSession(marketplaceSessionDefinition, {
+      identity: { userId: 'user_one' },
+    });
     useEffect(() => {
       if (shopper.session) ready.resolve(shopper.session);
       if (shopper.error) ready.reject(shopper.error);
     }, [shopper]);
     return (
       <SessionProvider session={shopper}>
-        <SessionReady definition={shopperSessionDefinition}>
-          <SidebarProvider>
-            <ShoppingCartSidebar />
-          </SidebarProvider>
-        </SessionReady>
+        <SessionProvider session={marketplace}>
+          <SessionReady definition={shopperSessionDefinition}>
+            <SidebarProvider>
+              <ShoppingCartSidebar />
+            </SidebarProvider>
+          </SessionReady>
+        </SessionProvider>
       </SessionProvider>
     );
   }
@@ -95,6 +97,27 @@ it('renders both staged additions before the User Aggregate executes either comm
         );
       });
     }
+    const button = (label: string) =>
+      [...container.querySelectorAll('button')].find(
+        element => element.textContent === label,
+      );
+    const apply = button('Apply promotion');
+    if (!apply) expect.fail('Expected a promotion action');
+    expect(apply.disabled).toBe(false);
+    apply.click();
+    await vi.waitFor(() => {
+      expect(footer?.textContent).toContain('Promotion reservation pending.');
+      expect(button('Remove promotion')).toBeDefined();
+    });
+
+    button('Remove promotion')?.click();
+    await vi.waitFor(() => {
+      expect(footer?.textContent).not.toContain(
+        'Promotion reservation pending.',
+      );
+      expect(footer?.textContent).toContain('Promotion removal pending.');
+      expect(button('Apply promotion')).toBeDefined();
+    });
   } finally {
     root.unmount();
     vi.unstubAllGlobals();

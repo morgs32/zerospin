@@ -1,9 +1,9 @@
 import { makeSharedWorker } from '@zerospin/browser/makeSharedWorker';
 import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url';
 
-import { promotionSessionDefinition } from './promotionSessionDefinition';
+import { marketplaceSessionDefinition } from './marketplaceSessionDefinition';
 
 makeSharedWorker({
   sqliteWasmUrl,
-  sessionDefinition: promotionSessionDefinition,
+  sessionDefinition: marketplaceSessionDefinition,
 });

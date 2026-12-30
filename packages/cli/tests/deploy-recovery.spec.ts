@@ -31,7 +31,8 @@ import {
 } from 'effect/process/ChildProcessSpawner';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
-import shopping from '../../../examples/shopping/zerospin.config.ts';
+import { reservationsAgentV1 } from '../../../examples/shopping/src/zerospin/agents/reservationsAgentV1.ts';
+import { marketplaceServiceReleaseV1 } from '../../../examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
 import { deployWranglerFn } from '../dist/deploy/deployWranglerFn.js';
 import { bootstrapRecord } from '../dist/deploy/utils/bootstrapRecord.js';
 import type {
@@ -302,7 +303,18 @@ function wranglerJson(value: unknown) {
   });
 }
 
-const shoppingSpec = makeSystemSpec({ system: shopping.system });
+const marketplace = {
+  releases: { 1: marketplaceServiceReleaseV1 },
+  agents: { reservations: reservationsAgentV1 },
+};
+
+const shoppingMarketplaceSpec = makeSystemSpec({
+  system: makeSystem({
+    name: 'shopping',
+    aggregates: {},
+    services: { marketplace },
+  }),
+});
 
 it('places one AgentRepo in each hosted Worker and both classes in development', () => {
   const aggregate = {
@@ -318,12 +330,11 @@ it('places one AgentRepo in each hosted Worker and both classes in development',
   expect(developmentAgentBindings).toEqual([aggregate, service]);
 });
 
-it('plans only the reservations Worker for Shopping', () => {
-  expect(shoppingSpec.aggregates.user?.agentVersions).toEqual({});
-  expect(planAgentWorkers('abc123', null, shoppingSpec)).toEqual([
+it('plans only the Shopping Marketplace reservations Worker', () => {
+  expect(planAgentWorkers('abc123', null, shoppingMarketplaceSpec)).toEqual([
     {
-      agent: { serviceName: 'promotion', agentName: 'reservations' },
-      scriptName: 'abc123--shopping--service--promotion--reservations',
+      agent: { serviceName: 'marketplace', agentName: 'reservations' },
+      scriptName: 'abc123--shopping--service--marketplace--reservations',
       added: true,
       changed: true,
     },
@@ -378,7 +389,7 @@ function reminderSpec(agentVersion: number | null) {
           agents: reminders ? { reminders } : {},
         },
       },
-      services: { promotion: shopping.system.services.promotion },
+      services: { marketplace },
     }),
   });
 }
@@ -393,7 +404,7 @@ it.each([
     after: first,
     scripts: [
       scriptName,
-      'test--recovery-test--service--promotion--reservations',
+      'test--recovery-test--service--marketplace--reservations',
     ],
   },
   { change: 'added', before: removed, after: first, scripts: [scriptName] },
@@ -462,17 +473,21 @@ layer(noProcesses)('unchanged Agent placement', it => {
       }),
   );
 
-  const script = 'test--recovery-test--service--promotion--reservations';
+  const script = 'test--recovery-test--service--marketplace--reservations';
   const repo = namespace(serviceAgentBindings[0]!);
   const stable = {
     ...repo,
-    name: getAgentNamespaceBindingName(repo.name, 'promotion', 'reservations'),
+    name: getAgentNamespaceBindingName(
+      repo.name,
+      'marketplace',
+      'reservations',
+    ),
     script_name: script,
   };
   const pinned = {
-    serviceName: 'promotion',
+    serviceName: 'marketplace',
     serviceVersion:
-      removed.serviceAgents.promotion!.reservations!.serviceVersion,
+      removed.serviceAgents.marketplace!.reservations!.serviceVersion,
   };
 
   it.effect.each([
@@ -1410,7 +1425,7 @@ layer(noProcesses)('serving System preflight', it => {
         const retired = namespace({
           name: getAgentNamespaceBindingName(
             'SERVICE_AGENT_VERSION_CHAIN',
-            'promotion',
+            'marketplace',
             'reservations',
           ),
           class_name: 'ServiceAgentVersionChain',

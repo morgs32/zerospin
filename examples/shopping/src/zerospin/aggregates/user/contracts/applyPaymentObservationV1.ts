@@ -111,10 +111,7 @@ export const applyPaymentObservationV1 = sdk.makeContract({
       for (const item of cart.items) {
         yield* operations.deleteCartItem({ resourceId: item.id });
       }
-      if (
-        cart.promotion?.action === 'apply' &&
-        cart.promotion.reservationId === purchase.reservationId
-      ) {
+      if (cart.promotion?.reservationId === purchase.reservationId) {
         yield* operations.updateCart({
           resourceId: cart.id,
           attributes: { promotion: null },

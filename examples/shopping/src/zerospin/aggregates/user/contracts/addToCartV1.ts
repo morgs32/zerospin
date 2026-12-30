@@ -108,7 +108,11 @@ export const addToCartV1 = sdk.makeContract({
     if (!cart) {
       yield* operations.createCart({
         resourceId: newCartId,
-        attributes: { checkoutPurchaseId: null, promotion: null },
+        attributes: {
+          checkoutPurchaseId: null,
+          promotion: null,
+          lastRemovedReservationId: null,
+        },
       });
     }
     if (existing) {
