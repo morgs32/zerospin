@@ -31,8 +31,10 @@ import {
 } from 'effect/process/ChildProcessSpawner';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
+/* oxlint-disable eslint/no-restricted-imports -- Deployment recovery uses the Shopping example’s authored release and Agent. */
 import { reservationsAgentV1 } from '../../../examples/shopping/src/zerospin/agents/reservationsAgentV1.ts';
 import { marketplaceServiceReleaseV1 } from '../../../examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
+/* oxlint-enable eslint/no-restricted-imports */
 import { deployWranglerFn } from '../dist/deploy/deployWranglerFn.js';
 import { bootstrapRecord } from '../dist/deploy/utils/bootstrapRecord.js';
 import type {
