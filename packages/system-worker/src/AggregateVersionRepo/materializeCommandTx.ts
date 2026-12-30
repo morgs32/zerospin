@@ -10,6 +10,7 @@ import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { captureSelectionChanges } from '../makeSelectionFanoutQueue/captureSelectionChanges.js';
+import { aggregateSelectionBacklogLimit } from '../makeSelectionFanoutQueue/selectionStorage.js';
 
 import type { aggregateVersionRepoDbConfig } from './aggregateVersionRepoDbConfig.js';
 import { executeAggregateCommandTx } from './utils/executeAggregateCommandTx.js';
@@ -61,7 +62,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     const {
       row,
       aggregateRelease,
-      selectionBacklogLimit = 64,
+      selectionBacklogLimit = aggregateSelectionBacklogLimit,
       key,
       mode,
       retainedCommand,

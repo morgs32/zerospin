@@ -10,7 +10,11 @@ import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegi
 import { withCallerLifetime } from '../SystemApi/makeCallerLifetime.js';
 
 import { subscriptionWhere } from './selectionBindingColumns.js';
-import { selectionDbConfig } from './selectionStorage.js';
+import {
+  aggregateSelectionBacklogLimit,
+  countPendingSelectionCommits,
+  selectionDbConfig,
+} from './selectionStorage.js';
 
 const { subscriptions, selections } = selectionDbConfig.schema;
 type IResume = (result: Effect.Effect<number, unknown>) => void;
@@ -23,6 +27,10 @@ export function makeSelectionDeliveryDrain(props: {
 }) {
   const { db, recoveryRegistry, due, deliver } = props;
   const waiters = new Map<number, Map<IResume, number>>();
+  const capacityWaiters = new Map<
+    (result: Effect.Effect<void>) => void,
+    number
+  >();
   const inFlight = new Set<number>();
   const failures = new Map<
     number,
@@ -86,6 +94,14 @@ export function makeSelectionDeliveryDrain(props: {
       }
     } finally {
       filling = false;
+      if (capacityWaiters.size) {
+        const pending = countPendingSelectionCommits(db);
+        for (const [resume, limit] of capacityWaiters) {
+          if (pending >= limit && inFlight.size) continue;
+          capacityWaiters.delete(resume);
+          resume(Effect.void);
+        }
+      }
     }
   }
   // The alarm must still see due work while every recipient is cooling down.
@@ -142,8 +158,22 @@ export function makeSelectionDeliveryDrain(props: {
         if (!waiting.size) waiters.delete(subscriberId);
       });
     });
-  return Effect.fn('SelectionFanout.catchup')(
+  // A cold pull can fill the queue before the alarm can run. Wait for one
+  // distinct commit to be reclaimed or until all attempts have settled.
+  // The materialization transaction rechecks capacity on retry.
+  const drainBacklog = (limit = aggregateSelectionBacklogLimit) =>
+    Effect.callback<void>(resume => {
+      // Another delivery can complete after rollback but before this waiter.
+      if (countPendingSelectionCommits(db) < limit) return resume(Effect.void);
+      capacityWaiters.set(resume, limit);
+      start();
+      return Effect.sync(() => {
+        capacityWaiters.delete(resume);
+      });
+    });
+  const catchup = Effect.fn('SelectionFanout.catchup')(
     (binding: ISelectionBinding, callerLifetime?: ReadableStream<Uint8Array>) =>
       withCallerLifetime(wait(binding), callerLifetime),
   );
+  return { catchup, drainBacklog };
 }

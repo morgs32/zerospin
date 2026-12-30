@@ -371,38 +371,11 @@ export function makeSelectionFanoutQueue(
     });
     return sourceIndex;
   });
-  const catchup = makeSelectionDeliveryDrain({
+  const { catchup, drainBacklog } = makeSelectionDeliveryDrain({
     db,
     recoveryRegistry,
     due,
     deliver,
-  });
-  // Cold replay can fill the backlog before the Repo alarm is allowed to
-  // start. Join the same drain as normal delivery, only for subscriptions
-  // retaining deltas. An unacknowledged baseline alone consumes no capacity.
-  const drainBacklog = Effect.gen(function* () {
-    const behind = db
-      .select({ subscription: subscriptions })
-      .from(subscriptions)
-      .innerJoin(
-        selections,
-        eq(selections.selectionId, subscriptions.selectionId),
-      )
-      .where(
-        lt(
-          sql<number>`coalesce(${subscriptions.acknowledgedIndex}, ${subscriptions.enrolledAt})`,
-          selections.tip,
-        ),
-      )
-      .all();
-    // The drain owns concurrency and cooldowns. A different subscriber can
-    // still reclaim space if one fails. Materialization rechecks capacity.
-    yield* Effect.forEach(
-      behind,
-      ({ subscription }) =>
-        Effect.exit(catchup(pick(subscription, selectionBindingColumns))),
-      { concurrency: 'unbounded', discard: true },
-    );
   });
   return { due, deliver, catchup, drainBacklog };
 }

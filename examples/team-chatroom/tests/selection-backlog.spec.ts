@@ -9,8 +9,9 @@ import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessD
 import { makeZerospinError } from '@zerospin/error';
 import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
-import { Effect, Exit, Layer, Semaphore } from 'effect';
+import { Deferred, Effect, Exit, Layer, Semaphore } from 'effect';
 import { identity } from 'effect/Function';
+import * as TestClock from 'effect/testing/TestClock';
 import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise Team admission, materialization and Users delivery together. */
@@ -148,6 +149,92 @@ describe('Aggregate selection backlog', () => {
       }).pipe(
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
+  );
+
+  it.effect(
+    'returns from cold recovery as soon as one selection frees capacity',
+    () =>
+      Effect.gen(function* () {
+        const team = yield* openInvitationTeam(['amy']);
+        const users = { ...binding, aggregateVersion: 3 };
+        const search = {
+          ...users,
+          actorName: 'directory',
+          namespace: 'directory',
+          serviceName: 'search',
+        };
+        // Only Users sees Amy's acceptance. Search enrolls just before Dan joins.
+        for (const [subscriber, aggregateIndex, commandName, payload] of [
+          [users, 1, 'applyInvitationAction', acceptance('amy')],
+          [search, 2, 'addTeamMember', { userId: 'dan' }],
+        ] as const) {
+          yield* enrollAggregateSelectionTx(
+            team.db,
+            subscriber,
+            dualPublisherTeamV3,
+          );
+          const committed = yield* materializeCommandTx(team.db, {
+            ...materialization,
+            key: { ...source, aggregateVersion: 3 },
+            aggregateRelease: dualPublisherTeamV3,
+            row: {
+              ...address,
+              ...systemActor,
+              aggregateVersion: 3,
+              commandName,
+              aggregateIndex,
+              id: `cmd_${aggregateIndex}`,
+              payload: JSON.stringify(payload),
+              outcome: null,
+            },
+          }).pipe(
+            Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+          );
+          expect(committed?.outcome._tag).toBe('Success');
+        }
+        yield* team.reopen;
+        const { db } = team;
+        const pending = () =>
+          db
+            .select()
+            .from(pendingChanges)
+            .orderBy(pendingChanges.sourceIndex)
+            .all();
+        const full = pending();
+        expect(full).toMatchObject([{ sourceIndex: 1 }, { sourceIndex: 2 }]);
+        const held = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const queue = makeSelectionFanoutQueue({
+          db,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+          admitAggregateSelection: offer =>
+            Effect.gen(function* () {
+              if (offer.inputs[0]?.sourceIndex === 2) {
+                yield* Deferred.succeed(held, undefined);
+                yield* Deferred.await(release);
+              }
+              return appliedAssignments(offer);
+            }),
+        });
+        const draining = yield* Effect.forkChild(
+          queue.drainBacklog(materialization.selectionBacklogLimit),
+        );
+        yield* Deferred.await(held);
+        expect(yield* queue.catchup(users)).toBe(1);
+        // Let runnable fibers settle without reaching the RPC deadline.
+        yield* TestClock.adjust(1);
+        expect(draining.pollUnsafe()).toMatchObject({ _tag: 'Success' });
+        expect(pending()).toEqual([full[1]]);
+        // A different pull can reach its waiter after Users already freed the slot.
+        const late = yield* Effect.forkChild(
+          queue.drainBacklog(materialization.selectionBacklogLimit),
+        );
+        yield* TestClock.adjust(1);
+        expect(late.pollUnsafe()).toMatchObject({ _tag: 'Success' });
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* queue.catchup(search)).toBe(2);
+        expect(pending()).toEqual([]);
+      }),
   );
 
   it.effect(

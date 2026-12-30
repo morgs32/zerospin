@@ -209,7 +209,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
         ) {
           return Effect.fail(error);
         }
-        return selectionFanout.drainBacklog.pipe(Effect.andThen(materialize));
+        return selectionFanout.drainBacklog().pipe(Effect.andThen(materialize));
       }),
     );
     if (committed === undefined) {

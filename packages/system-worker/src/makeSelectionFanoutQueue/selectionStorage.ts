@@ -1,14 +1,14 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
-import type { ITx } from '@zerospin/core/drizzle/types';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { ActorDeltaSchema } from '@zerospin/core/models/ActorDeltaSchema';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import { ResourceEnvelopeJsonCodec } from '@zerospin/core/models/ResourceEnvelopeJsonCodec';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import { mapParseError } from '@zerospin/error';
 import { makeTable, primitives } from '@zerospin/shapes';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, countDistinct, eq, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
 import {
@@ -87,7 +87,16 @@ export const aggregateSelectionDbConfig = makeDbConfig({
   },
 });
 
-const { selections, subscriptions } = selectionDbConfig.schema;
+const { selections, subscriptions, pendingChanges } = selectionDbConfig.schema;
+
+export const aggregateSelectionBacklogLimit = 64;
+
+export function countPendingSelectionCommits(db: IDb | ITx) {
+  return db
+    .select({ pending: countDistinct(pendingChanges.sourceIndex) })
+    .from(pendingChanges)
+    .get()!.pending;
+}
 
 /** The caller verifies both addresses against the accepted declarations and
  * arms recovery first. Keep that binding for delivery after eviction, when

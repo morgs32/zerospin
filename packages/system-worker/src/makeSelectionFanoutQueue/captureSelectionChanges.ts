@@ -5,10 +5,13 @@ import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelec
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { countDistinct, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
-import { selectionDbConfig } from './selectionStorage.js';
+import {
+  countPendingSelectionCommits,
+  selectionDbConfig,
+} from './selectionStorage.js';
 
 const { selections, pendingChanges } = selectionDbConfig.schema;
 
@@ -44,11 +47,7 @@ export const captureSelectionChanges = Effect.fn('captureSelectionChanges')(
         // All selections changed by this commit share one position. Count
         // it once until the last subscriber releases its final pending delta.
         if (backlogLimit !== undefined && !capacityChecked) {
-          const { pending } = tx
-            .select({ pending: countDistinct(pendingChanges.sourceIndex) })
-            .from(pendingChanges)
-            .get()!;
-          if (pending >= backlogLimit) {
+          if (countPendingSelectionCommits(tx) >= backlogLimit) {
             return yield* makeZerospinError({
               code: 'selection-backlog-full',
               extra: { retryable: true },
