@@ -30,6 +30,7 @@ import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggre
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { InstanceRouter } from '../../src/InstanceRouter.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
@@ -188,40 +189,28 @@ it('rejects credentials mixed into trusted facts before sending', async () => {
 });
 
 /*
- * 1. Enroll Users before any invitations exist.
- * 2. Drop the first invitation delta reply and compare both attempts.
- * 3. Check recipient visibility and refuse forged commands.
- * 4. Verify that revocation still reaches Users.
+ * 1. Initialize an existing Team and enroll another on its first command.
+ * 2. Lose the existing Team’s apply reply and verify the same admission on retry.
+ * 3. Refuse forged imports without admitting or mutating anything.
+ * 4. Refuse the sender’s attempts to read or answer either offer.
+ * 5. Accept one offer and verify membership and invitation state on both Teams.
+ * 6. Decline the other offer without disturbing the first.
  */
-it('retries a lost selection acknowledgement and exposes only the recipient’s offer', async () => {
-  // 1 — Finish initialization so the fault only affects the invitation delta.
-  const teamId = 'directory';
-  const team = instance.getAggregateApi(teamV2, teamId);
-  const owner = team.actors.system();
-  const userId = 'user_alice';
-  expect((await Effect.runPromise(owner.addTeamMember({ userId })))._tag).toBe(
-    'Success',
-  );
-  expect(
-    (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))._tag,
-  ).toBe('Success');
-  const {
-    team: key,
-    users: subscriber,
-    binding,
-  } = invitationSubscription(teamId);
-  const source = await Effect.runPromise(getAggregateVersionRepo({ key }));
-  const subscription = { subscriber, binding };
-  expect((await source.subscribeSelection(subscription)).result._tag).toBe(
-    'Success',
-  );
-  expect((await source.catchupSelection(subscription)).result).toEqual({
-    _tag: 'Success',
-    success: 0,
+it('recovers a lost apply reply and routes equal invitation IDs by Team', async () => {
+  // 1 — Only the existing Team is in the catalog at initialization.
+  const teamId = 'existing';
+  const otherTeamId = 'new';
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const team = { aggregateName: 'team', aggregateVersion: 2 };
+  const registered = await catalog.registerAggregate({
+    aggregateName: team.aggregateName,
+    aggregateId: teamId,
   });
+  expect(registered.result._tag).toBe('Success');
+  await Effect.runPromise(api.initialize());
 
-  // 2 — Lose the return trip after Users has applied the exact command.
-  const admin = team.actors.admin(aliceFacts);
+  // 2 — Drop the return trip only after Users has applied the invitation.
+  const { binding, users: subscriber } = invitationSubscription(teamId);
   const admit = ServiceChain.prototype.admitAggregateSelection;
   const attempts: {
     props: Parameters<typeof admit>[0];
@@ -250,20 +239,66 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
     }
     return reply;
   });
-  const invitationId = 'inv_directory';
-  const offered = await Effect.runPromise(
-    admin.inviteMember({
-      invitationId,
+  const invitationId = 'inv_offer';
+  const userId = aliceFacts.identity.userId;
+  const users = system.services.users.releases[1];
+  const db = makeQueryDbVersion({ models: users.models });
+  const teamDb = makeQueryDbVersion({ models: teamV2.models });
+  const { teamInvitation } = users.subscriptions.teamInvitations;
+  const release = { serviceName: 'users', serviceVersion: 1 };
+  const offers = api.executeServiceQuery({
+    ...release,
+    query: db.findMany(teamInvitation, { orderBy: { role: 'asc' } }),
+  });
+  const sourceOffer = (aggregateId: string) =>
+    api.executeAggregateQuery({
+      ...team,
+      aggregateId,
+      query: teamDb.findFirst(teamV2.models.teamInvitation, {
+        where: { id: { eq: invitationId } },
+      }),
+    });
+  const originals = [];
+  for (const [aggregateId, role] of [
+    [otherTeamId, 'admin'],
+    [teamId, 'member'],
+  ] as const) {
+    const actors = instance.getAggregateApi(teamV2, aggregateId).actors;
+    const owner = actors.system();
+    expect(
+      (await Effect.runPromise(owner.addTeamMember({ userId })))._tag,
+    ).toBe('Success');
+    expect(
+      (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))
+        ._tag,
+    ).toBe('Success');
+    const offered = await Effect.runPromise(
+      actors.admin(aliceFacts).inviteMember({
+        invitationId,
+        targetUserId: 'user_bob',
+        targetEmail: null,
+        role,
+      }),
+    );
+    expect(offered._tag).toBe('Success');
+    const row = await Effect.runPromise(sourceOffer(aggregateId));
+    if (!row) expect.fail('Missing source invitation for ' + aggregateId);
+    const resource = { ...row, modelName: 'teamInvitation', version: 1 };
+    expect(resource).toMatchObject({
+      id: invitationId,
+      status: 'pending',
       targetUserId: 'user_bob',
-      targetEmail: null,
-      role: 'member',
-    }),
-  );
-  expect(offered._tag).toBe('Success');
+      requestedByUserId: userId,
+      role,
+    });
+    originals.push({ aggregateId, resource });
+    await expect
+      .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
+      .toEqual(originals);
+  }
   await expect.poll(() => attempts.length, { timeout: 12_000 }).toBe(2);
   expect(attempts[1]).toEqual(attempts[0]);
 
-  // 3 — Only Bob can see this offer. Forged admissions must leave it unchanged.
   const { props: first, assignment, command } = attempts[0]!;
   const { destinationIndex, id } = assignment;
   expect(assignment).toMatchObject({ applied: true, binding, sourceIndex: 3 });
@@ -276,84 +311,18 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
       outcome: { _tag: 'Success' },
     },
   });
-  const users = system.services.users.releases[1];
-  const db = makeQueryDbVersion({ models: users.models });
-  const { teamInvitation } = users.subscriptions.teamInvitations;
-  const where = teamInvitation.whereSource({
-    aggregateId: teamId,
-    id: invitationId,
-  });
-  const offers = api.executeServiceQuery({
-    serviceName: 'users',
-    serviceVersion: 1,
-    query: db.findMany(teamInvitation, { where }),
-  });
-  await expect
-    .poll(() => Effect.runPromise(offers))
-    .toMatchObject([
-      {
-        aggregateId: teamId,
-        resource: {
-          id: invitationId,
-          modelName: 'teamInvitation',
-          version: 1,
-          status: 'pending',
-          targetUserId: 'user_bob',
-          requestedByUserId: userId,
-          responseActionId: null,
-        },
-      },
-    ]);
-  const before = await Effect.runPromise(offers);
-  const repo = await Effect.runPromise(
-    getServiceVersionRepo({
-      key: {
-        systemId: getInstanceSystemId(),
-        serviceName: 'users',
-        serviceVersion: 1,
-      },
-    }),
-  );
-  const selection = {
-    actorName: 'account',
-    actorVersion: 1,
-    modelName: teamInvitation.modelName,
-    id: where.id.eq,
-  };
-  expect(
-    (
-      await repo.readActorResource({
-        ...selection,
-        projection: { userId: 'user_bob' },
-      })
-    ).result,
-  ).toMatchObject({ _tag: 'Success', success: { id: selection.id } });
-  expect(
-    (
-      await repo.readActorResource({
-        ...selection,
-        projection: { userId: 'user_alice' },
-      })
-    ).result,
-  ).toEqual({ _tag: 'Success', success: null });
 
-  const chain = Effect.runSync(
-    getServiceChain({
-      key: { systemId: getInstanceSystemId(), serviceName: 'users' },
-    }),
-  );
-  const { result } = await chain.getServiceCommand({
-    serviceIndex: destinationIndex,
-  });
+  // 3 — A forged import must leave both offers and the next serviceIndex intact.
+  const chain = Effect.runSync(getServiceChain({ key: subscriber }));
   if (
-    result._tag !== 'Success' ||
-    !result.success ||
-    result.success.payload === null
+    command._tag !== 'Success' ||
+    !command.success ||
+    command.success.payload === null
   ) {
     throw new Error('Missing selection input');
   }
   const { commandName, contractVersion, payload, serviceName, serviceVersion } =
-    result.success;
+    command.success;
   const direct = await chain.admitDirectCommand({
     command: {
       commandName,
@@ -404,19 +373,135 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
     (await chain.getServiceCommand({ serviceIndex: destinationIndex + 1 }))
       .result,
   ).toEqual({ _tag: 'Success', success: null });
-  expect(await Effect.runPromise(offers)).toEqual(before);
+  expect(await Effect.runPromise(offers)).toEqual(originals);
 
-  // 4 — A later authorized change still reaches the same offer.
+  // 4 — Authenticate both inboxes and check the two source addresses separately.
+  const service = new ServiceApi({ systemName: system.name, ...release });
+  const account = { actorName: 'account', actorVersion: 1 };
+  const recipient = await service.admit({
+    ...account,
+    credentials: credentials(bob),
+  });
+  const sender = await service.admit({
+    ...account,
+    credentials: credentials(alice),
+  });
+  const actors = instance.getServiceApi(users).actors;
+  const accept = {
+    teamId,
+    invitationId,
+    actionId: 'iva_join',
+    action: 'accept',
+  } as const;
+  for (const { aggregateId, resource } of originals) {
+    const { id } = teamInvitation.whereSource({
+      aggregateId,
+      id: invitationId,
+    });
+    const request: Parameters<typeof recipient.readResource>[0] = {
+      args: [{ modelName: teamInvitation.modelName, id: id.eq }],
+      traceContext: null,
+    };
+    const { result } = await recipient.readResource(request);
+    if (result._tag === 'Failure') {
+      expect.fail(result.failure.code + ' ' + result.failure.message);
+    }
+    expect(result.success).toMatchObject({
+      id: id.eq,
+      status: 'pending',
+      role: resource.role,
+    });
+    expect((await sender.readResource(request)).result).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
+    const denied = await Effect.runPromise(
+      actors
+        .account(aliceFacts)
+        .respondToInvitation({ ...accept, teamId: aggregateId }),
+    );
+    expect(denied).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'invitation-unavailable' },
+    });
+  }
+  const actions = api.executeServiceQuery({
+    ...release,
+    query: db.findMany(users.models.invitationAction),
+  });
+  expect(await Effect.runPromise(actions)).toEqual([]);
+  expect(await Effect.runPromise(offers)).toEqual(originals);
+
+  // 5 — Accept just the existing Team’s offer and check both Teams after delivery.
+  const inbox = actors.account({
+    identity: { userId: 'user_bob' },
+    claims: {},
+  });
   expect(
-    (await Effect.runPromise(admin.revokeInvitation({ invitationId })))._tag,
+    (await Effect.runPromise(inbox.respondToInvitation(accept)))._tag,
   ).toBe('Success');
+  await expect
+    .poll(() => Effect.runPromise(actions), { timeout: 8_000 })
+    .toMatchObject([
+      {
+        id: accept.actionId,
+        teamId,
+        invitationId,
+        userId: 'user_bob',
+        status: 'accepted',
+      },
+    ]);
+  const accepted = {
+    status: 'accepted',
+    respondedByUserId: 'user_bob',
+    responseActionId: accept.actionId,
+  };
+  await expect
+    .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
+    .toMatchObject([
+      originals[0],
+      { aggregateId: teamId, resource: { id: invitationId, ...accepted } },
+    ]);
+  expect(await Effect.runPromise(sourceOffer(teamId))).toMatchObject(accepted);
+  expect(await Effect.runPromise(sourceOffer(otherTeamId))).toMatchObject({
+    status: 'pending',
+    respondedByUserId: null,
+    responseActionId: null,
+  });
+  for (const aggregateId of [teamId, otherTeamId]) {
+    const members = await Effect.runPromise(
+      api.executeAggregateQuery({
+        ...team,
+        aggregateId,
+        query: teamDb.findMany(teamV2.models.membership, {
+          where: { userId: { eq: 'user_bob' } },
+          columns: { userId: true },
+        }),
+      }),
+    );
+    expect(members).toEqual(
+      aggregateId === teamId ? [{ userId: 'user_bob' }] : [],
+    );
+  }
+
+  // 6 — Bob can still decide the other offer independently.
+  const declined = await Effect.runPromise(
+    inbox.respondToInvitation({
+      invitationId,
+      teamId: otherTeamId,
+      actionId: 'iva_skip',
+      action: 'decline',
+    }),
+  );
+  expect(declined._tag).toBe('Success');
   await expect
     .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
     .toMatchObject([
       {
-        aggregateId: teamId,
-        resource: { id: invitationId, status: 'revoked' },
+        aggregateId: otherTeamId,
+        resource: { id: invitationId, status: 'declined' },
       },
+      { aggregateId: teamId, resource: { id: invitationId, ...accepted } },
     ]);
 }, 30_000);
 
@@ -1113,7 +1198,7 @@ it('starts only the release with a subscriber when initializing a dormant Team',
 /*
  * 1. Register a new Team while holding the SystemRepo alarm.
  * 2. Evict SystemRepo and resume the enrollment at zero.
- * 3. Offer an invitation and observe it in Users.
+ * 3. Observe an invitation and its revocation in Users.
  */
 it('recovers enrollment for a new Team after SystemRepo eviction and delivers later invitations', async () => {
   // 1 — The registration must persist the pending enrollment.
@@ -1185,6 +1270,18 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
       {
         aggregateId: team.aggregateId,
         resource: { id: invitationId, status: 'pending' },
+      },
+    ]);
+  const revoked = await Effect.runPromise(
+    actors.admin(aliceFacts).revokeInvitation({ invitationId }),
+  );
+  expect(revoked._tag).toBe('Success');
+  await expect
+    .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
+    .toMatchObject([
+      {
+        aggregateId: team.aggregateId,
+        resource: { id: invitationId, status: 'revoked' },
       },
     ]);
 }, 25_000);

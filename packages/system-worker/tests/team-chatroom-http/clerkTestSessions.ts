@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 
-/** Give just this test's Team Worker the verification key for its example sessions. */
+/** Only the Team Chatroom HTTP fixture gets the verification key for these sessions. */
 export function makeClerkTestSessions() {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', {
     modulusLength: 2048,

@@ -1158,9 +1158,7 @@ async function makeFixturePlacement(
 
         ZEROSPIN_SYSTEM_NAME: system.systemName,
         ZEROSPIN_SYSTEM_SPEC_HASH: owner.spec.hash,
-        ...(fileSessions &&
-          'aggregateName' in owner.release &&
-          fileSessions.clerk),
+        ...fileSessions?.clerk,
         ZEROSPIN_OWNER_RELEASE: owner.release,
         ZEROSPIN_VERSION_METADATA: { id: owner.name },
       },
