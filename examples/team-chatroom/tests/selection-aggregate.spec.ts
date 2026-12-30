@@ -1,12 +1,16 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { modelOperationDefinitions } from '@zerospin/core/contracts/modelOperationDefinitions';
 import { makeServiceSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the bundled invitation subscription. */
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
@@ -81,39 +85,57 @@ describe('Team invitation subscriptions', () => {
     payload: {},
   });
 
-  it('requires explicit opt-in even for an otherwise eligible Actor', () => {
-    const unpublished = server.makeActor({
-      definition: server.defineAggregateActor({ name: 'unpublished' }),
-      version: 1,
-      db,
-      exposedModels: models,
-      selections: directory.selections,
-    });
-    const team = server.makeAggregate({
-      definition: aggregate,
-      version: 2,
-      models,
-      actors: { unpublished },
-    });
-    const consumer = server.makeService({
-      definition: usersService,
-      version: 1,
-      models: {},
-      subscriptions: {
-        // @ts-expect-error An Aggregate Actor must opt in before a Service can subscribe.
-        invitations: { aggregate, version: 2, actor: unpublished },
-      },
-    });
-    expect(() =>
-      server.makeSystem({
-        name: 'chatroom',
-        aggregates: { team: { releases: { 2: team } } },
-        services: { users: { releases: { 1: consumer } } },
+  it.effect(
+    'requires explicit opt-in for subscription and retained selection reads',
+    () =>
+      Effect.gen(function* () {
+        const unpublished = server.makeActor({
+          definition: server.defineAggregateActor({ name: 'unpublished' }),
+          version: 1,
+          db,
+          exposedModels: models,
+          selections: directory.selections,
+        });
+        const team = server.makeAggregate({
+          definition: aggregate,
+          version: 2,
+          models,
+          actors: { unpublished },
+        });
+        const consumer = server.makeService({
+          definition: usersService,
+          version: 1,
+          models: {},
+          subscriptions: {
+            // @ts-expect-error An Aggregate Actor must opt in before a Service can subscribe.
+            invitations: { aggregate, version: 2, actor: unpublished },
+          },
+        });
+        expect(() =>
+          server.makeSystem({
+            name: 'chatroom',
+            aggregates: { team: { releases: { 2: team } } },
+            services: { users: { releases: { 1: consumer } } },
+          }),
+        ).toThrow(
+          'Service subscription invitations requires subscribable: true on team@2.unpublished@1',
+        );
+        const refusal = yield* Effect.exit(
+          readEnrolledSelection({
+            db: yield* openHarnessDb(makeResourceDbConfig({ models })),
+            release: team,
+            selection: {
+              aggregateId: 'red',
+              actorName: 'unpublished',
+              actorVersion: 1,
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(refusal)).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
       }),
-    ).toThrow(
-      'Service subscription invitations requires subscribable: true on team@2.unpublished@1',
-    );
-  });
+  );
 
   it.each([
     [

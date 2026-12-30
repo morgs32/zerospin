@@ -1,6 +1,6 @@
 import {
-  makeActor,
   defineServiceActor,
+  makeActor,
   makeSystem,
   upgradeActor,
 } from '@zerospin/sdk/server';
