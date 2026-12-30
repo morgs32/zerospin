@@ -13,6 +13,7 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import { makeDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { projectModelSpec } from '../../system/project/projectModelSpec.ts';
+import { assertSelectionIdFilter } from '../selectionModels.ts';
 import type { IAnyModels } from '../types.ts';
 
 import type { IReadQuery } from './ReadQuerySchema.ts';
@@ -140,6 +141,7 @@ function normalizeFieldFilter(value: unknown, ancestors: Set<object>): unknown {
 }
 
 interface IReadTraversal {
+  authoredModels: IAnyModels | undefined;
   schema: TablesRelationalConfig;
   ancestors: Set<object>;
   relatedModels: Set<string>;
@@ -186,6 +188,9 @@ function normalizeWhere(props: {
           }),
         );
       } else if (Object.hasOwn(fields, key)) {
+        if (key === 'id' && traversal.authoredModels) {
+          assertSelectionIdFilter(traversal.authoredModels[table.name], value);
+        }
         normalized[key] = normalizeFieldFilter(value, ancestors);
       } else if (Object.hasOwn(table.relations, key)) {
         const relation = table.relations[key]!;
@@ -331,6 +336,9 @@ function normalizeConfig(props: {
 }
 
 function normalizeReadOptions(props: {
+  // Only authored filters carry object identity. The portable request already
+  // contains the qualified predicate when the VersionRepo compiles it.
+  authoredModels?: IAnyModels;
   relations: TablesRelationalConfig;
   modelName: string;
   config: unknown;
@@ -341,7 +349,12 @@ function normalizeReadOptions(props: {
   }
   const relatedModels = new Set<string>();
   const options = normalizeConfig({
-    traversal: { schema: relations, relatedModels, ancestors: new Set() },
+    traversal: {
+      authoredModels: props.authoredModels,
+      schema: relations,
+      relatedModels,
+      ancestors: new Set(),
+    },
     table: relations[modelName]!,
     config,
   });
@@ -357,6 +370,7 @@ export function prepareReadRequest(props: {
 }) {
   const { modelName, mode, models, relations, config } = props;
   const { options, relatedModels } = normalizeReadOptions({
+    authoredModels: models,
     modelName,
     relations,
     config,

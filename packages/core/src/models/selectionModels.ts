@@ -93,10 +93,36 @@ export function decodeAggregateSelectionKey(model: IModel, key: string) {
   return { aggregateId, id };
 }
 
+// An original ID can itself look exactly like a different row's storage key.
+// Accept only the immutable predicates created with the Aggregate address.
+const sourceFilters = new WeakSet<object>();
+
+function sourceFilter<FILTER extends object>(id: FILTER) {
+  sourceFilters.add(Object.freeze(id));
+  return { id };
+}
+
+export function assertSelectionIdFilter(model: unknown, filter: unknown) {
+  if (
+    filter !== undefined &&
+    isAggregateSelectionModel(model) &&
+    (typeof filter !== 'object' ||
+      filter === null ||
+      !sourceFilters.has(filter))
+  ) {
+    throw new Error(
+      `Filter ${model.modelName} by ID using whereSource({ aggregateId, id })`,
+    );
+  }
+}
+
 /** The half-open SQLite range covers exactly this Aggregate's ':' separator. */
 export function aggregateSelectionRange(model: IModel, aggregateId: string) {
   const prefix = sourcePrefix(model, aggregateId);
-  return { id: { gte: `${prefix}:` as const, lt: `${prefix};` as const } };
+  return sourceFilter({
+    gte: `${prefix}:` as const,
+    lt: `${prefix};` as const,
+  });
 }
 
 export function isAggregateSelectionModel(
@@ -134,9 +160,9 @@ export function aggregateSelectionModels(
         whereSource: {
           value(props: { aggregateId: string; id: string }) {
             const { aggregateId, id } = props;
-            return {
-              id: { eq: aggregateSelectionKey(model, aggregateId, id) },
-            };
+            return sourceFilter({
+              eq: aggregateSelectionKey(model, aggregateId, id),
+            });
           },
         },
       });

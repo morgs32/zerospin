@@ -11,6 +11,7 @@ import {
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll } from 'vitest';
@@ -181,6 +182,8 @@ describe('Initial selection replacement across source versions', () => {
           }),
         );
         const db = yield* open;
+        // Blue's original membership ID also addresses Red's Alice in storage.
+        const blueId = 'mem_3:red:mem_alice';
         for (const aggregateId of ['red', 'blue']) {
           for (const userId of ['alice', 'bob']) {
             db.insert(membership.drizzleSchema)
@@ -188,7 +191,10 @@ describe('Initial selection replacement across source versions', () => {
                 yield* membership.table.encodeRow({
                   id: membership.whereSource({
                     aggregateId,
-                    id: `mem_${userId}`,
+                    id:
+                      aggregateId === 'blue' && userId === 'bob'
+                        ? blueId
+                        : `mem_${userId}`,
                   }).id.eq,
                   userId,
                   ...timestamp,
@@ -255,19 +261,29 @@ describe('Initial selection replacement across source versions', () => {
             .map(({ aggregateId, resource }) => [aggregateId, resource.id])
             .sort(),
         ).toEqual([
+          ['blue', blueId],
           ['blue', 'mem_alice'],
-          ['blue', 'mem_bob'],
           ['red', 'mem_alice'],
         ]);
+        const ambiguous = yield* Effect.exit(
+          reads.findFirst(membership, { where: { id: { eq: blueId } } }),
+        );
+        expect(Exit.findDefect(ambiguous)).toMatchObject({
+          success: {
+            message: expect.stringContaining(
+              'whereSource({ aggregateId, id })',
+            ),
+          },
+        });
         expect(
           yield* reads.findFirst(membership, {
             where: membership.whereSource({
               aggregateId: 'blue',
-              id: 'mem_bob',
+              id: blueId,
             }),
             columns: { id: true },
           }),
-        ).toEqual({ id: 'mem_bob' });
+        ).toEqual({ id: blueId });
 
         const rebuilt = yield* open;
         const replayed = yield* materializeService(rebuilt, {

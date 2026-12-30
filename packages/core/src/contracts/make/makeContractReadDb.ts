@@ -11,6 +11,7 @@ import {
   type IReadRow,
 } from '../../models/reads/aggregateSelectionResult.ts';
 import type { IPredicateDependencies } from '../../models/reads/predicateDependencies.ts';
+import { assertSelectionIdFilter } from '../../models/selectionModels.ts';
 import type { IAnyModels } from '../../models/types.ts';
 import {
   matchesReadModel,
@@ -291,6 +292,9 @@ export function scopeContractReadDb(
           return;
         }
         if (field === 'where' && Object.hasOwn(config.table.shape, key)) {
+          if (key === 'id') {
+            assertSelectionIdFilter(readModelDeclaration(config), value);
+          }
           // Authored JSON codecs can map distinct decoded values to the same SQLite value.
           if (config.table.shape[key]?.kind === PrimitiveKind.Json) {
             related?.add(name);

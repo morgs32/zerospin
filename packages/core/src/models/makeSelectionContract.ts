@@ -35,14 +35,14 @@ function hasModelPrefix(
   return typeof id === 'string' && id.startsWith(`${model.abbreviation}_`);
 }
 
-function selectionKey(
+function selectionFilter(
   model: IModel,
   aggregateId: string,
   id: IInferIdFromAbbreviation,
 ) {
   return isAggregateSelectionModel(model)
-    ? model.whereSource({ aggregateId, id }).id.eq
-    : id;
+    ? model.whereSource({ aggregateId, id })
+    : { id: { eq: id } };
 }
 
 /** A namespace owns one System command. All recorded model operations
@@ -96,9 +96,11 @@ export function makeSelectionContract<
         }
         if (retained) continue;
         const { model } = entry;
-        const resourceId = selectionKey(model, aggregateId, id);
-        if (yield* db.findFirst(model, { where: { id: { eq: resourceId } } })) {
-          yield* operations[`remove_${model.modelName}`]!({ resourceId });
+        const where = selectionFilter(model, aggregateId, id);
+        if (yield* db.findFirst(model, { where })) {
+          yield* operations[`remove_${model.modelName}`]!({
+            resourceId: where.id.eq,
+          });
         }
       }
       for (const resource of upserted) {
@@ -123,7 +125,8 @@ export function makeSelectionContract<
             prefix: 'Invalid selected resource',
           }),
         );
-        const resourceId = selectionKey(model, aggregateId, id);
+        const where = selectionFilter(model, aggregateId, id);
+        const resourceId = where.id.eq;
         retained?.[modelName]!.add(resourceId);
         const attributes = pick(decoded, Object.keys(exposed.attributes));
         const write = { resourceId, attributes };
@@ -131,9 +134,7 @@ export function makeSelectionContract<
           ? { createdAt: decoded.createdAt, updatedAt: decoded.updatedAt }
           : undefined;
         const operation = sourceTime ? { ...write, sourceTime } : write;
-        const current = yield* db.findFirst(model, {
-          where: { id: { eq: resourceId } },
-        });
+        const current = yield* db.findFirst(model, { where });
         if (!current) {
           yield* operations[`create_${model.modelName}`]!(operation);
         } else if (
@@ -159,7 +160,7 @@ export function makeSelectionContract<
               'projection-projected-resource-invalid',
             );
           }
-          const resourceId = selectionKey(model, aggregateId, id);
+          const resourceId = selectionFilter(model, aggregateId, id).id.eq;
           if (!retained[exposed.modelName]!.has(resourceId)) {
             yield* operations[`remove_${model.modelName}`]!({ resourceId });
           }

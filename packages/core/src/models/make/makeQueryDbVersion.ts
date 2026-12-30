@@ -49,6 +49,10 @@ import {
   sqliteReadConfig,
 } from '../reads/compileReadQuery.ts';
 import type { SelectionDefinitionSchema } from '../SelectionDefinitionSchema.ts';
+import {
+  assertSelectionIdFilter,
+  isAggregateSelectionModel,
+} from '../selectionModels.ts';
 import type { ISelectionQuery } from '../SelectionQuerySchema.ts';
 import type { IAnyModels, IInferEncodedResource, IModel } from '../types.ts';
 
@@ -81,6 +85,11 @@ class ReadDescription<
     }
     if (!isPlainObject(options)) {
       throw new Error('Read options must be a plain object');
+    }
+    if (isAggregateSelectionModel(model) && 'where' in options) {
+      validateSelectionFields(db, db.config.relations[model.modelName]!, {
+        where: options.where,
+      });
     }
     this.options = Object.freeze({ ...options });
     this[queryDb] = db;
@@ -133,7 +142,7 @@ export function isProjectionDescription(
 }
 
 function validateSelectionFields(
-  schema: TablesRelationalConfig,
+  db: IAnyQueryDbVersion,
   table: TableRelationalConfig,
   config: true | { where?: unknown; orderBy?: unknown },
 ): void {
@@ -154,20 +163,22 @@ function validateSelectionFields(
     Schema.Record(Schema.String, Schema.Unknown),
   )(config.where);
   mapValues(where, (value, field) => {
+    if (field === 'id') assertSelectionIdFilter(db.models[table.name], value);
     if (field === 'RAW' || Object.hasOwn(fields, field)) return;
     if (field === 'AND' || field === 'OR' || field === 'NOT') {
       for (const branch of Array.isArray(value) ? value : [value]) {
-        validateSelectionFields(schema, table, { where: branch });
+        validateSelectionFields(db, table, { where: branch });
       }
       return;
     }
     const relation = table.relations[field];
-    const relatedTable = relation && schema[relation.targetTableName];
+    const relatedTable =
+      relation && db.config.relations[relation.targetTableName];
     if (relatedTable === undefined) {
       throw new Error(`Unknown selection filter ${table.name}.${field}`);
     }
     if (typeof value === 'object' && value !== null) {
-      validateSelectionFields(schema, relatedTable, { where: value });
+      validateSelectionFields(db, relatedTable, { where: value });
     }
   });
 }
@@ -433,7 +444,7 @@ function projectionTable(
     );
   }
   const table = db.config.relations[key]!;
-  validateSelectionFields(db.config.relations, table, description.options);
+  validateSelectionFields(db, table, description.options);
   return table;
 }
 

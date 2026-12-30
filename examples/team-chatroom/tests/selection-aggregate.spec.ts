@@ -2,7 +2,10 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import { modelOperationDefinitions } from '@zerospin/core/contracts/modelOperationDefinitions';
 import { makeServiceSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { prepareReadQuery } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
+import { ReadQuerySchema } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
@@ -11,6 +14,7 @@ import * as server from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the bundled invitation subscription. */
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
@@ -286,6 +290,32 @@ describe('Team invitation subscriptions', () => {
     expect(rebuilt.models).toEqual({});
     expect(rebuilt.contracts).toEqual({});
     expect(rebuilt.actors).toEqual({});
+  });
+
+  it('requires the Team as well as the invitation ID for a Users lookup', () => {
+    const usersDb = sdk.makeQueryDbVersion({ models: users.models });
+    // This valid invitation ID is also the private key for Red's inv_offer.
+    const id = 'inv_3:red:inv_offer';
+    expect(() =>
+      usersDb.findFirst(invitation, {
+        where: { AND: [{ OR: [{ NOT: { id: { eq: id } } }] }] },
+      }),
+    ).toThrow('whereSource({ aggregateId, id })');
+    const where = invitation.whereSource({ aggregateId: 'blue', id });
+    const query = usersDb.findFirst(invitation, { where });
+    const read = prepareReadQuery(query);
+    const wire = Schema.decodeUnknownSync(ReadQuerySchema)(
+      JSON.parse(JSON.stringify(read.request)),
+    );
+    expect(
+      compileReadQuery({ models: users.models, query: wire }).builtQuery,
+    ).toEqual(read.builtQuery);
+
+    // The caller can still replace a nested filter before the live read.
+    where.id = { eq: id };
+    expect(() => prepareReadQuery(query)).toThrow(
+      'whereSource({ aggregateId, id })',
+    );
   });
 
   it('allows source fields named aggregateId and resourceId', () => {
