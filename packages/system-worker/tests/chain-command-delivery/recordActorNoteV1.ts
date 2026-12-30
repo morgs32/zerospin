@@ -12,7 +12,6 @@ export const recordActorNote = makeContract({
     refused: ContractError.schema({ code: 'actor-command-refused' }),
   },
   guard: Effect.fn(function* ({ failures, payload }) {
-    if (payload.note === 'throw') throw new Error('Actor execution defect');
     if (!payload.note.trim()) {
       return yield* failures.refused.make({ message: 'Actor command refused' });
     }

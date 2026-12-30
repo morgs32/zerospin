@@ -1,5 +1,4 @@
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { findExecutionPredecessor } from '@zerospin/core/declaration/executionContracts';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -10,6 +9,7 @@ import {
 } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import type { IAggregateReplayAdapterRequest } from '@zerospin/system-worker/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema';
+import { findRetainedAggregateReplaySource } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
 import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import { findExecutionContract } from '@zerospin/system-worker/AggregateVersionRepo/utils/findExecutionContract';
@@ -130,13 +130,17 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     // A pinned source still validates a denial before any authored evaluation
     // can be skipped.
     let preparedReplayPayload: IPreparedAggregateReplayPayload | undefined;
+    const sourceRelease = registry.releases[command.aggregateVersion];
+    const retainedSource =
+      retainedCommand === null &&
+      (sourceRelease === undefined || command.kind === 'continuation')
+        ? findRetainedAggregateReplaySource(aggregateRelease, command)
+        : undefined;
     if (
       prepareReplayPayload !== undefined &&
       retainedCommand === null &&
       // The child's original operation and codec are available in this build.
-      (command.kind !== 'continuation' ||
-        findExecutionPredecessor(aggregateRelease, command.aggregateVersion) ===
-          undefined)
+      (command.kind !== 'continuation' || retainedSource === undefined)
     ) {
       const receivingContract = findExecutionContract(
         aggregateRelease,
@@ -146,11 +150,10 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
         command.actorAccess?._tag !== 'ActorAccessDenied' &&
         receivingContract !== undefined &&
         receivingContract.version < command.contractVersion;
-      const sourceRelease = registry.releases[command.aggregateVersion];
       const needsSourceProvenance =
-        sourceRelease === undefined ||
+        (sourceRelease === undefined && retainedSource === undefined) ||
         (command.kind === 'actor' &&
-          sourceRelease.actors[command.actorName]?.version !==
+          sourceRelease?.actors[command.actorName]?.version !==
             command.actorVersion);
       if (needsDownAdapter || needsSourceProvenance) {
         preparedReplayPayload = yield* Effect.tryPromise({

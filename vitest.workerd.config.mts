@@ -701,6 +701,7 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     'agent-node-service': ['agent-node-service-split'],
     'aggregate-adapter-failures': [
       'aggregate-adapter-failures-pinned',
+      'aggregate-adapter-failures-pinned-rebuild',
       'aggregate-adapter-account-v1',
       'aggregate-adapter-account-v2',
       'aggregate-adapter-game-replay',
@@ -724,6 +725,7 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     'service-external-delivery': [
       'service-external-delivery-disconnect',
       'service-external-delivery-pinned',
+      'service-external-delivery-pinned-branch',
     ],
     'service-history-subscribers': ['service-history-subscribers-v2'],
     'service-publication': ['service-publication-v1'],
@@ -769,8 +771,12 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
     throw new Error(`Missing Workerd System: ${configPath}`);
   }
   const placement = fixturePlacements[name];
-  const pinnedAggregate = name === 'aggregate-adapter-failures-pinned';
-  const pinnedService = name === 'service-external-delivery-pinned';
+  const pinnedAggregate =
+    name === 'aggregate-adapter-failures-pinned' ||
+    name === 'aggregate-adapter-failures-pinned-rebuild';
+  const pinnedService =
+    name === 'service-external-delivery-pinned' ||
+    name === 'service-external-delivery-pinned-branch';
   if (placement === undefined && !pinnedAggregate && !pinnedService) {
     throw new Error('Missing Workerd owner placement for ' + name);
   }
@@ -1740,13 +1746,27 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
   const olderRelease = { aggregateName: 'checkout', aggregateVersion: 1 };
   const newerRelease = { aggregateName: 'checkout', aggregateVersion: 2 };
   const service = { serviceName: 'reservations', serviceVersion: 2 };
+  const rebuild = project === 'aggregate-adapter-failures-pinned-rebuild';
+  const config = rebuild ? 'pinnedRebuildConfig' : 'pinnedStableConfig';
+  const releaseSource = rebuild
+    ? {
+        sourcePath: join(dirname(configPath), 'checkoutRebuildV2.ts'),
+        exportName: 'pinnedRebuildRelease',
+      }
+    : {
+        sourcePath: join(dirname(configPath), 'checkoutV2.ts'),
+        exportName: 'pinnedNewerRelease',
+      };
   const [
     { host: olderHost, systemSpec: olderSpec },
     { host: newerHost, systemSpec },
   ] = await Promise.all([
     compileFixtureSystem(configPath, 'pinnedOlderConfig'),
-    compileFixtureSystem(configPath, 'pinnedStableConfig'),
+    compileFixtureSystem(configPath, config),
   ]);
+  // The rebuild fixture uses reservations before accepting checkout@2.
+  const reservationHost = rebuild ? olderHost : newerHost;
+  const reservationSpec = rebuild ? olderSpec : systemSpec;
   const { compatibilityDate, compatibilityFlags, bindings, durableObjects } =
     workerOptions;
   const common = { compatibilityDate, compatibilityFlags, modules: true };
@@ -1769,8 +1789,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
       }),
       bundlePinnedOwner({
         configPath,
-        sourcePath: join(dirname(configPath), 'checkoutV2.ts'),
-        exportName: 'pinnedNewerRelease',
+        ...releaseSource,
         release: newerRelease,
         host: newerHost,
         withOwnerFaults: true,
@@ -1783,7 +1802,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         ),
         exportName: 'reservationsV2',
         release: service,
-        host: newerHost,
+        host: reservationHost,
       }),
       bundleTestWorker(
         {
@@ -1793,7 +1812,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
           ),
         },
         configPath,
-        'pinnedStableConfig',
+        config,
       ),
     ]);
   const pinnedOwner = (
@@ -1837,7 +1856,11 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
     ownerReleases: [
       { specHash: olderSpec.hash, release: olderRelease, versionId: older },
       { specHash: systemSpec.hash, release: newerRelease, versionId: newer },
-      { specHash: systemSpec.hash, release: service, versionId: reservations },
+      {
+        specHash: reservationSpec.hash,
+        release: service,
+        versionId: reservations,
+      },
     ].map(pin => ({
       ...pin,
     })),
@@ -1905,7 +1928,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         },
         pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
         pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
-        pinnedOwner(reservations, service, serviceScript, systemSpec.hash),
+        pinnedOwner(reservations, service, serviceScript, reservationSpec.hash),
       ],
     },
   };
@@ -1918,6 +1941,13 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
   const bucket = 'pinned-service-provider';
   const olderRelease = { serviceName: 'reservations', serviceVersion: 1 };
   const newerRelease = { serviceName: 'reservations', serviceVersion: 2 };
+  const newerFixture =
+    project === 'service-external-delivery-pinned-branch'
+      ? {
+          exportName: 'branchedReservationsV2',
+          configFactory: 'pinnedBranchConfig',
+        }
+      : { exportName: 'reservationsV2', configFactory: undefined };
   const rootNamespaces = selectNamespaces(className =>
     rootRepos.has(className),
   );
@@ -1934,7 +1964,7 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
     { host: newerHost, systemSpec },
   ] = await Promise.all([
     compileFixtureSystem(configPath, 'pinnedOlderConfig'),
-    compileFixtureSystem(configPath),
+    compileFixtureSystem(configPath, newerFixture.configFactory),
   ]);
   const [olderScript, newerScript] = await Promise.all([
     bundlePinnedOwner({
@@ -1948,8 +1978,8 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
     }),
     bundlePinnedOwner({
       configPath,
-      sourcePath: join(dirname(configPath), 'reservationsV2.ts'),
-      exportName: 'reservationsV2',
+      sourcePath: join(dirname(configPath), `${newerFixture.exportName}.ts`),
+      exportName: newerFixture.exportName,
       release: newerRelease,
       host: newerHost,
       withOwnerFaults: true,

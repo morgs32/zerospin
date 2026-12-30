@@ -19,6 +19,7 @@ import { resolveContractVersion } from '@zerospin/core/contracts/resolveContract
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import {
   executionContracts,
+  findExecutionPredecessor,
   type IExecutionDeclarations,
 } from '@zerospin/core/declaration/executionContracts';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
@@ -41,6 +42,20 @@ export const AggregateReplaySourceRequestSchema = Schema.Struct({
 });
 export type IAggregateReplaySourceRequest =
   typeof AggregateReplaySourceRequestSchema.Type;
+
+/** A retained predecessor can prove a trusted grant or the original continuation operation. */
+export function findRetainedAggregateReplaySource(
+  release: IExecutionDeclarations,
+  command: IAdmittedAggregateCommand,
+) {
+  if (
+    command.kind === 'continuation' ||
+    (command.kind === 'system' && command.origin === 'system')
+  ) {
+    return findExecutionPredecessor(release, command.aggregateVersion);
+  }
+  return undefined;
+}
 
 /** The admitted position carries an original decision only for an Actor command. */
 export const validateAggregateReplayDecision = Effect.fn(

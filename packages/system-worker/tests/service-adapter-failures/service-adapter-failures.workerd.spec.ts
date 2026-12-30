@@ -2,7 +2,7 @@ import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused'
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
-import { makeZerospinError } from '@zerospin/error';
+import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import type { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -91,6 +91,7 @@ const actor = {
   actorName: 'operator',
   actorVersion: 1,
   claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
+  actorAccess: { _tag: 'Authorized', access: {} },
   nodeId: 'node_replay',
   sessionName: 'operator',
   sessionId: 'sesn_replay',
@@ -230,7 +231,6 @@ it('replays the exact withdrawn Actor grant while System uses its new contract',
           ...actor,
           id: 'cmd_actor',
           serviceIndex: 2,
-          actorAccess: { _tag: 'Authorized', access: {} },
         },
       }),
     );
@@ -255,7 +255,7 @@ const prepared = {
 } as const;
 const unsupported = { _tag: 'Unsupported' } as const;
 const invalidSource = 'service-contract-version-unsupported';
-const invalidActor = 'actor-version-unsupported';
+const invalidGrant = 'command-admission-grant-invalid';
 const invalidClaims = 'service-command-claims-invalid';
 const invalidPrepared = 'service-replay-prepared-input-invalid';
 const forged = { ...prepared, actorClaims: actor.claims };
@@ -289,12 +289,12 @@ it.each([
     },
     'service-input-invalid',
   ],
-  ['Actor name', { ...actor, actorName: 'unknown' }, invalidActor],
-  ['Actor version', { ...actor, actorVersion: 99 }, invalidActor],
+  ['Actor name', { ...actor, actorName: 'unknown' }, invalidGrant],
+  ['Actor version', { ...actor, actorVersion: 99 }, invalidGrant],
   [
     'missing Actor grant',
-    { ...actor, ...observation },
-    'service-contract-lineage-unsupported',
+    { ...actor, actorName: 'auditor', sessionName: 'audit' },
+    invalidGrant,
   ],
   ['invalid claims', claims, invalidClaims],
   ['excess claims', excess, invalidClaims],
@@ -332,10 +332,14 @@ it.each([
           preparedReplayInput,
         }).pipe(Effect.exit),
       );
-      expect(exit).toMatchObject({
-        _tag: 'Failure',
-        cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
-      });
+      if (exit._tag === 'Success') expect.fail('Expected replay to stop');
+      expect(
+        exit.cause.reasons.map(reason =>
+          Cause.isFailReason(reason) && isZerospinError(reason.error)
+            ? reason.error.code
+            : reason._tag,
+        ),
+      ).toEqual([code]);
       expect(readMaterialization(instance)).toEqual(before);
       expect(reservationWorkEvaluations).toBe(0);
       expect(recordReservationWorkRequests).toEqual([]);

@@ -69,7 +69,8 @@ with read-only `db`, verified `identity` and `claims`, and `aggregateApis`.
 Aggregate policies also receive `aggregateId`. Succeed with `void` or declare
 `accessSchema: Schema.Struct({ role: Schema.String })` on the Actor and return
 matching private facts. An Actor guard reads each declared field as an Effect,
-for example `yield* access.role`. Shared contracts and extensions receive
+for example `yield* access.role`. See [historical adapters](#historical-adapters)
+for unavailable historical values. Shared contracts and extensions receive
 neither `kind` nor `claims`. Extensions retain `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk/server` for a definitive
 denial. Other failures withhold the operation for retry. Declare named Aggregate
 releases in `aggregateApis` beside the policy to infer their read methods, inputs
@@ -338,7 +339,8 @@ position, diagnostic or `finalizedAt`. Both external branches carry
 
 The continuation program returns a void Effect and may read and change local
 models only. Extensions belong on ordinary contracts and can declare the
-issuing operation. Keep executable continuations outside browser modules. A
+issuing operation. Keep executable continuations outside browser modules. The
+operation registers the continuation in the release’s execution inventory. A
 later release can withdraw the operation and retain the continuation for replay.
 See the [typed examples](/guides/server-and-external-work#send-an-ordinary-command-to-another-release).
 
@@ -346,17 +348,107 @@ See the [typed examples](/guides/server-and-external-work#send-an-ordinary-comma
 
 Checked evaluation scopes reads, runs the guard, collects operations and validates
 the complete batch and result without applying writes. Optimistic staging and
-canonical execution use the same ordinary program. Actor commands retain selected
-rows and exposed columns, and reads do not see earlier recorded model operations.
+canonical execution use the same ordinary program. The shared guard and
+program for an Actor command read the selected rows and allowed fields from
+the state before operation application. The canonical transaction checks the
+shared writes against the initial and final selections before running any
+extension.
 The owning canonical transaction prepares complete outgoing intents and encodes the
 result as `outcome.success` before committing its model changes and `outcome`.
 Failure retains no
 successful output or dispatchable work. See [contracts and operations](/handbook/contracts-and-operations)
 and [external work](/handbook/external-work).
 
+**Extension-only command**
+
+Declare its payload with `makeContract` and omit the shared program. Attach a
+server extension under the contract's key in the exact owner release. For
+example, use `extensions: { transferOwnership: transferOwnershipExtensionV1 }`
+with this Aggregate extension. Grant the ordinary command on the Actor and
+have its guard check authority on the source and destination.
+
+```ts
+const transferOwnershipV1 = sdk.makeContract({
+  definition: sdk.defineAggregateContract('transferOwnership'),
+  version: 1,
+  payload: {
+    repositoryId: sdk.primitives.id({ abbreviation: 'rep' }),
+    destination: sdk.primitives.id({ abbreviation: 'org' }),
+  },
+  failures: { rowNotFound: sdk.RowNotFound },
+});
+
+const transferOwnershipExtensionV1 = server.makeAggregateContractExtension(
+  transferOwnershipV1,
+  {
+    models: { repository: { model: repositoryV1, fields: ['ownerId'] } },
+    operations: { move: repositoryV1.operations.move },
+    program: ({ db, operations, payload }) =>
+      Effect.gen(function* () {
+        const repository = yield* db.findFirstOrThrow(repositoryV1, {
+          where: { id: payload.repositoryId },
+        });
+        yield* operations.move({
+          resourceId: repository.id,
+          property: 'ownerId',
+          prevId: repository.ownerId,
+          nextId: payload.destination,
+        });
+      }),
+  },
+);
+```
+
+Use `server.makeServiceContractExtension` for a Service contract. Session
+staging predicts no move. After canonical execution changes the owner, the
+committed selection removes the row from the former owner's view. For a
+command that also has a shared program, the extension runs only after the
+shared batch passes both selection checks. See [write checks and extensions](/handbook/contracts-and-operations#check-shared-writes-before-the-extension).
+
 ### Historical adapters
 
-`upgradeActor` accepts pure synchronous `up` and `down` functions on authenticated Actors. Each receives `{ identity, claims }` in the input version and returns both records in the destination version. Omit a direction when the existing facts already satisfy that version. Return `Unrecorded` from `@zerospin/sdk/server` for an unavailable field. An earlier adapter may already have returned `Unrecorded`, so narrow the field before transforming it. The [receiving release](/handbook/version-history#adapt-historical-actor-commands) resolves it on use.
+On authenticated Actors, `upgradeActor` accepts `up` and `down` objects
+with pure synchronous `identity`, `claims` and `access` callbacks. Each
+callback takes only its own historical record and returns that record in the
+destination version. Identity and access need an adapter in each direction
+where the source type cannot be assigned to the destination type. Compatible
+records are projected onto the destination schema. Return `Unrecorded` from
+`@zerospin/sdk/server` for an unavailable field. An earlier hop may already
+have returned that marker, so check it before transforming the field. A
+`down` callback can return `DownAdapterRefused` from `@zerospin/sdk` for a
+valid record outside its supported range.
+
+For a policy whose old access record contained only `role`, suppose the new
+policy also returns `department`. The upgrade can add the field without
+forcing the admin replay path to consume it.
+
+```ts
+const memberV2 = server.upgradeActor({
+  from: memberV1,
+  accessSchema: Schema.Struct({ role: Schema.String, department: Schema.String }),
+  authorize: authorizeMemberV2,
+  up: {
+    access: ({ role }) => ({ role, department: server.Unrecorded }),
+  },
+  guards: {
+    deleteMessage: ({ access, failures }) =>
+      Effect.gen(function* () {
+        const { department } = access;
+        if ((yield* access.role) === 'admin') return;
+        if ((yield* department) !== 'moderation') {
+          return yield* failures.adminRequired.make({ extra: null });
+        }
+      }),
+  },
+});
+```
+
+Reading an access Effect consumes the fact when the Effect runs. Reading an
+identity property in a guard, binding a selection for a read or write, or
+checking a protected payload field can consume historical identity. The
+[receiving release](/handbook/version-history#adapt-historical-actor-commands)
+records an unsupported outcome when evaluation consumes an unavailable fact.
+A recorded `null` is a known value.
 
 Only ordinary contract payload adapters receive `{ payload, history }`. For an Actor command, `history.actorName` and `history.actorVersion` identify the original Actor. Use `yield* history.facts({ identity, claimsSchema })` with the original identity declaration and claims schema to read typed, verified facts. The Effect fails if the requested schema disagrees with the recorded facts. Outside Actor replay, `history` is undefined. Contract guards, programs and extensions receive the completed payload.
 
@@ -469,7 +561,9 @@ A finalized command yields `ICommandOutcome`. Inspect `outcome._tag` and read
 `outcome.success` or `outcome.failure`. Both branches carry the original
 `outcome.finalizedAt` as a `Date`. The call waits for
 evaluation of the external continuations named by the original operations,
-then returns the original outcome. An attachment can fail after a successful message send.
+then returns the addressed release’s original outcome. A parallel release’s
+result is specific to that release’s models and guards. An attachment can fail
+after a successful message send.
 Ordinary outgoing commands proceed independently. A disconnect ends the wait
 while admitted work continues. See [the server guide](/guides/server-and-external-work).
 

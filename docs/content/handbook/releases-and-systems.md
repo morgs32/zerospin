@@ -45,8 +45,10 @@ Composition rejects conflicting objects or versions under one command name.
 
 Execution derives its inventory from those declarations, Agent-only registrations,
 external implementations, generated subscription commands, private continuations
-and supported history. Each fresh command needs its applicable grant for the
-exact version on the addressed release. Replay uses the execution inventory to
+and supported history. A named command operation or external implementation
+that declares a private continuation registers it implicitly. Only that exact
+recorded operation can issue the continuation. Each fresh command needs its
+applicable grant for the exact version on the addressed release. Replay uses the execution inventory to
 decode and adapt admitted commands across releases.
 
 In both `ReleaseSpec` and `SystemSpec`, each owner release entry serializes
@@ -206,17 +208,18 @@ See [initialization and activation](/handbook/checkpointed-agent-initialization)
 
 Use `aggregate-contract-unsupported` and `service-contract-unsupported` as the
 consistent public codes when an executing release does not support a command's
-contract. The same codes apply to a private continuation whose implementation is unavailable on the receiving release. Describe the missing support in the diagnostic
-message rather than introducing separate public names for administrative,
-external or lineage support failures.
+contract. The same codes apply when a private continuation is unsupported on
+the receiving release, an adapter explicitly refuses a valid down-conversion
+or evaluation consumes an `Unrecorded` fact. Describe administrative, external
+and lineage support failures in the diagnostic message.
 
 For a valid admitted command whose source declaration and input have been
 verified, absence from another release is an expected release-local refusal.
 That release must retain its failed `outcome` and continue replay. It must not
 retry the unsupported command indefinitely, repeat the provider request, or
 change the original supporting release's `outcome`. Missing or invalid source
-history, invalid authority, malformed input and adapter failures remain distinct
-failures; the contract-support category must not conceal them.
+history, invalid authority, malformed input and invalid adapter results stop
+the receiving release at the previous checkpoint.
 
 Withdrawing an operation leaves its continuation available for replay.
 `AggregateVersionRepo` and `ServiceVersionRepo` evaluate the admitted
@@ -244,7 +247,9 @@ Each entry in `agentVersions` includes `ownerReleaseVersion` and the
 records its model name, version and fields. The executable `dueAt` function
 stays in the Agent release. Mutation metadata carries `{ modelName, version }`.
 Each Actor version keeps its own `exposedModels` so a limited projection
-can expose fewer fields.
+can expose fewer fields. It also serializes `accessSchema` when declared,
+including on Actors without pinned reads. SystemSpec retains the declaration.
+The access values belong to original execution history.
 
 Each portable release lists all locally visible models, including the models
 exposed through its subscriptions. For example, the Users release binds

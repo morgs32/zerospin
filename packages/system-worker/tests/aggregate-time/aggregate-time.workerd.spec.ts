@@ -211,7 +211,7 @@ testSystem(
     );
     const predecessor = await aggregateHistory('acc_branch', 1);
     const parent = await aggregateRepo('acc_branch', 1);
-    async function readReservations(repo: typeof parent) {
+    async function readResourcePages(repo: typeof parent) {
       const { result: page } = await repo.readPage(null, 0);
       if (page._tag === 'Failure') throw new Error(JSON.stringify(page));
       const { lastIndex, modelName, resourceId } = page.success.rows.at(-1)!;
@@ -227,7 +227,7 @@ testSystem(
         through: tail.success.checkpoint?.caughtUpThrough,
       };
     }
-    const resources = await readReservations(parent);
+    const resources = await readResourcePages(parent);
     expect(resources.first).toHaveLength(64);
     expect(resources.last).toHaveLength(1);
     expect(resources.firstCheckpoint).toBeNull();
@@ -242,8 +242,8 @@ testSystem(
     );
     const child = await aggregateRepo('acc_branch', 2);
     expect((await child.awaitStartup()).result._tag).toBe('Success');
-    expect(await readReservations(child)).toEqual(resources);
-    expect(await readReservations(parent)).toEqual(resources);
+    expect(await readResourcePages(child)).toEqual(resources);
+    expect(await readResourcePages(parent)).toEqual(resources);
     expect(
       (await source.prepareAggregatePredecessor({ aggregateVersion: 3 }))
         .result,
@@ -301,7 +301,21 @@ testSystem(
       .toMatchObject({
         success: { commandName: 'observeTime', outcome: success },
       });
-    expect(await readReservations(child)).toEqual({ ...resources, through: 2 });
+    const materialized = await readResourcePages(child);
+    expect(materialized).toEqual({
+      ...resources,
+      last: [
+        ...resources.last,
+        {
+          deleted: false,
+          lastIndex: 2,
+          modelName: 'clockObservation',
+          resourceId: 'obs_latest',
+          resource: expect.any(String),
+        },
+      ],
+      through: 2,
+    });
     expect(
       (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
     ).toEqual(
@@ -322,10 +336,7 @@ testSystem(
     // The system runner routes through V7 to V2's own suffix and V1's inherited prefix.
     const nested = await aggregateRepo('acc_branch', 7);
     expect((await nested.awaitStartup()).result._tag).toBe('Success');
-    expect(await readReservations(nested)).toEqual({
-      ...resources,
-      through: 2,
-    });
+    expect(await readResourcePages(nested)).toEqual(materialized);
     const subscribers = await chainRows(source, 'replaySubscribers');
     for (const [aggregateVersion, initializationThroughIndex] of [
       [2, 1],

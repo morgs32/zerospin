@@ -155,7 +155,8 @@ structs and refinements with a serializable Effect schema representation. Zerosp
 the result, including refinements, and discards extra fields before guards
 run or execution records the facts. Invalid output withholds the operation
 for retry. The schema is part of the Actor version even without pinned reads.
-Use `upgradeActor` for a schema change. Yield
+Use `upgradeActor` for a schema change. The private access facts stay out of
+Session snapshots, Node submissions and public command history. Yield
 `new ActorAccessDenied()` only when the verified user has no access.
 Let other failures propagate so an outage withholds the operation and
 leaves pending work available for retry.
@@ -285,6 +286,10 @@ guards: {
 
 Declare `adminRequired` on the granted contract. A trusted caller supplies the complete payload. Shared contract guards enforce business rules using the completed payload and the contract’s declared reads.
 
+See [how a receiving release evaluates a finalized command](/handbook/version-history#replay-a-finalized-command)
+and [how to adapt the historical facts](/reference/sdk#historical-adapters) used
+by its Actor guard.
+
 Shopping verifies that `aggregateId` equals the authenticated Clerk subject. Personal cart and purchase commands then execute only within that user aggregate.
 
 Declare scoped error schemas at their actual use sites: `ContractError` for contract failures, `ActorError` for actor policy, and `AggregateError` for aggregate policy. The runtime transports public failure data and recognizes it with the matching contract codecs; see [failures and recovery](/handbook/failures-and-recovery).
@@ -298,8 +303,6 @@ Give every shared read and mutation an explicit selection, including write-only 
 A Session can choose any subset of active grants, including none. Each chosen command must be able to read its declared fields and mutate its exact models within the selected public models. For example, a Session can select `sendMessage` while `reportAbuse` writes a private report and remains direct-only. Registration and Session locks carry exact versions and the protected field mapping.
 
 Use `upgradeActor` to patch `exposedModels`, `contracts`, `selections` and `guards` by key. A `null` contract entry withdraws the Actor's grant on adopting releases. The Actor keeps its historical grant, guard, identity bindings and selections for replay. Use `exposedModels: { membership: null }` to hide a model while retaining its canonical query database entry and selection. A Session with no active grants is read-only. Use `session: null` to remove the Session and its exposed models. The owning release can [end command support](/handbook/versioning-and-deployment#withdraw-an-actor-grant) explicitly and remove the Actor once none of its historical grants are needed.
-
-Once an Actor has no active grants, you can remove it from a later owner release with `actors: { member: null }`. This ends replay for all of that Actor’s remaining grants in that release. The owner keeps the executable contracts. Replacing the Actor with a new declaration that silently omits those grants is invalid.
 
 Both families reuse an inherited capture as long as its original database models remain bound to the same declarations. An added model preserves compatible captures. Replacing a dependency requires a new selection from the chosen database. Changing closed-over values or query options after capture leaves the previous selection unchanged. `makeSystem` checks the complete composition before `makeSystemSpec` projects its portable metadata.
 

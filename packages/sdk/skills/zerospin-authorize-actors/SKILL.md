@@ -39,21 +39,38 @@ apply its model-data invariant throughout this task.
    and fresh original execution. Declare `accessSchema: Schema.Struct({ role: Schema.String })`
    on the Actor when returning private facts. Omit it for a policy that succeeds
    with `void`. Yield `new ActorAccessDenied()` for a definitive
-   refusal. Propagate unavailable reads so pending work stays in order. For
+   refusal. Propagate unavailable reads so pending work stays in order.
+   `AggregateVersionRepo` and `ServiceVersionRepo` retain the original decision
+   and private facts even when an authorized command later fails. Keep them out of Session
+   snapshots, Node submissions and public command history. For
    provisioning use `session.initialize` on fresh open. See
    [admission and visibility](references/admission-and-visibility.md).
 5. Put canonical write policy in `actor.guards[commandName]` for both families.
    Check the complete payload against verified identity, claims and any private
-   facts from `authorize` such as `yield* access.role`. Keep business rules in
-   shared guards and programs.
+   facts from `authorize` such as `yield* access.role`. Shared guards and
+   programs read through the Actor's selection and declared contract fields.
+   Zerospin checks the existing written rows against the initial selection
+   and the surviving written rows against the final selection. An extension can
+   transfer ownership after these checks. Keep business rules in shared
+   guards and programs.
    Neither shared callbacks nor extensions receive `kind` or `claims`. Extensions
    retain `commandId`. Freeze any business identity needed later in payload.
 6. Use `upgradeActor({ from, ... })` for changes to `db`, selections,
    `exposedModels`, guards or grants. Use `contracts: { commandName: null }` to
    withdraw a grant while retaining it for replay. Adopt the Actor with
    `upgradeAggregate` or `upgradeService`. Only an owner upgrade with
-   `endSupport` can end replay support for the command.
-7. Register exact actors/contracts/releases and run existing type/build checks
+   `endSupport` can end replay support for the command. Keep the historical
+   Actor until its commands lose support on the adopting release.
+7. Adapt historical identity, claims and access independently with pure
+   synchronous `up` and `down` callbacks, for example
+   `up: { access: ({ role }) => ({ role, department: Unrecorded }) }`.
+   Import `Unrecorded` from `@zerospin/sdk/server`. Check existing markers
+   before transforming a field. An access Effect consumes the fact when
+   yielded. A historical admin can return after reading `access.role`,
+   without yielding the unavailable `access.department`. A consumed
+   unavailable fact yields a release-local unsupported outcome. Replay uses
+   the original access decision and never calls `authorize`.
+8. Register exact actors/contracts/releases and run existing type/build checks
    plus relevant accepted/denied behavior. Report missing runtime evidence.
 
 Accepted actor selections compare their authored declarative options and

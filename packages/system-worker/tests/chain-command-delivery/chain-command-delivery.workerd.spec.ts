@@ -2207,8 +2207,8 @@ it('retains a retryable Shopping batch after a definitive placement admission re
 }, 20_000);
 
 // 1. Pause two submissions after validation. 2. Admit and compact a competing push.
-// 3. Resolve the exact retry and roll back the conflicting page. 4. Leave a defect pending.
-it('resolves concurrent retries across compaction and leaves an execution defect pending', async () => {
+// 3. Resolve the exact retry and roll back the conflicting page. 4. Finalize an authored failure.
+it('resolves concurrent retries across compaction and finalizes an authored program failure', async () => {
   const source = await openAccount('acc_actor_failure');
   const actorCommand = {
     commandName: 'recordActorNote',
@@ -2320,19 +2320,18 @@ it('resolves concurrent retries across compaction and leaves an execution defect
   ).toMatchObject({ failure: { code: 'node-admission-conflict' } });
   expect(await runInDurableObject(source, readAdmission)).toEqual(compacted);
   // 4. The next position can still be admitted independently of execution.
-  const defect = {
+  const throwingCommand = {
     ...actorCommand,
     payload: JSON.stringify({ note: 'throw' }),
     sessionIndex: 2,
     pushIndex: 2,
   };
-  expect(
-    (
-      await source.admitFromAggregateNode({
-        commands: [actorCommand, defect],
-      })
-    ).result,
-  ).toEqual({
+  const admission = (
+    await source.admitFromAggregateNode({
+      commands: [actorCommand, throwingCommand],
+    })
+  ).result;
+  expect(admission).toEqual({
     _tag: 'Success',
     success: [
       { _tag: 'Admitted', id: expect.stringMatching(/^cmd_account_/) },
@@ -2356,15 +2355,28 @@ it('resolves concurrent retries across compaction and leaves an execution defect
   expect((await runInDurableObject(source, readAdmission)).nodes).toMatchObject(
     [{ nodeId: actorCommand.nodeId, lastPushIndex: 2 }],
   );
-  expect((await source.executeCommandsThrough(2)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'aggregate-original-execution-defect' },
-  });
-  expect(
-    (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
-  ).toMatchObject({
+  if (admission._tag !== 'Success') expect.fail('Expected both admissions');
+  const admitted = admission.success[1];
+  if (admitted?._tag !== 'Admitted') expect.fail('Expected the next admission');
+  const position = { aggregateIndex: 2 };
+  const evaluation = (await source.executeCommand(position)).result;
+  expect(evaluation).toMatchObject({
     _tag: 'Success',
-    success: { id: expect.stringMatching(/^cmd_account_/), outcome: null },
+    success: {
+      ...position,
+      id: admitted.id,
+      operations: [],
+      outcome: {
+        _tag: 'Failure',
+        failure: { code: 'contract-program-failed' },
+        finalizedAt: expect.any(Date),
+      },
+    },
+  });
+  if (evaluation._tag !== 'Success') expect.fail('Expected an evaluation');
+  expect((await source.getAggregateCommand(position)).result).toMatchObject({
+    _tag: 'Success',
+    success: { id: admitted.id, outcome: evaluation.success.outcome },
   });
 }, 20_000);
 

@@ -302,7 +302,7 @@ describe('Invitation selection during replay', () => {
             deleted: [{ modelName: 'teamInvitation', id: 'inv_offer' }],
           },
         });
-        const last = yield* materializeCommandTx(db, {
+        const remove = {
           ...replay,
           row: {
             ...team,
@@ -319,7 +319,8 @@ describe('Invitation selection during replay', () => {
               finalizedAt: new Date(2),
             },
           },
-        });
+        } as const;
+        const last = yield* materializeCommandTx(db, remove);
         assert.isDefined(last);
         const pending = db
           .select()
@@ -388,10 +389,13 @@ describe('Invitation selection during replay', () => {
           dualPublisherTeamV3,
         );
         const tips = restored.select().from(selections).all();
-        for (const retainedCommand of [first, last]) {
+        for (const [row, retainedCommand] of [
+          [accept.row, first],
+          [remove.row, last],
+        ] as const) {
           yield* materializeCommandTx(restored, {
             ...replay,
-            row: retainedCommand,
+            row,
             retainedCommand,
           });
         }

@@ -43,6 +43,7 @@ apply its model-data invariant throughout this task.
    retains its `outcome`. Inspect `outcome._tag` and read `outcome.success`
    or `outcome.failure`. Both branches carry the original `outcome.finalizedAt`. A
    different release's replay outcome describes that release's evaluation.
+   Replay cannot resolve the originating submission a second time.
 4. Keep the Session coordinates across handoff retries. Connected
    `AggregateNode.accept` and `ServiceNode.accept` retain the immutable original
    with the Node's `nodeId`, a new `nodeIndex` and a private `pushIndex`. The
@@ -79,7 +80,7 @@ A Session guard failure before recording work creates no continuation.
 ## Trusted direct execution
 
 In a trusted backend, bind the exact release. Call its trusted `contracts`
-directly or select an authenticated Actor for one of that Actor’s grants.
+directly or select an Actor using your existing authentication result.
 
 ```ts
 import { makeSystemApi } from '@zerospin/sdk/server';
@@ -91,16 +92,28 @@ const team = api.getAggregateApi(teamV2, teamId);
 const send = team.actors.member({ identity, claims }).sendMessage(input);
 ```
 
-Run each Effect once. A trusted command requires the full payload. For an
-authenticated Actor, supply trusted identity, exact claims and optional
-`expiresAt`. Omit all identity-bound payload fields. `SystemApi` supplies those
-fields. The addressed release enforces access and guards without verifying
-credentials or opening a Session. A named `seeds` export of type `ISeedProgram` receives the bound
+Run each Effect once. Use `makeActorApi` to verify Actor credentials at the
+command boundary.
+
+```ts
+import { makeActorApi } from '@zerospin/sdk/server';
+
+const api = makeActorApi({ url });
+const team = api.getAggregateApi(teamV2, teamId);
+const send = team.actors.member({ credentials }).sendMessage(input);
+```
+
+Omit identity-bound payload fields when calling an Actor by either API. Supply
+the full payload to a trusted release command. When binding an Actor with
+`SystemApi`, supply verified identity, exact claims and optional `expiresAt`.
+`SystemApi` binds the protected fields from that identity. The addressed
+release enforces access and guards without verifying credentials or opening a
+Session. A named `seeds` export of type `ISeedProgram` receives the bound
 System API. Stop a sequential seed on the first business failure.
 
 Pre-admission refusals fail the Effect. A lost reply produces
 `command-admission-uncertain`. A `command-wait-failed` error means the command
-was admitted. The SDK never retries automatically. `AggregateChain` or
+was admitted. The SDK never resubmits automatically. `AggregateChain` or
 `ServiceChain` assigns a fresh command `id` on each admission, so design for
 repeated business attempts.
 A recorded delivery retries the same frozen input and source position. It

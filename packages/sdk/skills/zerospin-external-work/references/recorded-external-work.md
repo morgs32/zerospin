@@ -103,34 +103,30 @@ export const finishPaymentV1 = makeContinuation({
   continues: processExternalPaymentDefinitionV1,
   models: { payment: { model: paymentV1, fields: ['requestKey', 'state'] } },
   operations: { updatePayment: paymentV1.operations.update },
-  program: Effect.fn('finishPaymentV1.program')(function* ({
-    payload,
-    outcome,
-    db,
-    operations,
-  }) {
-    const current = yield* db.findFirst(paymentV1, {
-      where: { id: { eq: payload.id } },
-    });
-    if (
-      !current ||
-      current.requestKey !== payload.key ||
-      current.state !== 'pending'
-    ) {
-      return;
-    }
-
-    if (outcome._tag === 'Failure' || outcome.success.key !== payload.key) {
-      return yield* operations.updatePayment({
-        resourceId: payload.id,
-        attributes: { state: 'needs_reconciliation' },
+  program: ({ payload, outcome, db, operations }) =>
+    Effect.gen(function* () {
+      const current = yield* db.findFirst(paymentV1, {
+        where: { id: { eq: payload.id } },
       });
-    }
-    yield* operations.updatePayment({
-      resourceId: payload.id,
-      attributes: { state: 'paid', reference: outcome.success.reference },
-    });
-  }),
+      if (
+        !current ||
+        current.requestKey !== payload.key ||
+        current.state !== 'pending'
+      ) {
+        return;
+      }
+
+      if (outcome._tag === 'Failure' || outcome.success.key !== payload.key) {
+        return yield* operations.updatePayment({
+          resourceId: payload.id,
+          attributes: { state: 'needs_reconciliation' },
+        });
+      }
+      yield* operations.updatePayment({
+        resourceId: payload.id,
+        attributes: { state: 'paid', reference: outcome.success.reference },
+      });
+    }),
 });
 
 // processExternalPaymentV1.ts (backend only)

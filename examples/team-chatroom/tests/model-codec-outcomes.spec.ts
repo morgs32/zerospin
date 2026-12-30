@@ -307,22 +307,23 @@ describe('AggregateVersionRepo profile commands', () => {
     () =>
       Effect.gen(function* () {
         const source = yield* openTeam;
+        const row = {
+          ...admitted,
+          ...aggregate,
+          aggregateIndex: 1,
+          payload: '{"name":"/Sam"}',
+        };
         const original = yield* materializeAggregate(source, {
           ...teamProps,
           mode: 'original',
-          row: {
-            ...admitted,
-            ...aggregate,
-            aggregateIndex: 1,
-            payload: '{"name":"/Sam"}',
-          },
+          row,
         });
         assert.isDefined(original);
         const restored = yield* openTeam;
         const failed = yield* materializeAggregate(restored, {
           ...teamProps,
           mode: 'replay',
-          row: original,
+          row: { ...row, outcome: original.outcome },
           retainedCommand: {
             ...original,
             operations: original.operations.map(operation =>
@@ -352,15 +353,16 @@ describe('AggregateVersionRepo profile commands', () => {
     () =>
       Effect.gen(function* () {
         const red = yield* openTeam;
+        const row = {
+          ...admitted,
+          ...aggregate,
+          aggregateIndex: 1,
+          payload: '{"name":"/Sam"}',
+        };
         const original = yield* materializeAggregate(red, {
           ...teamProps,
           mode: 'original',
-          row: {
-            ...admitted,
-            ...aggregate,
-            aggregateIndex: 1,
-            payload: '{"name":"/Sam"}',
-          },
+          row,
         });
         assert.isDefined(original);
         expect(encode).toHaveBeenCalledTimes(2);
@@ -370,13 +372,14 @@ describe('AggregateVersionRepo profile commands', () => {
         ).toMatchObject(expectedProfiles);
 
         encode.mockReturnValue('changed');
+        const finalized = { ...row, outcome: original.outcome };
         const rebuilt = yield* openTeam;
         const replayed = yield* materializeAggregate(rebuilt, {
           ...teamProps,
           key: { ...teamProps.key, aggregateVersion: 2 },
           aggregateRelease: rebuiltTeam,
           mode: 'replay',
-          row: original,
+          row: finalized,
           retainedCommand: null,
         });
         expect(replayed).toMatchObject({
@@ -396,7 +399,7 @@ describe('AggregateVersionRepo profile commands', () => {
         yield* materializeAggregate(restored, {
           ...teamProps,
           mode: 'replay',
-          row: original,
+          row: finalized,
           retainedCommand: original,
         });
         expect(encode).toHaveBeenCalledTimes(3);

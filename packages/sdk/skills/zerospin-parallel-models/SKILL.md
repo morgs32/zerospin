@@ -53,8 +53,13 @@ release durably publishes through that prefix.
 
 Browser optimistic execution, original execution, and replay materialize model
 data through commands. Parallel aggregate releases consume the same retained
-command history. A release's first evaluation runs its own registered guards and
-programs against its own model state. Reconstructing a release with retained
+command history. A release's first evaluation runs its own Actor guard,
+selection, contract guard and program against its model state at the original
+logical time.
+A recorded access denial skips evaluation. Authorized input uses the
+original verified identity, claims and private access facts, adapted
+independently for the receiving Actor. No authentication or membership
+read runs during replay. Reconstructing a release with retained
 immutable output replays its recorded model operations at the retained timestamp
 and republishes that exact complete output without evaluating again. Missing original
 release output fails recovery rather than inventing replacement identities.
@@ -112,15 +117,22 @@ Destination releases replay their own admitted command history. Changing a
 historical derivation does not regenerate downstream commands: changed downstream
 facts require an explicit new source command. An optional private continuation
 runs in the originating release after the destination's original execution or
-a proven admission refusal. It and its extension can only read and change local
-models. Selection updates and independent schedules can follow those changes.
-Replay uses the frozen `{ payload, outcome }` at the continuation's own position,
-including after the operation is withdrawn.
-On a release's first evaluation of a historical command, its server-only
-Aggregate extension runs only when the originating release also declared an
-extension for that command. It applies the target release's model effects but
-does not allocate or dispatch new outgoing work. Source and target outcomes
-are independent. Reconstruction from retained output applies the recorded model
+a proven admission refusal. It can read and change only local models. Selection
+updates and independent schedules can follow those changes.
+Declaring the continuation on the operation registers it implicitly in the
+execution inventory. Replay uses the frozen `{ payload, outcome }` at the
+continuation's own position, including after the operation is withdrawn.
+When the destination admitted the command, its original outcome supplies the
+frozen settlement.
+
+On a release's first evaluation of a historical command, its Aggregate or
+Service extension runs only when the originating release also declared an
+extension for that command. It runs after the shared writes pass the initial
+and final Actor selection checks. An extension-only ownership transfer stages
+with no optimistic move. The committed selection reflects the move after
+canonical execution. Replay applies eligible local extension writes without
+allocating or dispatching new outgoing work. The receiving release records its
+own outcome. Reconstruction from retained output applies the recorded model
 operations without running the extension again.
 
 Framework projections and snapshot installation transfer command-derived state;

@@ -19,6 +19,11 @@ import { primitives } from '@zerospin/shapes';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
+  configureServingSystemSpec,
+  listPinnedOwnerReleases,
+  readExecutingSystemSpec,
+} from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
+import {
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
@@ -93,6 +98,8 @@ import config, {
 } from './system.ts';
 
 const testPinnedOwners = testIn('aggregate-adapter-failures-pinned');
+const pinnedRebuild = 'aggregate-adapter-failures-pinned-rebuild';
+const testPinnedRebuild = testIn(pinnedRebuild);
 const testGameReplay = testIn('aggregate-adapter-game-replay');
 const testFinishedGame = testIn('aggregate-adapter-game-finished');
 const testAccountV1 = testIn('aggregate-adapter-account-v1');
@@ -144,7 +151,10 @@ const release = { aggregateName: 'account', aggregateVersion: 1 };
 const success = { _tag: 'Success' };
 
 beforeEach(async () => {
-  if (!isWorkerdProject('aggregate-adapter-failures-pinned')) {
+  if (
+    !isWorkerdProject('aggregate-adapter-failures-pinned') &&
+    !isWorkerdProject(pinnedRebuild)
+  ) {
     await Effect.runPromise(
       readRpcEnvelope(
         await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
@@ -162,13 +172,10 @@ const checkout = {
 } as const;
 
 async function pinnedCheckout() {
-  const systemId = getInstanceSystemId();
-  const { aggregateId, aggregateName } = checkout;
-  const key = { systemId, aggregateName, aggregateId };
-  const path = `${systemId}/${aggregateId}/${aggregateName}`;
   const olderSystem = pinnedOlderConfig().system;
   const pinnedSystem = pinnedStableConfig().system;
-  const systemRepo = env.PINNED_SYSTEM_REPO.getByName('system');
+  const repos = checkoutRepos();
+  const { systemRepo } = repos;
   for (const spec of [
     makeSystemSpec({ system: olderSystem }),
     makeSystemSpec({ system: pinnedSystem }),
@@ -178,6 +185,15 @@ async function pinnedCheckout() {
     );
   }
   await Effect.runPromise(readRpcEnvelope(await systemRepo.initialize()));
+  return { ...repos, olderSystem, pinnedSystem };
+}
+
+function checkoutRepos() {
+  const systemId = getInstanceSystemId();
+  const { aggregateId, aggregateName } = checkout;
+  const key = { systemId, aggregateName, aggregateId };
+  const path = `${systemId}/${aggregateId}/${aggregateName}`;
+  const systemRepo = env.PINNED_SYSTEM_REPO.getByName('system');
   const chain = env.PINNED_AGGREGATE_CHAIN.getByName('ac_' + path);
   const older = env.PINNED_OLDER_REPO.getByName('avr_' + path + '/1');
   const newer = env.PINNED_NEWER_REPO.getByName('avr_' + path + '/2');
@@ -199,8 +215,7 @@ async function pinnedCheckout() {
       readRpcEnvelope(await destination.getServiceCommand({ serviceIndex })),
     );
   return {
-    olderSystem,
-    pinnedSystem,
+    systemRepo,
     chain,
     older,
     newer,
@@ -349,6 +364,138 @@ testPinnedOwners(
   30_000,
 );
 
+type ICheckoutContinuation = Extract<
+  IAdmittedAggregateCommand,
+  { readonly kind: 'continuation' }
+>;
+
+async function readFrozenCheckoutContinuations(
+  owners: ReturnType<typeof checkoutRepos>,
+  parent: IEvaluatedAggregateCommand,
+) {
+  const reservationOperation = parent.operations.find(
+    operation => operation.operationName === 'command',
+  );
+  const authorizationOperation = parent.operations.find(
+    operation => operation.operationName === 'external',
+  );
+  assert(reservationOperation && authorizationOperation);
+  await expect
+    .poll(() => owners.readChain(3), recovery)
+    .toMatchObject({
+      kind: 'continuation',
+      outcome: success,
+    });
+  const children = await Promise.all([
+    owners.readChain(2),
+    owners.readChain(3),
+  ]);
+  const reserved = children.find(
+    child => child?.kind === 'continuation' && child.origin === 'command',
+  );
+  const authorized = children.find(
+    child => child?.kind === 'continuation' && child.origin === 'external',
+  );
+  assert(reserved?.kind === 'continuation' && reserved.payload);
+  assert(authorized?.kind === 'continuation' && authorized.payload);
+  const destination = await owners.readDestination(1);
+  expect(destination).toMatchObject({
+    commandName: 'createReservation',
+    outcome: success,
+  });
+  expect(
+    Schema.decodeUnknownSync(recordReservation.continuationCodec)(
+      reserved.payload,
+    ),
+  ).toEqual({
+    payload: { reservationId: 'rsv_checkout', expiresAt: 60_000 },
+    outcome: destination?.outcome,
+  });
+  expect(
+    Schema.decodeUnknownSync(recordCheckoutAuthorization.continuationCodec)(
+      authorized.payload,
+    ),
+  ).toEqual({
+    payload: { paymentId: 'pay_authorization' },
+    outcome: { _tag: 'Success', success: 40, recordedAt: expect.any(Date) },
+  });
+  for (const [child, operation] of [
+    [reserved, reservationOperation],
+    [authorized, authorizationOperation],
+  ] as const) {
+    expect(child).toMatchObject({
+      aggregateVersion: 1,
+      sourceIndex: 1,
+      operationIndex: operation.operationIndex,
+      outcome: success,
+    });
+    expect(child.id).not.toBe(parent.id);
+    expect(child).not.toHaveProperty('parentCommandId');
+    await expect
+      .poll(
+        () => readHistory(owners.olderHistory, child.aggregateIndex),
+        recovery,
+      )
+      .toMatchObject({
+        id: child.id,
+        aggregateIndex: child.aggregateIndex,
+        sourceIndex: child.sourceIndex,
+        operationIndex: child.operationIndex,
+        payload: child.payload,
+        outcome: child.outcome,
+      });
+  }
+  return {
+    reserved: { ...reserved, payload: reserved.payload },
+    authorized: { ...authorized, payload: authorized.payload },
+    destination,
+  };
+}
+
+async function expectFrozenCheckoutReplay(
+  { older, newer, newerHistory }: ReturnType<typeof checkoutRepos>,
+  reserved: ICheckoutContinuation,
+  authorized: ICheckoutContinuation,
+) {
+  for (const child of [reserved, authorized]) {
+    await expect
+      .poll(() => readHistory(newerHistory, child.aggregateIndex), recovery)
+      .toMatchObject({
+        id: child.id,
+        aggregateIndex: child.aggregateIndex,
+        sourceIndex: child.sourceIndex,
+        operationIndex: child.operationIndex,
+        payload: child.payload,
+        outcome: child.outcome,
+        operations: [{ operationName: 'create' }],
+      });
+  }
+  const committedRows = [
+    {
+      id: 'pay_rsv_checkout',
+      decision: 'reserved for 60000',
+      commandId: reserved.id,
+    },
+    {
+      id: 'pay_authorization',
+      decision: 'authorized 41',
+      commandId: authorized.id,
+    },
+  ];
+  for (const repo of [older, newer]) {
+    const rows = await readRows(repo, getTableName(payment.drizzleSchema));
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining(
+        committedRows.map(row => expect.objectContaining(row)),
+      ),
+    );
+    expect(await readRows(repo, 'materializationHead')).toMatchObject([
+      { aggregateIndex: 3 },
+    ]);
+  }
+}
+
 testPinnedOwners(
   'replays frozen command and external children after the Aggregate branch removes their declarations',
   async () => {
@@ -361,7 +508,7 @@ testPinnedOwners(
       'admitFromAggregateChain',
     );
     const owners = await pinnedCheckout();
-    const { chain, older, newer, olderHistory, newerHistory } = owners;
+    const { chain, newer, olderHistory, newerHistory } = owners;
     const originalRelease = owners.olderSystem.aggregates.checkout.releases[1];
     const branchedRelease = owners.pinnedSystem.aggregates.checkout.releases[2];
     for (const release of [originalRelease, branchedRelease]) {
@@ -397,13 +544,6 @@ testPinnedOwners(
     expect(await owners.readChain(2)).toBeNull();
     const parent = await readHistory(olderHistory, 1);
     assert(parent);
-    const reservationOperation = parent.operations.find(
-      operation => operation.operationName === 'command',
-    );
-    const authorizationOperation = parent.operations.find(
-      operation => operation.operationName === 'external',
-    );
-    assert(reservationOperation && authorizationOperation);
     expect(await readHistory(newerHistory, 1)).toEqual(parent);
 
     // V1 continues serving originals and history while replay preparation
@@ -411,92 +551,9 @@ testPinnedOwners(
     await env.PINNED_PROVIDER.put('replay-source-unavailable', '');
     alarm.mockRestore();
     await chain.onAlarm();
-    await expect
-      .poll(() => owners.readChain(3), recovery)
-      .toMatchObject({
-        kind: 'continuation',
-        outcome: success,
-      });
-    const children = await Promise.all([
-      owners.readChain(2),
-      owners.readChain(3),
-    ]);
-    const reserved = children.find(
-      child => child?.kind === 'continuation' && child.origin === 'command',
-    );
-    const authorized = children.find(
-      child => child?.kind === 'continuation' && child.origin === 'external',
-    );
-    assert(reserved?.payload && authorized?.payload);
-    const destination = await owners.readDestination(1);
-    expect(destination).toMatchObject({
-      commandName: 'createReservation',
-      outcome: success,
-    });
-    expect(
-      Schema.decodeUnknownSync(recordReservation.continuationCodec)(
-        reserved.payload,
-      ),
-    ).toEqual({
-      payload: { reservationId: 'rsv_checkout', expiresAt: 60_000 },
-      outcome: destination?.outcome,
-    });
-    expect(
-      Schema.decodeUnknownSync(recordCheckoutAuthorization.continuationCodec)(
-        authorized.payload,
-      ),
-    ).toEqual({
-      payload: { paymentId: 'pay_authorization' },
-      outcome: { _tag: 'Success', success: 40, recordedAt: expect.any(Date) },
-    });
-    for (const [child, operation] of [
-      [reserved, reservationOperation],
-      [authorized, authorizationOperation],
-    ] as const) {
-      expect(child).toMatchObject({
-        aggregateVersion: 1,
-        sourceIndex: 1,
-        operationIndex: operation.operationIndex,
-        outcome: success,
-      });
-      expect(child.id).not.toBe(parent.id);
-      expect(child).not.toHaveProperty('parentCommandId');
-      await expect
-        .poll(() => readHistory(newerHistory, child.aggregateIndex), recovery)
-        .toMatchObject({
-          id: child.id,
-          aggregateIndex: child.aggregateIndex,
-          sourceIndex: child.sourceIndex,
-          operationIndex: child.operationIndex,
-          payload: child.payload,
-          outcome: success,
-          operations: [{ operationName: 'create' }],
-        });
-    }
-    const committedRows = [
-      {
-        id: 'pay_rsv_checkout',
-        decision: 'reserved for 60000',
-        commandId: reserved.id,
-      },
-      {
-        id: 'pay_authorization',
-        decision: 'authorized 41',
-        commandId: authorized.id,
-      },
-    ];
-    for (const repo of [older, newer]) {
-      const rows = await readRows(repo, getTableName(payment.drizzleSchema));
-      expect(rows).toHaveLength(2);
-      expect(rows).toEqual(
-        expect.arrayContaining(
-          committedRows.map(row => expect.objectContaining(row)),
-        ),
-      );
-      expect(await readRows(repo, 'materializationHead')).toMatchObject([
-        { aggregateIndex: 3 },
-      ]);
-    }
+    const { reserved, authorized, destination } =
+      await readFrozenCheckoutContinuations(owners, parent);
+    await expectFrozenCheckoutReplay(owners, reserved, authorized);
     expect(await owners.readChain(4)).toBeNull();
     const calls = await providerCalls();
     expect(calls).toEqual([
@@ -541,6 +598,120 @@ testPinnedOwners(
     expect(reservationAdmissions).toHaveBeenCalledTimes(1);
     expect(await owners.readDestination(1)).toEqual(destination);
     expect(await owners.readDestination(2)).toBeNull();
+  },
+  30_000,
+);
+
+testPinnedRebuild(
+  'cold rebuilds finalized Aggregate history after both continuation declarations are withdrawn',
+  async () => {
+    using reservationAdmissions = vi.spyOn(
+      ServiceChain.prototype,
+      'admitFromAggregateChain',
+    );
+    const owners = checkoutRepos();
+    const { chain, newer, olderHistory, newerHistory, systemRepo } = owners;
+    const originalSpec = makeSystemSpec({ system: pinnedOlderConfig().system });
+    const rebuildSpec = readExecutingSystemSpec();
+    const ownerReleases = listPinnedOwnerReleases();
+    const selectSpec = (spec: typeof originalSpec) => {
+      env.ZEROSPIN_SYSTEM_SPEC_HASH = spec.hash;
+      configureServingSystemSpec(JSON.stringify({ spec, ownerReleases }));
+    };
+    const rebuildRelease = rebuildSpec.aggregates.checkout!.releases[2]!;
+    expect(rebuildRelease.rebuildFrom).toBe(1);
+    expect(rebuildRelease.extensions?.settleCheckout).toBeUndefined();
+    expect(rebuildRelease.external).not.toHaveProperty('checkoutAuthorization');
+    const command = {
+      ...checkout,
+      aggregateVersion: 1,
+      kind: 'system',
+      origin: 'system',
+      commandName: 'settleCheckout',
+      contractVersion: 1,
+      payload: '{"paymentId":"pay_authorization","expiresAt":60000}',
+    } as const;
+
+    try {
+      // Complete V1's original work before registering V2.
+      selectSpec(originalSpec);
+      expect(
+        (await systemRepo.registerSystemSpec({ spec: originalSpec })).result,
+      ).toMatchObject(success);
+      expect((await systemRepo.initialize()).result).toMatchObject(success);
+      expect(
+        (await chain.admitDirectCommand({ command })).result,
+      ).toMatchObject({ success: { aggregateIndex: 1 } });
+      expect((await chain.executeCommandsThrough(1)).result).toMatchObject(
+        success,
+      );
+      const parent = await vi.waitFor(async () => {
+        const published = await readHistory(olderHistory, 1);
+        assert(published);
+        return published;
+      }, recovery);
+      const { reserved, authorized, destination } =
+        await readFrozenCheckoutContinuations(owners, parent);
+      const calls = await providerCalls();
+      expect(calls).toEqual([
+        expect.stringMatching(/^provider\/authorization\//),
+      ]);
+      expect(reservationAdmissions).toHaveBeenCalledTimes(1);
+      expect(await owners.readChain(4)).toBeNull();
+
+      // V2 can read published V1 history while source replay preparation is unavailable.
+      await env.PINNED_PROVIDER.put('replay-source-unavailable', '');
+      selectSpec(rebuildSpec);
+      expect(
+        (await systemRepo.registerSystemSpec({ spec: rebuildSpec })).result,
+      ).toMatchObject(success);
+      expect((await chain.enrollAggregateReleases()).result).toMatchObject(
+        success,
+      );
+      expect(
+        (await chain.prepareAggregatePredecessor({ aggregateVersion: 2 }))
+          .result,
+      ).toMatchObject({
+        success: { aggregateVersion: 1, aggregateIndex: 3 },
+      });
+      expect((await newer.awaitStartup()).result).toMatchObject(success);
+      expect(await readHistory(newerHistory, 1)).toMatchObject({
+        id: parent.id,
+        aggregateIndex: 1,
+        payload: parent.payload,
+        outcome: parent.outcome,
+        operations: [
+          { operationName: 'create', resourceId: 'chs_pay_authorization' },
+        ],
+      });
+      await expectFrozenCheckoutReplay(owners, reserved, authorized);
+      for (const child of [reserved, authorized]) {
+        expect(
+          (
+            await chain.admitDirectCommand({
+              command: {
+                ...command,
+                aggregateVersion: 2,
+                commandName: child.commandName,
+                contractVersion: child.contractVersion,
+                payload: child.payload,
+              },
+            })
+          ).result,
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'command-admission-grant-invalid' },
+        });
+      }
+      expect(await owners.readChain(4)).toBeNull();
+      expect(await providerCalls()).toEqual(calls);
+      expect(reservationAdmissions).toHaveBeenCalledTimes(1);
+      expect(await owners.readDestination(1)).toEqual(destination);
+      expect(await owners.readDestination(2)).toBeNull();
+    } finally {
+      await env.PINNED_PROVIDER.delete('replay-source-unavailable');
+      selectSpec(rebuildSpec);
+    }
   },
   30_000,
 );
@@ -2003,7 +2174,8 @@ testAccountV2(
         ...booker,
         commandName: 'reserve',
         payload: JSON.stringify({ reservationId: 'rsv_a', expiresAt: 7 }),
-      };
+        actorAccess: { _tag: 'Authorized', access: {} },
+      } as const;
       const first = await config.managedRuntime.runPromise(
         materializeCommandTx(db, {
           ...replay,

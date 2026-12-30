@@ -8,10 +8,9 @@ import { requestPayment } from './requestPaymentV1.ts';
 import { reviewScheduledPaymentV2 } from './reviewScheduledPaymentV2.ts';
 import { settleCheckoutV2 } from './settleCheckoutV2.ts';
 
-export const pinnedNewerRelease = upgradeAggregate({
+export const checkoutV2Changes = {
   version: 2,
   layer: paymentLayer(2),
-  branchFrom: stableOlderRelease,
   actors: { recorder: checkoutRecorderV2 },
   extensions: { settleCheckout: null },
   external: { checkoutAuthorization: null },
@@ -23,4 +22,9 @@ export const pinnedNewerRelease = upgradeAggregate({
   scheduled: {
     reviewScheduledPayment: reviewScheduledPaymentV2,
   },
+} as const;
+
+export const pinnedNewerRelease = upgradeAggregate({
+  ...checkoutV2Changes,
+  branchFrom: stableOlderRelease,
 });

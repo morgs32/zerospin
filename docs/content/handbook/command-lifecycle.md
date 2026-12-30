@@ -86,14 +86,18 @@ its own contract lineage, independently of current schedules.
 ## Execute the oldest pending original
 
 1. The original outbox reads one pending row and opens the subscriber for its recorded `aggregateVersion` or `serviceVersion`. For the game, `finalizeCommandSubscriber` calls `finalizeCommandRows`, then `finalizeCommand`. For a Service, `executeCommandSubscriber` calls `executeCommandRows`, then `executeCommand`.
-2. For position **N**, the VersionRepo first looks for an already committed result. Otherwise it replays finalized commands through **N − 1**, then rechecks local progress under the execution permit. For each uncommitted authenticated original, the Aggregate or Service checks [current access](/handbook/actors-and-authorization#handle-revocation-and-outages) with the admitted identity and claims before entering SQL. A definitive denial skips the program.
-3. `materializeCommandTx` checks contiguous progress and samples `finalizedAt` for the original. Guards, the program and model writes share this transaction and logical time. A contract extension reads after the base writes. Both sets of writes roll back together on refusal. The original freezes outgoing work in authored operation order without calling a provider in the transaction.
-4. The VersionRepo commits resource changes, its change index and `materializationHead` with the complete evaluated command in its publication outbox. An evaluated command preserves the admitted input and adds the authenticated Actor’s access facts or denial, ordered `operations`, `outcome` and a release-local `dispositionChainHash`. A declared failure has no operations. A defect that aborts materialization leaves the original pending and blocks later originals on this Chain.
+2. For position **N**, the VersionRepo first looks for an already committed result. Otherwise it replays finalized commands through **N − 1**, then rechecks local progress under the execution permit. On every uncommitted authenticated attempt, the addressed VersionRepo calls the pinned Actor’s [read-only access policy](/handbook/actors-and-authorization#handle-revocation-and-outages) with the admitted identity and claims. Pinned Aggregate reads finish before the SQL write transaction. The admitted command remains eligible for original execution after credential expiry. A definitive denial skips guards and writes.
+3. `materializeCommandTx` checks contiguous progress and samples `finalizedAt` for the original. Guards, the program and model writes share this transaction and logical time. The Actor guard reads its policy database. The shared guard and program read through the Actor’s selection. The VersionRepo checks shared writes against the selection before and after applying the batch, then runs the extension in the same savepoint. A refusal rolls back both sets of writes. The original freezes outgoing work in authored operation order without calling a provider in the transaction.
+4. The VersionRepo commits resource changes, its change index and `materializationHead` with the complete evaluated command in its publication outbox. An evaluated command preserves the admitted input and adds ordered `operations`, `outcome` and a release-local `dispositionChainHash`. For an Actor command the original execution decision is either `ActorAccessDenied` with `actor-access-denied`, or `Authorized` with the exact access facts even if a guard or write failed. A declared failure has no operations. A defect that aborts materialization leaves the original pending and blocks later originals on this Chain.
 5. The subscriber returns that evaluated command. The Chain’s `recordOriginalCommandOutcomeTx` compares the admitted input, verifies the preceding position is finalized, then saves `outcome`, the access decision and the pending command and external deliveries with the new finalized position. A retry must match both the saved decision and outcome. It creates no new deliveries. Both success and failure let the next original proceed.
 
 Suppose a command creates a profile, records a notification and then writes a second profile. If the second name changes when its JSON codec encodes and decodes it, `applyOperationTx` reports `operation-json-codec-invalid`. Both `AggregateVersionRepo` and `ServiceVersionRepo` roll back the business savepoint, including the first profile, any extension writes and the notification. They commit a failed `outcome` with zero operations and advance the release’s checkpoint.
 
-The same rule applies to a declared refusal, a model conflict such as `operation-unique-conflict`, or an exception in an authored guard, program or extension. It also applies when a parallel release [evaluates an ordinary command for the first time](/handbook/version-history). Two cases require the release to stop before the input instead.
+The same rule applies to declared refusals, model conflicts such as
+`operation-unique-conflict`, and authored exceptions such as
+`contract-guard-failed` or `contract-program-failed`. It applies when a parallel
+release [evaluates an ordinary command for the first time](/handbook/version-history).
+Two cases require the release to stop before the input instead.
 
 - A required subscription update or the restoration of committed operations must apply in full. Skipping a conflicting write would leave later commands reading stale rows.
 - A failed SQL read, corrupt stored row, interruption or rollback failure aborts materialization. The transaction remembers a failed read even if authored code catches or replaces the error. When the commit result is uncertain, recovery checks for the saved evaluation before deciding whether the program can run.
@@ -122,7 +126,8 @@ Each Chain copies older rows into its Actor command Archive before retiring
 the local copies. `AggregateSessionApi.getCommandHistory` and
 `ServiceSessionApi.getCommandHistory` derive the destination from verified
 access. A backward page starts strictly before the supplied Actor position.
-The public rows omit raw claims, Node push coordinates and delivery state.
+The public rows omit raw claims, private access facts, Node push coordinates
+and delivery state.
 
 Private history and [selected changes](/handbook/selected-views) can arrive
 in either order. Suppose Alice’s fourth command succeeds on v2 and fails

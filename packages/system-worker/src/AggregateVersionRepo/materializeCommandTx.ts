@@ -1,6 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
-import { findExecutionPredecessor } from '@zerospin/core/declaration/executionContracts';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
@@ -11,6 +10,7 @@ import * as Effect from 'effect/Effect';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import {
+  findRetainedAggregateReplaySource,
   prepareAggregateReplayInput,
   validateAggregateReplayDecision,
 } from '../aggregateReplayAdapter/prepareAggregateReplaySource.js';
@@ -104,12 +104,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
         ];
       const sourceRelease =
         listedSource ??
-        (admitted.kind === 'continuation'
-          ? findExecutionPredecessor(
-              aggregateRelease,
-              admitted.aggregateVersion,
-            )
-          : undefined);
+        findRetainedAggregateReplaySource(aggregateRelease, admitted);
       if (sourceRelease === undefined) {
         return yield* makeZerospinError('actor-contract-lineage-unsupported');
       }

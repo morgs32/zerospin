@@ -182,7 +182,17 @@ Set `deprecatedContracts: ['addToWishlist']` on a release to publish planned
 retirement while the command remains supported there.
 
 Use `endSupport: ['addToWishlist']` in an owner upgrade to stop replaying the
-command. Remove any remaining fresh grants in that same upgrade. A valid,
+command. Remove any remaining fresh grants in that same upgrade.
+
+```ts
+const userV6 = upgradeAggregate({
+  rebuildFrom: userV5,
+  version: 6,
+  endSupport: ['addToWishlist'],
+});
+```
+
+Here User V5 already withdrew its last fresh grant. A valid,
 authorized command then records an unsupported outcome with zero operations
 and advances replay. The upgrade can remove the Actor once no supported
 command needs it. Trusted grants and private continuations also retain
@@ -247,7 +257,19 @@ keep the declarations they still require executable.
 Compare the deployed and candidate framework versions when fixed storage
 changes or compatibility is unknown. The pre-release policy requires empty
 affected storage unless a supported upgrade path is explicitly approved.
-Identify the affected stores before deciding how to proceed. [Deployment storage preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout)
+Identify the affected stores before deciding how to proceed.
+`SystemRepo.preflightDeployment` checks retained declarations and physical
+storage layouts before migrations, ledger or catalog writes, or candidate
+activation. Same-version Actor access schema drift is a
+`system-spec-version-mismatch`. Version the Actor and adopt it in a new owner
+release to change its access schema.
+
+Preflight covers a retained owner that can open its first Chain during rollout.
+`SystemRepo` rechecks the reviewed storage and registration facts under its
+write guard. If a new Chain appeared during inspection, it reviews the new
+physical storage before committing. A refusal leaves the incumbent deployment
+and its storage usable.
+[Deployment storage preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout)
 
 Standalone Aggregate storage uses a fixed schema. Version 24 stores the flat
 command outcome in `standaloneCommandOutcomes`. Opening version 23 fails
