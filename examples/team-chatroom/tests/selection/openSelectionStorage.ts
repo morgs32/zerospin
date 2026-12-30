@@ -7,7 +7,6 @@ import * as Effect from 'effect/Effect';
 import { openMemory } from '../../../../tests/support/openTestDb.ts';
 
 const SQLITE_DESERIALIZE_FREEONCLOSE = 1;
-const SQLITE_DESERIALIZE_RESIZEABLE = 2;
 
 // Replace both the WASM instance and the connection, retaining only SQLite's image.
 export function openSelectionStorage<CONFIG extends IDbConfig>(config: CONFIG) {
@@ -23,16 +22,24 @@ export function openSelectionStorage<CONFIG extends IDbConfig>(config: CONFIG) {
         const fresh = await openMemory();
         client.sqlite3.close(client.db);
         client = fresh;
-        const result = client.sqlite3.deserialize(
-          client.db,
-          'main',
-          bytes,
-          bytes.length,
-          bytes.length,
-          SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE,
-        );
-        if (result !== 0) {
-          throw new Error('Could not reopen selection database');
+        // A directly deserialized wa-sqlite image can fail when an insert
+        // needs another page. Restore it into a growable SQLite database.
+        const { sqlite3, db } = client;
+        const image = sqlite3.open_v2Sync(':memory:');
+        try {
+          const result = sqlite3.deserialize(
+            image,
+            'main',
+            bytes,
+            bytes.length,
+            bytes.length,
+            SQLITE_DESERIALIZE_FREEONCLOSE,
+          );
+          if (result !== 0 || sqlite3.backup(db, 'main', image, 'main') !== 0) {
+            throw new Error('Could not reopen selection database');
+          }
+        } finally {
+          sqlite3.close(image);
         }
         store.db = makeSqliteDrizzle(client, config);
       }),
