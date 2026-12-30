@@ -9,7 +9,6 @@ import {
 } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
-import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { makeSystemSpec } from '@zerospin/sdk/server';
 import { Deferred, Effect, Exit, Fiber, Schema } from 'effect';
 import { identity } from 'effect/Function';
@@ -225,7 +224,7 @@ afterAll(() => managedRuntime.dispose());
 const openDelivery = Effect.gen(function* () {
   const { source, binding, store, key, registered, history } = yield* openUsers;
   const models: IAnyModels = usersV1.models;
-  const repo = yield* openHarnessDb(
+  const repo = yield* openSelectionStorage(
     makeResourceDbConfig({
       models,
       otherTables: serviceVersionRepoDbConfig.tables,
@@ -235,13 +234,13 @@ const openDelivery = Effect.gen(function* () {
     source,
     binding,
     history,
-    reopen: store.reopen,
+    reopen: Effect.andThen(store.reopen, repo.reopen),
     connect(afterApply: Effect.Effect<void> = Effect.void) {
       const { db } = store;
       const { executeCommandOutbox, applied } = selectionExecution({
         db,
         key,
-        repo,
+        repo: repo.db,
         serviceRelease: usersV1,
         managedRuntime,
         afterApply,
