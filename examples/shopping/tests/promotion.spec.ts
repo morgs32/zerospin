@@ -1,15 +1,18 @@
 import { describe, expect, it } from '@effect/vitest';
+import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import {
   ActorAccessDenied,
   defineAggregateActor,
   makeActor,
   makeAggregate,
   makeSystem,
+  makeSystemSpec,
 } from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
@@ -20,6 +23,7 @@ import { removeFromCartV1 } from '../src/zerospin/aggregates/user/contracts/remo
 import { removePromotionV1 } from '../src/zerospin/aggregates/user/contracts/removePromotionV1.ts';
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
 import { userAggregate } from '../src/zerospin/aggregates/user/userAggregate.ts';
+import { expireReservationV1 } from '../src/zerospin/services/marketplace/ExpireReservationV1.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
 import {
   halfOffPromotion,
@@ -207,6 +211,20 @@ describe('Shopping promotion reservations', () => {
   // 1. Drain past expiry. 2. Submit the same payload at the next Agent position.
   it.effect('expires once on a late drain using the original deadline', () =>
     Effect.gen(function* () {
+      const release = marketplaceServiceReleaseV1;
+      expect(
+        reservationsAgentV1.commandSchedules.expireReservation.contract,
+      ).toBe(expireReservationV1);
+      expect(release.scheduled.expireReservation).toBe(expireReservationV1);
+      expect(release.contracts).not.toHaveProperty('expireReservation');
+      const spec = Schema.decodeUnknownSync(SystemSpecSchema)(
+        makeSystemSpec({ system: promotionSystem }),
+      ).services.marketplace?.releases[1];
+      expect(spec?.contracts.expireReservation).toBe(
+        expireReservationV1.version,
+      );
+      expect(spec?.trustedContracts).not.toHaveProperty('expireReservation');
+
       const { push, rows, flush } = yield* shopping;
       yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
 
@@ -503,7 +521,7 @@ describe('Shopping promotion reservations', () => {
         const { readDb, row, rows } = yield* readProtectedReservation(status);
         yield* TestClock.adjust('11 minutes');
         const expired = yield* Effect.exit(
-          marketplaceServiceReleaseV1.contracts.expireReservation.evaluate({
+          marketplaceServiceReleaseV1.scheduled.expireReservation.evaluate({
             command: { ...expireReservation, id: 'cmd_due', payload: expiry },
             db: readDb,
           }),

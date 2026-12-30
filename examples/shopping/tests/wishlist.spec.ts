@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest';
+import { makeAggregateSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
 import * as sdk from '@zerospin/sdk';
 import { upgradeActor, upgradeAggregate } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
@@ -108,7 +109,10 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
     guards: { addToWishlist: null },
   });
   expect(removed.deprecated.contracts).not.toHaveProperty('addToWishlist');
-  expect(userV5.contracts.addToWishlist).toBe(addToWishlistV1);
+  expect(userV5.contracts).not.toHaveProperty('addToWishlist');
+  const spec = makeAggregateSpec(userV5);
+  expect(spec.contracts.addToWishlist).toBe(addToWishlistV1.version);
+  expect(spec.trustedContracts).not.toHaveProperty('addToWishlist');
   expect(userV5.models.wishlist).toBe(wishlistV1);
 });
 

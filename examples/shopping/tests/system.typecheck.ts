@@ -33,8 +33,11 @@ export function agentReleaseInferenceExamples(api: ISystemApi) {
   >();
   const schedule = reservationsAgentV1.commandSchedules.expireReservation;
   expectTypeOf(schedule.contract).toEqualTypeOf<
-    typeof marketplaceServiceReleaseV1.contracts.expireReservation
+    typeof marketplaceServiceReleaseV1.scheduled.expireReservation
   >();
+  expectTypeOf<
+    typeof marketplaceServiceReleaseV1.contracts
+  >().not.toHaveProperty('expireReservation');
   type IExpiry = IInferCommandPayload<typeof schedule.contract.payload>;
   expectTypeOf<IExpiry>().toEqualTypeOf<{
     readonly resourceId: `prv_${string}`;

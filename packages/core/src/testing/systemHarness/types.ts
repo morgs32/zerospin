@@ -55,22 +55,28 @@ type IGrantResult<
 type IReleaseResult<
   RELEASE,
   COMMAND extends ISystemHarnessCommand,
-> = COMMAND extends { kind: 'actor'; origin: 'direct' | 'session' }
+> = COMMAND extends { kind: 'actor' }
   ? RELEASE extends { readonly actors: infer ACTORS }
     ? IGrantResult<
         Extract<
           ACTORS[keyof ACTORS & COMMAND['actorName']],
-          {
-            version: COMMAND['actorVersion'];
-            authentication: unknown;
-          } & (COMMAND['origin'] extends 'session'
-            ? { session: object }
-            : unknown)
+          { version: COMMAND['actorVersion'] } & (COMMAND['origin'] extends
+            | 'direct'
+            | 'session'
+            ? { authentication: unknown }
+            : unknown) &
+            (COMMAND['origin'] extends 'session'
+              ? { session: object }
+              : unknown)
         >,
         COMMAND
       >
     : never
-  : IGrantResult<RELEASE, COMMAND>;
+  : COMMAND extends { kind: 'agent' }
+    ? RELEASE extends { readonly scheduled: infer SCHEDULED }
+      ? IGrantResult<{ readonly contracts: SCHEDULED }, COMMAND>
+      : never
+    : never;
 
 type IAggregateResult<
   SYSTEM extends ISystem,
