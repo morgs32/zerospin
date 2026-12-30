@@ -9,24 +9,31 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
+import { dispatchReservationProbeExtensionV1 } from './dispatchReservationProbeExtensionV1.ts';
 import { externalProbeLayer } from './externalProbeControls.ts';
 import { failingProbeDefinition } from './failingProbeDefinitionV1.ts';
 import { failingProbeV1 } from './failingProbeV1.ts';
 import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';
 import { probeReservationWorkV1 } from './probeReservationWorkV1.ts';
+import { probeReservedUserV1 } from './probeReservedUserV1.ts';
+import { reservationSettlementV1 } from './reservationSettlementV1.ts';
 import { reservationsSystemActorV1 } from './reservationsSystemActorV1.ts';
 
 export const reservationsV1 = makeService({
   definition: reservationService,
   version: 1,
   layer: externalProbeLayer(1),
-  models: { reservation: reservationV1 },
+  models: {
+    reservation: reservationV1,
+    reservationSettlement: reservationSettlementV1,
+  },
   actors: {
     system: reservationsSystemActorV1,
     operator: operatorV1,
   },
 
   extensions: {
+    dispatchReservationProbe: dispatchReservationProbeExtensionV1,
     performReservationWork: makeServiceContractExtension(
       performReservationWorkV1,
       {
@@ -81,6 +88,7 @@ export const reservationsV1 = makeService({
     ),
   },
   external: {
+    probeReservedUser: probeReservedUserV1,
     recordReservationWork: recordReservationWorkV1,
     probeReservationWork: probeReservationWorkV1,
     failingProbe: failingProbeV1,

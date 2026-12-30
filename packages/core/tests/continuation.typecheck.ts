@@ -1,6 +1,9 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
@@ -16,10 +19,15 @@ import type {
   IInferFailure,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
+import { upgradeService } from '@zerospin/core/service/make/makeService';
+import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
+import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import * as sharedSdk from '@zerospin/sdk';
 import { makeContinuation } from '@zerospin/sdk/server';
 import { primitives } from '@zerospin/shapes';
@@ -27,7 +35,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { assert, type Equals } from 'tsafe';
 
-import { sendExternalReceiptV1 } from './fixtures/receipts/sendExternalReceiptV1.ts';
+import { receiptsServiceReleaseV1 } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
+import {
+  recordReceiptDelivery,
+  sendExternalReceiptV1,
+} from './fixtures/receipts/sendExternalReceiptV1.ts';
 
 const { ContractError } = sharedSdk;
 const game = makeModel({
@@ -135,6 +147,27 @@ export function continuationExternalExamples() {
     models: {},
     operations: {},
     program: () => Effect.void,
+  });
+
+  const rebuilt = upgradeService({
+    rebuildFrom: receiptsServiceReleaseV1,
+    version: 2,
+    external: { sendExternalReceipt: null },
+  });
+  assert<Equals<typeof rebuilt.version, 2>>();
+  // @ts-expect-error A retained continuation does not become a fresh grant.
+  void rebuilt.contracts.recordReceiptDelivery;
+  makeServiceSessionDefinition({
+    systemName: 'mail',
+    serviceName: rebuilt.name,
+    serviceVersion: rebuilt.version,
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'mail',
+    identity: makeIdentity({ userId: primitives.text() }),
+    models: rebuilt.models,
+    // @ts-expect-error A Service Session cannot include a retained continuation.
+    contracts: { recordReceiptDelivery },
   });
 }
 
@@ -255,6 +288,27 @@ export function continuationCommandExamples() {
   });
   // @ts-expect-error An operation's private implementation is not an invocation grant.
   void release.contracts.finish;
+  const branched = upgradeAggregate({
+    branchFrom: release,
+    version: 2,
+    extensions: { source: null },
+  });
+  assert<Equals<typeof branched.version, 2>>();
+  assert<Equals<typeof branched.contracts.source, typeof source>>();
+  // @ts-expect-error A retained continuation does not become a fresh grant.
+  void branched.contracts.finish;
+  makeAggregateSessionDefinition<ISystem>()({
+    systemName: 'store',
+    aggregateName: branched.name,
+    aggregateVersion: branched.version,
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'store',
+    identity: makeIdentity({ userId: primitives.text() }),
+    models: branched.models,
+    // @ts-expect-error An Aggregate Session cannot include a retained continuation.
+    contracts: { finish },
+  });
   assert<
     Equals<
       IInferContractCommands<typeof finish>['payload']['payload']['value'],

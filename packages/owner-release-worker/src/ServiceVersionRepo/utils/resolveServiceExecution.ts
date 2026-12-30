@@ -8,6 +8,7 @@ import {
 import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
+import { findExecutionPredecessor } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';
@@ -110,17 +111,23 @@ export const resolveServiceExecution = makeFn(
   const system = yield* System;
   const serviceRegistry = system.services[command.serviceName]?.releases ?? {};
   const originatingRelease = serviceRegistry[command.serviceVersion];
-  yield* validateContinuationGrant({ release: originatingRelease, command });
+  const continuationContract = yield* validateContinuationGrant({
+    release:
+      originatingRelease ??
+      (command.kind === 'continuation'
+        ? findExecutionPredecessor(executionRelease, command.serviceVersion)
+        : undefined),
+    command,
+  });
   if (
     executionRelease.extensions[command.commandName] &&
     originatingRelease === undefined
   ) {
     return yield* makeZerospinError('service-version-unsupported');
   }
-  const sourceContract = resolveSupportedServiceContract(
-    serviceRegistry,
-    command,
-  );
+  const sourceContract =
+    continuationContract ??
+    resolveSupportedServiceContract(serviceRegistry, command);
   if (sourceContract === undefined) {
     return yield* makeZerospinError('service-contract-version-unsupported');
   }

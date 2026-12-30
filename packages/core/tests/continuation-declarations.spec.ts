@@ -255,25 +255,83 @@ describe('Command continuation declarations', () => {
   });
 
   it('preserves the original declarations and retained continuations after withdrawal', () => {
-    expect(Schema.is(SystemSpecSchema)(system)).toBe(true);
-    for (const release of [shop, destination, nextShop, nextOrders]) {
-      expect(Schema.is(ReleaseSpecSchema)(makeReleaseSpec(release))).toBe(true);
+    expect(decodeSystem(JSON.parse(JSON.stringify(system)))).toEqual(system);
+    const cases = [
+      { original: shop, successor: nextShop, names: ['finish', 'paid'] },
+      { original: destination, successor: nextOrders, names: ['confirmed'] },
+    ];
+    for (const { original, successor, names } of cases) {
+      const originalSpec = makeReleaseSpec(original);
+      const successorSpec = makeReleaseSpec(successor);
+      expect(decodeRelease(JSON.parse(JSON.stringify(originalSpec)))).toEqual(
+        originalSpec,
+      );
+      expect(decodeRelease(JSON.parse(JSON.stringify(successorSpec)))).toEqual(
+        successorSpec,
+      );
+      for (const name of names) {
+        expect(original.contracts).not.toHaveProperty(name);
+        expect(successor.contracts).not.toHaveProperty(name);
+        expect(originalSpec.contracts[name]?.[1]?.continues).toBeDefined();
+        expect(successorSpec.contracts[name]).toEqual(
+          originalSpec.contracts[name],
+        );
+      }
     }
-    for (const release of [shop, nextShop]) {
-      expect(release.contracts).not.toHaveProperty('finish');
-      expect(release.contracts).not.toHaveProperty('paid');
-      expect(makeReleaseSpec(release).contracts).toMatchObject({
-        finish: { 1: { continues: { contractName: 'reserve' } } },
-        paid: { 1: { continues: { contractName: 'charge' } } },
-      });
-    }
-    for (const release of [destination, nextOrders]) {
-      expect(release.contracts).not.toHaveProperty('confirmed');
-      expect(
-        makeReleaseSpec(release).contracts.confirmed?.[1]?.continues,
-      ).toMatchObject({ contractName: 'confirm' });
-    }
+    const shopFacts = system.aggregates.shop!;
+    expect(
+      shopFacts.contractVersions.checkout?.[1]?.commandOperations.send
+        ?.continuation,
+    ).toEqual({ commandName: 'finish', version: 1 });
+    expect(
+      shopFacts.contractVersions.charge?.[1]?.external?.continuation,
+    ).toEqual({ commandName: 'paid', version: 1 });
+    expect(shopFacts.releases[2]?.contracts).toMatchObject({
+      finish: 1,
+      paid: 1,
+    });
+    expect(shopFacts.releases[2]?.contracts).not.toHaveProperty('checkout');
+    expect(shopFacts.releases[2]?.external).toEqual({});
+    const orderFacts = system.services.orders!;
+    expect(
+      orderFacts.releases[1]?.extensions?.reserve?.commandOperations.confirm
+        ?.continuation,
+    ).toEqual({ commandName: 'confirmed', version: 1 });
+    expect(orderFacts.releases[2]?.contracts).toMatchObject({ confirmed: 1 });
+    expect(orderFacts.releases[2]?.extensions).toBeUndefined();
   });
+
+  it.each([
+    { release: nextShop, name: 'finish' },
+    { release: nextOrders, name: 'confirmed' },
+  ])(
+    'rejects an extension on retained $name in portable declarations',
+    ({ release, name }) => {
+      const local = makeReleaseSpec(release);
+      const registered = structuredClone(system);
+      const localRelease =
+        'aggregate' in local ? local.aggregate : local.service;
+      const registeredRelease =
+        'aggregate' in local
+          ? registered.aggregates.shop!.releases[2]!
+          : registered.services.orders!.releases[2]!;
+      const extension = {
+        sourceVersion: 1,
+        models: {},
+        operations: [],
+        commandOperations: {},
+      };
+      for (const spec of [localRelease, registeredRelease]) {
+        Reflect.set(spec, 'extensions', { [name]: extension });
+      }
+      expect(() => decodeRelease(local)).toThrow(
+        'A continuation cannot have a contract extension',
+      );
+      expect(() => decodeSystem(registered)).toThrow(
+        'A continuation cannot have a contract extension',
+      );
+    },
+  );
 
   it('accepts the same registered fields in a different JSON object order', () => {
     const local = makeReleaseSpec(shop);

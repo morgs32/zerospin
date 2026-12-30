@@ -6,6 +6,7 @@ import { createReservationV1 } from '../declarations/contracts/createReservation
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
+import { dispatchReservationProbeV1 } from './dispatchReservationProbeV1.ts';
 import { requestReservationUsernameV1 } from './requestReservationUsernameV1.ts';
 
 const db = makeQueryDbVersion({ models: { reservation: reservationV1 } });
@@ -18,6 +19,7 @@ export const reservationsSystemActorV1 = makeActor({
   },
   contracts: {
     createReservation: createReservationV1,
+    dispatchReservationProbe: dispatchReservationProbeV1,
     performReservationWork: performReservationWorkV1,
     requestReservationUsername: requestReservationUsernameV1,
   },

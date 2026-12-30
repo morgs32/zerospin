@@ -33,6 +33,11 @@ import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
+import {
+  configureServingSystemSpec,
+  listPinnedOwnerReleases,
+  readExecutingSystemSpec,
+} from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { testIn } from '../workerdProject.ts';
 
@@ -40,6 +45,9 @@ import type {
   ExternalDeliveryControls,
   ExternalDeliveryRepo,
 } from './externalDeliveryTestWorkers.ts';
+import { finishReservedProbeV1 } from './finishReservedProbeV1.ts';
+import { finishReservedUserV1 } from './finishReservedUserV1.ts';
+import { reservationSettlementV1 } from './reservationSettlementV1.ts';
 import { pinnedOlderConfig, system } from './system.ts';
 
 const reservationsSystemVersion =
@@ -144,7 +152,10 @@ const getMaterialization = async (
 beforeEach(async () => {
   await reset();
   await resetControls();
+  if (!env.PINNED_OLDER_SERVICE_REPO) await initializeFixture();
+});
 
+async function initializeFixture() {
   const systemRepo = catalog();
   const releases = env.PINNED_OLDER_SERVICE_REPO
     ? [pinnedOlderConfig().system, system]
@@ -177,7 +188,7 @@ beforeEach(async () => {
   expect((await chain.executeCommandsThrough(0)).result._tag).toBe('Success');
   await runDurableObjectAlarm(chain);
   await runInDurableObject(chain, (_, { storage }) => storage.deleteAlarm());
-});
+}
 afterEach(async () => {
   await resetControls();
   vi.restoreAllMocks();
@@ -1666,6 +1677,7 @@ it('records a provider failure in the private continuation and replays its local
 testPinnedReleases(
   'replays source-validated continuations across independently pinned Service releases',
   async () => {
+    await initializeFixture();
     const chain = source();
     const older = env.PINNED_OLDER_SERVICE_REPO.getByName(
       `svr_${fixture.systemId}/reservations/1`,
@@ -1909,6 +1921,258 @@ testPinnedReleases(
       );
     }
     expect(await readProviderCalls()).toEqual(providerCalls);
+  },
+  20_000,
+);
+
+testPinnedReleases(
+  'rebuilds admitted command and external continuations after their declarations are withdrawn',
+  async () => {
+    using alarm = vi
+      .spyOn(ServiceChain.prototype, 'onAlarm')
+      .mockResolvedValue(undefined);
+    using userAdmissions = vi.spyOn(
+      ServiceChain.prototype,
+      'admitFromServiceChain',
+    );
+    const chain = source();
+    const systemRepo = catalog();
+    const older = makeSystemSpec({ system: pinnedOlderConfig().system });
+    const current = readExecutingSystemSpec();
+    const ownerReleases = listPinnedOwnerReleases();
+    const v2 = { ...release, serviceVersion: 2 } as const;
+    const blockedSource = 'replay-source-unavailable';
+    const select = (spec: typeof older) => {
+      env.ZEROSPIN_SYSTEM_SPEC_HASH = spec.hash;
+      configureServingSystemSpec(JSON.stringify({ spec, ownerReleases }));
+    };
+    const table = getTableName(reservationSettlementV1.drizzleSchema);
+    const olderRepo = env.PINNED_OLDER_SERVICE_REPO.getByName(
+      `svr_${fixture.systemId}/reservations/1`,
+    );
+    const newerRepo = env.PINNED_NEWER_SERVICE_REPO.getByName(
+      `svr_${fixture.systemId}/reservations/2`,
+    );
+    const readSettlements = async (repo: typeof olderRepo) =>
+      (await getRepoRows(repo, table))
+        .map(({ id, commandId, value }) => ({ id, commandId, value }))
+        .sort((left, right) => String(left.id).localeCompare(String(right.id)));
+    const newerHistory = env.PINNED_NEWER_SERVICE_VERSION_CHAIN.getByName(
+      `svc_${fixture.systemId}/reservations/2`,
+    );
+    const usersChain = env.SERVICE_CHAIN.getByName(
+      `sc_${fixture.systemId}/users`,
+    );
+    const parentCommand = {
+      ...reservationWork,
+      commandName: 'dispatchReservationProbe',
+      payload: JSON.stringify({ reservationId: 'rsv_withdrawn' }),
+    } as const;
+    const success = { _tag: 'Success' };
+
+    try {
+      // Finalize the V1 parent with the recorded work still on ServiceChain.
+      select(older);
+      expect(
+        (await systemRepo.registerSystemSpec({ spec: older })).result,
+      ).toMatchObject(success);
+      expect((await systemRepo.initialize()).result).toMatchObject(success);
+
+      const admitted = await chain.admitDirectCommand({
+        command: parentCommand,
+      });
+      expect(admitted.result).toMatchObject({ success: { serviceIndex: 1 } });
+      expect((await chain.executeCommandsThrough(1)).result).toMatchObject(
+        success,
+      );
+      expect(
+        await runInDurableObject(chain, ({ db, schema }) =>
+          db
+            .select({ serviceVersion: schema.replaySubscribers.serviceVersion })
+            .from(schema.replaySubscribers)
+            .all(),
+        ),
+      ).toEqual([{ serviceVersion: 1 }]);
+
+      // Rebuild V2 through position 1 before admitting either private child.
+      select(current);
+      expect(
+        (await systemRepo.registerSystemSpec({ spec: current })).result,
+      ).toMatchObject(success);
+      expect(
+        (
+          await chain.enrollServiceReleases({
+            attemptId: crypto.randomUUID(),
+            acceptanceOrder: 1,
+            catalogOrder: 1,
+            releases: [{ version: 1 }, { version: 2, rebuildFrom: 1 }],
+          })
+        ).result,
+      ).toMatchObject(success);
+      expect((await newerRepo.awaitStartup()).result).toMatchObject(success);
+      await expect
+        .poll(() => newerHistory.getInputCheckpoint(), window)
+        .toMatchObject({ result: { success: { serviceIndex: 1 } } });
+      expect(
+        (await newerHistory.getEvaluatedCommand({ serviceIndex: 1 })).result,
+      ).toMatchObject({ success: { operations: [], outcome: success } });
+      expect(await readSettlements(newerRepo)).toEqual([]);
+      expect(await readCommand(2)).toBeNull();
+
+      // V1 can still settle the recorded work. V2 has no V1 replay adapter.
+      await env.PINNED_PROVIDER.put(blockedSource, '');
+      alarm.mockRestore();
+      await chain.onAlarm();
+      await expect
+        .poll(() => readCommand(3), window)
+        .toMatchObject({
+          outcome: success,
+        });
+      const children = await Promise.all([readCommand(2), readCommand(3)]);
+      const commandChild = children.find(
+        child => child?.kind === 'continuation' && child.origin === 'command',
+      );
+      const externalChild = children.find(
+        child => child?.kind === 'continuation' && child.origin === 'external',
+      );
+      if (!commandChild || !externalChild) {
+        expect.fail('Expected both admitted V1 continuations');
+      }
+      for (const [child, commandName, operationIndex] of [
+        [commandChild, 'finishReservedUser', 0],
+        [externalChild, 'finishReservedProbe', 1],
+      ] as const) {
+        expect(child).toMatchObject({
+          ...release,
+          commandName,
+          contractVersion: 1,
+          kind: 'continuation',
+          sourceIndex: 1,
+          operationIndex,
+          outcome: success,
+        });
+        expect(child).not.toHaveProperty('parentCommandId');
+      }
+      expect(
+        [commandChild.serviceIndex, externalChild.serviceIndex].sort(),
+      ).toEqual([2, 3]);
+      expect(
+        Schema.decodeUnknownSync(finishReservedUserV1.continuationCodec)(
+          commandChild.payload,
+        ),
+      ).toEqual({
+        payload: {
+          userId: 'usr_rsv_withdrawn',
+          aggregateId: 'rsv_withdrawn',
+          username: 'juniper',
+        },
+        outcome: {
+          _tag: 'Success',
+          success: 'JUNIPER',
+          finalizedAt: expect.any(Date),
+        },
+      });
+      expect(
+        Schema.decodeUnknownSync(finishReservedProbeV1.continuationCodec)(
+          externalChild.payload,
+        ),
+      ).toEqual({
+        payload: { reservationId: 'rsv_withdrawn' },
+        outcome: { _tag: 'Success', success: 41, recordedAt: expect.any(Date) },
+      });
+      const expectedRows = [
+        {
+          id: 'rst_command_rsv_withdrawn',
+          commandId: commandChild.id,
+          value: 'juniper:JUNIPER',
+        },
+        {
+          id: 'rst_external_rsv_withdrawn',
+          commandId: externalChild.id,
+          value: '42',
+        },
+      ];
+      expect(await readSettlements(olderRepo)).toEqual(expectedRows);
+      const usersCommand = await usersChain.getServiceCommand({
+        serviceIndex: 1,
+      });
+      expect(usersCommand.result).toMatchObject({
+        success: { commandName: 'createUser', outcome: success },
+      });
+      const providerCalls = await readProviderCalls();
+      expect(providerCalls).toEqual([
+        expect.stringMatching(/^provider\/rsv_withdrawn\/1\//),
+      ]);
+      expect((await newerRepo.catchupCommands(3)).result).toMatchObject(
+        success,
+      );
+      await expect
+        .poll(() => newerHistory.getInputCheckpoint(), window)
+        .toMatchObject({ result: { success: { serviceIndex: 3 } } });
+      for (const [child, row] of [
+        [commandChild, expectedRows[0]!],
+        [externalChild, expectedRows[1]!],
+      ] as const) {
+        const { result } = await newerHistory.getEvaluatedCommand({
+          serviceIndex: child.serviceIndex,
+        });
+        expect(result).toMatchObject({
+          success: {
+            ...child,
+            operations: [{ operationName: 'create', resourceId: row.id }],
+          },
+        });
+        expect(result).not.toHaveProperty('success.parentCommandId');
+        const fresh = await chain.admitDirectCommand({
+          command: {
+            ...parentCommand,
+            ...v2,
+            actorVersion: reservationsSystemVersion,
+            commandName: child.commandName,
+            payload: child.payload!,
+          },
+        });
+        expect(fresh.result).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'command-admission-grant-invalid' },
+        });
+      }
+      expect(await readSettlements(newerRepo)).toEqual(expectedRows);
+      expect(await getRepoRows(newerRepo, 'materializationHead')).toMatchObject(
+        [{ serviceIndex: 3 }],
+      );
+
+      // The V2 parent can still run with its V1 extension withdrawn.
+      const freshParent = await chain.admitDirectCommand({
+        command: {
+          ...parentCommand,
+          ...v2,
+          actorVersion: reservationsSystemVersion,
+        },
+      });
+      expect(freshParent.result).toMatchObject({
+        success: { serviceIndex: 4 },
+      });
+      expect((await chain.executeCommandsThrough(4)).result).toMatchObject(
+        success,
+      );
+      expect(
+        (await newerRepo.readEvaluatedCommand({ serviceIndex: 4 })).result,
+      ).toMatchObject({ success: { operations: [], outcome: success } });
+      expect(await readCommand(5)).toBeNull();
+      expect(
+        (await usersChain.getServiceCommand({ serviceIndex: 1 })).result,
+      ).toEqual(usersCommand.result);
+      expect(
+        (await usersChain.getServiceCommand({ serviceIndex: 2 })).result,
+      ).toEqual({ ...success, success: null });
+      expect(userAdmissions).toHaveBeenCalledTimes(1);
+      expect(await readProviderCalls()).toEqual(providerCalls);
+      expect(await readSettlements(newerRepo)).toEqual(expectedRows);
+    } finally {
+      select(current);
+      await env.PINNED_PROVIDER.delete(blockedSource);
+    }
   },
   20_000,
 );

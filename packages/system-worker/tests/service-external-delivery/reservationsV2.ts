@@ -16,6 +16,7 @@ export const reservationsV2 = upgradeService({
   rebuildFrom: reservationsV1,
   layer: externalProbeLayer(2),
   extensions: {
+    dispatchReservationProbe: null,
     performReservationWork: makeServiceContractExtension(
       performReservationWorkV1,
       {
@@ -44,6 +45,7 @@ export const reservationsV2 = upgradeService({
     requestReservationUsername: null,
   },
   external: {
+    probeReservedUser: null,
     failingProbe: null,
     probeReservationWork: probeReservationWorkV2,
   },

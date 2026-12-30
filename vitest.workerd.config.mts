@@ -1744,6 +1744,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         exportName: 'pinnedOlderRelease',
         release: olderRelease,
         host: olderHost,
+        withOwnerFaults: true,
       }),
       bundlePinnedOwner({
         configPath,
@@ -1921,6 +1922,7 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       exportName: 'reservationsV1',
       release: olderRelease,
       host: olderHost,
+      withOwnerFaults: true,
     }),
     bundlePinnedOwner({
       configPath,

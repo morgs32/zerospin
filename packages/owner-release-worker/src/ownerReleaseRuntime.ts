@@ -1,6 +1,7 @@
 import { AggregateReleaseSchema } from '@zerospin/core/aggregate/AggregateReleaseSchema';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { finalizeContractLineage } from '@zerospin/core/contracts/make/constructContractRelease';
+import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
@@ -30,7 +31,7 @@ export function configureOwnerReleaseRuntime(
   release: IAnyAggregateRelease | IAnyServiceRelease,
   serviceBuilds?: ReadonlyMap<string, IAnyServiceRelease>,
 ) {
-  for (const contract of Object.values(release.contracts)) {
+  for (const contract of Object.values(executionContracts(release))) {
     finalizeContractLineage(contract);
   }
   const system: ISystem = {
@@ -69,7 +70,7 @@ export function configureOwnerReleaseRuntime(
       if (Object.keys(build.external).length !== 0) {
         throw new Error('service-build-external-operations-unsupported');
       }
-      for (const contract of Object.values(build.contracts)) {
+      for (const contract of Object.values(executionContracts(build))) {
         finalizeContractLineage(contract);
       }
       if (!isEqual(makeReleaseSpec(build), expected)) {

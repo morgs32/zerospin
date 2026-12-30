@@ -66,6 +66,7 @@ import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/ag
 import { materializeCommandTx } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
 import { prepareAggregateExternalOperation } from '../../src/externalOperations/prepareExternalOperation.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
 import { observeSessionCommands } from '../observeSessionCommands.ts';
 import { isWorkerdProject, testIn } from '../workerdProject.ts';
@@ -75,6 +76,8 @@ import { readAggregateExternalAttempts } from './aggregateExternalProbeControls.
 import { bookerV1 } from './bookerV1.ts';
 import type { GameReplayWriter } from './gameReplayWriter.ts';
 import { payment } from './paymentV1.ts';
+import { recordCheckoutAuthorization } from './recordCheckoutAuthorizationV1.ts';
+import { recordReservation } from './recordReservationV1.ts';
 import { accountV1 as replaySource } from './replay/accountV1.ts';
 import { accountV2 as aggregateRelease } from './replay/accountV2.ts';
 import { payloadAdapter } from './replay/adaptPayloadV2.ts';
@@ -342,6 +345,196 @@ testPinnedOwners(
     }
     expect(await providerCalls()).toHaveLength(1);
     expect(await owners.readDestination(1)).toEqual(reservation);
+    expect(await owners.readDestination(2)).toBeNull();
+  },
+  30_000,
+);
+
+testPinnedOwners(
+  'replays frozen command and external children after the Aggregate branch removes their declarations',
+  async () => {
+    // Fix the branch prefix through the parent before the Chain delivers its work.
+    using alarm = vi
+      .spyOn(AggregateChain.prototype, 'onAlarm')
+      .mockResolvedValue(undefined);
+    using reservationAdmissions = vi.spyOn(
+      ServiceChain.prototype,
+      'admitFromAggregateChain',
+    );
+    const owners = await pinnedCheckout();
+    const { chain, older, newer, olderHistory, newerHistory } = owners;
+    const originalRelease = owners.olderSystem.aggregates.checkout.releases[1];
+    const branchedRelease = owners.pinnedSystem.aggregates.checkout.releases[2];
+    for (const release of [originalRelease, branchedRelease]) {
+      expect(release.contracts).not.toHaveProperty('recordReservation');
+      expect(release.contracts).not.toHaveProperty(
+        'recordCheckoutAuthorization',
+      );
+    }
+    expect(branchedRelease.extensions).not.toHaveProperty('settleCheckout');
+    expect(branchedRelease.external).not.toHaveProperty(
+      'checkoutAuthorization',
+    );
+    const input = {
+      ...checkout,
+      aggregateVersion: 1,
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
+      commandName: 'settleCheckout',
+      contractVersion: 1,
+      payload: '{"paymentId":"pay_authorization","expiresAt":60000}',
+    } as const;
+    expect(
+      (await chain.admitDirectCommand({ command: input })).result,
+    ).toMatchObject({ success: { aggregateIndex: 1 } });
+    expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
+    expect((await newer.awaitStartup()).result._tag).toBe('Success');
+    expect(await readRows(newer, 'branchImport')).toMatchObject([
+      { caughtUpThrough: 1, acknowledged: true },
+    ]);
+    expect(await readRows(newer, getTableName(payment.drizzleSchema))).toEqual(
+      [],
+    );
+    expect(await owners.readChain(2)).toBeNull();
+    const parent = await readHistory(olderHistory, 1);
+    assert(parent);
+    const reservationOperation = parent.operations.find(
+      operation => operation.operationName === 'command',
+    );
+    const authorizationOperation = parent.operations.find(
+      operation => operation.operationName === 'external',
+    );
+    assert(reservationOperation && authorizationOperation);
+    expect(await readHistory(newerHistory, 1)).toEqual(parent);
+
+    // V1 continues serving originals and history while replay preparation
+    // through either release's HTTP adapter is unavailable.
+    await env.PINNED_PROVIDER.put('replay-source-unavailable', '');
+    alarm.mockRestore();
+    await chain.onAlarm();
+    await expect
+      .poll(() => owners.readChain(3), recovery)
+      .toMatchObject({
+        kind: 'continuation',
+        outcome: success,
+      });
+    const children = await Promise.all([
+      owners.readChain(2),
+      owners.readChain(3),
+    ]);
+    const reserved = children.find(
+      child => child?.kind === 'continuation' && child.origin === 'command',
+    );
+    const authorized = children.find(
+      child => child?.kind === 'continuation' && child.origin === 'external',
+    );
+    assert(reserved?.payload && authorized?.payload);
+    const destination = await owners.readDestination(1);
+    expect(destination).toMatchObject({
+      commandName: 'createReservation',
+      outcome: success,
+    });
+    expect(
+      Schema.decodeUnknownSync(recordReservation.continuationCodec)(
+        reserved.payload,
+      ),
+    ).toEqual({
+      payload: { reservationId: 'rsv_checkout', expiresAt: 60_000 },
+      outcome: destination?.outcome,
+    });
+    expect(
+      Schema.decodeUnknownSync(recordCheckoutAuthorization.continuationCodec)(
+        authorized.payload,
+      ),
+    ).toEqual({
+      payload: { paymentId: 'pay_authorization' },
+      outcome: { _tag: 'Success', success: 40, recordedAt: expect.any(Date) },
+    });
+    for (const [child, operation] of [
+      [reserved, reservationOperation],
+      [authorized, authorizationOperation],
+    ] as const) {
+      expect(child).toMatchObject({
+        aggregateVersion: 1,
+        sourceIndex: 1,
+        operationIndex: operation.operationIndex,
+        outcome: success,
+      });
+      expect(child.id).not.toBe(parent.id);
+      expect(child).not.toHaveProperty('parentCommandId');
+      await expect
+        .poll(() => readHistory(newerHistory, child.aggregateIndex), recovery)
+        .toMatchObject({
+          id: child.id,
+          aggregateIndex: child.aggregateIndex,
+          sourceIndex: child.sourceIndex,
+          operationIndex: child.operationIndex,
+          payload: child.payload,
+          outcome: success,
+          operations: [{ operationName: 'create' }],
+        });
+    }
+    const committedRows = [
+      {
+        id: 'pay_rsv_checkout',
+        decision: 'reserved for 60000',
+        commandId: reserved.id,
+      },
+      {
+        id: 'pay_authorization',
+        decision: 'authorized 41',
+        commandId: authorized.id,
+      },
+    ];
+    for (const repo of [older, newer]) {
+      const rows = await readRows(repo, getTableName(payment.drizzleSchema));
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining(
+          committedRows.map(row => expect.objectContaining(row)),
+        ),
+      );
+      expect(await readRows(repo, 'materializationHead')).toMatchObject([
+        { aggregateIndex: 3 },
+      ]);
+    }
+    expect(await owners.readChain(4)).toBeNull();
+    const calls = await providerCalls();
+    expect(calls).toEqual([
+      expect.stringMatching(/^provider\/authorization\//),
+    ]);
+    expect(await owners.readDestination(2)).toBeNull();
+
+    const current = { ...input, aggregateVersion: 2, actorVersion: 2 };
+    for (const child of [reserved, authorized]) {
+      expect(
+        (
+          await chain.admitDirectCommand({
+            command: {
+              ...current,
+              commandName: child.commandName,
+              payload: child.payload,
+            },
+          })
+        ).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'command-admission-grant-invalid' },
+      });
+    }
+    expect(
+      (await chain.admitDirectCommand({ command: current })).result,
+    ).toMatchObject({ success: { aggregateIndex: 4 } });
+    expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
+    expect(
+      (await chain.executeCommand({ aggregateIndex: 4 })).result,
+    ).toMatchObject({ success: { outcome: success, operations: [] } });
+    expect(await owners.readChain(5)).toBeNull();
+    expect(await providerCalls()).toEqual(calls);
+    expect(reservationAdmissions).toHaveBeenCalledTimes(1);
+    expect(await owners.readDestination(1)).toEqual(destination);
     expect(await owners.readDestination(2)).toBeNull();
   },
   30_000,

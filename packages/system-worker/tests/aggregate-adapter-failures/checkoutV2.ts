@@ -9,10 +9,13 @@ export const pinnedNewerRelease = upgradeAggregate({
   version: 2,
   layer: paymentLayer(2),
   branchFrom: stableOlderRelease,
+  extensions: { settleCheckout: null },
+  external: { checkoutAuthorization: null },
+  contracts: {
+    checkoutAuthorization: null,
+    reviewScheduledPayment: reviewScheduledPaymentV2,
+  },
   actors: {
     system: checkoutSystemActorV2,
-  },
-  contracts: {
-    reviewScheduledPayment: reviewScheduledPaymentV2,
   },
 });

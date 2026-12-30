@@ -66,8 +66,8 @@ export function assembleOwnerContracts(props: {
 }
 
 export type IExecutionDeclarations = {
-  readonly branchFrom?: IExecutionDeclarations | undefined;
-  readonly rebuildFrom?: IExecutionDeclarations | undefined;
+  readonly branchFrom?: IExecutionPredecessor | undefined;
+  readonly rebuildFrom?: IExecutionPredecessor | undefined;
   readonly contracts: IAnyContracts;
   readonly external: IAnyContracts;
   readonly extensions: Readonly<
@@ -77,6 +77,22 @@ export type IExecutionDeclarations = {
     >
   >;
 };
+
+type IExecutionPredecessor = IExecutionDeclarations & {
+  readonly version: number;
+};
+
+/** Resolve the original authored declaration from a release's own lineage. */
+export function findExecutionPredecessor(
+  release: IExecutionDeclarations,
+  version: number,
+) {
+  let predecessor = release.branchFrom ?? release.rebuildFrom;
+  while (predecessor !== undefined && predecessor.version > version) {
+    predecessor = predecessor.branchFrom ?? predecessor.rebuildFrom;
+  }
+  return predecessor?.version === version ? predecessor : undefined;
+}
 
 /** Add private implementations to the execution inventory from the emitting declarations. */
 export function executionContracts(

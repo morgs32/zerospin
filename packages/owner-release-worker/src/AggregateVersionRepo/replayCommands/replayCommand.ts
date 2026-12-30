@@ -1,4 +1,5 @@
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { findExecutionPredecessor } from '@zerospin/core/declaration/assembleOwnerContracts';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -124,7 +125,11 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     if (
       prepareReplayPayload !== undefined &&
       retainedCommand === null &&
-      command.actorAccess?._tag !== 'ActorAccessDenied'
+      command.actorAccess?._tag !== 'ActorAccessDenied' &&
+      // The child's original operation and codec are available in this build.
+      (command.kind !== 'continuation' ||
+        findExecutionPredecessor(aggregateRelease, command.aggregateVersion) ===
+          undefined)
     ) {
       const receivingContract = findExecutionContract(
         aggregateRelease,

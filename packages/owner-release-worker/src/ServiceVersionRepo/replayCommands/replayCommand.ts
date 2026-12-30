@@ -1,3 +1,4 @@
+import { findExecutionPredecessor } from '@zerospin/core/declaration/assembleOwnerContracts';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -102,6 +103,10 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     if (
       retainedCommand === null &&
       command.actorAccess?._tag !== 'ActorAccessDenied' &&
+      // The child's original operation and codec are available in this build.
+      (command.kind !== 'continuation' ||
+        findExecutionPredecessor(serviceRelease, command.serviceVersion) ===
+          undefined) &&
       (sourceRelease === undefined ||
         (command.kind === 'actor' &&
           sourceRelease.actors[command.actorName]?.version !==

@@ -4,6 +4,7 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 
 import { makeFinishCheckout } from './finishCheckoutV1.ts';
 import { payment } from './paymentV1.ts';
+import { settleCheckout } from './settleCheckoutV1.ts';
 export function makeCheckoutSystemActorV1() {
   const db = makeQueryDbVersion({ models: { payment } });
   const finishCheckout = makeFinishCheckout();
@@ -12,6 +13,6 @@ export function makeCheckoutSystemActorV1() {
     version: 1,
     db,
     selections: { payment: db.findMany(db.models.payment) },
-    contracts: { finishCheckout },
+    contracts: { finishCheckout, settleCheckout },
   });
 }

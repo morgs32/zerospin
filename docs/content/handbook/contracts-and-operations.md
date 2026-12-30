@@ -73,9 +73,11 @@ Grant ordinary contracts through `actors[name].contracts`. Keep verified
 identity and claims in the Actor's authorization policy and guards.
 External implementations belong only in the owner's `external` map.
 
-The owner combines explicit `contracts` entries with these grants and external
-implementations in its execution inventory. It also includes continuations named by recorded operations, including those declared by extensions. A name must resolve to one canonical
-object per release. Registration alone grants no permission to invoke it.
+The execution inventory combines explicit `contracts` entries, Actor grants,
+external implementations and private continuations. An ordinary command or its
+server-only extension can declare an operation that names a private continuation.
+A name resolves to one canonical implementation per release. Only the declaring
+operation can issue its continuation when the recorded work settles.
 
 ## Agent-only contracts
 
@@ -112,12 +114,27 @@ bytes and recorded model operations are not rewritten.
 Each external request version pairs an exact pure definition with a backend
 implementation. A continuation's `continues` identifies that exact definition
 or the exact ordinary command version. Its codec derives the complete input from
-the source. Keep the implementation available for replay when withdrawing the
-operation. See [external work](/handbook/external-work).
+the source.
 
-Declare upgrades before composing the System. `makeSystem` finalizes the reachable
-lineage, and `makeSystemSpec` includes each reachable version's own metadata in the
-whole SystemSpec accepted by SystemRepo. Contract read models bind versions in
+Both `branchFrom` and `rebuildFrom` retain the predecessor's private continuation
+implementation and the declaration that issued it. A successor can remove the
+operation or its parent extension. The continuation stays in the portable
+execution inventory with its original version and codecs. Fresh issuance still
+requires the exact declaring operation on the emitting release.
+
+The successor's `AggregateVersionRepo` or `ServiceVersionRepo` verifies the
+original declaration from its own release lineage. It runs the private program
+at the child's admitted position using the child's `commandId`, frozen operation
+`payload` and typed `outcome`. A branch inherits writes through its resource
+checkpoint and replays children after that checkpoint. A rebuild replays the
+retained history. Replaying a child only applies its local model changes.
+The [external work](/handbook/external-work) chapter describes the original
+request and settlement.
+
+Declare upgrades before composing the System. `makeSystem` and isolated owner
+release builds finalize the executable lineage. `makeSystemSpec` includes each
+reachable version's own metadata in the whole SystemSpec accepted by SystemRepo.
+Contract read models bind versions in
 the owner's `modelVersions`, including models available through subscriptions.
 Only the framework can apply subscription updates. Authored operations can
 write owned models. Mutation metadata references `{ modelName, version }`
@@ -220,6 +237,8 @@ Actor version and `origin: 'recorded'`. An operation can name one private
 `continuation`. Define it in the emitting family with `makeContinuation` from
 `@zerospin/sdk/server`. If a browser-imported ordinary command needs the operation,
 declare it in that command's server-only extension. The continuation program
-can read and change local models only. Its admitted command has
-`kind: 'continuation'` and its own `id` and `outcome`. Read [external work](/handbook/external-work)
+can read and change local models only. An extension belongs on an ordinary
+command. The admitted continuation has `kind: 'continuation'`, its own `id` and
+`outcome`, and the original operation's `sourceIndex` and `operationIndex`.
+Read [external work](/handbook/external-work)
 for request, continuation and recovery boundaries.

@@ -14,6 +14,7 @@ import {
 import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
+import { findExecutionPredecessor } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
@@ -139,11 +140,20 @@ export const resolveAggregateExecution = makeFn(
   const aggregateRegistry =
     system.aggregates[command.aggregateName]?.releases ?? {};
   const originatingRelease = aggregateRegistry[command.aggregateVersion];
-  yield* validateContinuationGrant({ release: originatingRelease, command });
-  const sourceContract = resolveSupportedAggregateContract(
-    aggregateRegistry,
+  const continuationContract = yield* validateContinuationGrant({
+    release:
+      originatingRelease ??
+      (command.kind === 'continuation'
+        ? findExecutionPredecessor(
+            executionAggregateRelease,
+            command.aggregateVersion,
+          )
+        : undefined),
     command,
-  );
+  });
+  const sourceContract =
+    continuationContract ??
+    resolveSupportedAggregateContract(aggregateRegistry, command);
   if (sourceContract === undefined) {
     return yield* makeZerospinError('actor-contract-lineage-unsupported');
   }

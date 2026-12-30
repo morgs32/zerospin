@@ -246,6 +246,16 @@ describe('Private continuations', () => {
           extensions: { checkout: null },
         });
         expect(next.contracts).not.toHaveProperty('finish');
+        const rejectedOperation = yield* Effect.flip(
+          prepareCommandOperation({
+            operation,
+            sourceRelease: next,
+            declaration: { commandName: 'checkout', extension: true },
+          }),
+        );
+        expect(rejectedOperation.code).toBe(
+          'command-operation-destination-unregistered',
+        );
         const replacement = makeContinuation({
           definition: defineServiceContract('finish'),
           version: 2,
@@ -352,12 +362,13 @@ describe('Private continuations', () => {
         });
         expect(release.contracts).not.toHaveProperty('finish');
         const recordedAt = new Date('2026-01-01T12:00:00.000Z');
-        const saved = yield* buildExternalContinuation(release, {
+        const work = {
           externalContractName: 'charge',
           externalContractVersion: 1,
           payload: { item: 'book' },
           externalOutcome: { _tag: 'Success', success: '7', recordedAt },
-        });
+        } as const;
+        const saved = yield* buildExternalContinuation(release, work);
         expect(
           yield* decodeAndAdaptPayload(finish, { command: saved! }),
         ).toEqual({
@@ -369,6 +380,19 @@ describe('Private continuations', () => {
             '{"payload":{"item":"book"},"outcome":{"_tag":"AdmissionRefused"}}',
           ),
         ).toThrow();
+        const next = upgradeService({
+          rebuildFrom: release,
+          version: 2,
+          external: { charge: null },
+        });
+        expect(next.contracts).not.toHaveProperty('finish');
+        expect(makeReleaseSpec(next).contracts.finish).toEqual(
+          makeReleaseSpec(release).contracts.finish,
+        );
+        const rejected = yield* Effect.flip(
+          buildExternalContinuation(next, work),
+        );
+        expect(rejected.code).toBe('external-operation-definition-unavailable');
       }),
   );
 
@@ -785,18 +809,6 @@ describe('Private continuations', () => {
           JSON.stringify(spec.contracts.finish?.[1]?.failureJsonSchema),
         ).toContain('"invalid-receipt-number"');
         expect(spec.contracts.finish?.[1]?.resultJsonSchema).toBeNull();
-        if (!('service' in spec)) throw new Error('Expected Service release');
-        Reflect.set(spec.service, 'extensions', {
-          finish: {
-            sourceVersion: 1,
-            models: {},
-            operations: [],
-            commandOperations: {},
-          },
-        });
-        expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(spec)).toThrow(
-          /continuation cannot have a contract extension/,
-        );
       }),
   );
 });

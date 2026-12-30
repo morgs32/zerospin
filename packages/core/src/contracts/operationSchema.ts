@@ -2,8 +2,7 @@ import { makeShapeCodecs, type IShape } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import type { IAnyAggregateRelease } from '../aggregate/types.ts';
-import type { IAnyServiceRelease } from '../service/types.ts';
+import type { IExecutionDeclarations } from '../declaration/assembleOwnerContracts.ts';
 
 import {
   continuationRef,
@@ -240,7 +239,7 @@ export function getReleaseCommandOperations(release: {
 }
 
 export function getCommandOperationDeclarations(
-  release: IAnyAggregateRelease | IAnyServiceRelease,
+  release: Pick<IExecutionDeclarations, 'contracts' | 'extensions'>,
   declaration: typeof CommandOperationDeclarationSchema.Type,
 ): IOperationDefinitions | undefined {
   const registry = declaration.extension

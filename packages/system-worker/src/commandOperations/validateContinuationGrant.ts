@@ -1,11 +1,12 @@
-import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { getCommandOperationDeclarations } from '@zerospin/core/contracts/operationSchema';
 import type {
   IAggregateCommand,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
-import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
-import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import {
+  executionContracts,
+  type IExecutionDeclarations,
+} from '@zerospin/core/declaration/assembleOwnerContracts';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
@@ -14,7 +15,7 @@ import * as Effect from 'effect/Effect';
  */
 export const validateContinuationGrant = Effect.fn('validateContinuationGrant')(
   function* (props: {
-    release: IAnyAggregateRelease | IAnyServiceRelease | undefined;
+    release: IExecutionDeclarations | undefined;
     command: IAggregateCommand | IServiceCommand;
   }) {
     const { release, command } = props;
@@ -36,7 +37,7 @@ export const validateContinuationGrant = Effect.fn('validateContinuationGrant')(
         external?.continuation === contract &&
         external.definition === contract.continues
       ) {
-        return;
+        return contract;
       }
     } else {
       const operations = getCommandOperationDeclarations(
@@ -52,7 +53,7 @@ export const validateContinuationGrant = Effect.fn('validateContinuationGrant')(
         operation.continuation === contract &&
         Object.is(operation.contract, contract.continues)
       ) {
-        return;
+        return contract;
       }
     }
     return yield* makeZerospinError('command-continuation-unregistered');
