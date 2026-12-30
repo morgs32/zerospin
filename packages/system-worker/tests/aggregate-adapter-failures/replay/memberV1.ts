@@ -11,7 +11,9 @@ import { replayProbeV1 } from './replayProbeV1.ts';
 import { sendMessageV1 } from './sendMessageV1.ts';
 
 export const authenticate = vi.fn(() => Effect.die('replay authenticated'));
-export const authorize = vi.fn(() => Effect.void);
+export const authorize = vi.fn(() =>
+  Effect.succeed({ permission: 'writer', note: null }),
+);
 const db = makeQueryDbVersion({ models: { replayProbe: replayProbeV1 } });
 
 export const memberV1 = makeActor({
@@ -24,13 +26,21 @@ export const memberV1 = makeActor({
     credentialsSchema: Schema.String,
     authenticate,
   },
+  accessSchema: Schema.Struct({ permission: Schema.String, note: Schema.Null }),
   authorize,
   selections: { replayProbe: db.findMany(replayProbeV1) },
   guards: {
-    sendMessage: ({ identity, claims }) =>
-      identity.accountId === 'alice' && claims.role === 'writer'
-        ? Effect.void
-        : Effect.die('wrong original guard facts'),
+    sendMessage: ({ identity, claims, access }) =>
+      Effect.gen(function* () {
+        if (
+          identity.accountId !== 'alice' ||
+          claims.role !== 'writer' ||
+          (yield* access.permission) !== 'writer' ||
+          (yield* access.note) !== null
+        ) {
+          return yield* Effect.die('wrong original guard facts');
+        }
+      }),
   },
   contracts: { sendMessage: sendMessageV1 },
 });

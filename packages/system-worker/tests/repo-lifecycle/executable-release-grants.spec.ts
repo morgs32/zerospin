@@ -147,7 +147,9 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
             key,
             command: {
               ...admitted,
-              ...key,
+              aggregateId: key.aggregateId,
+              aggregateName: key.aggregateName,
+              aggregateVersion: key.aggregateVersion,
               commandName: 'reserveBatch',
               payload: '{}',
               aggregateIndex: 1,
@@ -173,8 +175,11 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
       await managedRuntime.dispose();
     }
   }
-  const command =
-    original ?? expect.fail('Expected the dual-granted V1 command');
+  const {
+    operations: _operations,
+    dispositionChainHash: _hash,
+    ...command
+  } = original ?? expect.fail('Expected the dual-granted V1 command');
   expect(accountV2.contracts).toEqual({});
   expect(accountV2.actors.member.contracts.reserveBatch).toBe(reserveBatch);
   expect(accountV2.scheduled.expireReservation).toBe(
@@ -208,7 +213,6 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
   const prepareReplayPayload = vi.fn(async () => {
     const prepared = prepareAggregateReplaySource(accountV1, {
       command,
-      finalizedAt: command.outcome.finalizedAt,
       receivingActorVersion: accountMemberV1.version,
       receivingContractVersion: reserveBatch.version,
     });

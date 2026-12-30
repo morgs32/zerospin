@@ -71,4 +71,5 @@ export const validateCommandIdentity = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }
+  return input;
 });

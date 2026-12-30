@@ -7,7 +7,6 @@ import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractRe
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { resolveModels } from '@zerospin/core/models/selectionModels';
-import { System } from '@zerospin/core/system/System';
 import {
   encodeError,
   isZerospinError,
@@ -109,26 +108,12 @@ export const executeAggregateCommandTx = makeFn(
         ) {
           return { result: evaluated.encodedResult, ...applied };
         }
-        if (mode === 'replay') {
-          let sourceHasExtension: boolean;
-          if (preparedReplayPayload?._tag === 'Prepared') {
-            sourceHasExtension = preparedReplayPayload.sourceHasExtension;
-          } else {
-            const system = yield* System;
-            const sourceRelease =
-              system.aggregates[commandContext.command.aggregateName]?.releases[
-                commandContext.command.aggregateVersion
-              ];
-            if (sourceRelease === undefined) {
-              return yield* makeZerospinError('aggregate-version-unsupported');
-            }
-            sourceHasExtension =
-              sourceRelease.extensions[commandContext.command.commandName] !==
-              undefined;
-          }
-          if (!sourceHasExtension) {
-            return { result: evaluated.encodedResult, ...applied };
-          }
+        if (
+          mode === 'replay' &&
+          (preparedReplayPayload?._tag !== 'Prepared' ||
+            !preparedReplayPayload.sourceHasExtension)
+        ) {
+          return { result: evaluated.encodedResult, ...applied };
         }
         if (extension.source !== execution.executionContract) {
           return yield* makeZerospinError('contract-extension-source-mismatch');

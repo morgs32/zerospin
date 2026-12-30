@@ -1,5 +1,6 @@
 import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
+import { checkoutRecorderV2 } from './checkoutRecorderV2.ts';
 import { stableOlderRelease } from './checkoutV1.ts';
 import { finishCheckoutV2 } from './finishCheckoutV2.ts';
 import { paymentLayer } from './paymentLayer.ts';
@@ -11,6 +12,7 @@ export const pinnedNewerRelease = upgradeAggregate({
   version: 2,
   layer: paymentLayer(2),
   branchFrom: stableOlderRelease,
+  actors: { recorder: checkoutRecorderV2 },
   extensions: { settleCheckout: null },
   external: { checkoutAuthorization: null },
   contracts: {

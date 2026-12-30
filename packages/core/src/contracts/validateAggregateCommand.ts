@@ -2,7 +2,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
+import { guardAccess } from '../actor/ActorAccessSchema.ts';
 import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IDb } from '../drizzle/types.ts';
@@ -22,7 +22,14 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
     contract: IContractRelease;
     db: Readonly<Pick<IDb, 'query'>>;
     payload: unknown;
-    actorAccess?: IActorAccess | undefined;
+    // The receiving guard can consume historical fields marked Unrecorded.
+    actorAccess?:
+      | {
+          readonly _tag: 'Authorized';
+          readonly access: Readonly<Record<string, unknown>>;
+        }
+      | { readonly _tag: 'ActorAccessDenied' }
+      | undefined;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
     const {

@@ -3,42 +3,37 @@ import {
   receivingActorFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getAggregateActorVersion';
-import type { AggregateChainedCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import {
-  isAggregateContract,
-  isNonExternalContract,
-} from '@zerospin/core/contracts/make/constructContractRelease';
 import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
-import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
-import { findExecutionPredecessor } from '@zerospin/core/declaration/executionContracts';
-import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
-import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { IAdmittedAggregateCommand } from '../../AggregateChain/types.js';
 import { validateContinuationGrant } from '../../commandOperations/validateContinuationGrant.js';
-import { findOriginalSystemContract } from '../../ownerOperations/findOriginalSystemContract.js';
 
 import { decodeAndValidateActorClaims } from './decodeAndValidateActorClaims.js';
 import { findExecutionContract } from './findExecutionContract.js';
-import { resolveSupportedAggregateContract } from './resolveSupportedAggregateContract.js';
 
 export const PreparedAggregateReplayPayloadSchema = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal('Prepared'),
-    sourcePayload: Schema.Record(Schema.String, Schema.Unknown),
     adaptedPayload: Schema.String,
     downFacts: Schema.NullOr(DownFactsSchema),
-    actorClaims: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+    actorClaims: Schema.NullOr(
+      Schema.Struct({
+        aggregateId: Schema.String,
+        identity: Schema.Record(Schema.String, Schema.Unknown),
+        claims: Schema.Record(Schema.String, Schema.Unknown),
+      }),
+    ),
     sourceHasExtension: Schema.Boolean,
   }),
   Schema.Struct({ _tag: Schema.Literal('Refused') }),
+  Schema.Struct({ _tag: Schema.Literal('Denied') }),
 ]);
 export type IPreparedAggregateReplayPayload =
   typeof PreparedAggregateReplayPayloadSchema.Type;
@@ -47,10 +42,7 @@ export type IPreparedAggregateReplayPayload =
 export const resolveAggregateExecution = makeFn(
   'AggregateVersionRepo.resolveAggregateExecution',
 )(function* (
-  command: Exclude<
-    typeof AggregateChainedCommandSchema.Type,
-    { payload: null }
-  >,
+  command: IAdmittedAggregateCommand,
   executionAggregateRelease: IAnyAggregateRelease,
   preparedReplayPayload?: IPreparedAggregateReplayPayload,
   originalActorClaims?: Readonly<Record<string, unknown>>,
@@ -59,12 +51,27 @@ export const resolveAggregateExecution = makeFn(
     executionAggregateRelease,
     command,
   );
-  const actorName = command.kind === 'actor' ? command.actorName : undefined;
+  const actor =
+    command.kind === 'actor'
+      ? executionAggregateRelease.actors[command.actorName]
+      : undefined;
+  const originalAccess =
+    command.actorAccess?._tag === 'Authorized'
+      ? command.actorAccess.access
+      : undefined;
   if (preparedReplayPayload !== undefined) {
+    if (preparedReplayPayload._tag === 'Denied') {
+      return yield* makeZerospinError(
+        'aggregate-replay-prepared-payload-invalid',
+      );
+    }
     if (preparedReplayPayload._tag === 'Refused') {
       if (
         executionContract === undefined ||
-        command.contractVersion <= executionContract.version
+        (command.contractVersion <= executionContract.version &&
+          (command.kind !== 'actor' ||
+            actor === undefined ||
+            command.actorVersion <= actor.version))
       ) {
         return yield* makeZerospinError(
           'aggregate-replay-prepared-payload-invalid',
@@ -92,6 +99,18 @@ export const resolveAggregateExecution = makeFn(
       return yield* makeZerospinError('aggregate-contract-unsupported');
     }
     if (
+      (command.contractVersion <= executionContract.version &&
+        preparedReplayPayload.adaptedPayload !== command.payload) ||
+      (preparedReplayPayload.downFacts !== null &&
+        (command.kind !== 'actor' ||
+          actor === undefined ||
+          command.actorVersion <= actor.version))
+    ) {
+      return yield* makeZerospinError(
+        'aggregate-replay-prepared-payload-invalid',
+      );
+    }
+    if (
       command.contractVersion < executionContract.version &&
       resolveContractVersion(executionContract, command.contractVersion) ===
         undefined
@@ -109,125 +128,55 @@ export const resolveAggregateExecution = makeFn(
         payload: preparedReplayPayload.adaptedPayload,
       },
     });
+    const receivingFacts =
+      command.kind === 'actor'
+        ? yield* receivingActorFacts({
+            actor,
+            fromVersion: command.actorVersion,
+            original: actorClaims,
+            originalAccess,
+            downFacts: preparedReplayPayload.downFacts,
+            contract: executionContract,
+            payload,
+          })
+        : { actorClaims: undefined, access: undefined };
     return {
       executionContract,
-      actorName,
-      actorClaims:
-        command.kind === 'actor'
-          ? (yield* receivingActorFacts({
-              actor: executionAggregateRelease.actors[command.actorName],
-              fromVersion: command.actorVersion,
-              original: actorClaims,
-              downFacts: preparedReplayPayload.downFacts,
-              contract: executionContract,
-              payload,
-            })).actorClaims
-          : undefined,
+      ...receivingFacts,
       invocation: {
         contract: executionContract,
-        command: {
-          ...command,
-          payload:
-            command.kind === 'continuation'
-              ? payload
-              : preparedReplayPayload.sourcePayload,
-        },
+        command,
         payload,
         aggregateId: command.aggregateId,
       },
     };
   }
-  const system = yield* System;
-  const aggregateRegistry =
-    system.aggregates[command.aggregateName]?.releases ?? {};
-  const originatingRelease = aggregateRegistry[command.aggregateVersion];
-  const continuationContract = yield* validateContinuationGrant({
-    release:
-      originatingRelease ??
-      (command.kind === 'continuation'
-        ? findExecutionPredecessor(
-            executionAggregateRelease,
-            command.aggregateVersion,
-          )
-        : undefined),
+  yield* validateContinuationGrant({
+    release: executionAggregateRelease,
     command,
   });
-  const sourceContract =
-    command.kind === 'system'
-      ? findOriginalSystemContract(
-          originatingRelease ??
-            findExecutionPredecessor(
-              executionAggregateRelease,
-              command.aggregateVersion,
-            ),
-          command,
-        )
-      : (continuationContract ??
-        resolveSupportedAggregateContract(aggregateRegistry, command));
-  if (sourceContract === undefined) {
+  if (
+    executionContract === undefined ||
+    executionContract.version !== command.contractVersion
+  ) {
     return yield* makeZerospinError('actor-contract-lineage-unsupported');
   }
-  const actor =
-    command.kind === 'actor'
-      ? yield* resolveAggregateActorVersion(aggregateRegistry, {
-          actorName: command.actorName,
-          actorVersion: command.actorVersion,
-        })
-      : undefined;
+  if (command.kind === 'actor' && actor?.version !== command.actorVersion) {
+    return yield* makeZerospinError('actor-version-unsupported');
+  }
   const actorClaims =
     originalActorClaims ??
     (yield* decodeAndValidateActorClaims(command, actor));
-  if (
-    !isAggregateContract(sourceContract) ||
-    !isNonExternalContract(sourceContract)
-  ) {
-    return yield* makeZerospinError('external-contract-kind-mismatch');
-  }
-  // A receiving grant cannot prove what the addressed release admitted.
-  const replay = command.aggregateVersion !== executionAggregateRelease.version;
-  if (
-    replay &&
-    command.kind === 'actor' &&
-    (originatingRelease?.actors[command.actorName]?.version !==
-      command.actorVersion ||
-      actor?.contracts[command.commandName]?.version !==
-        command.contractVersion)
-  ) {
-    return yield* makeZerospinError('actor-contract-lineage-unsupported');
-  }
-  const decodedPayload = yield* decodeAndAdaptPayload(sourceContract, {
-    command,
-  });
-  if (replay && actor && actorClaims) {
-    yield* validateIdentityPayload({
-      actor,
-      contract: sourceContract,
-      claims: actorClaims,
-      payload: decodedPayload,
-      requireBindings: command.kind === 'actor' && command.origin === 'session',
-    });
-  }
-  if (
-    !executionContract ||
-    !resolveContractVersion(executionContract, command.contractVersion)
-  ) {
-    return yield* makeZerospinError('aggregate-contract-unsupported');
-  }
-  const invocation = yield* prepareAggregateInvocation({
-    contract: executionContract,
-    command: { ...command, payload: decodedPayload },
-    history: replay ? payloadHistory(command, actorClaims) : undefined,
-  });
-  const adapted =
-    command.kind === 'actor' && replay
-      ? (yield* receivingActorFacts({
-          actor: executionAggregateRelease.actors[command.actorName],
-          source: actor,
-          fromVersion: command.actorVersion,
-          original: actorClaims,
-          contract: executionContract,
-          payload: invocation.payload,
-        })).actorClaims
-      : actorClaims;
-  return { executionContract, actorName, actorClaims: adapted, invocation };
+  const payload = yield* decodeAndAdaptPayload(executionContract, { command });
+  return {
+    executionContract,
+    actorClaims,
+    access: originalAccess,
+    invocation: {
+      contract: executionContract,
+      command,
+      payload,
+      aggregateId: command.aggregateId,
+    },
+  };
 });
