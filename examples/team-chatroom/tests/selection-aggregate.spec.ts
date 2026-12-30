@@ -35,7 +35,7 @@ describe('Team invitation subscriptions', () => {
     );
     expect(
       users.subscriptions.teamInvitations.teamInvitation.attributes,
-    ).toMatchObject(teamInvitationV1.attributes);
+    ).toEqual(teamInvitationV1.attributes);
     expect(
       () => users.subscriptions.teamInvitations.teamInvitation.operations,
     ).toThrow('read-only');
@@ -184,14 +184,13 @@ describe('Team invitation subscriptions', () => {
     },
   );
 
-  it('exposes source addresses without granting application writes or global uniqueness', () => {
+  it('keeps source attributes read-only without imposing global uniqueness', () => {
     expect(users.subscriptions.invitations.invitation).toBe(invitation);
+    expect(invitation.aggregateSource).toBe(local);
     expect(invitation.attributes).toEqual({
       email: sdk.primitives.text(),
       visible: local.attributes.visible,
       note: local.attributes.note,
-      aggregateId: sdk.primitives.text(),
-      resourceId: sdk.primitives.id({ abbreviation: 'inv' }),
     });
     expect(() => invitation.operations).toThrow('read-only');
     expect(makeServiceSpec(users).subscriptions).toEqual({
@@ -289,7 +288,7 @@ describe('Team invitation subscriptions', () => {
     expect(rebuilt.actors).toEqual({});
   });
 
-  it('rejects address, ownership and command name collisions', () => {
+  it('allows source fields named aggregateId and resourceId', () => {
     for (const name of ['aggregateId', 'resourceId']) {
       const model = sdk.makeLimitedModel({
         definition,
@@ -297,10 +296,14 @@ describe('Team invitation subscriptions', () => {
         attributes: { [name]: sdk.primitives.text() },
         indexes: [],
       });
-      expect(() =>
-        sdk.aggregateSelectionModels('invitations', { invitation: model }),
-      ).toThrow(name);
+      const copy = sdk.aggregateSelectionModels('invitations', {
+        invitation: model,
+      });
+      expect(copy.invitation.attributes).toEqual(model.attributes);
     }
+  });
+
+  it('rejects ownership and command name collisions', () => {
     expect(() =>
       server.makeService({
         definition: usersService,
@@ -409,7 +412,7 @@ describe('Team invitation subscriptions', () => {
   });
 
   it.effect(
-    'delivers complete matching rows to Users and Search and retracts rows from both',
+    'isolates updates and retractions of equal invitation IDs in Users and Search',
     () =>
       Effect.gen(function* () {
         const save = sdk.makeContract({
@@ -465,19 +468,23 @@ describe('Team invitation subscriptions', () => {
           },
         });
         const harness = yield* makeSystemHarness({ system });
-        const query = sdk
-          .makeQueryDbVersion({ models: users.models })
-          .findMany(invitation);
+        const usersDb = sdk.makeQueryDbVersion({ models: users.models });
+        const query = usersDb.findMany(invitation);
+        const invitationId = 'inv_offer';
+        const blue = 'red:blue';
+        const blueOffer = {
+          aggregateId: blue,
+          resource: { id: invitationId, email: 'alice@example.org' },
+        };
         const rows = [
-          ['cmd_other', 'inv_other', false, 'other@example.org'],
-          ['cmd_hidden', 'inv_offer', false, 'alice@example.org'],
-          ['cmd_enter', 'inv_offer', true, 'alice@example.org'],
-          ['cmd_update', 'inv_offer', true, 'bob@example.org'],
-          ['cmd_leave', 'inv_offer', false, 'bob@example.org'],
-          ['cmd_enter_again', 'inv_offer', true, 'bob@example.org'],
+          ['cmd_blue', blue, true, 'alice@example.org'],
+          ['cmd_hidden', 'red', false, 'alice@example.org'],
+          ['cmd_enter', 'red', true, 'alice@example.org'],
+          ['cmd_update', 'red', true, 'bob@example.org'],
+          ['cmd_leave', 'red', false, 'bob@example.org'],
+          ['cmd_enter_again', 'red', true, 'bob@example.org'],
         ] as const;
-        let importedId: string | undefined;
-        for (const [id, invitationId, visible, email] of rows) {
+        for (const [id, aggregateId, visible, email] of rows) {
           yield* harness.push({
             id,
             kind: 'actor',
@@ -486,7 +493,7 @@ describe('Team invitation subscriptions', () => {
             origin: 'system',
             aggregateName: 'team',
             aggregateVersion: 2,
-            aggregateId: 'red',
+            aggregateId,
             commandName: 'save',
             contractVersion: 1,
             payload: { invitationId, visible, email, note: 'welcome' },
@@ -503,21 +510,32 @@ describe('Team invitation subscriptions', () => {
             query,
           });
           expect(indexed, id).toEqual(offers);
-          if (!visible) {
-            expect(offers, id).toEqual([]);
+          if (aggregateId === blue || !visible) {
+            expect(offers, id).toMatchObject([blueOffer]);
             continue;
           }
-          expect(offers, id).toHaveLength(1);
-          const [row] = offers;
-          assert(row);
-          importedId ??= row.id;
-          expect(row, id).toMatchObject({
-            id: importedId,
-            aggregateId: 'red',
-            resourceId: invitationId,
-            email,
-            note: 'welcome',
-            visible,
+          expect(offers, id).toHaveLength(2);
+          expect(
+            offers.find(row => row.aggregateId === blue),
+            id,
+          ).toMatchObject(blueOffer);
+          const red = yield* harness.systemApi.executeServiceQuery({
+            serviceName: 'users',
+            serviceVersion: 1,
+            query: usersDb.findFirst(invitation, {
+              where: invitation.whereSource({ aggregateId, id: invitationId }),
+            }),
+          });
+          expect(red, id).toMatchObject({
+            aggregateId,
+            resource: {
+              id: invitationId,
+              modelName: 'invitation',
+              version: 1,
+              email,
+              note: 'welcome',
+              visible,
+            },
           });
         }
       }),
