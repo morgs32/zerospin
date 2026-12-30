@@ -13,7 +13,7 @@ const first = {
   systemName: 'chatroom',
   id: randomUUID(),
   replaced: [],
-  workerLayout: 'per-user-actor-grants-v1',
+  workerLayout: 'aggregate-recovery-v1-flat-outcome-v1',
 };
 const prior = { ...first, id: randomUUID(), replaced: [first.id] };
 const current = { ...first, id: randomUUID(), replaced: [first.id, prior.id] };

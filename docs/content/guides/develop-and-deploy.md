@@ -250,7 +250,13 @@ changes fixed storage or its compatibility is unknown.
 
 ### Check Actor and Agent storage
 
-The SystemWorker requires the fixed layout `aggregate-recovery-v1-flat-outcome-v1`.
+The SystemWorker requires the fixed layout `aggregate-recovery-v1-flat-outcome-v1-selection-v1`.
+Check the retained Actor declarations for publisher opt-in, the subscribed
+models on each Service, and the selection queue on each source VersionRepo.
+A queue without the captured baseline cannot reproduce the initial delivery
+after the source advances. Keep incompatible storage in place and use empty
+affected storage for this cutover.
+
 Check the private lookup tables in `AggregateVersionArchive`, the matching
 directories in `AggregateVersionChain` and the live selection index in
 `AggregateActorVersionRepo`. The earlier `actor-chain-v1` layout lacks these
