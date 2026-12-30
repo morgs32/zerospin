@@ -236,10 +236,10 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
     if (
       reply.result._tag === 'Success' &&
       isEqual(props.binding, binding) &&
-      props.input._tag === 'Delta' &&
-      props.input.sourceIndex === 3
+      props.inputs[0]?._tag === 'Delta' &&
+      props.inputs[0].sourceIndex === 3
     ) {
-      const assignment = reply.result.success;
+      const assignment = reply.result.success[0]!;
       const { result } = await this.getServiceCommand({
         serviceIndex: assignment.destinationIndex,
       });
@@ -379,19 +379,22 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
     _tag: 'Failure',
     failure: { code: 'selection-binding-mismatch' },
   });
-  const [invitation] = first.input.changes.upserted;
+  const input = first.inputs[0]!;
+  const [invitation] = input.changes.upserted;
   if (!invitation) expect.fail('Missing source invitation');
   const leaked = await chain.admitAggregateSelection({
     ...first,
-    input: {
-      _tag: 'Delta',
-      previousSourceIndex: first.input.sourceIndex,
-      sourceIndex: first.input.sourceIndex + 1,
-      changes: {
-        upserted: [{ ...invitation, undeclaredField: userId }],
-        deleted: [],
+    inputs: [
+      {
+        _tag: 'Delta',
+        previousSourceIndex: input.sourceIndex,
+        sourceIndex: input.sourceIndex + 1,
+        changes: {
+          upserted: [{ ...invitation, undeclaredField: userId }],
+          deleted: [],
+        },
       },
-    },
+    ],
   });
   expect(leaked.result).toMatchObject({
     _tag: 'Failure',
@@ -1323,11 +1326,13 @@ it('AggregateVersionRepo.catchupSelection disconnects one caller while Users adm
     {
       source: team,
       binding,
-      input: {
-        _tag: 'Initial',
-        sourceIndex: 0,
-        changes: { upserted: [], deleted: [] },
-      },
+      inputs: [
+        {
+          _tag: 'Initial',
+          sourceIndex: 0,
+          changes: { upserted: [], deleted: [] },
+        },
+      ],
     },
   ]);
   expect(
@@ -1368,16 +1373,18 @@ it.each([
     const admitted = await chain.admitAggregateSelection({
       source: team,
       binding,
-      input: {
-        _tag: 'Initial',
-        sourceIndex: 0,
-        changes: { upserted: [], deleted: [] },
-      },
+      inputs: [
+        {
+          _tag: 'Initial',
+          sourceIndex: 0,
+          changes: { upserted: [], deleted: [] },
+        },
+      ],
     });
     if (admitted.result._tag !== 'Success') {
       throw new Error('Missing Team assignment');
     }
-    const { id, destinationIndex, sourceIndex } = admitted.result.success;
+    const { id, destinationIndex, sourceIndex } = admitted.result.success[0]!;
     const { result } = await chain.getAggregateSelectionAssignments({
       source: { ...team, ...source },
       binding: { ...binding, ...declaration },

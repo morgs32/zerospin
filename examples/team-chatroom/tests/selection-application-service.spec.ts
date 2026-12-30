@@ -19,6 +19,7 @@ import { ServiceVersionChains } from '../../../packages/system-worker/src/repoSe
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { admitDirectServiceCommandTx } from '../../../packages/system-worker/src/ServiceChain/admitDirectServiceCommandTx.ts';
+import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
@@ -27,6 +28,7 @@ import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryUsers } from './selection/directoryUsersV1.ts';
 import { directoryUsersV2 } from './selection/directoryUsersV2.ts';
+import { selectionExecution } from './selection/selectionExecution.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
@@ -264,6 +266,111 @@ describe('Users directory history', () => {
           getRepo: () => Effect.die('Unexpected compacted history read'),
         }),
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
+  it.effect(
+    'applies an add and removal in one batch as two visible Users commits',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openHarnessDb(serviceChainDbConfig);
+        const users = yield* openUsers;
+        const [binding] = getAggregateSelectionSubscriptions(
+          registered,
+          source,
+        );
+        assert.isDefined(binding);
+        const visible: unknown[] = [];
+        const { executeCommandOutbox, applied } = selectionExecution({
+          db,
+          repo: users,
+          key,
+          serviceRelease: directoryUsers,
+          managedRuntime,
+          afterApply: executeQuerySelection({
+            db: users,
+            models,
+            selection: query.findMany(teamInvitation),
+          }).pipe(Effect.map(offers => void visible.push(offers))),
+        });
+        const request = {
+          db,
+          key,
+          registered,
+          commitWithRecovery: identity,
+          executeCommandOutbox,
+        };
+        yield* applyAggregateSelectionBatch({
+          ...request,
+          delivery: {
+            source,
+            binding,
+            inputs: [
+              {
+                _tag: 'Initial',
+                sourceIndex: 0,
+                changes: { upserted: [], deleted: [] },
+              },
+            ],
+          },
+        });
+        const delivery = {
+          source,
+          binding,
+          inputs: [
+            {
+              _tag: 'Delta',
+              previousSourceIndex: 0,
+              sourceIndex: 7,
+              changes: { upserted: [invitation], deleted: [] },
+            },
+            {
+              _tag: 'Delta',
+              previousSourceIndex: 7,
+              sourceIndex: 9,
+              changes: {
+                upserted: [],
+                deleted: [
+                  { modelName: invitation.modelName, id: invitation.id },
+                ],
+              },
+            },
+          ],
+        } as const;
+        const assignments = yield* applyAggregateSelectionBatch({
+          ...request,
+          delivery,
+        });
+        expect(assignments).toMatchObject([
+          {
+            sourceIndex: 7,
+            destinationIndex: 2,
+            id: applied[1]!.id,
+            applied: true,
+          },
+          {
+            sourceIndex: 9,
+            destinationIndex: 3,
+            id: applied[2]!.id,
+            applied: true,
+          },
+        ]);
+        expect(applied[1]!.id).not.toBe(applied[2]!.id);
+
+        // The sender can lose the entire reply after both applications commit.
+        expect(
+          yield* applyAggregateSelectionBatch({ ...request, delivery }),
+        ).toEqual(assignments);
+        expect(visible).toEqual([
+          [],
+          [{ aggregateId: 'red', resource: invitation }],
+          [],
+        ]);
+        expect(applied).toHaveLength(3);
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: () => Effect.die('Unexpected compacted history read'),
+        }),
       ),
   );
 

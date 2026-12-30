@@ -41,7 +41,9 @@ export class DirectoryServiceChain extends ServiceChain {
   ) {
     const reply = await super.admitAggregateSelection(props);
     if (reply.result._tag === 'Success') {
-      await interceptReply(props.input, reply.result.success);
+      for (const [index, assignment] of reply.result.success.entries()) {
+        await interceptReply(props.inputs[index]!, assignment);
+      }
     }
     return reply;
   }

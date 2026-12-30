@@ -59,11 +59,13 @@ it.each([
         : await chain.admitAggregateSelection({
             source,
             binding,
-            input: {
-              _tag: 'Initial',
-              sourceIndex: 0,
-              changes: { upserted: [], deleted: [] },
-            },
+            inputs: [
+              {
+                _tag: 'Initial',
+                sourceIndex: 0,
+                changes: { upserted: [], deleted: [] },
+              },
+            ],
           });
     expect(result).toMatchObject({
       _tag: 'Failure',
