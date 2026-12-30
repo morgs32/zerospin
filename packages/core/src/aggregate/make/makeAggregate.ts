@@ -22,9 +22,11 @@ import type {
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   executionContracts,
-  partitionDeclaredContracts,
+  resolveDeclaredContracts,
   type IExplicitContracts,
+  type IScheduledContractPatch,
   type IScheduledContracts,
+  type ITrustedContractPatch,
   type ITrustedContracts,
 } from '../../declaration/executionContracts.ts';
 import {
@@ -53,7 +55,6 @@ import {
   type IActorChanges,
   type IAdoptedActors,
   type IPredecessor,
-  type IReleaseContracts,
 } from '../../declaration/upgradeRelease.ts';
 import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
@@ -111,6 +112,9 @@ const AggregateReleasePropsSchema = Schema.Struct({
   api: Schema.optionalKey(ReleaseApiSchema),
   layer: Schema.optionalKey(OwnerReleaseLayerSchema),
   contracts: Schema.optionalKey(
+    Schema.Record(Schema.String, CanonicalContractSchema),
+  ),
+  scheduled: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
   version: VersionSchema,
@@ -216,6 +220,11 @@ export function makeAggregate({
   if ('branchFrom' in props || 'rebuildFrom' in props) {
     throw new Error('Use upgradeAggregate to name a predecessor');
   }
+  if ('scheduled' in props) {
+    throw new Error(
+      'Register Agent-only contracts in contracts when using makeAggregate',
+    );
+  }
   return constructAggregate(definition, props);
 }
 
@@ -230,6 +239,7 @@ export function upgradeAggregate<
     {},
   const EXTERNAL extends IPatch<IAggregateContracts> = {},
   const CONTRACTS extends IPatch<IAggregateContracts> = {},
+  const SCHEDULED extends IPatch<IAggregateContracts> = {},
   const EXTENSIONS extends IPatch<IAnyAggregateRelease['extensions']> = {},
   const API extends IPatch<IReleaseApi> = {},
   FROM extends IAnyAggregateRelease = BRANCH | REBUILD,
@@ -242,9 +252,13 @@ export function upgradeAggregate<
     FROM['external'],
     EXTERNAL
   >,
-  NEXT_CONTRACTS extends IAggregateContracts = IReleaseContracts<
-    FROM,
+  NEXT_CONTRACTS extends IAggregateContracts = IPatched<
+    FROM['contracts'],
     CONTRACTS
+  >,
+  NEXT_SCHEDULED extends IAggregateContracts = IPatched<
+    FROM['scheduled'],
+    SCHEDULED
   >,
   NEXT_EXTENSIONS extends IAnyAggregateRelease['extensions'] = IPatched<
     FROM['extensions'],
@@ -269,8 +283,11 @@ export function upgradeAggregate<
       IExistingRemovals<FROM['external'], EXTERNAL> &
       IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
     contracts?: CONTRACTS &
-      IExplicitContracts<NoInfer<CONTRACTS>> &
-      IExistingRemovals<FROM['contracts'] & FROM['scheduled'], CONTRACTS>;
+      ITrustedContractPatch<NoInfer<CONTRACTS>> &
+      IExistingRemovals<FROM['contracts'], CONTRACTS>;
+    scheduled?: SCHEDULED &
+      IScheduledContractPatch<NoInfer<SCHEDULED>> &
+      IExistingRemovals<FROM['scheduled'], SCHEDULED>;
     extensions?: EXTENSIONS & IExistingRemovals<FROM['extensions'], EXTENSIONS>;
     api?: API &
       IExistingRemovals<FROM['api'], API> &
@@ -295,6 +312,7 @@ export function upgradeAggregate<
         >
       | IOwnerContractRequirements<NoInfer<NEXT_EXTERNAL>>
       | IOwnerContractRequirements<NoInfer<NEXT_CONTRACTS>>
+      | IOwnerContractRequirements<NoInfer<NEXT_SCHEDULED>>
       | IOwnerActorRequirements<NoInfer<NEXT_ACTORS>>
     >,
 ): IAggregateRelease<
@@ -302,7 +320,7 @@ export function upgradeAggregate<
   NEXT_MODELS,
   NEXT_ACTORS,
   VERSION,
-  ITrustedContracts<NEXT_CONTRACTS>,
+  NEXT_CONTRACTS,
   NEXT_EXTERNAL,
   [REBUILD] extends [never]
     ? { readonly branchFrom: FROM; readonly rebuildFrom?: never }
@@ -311,7 +329,7 @@ export function upgradeAggregate<
   LAYER,
   NEXT_EXTENSIONS,
   IPatched<FROM['subscriptions'], SOURCES>,
-  IScheduledContracts<NEXT_CONTRACTS>
+  NEXT_SCHEDULED
 >;
 export function upgradeAggregate(
   props: IPredecessor<IAnyAggregateRelease> & { subscriptions?: unknown },
@@ -374,13 +392,16 @@ function constructAggregate(
     models = {},
     subscriptions: sources = {},
     contracts: declaredContracts = {},
+    scheduled: declaredScheduled,
     external = {},
     extensions = {},
   } = decodedRelease;
   const modelsByPublisher = bindSubscriptions(sources);
   const selected = subscriptionModels(modelsByPublisher);
-  const { contracts, scheduled } =
-    partitionDeclaredContracts(declaredContracts);
+  const { contracts, scheduled } = resolveDeclaredContracts(
+    declaredContracts,
+    declaredScheduled,
+  );
   const inventory = executionContracts({
     branchFrom,
     rebuildFrom,

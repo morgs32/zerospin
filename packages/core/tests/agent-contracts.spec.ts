@@ -533,6 +533,37 @@ describe('Agent-only owner declarations', () => {
     );
   });
 
+  it.each([
+    {
+      name: 'a trusted patch with a scheduled implementation',
+      patch: { contracts: { release } },
+      error: 'Agent-only implementations must be patched in scheduled',
+    },
+    {
+      name: 'a scheduled patch with an ordinary implementation',
+      patch: {
+        scheduled: {
+          release: makeContract({
+            definition: releaseService,
+            version: 1,
+            payload: {},
+          }),
+        },
+      },
+      error: 'Scheduled registrations require an Agent-only contract',
+    },
+  ])('refuses $name', ({ patch, error }) => {
+    expect(() =>
+      Reflect.apply(upgradeService, undefined, [
+        {
+          branchFrom: owner,
+          version: 2,
+          ...patch,
+        },
+      ]),
+    ).toThrow(error);
+  });
+
   it('refuses a portable trusted grant for a scheduled implementation', () => {
     const invalid = structuredClone(local);
     if (!('service' in invalid)) throw new Error('Expected a Service release');
@@ -612,22 +643,53 @@ describe('Agent-only owner declarations', () => {
     );
   });
 
-  it.each([
-    {
-      name: 'switching an ordinary command to Agent-only',
-      firstContract: makeContract({
+  it('requires a new name when a Service switches from ordinary to Agent-only', () => {
+    const ordinary = makeContract({
+      definition: releaseService,
+      version: 1,
+      payload: {},
+    });
+    const first = makeService({
+      definition: promotion,
+      version: 1,
+      models: {},
+      contracts: { release: ordinary },
+    });
+    const scheduled = {
+      release: makeContract({
         definition: releaseService,
-        version: 1,
-        payload: {},
+        version: 2,
+        resource,
       }),
-      error: /new contract name/,
-    },
-    {
-      name: 'restarting the Agent-only lineage',
-      firstContract: makeContract({ definition: releaseService, ...initial }),
-      error: /disconnected/i,
-    },
-  ])('rejects $name across Service releases', ({ firstContract, error }) => {
+    };
+    expect(() =>
+      upgradeService({
+        branchFrom: first,
+        version: 2,
+        scheduled,
+      }),
+    ).toThrow('Contract "release" cannot be both trusted and scheduled');
+    const second = upgradeService({
+      branchFrom: first,
+      version: 2,
+      contracts: { release: null },
+      scheduled,
+    });
+    expect(() =>
+      makeSystem({
+        name: 'shop',
+        aggregates: {},
+        services: { promotion: { releases: { 1: first, 2: second } } },
+      }),
+    ).toThrow(/new contract name/);
+    expect(ordinary.next).toBeUndefined();
+  });
+
+  it('rejects restarting the Agent-only lineage across Service releases', () => {
+    const firstContract = makeContract({
+      definition: releaseService,
+      ...initial,
+    });
     const first = makeService({
       definition: promotion,
       version: 1,
@@ -635,10 +697,9 @@ describe('Agent-only owner declarations', () => {
       contracts: { release: firstContract },
     });
     const second = upgradeService({
-      version: 2,
-      models: {},
       branchFrom: first,
-      contracts: {
+      version: 2,
+      scheduled: {
         release: makeContract({
           definition: releaseService,
           version: 2,
@@ -652,7 +713,7 @@ describe('Agent-only owner declarations', () => {
         aggregates: {},
         services: { promotion: { releases: { 1: first, 2: second } } },
       }),
-    ).toThrow(error);
+    ).toThrow(/disconnected/i);
     expect(firstContract.next).toBeUndefined();
   });
 
@@ -671,7 +732,7 @@ describe('Agent-only owner declarations', () => {
       version: 2,
       actors: {},
       branchFrom: first,
-      contracts: {
+      scheduled: {
         release: makeContract({
           definition,
           version: 2,

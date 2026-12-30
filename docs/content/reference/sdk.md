@@ -86,12 +86,16 @@ Selections can bind declared string identity fields with Drizzle placeholders. A
 
 Do not read “selection” as write authorization. Exposing a cart query does not grant permission to mutate any cart ID. See [actors and authorization](/handbook/actors-and-authorization), [the aggregate actor](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/actors/userActorV1.ts).
 
-Place Agent-only implementations in the owner's `contracts` input. The release
-constructor puts those implementations in `release.scheduled`. On upgrade,
-omit an Agent-only key to keep its registration or set it to `null` to remove
-it. The matching Agent schedule supplies the grant. Place provider implementations in `external`.
-The operation registers its private continuation implicitly. Session definitions
-and locks contain the selected Actor capabilities.
+When creating an owner release, pass Agent-only implementations in `contracts`.
+`makeAggregate` and `makeService` put them in `release.scheduled`. An owner
+upgrade inherits these registrations. Use the `scheduled` patch to add or
+replace a registration or set an existing key to `null` to remove it.
+The `contracts` patch applies only to explicit trusted grants. The matching
+Agent schedule supplies the grant for the Agent-only command.
+
+Place provider implementations in `external`. The operation registers its
+private continuation implicitly. Session definitions and locks contain the
+selected Actor capabilities.
 
 ## Actor subscriptions
 

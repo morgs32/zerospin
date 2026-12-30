@@ -83,8 +83,10 @@ its continuation when the recorded work settles.
 
 Pass the unversioned model identity to the
 [Agent contract factory](/reference/sdk#contract-authoring) as `resource`.
-Register the resulting command in the owner's `contracts` input. The constructor
-puts the implementation in `release.scheduled` based on its resource binding.
+When creating the owner release, register the resulting command in the
+`contracts` input. `makeAggregate` and `makeService` put the implementation
+in `release.scheduled` based on its resource binding. Later releases inherit that
+registration and can change it through the [`scheduled` patch](/reference/sdk#owner-and-actor-authoring).
 The resource's abbreviation types `payload.resourceId`. The other payload field,
 `dueAt`, records the original scheduled time even if execution runs late.
 Only an Agent with a [matching schedule](/reference/sdk#agent-command-schedules)

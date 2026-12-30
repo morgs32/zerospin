@@ -16,9 +16,11 @@ import type {
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   executionContracts,
-  partitionDeclaredContracts,
+  resolveDeclaredContracts,
   type IExplicitContracts,
+  type IScheduledContractPatch,
   type IScheduledContracts,
+  type ITrustedContractPatch,
   type ITrustedContracts,
 } from '../../declaration/executionContracts.ts';
 import {
@@ -46,7 +48,6 @@ import {
   type IActorChanges,
   type IAdoptedActors,
   type IPredecessor,
-  type IReleaseContracts,
 } from '../../declaration/upgradeRelease.ts';
 import '@zerospin/server-only';
 
@@ -102,6 +103,9 @@ const ServiceReleasePropsSchema = Schema.Struct({
   api: Schema.optionalKey(ReleaseApiSchema),
   layer: Schema.optionalKey(OwnerReleaseLayerSchema),
   contracts: Schema.optionalKey(
+    Schema.Record(Schema.String, CanonicalContractSchema),
+  ),
+  scheduled: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
   version: VersionSchema,
@@ -199,6 +203,11 @@ export function makeService({
   if ('branchFrom' in props || 'rebuildFrom' in props) {
     throw new Error('Use upgradeService to name a predecessor');
   }
+  if ('scheduled' in props) {
+    throw new Error(
+      'Register Agent-only contracts in contracts when using makeService',
+    );
+  }
   return constructService(definition, props);
 }
 
@@ -212,6 +221,7 @@ export function upgradeService<
   const ACTORS extends IActorChanges<IAnyServiceRelease['actors'][string]> = {},
   const EXTERNAL extends IPatch<IServiceContracts> = {},
   const CONTRACTS extends IPatch<IServiceContracts> = {},
+  const SCHEDULED extends IPatch<IServiceContracts> = {},
   const EXTENSIONS extends IPatch<IAnyServiceRelease['extensions']> = {},
   const API extends IPatch<IReleaseApi> = {},
   FROM extends IAnyServiceRelease = BRANCH | REBUILD,
@@ -224,7 +234,14 @@ export function upgradeService<
     FROM['external'],
     EXTERNAL
   >,
-  NEXT_CONTRACTS extends IServiceContracts = IReleaseContracts<FROM, CONTRACTS>,
+  NEXT_CONTRACTS extends IServiceContracts = IPatched<
+    FROM['contracts'],
+    CONTRACTS
+  >,
+  NEXT_SCHEDULED extends IServiceContracts = IPatched<
+    FROM['scheduled'],
+    SCHEDULED
+  >,
   NEXT_EXTENSIONS extends IAnyServiceRelease['extensions'] = IPatched<
     FROM['extensions'],
     EXTENSIONS
@@ -248,8 +265,11 @@ export function upgradeService<
       IExistingRemovals<FROM['external'], EXTERNAL> &
       IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
     contracts?: CONTRACTS &
-      IExplicitContracts<NoInfer<CONTRACTS>> &
-      IExistingRemovals<FROM['contracts'] & FROM['scheduled'], CONTRACTS>;
+      ITrustedContractPatch<NoInfer<CONTRACTS>> &
+      IExistingRemovals<FROM['contracts'], CONTRACTS>;
+    scheduled?: SCHEDULED &
+      IScheduledContractPatch<NoInfer<SCHEDULED>> &
+      IExistingRemovals<FROM['scheduled'], SCHEDULED>;
     extensions?: EXTENSIONS & IExistingRemovals<FROM['extensions'], EXTENSIONS>;
     api?: API &
       IExistingRemovals<FROM['api'], API> &
@@ -274,12 +294,13 @@ export function upgradeService<
         >
       | IOwnerContractRequirements<NoInfer<NEXT_EXTERNAL>>
       | IOwnerContractRequirements<NoInfer<NEXT_CONTRACTS>>
+      | IOwnerContractRequirements<NoInfer<NEXT_SCHEDULED>>
       | IOwnerActorRequirements<NoInfer<NEXT_ACTORS>>
     >,
 ): IServiceRelease<
   FROM['name'],
   NEXT_MODELS,
-  ITrustedContracts<NEXT_CONTRACTS>,
+  NEXT_CONTRACTS,
   NEXT_ACTORS,
   VERSION,
   NEXT_EXTERNAL,
@@ -290,7 +311,7 @@ export function upgradeService<
   LAYER,
   NEXT_EXTENSIONS,
   IPatched<FROM['subscriptions'], SOURCES>,
-  IScheduledContracts<NEXT_CONTRACTS>
+  NEXT_SCHEDULED
 >;
 export function upgradeService(
   props: IPredecessor<IAnyServiceRelease> & { subscriptions?: unknown },
@@ -348,6 +369,7 @@ function constructService(
     extensions = {},
     actors: declaredActors = {},
     contracts: declaredContracts = {},
+    scheduled: declaredScheduled,
   } = decodedProps;
   const { name } = definition;
   const modelsByPublisher = bindSubscriptions(sources);
@@ -362,8 +384,10 @@ function constructService(
       }
     });
   }
-  const { contracts, scheduled } =
-    partitionDeclaredContracts(declaredContracts);
+  const { contracts, scheduled } = resolveDeclaredContracts(
+    declaredContracts,
+    declaredScheduled,
+  );
   const inventory = executionContracts({
     branchFrom,
     rebuildFrom,

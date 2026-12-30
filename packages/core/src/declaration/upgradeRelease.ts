@@ -64,11 +64,6 @@ export type IAdoptedActors<FROM extends IRelease, CHANGES> = IPatched<
   }
 >;
 
-export type IReleaseContracts<FROM extends IRelease, CONTRACTS> = IPatched<
-  FROM['contracts'] & FROM['scheduled'],
-  CONTRACTS
->;
-
 const PatchSchema = Schema.Record(Schema.String, Schema.Unknown);
 const ChangesSchema = Schema.Struct({
   version: VersionSchema,
@@ -76,6 +71,7 @@ const ChangesSchema = Schema.Struct({
   layer: Schema.optionalKey(Schema.Unknown),
   actors: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),
+  scheduled: Schema.optionalKey(PatchSchema),
   models: Schema.optionalKey(PatchSchema),
   external: Schema.optionalKey(PatchSchema),
   extensions: Schema.optionalKey(PatchSchema),
@@ -102,10 +98,18 @@ export function upgradeRelease<A extends IActor>(
   changes: unknown,
   actorSchema: Schema.Decoder<A>,
 ) {
-  const { models, actors, contracts, external, api, extensions, ...fields } =
-    Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
-      changes,
-    );
+  const {
+    models,
+    actors,
+    contracts,
+    scheduled,
+    external,
+    api,
+    extensions,
+    ...fields
+  } = Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
+    changes,
+  );
   const decodeActor = Schema.decodeUnknownSync(actorSchema);
   const adopt = Schema.decodeUnknownSync(
     Schema.Struct({
@@ -147,10 +151,8 @@ export function upgradeRelease<A extends IActor>(
       : { aggregateApiGrants: from.aggregateApiGrants }),
     ...fields,
     actors: nextActors,
-    contracts: patchRecord<unknown>(
-      { ...from.contracts, ...from.scheduled },
-      contracts,
-    ),
+    contracts: patchRecord<unknown>(from.contracts, contracts),
+    scheduled: patchRecord<unknown>(from.scheduled, scheduled),
     models: patchRecord<unknown>(from.models, models),
     external: patchRecord<unknown>(from.external, external),
     api: patchRecord<unknown>(from.api, api),

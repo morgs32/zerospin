@@ -1229,7 +1229,7 @@ export function agentContractProgramExamples(useBoolean: boolean) {
   upgradeContract({ from: report, version: 2, result: Schema.String });
 }
 
-export function agentContractExamples() {
+export function agentContractExamples(preferAgent: boolean) {
   const resource = defineModel({ name: 'reservation', abbreviation: 'rsv' });
   const release = makeContract({
     definition: defineServiceContract('release'),
@@ -1286,6 +1286,62 @@ export function agentContractExamples() {
   });
   assert<Equals<keyof typeof scheduledRelease.contracts, never>>();
   assert<Equals<typeof scheduledRelease.scheduled.expire, typeof expire>>();
+
+  const scheduledService = makeService({
+    definition: defineService({ name: 'inventory' }),
+    version: 1,
+    models: { receipt: receiptV1 },
+    contracts: { release },
+  });
+  const nextAggregate = upgradeAggregate({
+    branchFrom: scheduledRelease,
+    version: 2,
+  });
+  const nextService = upgradeService({
+    rebuildFrom: scheduledService,
+    version: 2,
+  });
+  assert<Equals<typeof nextAggregate.scheduled.expire, typeof expire>>();
+  assert<Equals<typeof nextService.scheduled.release, typeof release>>();
+  assert<Equals<keyof typeof nextAggregate.contracts, never>>();
+  assert<Equals<keyof typeof nextService.contracts, never>>();
+  upgradeAggregate({
+    branchFrom: scheduledRelease,
+    version: 2,
+    // @ts-expect-error A scheduled registration is not an explicit grant.
+    contracts: { expire: null },
+  });
+  upgradeService({
+    rebuildFrom: scheduledService,
+    version: 2,
+    // @ts-expect-error A scheduled registration is not an explicit grant.
+    contracts: { release: null },
+  });
+  upgradeAggregate({
+    branchFrom: scheduledRelease,
+    version: 2,
+    // @ts-expect-error Scheduled implementations use the scheduled patch.
+    contracts: { expire },
+  });
+  upgradeService({
+    rebuildFrom: scheduledService,
+    version: 2,
+    // @ts-expect-error Scheduled implementations use the scheduled patch.
+    contracts: { release },
+  });
+  const expireV2 = upgradeContract({ from: expire, version: 2 });
+  const repinned = upgradeAggregate({
+    branchFrom: scheduledRelease,
+    version: 2,
+    scheduled: { expire: expireV2 },
+  });
+  const unscheduled = upgradeService({
+    rebuildFrom: scheduledService,
+    version: 2,
+    scheduled: { release: null },
+  });
+  assert<Equals<typeof repinned.scheduled.expire, typeof expireV2>>();
+  assert<Equals<keyof typeof unscheduled.scheduled, never>>();
 
   makeContract({
     definition: defineAggregateContract('invalid'),
@@ -1466,6 +1522,19 @@ export function agentContractExamples() {
     definition: defineServiceContract('send'),
     version: 1,
     payload: {},
+  });
+  const ordinaryOrScheduled = preferAgent ? release : ordinary;
+  upgradeService({
+    rebuildFrom: scheduledService,
+    version: 2,
+    // @ts-expect-error A trusted patch cannot include an Agent-only alternative.
+    contracts: { send: ordinaryOrScheduled },
+  });
+  upgradeService({
+    rebuildFrom: scheduledService,
+    version: 2,
+    // @ts-expect-error An ordinary command cannot be registered for scheduling.
+    scheduled: { send: ordinary },
   });
   // @ts-expect-error Ordinary Service commands cannot become Agent-only.
   upgradeContract({ from: ordinary, version: 2, resource });

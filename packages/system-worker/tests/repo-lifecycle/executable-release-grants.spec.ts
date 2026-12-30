@@ -1,23 +1,10 @@
-import { makeActor } from '@zerospin/core/actor/makeActor';
-import {
-  makeAggregate,
-  upgradeAggregate,
-} from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
+import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { isContractFinalized } from '@zerospin/core/contracts/make/constructContractRelease';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
-import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
-import {
-  makeService,
-  upgradeService,
-} from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
+import { upgradeService } from '@zerospin/core/service/make/makeService';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -29,7 +16,6 @@ import { configureOwnerReleaseRuntime } from '@zerospin/owner-release-worker/own
 import { executeCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/executeCommand/executeCommand';
 import { readEvaluatedCommand as readServiceEvaluation } from '@zerospin/owner-release-worker/ServiceVersionRepo/readEvaluatedCommand';
 import { replayCommand as replayServiceCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/replayCommands/replayCommand';
-import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Schema from 'effect/Schema';
@@ -39,6 +25,7 @@ import { expect, it, vi } from 'vitest';
 import { prepareAggregateReplaySource } from '../../src/aggregateReplayAdapter/prepareAggregateReplaySource.ts';
 import type { IEvaluatedAggregateCommand } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
+import { checkAdmissionGrant } from '../../src/ownerOperations/admissionGrant.ts';
 import { AggregateVersionChains } from '../../src/repoServices/AggregateVersionChains.ts';
 import { ServiceChains } from '../../src/repoServices/ServiceChains.ts';
 import { ServiceVersionChains } from '../../src/repoServices/ServiceVersionChains.ts';
@@ -49,17 +36,25 @@ import { reserveBatch } from '../aggregate-time/reserveBatchV1.ts';
 import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
+import { accountExpiryV1 } from './executable-release-grants/accountExpiryV1.ts';
+import { accountMemberV1 } from './executable-release-grants/accountMemberV1.ts';
+import { accountV1 } from './executable-release-grants/accountV1.ts';
+import { accountV2 } from './executable-release-grants/accountV2.ts';
+import { accountWithoutTrustedGrantV1 } from './executable-release-grants/accountWithoutTrustedGrantV1.ts';
+import { conflictingInboxV1 } from './executable-release-grants/conflictingInboxV1.ts';
+import { conflictingSendMessageV1 } from './executable-release-grants/conflictingSendMessageV1.ts';
+import { expireAggregateReservationV1 } from './executable-release-grants/expireAggregateReservationV1.ts';
+import { expireServiceReservationV1 } from './executable-release-grants/expireServiceReservationV1.ts';
+import { reservationsExpiryV1 } from './executable-release-grants/reservationsExpiryV1.ts';
+import { reservationsMemberV1 } from './executable-release-grants/reservationsMemberV1.ts';
+import { reservationsV1 } from './executable-release-grants/reservationsV1.ts';
+import { reservationsV2 } from './executable-release-grants/reservationsV2.ts';
+import { reservationsWithoutTrustedGrantV1 } from './executable-release-grants/reservationsWithoutTrustedGrantV1.ts';
+import { sendMessageV1 } from './executable-release-grants/sendMessageV1.ts';
+
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const models = { reservation: reservationV1 };
-const queries = makeQueryDbVersion({ models });
-const selections = { reservation: queries.findMany(reservationV1) };
-const authentication = {
-  identity: makeIdentity({ userId: primitives.text() }),
-  credentialsSchema: Schema.String,
-  authenticate: ({ credentials }: { credentials: string }) =>
-    Effect.succeed({ identity: { userId: credentials }, claims: {} }),
-};
 const config = { systemName: 'store', systemSpecHash: undefined };
 const admitted = {
   id: 'cmd_reservation',
@@ -94,28 +89,29 @@ const provisionService = makeProvisionedInMemorySqljsDb({
   }),
 });
 
-it('executes the Aggregate Actor command in both builds and replays after trusted withdrawal', async () => {
-  const member = makeActor({
-    definition: defineAggregateActor({ name: 'member' }),
-    version: 1,
-    db: queries,
-    selections,
-    authentication,
-    contracts: { reserveBatch },
-  });
-  const declaration = {
-    definition: { name: 'account' },
-    version: 1,
-    models,
-    actors: { member },
-  } as const;
-  const withoutGrant = makeAggregate(declaration);
-  const withGrant = makeAggregate({
-    ...declaration,
-    contracts: { reserveBatch },
-  });
-  const withoutSpec = decodeReleaseSpec(makeReleaseSpec(withoutGrant));
-  const withSpec = decodeReleaseSpec(makeReleaseSpec(withGrant));
+it.each([
+  { owner: 'Aggregate', upgrade: upgradeAggregate, predecessor: accountV1 },
+  { owner: 'Service', upgrade: upgradeService, predecessor: reservationsV1 },
+])(
+  'refuses withdrawing a scheduled registration in the $owner trusted patch',
+  ({ upgrade, predecessor }) => {
+    expect(() =>
+      Reflect.apply(upgrade, undefined, [
+        {
+          rebuildFrom: predecessor,
+          version: 2,
+          contracts: { expireReservation: null },
+        },
+      ]),
+    ).toThrow('Cannot remove unknown declaration "expireReservation"');
+  },
+);
+
+it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal', async () => {
+  const withoutSpec = decodeReleaseSpec(
+    makeReleaseSpec(accountWithoutTrustedGrantV1),
+  );
+  const withSpec = decodeReleaseSpec(makeReleaseSpec(accountV1));
   if (!('aggregate' in withSpec)) {
     expect.fail('Expected an Aggregate ReleaseSpec');
   }
@@ -132,7 +128,7 @@ it('executes the Aggregate Actor command in both builds and replays after truste
     aggregateVersion: 1,
   };
   let original: IEvaluatedAggregateCommand | undefined;
-  for (const release of [withoutGrant, withGrant]) {
+  for (const release of [accountWithoutTrustedGrantV1, accountV1]) {
     const runtime = configureOwnerReleaseRuntime(config, release);
     const { managedRuntime } = runtime;
     try {
@@ -142,7 +138,7 @@ it('executes the Aggregate Actor command in both builds and replays after truste
       expect(makeSystemSpec({ system: runtime.system })).toEqual(accepted);
       expect(
         accepted.aggregates.account?.releases[1]?.trustedContracts,
-      ).toEqual(release === withGrant ? { reserveBatch: 1 } : {});
+      ).toEqual(release === accountV1 ? { reserveBatch: 1 } : {});
       const evaluated = await managedRuntime.runPromise(
         Effect.gen(function* () {
           const db = yield* provisionAggregate;
@@ -172,36 +168,48 @@ it('executes the Aggregate Actor command in both builds and replays after truste
           return evaluated;
         }),
       );
-      if (release === withGrant) original = evaluated;
+      if (release === accountV1) original = evaluated;
     } finally {
       await managedRuntime.dispose();
     }
   }
   const command =
     original ?? expect.fail('Expected the dual-granted V1 command');
-  const withdrawn = upgradeAggregate({
-    rebuildFrom: withGrant,
-    version: 2,
-    contracts: { reserveBatch: null },
-  });
-  expect(withdrawn.actors.member.contracts.reserveBatch).toBe(reserveBatch);
+  expect(accountV2.contracts).toEqual({});
+  expect(accountV2.actors.member.contracts.reserveBatch).toBe(reserveBatch);
+  expect(accountV2.scheduled.expireReservation).toBe(
+    expireAggregateReservationV1,
+  );
+  const systemSpec = decodeSystemSpec(
+    makeSystemSpec({
+      system: makeSystem({
+        name: config.systemName,
+        aggregates: {
+          account: {
+            releases: { 1: accountV1, 2: accountV2 },
+            agents: { expiry: accountExpiryV1 },
+          },
+        },
+      }),
+    }),
+  );
   const { system, managedRuntime } = configureOwnerReleaseRuntime(
     config,
-    withdrawn,
+    accountV2,
   );
   expect(makeSystemSpec({ system }).aggregates.account?.releases).toEqual({
     2: expect.objectContaining({
-      contracts: { reserveBatch: 1 },
+      contracts: { reserveBatch: 1, expireReservation: 1 },
       trustedContracts: {},
     }),
   });
 
   const replayKey = { ...key, aggregateVersion: 2 };
   const prepareReplayPayload = vi.fn(async () => {
-    const prepared = prepareAggregateReplaySource(withGrant, {
+    const prepared = prepareAggregateReplaySource(accountV1, {
       command,
       finalizedAt: command.outcome.finalizedAt,
-      receivingActorVersion: member.version,
+      receivingActorVersion: accountMemberV1.version,
       receivingContractVersion: reserveBatch.version,
     });
     if (prepared._tag === 'Failure') {
@@ -245,6 +253,48 @@ it('executes the Aggregate Actor command in both builds and replays after truste
         expect(rows).toContainEqual(
           expect.objectContaining({ id: 'rsv_42', expiresAt: 42 }),
         );
+        const scheduledCommand = {
+          aggregateId: replayKey.aggregateId,
+          aggregateName: replayKey.aggregateName,
+          aggregateVersion: replayKey.aggregateVersion,
+          id: 'cmd_expire',
+          kind: 'agent',
+          agentName: 'expiry',
+          agentVersion: 1,
+          commandName: 'expireReservation',
+          contractVersion: 1,
+          payload: JSON.stringify({ resourceId: 'rsv_42', dueAt: 42 }),
+          pushIndex: 1,
+          aggregateIndex: 2,
+          outcome: null,
+        } as const;
+        expect(
+          yield* Effect.flip(
+            checkAdmissionGrant({
+              command: { ...scheduledCommand, aggregateVersion: 1 },
+              systemSpec,
+            }),
+          ),
+        ).toMatchObject({ code: 'command-admission-grant-invalid' });
+        yield* checkAdmissionGrant({ command: scheduledCommand, systemSpec });
+        expect(
+          yield* finalizeCommand({
+            db,
+            key: replayKey,
+            command: scheduledCommand,
+            execution: yield* Semaphore.make(1),
+            commitWithRecovery: identity,
+            replayThrough,
+          }),
+        ).toMatchObject({
+          ...scheduledCommand,
+          outcome: { _tag: 'Success', success: null },
+        });
+        const remaining = db.select().from(reservationV1.drizzleSchema).all();
+        expect(remaining).toHaveLength(64);
+        expect(remaining).not.toContainEqual(
+          expect.objectContaining({ id: 'rsv_42' }),
+        );
       }),
     )
     .finally(() => managedRuntime.dispose());
@@ -258,28 +308,11 @@ it('executes the Aggregate Actor command in both builds and replays after truste
   );
 });
 
-it('executes the Service Actor command in both builds and replays after trusted withdrawal', async () => {
-  const member = makeActor({
-    definition: defineServiceActor({ name: 'member' }),
-    version: 1,
-    db: queries,
-    selections,
-    authentication,
-    contracts: { createReservation: createReservationV1 },
-  });
-  const declaration = {
-    definition: { name: 'reservations' },
-    version: 1,
-    models,
-    actors: { member },
-  } as const;
-  const withoutGrant = makeService(declaration);
-  const withGrant = makeService({
-    ...declaration,
-    contracts: { createReservation: createReservationV1 },
-  });
-  const withoutSpec = decodeReleaseSpec(makeReleaseSpec(withoutGrant));
-  const withSpec = decodeReleaseSpec(makeReleaseSpec(withGrant));
+it('preserves Service Actor replay and Agent expiry after trusted withdrawal', async () => {
+  const withoutSpec = decodeReleaseSpec(
+    makeReleaseSpec(reservationsWithoutTrustedGrantV1),
+  );
+  const withSpec = decodeReleaseSpec(makeReleaseSpec(reservationsV1));
   if (!('service' in withSpec)) expect.fail('Expected a Service ReleaseSpec');
   expect(withSpec.service.trustedContracts).toEqual({ createReservation: 1 });
   expect(withoutSpec).toEqual({
@@ -289,8 +322,8 @@ it('executes the Service Actor command in both builds and replays after trusted 
   expect(() =>
     configureOwnerReleaseRuntime(
       config,
-      withGrant,
-      new Map([['different-grants', withoutGrant]]),
+      reservationsV1,
+      new Map([['different-grants', reservationsWithoutTrustedGrantV1]]),
     ),
   ).toThrow('Service build declarations do not match the configured release');
   expect(isContractFinalized(createReservationV1)).toBe(false);
@@ -301,7 +334,7 @@ it('executes the Service Actor command in both builds and replays after trusted 
     serviceVersion: 1,
   };
   let original: IEvaluatedServiceCommand | undefined;
-  for (const release of [withoutGrant, withGrant]) {
+  for (const release of [reservationsWithoutTrustedGrantV1, reservationsV1]) {
     const runtime = configureOwnerReleaseRuntime(config, release);
     const { managedRuntime } = runtime;
     try {
@@ -315,7 +348,7 @@ it('executes the Service Actor command in both builds and replays after trusted 
       expect(makeSystemSpec({ system: runtime.system })).toEqual(accepted);
       expect(
         accepted.services.reservations?.releases[1]?.trustedContracts,
-      ).toEqual(release === withGrant ? { createReservation: 1 } : {});
+      ).toEqual(release === reservationsV1 ? { createReservation: 1 } : {});
       const evaluated = await managedRuntime.runPromise(
         Effect.gen(function* () {
           const db = yield* provisionService;
@@ -346,38 +379,51 @@ it('executes the Service Actor command in both builds and replays after trusted 
           return evaluated;
         }),
       );
-      if (release === withGrant) original = evaluated;
+      if (release === reservationsV1) original = evaluated;
     } finally {
       await managedRuntime.dispose();
     }
   }
   const command =
     original ?? expect.fail('Expected the dual-granted V1 command');
-  const withdrawn = upgradeService({
-    rebuildFrom: withGrant,
-    version: 2,
-    contracts: { createReservation: null },
-  });
-  expect(withdrawn.actors.member.contracts.createReservation).toBe(
+  expect(reservationsV2.contracts).toEqual({});
+  expect(reservationsV2.actors.member.contracts.createReservation).toBe(
     createReservationV1,
+  );
+  expect(reservationsV2.scheduled.expireReservation).toBe(
+    expireServiceReservationV1,
+  );
+  const systemSpec = decodeSystemSpec(
+    makeSystemSpec({
+      system: makeSystem({
+        name: config.systemName,
+        aggregates: {},
+        services: {
+          reservations: {
+            releases: { 1: reservationsV1, 2: reservationsV2 },
+            agents: { expiry: reservationsExpiryV1 },
+          },
+        },
+      }),
+    }),
   );
   const { system, managedRuntime } = configureOwnerReleaseRuntime(
     config,
-    withdrawn,
+    reservationsV2,
   );
   expect(makeSystemSpec({ system }).services.reservations?.releases).toEqual({
     2: expect.objectContaining({
-      contracts: { createReservation: 1 },
+      contracts: { createReservation: 1, expireReservation: 1 },
       trustedContracts: {},
     }),
   });
 
   const replayKey = { ...key, serviceVersion: 2 };
   const prepareServiceReplayInput = vi.fn(async () => {
-    const prepared = prepareServiceReplaySource(withGrant, {
+    const prepared = prepareServiceReplaySource(reservationsV1, {
       command,
       finalizedAt: command.outcome.finalizedAt,
-      receivingActorVersion: member.version,
+      receivingActorVersion: reservationsMemberV1.version,
       receivingContractVersion: createReservationV1.version,
     });
     if (prepared._tag === 'Failure') {
@@ -426,6 +472,43 @@ it('executes the Service Actor command in both builds and replays after trusted 
         expect(
           db.select().from(reservationV1.drizzleSchema).all(),
         ).toMatchObject([{ id: 'rsv_one', expiresAt: 42 }]);
+        const scheduledCommand = {
+          serviceName: replayKey.serviceName,
+          serviceVersion: replayKey.serviceVersion,
+          id: 'cmd_expire',
+          kind: 'agent',
+          agentName: 'expiry',
+          agentVersion: 1,
+          commandName: 'expireReservation',
+          contractVersion: 1,
+          payload: JSON.stringify({ resourceId: 'rsv_one', dueAt: 42 }),
+          pushIndex: 1,
+          serviceIndex: 2,
+          outcome: null,
+        } as const;
+        expect(
+          yield* Effect.flip(
+            checkAdmissionGrant({
+              command: { ...scheduledCommand, serviceVersion: 1 },
+              systemSpec,
+            }),
+          ),
+        ).toMatchObject({ code: 'command-admission-grant-invalid' });
+        yield* checkAdmissionGrant({ command: scheduledCommand, systemSpec });
+        expect(
+          yield* executeCommand({
+            db,
+            key: replayKey,
+            command: scheduledCommand,
+            execution: yield* Semaphore.make(1),
+            commitWithRecovery: identity,
+            replayThrough,
+          }),
+        ).toMatchObject({
+          ...scheduledCommand,
+          outcome: { _tag: 'Success', success: null },
+        });
+        expect(db.select().from(reservationV1.drizzleSchema).all()).toEqual([]);
       }),
     )
     .finally(() => managedRuntime.dispose());
@@ -439,28 +522,9 @@ it('executes the Service Actor command in both builds and replays after trusted 
 });
 
 it('refuses conflicting native grants before finalizing an isolated release', () => {
-  const definition = defineServiceContract('sendMessage');
-  const contract = makeContract({ definition, version: 1, payload: {} });
-  const lookalike = makeContract({ definition, version: 1, payload: {} });
-  const member = makeActor({
-    definition: defineServiceActor({ name: 'member' }),
-    version: 1,
-    db: makeQueryDbVersion({ models: {} }),
-    selections: {},
-    authentication,
-    contracts: { sendMessage: contract },
-  });
-  const release = makeService({
-    definition: { name: 'inbox' },
-    version: 1,
-    models: {},
-    actors: { member },
-    contracts: { sendMessage: lookalike },
-  });
-
-  expect(() => configureOwnerReleaseRuntime(config, release)).toThrow(
-    'Conflicting canonical contract sendMessage',
-  );
-  expect(isContractFinalized(contract)).toBe(false);
-  expect(isContractFinalized(lookalike)).toBe(false);
+  expect(() =>
+    configureOwnerReleaseRuntime(config, conflictingInboxV1),
+  ).toThrow('Conflicting canonical contract sendMessage');
+  expect(isContractFinalized(sendMessageV1)).toBe(false);
+  expect(isContractFinalized(conflictingSendMessageV1)).toBe(false);
 });

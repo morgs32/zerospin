@@ -12,6 +12,9 @@ import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
 import { isSelectionCommand } from '../models/selectionInput.ts';
 
 type IAgentOnly = { readonly agentResource: unknown };
+type INonExplicitContract =
+  | { readonly continues: unknown }
+  | { readonly external: unknown };
 
 export type ITrustedContracts<CONTRACTS> = {
   [K in keyof CONTRACTS as CONTRACTS[K] extends IAgentOnly
@@ -26,15 +29,32 @@ export type IScheduledContracts<CONTRACTS> = {
 };
 
 export type IExplicitContracts<CONTRACTS> = {
-  [K in keyof CONTRACTS]: CONTRACTS[K] extends
-    | { readonly continues: unknown }
-    | { readonly external: unknown }
+  [K in keyof CONTRACTS]: CONTRACTS[K] extends INonExplicitContract
     ? never
     : CONTRACTS[K];
 };
 
-/** An Agent-only contract's resource declaration identifies its registration. */
-export function partitionDeclaredContracts(declarations: IAnyContracts) {
+export type ITrustedContractPatch<CONTRACTS> = {
+  [K in keyof CONTRACTS]: Extract<
+    CONTRACTS[K],
+    IAgentOnly | INonExplicitContract
+  > extends never
+    ? CONTRACTS[K]
+    : never;
+};
+
+export type IScheduledContractPatch<CONTRACTS> = {
+  [K in keyof CONTRACTS]: CONTRACTS[K] extends IAgentOnly | null
+    ? CONTRACTS[K]
+    : never;
+};
+
+/** Creation classifies a single input. Upgrades provide separate patched maps. */
+export function resolveDeclaredContracts(
+  declarations: IAnyContracts,
+  scheduledDeclarations?: IAnyContracts,
+) {
+  const initialRelease = scheduledDeclarations === undefined;
   const contracts: Record<string, IContractRelease> = Object.create(null);
   const scheduled: Record<string, IContractRelease> = Object.create(null);
   mapValues(declarations, (contract, name) => {
@@ -48,9 +68,28 @@ export function partitionDeclaredContracts(declarations: IAnyContracts) {
     }
     if (contract.agentResource === undefined) {
       contracts[name] = contract;
-    } else {
+    } else if (initialRelease) {
       scheduled[name] = contract;
+    } else {
+      throw new Error(
+        'Agent-only implementations must be patched in scheduled',
+      );
     }
+  });
+  mapValues(scheduledDeclarations ?? {}, (contract, name) => {
+    if (
+      contract.agentResource === undefined ||
+      contract.external !== undefined ||
+      contract.continues !== undefined
+    ) {
+      throw new Error('Scheduled registrations require an Agent-only contract');
+    }
+    if (Object.hasOwn(contracts, name)) {
+      throw new Error(
+        `Contract "${name}" cannot be both trusted and scheduled`,
+      );
+    }
+    scheduled[name] = contract;
   });
   return {
     contracts: Object.freeze(contracts),

@@ -502,21 +502,14 @@ describe('Scheduled Agent harness admission', () => {
     });
     const { mailbox: inbox, organization } = makeInbox().system.aggregates;
     const { actors } = inbox.releases[1];
-    const props = {
+    const first = makeAggregate({
+      definition: { name: 'mailbox' },
+      version: 1,
       models: { letter },
       actors,
       contracts: { expire, unscheduled },
-    };
-    const first = makeAggregate({
-      definition: { name: 'mailbox' },
-      ...props,
-      version: 1,
     });
-    const second = upgradeAggregate({
-      ...props,
-      version: 2,
-      branchFrom: first,
-    });
+    const second = upgradeAggregate({ version: 2, branchFrom: first });
     const expiry = makeAggregateAgentRelease({
       ...producer,
       ...mailbox,
