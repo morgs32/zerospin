@@ -584,6 +584,7 @@ export class AggregateVersionRepo
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       subscribeAggregateSelection({
         subscription: props,
+        getRelease: () => this.#getRelease(),
         activate: this.activate,
         key: this.key,
         db: this.db,

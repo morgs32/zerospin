@@ -1,9 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { CommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
-import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
-import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
-import type { IDbConfig } from '@zerospin/core/drizzle/types';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import {
   selectionCommandPayload,
@@ -25,47 +22,13 @@ import { ServiceVersionChains } from '../../../packages/system-worker/src/repoSe
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
-import { openMemory } from '../../../tests/support/openTestDb.ts';
 import { system } from '../src/zerospin/system.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
+import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { profileSpec } from './selectionFixtures.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
-
-const SQLITE_DESERIALIZE_FREEONCLOSE = 1;
-const SQLITE_DESERIALIZE_RESIZEABLE = 2;
-
-// Replace both the WASM instance and the connection, retaining only SQLite's image.
-function openStorage<CONFIG extends IDbConfig>(config: CONFIG) {
-  return Effect.gen(function* () {
-    let client = yield* Effect.promise(openMemory);
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => client.sqlite3.close(client.db)),
-    );
-    const store = {
-      db: makeSqliteDrizzle(client, config),
-      reopen: Effect.promise(async () => {
-        const bytes = client.sqlite3.serialize(client.db, 'main');
-        const fresh = await openMemory();
-        client.sqlite3.close(client.db);
-        client = fresh;
-        const result = client.sqlite3.deserialize(
-          client.db,
-          'main',
-          bytes,
-          bytes.length,
-          bytes.length,
-          SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE,
-        );
-        if (result !== 0) throw new Error('Could not reopen Chain database');
-        store.db = makeSqliteDrizzle(client, config);
-      }),
-    };
-    yield* provisionDb({ db: store.db, definition: config.definition });
-    return store;
-  });
-}
 
 type IOffer = {
   input: ISelectionInput;
@@ -95,7 +58,7 @@ const openUsers = Effect.gen(function* () {
     namespace: 'teamInvitations',
   };
   const registered = makeSystemSpec({ system });
-  const store = yield* openStorage(serviceChainDbConfig);
+  const store = yield* openSelectionStorage(serviceChainDbConfig);
   const { commands, selectionAssignments } = serviceChainDbConfig.schema;
   return {
     binding,
@@ -151,7 +114,7 @@ const openOrganization = Effect.gen(function* () {
     actorVersion: 1,
     namespace: 'members',
   };
-  const store = yield* openStorage(aggregateChainDbConfig);
+  const store = yield* openSelectionStorage(aggregateChainDbConfig);
   const { commands, selectionAssignments } = aggregateChainDbConfig.schema;
   store.db
     .insert(aggregateChainDbConfig.schema.commandProgress)

@@ -12,11 +12,14 @@ import { afterAll } from 'vitest';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise both VersionRepo materialization transactions. */
 import { materializeCommandTx as materializeService } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
 import {
-  enrollSelectionTx,
+  aggregateSelectionDbConfig,
+  enrollAggregateSelectionTx,
+  enrollServiceSelectionTx,
   selectionDbConfig,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 
+import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { profileService } from './selection/profileServiceV1.ts';
 import { profileSpec, profileSystem } from './selectionFixtures.ts';
 /* oxlint-enable eslint/no-restricted-imports */
@@ -41,17 +44,27 @@ describe('Actor selection source', () => {
     'preserves enrollment and acknowledgement while adding a late subscriber at the current tip',
     () =>
       Effect.gen(function* () {
-        const db = yield* openHarnessDb(selectionDbConfig);
-        yield* enrollSelectionTx(db, users);
-        yield* enrollSelectionTx(db, users);
+        const models: IAnyModels = directoryTeamV2.models;
+        const db = yield* openHarnessDb(
+          makeResourceDbConfig({
+            models,
+            otherTables: aggregateSelectionDbConfig.tables,
+          }),
+        );
+        yield* enrollAggregateSelectionTx(db, users, directoryTeamV2);
+        yield* enrollAggregateSelectionTx(db, users, directoryTeamV2);
         expect(db.select().from(subscriptions).all()).toMatchObject([
           { enrolledAt: 0, acknowledgedIndex: null },
         ]);
 
         db.update(selections).set({ tip: 42 }).run();
         db.update(subscriptions).set({ acknowledgedIndex: 41 }).run();
-        yield* enrollSelectionTx(db, users);
-        yield* enrollSelectionTx(db, { ...users, serviceName: 'search' });
+        yield* enrollAggregateSelectionTx(db, users, directoryTeamV2);
+        yield* enrollAggregateSelectionTx(
+          db,
+          { ...users, serviceName: 'search' },
+          directoryTeamV2,
+        );
         expect(
           db
             .select()
@@ -94,7 +107,7 @@ describe('Actor selection source', () => {
             aggregateVersion: 1,
           });
           if (!binding) throw new Error('Missing profile binding');
-          yield* enrollSelectionTx(db, binding);
+          yield* enrollServiceSelectionTx(db, binding);
         }
         for (const [serviceIndex, organizationId, username] of [
           [40, 'acme', 'alice'],

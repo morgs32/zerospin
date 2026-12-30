@@ -1,3 +1,4 @@
+import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { SelectionBindingSchema } from '@zerospin/core/models/selectionBinding';
 import {
@@ -12,7 +13,10 @@ import * as Schema from 'effect/Schema';
 import type { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
-import { enrollSelectionTx } from './selectionStorage.js';
+import {
+  enrollAggregateSelectionTx,
+  enrollServiceSelectionTx,
+} from './selectionStorage.js';
 
 const {
   systemId,
@@ -91,13 +95,16 @@ export const subscribeAggregateSelection = Effect.fn(
 )(function* (
   props: ISubscriptionLookup &
     IEnrollment & {
+      getRelease: () => IAnyAggregateRelease;
       key: typeof AggregateAddress.Type;
       subscription: IAggregateSelectionSubscription;
     },
 ) {
-  const { db, commitWithRecovery, ...lookup } = props;
+  const { db, commitWithRecovery, getRelease, ...lookup } = props;
   const declared = yield* resolveAggregateSubscription(lookup);
-  yield* commitWithRecovery(enrollSelectionTx(db, declared));
+  yield* commitWithRecovery(
+    enrollAggregateSelectionTx(db, declared, getRelease()),
+  );
 });
 
 export const resolveServiceSubscription = Effect.fn(
@@ -147,5 +154,5 @@ export const subscribeServiceSelection = Effect.fn(
 ) {
   const { db, commitWithRecovery, ...lookup } = props;
   const declared = yield* resolveServiceSubscription(lookup);
-  yield* commitWithRecovery(enrollSelectionTx(db, declared));
+  yield* commitWithRecovery(enrollServiceSelectionTx(db, declared));
 });

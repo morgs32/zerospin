@@ -21,7 +21,8 @@ import { afterAll, vi } from 'vitest';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import {
-  enrollSelectionTx,
+  aggregateSelectionDbConfig,
+  enrollAggregateSelectionTx,
   selectionDbConfig,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
@@ -143,46 +144,53 @@ describe('Invitation selection during replay', () => {
         ).toEqual([]);
       }),
   );
-  it.effect(
-    'reads the inherited branch rows at enrollment without storing an initial snapshot',
-    () =>
-      Effect.gen(function* () {
-        const db = yield* openEmpty;
-        const checkpoint = {
-          caughtUpThrough: 7,
-          dispositionChainHash: 'a'.repeat(64),
-        };
-        importBranchPage(
-          db,
-          models,
-          null,
-          {
-            rows: [
-              {
-                lastIndex: 3,
+  it.effect('captures the inherited branch rows in the pending baseline', () =>
+    Effect.gen(function* () {
+      const db = yield* openEmpty;
+      const checkpoint = {
+        caughtUpThrough: 7,
+        dispositionChainHash: 'a'.repeat(64),
+      };
+      importBranchPage(
+        db,
+        models,
+        null,
+        {
+          rows: [
+            {
+              lastIndex: 3,
+              modelName: 'teamInvitation',
+              resourceId: offer.id,
+              deleted: false,
+              resource: JSON.stringify({
+                ...offer,
                 modelName: 'teamInvitation',
-                resourceId: offer.id,
-                deleted: false,
-                resource: JSON.stringify({
-                  ...offer,
-                  modelName: 'teamInvitation',
-                  version: 1,
-                }),
-              },
-            ],
-            checkpoint,
-          },
-          aggregateVersionRepoDbConfig.schema.materializationHead
-            .aggregateIndex,
+                version: 1,
+              }),
+            },
+          ],
+          checkpoint,
+        },
+        aggregateVersionRepoDbConfig.schema.materializationHead.aggregateIndex,
+      );
+      yield* enrollAggregateSelectionTx(db, invitations, teamV2);
+      const pending = db
+        .select()
+        .from(aggregateSelectionDbConfig.schema.pendingBaselines)
+        .get();
+      assert.isDefined(pending);
+      const selection = db.select().from(selections).get();
+      assert.isDefined(selection);
+      const { resources } =
+        yield* aggregateSelectionDbConfig.tables.pendingBaselines.decodeRow(
+          pending,
         );
-        yield* enrollSelectionTx(db, invitations);
-        const selection = db.select().from(selections).get();
-        assert.isDefined(selection);
-        expect(
-          yield* readEnrolledSelection({ db, release: teamV2, selection }),
-        ).toMatchObject([{ id: offer.id, status: 'pending' }]);
-        expect(db.select().from(pendingChanges).all()).toEqual([]);
-      }),
+      expect(resources).toEqual(
+        yield* readEnrolledSelection({ db, release: teamV2, selection }),
+      );
+      expect(resources).toMatchObject([{ id: offer.id, status: 'pending' }]);
+      expect(db.select().from(pendingChanges).all()).toEqual([]);
+    }),
   );
   it.effect(
     'retains a shared multi-model delta on first replay and never resends a restored evaluation',
@@ -200,8 +208,12 @@ describe('Invitation selection during replay', () => {
           actorName: 'directory',
           namespace: 'directory',
         };
-        yield* enrollSelectionTx(db, binding);
-        yield* enrollSelectionTx(db, { ...binding, serviceName: 'search' });
+        yield* enrollAggregateSelectionTx(db, binding, release);
+        yield* enrollAggregateSelectionTx(
+          db,
+          { ...binding, serviceName: 'search' },
+          release,
+        );
         const team = {
           aggregateName: 'team',
           aggregateVersion: 2,
@@ -333,7 +345,7 @@ describe('Invitation selection during replay', () => {
         });
 
         const restored = yield* openTeam;
-        yield* enrollSelectionTx(restored, binding);
+        yield* enrollAggregateSelectionTx(restored, binding, release);
         const tips = restored.select().from(selections).all();
         for (const retainedCommand of [first, last]) {
           yield* materializeCommandTx(restored, {

@@ -11,8 +11,8 @@ import { vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise source recovery against Team Chatroom storage. */
 import {
-  enrollSelectionTx,
-  selectionDbConfig,
+  aggregateSelectionDbConfig,
+  enrollAggregateSelectionTx,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 /* oxlint-enable eslint/no-restricted-imports */
@@ -32,10 +32,14 @@ const users = {
 };
 const models: IAnyModels = teamV2.models;
 const openTeam = openHarnessDb(
-  makeResourceDbConfig({ models, otherTables: selectionDbConfig.tables }),
+  makeResourceDbConfig({
+    models,
+    otherTables: aggregateSelectionDbConfig.tables,
+  }),
 );
 
-const { subscriptions, selections, pendingChanges } = selectionDbConfig.schema;
+const { subscriptions, selections, pendingChanges } =
+  aggregateSelectionDbConfig.schema;
 
 function advance(db: IDb, previousSourceIndex: number, sourceIndex: number) {
   return Effect.gen(function* () {
@@ -46,7 +50,7 @@ function advance(db: IDb, previousSourceIndex: number, sourceIndex: number) {
       .get()!;
     db.insert(pendingChanges)
       .values(
-        yield* selectionDbConfig.tables.pendingChanges.encodeRow({
+        yield* aggregateSelectionDbConfig.tables.pendingChanges.encodeRow({
           selectionId,
           sourceIndex,
           previousSourceIndex,
@@ -90,7 +94,9 @@ describe('Bounded selection catch-up', () => {
               };
             }),
         });
-        yield* alarms.commitWithRecovery(enrollSelectionTx(db, users));
+        yield* alarms.commitWithRecovery(
+          enrollAggregateSelectionTx(db, users, teamV2),
+        );
 
         // 1 — The enrolled subscription must remain idle.
         const refused = yield* Effect.exit(
@@ -136,15 +142,20 @@ describe('Bounded selection catch-up', () => {
           serviceName,
         }));
         const feed = { ...users, serviceName: 'feed' };
-        for (const binding of [search, ...stalled, users, feed]) {
-          yield* alarms.commitWithRecovery(enrollSelectionTx(db, binding));
-        }
+        yield* alarms.commitWithRecovery(
+          enrollAggregateSelectionTx(db, search, teamV2),
+        );
         db.update(subscriptions)
           .set({ acknowledgedIndex: 40 })
           .where(eq(subscriptions.serviceName, 'search'))
           .run();
         yield* advance(db, 40, 41);
         yield* advance(db, 41, 42);
+        for (const binding of [...stalled, users, feed]) {
+          yield* alarms.commitWithRecovery(
+            enrollAggregateSelectionTx(db, binding, teamV2),
+          );
+        }
 
         const full = yield* Deferred.make<void>();
         const admit41 = yield* Deferred.make<void>();
@@ -233,7 +244,9 @@ describe('Bounded selection catch-up', () => {
           serviceVersion,
         }));
         for (const binding of [...search, users]) {
-          yield* alarms.commitWithRecovery(enrollSelectionTx(db, binding));
+          yield* alarms.commitWithRecovery(
+            enrollAggregateSelectionTx(db, binding, teamV2),
+          );
         }
         const full = yield* Deferred.make<void>();
         const observed: string[] = [];
@@ -316,7 +329,9 @@ describe('Bounded selection catch-up', () => {
         );
         const search = { ...users, serviceName: 'search' };
         for (const binding of [search, users]) {
-          yield* alarms.commitWithRecovery(enrollSelectionTx(db, binding));
+          yield* alarms.commitWithRecovery(
+            enrollAggregateSelectionTx(db, binding, teamV2),
+          );
         }
         let attempts = 0;
         const queue = makeSelectionFanoutQueue({
@@ -367,72 +382,74 @@ describe('Bounded selection catch-up', () => {
       }),
   );
 
-  for (const [timeline, initial] of [
-    ['releases 42 while delivery of 43 is blocked', 42],
-    ['covers 42 with an initial admission at 43', 43],
-  ] as const) {
-    // 1. Capture 42 and hold the initial reply.
-    // 2. Advance the selection and attach a wait through 43.
-    // 3. Return the first assignment and deliver 43 only if still needed.
-    it.effect(timeline, () =>
-      Effect.gen(function* () {
-        const db = yield* openTeam;
-        const { alarms, recoveryRegistry } = yield* openSelectionAlarms;
-        const offered = yield* Deferred.make<void>();
-        const reply = yield* Deferred.make<void>();
-        const delta = yield* Deferred.make<void>();
-        const admitDelta = yield* Deferred.make<void>();
-        const queue = makeSelectionFanoutQueue({
-          db,
-          getRelease: () => teamV2,
-          recoveryRegistry,
-          admit: ({ binding, input }) =>
-            Effect.gen(function* () {
-              if (input._tag === 'Initial') {
-                expect(input.sourceIndex).toBe(42);
-                yield* Deferred.succeed(offered, undefined);
-                yield* Deferred.await(reply);
-                return {
-                  binding,
-                  id: 'cmd_initial',
-                  destinationIndex: 1,
-                  sourceIndex: initial,
-                };
-              }
-              yield* Deferred.succeed(delta, undefined);
-              yield* Deferred.await(admitDelta);
+  // 1. Capture 42 and hold the initial reply.
+  // 2. Advance the selection and attach a wait through 43.
+  // 3. Return the first assignment and hold the delivery of 43.
+  it.effect('releases 42 while delivery of 43 is blocked', () =>
+    Effect.gen(function* () {
+      const db = yield* openTeam;
+      const { alarms, recoveryRegistry } = yield* openSelectionAlarms;
+      const offered = yield* Deferred.make<void>();
+      const reply = yield* Deferred.make<void>();
+      const delta = yield* Deferred.make<void>();
+      const admitDelta = yield* Deferred.make<void>();
+      const queue = makeSelectionFanoutQueue({
+        db,
+        getRelease: () => teamV2,
+        recoveryRegistry,
+        admit: ({ binding, input }) =>
+          Effect.gen(function* () {
+            if (input._tag === 'Initial') {
+              expect(input.sourceIndex).toBe(42);
+              yield* Deferred.succeed(offered, undefined);
+              yield* Deferred.await(reply);
               return {
                 binding,
-                id: 'cmd_delta',
-                destinationIndex: 2,
+                id: 'cmd_initial',
+                destinationIndex: 1,
                 sourceIndex: input.sourceIndex,
               };
-            }),
-        });
-        yield* alarms.commitWithRecovery(enrollSelectionTx(db, users));
+            }
+            yield* Deferred.succeed(delta, undefined);
+            yield* Deferred.await(admitDelta);
+            return {
+              binding,
+              id: 'cmd_delta',
+              destinationIndex: 2,
+              sourceIndex: input.sourceIndex,
+            };
+          }),
+      });
+      // 1 — The first wait captures its own bound before the next write.
+      db.insert(selections)
+        .values({
+          selectionId: 1,
+          actorName: users.actorName,
+          actorVersion: users.actorVersion,
+          aggregateId: users.aggregateId,
+          tip: 42,
+        })
+        .run();
+      yield* alarms.commitWithRecovery(
+        enrollAggregateSelectionTx(db, users, teamV2),
+      );
+      const first = yield* Effect.forkChild(queue.catchup(users));
+      yield* Deferred.await(offered);
 
-        // 1 — The first wait captures its own bound before the next write.
-        yield* advance(db, 0, 42);
-        const first = yield* Effect.forkChild(queue.catchup(users));
-        yield* Deferred.await(offered);
+      // 2 — Both waits now share the outstanding admission.
+      yield* advance(db, 42, 43);
+      const later = yield* queue
+        .catchup(users)
+        .pipe(Effect.forkChild({ startImmediately: true }));
 
-        // 2 — Both waits now share the outstanding admission.
-        yield* advance(db, 42, 43);
-        const later = yield* queue
-          .catchup(users)
-          .pipe(Effect.forkChild({ startImmediately: true }));
-
-        // 3 — Either initial position covers 42. Only 43 also covers the later wait.
-        yield* Deferred.succeed(reply, undefined);
-        expect(yield* Fiber.join(first)).toBe(42);
-        if (initial === 42) {
-          yield* Deferred.await(delta);
-          expect(later.pollUnsafe()).toBeUndefined();
-          yield* Deferred.succeed(admitDelta, undefined);
-        }
-        expect(yield* Fiber.join(later)).toBe(43);
-        expect(queue.due()).toEqual([]);
-      }),
-    );
-  }
+      // 3 — The baseline can release only the first wait.
+      yield* Deferred.succeed(reply, undefined);
+      expect(yield* Fiber.join(first)).toBe(42);
+      yield* Deferred.await(delta);
+      expect(later.pollUnsafe()).toBeUndefined();
+      yield* Deferred.succeed(admitDelta, undefined);
+      expect(yield* Fiber.join(later)).toBe(43);
+      expect(queue.due()).toEqual([]);
+    }),
+  );
 });

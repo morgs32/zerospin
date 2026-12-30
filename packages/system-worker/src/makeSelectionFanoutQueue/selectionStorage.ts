@@ -1,10 +1,15 @@
+import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { ActorDeltaSchema } from '@zerospin/core/models/ActorDeltaSchema';
+import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
+import { ResourceEnvelopeJsonCodec } from '@zerospin/core/models/ResourceEnvelopeJsonCodec';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
+import { mapParseError } from '@zerospin/error';
 import { makeTable, primitives } from '@zerospin/shapes';
 import { and, eq, sql } from 'drizzle-orm';
+import * as Schema from 'effect/Schema';
 
 import {
   selectionBindingColumns,
@@ -67,15 +72,27 @@ export const selectionDbConfig = makeDbConfig({
   },
 });
 
+export const aggregateSelectionDbConfig = makeDbConfig({
+  tables: {
+    ...selectionDbConfig.tables,
+    pendingBaselines: makeTable({
+      name: 'pendingBaselines',
+      shape: {
+        subscriberId: primitives.integer({ primaryKey: true }),
+        resources: primitives.json({
+          schema: Schema.Array(ResourceEnvelopeJsonCodec),
+        }),
+      },
+    }),
+  },
+});
+
 const { selections, subscriptions } = selectionDbConfig.schema;
 
 /** The caller verifies both addresses against the accepted declarations and
  * arms recovery first. Keep that binding for delivery after eviction, when
  * only the source release is loaded. */
-export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
-  tx: ITx,
-  binding: ISelectionBinding,
-) {
+function enrollSelection(tx: ITx, binding: ISelectionBinding) {
   const { actorName, actorVersion, aggregateId } = binding;
   // The source VersionRepo fixes the System and release. SQLite
   // assigns local integer keys so pending changes can share a compact index.
@@ -103,9 +120,8 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
       .returning()
       .get();
 
-  // An initial admission reads all materialized rows, including branch and seed
-  // rows. Only subsequent changes need retention from this enrollment point.
-  tx.insert(subscriptions)
+  return tx
+    .insert(subscriptions)
     .values({
       ...binding,
       selectionId: selection.selectionId,
@@ -114,5 +130,41 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
       acknowledgedIndex: null,
     })
     .onConflictDoNothing()
-    .run();
-});
+    .returning({ subscriberId: subscriptions.subscriberId })
+    .get();
+}
+
+export const enrollServiceSelectionTx = makeTx('enrollServiceSelectionTx')(
+  function* (tx: ITx, binding: ISelectionBinding) {
+    enrollSelection(tx, binding);
+  },
+);
+
+/** A Team can change before the first delivery or while its reply is lost.
+ * Capture the selected rows alongside enrolledAt only for a new subscriber. */
+export const enrollAggregateSelectionTx = makeTx('enrollAggregateSelectionTx')(
+  function* (
+    tx: ITx,
+    binding: ISelectionBinding,
+    release: IAnyAggregateRelease,
+  ) {
+    const subscription = enrollSelection(tx, binding);
+    if (!subscription) return;
+    const resources = yield* readEnrolledSelection({
+      db: tx,
+      release,
+      selection: binding,
+    });
+    const baseline = yield* aggregateSelectionDbConfig.tables.pendingBaselines
+      .encodeRow({ ...subscription, resources })
+      .pipe(
+        mapParseError({
+          code: 'selection-change-encode-failed',
+          prefix: 'Invalid initial Aggregate selection',
+        }),
+      );
+    tx.insert(aggregateSelectionDbConfig.schema.pendingBaselines)
+      .values(baseline)
+      .run();
+  },
+);

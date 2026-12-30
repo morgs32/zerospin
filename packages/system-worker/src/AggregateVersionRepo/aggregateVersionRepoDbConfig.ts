@@ -3,7 +3,7 @@ import { makeTable, primitives, type IAnyTables } from '@zerospin/shapes';
 
 import { evaluatedAggregateCommandShape } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { invocationDbConfig } from '../externalOperations/invocationDbConfig.js';
-import { selectionDbConfig } from '../makeSelectionFanoutQueue/selectionStorage.js';
+import { aggregateSelectionDbConfig } from '../makeSelectionFanoutQueue/selectionStorage.js';
 import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
 
 export const aggregateVersionRepoDbConfig = makeDbConfig({
@@ -17,7 +17,7 @@ export const aggregateVersionRepoDbConfig = makeDbConfig({
       },
     }),
     ...resourceBranchDbConfig.tables,
-    ...selectionDbConfig.tables,
+    ...aggregateSelectionDbConfig.tables,
     ...invocationDbConfig.tables,
     aggregateVersionChainOutbox: makeTable({
       name: 'aggregateVersionChainOutbox',

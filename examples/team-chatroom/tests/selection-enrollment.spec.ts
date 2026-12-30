@@ -1,4 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import type { IAnyModels } from '@zerospin/core/models/types';
 import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
@@ -16,8 +18,12 @@ import {
   subscribeAggregateSelection,
   subscribeServiceSelection,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionEnrollment.ts';
-import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import {
+  aggregateSelectionDbConfig,
+  selectionDbConfig,
+} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { system } from '../src/zerospin/system.ts';
+import { teamV2 } from '../src/zerospin/teamV2.ts';
 
 import { profileSpec } from './selectionFixtures.ts';
 /* oxlint-enable eslint/no-restricted-imports */
@@ -34,10 +40,23 @@ describe('VersionRepo selection enrollment', () => {
           aggregateVersion: 2,
           aggregateId: 'acme',
         };
+        expect(
+          getAggregateSelectionSubscriptions(spec, {
+            ...key,
+            aggregateVersion: 1,
+          }),
+        ).toEqual([]);
         const [binding] = getAggregateSelectionSubscriptions(spec, key);
         if (!binding) throw new Error('Missing Users subscription');
-        const db = yield* openHarnessDb(selectionDbConfig);
-        const { subscriptions } = selectionDbConfig.schema;
+        const models: IAnyModels = teamV2.models;
+        const db = yield* openHarnessDb(
+          makeResourceDbConfig({
+            models,
+            otherTables: aggregateSelectionDbConfig.tables,
+          }),
+        );
+        const { subscriptions, pendingBaselines } =
+          aggregateSelectionDbConfig.schema;
         let attempts = 0;
         const failure = new Error('alarm failed');
         const { commitWithRecovery } = makeRepoAlarms(
@@ -54,6 +73,7 @@ describe('VersionRepo selection enrollment', () => {
           db,
           key,
           commitWithRecovery,
+          getRelease: () => teamV2,
           subscription: {
             subscriber: {
               systemId: key.systemId,
@@ -89,7 +109,16 @@ describe('VersionRepo selection enrollment', () => {
         expect(Exit.findDefect(failed)).toMatchObject({ success: failure });
         expect(attempts).toBe(1);
         expect(db.select().from(subscriptions).all()).toEqual([]);
+        expect(db.select().from(pendingBaselines).all()).toEqual([]);
         yield* subscribeAggregateSelection(props);
+        yield* subscribeAggregateSelection(props);
+        const baselines = db.select().from(pendingBaselines).all();
+        expect(baselines).toHaveLength(1);
+        expect(
+          yield* aggregateSelectionDbConfig.tables.pendingBaselines.decodeRow(
+            baselines[0]!,
+          ),
+        ).toMatchObject({ resources: [] });
         expect(db.select().from(subscriptions).all()).toMatchObject([
           { enrolledAt: 0, acknowledgedIndex: null },
         ]);

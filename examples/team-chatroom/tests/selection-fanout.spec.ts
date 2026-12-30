@@ -4,7 +4,11 @@ import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
+import {
+  makeSystem,
+  makeSystemSpec,
+  upgradeAggregate,
+} from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { eq } from 'drizzle-orm';
 import { Deferred, Effect, Exit, Fiber, Layer } from 'effect';
@@ -15,19 +19,24 @@ import { afterAll, vi } from 'vitest';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import {
-  enrollSelectionTx,
+  aggregateSelectionDbConfig,
+  enrollAggregateSelectionTx,
+  enrollServiceSelectionTx,
   selectionDbConfig,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
+import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import { directory } from './selection/directoryV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
+import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { profileService } from './selection/profileServiceV1.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -51,12 +60,11 @@ const users = {
   namespace: 'teamInvitations',
 };
 const models: IAnyModels = teamV2.models;
-const openTeam = openHarnessDb(
-  makeResourceDbConfig({
-    models,
-    otherTables: aggregateVersionRepoDbConfig.tables,
-  }),
-);
+const teamDb = makeResourceDbConfig({
+  models,
+  otherTables: aggregateVersionRepoDbConfig.tables,
+});
+const openTeam = openHarnessDb(teamDb);
 const offer = {
   id: 'inv_offer',
   requestedByUserId: 'alice',
@@ -80,7 +88,7 @@ describe('Whole Actor selection delivery', () => {
         db.insert(teamInvitationV1.drizzleSchema)
           .values(yield* teamInvitationV1.table.encodeRow(offer))
           .run();
-        yield* enrollSelectionTx(db, users);
+        yield* enrollAggregateSelectionTx(db, users, teamV2);
         const received: ISelectionInput[] = [];
         const queue = makeSelectionFanoutQueue({
           db,
@@ -110,11 +118,147 @@ describe('Whole Actor selection delivery', () => {
             },
           },
         ]);
+        yield* enrollAggregateSelectionTx(db, users, teamV2);
         expect(db.select().from(subscriptions).get()?.acknowledgedIndex).toBe(
           0,
         );
         expect(queue.due()).toEqual([]);
+        expect(
+          db
+            .select()
+            .from(aggregateSelectionDbConfig.schema.pendingBaselines)
+            .all(),
+        ).toEqual([]);
       }),
+  );
+  it.effect(
+    'reopens with the original baseline, then delivers an add and a filter exit across an unrelated write',
+    () =>
+      Effect.gen(function* () {
+        const release = upgradeAggregate({
+          rebuildFrom: teamV2,
+          version: 3,
+          actors: { directory },
+        });
+        const binding = {
+          ...users,
+          actorName: 'directory',
+          aggregateVersion: 3,
+        };
+        const store = yield* openSelectionStorage(teamDb);
+        const { db } = store;
+        db.insert(teamInvitationV1.drizzleSchema)
+          .values(yield* teamInvitationV1.table.encodeRow(offer))
+          .run();
+        const members = ['alice', 'bob'].map(userId => ({
+          id: `mem_${userId}` as const,
+          userId,
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        }));
+        for (const member of members) {
+          db.insert(membershipV1.drizzleSchema)
+            .values(yield* membershipV1.table.encodeRow(member))
+            .run();
+        }
+
+        // Enrollment sees both memberships. The invitation only matches while Bob is absent.
+        yield* enrollAggregateSelectionTx(db, binding, release);
+        for (const [aggregateIndex, commandName, contractVersion, payload] of [
+          [1, 'removeTeamMember', 2, { userId: 'bob' }],
+          [2, 'setTeamAdmin', 1, { userId: 'alice', admin: true }],
+          [3, 'addTeamMember', 1, { userId: 'bob' }],
+        ] as const) {
+          const result = yield* materializeCommandTx(db, {
+            key: { ...source, aggregateVersion: 3 },
+            aggregateRelease: release,
+            mode: 'original',
+            commitWithRecovery: identity,
+            row: {
+              aggregateName: source.aggregateName,
+              aggregateId: source.aggregateId,
+              aggregateVersion: 3,
+              kind: 'actor',
+              origin: 'system',
+              actorName: 'system',
+              actorVersion: 2,
+              id: `cmd_${aggregateIndex}`,
+              aggregateIndex,
+              commandName,
+              contractVersion,
+              payload: JSON.stringify(payload),
+              outcome: null,
+            },
+          });
+          expect(result?.outcome._tag, commandName).toBe('Success');
+        }
+
+        const observed: ISelectionInput[] = [];
+        for (const attempt of [1, 2]) {
+          const queue = makeSelectionFanoutQueue({
+            db: store.db,
+            getRelease: () => release,
+            recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+            admit: ({ input, binding }) => {
+              observed.push(input);
+              if (attempt === 1) return Effect.fail('lost reply');
+              return Effect.succeed({
+                binding,
+                id: `cmd_${input.sourceIndex}`,
+                sourceIndex: input.sourceIndex,
+                destinationIndex: observed.length - 1,
+              });
+            },
+          });
+          const [subscriber] = queue.due();
+          if (!subscriber) throw new Error('Missing subscriber');
+          if (attempt === 1) {
+            const lost = yield* Effect.exit(queue.deliver(subscriber));
+            expect(Exit.findErrorOption(lost)).toMatchObject({
+              value: 'lost reply',
+            });
+            yield* store.reopen;
+            yield* enrollAggregateSelectionTx(store.db, binding, release);
+          } else {
+            expect(yield* queue.catchup(binding)).toBe(3);
+            expect(queue.due()).toEqual([]);
+          }
+        }
+        expect(observed[1]).toEqual(observed[0]);
+        expect(observed[0]?.changes.upserted).toHaveLength(2);
+        expect(observed.slice(1)).toMatchObject([
+          {
+            _tag: 'Initial',
+            sourceIndex: 0,
+            changes: {
+              upserted: expect.arrayContaining(
+                members.map(member => expect.objectContaining(member)),
+              ),
+              deleted: [],
+            },
+          },
+          {
+            _tag: 'Delta',
+            previousSourceIndex: 0,
+            sourceIndex: 1,
+            changes: {
+              upserted: [offer],
+              deleted: [{ modelName: 'membership', id: 'mem_bob' }],
+            },
+          },
+          {
+            _tag: 'Delta',
+            previousSourceIndex: 1,
+            sourceIndex: 3,
+            changes: {
+              upserted: [{ id: 'mem_bob' }],
+              deleted: [{ modelName: 'teamInvitation', id: offer.id }],
+            },
+          },
+        ]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
   );
   it.effect(
     'recovers a late initial admission at 42 after 43 commits and retains 43 until both Chains acknowledge it',
@@ -188,7 +332,7 @@ describe('Whole Actor selection delivery', () => {
             .orderBy(subscriptions.subscriberId)
             .all()
             .map(row => row.acknowledgedIndex);
-        yield* enrollSelectionTx(db, users);
+        yield* enrollAggregateSelectionTx(db, users, teamV2);
         db.update(selections).set({ tip: 41 }).run();
         db.update(subscriptions).set({ enrolledAt: 41 }).run();
         const [usersId] = queue.due();
@@ -208,7 +352,11 @@ describe('Whole Actor selection delivery', () => {
             }),
           )
           .run();
-        yield* enrollSelectionTx(db, { ...users, serviceName: 'search' });
+        yield* enrollAggregateSelectionTx(
+          db,
+          { ...users, serviceName: 'search' },
+          teamV2,
+        );
         const searchId = db
           .select()
           .from(subscriptions)
@@ -286,12 +434,13 @@ describe('Whole Actor selection delivery', () => {
           },
           {
             _tag: 'Initial',
-            sourceIndex: 43,
-            changes: { upserted: [{ status: 'accepted' }] },
+            sourceIndex: 42,
+            changes: { upserted: [{ status: 'pending' }] },
           },
           { _tag: 'Delta', sourceIndex: 43, previousSourceIndex: 42 },
           { _tag: 'Delta', sourceIndex: 43, previousSourceIndex: 42 },
         ]);
+        expect(searchOffers[1]).toEqual(searchOffers[0]);
         expect(searchOffers[2]).toEqual(usersOffers[2]);
         expect(searchOffers[3]).toEqual(searchOffers[2]);
         expect(
@@ -307,6 +456,25 @@ describe('Whole Actor selection delivery', () => {
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
   );
+  it.effect('never substitutes the current Team rows for a lost baseline', () =>
+    Effect.gen(function* () {
+      const db = yield* openTeam;
+      yield* enrollAggregateSelectionTx(db, users, teamV2);
+      db.delete(aggregateSelectionDbConfig.schema.pendingBaselines).run();
+      const queue = makeSelectionFanoutQueue({
+        db,
+        getRelease: () => teamV2,
+        recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
+        admit: () => Effect.die('Unexpected delivery'),
+      });
+      const [subscriber] = queue.due();
+      const lost = yield* Effect.exit(queue.deliver(subscriber!));
+      expect(Exit.findErrorOption(lost)).toMatchObject({
+        value: { code: 'selection-change-invalid' },
+      });
+      expect(queue.due()).toEqual([subscriber]);
+    }),
+  );
   const invalid = 'selection-acknowledgement-invalid';
   const mismatch = 'selection-acknowledgement-mismatch';
   for (const [name, acknowledgedIndex, reply, code, concurrentProgress] of [
@@ -318,7 +486,12 @@ describe('Whole Actor selection delivery', () => {
       mismatch,
     ],
     ['an initial position beyond the tip', null, { sourceIndex: 43 }, mismatch],
-    ['an unretained initial position', null, { sourceIndex: 41 }, mismatch],
+    [
+      'an initial position after enrollment',
+      null,
+      { sourceIndex: 42 },
+      mismatch,
+    ],
     ['a different delta position', 40, { sourceIndex: 41 }, mismatch],
     ['a delta after progress changed in flight', 40, {}, mismatch, 42],
     ['an initial after progress changed in flight', null, {}, mismatch, 40],
@@ -328,7 +501,7 @@ describe('Whole Actor selection delivery', () => {
       () =>
         Effect.gen(function* () {
           const db = yield* openTeam;
-          yield* enrollSelectionTx(db, users);
+          yield* enrollAggregateSelectionTx(db, users, teamV2);
           db.update(selections).set({ tip: 42 }).run();
           const before = db
             .update(subscriptions)
@@ -423,7 +596,7 @@ describe('Whole Actor selection delivery', () => {
           ['acme', 42, 40],
           ['beacon', 41, 0],
         ] as const) {
-          yield* enrollSelectionTx(db, { ...binding, aggregateId });
+          yield* enrollServiceSelectionTx(db, { ...binding, aggregateId });
           const { selectionId } = db
             .update(selections)
             .set({ tip })

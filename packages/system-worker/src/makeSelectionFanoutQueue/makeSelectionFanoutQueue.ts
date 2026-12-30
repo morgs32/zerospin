@@ -1,3 +1,4 @@
+import { AggregateReleaseSchema } from '@zerospin/core/aggregate/AggregateReleaseSchema';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
@@ -25,9 +26,13 @@ import {
   selectionBindingColumns,
   subscriptionWhere,
 } from './selectionBindingColumns.js';
-import { selectionDbConfig } from './selectionStorage.js';
+import {
+  aggregateSelectionDbConfig,
+  selectionDbConfig,
+} from './selectionStorage.js';
 
 const { subscriptions, selections, pendingChanges } = selectionDbConfig.schema;
+const { pendingBaselines } = aggregateSelectionDbConfig.schema;
 const AssignmentSchema = Schema.Struct({
   binding: SelectionBindingSchema,
   sourceIndex: SelectionPositionSchema,
@@ -40,8 +45,8 @@ type ISelectionDelivery = {
   input: ISelectionInput;
 };
 
-// The snapshot and tip describe one committed state. The transaction closes
-// before the Chain is called, so a concurrent command may advance the tip.
+// Close the read transaction before calling the Chain. Concurrent writes
+// may advance the tip, but cannot replace a pending Aggregate baseline.
 const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   tx: ITx,
   props: { subscriberId: number; release: IRelease },
@@ -105,6 +110,31 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
       },
     };
   }
+  if (Schema.is(AggregateReleaseSchema)(release)) {
+    const baseline = tx
+      .select()
+      .from(pendingBaselines)
+      .where(eq(pendingBaselines.subscriberId, subscriberId))
+      .get();
+    if (!baseline) return yield* makeZerospinError('selection-change-invalid');
+    const { resources } =
+      yield* aggregateSelectionDbConfig.tables.pendingBaselines
+        .decodeRow(baseline)
+        .pipe(
+          mapParseError({
+            code: 'selection-change-invalid',
+            prefix: 'Invalid pending Aggregate baseline',
+          }),
+        );
+    return {
+      binding,
+      input: {
+        _tag: 'Initial' as const,
+        sourceIndex: subscription.enrolledAt,
+        changes: { upserted: resources, deleted: [] },
+      },
+    };
+  }
   const upserted = yield* readEnrolledSelection({ db: tx, release, selection });
   const input: ISelectionInput = {
     _tag: 'Initial',
@@ -114,17 +144,18 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   return { binding, input };
 });
 
-// A lost initial reply can recover an older assignment. That position must
-// date from enrollment or a retained change for this exact selection.
+// A Service source can recover a previous initial assignment. An Aggregate
+// source always offers and acknowledges the captured enrollment position.
 const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
   tx: ITx,
   props: {
     subscriberId: number;
+    release: IRelease;
     delivery: ISelectionDelivery;
     assignment: typeof AssignmentSchema.Type;
   },
 ) {
-  const { subscriberId, delivery, assignment } = props;
+  const { subscriberId, release, delivery, assignment } = props;
   const { binding, input } = delivery;
   const { sourceIndex } = assignment;
   const row = tx
@@ -145,7 +176,18 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     return yield* makeZerospinError('selection-acknowledgement-mismatch');
   }
   const { selectionId, enrolledAt, acknowledgedIndex } = row.subscription;
-  if (input._tag === 'Initial') {
+  if (input._tag === 'Initial' && Schema.is(AggregateReleaseSchema)(release)) {
+    if (
+      acknowledgedIndex !== null ||
+      sourceIndex !== enrolledAt ||
+      sourceIndex !== input.sourceIndex
+    ) {
+      return yield* makeZerospinError('selection-acknowledgement-mismatch');
+    }
+    tx.delete(pendingBaselines)
+      .where(eq(pendingBaselines.subscriberId, subscriberId))
+      .run();
+  } else if (input._tag === 'Initial') {
     if (
       acknowledgedIndex !== null ||
       sourceIndex < enrolledAt ||
@@ -220,10 +262,8 @@ export function makeSelectionFanoutQueue(props: {
   const deliver = Effect.fn('SelectionFanout.deliver')(function* (
     subscriberId: number,
   ) {
-    const delivery = yield* readDeliveryTx(db, {
-      subscriberId,
-      release: getRelease(),
-    });
+    const release = getRelease();
+    const delivery = yield* readDeliveryTx(db, { subscriberId, release });
     if ('acknowledgedIndex' in delivery) return delivery.acknowledgedIndex;
     // One stalled Chain can occupy every slot through different subscriptions.
     // Treat a missing reply like a lost reply. The durable assignment makes
@@ -244,7 +284,7 @@ export function makeSelectionFanoutQueue(props: {
         prefix: 'Invalid selection admission assignment',
       }),
     );
-    yield* acknowledgeTx(db, { subscriberId, delivery, assignment });
+    yield* acknowledgeTx(db, { subscriberId, release, delivery, assignment });
     return assignment.sourceIndex;
   });
   const catchup = makeSelectionDeliveryDrain({
