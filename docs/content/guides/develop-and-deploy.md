@@ -254,8 +254,13 @@ The SystemWorker requires the fixed layout `aggregate-recovery-v2-flat-outcome-v
 Check the retained Actor declarations for publisher opt-in and each subscription
 key against the publishing Actor’s name. Check that each consuming release uses
 the original exposed model names. A retained alias or prefixed model name is
-incompatible with these declarations. Inspect the selection queue on each
-source VersionRepo.
+incompatible with these declarations. Generated subscription contracts must
+include both `createdAt` and `updatedAt` so imported rows retain their publisher's
+timestamps. Before staging and again before promotion, the CLI checks every
+retained SystemSpec against the candidate schema, including releases omitted
+from the current SystemSpec.
+
+Inspect the selection queue on each source VersionRepo.
 A queue without the captured baseline cannot reproduce the initial delivery
 after the source advances. Keep incompatible storage in place and use empty
 affected storage for this cutover.

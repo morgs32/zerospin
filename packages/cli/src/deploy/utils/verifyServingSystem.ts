@@ -141,9 +141,6 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(
             preflight.storageLayout,
           );
         }
-        if (preflight.supportsAggregateBranchCheckpoints !== true) {
-          yield* verifyAggregateStorageAbsent(api);
-        }
         const incumbentSystemSpec = yield* Schema.decodeUnknownEffect(
           Schema.NullOr(SystemSpecSchema),
         )(preflight.incumbentSystemSpec).pipe(
@@ -155,6 +152,14 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(
             }),
           ),
         );
+        // The incumbent validates with its own schema. Retired declarations
+        // must also decode with the candidate's schema before traffic moves.
+        // An empty catalog needs no inspection or Repo activation.
+        const checkpoints =
+          preflight.supportsAggregateBranchCheckpoints === true;
+        if (incumbentSystemSpec || !checkpoints) {
+          yield* verifyRetainedDeclarations(api, checkpoints);
+        }
         return { url, preflight, acceptedOwnerReleases, incumbentSystemSpec };
       }).pipe(
         Effect.mapError(cause =>
@@ -237,19 +242,15 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(
   },
 );
 
-/** An incumbent without a layout attestation can still prove it has no affected storage. */
-const verifyAggregateStorageAbsent = Effect.fn('verifyAggregateStorageAbsent')(
-  function* (api: IApi<ISystemApiRpc>) {
+/** An incumbent without checkpoint support must also prove it has no Aggregate storage. */
+const verifyRetainedDeclarations = Effect.fn('verifyRetainedDeclarations')(
+  function* (api: IApi<ISystemApiRpc>, supportsCheckpoints: boolean) {
     const incompatible = () =>
       makeZerospinError({
         code: 'aggregate-branch-storage-unverified',
         message:
           'The serving SystemRepo cannot attest compaction pins for its AggregateChain replay subscribers.',
       });
-    const serving = yield* api.makeSystemSpec();
-    if (Object.keys(serving.aggregates).length > 0) {
-      return yield* incompatible();
-    }
     const catalog = yield* api.getRepoTableRows({
       repoType: 'SystemRepo',
       repoName: 'system',
@@ -258,8 +259,25 @@ const verifyAggregateStorageAbsent = Effect.fn('verifyAggregateStorageAbsent')(
     for (const row of catalog.rows) {
       const spec = yield* Schema.decodeUnknownEffect(
         Schema.fromJsonString(SystemSpecSchema),
-      )(row.spec).pipe(Effect.mapError(incompatible));
-      if (Object.keys(spec.aggregates).length > 0) return yield* incompatible();
+      )(row.spec).pipe(
+        Effect.mapError(() =>
+          supportsCheckpoints
+            ? makeZerospinError({
+                code: 'system-spec-invalid',
+                message:
+                  'The candidate cannot read a retained SystemSpec in the serving catalog.',
+              })
+            : incompatible(),
+        ),
+      );
+      if (!supportsCheckpoints && Object.keys(spec.aggregates).length > 0) {
+        return yield* incompatible();
+      }
+    }
+    if (supportsCheckpoints) return;
+    const serving = yield* api.makeSystemSpec();
+    if (Object.keys(serving.aggregates).length > 0) {
+      return yield* incompatible();
     }
     for (const repoType of [
       'AggregateChain',
