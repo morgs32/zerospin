@@ -40,18 +40,37 @@ export type ISystemHarnessApplicationApi = Pick<
   ): { actors: ITrustedActors<{ system: R['actors']['system'] }> };
 };
 
+type IGrantResult<
+  SOURCE,
+  COMMAND extends ISystemHarnessCommand,
+> = SOURCE extends { readonly contracts: infer CONTRACTS }
+  ? IInferContractResult<
+      Extract<
+        CONTRACTS[keyof CONTRACTS & COMMAND['commandName']],
+        IContractRelease & { readonly version: COMMAND['contractVersion'] }
+      >
+    >
+  : never;
+
 type IReleaseResult<
   RELEASE,
   COMMAND extends ISystemHarnessCommand,
-> = RELEASE extends { readonly contracts: infer CONTRACTS }
-  ? {
-      [NAME in keyof CONTRACTS]: [NAME & COMMAND['commandName']] extends [never]
-        ? never
-        : CONTRACTS[NAME] extends IContractRelease
-          ? IInferContractResult<CONTRACTS[NAME]>
-          : never;
-    }[keyof CONTRACTS]
-  : never;
+> = COMMAND extends { kind: 'actor'; origin: 'direct' | 'session' }
+  ? RELEASE extends { readonly actors: infer ACTORS }
+    ? IGrantResult<
+        Extract<
+          ACTORS[keyof ACTORS & COMMAND['actorName']],
+          {
+            version: COMMAND['actorVersion'];
+            authentication: unknown;
+          } & (COMMAND['origin'] extends 'session'
+            ? { session: object }
+            : unknown)
+        >,
+        COMMAND
+      >
+    : never
+  : IGrantResult<RELEASE, COMMAND>;
 
 type IAggregateResult<
   SYSTEM extends ISystem,
@@ -103,7 +122,7 @@ export type ISystemHarnessResult<
       : never;
 
 export interface ISystemHarness<SYSTEM extends ISystem> {
-  push<COMMAND extends ISystemHarnessCommand>(
+  push<const COMMAND extends ISystemHarnessCommand>(
     command: COMMAND,
   ): Effect.Effect<ISystemHarnessResult<SYSTEM, COMMAND>, IContractFailure>;
   openAggregateSession<D extends IAggregateSessionDefinition>(

@@ -4,6 +4,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IActorAccess } from '../../actor/ActorAccessSchema.ts';
+import {
+  isAuthenticatedActorCommand,
+  resolveActorAdmission,
+} from '../../actor/resolveActorAdmission.ts';
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
 import { checkActorWrites } from '../../contracts/checkActorWrites.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
@@ -52,6 +56,58 @@ export const resolveHarnessPrincipal = Effect.fn(
   system: ISystem;
 }) {
   const { store, command, framework, system } = props;
+  const forbidden = () =>
+    makeZerospinError({
+      code: 'system-harness-command-forbidden',
+      message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
+    });
+  if (isAuthenticatedActorCommand(command)) {
+    const { actor, contract, claimsSchema } = yield* resolveActorAdmission({
+      release: store.release,
+      command,
+    });
+    if (command.origin === 'session') {
+      const { exposedModels } = actor;
+      if (!exposedModels) {
+        return yield* makeZerospinError('command-admission-grant-invalid');
+      }
+      yield* Effect.try({
+        try: () =>
+          validateContractModels({
+            entry: contract,
+            models: exposedModels,
+            context: command.sessionName,
+          }),
+        catch: forbidden,
+      });
+    }
+    const claims = yield* Schema.decodeUnknownEffect(claimsSchema)(
+      command.claims,
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'command-claims-unsupported',
+        prefix: 'Invalid harness Actor claims',
+      }),
+    );
+    if (
+      command.origin === 'session' &&
+      store.kind === 'aggregate' &&
+      (!('aggregateId' in claims) || claims.aggregateId !== store.aggregateId)
+    ) {
+      return yield* makeZerospinError('aggregate-command-scope-mismatch');
+    }
+    yield* validateIdentityPayload({
+      actor,
+      contract,
+      claims,
+      payload: command.payload,
+      requireBindings:
+        command.origin === 'session' && actor.kind === 'aggregate',
+    });
+    return { actor, claims, contract };
+  }
+
   const contract = yield* getByKeyOrThrow({
     record: store.release.contracts,
     key: command.commandName,
@@ -64,63 +120,11 @@ export const resolveHarnessPrincipal = Effect.fn(
   if (contract.version !== command.contractVersion) {
     return yield* makeZerospinError('contract-payload-version-unsupported');
   }
-  const forbidden = () =>
-    makeZerospinError({
-      code: 'system-harness-command-forbidden',
-      message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
-    });
   if (
     isSelectionCommand(command.commandName) !==
     (command.kind === 'actor' && command.origin === 'selection')
   ) {
     return yield* forbidden();
-  }
-  if (command.kind === 'actor' && command.origin === 'session') {
-    const actor = store.release.actors[command.actorName];
-    if (
-      actor === undefined ||
-      !actor.claimsSchema ||
-      !actor.session ||
-      !actor.exposedModels ||
-      actor.version !== command.actorVersion ||
-      actor.contracts[command.commandName] !== contract ||
-      !isOrdinaryContract(contract)
-    ) {
-      return yield* forbidden();
-    }
-    const { exposedModels } = actor;
-    yield* Effect.try({
-      try: () =>
-        validateContractModels({
-          entry: contract,
-          models: exposedModels,
-          context: command.sessionName,
-        }),
-      catch: forbidden,
-    });
-    const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
-      command.claims,
-      { onExcessProperty: 'error' },
-    ).pipe(
-      mapParseError({
-        code: 'command-claims-unsupported',
-        prefix: 'Invalid harness Actor claims',
-      }),
-    );
-    if (
-      store.kind === 'aggregate' &&
-      claims.aggregateId !== store.aggregateId
-    ) {
-      return yield* makeZerospinError('aggregate-command-scope-mismatch');
-    }
-    yield* validateIdentityPayload({
-      actor,
-      contract,
-      claims,
-      payload: command.payload,
-      requireBindings: actor.kind === 'aggregate',
-    });
-    return { actor, claims, contract };
   }
   if (command.kind === 'agent') {
     const agent =

@@ -32,6 +32,18 @@ A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. A
 
 Each Actor command records `kind: 'actor'`, `actorName` and `actorVersion`. The Chain stamps `origin` from the admission path. Only a Session supplies `sessionName`, `nodeId`, `sessionId` and `sessionIndex`.
 
+For a fresh authenticated direct call or Session push, `AggregateChain` or
+`ServiceChain` looks up the exact owner release and Actor version in the
+accepted SystemSpec. The Actor must actively grant the requested command
+version. The executable release checks that same grant before decoding the
+payload. For example, Member’s permission to send a message gives Admin no
+permission to send one.
+
+On a known release, a missing or stale grant returns
+`command-admission-grant-invalid` even if the payload is malformed. The Chain
+rechecks the grant and expiry before appending. A refusal leaves the admitted
+position and the Node’s producer checkpoint unchanged.
+
 | Origin     | Evidence in the admitted command                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------- |
 | `session`  | Verified identity and claims, Session, Node and `pushIndex`                                         |

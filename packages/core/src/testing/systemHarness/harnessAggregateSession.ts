@@ -95,8 +95,7 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
       mapValues(contracts, (contract, name) => {
         if (
           !Object.hasOwn(actor.contracts, name) ||
-          contract !== actor.contracts[name] ||
-          contract !== release.contracts[name]
+          contract !== actor.contracts[name]
         ) {
           throw makeZerospinError('system-harness-command-forbidden');
         }
@@ -160,6 +159,7 @@ export const openHarnessAggregateSession = Effect.fn(
     definition.systemName !== system.name ||
     !release ||
     !actor ||
+    actor.name !== actorName ||
     !actor.authentication ||
     !actor.claimsSchema ||
     !definition.claimsSchema.fields.identity ||

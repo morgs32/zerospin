@@ -1,6 +1,7 @@
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
+import { adminV2 } from './adminV2.ts';
 import { copyAttachmentV1 } from './contracts/copyAttachmentV1.ts';
 import { finishAttachmentV1 } from './contracts/finishAttachmentV1.ts';
 import { memberV2 } from './memberV2.ts';
@@ -23,6 +24,7 @@ export const teamV2 = makeAggregate({
   },
   actors: {
     system: teamSystemActorV2,
+    admin: adminV2,
     member: memberV2,
     moderator: moderatorV1,
   },

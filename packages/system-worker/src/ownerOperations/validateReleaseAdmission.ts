@@ -1,4 +1,9 @@
 import {
+  isAuthenticatedActorCommand,
+  resolveActorAdmission,
+} from '@zerospin/core/actor/resolveActorAdmission';
+import type { IAnyActorRelease } from '@zerospin/core/actor/types';
+import {
   AggregateNodePushSchema,
   DirectAggregateCommandSchema,
   DirectServiceCommandSchema,
@@ -8,7 +13,7 @@ import {
   RecordedServiceAdmissionSchema,
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
-import { directActorFacts } from '@zerospin/core/identity/actorClaimsSchema';
+import type { IContractRelease } from '@zerospin/core/contracts/types';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -63,6 +68,20 @@ export const ServiceAdmissionInputSchema = Schema.Union([
   }),
 ]);
 
+function matchesSystemGrant(
+  actor: IAnyActorRelease<'aggregate' | 'service'> | undefined,
+  command: { actorName: string; actorVersion: number; commandName: string },
+  contract: IContractRelease | undefined,
+) {
+  return (
+    command.actorName === 'system' &&
+    actor?.name === 'system' &&
+    actor.version === command.actorVersion &&
+    contract !== undefined &&
+    actor.contracts[command.commandName] === contract
+  );
+}
+
 export const validateNativeAggregateAdmission = Effect.fn(
   'validateNativeAggregateAdmission',
 )(function* (
@@ -71,47 +90,18 @@ export const validateNativeAggregateAdmission = Effect.fn(
 ) {
   const { aggregateName, aggregateVersion } = command;
   const release = system.aggregates[aggregateName]?.releases[aggregateVersion];
-  const contract = release?.contracts[command.commandName];
-  if (
-    contract === undefined ||
-    contract.version !== command.contractVersion ||
-    contract.external !== undefined
-  ) {
-    return yield* makeZerospinError('aggregate-chain-command-invalid');
-  }
-  if (release && isSelectionCommand(command.commandName)) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
-  if (!matchesAgentInvocation(command, contract.agentResource)) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
-  const payload = yield* validateSubmittedPayload(contract, command.payload);
-  if (command.kind === 'actor') {
-    const actor = release?.actors[command.actorName];
-    if (
-      !actor ||
-      actor.version !== command.actorVersion ||
-      actor.contracts[command.commandName] !== contract ||
-      (command.origin === 'session' && !actor.session)
-    ) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    if (!('claims' in command)) {
-      if (actor.name !== 'system') {
-        return yield* makeZerospinError('command-admission-grant-invalid');
-      }
-      return;
-    }
-    if (!actor.authentication || !actor.claimsSchema) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    const schema =
-      command.origin === 'direct'
-        ? directActorFacts(actor.authentication)
-        : actor.claimsSchema;
-    const claims = yield* Schema.decodeUnknownEffect(schema)(command.claims, {
-      onExcessProperty: 'error',
-    }).pipe(
+  if (release && isAuthenticatedActorCommand(command)) {
+    const { actor, contract, claimsSchema } = yield* resolveActorAdmission({
+      release,
+      command,
+    });
+    const payload = yield* validateSubmittedPayload(contract, command.payload);
+    const claims = yield* Schema.decodeUnknownEffect(claimsSchema)(
+      command.claims,
+      {
+        onExcessProperty: 'error',
+      },
+    ).pipe(
       mapParseError({
         code: 'command-claims-unsupported',
         prefix: 'Invalid Actor admission claims',
@@ -130,6 +120,28 @@ export const validateNativeAggregateAdmission = Effect.fn(
       payload,
       requireBindings: command.origin === 'session',
     });
+    return;
+  }
+  const contract = release?.contracts[command.commandName];
+  if (
+    contract === undefined ||
+    contract.version !== command.contractVersion ||
+    contract.external !== undefined
+  ) {
+    return yield* makeZerospinError('aggregate-chain-command-invalid');
+  }
+  if (release && isSelectionCommand(command.commandName)) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
+  if (!matchesAgentInvocation(command, contract.agentResource)) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
+  yield* validateSubmittedPayload(contract, command.payload);
+  if (
+    command.kind === 'actor' &&
+    !matchesSystemGrant(release?.actors.system, command, contract)
+  ) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
   }
 });
 
@@ -141,42 +153,18 @@ export const validateNativeServiceAdmission = Effect.fn(
 ) {
   const { serviceName, serviceVersion } = command;
   const release = system.services[serviceName]?.releases[serviceVersion];
-  const contract = release?.contracts[command.commandName];
-  if (!matchesAgentInvocation(command, contract?.agentResource)) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
-  // Selection commands can only originate from a verified subscription.
-  if (release && isSelectionCommand(command.commandName)) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
-  const payload = yield* checkAdmission({ command, contract });
-  if (command.kind === 'actor') {
-    const actor = release?.actors[command.actorName];
-    if (
-      !actor ||
-      actor.version !== command.actorVersion ||
-      actor.contracts[command.commandName] !== contract ||
-      !contract ||
-      (command.origin === 'session' && !actor.session)
-    ) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    if (!('claims' in command)) {
-      if (actor.name !== 'system') {
-        return yield* makeZerospinError('command-admission-grant-invalid');
-      }
-      return;
-    }
-    if (!actor.authentication || !actor.claimsSchema) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    const schema =
-      command.origin === 'direct'
-        ? directActorFacts(actor.authentication)
-        : actor.claimsSchema;
-    const claims = yield* Schema.decodeUnknownEffect(schema)(command.claims, {
-      onExcessProperty: 'error',
-    }).pipe(
+  if (release && isAuthenticatedActorCommand(command)) {
+    const { actor, contract, claimsSchema } = yield* resolveActorAdmission({
+      release,
+      command,
+    });
+    const payload = yield* checkAdmission({ command, contract });
+    const claims = yield* Schema.decodeUnknownEffect(claimsSchema)(
+      command.claims,
+      {
+        onExcessProperty: 'error',
+      },
+    ).pipe(
       mapParseError({
         code: 'service-command-claims-invalid',
         prefix: 'Invalid Actor admission claims',
@@ -189,6 +177,22 @@ export const validateNativeServiceAdmission = Effect.fn(
       payload,
       requireBindings: false,
     });
+    return;
+  }
+  const contract = release?.contracts[command.commandName];
+  if (!matchesAgentInvocation(command, contract?.agentResource)) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
+  // Selection commands can only originate from a verified subscription.
+  if (release && isSelectionCommand(command.commandName)) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
+  yield* checkAdmission({ command, contract });
+  if (
+    command.kind === 'actor' &&
+    !matchesSystemGrant(release?.actors.system, command, contract)
+  ) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
   }
 });
 

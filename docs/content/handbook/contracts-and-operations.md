@@ -122,11 +122,10 @@ the owner's `modelVersions`, including models available through subscriptions.
 Only the framework can apply subscription updates. Authored operations can
 write owned models. Mutation metadata references `{ modelName, version }`
 instead of repeating full models. These portable references do not replace native
-model or operation capabilities. New commands still require the exact
-version registered on their addressed aggregate/service release. A historical
-codec appearing in SystemSpec does not expose it through an Actor or session or
-support fresh commands. Replay preserves its decoding and authority checks
-without a per-command spec comparison.
+model or operation capabilities. For a [fresh authenticated call](/handbook/command-lifecycle#read-the-authority-of-an-admitted-command),
+the addressed Actor’s active grant selects the contract and its payload codec.
+A successor replaying an admitted command can also use that same Actor’s
+deprecated grant. A grant on a different Actor cannot authorize either call.
 
 ## Record operations and return the domain result
 

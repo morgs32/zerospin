@@ -52,7 +52,7 @@ export function makeInbox() {
           if (userId === 'offline') {
             return Effect.fail({ code: 'session-access-revoked' });
           }
-          return userId === 'bob' ? state.access : Effect.succeed(false);
+          return Effect.succeed(userId === 'bob');
         },
       },
     },
@@ -98,7 +98,10 @@ export function makeInbox() {
         if (userId === 'local') return;
         const allowed = yield* read;
         assert<Equals<typeof allowed, boolean>>();
-        if (!allowed) return yield* new ActorAccessDenied();
+        // Only the Actor policy can suspend. The directory API reads synchronously.
+        if (!allowed || !(yield* state.access)) {
+          return yield* new ActorAccessDenied();
+        }
       }),
   });
 

@@ -2,6 +2,7 @@ import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSess
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { validateAggregateSessionPayload } from '@zerospin/core/aggregateSession/prepareAggregateSessionCommand';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
+import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { System } from '@zerospin/core/system/System';
 import { sha256 } from '@zerospin/core/utils/sha256';
 import { makeZerospinError } from '@zerospin/error';
@@ -71,6 +72,22 @@ function teamHistory(aggregateId: string) {
   );
 }
 
+function readAdmissionProgress({ db, schema }: AggregateChain) {
+  return {
+    admittedThroughIndex: db.select().from(schema.commandProgress).get()
+      ?.admittedThroughIndex,
+    producers: db.select().from(schema.nodeProducers).all(),
+  };
+}
+
+async function openAggregateChain(aggregateName: string, aggregateId: string) {
+  const chain = Effect.runSync(
+    AggregateChain.getRepo({ key: { systemId, aggregateName, aggregateId } }),
+  );
+  expect((await chain.awaitStartup()).result._tag).toBe('Success');
+  return chain;
+}
+
 async function readTeamSnapshot(
   session: Pick<AggregateSessionApi, 'getSnapshot'>,
   nodeId: string,
@@ -134,13 +151,101 @@ const directInput = {
 } as const;
 const encodedInput = { ...directInput, attachments: '[]' };
 
+const memberFacts = { identity: { userId: 'user_alice' }, claims: {} };
+const memberMessage = {
+  aggregateName: 'team',
+  aggregateVersion: 2,
+  actorName: 'member',
+  actorVersion: 2,
+  commandName: 'sendMessage',
+  contractVersion: 2,
+  kind: 'actor',
+} as const;
+const invalidGrant = 'command-admission-grant-invalid';
+const grantCases = [
+  ['Team grant on Room', { aggregateName: 'room', payload: '{' }, invalidGrant],
+  ['unknown Actor', { actorName: 'unknown', payload: '{' }, invalidGrant],
+  ['stale Actor', { actorVersion: 1, payload: '{' }, invalidGrant],
+  [
+    'Admin borrowing Member’s sendMessage',
+    { actorName: 'admin', payload: '{' },
+    invalidGrant,
+  ],
+  ['unknown command', { commandName: 'unknown', payload: '{' }, invalidGrant],
+  ['stale contract', { contractVersion: 1, payload: '{' }, invalidGrant],
+  [
+    'incomplete payload for a granted command',
+    { payload: '{}' },
+    'aggregate-chain-command-invalid',
+  ],
+] as const;
+
+it.each(grantCases)(
+  'Aggregate release checks the grant before decoding with %s',
+  async (_, change, code) => {
+    const command = {
+      ...memberMessage,
+      aggregateId: 'native-invalid',
+      origin: 'direct',
+      claims: memberFacts,
+      ...change,
+    } as const;
+    const release = env[getOwnerReleaseBindingName(command)]!;
+    const { result } = await release.validateAggregateAdmission(
+      systemId,
+      command,
+    );
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+  },
+);
+
+it.each(grantCases)(
+  'refuses a fresh Session push with %s without advancing the producer',
+  async (_, change, code) => {
+    const aggregateId = 'session-invalid';
+    const actor =
+      'actorName' in change && change.actorName === 'admin'
+        ? teamV2.actors.admin
+        : teamV2.actors.member;
+    const claims = await config.managedRuntime.runPromise(
+      authenticateAggregateClaims({
+        actor,
+        request: { aggregateId, credentials: { token: 'alice-member' } },
+      }),
+    );
+    const command = {
+      ...memberMessage,
+      aggregateId,
+      claims,
+      sessionName: actor.name + 'Team',
+      nodeId: 'node_writer',
+      sessionId: 'sesn_writer',
+      sessionIndex: 1,
+      pushIndex: 1,
+      ...change,
+    } as const;
+    const chain = await openAggregateChain(command.aggregateName, aggregateId);
+    const before = await runInDurableObject(chain, readAdmissionProgress);
+    const { result } = await chain.admitFromAggregateNode({
+      commands: [command],
+    });
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    expect(await runInDurableObject(chain, readAdmissionProgress)).toEqual(
+      before,
+    );
+  },
+);
+
 it.each([
+  ...grantCases,
+  ['missing release', { aggregateVersion: 1 }, 'system-spec-not-accepted'],
+  ['Admin with valid input', { actorName: 'admin' }, invalidGrant],
   [
     'present sender',
     {
       payload: JSON.stringify({
         ...encodedInput,
-        senderUserId: directIdentity.userId,
+        senderUserId: memberFacts.identity.userId,
       }),
     },
     'actor-protected-payload-field',
@@ -148,6 +253,8 @@ it.each([
   [
     'extra identity field',
     {
+      actorName: 'moderator',
+      actorVersion: 1,
       claims: {
         ...directFacts,
         identity: { ...directIdentity, unexpected: true },
@@ -157,43 +264,39 @@ it.each([
   ],
   [
     'extra policy claim',
-    { claims: { ...directFacts, claims: { role: 'moderator', admin: true } } },
+    {
+      actorName: 'moderator',
+      actorVersion: 1,
+      claims: { ...directFacts, claims: { role: 'moderator', admin: true } },
+    },
     'command-claims-unsupported',
   ],
   [
     'nonempty member claims',
     {
-      actorName: 'member',
-      actorVersion: 2,
-      claims: { identity: { userId: 'user_bob' }, claims: { admin: true } },
+      claims: { ...memberFacts, claims: { admin: true } },
     },
     'command-claims-unsupported',
   ],
   [
     'credential assertion',
-    { claims: { ...directFacts, credentials: {} } },
+    { claims: { ...memberFacts, credentials: {} } },
     'system-api-arguments-invalid',
   ],
-  ['stale Actor', { actorVersion: 2 }, 'command-admission-grant-invalid'],
-  ['stale contract', { contractVersion: 1 }, 'command-admission-grant-invalid'],
 ] as const)(
   'refuses a direct RPC with %s before admission',
   async (_, change, code) => {
     const aggregateId = 'direct-invalid';
     const command = {
-      aggregateName: 'team',
-      aggregateVersion: 2,
+      ...memberMessage,
       aggregateId,
-      actorName: 'moderator',
-      actorVersion: 1,
-      commandName: 'sendMessage',
-      contractVersion: 2,
-      kind: 'actor',
       origin: 'direct',
-      claims: directFacts,
+      claims: memberFacts,
       payload: JSON.stringify(encodedInput),
       ...change,
     } as const;
+    const chain = await openAggregateChain(command.aggregateName, aggregateId);
+    const before = await runInDurableObject(chain, readAdmissionProgress);
     const { result } = await new SystemApi(
       systemId,
     ).executeSystemAggregateCommand({
@@ -201,8 +304,8 @@ it.each([
       traceContext: null,
     });
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
-    const chain = Effect.runSync(
-      AggregateChain.getRepo({ key: { ...key, aggregateId } }),
+    expect(await runInDurableObject(chain, readAdmissionProgress)).toEqual(
+      before,
     );
     expect(
       (await chain.getAggregateCommand({ aggregateIndex: 1 })).result,
@@ -229,21 +332,6 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
   expect(joined._tag).toBe('Success');
   const outcome = await Effect.runPromise(send);
   expect(outcome._tag).toBe('Success');
-  const history = await teamHistory(aggregateId);
-  const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
-  if (result._tag === 'Failure') expect.fail(result.failure.message);
-  expect(result.success.rows).toMatchObject([
-    {
-      actorName: 'moderator',
-      origin: 'direct',
-      claims: directFacts,
-      outcome,
-      operations: [{ modelName: 'message', resourceId: directInput.messageId }],
-    },
-  ]);
-  expect(JSON.parse(result.success.rows[0]!.payload!)).toMatchObject({
-    senderUserId: 'user_bob',
-  });
   const conflict = { ...directInput, body: 'Conflicting text' };
   const refused = await Effect.runPromise(moderator.sendMessage(conflict));
   expect(refused).toMatchObject({
@@ -325,11 +413,23 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
         success: { rows: [{ compactedThroughIndex: 5 }] },
       },
     });
+  const history = await teamHistory(aggregateId);
   const published = await history.getEvaluatedCommandPage({ afterIndex: 1 });
   if (published.result._tag === 'Failure') {
     expect.fail(published.result.failure.message);
   }
   const originals = published.result.success.rows;
+  expect(originals[0]).toMatchObject({
+    aggregateIndex: 2,
+    actorName: 'moderator',
+    origin: 'direct',
+    claims: directFacts,
+    outcome,
+    operations: [{ modelName: 'message', resourceId: directInput.messageId }],
+  });
+  expect(JSON.parse(originals[0]!.payload!)).toMatchObject({
+    senderUserId: 'user_bob',
+  });
   expect(originals.map(row => row.outcome._tag)).toEqual([
     'Success',
     'Failure',
@@ -1031,12 +1131,7 @@ it('renews moderator access without provisioning again or moving the expired pus
   const key = { systemId, aggregateName, aggregateId };
   const chain = Effect.runSync(AggregateChain.getRepo({ key }));
   const history = await teamHistory(aggregateId);
-  const progress = () =>
-    runInDurableObject(chain, ({ db, schema }) => ({
-      admittedThroughIndex: db.select().from(schema.commandProgress).get()
-        ?.admittedThroughIndex,
-      producers: db.select().from(schema.nodeProducers).all(),
-    }));
+  const progress = () => runInDurableObject(chain, readAdmissionProgress);
   const sends = async () => {
     const { result } = await history.getEvaluatedCommandPage({ afterIndex: 0 });
     if (result._tag === 'Failure') expect.fail(result.failure.message);

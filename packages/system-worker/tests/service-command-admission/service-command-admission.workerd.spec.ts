@@ -53,6 +53,18 @@ const operator = {
   sessionId: 'sesn_operator',
   sessionIndex: 1,
 } as const;
+const directOperator = {
+  kind: 'actor',
+  origin: 'direct',
+  actorName: binding.actorName,
+  actorVersion: binding.actorVersion,
+  claims: binding.claims,
+} as const;
+const sessionOperator = {
+  ...operator,
+  origin: 'session',
+  pushIndex: 1,
+} as const;
 const payload = {
   reservationId: 'rsv_parent',
   expiresAt: 60_000,
@@ -65,6 +77,48 @@ const work = {
   serviceVersion: 1,
   payload: JSON.stringify(payload),
 };
+const invalidGrant = 'command-admission-grant-invalid';
+const invalidPayload = 'decode-command-payload-failed';
+const actorRefusals = [
+  ['unknown Actor', { actorName: 'other', payload: '{' }, invalidGrant],
+  ['stale Actor', { actorVersion: 2, payload: '{' }, invalidGrant],
+  ['unknown contract', { commandName: 'other', payload: '{' }, invalidGrant],
+  ['stale contract', { contractVersion: 2, payload: '{' }, invalidGrant],
+  [
+    'Auditor using Operator’s grant',
+    { actorName: 'auditor', payload: '{' },
+    invalidGrant,
+  ],
+  ['invalid JSON on a granted contract', { payload: '{' }, invalidPayload],
+] as const;
+
+describe.each([directOperator, sessionOperator])(
+  'Service release $origin admission',
+  actor => {
+    it.each(actorRefusals)(
+      'checks the grant before decoding (%s)',
+      async (_, change, code) => {
+        const command = { ...work, ...actor, ...change };
+        const release = env[getOwnerReleaseBindingName(command)]!;
+        const { result } = await release.validateServiceAdmission(
+          getInstanceSystemId(),
+          command,
+        );
+        expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+      },
+    );
+  },
+);
+
+it.each([
+  ['unknown Service', { serviceName: 'other' }],
+  ['missing release', { serviceVersion: 2 }],
+] as const)('preserves the native refusal for %s', async (_, change) => {
+  const command = { ...work, ...sessionOperator, ...change };
+  await expect(
+    Effect.runPromise(validateNativeServiceAdmission(command, system)),
+  ).rejects.toMatchObject({ code: 'admission-contract-not-found' });
+});
 
 function readAdmission(chain: ServiceChain) {
   const { db, schema } = chain;
@@ -95,7 +149,8 @@ describe('ServiceChain admission', () => {
   });
 
   it.each([
-    ['stale grant', { actorVersion: 9 }, 'command-admission-grant-invalid'],
+    ...actorRefusals,
+    ['missing release', { serviceVersion: 2 }, 'system-spec-not-accepted'],
     [
       'expired facts',
       { claims: { ...binding.claims, expiresAt: 1 } },
@@ -117,15 +172,7 @@ describe('ServiceChain admission', () => {
       const chain = reservations();
       const before = await runInDurableObject(chain, readAdmission);
       const refused = await chain.admitDirectCommand({
-        command: {
-          ...work,
-          kind: 'actor',
-          origin: 'direct',
-          actorName: 'operator',
-          actorVersion: 1,
-          claims: binding.claims,
-          ...change,
-        },
+        command: { ...work, ...directOperator, ...change },
       });
       expect(refused.result).toMatchObject({
         _tag: 'Failure',
@@ -137,14 +184,7 @@ describe('ServiceChain admission', () => {
 
   it('retains direct Service Actor facts without allocating a producer', async () => {
     const chain = reservations();
-    const command = {
-      ...work,
-      kind: 'actor',
-      origin: 'direct',
-      actorName: 'operator',
-      actorVersion: 1,
-      claims: binding.claims,
-    } as const;
+    const command = { ...work, ...directOperator };
     const { result } = await chain.admitDirectCommand({ command });
     if (result._tag === 'Failure') expect.fail(result.failure.message);
     expect(
@@ -325,8 +365,6 @@ describe('ServiceChain admission', () => {
 
   const invalid = 'service-admission-encode-failed';
   const invalidClaims = 'service-command-claims-invalid';
-  const invalidPayload = 'decode-command-payload-failed';
-  const invalidGrant = 'command-admission-grant-invalid';
   const observation = {
     commandName: 'recordReservationObservation',
     payload: JSON.stringify({
@@ -360,27 +398,19 @@ describe('ServiceChain admission', () => {
       },
       invalid,
     ],
-    ['unknown Actor', { actorName: 'other' }, invalidGrant],
-    ['wrong Actor version', { actorVersion: 2 }, invalidGrant],
-    ['wrong contract version', { contractVersion: 2 }, invalidGrant],
-    [
-      'unknown contract',
-      { commandName: 'other' },
-      'command-admission-contract-unavailable',
-    ],
+    ...actorRefusals,
     ['missing claim', { claims: { userId: 'one' } }, invalidClaims],
     [
       'extra claim',
       { claims: { ...binding.claims, admin: true } },
       invalidClaims,
     ],
-    ['ungranted contract', observation, 'command-admission-grant-invalid'],
+    ['ungranted contract', observation, invalidGrant],
     [
       'external contract',
       { commandName: 'recordReservationWork' },
       invalidGrant,
     ],
-    ['invalid JSON', { payload: '{' }, invalidPayload],
     ['incomplete payload', { payload: '{}' }, invalidPayload],
     [
       'excess payload',

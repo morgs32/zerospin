@@ -735,17 +735,15 @@ describe('Shopping catalog', () => {
   it.effect.each([
     {
       commandName: 'createProduct',
-      code: 'system-harness-command-forbidden',
       payload: { ...product, id: 'prd_two', description: 'Cotton' },
     },
     {
       commandName: 'deleteProduct',
-      code: 'system-harness-contract-unregistered',
       payload: { id: product.id },
     },
   ] as const)(
     'refuses catalog $commandName and preserves products',
-    ({ commandName, payload, code }) =>
+    ({ commandName, payload }) =>
       Effect.gen(function* () {
         const { push, systemApi } = yield* makeSystemHarness({ system });
         yield* push({
@@ -769,7 +767,7 @@ describe('Shopping catalog', () => {
           }),
         );
         expect(Exit.findErrorOption(refused)).toMatchObject({
-          value: { code },
+          value: { code: 'command-admission-grant-invalid' },
         });
         expect(yield* readProducts).toEqual(before);
       }),

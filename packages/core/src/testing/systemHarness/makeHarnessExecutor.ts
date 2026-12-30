@@ -12,7 +12,10 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import type { IActorAccess } from '../../actor/ActorAccessSchema.ts';
-import { authorizeActor } from '../../actor/authorizeActor.ts';
+import {
+  authorizeActor,
+  requireUnexpired,
+} from '../../actor/authorizeActor.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import type {
@@ -301,15 +304,15 @@ export function makeHarnessExecutor(props: {
         } else {
           return yield* makeZerospinError('contract-family-mismatch');
         }
-      }
-      // Session admission already checked access before assigning pushIndex.
-      if (
-        source === 'push' &&
-        access &&
-        !cache.has(commandKey(store, command.id)) &&
-        (yield* access)._tag === 'ActorAccessDenied'
-      ) {
-        return yield* makeZerospinError('session-access-revoked');
+        // A raw push still needs admission. An opened Session already checked
+        // access before assigning pushIndex, and a retry has its own outcome.
+        if (source === 'push' && !cache.has(commandKey(store, command.id))) {
+          yield* requireUnexpired(claims);
+          if ((yield* access)._tag === 'ActorAccessDenied') {
+            return yield* makeZerospinError('session-access-revoked');
+          }
+          yield* requireUnexpired(claims);
+        }
       }
 
       // The policy read can be interrupted. Keep the owner outcome and its
