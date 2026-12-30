@@ -77,6 +77,7 @@ export function makeActor<
   const DEPENDENCIES extends IAggregateApiDependencies = {},
   AUTHORIZE = unknown,
   INITIALIZE = unknown,
+  const SUBSCRIBABLE extends true | undefined = undefined,
 >(
   props: {
     definition: DEFINITION;
@@ -102,15 +103,17 @@ export function makeActor<
       > &
       Record<Exclude<keyof GUARDS, keyof CONTRACTS | keyof DEPRECATED>, never>;
   } & (DEFINITION['name'] extends 'system'
-    ? IUnauthenticated & { exposedModels?: never }
+    ? IUnauthenticated & { exposedModels?: never; subscribable?: never }
     :
         | (IUnauthenticated & {
             exposedModels: IAnyModels;
+            subscribable?: K extends 'aggregate' ? SUBSCRIBABLE : never;
             contracts?: never;
             deprecated?: never;
             guards?: never;
           })
         | ({
+            subscribable?: never;
             authentication: IAuthentication<
               IAddress<K>,
               CREDENTIALS,
@@ -159,7 +162,8 @@ export function makeActor<
     R,
     DEPENDENCIES,
     | (unknown extends AUTHORIZE ? never : 'authorize')
-    | (unknown extends INITIALIZE ? never : 'initialize')
+    | (unknown extends INITIALIZE ? never : 'initialize'),
+    SUBSCRIBABLE
   >
 >;
 export function makeActor(input: { definition: IDefinition }): unknown {

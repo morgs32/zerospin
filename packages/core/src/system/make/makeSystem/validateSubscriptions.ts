@@ -59,6 +59,11 @@ export function validateSubscriptions(system: ISystem) {
               `Service subscription ${name} requires the exact Actor ${aggregate.name}@${version}.${actor.name}@${actor.version}`,
             );
           }
+          if (actor.subscribable !== true) {
+            throw new Error(
+              `Service subscription ${name} requires subscribable: true on ${aggregate.name}@${version}.${actor.name}@${actor.version}`,
+            );
+          }
         },
       );
     }),

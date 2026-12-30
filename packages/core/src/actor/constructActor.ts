@@ -97,6 +97,7 @@ const ActorFields = {
 };
 const AggregateProps = Schema.Struct({
   ...ActorFields,
+  subscribable: Schema.optionalKey(Schema.Literal(true)),
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isAggregateContract)),
   ),
@@ -226,7 +227,10 @@ function captureActor(props: {
     guards,
     capturedSelections,
   });
-  if (decoded.exposedModels && !(authentication && session)) {
+  if (
+    'subscribable' in decoded ||
+    (decoded.exposedModels && !(authentication && session))
+  ) {
     if (!isSubscriptionActor(captured)) {
       throw new Error('Subscription requires a read-only Actor');
     }

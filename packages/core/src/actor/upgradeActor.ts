@@ -163,6 +163,13 @@ export function upgradeActor<
   props: { [K in keyof CHANGES]: CHANGES[K] } & {
     from: ACTOR;
     version?: VERSION;
+    subscribable?: ACTOR extends {
+      kind: 'aggregate';
+      exposedModels: IAnyModels;
+      authentication?: never;
+    }
+      ? true
+      : never;
     db?: DB;
     selections?: SELECTIONS &
       IExistingRemovals<ACTOR['selections'], SELECTIONS>;
@@ -291,7 +298,8 @@ export function upgradeActor<
   | (CHANGES extends { authorize: unknown } ? 'authorize' : never)
   | (CHANGES extends { session: { initialize: unknown } }
       ? 'initialize'
-      : never)
+      : never),
+  CHANGES extends { subscribable: true } ? true : ACTOR['subscribable']
 >;
 export function upgradeActor(props: { from: IActor }): unknown {
   const { from, ...changes } = props;
@@ -301,6 +309,7 @@ export function upgradeActor(props: { from: IActor }): unknown {
 const PatchSchema = Schema.Record(Schema.String, Schema.Unknown);
 const ActorChangesSchema = Schema.Struct({
   version: Schema.optionalKey(Schema.Number),
+  subscribable: Schema.optionalKey(Schema.Literal(true)),
   db: Schema.optionalKey(Schema.Unknown),
   exposedModels: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.NullOr(Schema.declare(isModel))),
@@ -421,6 +430,7 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
   const updated = {
     version,
     db,
+    ...(actor.subscribable ? { subscribable: true } : {}),
     ...(actor.authentication
       ? { authentication: actor.authentication, authorize: actor.authorize }
       : {}),

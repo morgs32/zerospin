@@ -105,6 +105,7 @@ export type IActorRelease<
   R,
   DEPENDENCIES extends IAggregateApiDependencies,
   POLICIES extends 'authorize' | 'initialize',
+  SUBSCRIBABLE extends true | undefined,
 > = {
   readonly kind: K;
   readonly name: NAME;
@@ -121,6 +122,7 @@ export type IActorRelease<
     CONTRACTS[keyof CONTRACTS]
   >;
 } & (MODELS extends IAnyModels ? { readonly exposedModels: MODELS } : {}) &
+  (SUBSCRIBABLE extends true ? { readonly subscribable: true } : {}) &
   ([CREDENTIALS] extends [never]
     ? {}
     : {
@@ -172,6 +174,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly guards: Readonly<Record<string, IAnyOwnerGuard | undefined>>;
   readonly __contractRequirements?: unknown;
   readonly exposedModels?: IAnyModels;
+  readonly subscribable?: K extends 'aggregate' ? true : never;
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,

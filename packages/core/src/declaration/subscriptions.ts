@@ -43,7 +43,9 @@ type IBackgroundActor = {
 export type IAggregateSubscriptions = Readonly<
   Record<
     string,
-    typeof AggregateSubscriptionSchema.Type & { actor: IBackgroundActor }
+    typeof AggregateSubscriptionSchema.Type & {
+      actor: IBackgroundActor & { readonly subscribable: true };
+    }
   >
 >;
 export type IServiceSubscriptions = Readonly<
