@@ -1,3 +1,4 @@
+import type { ISystem } from '@zerospin/core/system/types';
 import * as sdk from '@zerospin/sdk';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
@@ -129,37 +130,43 @@ export function payLayer(pay: typeof ShoppingProviders.Service.pay) {
   ).pipe(Layer.provide(ShoppingProvidersLive));
 }
 
-export const checkoutHarness = Effect.gen(function* () {
-  const providers = yield* Effect.provide(
-    ShoppingProviders,
-    ShoppingProvidersLive,
-  );
-  const pay = vi.fn(providers.pay);
-  const harness = yield* makeSystemHarness({
-    system,
-    layer: () => payLayer(pay),
-  });
-  const read = Effect.all({
-    carts: harness.systemApi.executeAggregateQuery({
-      ...user,
-      query: userDb.findMany(cartV1, { with: { items: true } }),
-    }),
-    submissions: harness.systemApi.executeAggregateQuery({
-      ...user,
-      query: userDb.findMany(cartSubmissionV1, {
-        where: { batch: { isNotNull: true } },
-        orderBy: { id: 'asc' },
+export const checkoutHarness = makeCheckoutHarness(system);
+
+export function makeCheckoutHarness<SYSTEM extends ISystem>(
+  shoppingSystem: SYSTEM,
+) {
+  return Effect.gen(function* () {
+    const providers = yield* Effect.provide(
+      ShoppingProviders,
+      ShoppingProvidersLive,
+    );
+    const pay = vi.fn(providers.pay);
+    const harness = yield* makeSystemHarness({
+      system: shoppingSystem,
+      layer: () => payLayer(pay),
+    });
+    const read = Effect.all({
+      carts: harness.systemApi.executeAggregateQuery({
+        ...user,
+        query: userDb.findMany(cartV1, { with: { items: true } }),
       }),
-    }),
-    checkouts: harness.systemApi.executeServiceQuery({
-      ...marketplace,
-      query: marketplaceDb.findMany(checkoutV1),
-    }),
-    orders: harness.systemApi.executeServiceQuery({
-      ...marketplace,
-      query: marketplaceDb.findMany(orderV1),
-    }),
-    reservations: harness.systemApi.executeServiceQuery(reservations),
+      submissions: harness.systemApi.executeAggregateQuery({
+        ...user,
+        query: userDb.findMany(cartSubmissionV1, {
+          where: { batch: { isNotNull: true } },
+          orderBy: { id: 'asc' },
+        }),
+      }),
+      checkouts: harness.systemApi.executeServiceQuery({
+        ...marketplace,
+        query: marketplaceDb.findMany(checkoutV1),
+      }),
+      orders: harness.systemApi.executeServiceQuery({
+        ...marketplace,
+        query: marketplaceDb.findMany(orderV1),
+      }),
+      reservations: harness.systemApi.executeServiceQuery(reservations),
+    });
+    return { ...harness, read, pay };
   });
-  return { ...harness, read, pay };
-});
+}

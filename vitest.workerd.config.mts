@@ -511,6 +511,18 @@ const fixturePlacements: Readonly<
       aggregateRelease('account', 2, 'accountV2.ts', 'accountV2'),
       serviceRelease('dispatcher', 1, 'dispatcherV1.ts', 'dispatcherV1'),
       serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
+      aggregateRelease(
+        'user',
+        1,
+        '../../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts',
+        'userAggregateReleaseV1',
+      ),
+      serviceRelease(
+        'marketplace',
+        1,
+        '../../../../examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts',
+        'marketplaceServiceReleaseV1',
+      ),
     ],
     runner: 'system',
   },

@@ -152,3 +152,76 @@ it('stages checkout at the displayed ceiling and keeps extras editable offline',
     vi.unstubAllGlobals();
   }
 });
+
+it('lets two offline devices stage a retry for the same failed submission', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  vi.stubGlobal('matchMedia', () => new EventTarget());
+  allowOnlyLocalSqliteWasm();
+
+  function ShopperWithFailedCheckout() {
+    const shopper = useMockAggregateSession(shopperSessionDefinition, {
+      aggregateId: 'user_one',
+      identity: { userId: 'user_one' },
+      resources: {
+        cartSubmission: [
+          {
+            modelName: 'cartSubmission',
+            version: 1,
+            id: 'csb_failed',
+            cartId: 'crt_one',
+            createdAt: new Date(0),
+            updatedAt: new Date(0),
+            batch: {
+              items: [
+                { cartItemId: 'cit_one', productId: 'prd_one', quantity: 2 },
+              ],
+              promotion: null,
+              maximumTotal: 4002,
+            },
+            submissionFailureId: 'cmd_failure',
+          },
+        ],
+      },
+    });
+    return (
+      <SessionProvider session={shopper}>
+        <SessionReady definition={shopperSessionDefinition}>
+          <SidebarProvider>
+            <ShoppingCartSidebar />
+          </SidebarProvider>
+        </SessionReady>
+      </SessionProvider>
+    );
+  }
+
+  const devices = [0, 1].map(() => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    return {
+      container,
+      root,
+      retry: () =>
+        [...container.querySelectorAll('button')].find(
+          button => button.textContent === 'Retry checkout',
+        ),
+    };
+  });
+  try {
+    for (const { root } of devices) root.render(<ShopperWithFailedCheckout />);
+    for (const { retry, container } of devices) {
+      await vi.waitFor(() => expect(retry()?.disabled).toBe(false));
+      expect(container.textContent).toContain('2 items · Up to $40.02');
+      expect(container.textContent).not.toContain('awaiting Marketplace');
+      retry()?.click();
+      await vi.waitFor(() => {
+        expect(retry()).toBeUndefined();
+        expect(container.textContent).toContain(
+          'Checkout awaiting Marketplace.',
+        );
+      });
+    }
+  } finally {
+    for (const { root } of devices) root.unmount();
+    vi.unstubAllGlobals();
+  }
+});

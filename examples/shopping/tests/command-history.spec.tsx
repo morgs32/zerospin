@@ -42,9 +42,11 @@ it('observes private checkout history only while its DevTools tab is visible', a
       payload: {
         cartId: 'crt_one',
         submissionId: 'csb_two',
-        items: [{ cartItemId: 'cit_one', productId: 'prd_one', quantity: 1 }],
-        promotion: null,
-        maximumTotal: 2001,
+        attempt: JSON.stringify({
+          items: [{ cartItemId: 'cit_one', productId: 'prd_one', quantity: 1 }],
+          promotion: null,
+          maximumTotal: 2001,
+        }),
       },
       actorName: 'user',
       actorVersion: 1,

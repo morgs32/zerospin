@@ -7,6 +7,7 @@ import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSch
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import {
@@ -42,6 +43,7 @@ import {
   aggregateCommandProducer,
   serviceCommandProducer,
 } from '../../src/commandOperations/recordedCommandProducer.ts';
+import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import type { IOriginalDeliveryWorker } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import {
   getAggregateVersionArchive,
@@ -1391,6 +1393,460 @@ it('records no operation or continuation when a Session command fails its guard'
     await runInDurableObject(serviceChain('reservations'), serviceIndex),
   ).toBe(0);
 });
+
+const marketplaceRelease = system.services.marketplace.releases[1];
+
+async function openShoppingShopper() {
+  const systemId = getInstanceSystemId();
+  const aggregateId = 'user_shopper';
+  const user = { aggregateName: 'user', aggregateVersion: 1, aggregateId };
+  const marketplace = { serviceName: 'marketplace', serviceVersion: 1 };
+  const source = env.AGGREGATE_CHAIN.getByName(
+    `ac_${systemId}/${aggregateId}/user`,
+  );
+  const destination = serviceChain('marketplace');
+  const api = getNativeSystemApi(systemId);
+  const userDb = makeQueryDbVersion({
+    models: system.aggregates.user.releases[1].models,
+  });
+  const marketplaceDb = makeQueryDbVersion({
+    models: system.services.marketplace.releases[1].models,
+  });
+  const readBatches = api.executeAggregateQuery({
+    ...user,
+    query: userDb.findMany(userDb.models.cartSubmission),
+  });
+  const readCheckouts = api.executeServiceQuery({
+    ...marketplace,
+    query: marketplaceDb.findMany(marketplaceDb.models.checkout),
+  });
+  const readOrders = api.executeServiceQuery({
+    ...marketplace,
+    query: marketplaceDb.findMany(marketplaceDb.models.order),
+  });
+  const readReservations = api.executeServiceQuery({
+    ...marketplace,
+    query: marketplaceDb.findMany(marketplaceDb.models.promotionReservation),
+  });
+
+  const shopper = {
+    nodeId: 'node_shopper',
+    actorName: 'user',
+    actorVersion: 1,
+    sessionName: 'shopperSession',
+    aggregateVersion: 1,
+    claims: {
+      aggregateId,
+      identity: { userId: aggregateId },
+      claims: {},
+      identityBindings: {},
+      projection: {},
+    },
+  };
+  const session = {
+    ...user,
+    ...shopper,
+    kind: 'actor',
+    contractVersion: 1,
+    sessionId: 'sesn_shopper',
+  } as const;
+  const registration = await source.registerNode({
+    ...shopper,
+    create: true,
+  });
+  expect(registration.result).toEqual({ _tag: 'Success', success: true });
+  return {
+    api,
+    source,
+    destination,
+    session,
+    readBatches,
+    readCheckouts,
+    readOrders,
+    readReservations,
+  };
+}
+
+it('recovers the original Shopping reservation before placing one order', async () => {
+  const {
+    api,
+    source,
+    destination,
+    session,
+    readBatches,
+    readCheckouts,
+    readOrders,
+    readReservations,
+  } = await openShoppingShopper();
+  const cartId = 'crt_orders';
+  const cartItemId = 'cit_socks';
+  const product = { id: 'prd_socks', name: 'Socks', price: 4000 } as const;
+  const promotion = {
+    promotion: 'half-off',
+    reservationId: 'prv_socks',
+  } as const;
+  const submissionId = 'csb_socks';
+  const checkoutAttempt = {
+    items: [{ cartItemId, productId: product.id, quantity: 1 }],
+    promotion,
+    maximumTotal: 2500,
+  };
+  const createdProduct = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'createProduct',
+      payload: { ...product, description: 'A pair of socks' },
+    }),
+  );
+  expect(createdProduct._tag).toBe('Success');
+  const deliveries: Parameters<ServiceChain['admitFromAggregateChain']>[0][] =
+    [];
+  const admit = ServiceChain.prototype.admitFromAggregateChain;
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitFromAggregateChain',
+  ).mockImplementation(function (this: ServiceChain, delivery) {
+    if (this.key.serviceName === 'marketplace') {
+      deliveries.push(delivery);
+    }
+    return admit.call(this, delivery);
+  });
+  let lostReplyAt: number | null = 2;
+  const finalized = new Map<number, string>();
+  const execute = ServiceChain.prototype.executeCommand;
+  vi.spyOn(ServiceChain.prototype, 'executeCommand').mockImplementation(
+    async function (this: ServiceChain, position) {
+      const reply = await execute.call(this, position);
+      if (
+        this.key.serviceName === 'marketplace' &&
+        position.serviceIndex === lostReplyAt &&
+        reply.result._tag === 'Success'
+      ) {
+        finalized.set(position.serviceIndex, reply.result.success.id);
+        throw new Error('Marketplace reply lost after execution');
+      }
+      return reply;
+    },
+  );
+
+  const commands = [
+    {
+      commandName: 'addToCart',
+      payload: {
+        newCartId: cartId,
+        newCartItemId: cartItemId,
+        product: JSON.stringify(product),
+        quantity: 1,
+      },
+    },
+    {
+      commandName: 'checkout',
+      payload: {
+        cartId,
+        submissionId,
+        attempt: JSON.stringify({
+          ...checkoutAttempt,
+          promotion: null,
+          items: [{ cartItemId, productId: product.id, quantity: 2 }],
+        }),
+      },
+    },
+    { commandName: 'applyPromotion', payload: { cartId, ...promotion } },
+    {
+      commandName: 'checkout',
+      payload: {
+        cartId,
+        submissionId,
+        attempt: JSON.stringify(checkoutAttempt),
+      },
+    },
+  ].map(({ commandName, payload }, index) => ({
+    ...session,
+    commandName,
+    payload: JSON.stringify(payload),
+    sessionIndex: index + 1,
+    pushIndex: index + 1,
+  }));
+  const firstPush = await source.admitFromAggregateNode({
+    commands: commands.slice(0, 2),
+  });
+  expect(firstPush.result._tag).toBe('Success');
+  expect(
+    (await source.executeCommand({ aggregateIndex: 2 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      outcome: {
+        _tag: 'Failure',
+        failure: { code: 'checkout-cart-changed' },
+      },
+      operations: [],
+    },
+  });
+  await runDurableObjectAlarm(source);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(2);
+  expect(await runInDurableObject(source, readOperations)).toEqual([]);
+  expect(deliveries).toEqual([]);
+  expect(await Effect.runPromise(readBatches)).toEqual([]);
+
+  const secondPush = await source.admitFromAggregateNode({
+    commands: commands.slice(2),
+  });
+  expect(secondPush.result._tag).toBe('Success');
+  expect(
+    (await source.executeCommand({ aggregateIndex: 4 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { outcome: { _tag: 'Success' } },
+  });
+
+  await expect.poll(() => finalized.has(2), { timeout: 5000 }).toBe(true);
+  expect(deliveries.map(({ command }) => command.commandName)).not.toContain(
+    'placeOrder',
+  );
+  expect(await Effect.runPromise(readCheckouts)).toEqual([]);
+  expect(await runInDurableObject(source, readOperations)).toMatchObject([
+    { aggregateIndex: 3, operationIndex: 1, destinationOutcome: null },
+    { aggregateIndex: 4, operationIndex: 2, destinationOutcome: null },
+  ]);
+  expect(await Effect.runPromise(readReservations)).toMatchObject([
+    { id: promotion.reservationId, status: 'reserved' },
+  ]);
+
+  lostReplyAt = 3;
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(source);
+        return finalized.has(3);
+      },
+      { timeout: 5000 },
+    )
+    .toBe(true);
+  expect(await runInDurableObject(source, aggregateIndex)).toBe(4);
+  expect(await Effect.runPromise(readBatches)).toMatchObject([
+    { id: submissionId, batch: checkoutAttempt, submissionFailureId: null },
+  ]);
+  expect(await Effect.runPromise(readCheckouts)).toMatchObject([
+    { submissionId, state: 'placed', total: 2000 },
+  ]);
+  lostReplyAt = null;
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(source);
+        return runInDurableObject(source, aggregateIndex);
+      },
+      { timeout: 5000 },
+    )
+    .toBe(5);
+  const firstPlacementAttempt = deliveries.findIndex(
+    ({ command }) => command.commandName === 'placeOrder',
+  );
+  const firstReservation = deliveries[0];
+  expect(firstReservation).toMatchObject({
+    position: { sourceIndex: 3, operationIndex: 1 },
+    command: { commandName: 'reservePromotion' },
+  });
+  expect(firstPlacementAttempt).toBeGreaterThanOrEqual(2);
+  for (const delivery of deliveries.slice(0, firstPlacementAttempt)) {
+    expect(delivery).toEqual(firstReservation);
+  }
+  const placement = deliveries[firstPlacementAttempt];
+  if (!placement) expect.fail('Missing placement delivery');
+  expect(placement.position).toEqual({ sourceIndex: 4, operationIndex: 2 });
+  expect(JSON.parse(placement.command.payload)).toEqual({
+    userId: session.aggregateId,
+    cartId,
+    submissionId,
+    items: JSON.stringify(checkoutAttempt.items),
+    promotion: JSON.stringify(promotion),
+    maximumTotal: checkoutAttempt.maximumTotal,
+  });
+  const placementAttempts = deliveries.slice(firstPlacementAttempt);
+  expect(placementAttempts.length).toBeGreaterThanOrEqual(2);
+  for (const delivery of placementAttempts) {
+    expect(delivery).toEqual(placement);
+  }
+  expect(
+    (await source.executeCommand({ aggregateIndex: 5 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'finishCartSubmission',
+      origin: 'command',
+      kind: 'continuation',
+      sourceIndex: 4,
+      operationIndex: 2,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  expect(await Effect.runPromise(readBatches)).toMatchObject([
+    { id: submissionId, batch: null },
+  ]);
+  const checkouts = await Effect.runPromise(readCheckouts);
+  expect(checkouts).toMatchObject([
+    { submissionId, state: 'placed', total: 2000 },
+  ]);
+  expect(await Effect.runPromise(readOrders)).toMatchObject([
+    { checkoutId: checkouts[0]?.id, total: 2000 },
+  ]);
+  const executedPlacement = (
+    await destination.executeCommand({ serviceIndex: 3 })
+  ).result;
+  if (executedPlacement._tag !== 'Success') {
+    expect.fail('Missing placement evaluation');
+  }
+  expect(executedPlacement.success.outcome._tag).toBe('Success');
+  expect(executedPlacement.success.id).toBe(checkouts[0]?.decisionId);
+  expect(executedPlacement.success.id).toBe(finalized.get(3));
+  expect(
+    executedPlacement.success.operations.filter(
+      ({ operationName }) => operationName === 'external',
+    ),
+  ).toMatchObject([{ externalContractName: 'processExternalPayment' }]);
+}, 20_000);
+
+it('evaluates the frozen Shopping checkout after a denied reservation', async () => {
+  const {
+    api,
+    source,
+    destination,
+    session,
+    readBatches,
+    readCheckouts,
+    readOrders,
+    readReservations,
+  } = await openShoppingShopper();
+  const cartId = 'crt_orders';
+  const cartItemId = 'cit_socks';
+  const product = { id: 'prd_socks', name: 'Socks', price: 4000 } as const;
+  const promotion = {
+    promotion: 'half-off',
+    reservationId: 'prv_socks',
+  } as const;
+  const submissionId = 'csb_socks';
+
+  const createdProduct = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'createProduct',
+      payload: { ...product, description: 'A pair of socks' },
+    }),
+  );
+  expect(createdProduct._tag).toBe('Success');
+
+  // Keep a live hold for this cart so Marketplace denies its next reservation.
+  const prior = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceRelease, {
+      contractName: 'reservePromotion',
+      payload: {
+        userId: session.aggregateId,
+        cartId,
+        promotion: promotion.promotion,
+        reservationId: 'prv_existing',
+      },
+    }),
+  );
+  expect(prior._tag).toBe('Success');
+
+  const admission = await source.admitFromAggregateNode({
+    commands: [
+      {
+        commandName: 'addToCart',
+        payload: {
+          newCartId: cartId,
+          newCartItemId: cartItemId,
+          product: JSON.stringify(product),
+          quantity: 1,
+        },
+      },
+      { commandName: 'applyPromotion', payload: { cartId, ...promotion } },
+      {
+        commandName: 'checkout',
+        payload: {
+          cartId,
+          submissionId,
+          attempt: JSON.stringify({
+            items: [{ cartItemId, productId: product.id, quantity: 1 }],
+            promotion,
+            maximumTotal: 1500,
+          }),
+        },
+      },
+    ].map(({ commandName, payload }, index) => ({
+      ...session,
+      commandName,
+      payload: JSON.stringify(payload),
+      sessionIndex: index + 1,
+      pushIndex: index + 1,
+    })),
+  });
+  expect(admission.result._tag).toBe('Success');
+  const checkout = await source.executeCommand({ aggregateIndex: 3 });
+  expect(checkout.result).toMatchObject({
+    _tag: 'Success',
+    success: { outcome: { _tag: 'Success' } },
+  });
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(source);
+        return runInDurableObject(source, aggregateIndex);
+      },
+      { timeout: 5000 },
+    )
+    .toBe(4);
+  expect(await Effect.runPromise(readReservations)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'prv_existing', status: 'reserved' }),
+      expect.objectContaining({
+        id: promotion.reservationId,
+        status: 'denied',
+      }),
+    ]),
+  );
+
+  const reservation = (await destination.executeCommand({ serviceIndex: 3 }))
+    .result;
+  expect(reservation).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'reservePromotion',
+      sourceIndex: 2,
+      operationIndex: 1,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  const placement = (await destination.executeCommand({ serviceIndex: 4 }))
+    .result;
+  expect(placement).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'placeOrder',
+      sourceIndex: 3,
+      operationIndex: 2,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  if (placement._tag !== 'Success') expect.fail('Missing placement evaluation');
+  expect(
+    placement.success.operations.filter(
+      ({ operationName }) => operationName === 'external',
+    ),
+  ).toEqual([]);
+  expect(await Effect.runPromise(readCheckouts)).toMatchObject([
+    {
+      submissionId,
+      decisionId: placement.success.id,
+      state: 'refused',
+      total: 2000,
+      refusalReason: 'maximum-total-exceeded',
+    },
+  ]);
+  expect(await Effect.runPromise(readOrders)).toEqual([]);
+  expect(await Effect.runPromise(readBatches)).toMatchObject([
+    { id: submissionId, batch: null, submissionFailureId: null },
+  ]);
+}, 20_000);
 
 // 1. Pause two submissions after validation. 2. Admit and compact a competing push.
 // 3. Resolve the exact retry and roll back the conflicting page. 4. Leave a defect pending.

@@ -45,13 +45,15 @@ export function CheckoutButton({ cart, subtotal }: ICheckoutButtonProps) {
               session,
               model: cartSubmissionV1,
             }),
-            items: cart.items.map(({ id, productId, quantity }) => ({
-              cartItemId: id,
-              productId,
-              quantity,
-            })),
-            promotion: cart.promotion,
-            maximumTotal,
+            attempt: {
+              items: cart.items.map(({ id, productId, quantity }) => ({
+                cartItemId: id,
+                productId,
+                quantity,
+              })),
+              promotion: cart.promotion,
+              maximumTotal,
+            },
           },
         });
       }}

@@ -19,6 +19,12 @@ export const checkoutPromotion = Schema.Struct({
   promotion: PromotionSchema,
   reservationId: Schema.NullOr(sdk.makeIdSchema(promotionReservation)),
 });
+export const CheckoutAuthorizationSchema = Schema.Struct({
+  items: checkoutItems,
+  promotion: Schema.NullOr(checkoutPromotion),
+  maximumTotal: Schema.Int,
+});
+
 export const pricedCheckoutItems = Schema.Array(
   Schema.Struct({
     ...checkoutItem.fields,

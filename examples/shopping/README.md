@@ -82,7 +82,21 @@ authorized and revised terms. When the terms are met, the same transaction
 creates the Order and records its payment request. A Checkout can also record
 a refusal without an Order. Either committed decision lets the private
 `User.finishCartSubmission` continuation remove the matching pending batch
-while payment runs separately. User keeps the used submission ID so a later command cannot attach new quantities to an earlier Checkout.
+while payment runs separately. User keeps the used submission ID so a later
+command cannot attach new quantities to an earlier Checkout.
+
+User's recorded Marketplace deliveries follow the source command and operation
+positions. A lost reservation reply holds placement behind the original
+reservation. A lost placement reply keeps the batch pending until delivery
+recovers the original outcome. If Marketplace definitively refuses admission
+or execution fails before commit, `User.finishCartSubmission` retains the batch
+and saves its own command ID as `submissionFailureId`.
+
+The cart offers **Retry checkout** for a failed handoff. It stages
+`User.checkout` for the same cart and submission with that failure ID as
+`retryOf`. User consumes the ID and records placement with the stored batch in
+one transaction. Each new failure gets a new ID, so another device's retry
+against an earlier failure expires even if placement fails again.
 
 Marketplace history shows the signed-in shopper their synchronized Checkout
 decisions and Orders, including when the cart is empty or the browser is

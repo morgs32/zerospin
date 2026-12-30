@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 import {
   executeAggregateSessionCommand,
   makeSystemHarness,
@@ -8,15 +9,21 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
+import { vi } from 'vitest';
 
 import { addReleaseCartItemV2 } from '../src/zerospin/aggregates/user/contracts/addReleaseCartItemV2.ts';
 import { updateCartItemQuantityV1 } from '../src/zerospin/aggregates/user/contracts/updateCartItemQuantityV1.ts';
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
 import { userAggregateReleaseV3 } from '../src/zerospin/aggregates/user/userAggregateReleaseV3.ts';
 import { seeds } from '../src/zerospin/seeds.ts';
+import { expireReservationV1 } from '../src/zerospin/services/marketplace/ExpireReservationV1.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
+import { checkout as checkoutModel } from '../src/zerospin/services/marketplace/models/checkout/checkout.ts';
+import { checkoutV1 as marketplaceCheckoutV1 } from '../src/zerospin/services/marketplace/models/checkout/CheckoutV1.ts';
 import { productV1 } from '../src/zerospin/services/marketplace/models/product/ProductV1.ts';
+import { placeOrder } from '../src/zerospin/services/marketplace/PlaceOrderV1.ts';
 import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
+import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
 import { system } from '../src/zerospin/system.ts';
 
 import {
@@ -27,9 +34,11 @@ import {
   checkoutHarness,
   catalog,
   createProduct,
+  makeCheckoutHarness,
   marketplace,
   positions,
   product,
+  removePromotion,
   selection,
   shopper,
   user,
@@ -400,9 +409,11 @@ describe('Shopping checkout quantities', () => {
   const submission = {
     cartId: 'crt_one',
     submissionId: 'csb_shoes_and_socks',
-    items: [shoesLine, socksLine],
-    promotion: null,
-    maximumTotal: 3000,
+    attempt: {
+      items: [shoesLine, socksLine],
+      promotion: null,
+      maximumTotal: 3000,
+    },
   } as const;
 
   const cartLines = [
@@ -468,7 +479,10 @@ describe('Shopping checkout quantities', () => {
           ]),
         );
         expect(pending.submissions).toMatchObject([
-          { id: submission.submissionId, batch: { items: submission.items } },
+          {
+            id: submission.submissionId,
+            batch: { items: submission.attempt.items },
+          },
         ]);
         expect(pending.checkouts).toEqual([]);
         expect(pay).not.toHaveBeenCalled();
@@ -482,7 +496,7 @@ describe('Shopping checkout quantities', () => {
             userId: user.aggregateId,
             cartId: submission.cartId,
             submissionId: submission.submissionId,
-            items: submission.items,
+            items: submission.attempt.items,
             promotion: null,
             maximumTotal: 3000,
             state: 'placed',
@@ -520,12 +534,14 @@ describe('Shopping checkout quantities', () => {
           promotion: selection.promotion,
           reservationId: selection.reservationId,
         };
-        const first = { ...submission, items: [shoesLine], promotion };
+        const first = {
+          ...submission,
+          attempt: { ...submission.attempt, items: [shoesLine], promotion },
+        };
         const second = {
           ...submission,
           submissionId: 'csb_socks',
-          items: [socksLine],
-          promotion,
+          attempt: { ...submission.attempt, items: [socksLine], promotion },
         } as const;
         yield* push({ ...checkout, ...positions[4], payload: first });
         yield* push({ ...checkout, ...positions[5], payload: second });
@@ -540,8 +556,8 @@ describe('Shopping checkout quantities', () => {
         });
 
         expect((yield* read).submissions).toMatchObject([
-          { id: first.submissionId, batch: { items: first.items } },
-          { id: second.submissionId, batch: { items: second.items } },
+          { id: first.submissionId, batch: { items: first.attempt.items } },
+          { id: second.submissionId, batch: { items: second.attempt.items } },
         ]);
         yield* flush();
         const placed = yield* read;
@@ -553,12 +569,12 @@ describe('Shopping checkout quantities', () => {
           expect.arrayContaining([
             expect.objectContaining({
               submissionId: first.submissionId,
-              items: first.items,
+              items: first.attempt.items,
               total: 1000,
             }),
             expect.objectContaining({
               submissionId: second.submissionId,
-              items: second.items,
+              items: second.attempt.items,
               total: 500,
             }),
           ]),
@@ -581,13 +597,16 @@ describe('Shopping checkout quantities', () => {
             pushIndex: 7,
             payload: {
               ...first,
-              items: [
-                {
-                  cartItemId: 'cit_extra_socks',
-                  productId: socks.id,
-                  quantity: 1,
-                },
-              ],
+              attempt: {
+                ...first.attempt,
+                items: [
+                  {
+                    cartItemId: 'cit_extra_socks',
+                    productId: socks.id,
+                    quantity: 1,
+                  },
+                ],
+              },
             },
           }),
         );
@@ -597,6 +616,218 @@ describe('Shopping checkout quantities', () => {
         yield* flush();
         expect(yield* read).toEqual(placed);
         expect(pay).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  it.effect(
+    'retries only the latest failed handoff with the frozen batch',
+    () =>
+      Effect.gen(function* () {
+        // Exercise the real User commands against an authored Marketplace fixture
+        // that fails execution twice before it can commit a checkout decision.
+        const placements =
+          vi.fn<
+            (
+              payload: sdk.IInferCommandPayload<typeof placeOrder.payload>,
+            ) => void
+          >();
+        const placement = server.makeServiceContractExtension(placeOrder, {
+          models: {},
+          operations: {
+            createCheckout: marketplaceCheckoutV1.operations.create,
+          },
+          program: Effect.fn('test.placeOrder')(function* ({
+            commandId,
+            failures,
+            operations,
+            payload,
+          }) {
+            placements(payload);
+            if (placements.mock.calls.length <= 2) {
+              return yield* failures.duplicate.make({
+                message: 'Placement failed before commit.',
+              });
+            }
+            yield* operations.createCheckout({
+              resourceId: sdk.prefixId(checkoutModel, commandId),
+              attributes: {
+                ...payload,
+                decisionId: commandId,
+                state: 'refused',
+                refusalReason: 'product-unavailable',
+                pricedItems: [],
+                subtotal: null,
+                discount: null,
+                total: null,
+              },
+            });
+          }),
+        });
+        const recoverySystem = server.makeSystem({
+          name: system.name,
+          aggregates: system.aggregates,
+          services: {
+            marketplace: {
+              ...system.services.marketplace,
+              releases: {
+                1: server.makeService({
+                  definition: marketplaceServiceReleaseV1.definition,
+                  version: 1,
+                  layer: ShoppingProvidersLive,
+                  models: marketplaceServiceReleaseV1.models,
+                  actors: marketplaceServiceReleaseV1.actors,
+                  contracts: { expireReservation: expireReservationV1 },
+                  external: marketplaceServiceReleaseV1.external,
+                  extensions: { placeOrder: placement },
+                }),
+              },
+            },
+          },
+        });
+        const { push, flush, read, pay } =
+          yield* makeCheckoutHarness(recoverySystem);
+        yield* push({ ...addToCart, ...positions[1], payload: cartLines[0] });
+        yield* push({ ...addToCart, ...positions[2], payload: cartLines[1] });
+        yield* push({ ...applyPromotion, ...positions[3], payload: selection });
+        const frozen = {
+          ...submission,
+          attempt: {
+            ...submission.attempt,
+            maximumTotal: 1500,
+            promotion: {
+              promotion: selection.promotion,
+              reservationId: selection.reservationId,
+            },
+          },
+        };
+        yield* push({ ...checkout, ...positions[4], payload: frozen });
+        expect((yield* read).submissions).toMatchObject([
+          { batch: frozen.attempt, submissionFailureId: null },
+        ]);
+        yield* flush();
+        const first = yield* read;
+        const firstFailureId = first.submissions[0]?.submissionFailureId;
+        if (!firstFailureId)
+          throw new Error('Expected the first handoff failure ID.');
+        expect(first.checkouts).toEqual([]);
+        expect(first.orders).toEqual([]);
+        expect(first.reservations).toMatchObject([
+          { id: selection.reservationId, status: 'reserved' },
+        ]);
+        expect(placements).toHaveBeenCalledTimes(1);
+
+        const { cartId, submissionId } = submission;
+        const retryPayload = {
+          cartId,
+          submissionId,
+          attempt: { retryOf: firstFailureId },
+        };
+        for (const [index, change] of [
+          { cartId: 'crt_other' },
+          { submissionId: 'csb_unknown' },
+        ].entries()) {
+          const refused = yield* Effect.exit(
+            push({
+              ...checkout,
+              id: `cmd_wrong_submission_${index}`,
+              nodeId: 'node_wrong_submission',
+              sessionId: 'sesn_wrong_submission',
+              sessionIndex: index + 1,
+              pushIndex: index + 1,
+              payload: { ...retryPayload, ...change },
+            }),
+          );
+          expect(Exit.findErrorOption(refused)).toMatchObject({
+            value: { code: 'checkout-submission-retry-stale' },
+          });
+        }
+        yield* flush();
+        expect(yield* read).toEqual(first);
+        expect(placements).toHaveBeenCalledTimes(1);
+
+        const secondDevice = {
+          ...checkout,
+          id: 'cmd_second_device_retry',
+          nodeId: 'node_second_device',
+          sessionId: 'sesn_second_device',
+          sessionIndex: 1,
+          pushIndex: 1,
+          payload: retryPayload,
+        } as const;
+        yield* push({
+          ...removePromotion,
+          ...positions[5],
+          payload: { cartId },
+        });
+        yield* push({
+          ...addToCart,
+          ...positions[6],
+          payload: { ...cartLines[1], quantity: 1 },
+        });
+        yield* push({
+          ...checkout,
+          id: 'cmd_first_retry',
+          sessionIndex: 7,
+          pushIndex: 7,
+          payload: retryPayload,
+        });
+        expect((yield* read).submissions).toMatchObject([
+          { batch: frozen.attempt, submissionFailureId: null },
+        ]);
+        yield* flush();
+        const second = yield* read;
+        const secondFailureId = second.submissions[0]?.submissionFailureId;
+        if (!secondFailureId)
+          throw new Error('Expected the second handoff failure ID.');
+        expect(secondFailureId).not.toBe(firstFailureId);
+        expect(second.checkouts).toEqual([]);
+        expect(second.orders).toEqual([]);
+        expect(placements).toHaveBeenCalledTimes(2);
+
+        const stale = yield* Effect.exit(push(secondDevice));
+        expect(Exit.findErrorOption(stale)).toMatchObject({
+          value: { code: 'checkout-submission-retry-stale' },
+        });
+        yield* flush();
+        expect(yield* read).toEqual(second);
+        expect(placements).toHaveBeenCalledTimes(2);
+
+        yield* push({
+          ...checkout,
+          id: 'cmd_latest_retry',
+          sessionIndex: 8,
+          pushIndex: 8,
+          payload: {
+            cartId,
+            submissionId,
+            attempt: { retryOf: secondFailureId },
+          },
+        });
+        yield* flush();
+        const settled = yield* read;
+        expect(settled.submissions).toEqual([]);
+        expect(settled.carts).toMatchObject([
+          { promotion: null, items: [{ productId: socks.id, quantity: 1 }] },
+        ]);
+        expect(settled.checkouts).toMatchObject([
+          { submissionId, items: submission.attempt.items, state: 'refused' },
+        ]);
+        expect(settled.orders).toEqual([]);
+        expect(settled.reservations).toMatchObject([
+          { id: selection.reservationId, status: 'released' },
+        ]);
+        const placementInput = {
+          userId: user.aggregateId,
+          cartId,
+          submissionId,
+          ...frozen.attempt,
+        };
+        expect(placements.mock.calls).toEqual([
+          [placementInput],
+          [placementInput],
+          [placementInput],
+        ]);
+        expect(pay).not.toHaveBeenCalled();
       }),
   );
 
@@ -693,7 +924,10 @@ describe('Shopping checkout quantities', () => {
           push({
             ...checkout,
             ...positions[2],
-            payload: { ...submission, items: [shoesLine], ...change },
+            payload: {
+              ...submission,
+              attempt: { ...submission.attempt, items: [shoesLine], ...change },
+            },
           }),
         );
         expect(Exit.findErrorOption(refused)).toMatchObject({

@@ -10,29 +10,37 @@ export const finishCartSubmissionV1 = makeContinuation({
   version: 1,
   continues: placeOrder,
   models: {
-    cartSubmission: { model: cartSubmissionV1, fields: ['cartId', 'batch'] },
+    cartSubmission: {
+      model: cartSubmissionV1,
+      fields: ['cartId', 'batch', 'submissionFailureId'],
+    },
   },
-  operations: { completeCartSubmission: cartSubmissionV1.operations.update },
+  operations: { updateCartSubmission: cartSubmissionV1.operations.update },
   program: Effect.fn('finishCartSubmissionV1.program')(function* ({
     aggregateId,
+    commandId,
     payload,
     outcome,
     db,
     operations,
   }) {
-    if (outcome._tag !== 'Success' || payload.userId !== aggregateId) return;
-    const batch = yield* db.findFirst(cartSubmissionV1, {
+    if (payload.userId !== aggregateId) return;
+    const submission = yield* db.findFirst(cartSubmissionV1, {
       where: {
         id: { eq: payload.submissionId },
         cartId: { eq: payload.cartId },
+        submissionFailureId: { isNull: true },
       },
     });
-    if (batch?.batch) {
-      // Release the frozen batch while keeping its identity unavailable for new units.
-      yield* operations.completeCartSubmission({
-        resourceId: batch.id,
-        attributes: { batch: null },
-      });
-    }
+    if (!submission?.batch) return;
+
+    // Marketplace also commits a Checkout when it refuses the purchase.
+    yield* operations.updateCartSubmission({
+      resourceId: submission.id,
+      attributes:
+        outcome._tag === 'Success'
+          ? { batch: null }
+          : { submissionFailureId: commandId },
+    });
   }),
 });

@@ -1,8 +1,13 @@
-import { useLiveQuery, useSession } from '@zerospin/react';
+import {
+  stageAggregateSessionCommand,
+  useLiveQuery,
+  useSession,
+} from '@zerospin/react';
 
 import { CartItemQuantityControls } from './CartItemQuantityControls';
 import { CheckoutButton } from './CheckoutButton';
 import { PromotionControls } from './PromotionControls';
+import { Button } from './ui/button';
 
 import {
   Sidebar,
@@ -26,11 +31,19 @@ export function ShoppingCartSidebar() {
     session: shopperSession,
     query: db =>
       db.findMany(cartSubmissionV1, {
-        columns: { id: true },
+        columns: {
+          id: true,
+          cartId: true,
+          batch: true,
+          submissionFailureId: true,
+        },
         where: { batch: { isNotNull: true } },
       }),
   });
 
+  const awaitingCount = submissions.filter(
+    submission => submission.submissionFailureId === null,
+  ).length;
   const cartItems = cart?.items ?? [];
   const subtotal = cartItems.reduce(
     (total, item) => total + item.price * item.quantity,
@@ -70,6 +83,42 @@ export function ShoppingCartSidebar() {
             </div>
           )}
         </div>
+        {submissions.map(({ id, cartId, batch, submissionFailureId }) => {
+          if (batch === null || submissionFailureId === null) return null;
+          const quantity = batch.items.reduce(
+            (sum, item) => sum + item.quantity,
+            0,
+          );
+          return (
+            <div key={id} className="mx-3 space-y-2 rounded-md border p-3">
+              <p className="text-sm font-medium">
+                Marketplace didn’t record this checkout.
+              </p>
+              <p className="text-muted-foreground text-xs">
+                {quantity} {quantity === 1 ? 'item' : 'items'} · Up to{' '}
+                {formatPrice(batch.maximumTotal)}
+                {batch.promotion ? ' with the 50% promotion' : ''}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  stageAggregateSessionCommand({
+                    session: shopperSession,
+                    contractName: 'checkout',
+                    payload: {
+                      cartId,
+                      submissionId: id,
+                      attempt: { retryOf: submissionFailureId },
+                    },
+                  })
+                }
+              >
+                Retry checkout
+              </Button>
+            </div>
+          );
+        })}
       </SidebarContent>
       <SidebarFooter className="shrink-0 border-t border-sidebar-border p-4">
         {cartItems.length > 0 ? (
@@ -79,11 +128,11 @@ export function ShoppingCartSidebar() {
         ) : null}
         {cart && <PromotionControls cart={cart} />}
         <CheckoutButton cart={cart} subtotal={subtotal} />
-        {submissions.length > 0 ? (
+        {awaitingCount > 0 ? (
           <output className="text-sm">
-            {submissions.length === 1
+            {awaitingCount === 1
               ? 'Checkout awaiting Marketplace.'
-              : `${submissions.length} checkouts awaiting Marketplace.`}
+              : `${awaitingCount} checkouts awaiting Marketplace.`}
           </output>
         ) : null}
       </SidebarFooter>
