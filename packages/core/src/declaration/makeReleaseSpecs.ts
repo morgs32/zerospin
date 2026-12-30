@@ -16,6 +16,8 @@ import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
+import { executionContracts } from './assembleOwnerContracts.ts';
+
 type IAggregateSpecDeclaration = Pick<
   IAnyAggregateRelease,
   | 'api'
@@ -75,7 +77,7 @@ export function makeAggregateSpec(
       : { rebuildFrom: release.rebuildFrom.version }),
     models: projectSortedRecord(visibleModels(release), model => model.version),
     contracts: projectSortedRecord(
-      release.contracts,
+      executionContracts(release),
       contract => contract.version,
     ),
     external: projectSortedRecord(
@@ -109,7 +111,7 @@ export function makeServiceSpec(
       : { rebuildFrom: release.rebuildFrom.version }),
     models: projectSortedRecord(visibleModels(release), model => model.version),
     contracts: projectSortedRecord(
-      release.contracts,
+      executionContracts(release),
       contract => contract.version,
     ),
     external: projectSortedRecord(
@@ -187,7 +189,7 @@ function projectExtensions(
                 ),
               };
             }),
-            operations: projectOperationSpecs(extension.operations),
+            ...projectOperationSpecs(extension.operations),
           };
         }),
       };

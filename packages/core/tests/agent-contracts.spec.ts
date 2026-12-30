@@ -87,6 +87,7 @@ describe('Agent-only contracts', () => {
                   deliveryState: 'pending',
                   providerReference: null,
                   failureMessage: null,
+                  continuationCommandId: null,
                 },
               });
             }),
@@ -465,8 +466,7 @@ describe('Portable extension sources', () => {
   const continuation = { commandName: 'release', version: 1 };
   const external = {
     responseJsonSchema: {},
-    onSuccess: continuation,
-    onFailure: continuation,
+    continuation,
   };
 
   it('accepts an ordinary source', () => {
@@ -484,7 +484,7 @@ describe('Portable extension sources', () => {
   ])('rejects a $name in ReleaseSpec', ({ versions }) => {
     const invalid = { ...spec, contracts: { release: versions } };
     expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
-      /Extension source.*ordinary/,
+      'Extension source must match an exact ordinary contract in its owner release',
     );
   });
 
@@ -493,7 +493,7 @@ describe('Portable extension sources', () => {
     if (!('service' in invalid)) throw new Error('Expected a Service release');
     Reflect.set(invalid.service.contracts, 'release', 2);
     expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
-      /Extension source.*ordinary/,
+      'Extension source must match an exact ordinary contract in its owner release',
     );
   });
 });
@@ -538,7 +538,12 @@ describe('Agent-only owner declarations', () => {
   });
 
   const extensions = {
-    release: { sourceVersion: 2, models: {}, operations: [] },
+    release: {
+      sourceVersion: 2,
+      models: {},
+      operations: [],
+      commandOperations: {},
+    },
   };
   it('rejects an Agent-only extension source in SystemSpec', () => {
     const invalid = structuredClone(spec);
@@ -548,7 +553,7 @@ describe('Agent-only owner declarations', () => {
       extensions,
     );
     expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(invalid)).toThrow(
-      /Extension source.*ordinary/,
+      'Extension source must match an exact ordinary contract in its owner release',
     );
   });
 
@@ -557,7 +562,7 @@ describe('Agent-only owner declarations', () => {
     if (!('service' in invalid)) throw new Error('Expected a Service release');
     Reflect.set(invalid.service, 'extensions', extensions);
     expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
-      /Extension source.*ordinary/,
+      'Extension source must match an exact ordinary contract in its owner release',
     );
   });
 
@@ -580,8 +585,7 @@ describe('Agent-only owner declarations', () => {
       key: 'external',
       value: {
         responseJsonSchema: {},
-        onSuccess: continuation,
-        onFailure: continuation,
+        continuation,
       },
     },
   ])('rejects incompatible $key in ReleaseSpec', ({ key, value }) => {
@@ -743,6 +747,7 @@ it('requires a replacement program when a recorded operation is withdrawn', () =
           deliveryState: 'pending',
           providerReference: null,
           failureMessage: null,
+          continuationCommandId: null,
         },
       }),
   });

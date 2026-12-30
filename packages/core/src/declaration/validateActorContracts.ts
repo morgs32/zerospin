@@ -1,5 +1,6 @@
 import { mapValues } from 'es-toolkit';
 
+import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
 import { getOperationLeaves } from '../contracts/operationSchema.ts';
 import { assertReadProjection } from '../contracts/readProjection.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
@@ -41,13 +42,18 @@ export function validateContractModels(props: {
 /** Deferred work requires the exact external contract in the emitting release. */
 export function validateContractExternalOperations(props: {
   contracts: IAnyContracts;
+  external: IAnyContracts;
+  extensions: Readonly<Record<string, { operations: IOperationDefinitions }>>;
   context: string;
 }): void {
-  const { contracts, context } = props;
-  mapValues(contracts, contract => {
+  const { contracts, external, extensions, context } = props;
+  for (const contract of [
+    ...Object.values(contracts),
+    ...Object.values(extensions),
+  ]) {
     for (const leaf of getOperationLeaves(contract.operations)) {
       if (leaf.operationName !== 'external') continue;
-      const implementation = contracts[leaf.contractName];
+      const implementation = external[leaf.contractName];
       if (
         implementation === undefined ||
         implementation.version !== leaf.contractVersion ||
@@ -58,7 +64,7 @@ export function validateContractExternalOperations(props: {
         );
       }
     }
-  });
+  }
 }
 
 /** Check projected reads, and exact mutation models of public Actor contracts. */
@@ -78,6 +84,7 @@ export function validateActorContracts(props: {
       );
     }
     if (
+      contract.continues !== undefined ||
       contract.agentResource !== undefined ||
       contract.external !== undefined
     ) {

@@ -61,7 +61,6 @@ export function ownerReleaseFetch(
     bindings,
     getOwnerReleaseBindingName(release),
   );
-  // Only an absent binding permits the colocated continuation mapper.
   if (direct === undefined) return undefined;
   return isOwnerReleaseFetcher(direct) ? direct : null;
 }

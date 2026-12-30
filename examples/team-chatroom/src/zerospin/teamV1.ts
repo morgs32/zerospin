@@ -6,7 +6,6 @@ import * as Schema from 'effect/Schema';
 
 import { memberV1 } from './actors/memberV1.ts';
 import { copyAttachmentV1 } from './contracts/copyAttachmentV1.ts';
-import { finishAttachmentV1 } from './contracts/finishAttachmentV1.ts';
 import { membershipV1 } from './models/membershipV1.ts';
 import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
 import { messageV1 } from './models/messageV1.ts';
@@ -40,7 +39,6 @@ export const teamV1 = makeAggregate({
     member: memberV1,
   },
   external: { copyAttachment: copyAttachmentV1 },
-  contracts: { finishAttachment: finishAttachmentV1 },
   api: {
     welcomeAttachments: {
       input: Schema.Struct({

@@ -18,7 +18,6 @@ import type {
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import type { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import type { IInferContractCommands } from '@zerospin/core/contracts/InferCommands';
@@ -27,7 +26,6 @@ import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContract
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
-import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { type RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 import type {
@@ -57,6 +55,7 @@ import type { ISystem } from '@zerospin/core/system/types';
 import type { ISystemApi } from '@zerospin/core/systemApi/ISystemApi';
 import type { ISystemHarnessApi } from '@zerospin/core/testing/systemHarness/types';
 import type { IApiFailure } from '@zerospin/core/utils/getApi/getApi';
+import { ContractError } from '@zerospin/sdk';
 import { primitives } from '@zerospin/shapes';
 import type { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
 import * as Context from 'effect/Context';
@@ -68,7 +67,6 @@ import { assert, type Equals } from 'tsafe';
 import { userAggregateReleaseV1 } from '../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 import { type catalogSessionDefinition } from '../../../examples/shopping/src/zerospin/catalogSessionDefinition.ts';
 import { type promotionSessionDefinition } from '../../../examples/shopping/src/zerospin/promotionSessionDefinition.ts';
-import { applyComputerMoveV1 } from '../../../examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts';
 import { playExternalOMoveV1 } from '../../../examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts';
 import { aggregateRelease } from '../../../examples/tic-tac-toe/src/gameAggregateReleaseV1.ts';
 import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
@@ -76,12 +74,13 @@ import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
 import { ReceiptDelivery } from './fixtures/receipts/ReceiptDelivery.ts';
 import { receiptsServiceReleaseV1 } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
 import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
-import {
-  recordReceiptDelivery,
-  sendExternalReceiptV1,
-} from './fixtures/receipts/sendExternalReceiptV1.ts';
-import { completeLookupV1 } from './fixtures/service-api-dependencies/completeLookupV1.ts';
+import { sendExternalReceiptV1 } from './fixtures/receipts/sendExternalReceiptV1.ts';
 import { lookupUsernameV1 } from './fixtures/service-api-dependencies/lookupUsernameV1.ts';
+
+export {
+  continuationCommandExamples,
+  continuationExternalExamples,
+} from './continuation.typecheck.ts';
 
 class ReleasePolicy extends Context.Service<ReleasePolicy, boolean>()(
   'ReleasePolicy',
@@ -188,7 +187,6 @@ export function ownerReleaseLayerExamples() {
   const serviceRelease = {
     version: 1,
     models: { receipt: receiptV1 },
-    contracts: { recordReceiptDelivery },
     external: { sendExternalReceipt: sendExternalReceiptV1 },
   };
   const initial = makeService({
@@ -601,54 +599,6 @@ export function acceptedExternalContractExamples() {
   sendExternalReceipt.external.definition.externalOperation.make({
     payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
   });
-
-  const nextDefinition = defineAggregateExternalContract({
-    name: 'playExternalOMove',
-    version: 2,
-    payload: { ...playExternalOMoveV1.payload, reason: primitives.text() },
-    response: Schema.Struct({ square: Schema.Int }),
-  });
-  const next = makeExternalContract({
-    definition: nextDefinition,
-    request: ({ aggregateId, payload }) => {
-      assert<Equals<typeof aggregateId, string>>();
-      assert<Equals<typeof payload.reason, string>>();
-      return Effect.succeed({ square: 4 });
-    },
-    onSuccess: {
-      contract: applyComputerMoveV1,
-      payload: input => {
-        assert<Equals<keyof typeof input, 'payload' | 'response'>>();
-        assert<Equals<typeof input.response.square, number>>();
-        return {
-          id: input.payload.id,
-          board: input.payload.board,
-          square: input.response.square,
-          requestFailure: null,
-        };
-      },
-    },
-    onFailure: {
-      contract: applyComputerMoveV1,
-      payload: input => {
-        assert<Equals<keyof typeof input, 'payload' | 'failure'>>();
-        assert<Equals<typeof input.failure.code, 'external-request-failed'>>();
-        return {
-          id: input.payload.id,
-          board: input.payload.board,
-          square: null,
-          requestFailure: input.failure.message,
-        };
-      },
-    },
-  });
-  assert<Equals<typeof next.external.definition, typeof nextDefinition>>();
-  assert<
-    Equals<
-      Effect.Success<ReturnType<typeof next.external.request>>,
-      { readonly square: number }
-    >
-  >();
 }
 
 export function rejectedExternalContractExamples() {
@@ -671,20 +621,8 @@ export function rejectedExternalContractExamples() {
   });
   makeExternalContract({
     ...receipt,
-    onSuccess: {
-      contract: completeLookupV1,
-      // @ts-expect-error Even empty continuation payloads must be synchronous.
-      payload: () => Effect.succeed({}),
-    },
-    onFailure: { contract: completeLookupV1, payload: () => ({}) },
-  });
-  makeExternalContract({
-    ...receipt,
-    onSuccess: {
-      contract: recordReceiptDelivery,
-      // @ts-expect-error A builder must return the declared continuation payload.
-      payload: () => ({ receiptId: 'rcp_one' }),
-    },
+    // @ts-expect-error A continuation must continue the exact external definition.
+    continuation: lookup.continuation,
   });
 
   const playO = move.definition.externalOperation;
@@ -912,12 +850,8 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
     Equals<keyof typeof receipts.actors.system.contracts, 'requestReceipt'>
   >();
   assert<Equals<keyof typeof receipts.external, 'sendExternalReceipt'>>();
-  assert<
-    Equals<
-      keyof typeof receipts.contracts,
-      'requestReceipt' | 'sendExternalReceipt' | 'recordReceiptDelivery'
-    >
-  >();
+  // @ts-expect-error Only the exact external request can issue its continuation.
+  void receipts.contracts.recordReceiptDelivery;
   const request = {
     contractName: 'requestReceipt',
     payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
@@ -940,7 +874,7 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
   });
   api.executeServiceCommand(receipts, {
     ...request,
-    // @ts-expect-error Ordinary continuations also need a System grant.
+    // @ts-expect-error Private continuations have no System grant.
     contractName: 'recordReceiptDelivery',
   });
   // @ts-expect-error Completed grant maps are readonly.
@@ -987,99 +921,6 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
   });
 }
 
-/** Ordinary programs record async descriptions with family-safe complete payloads. */
-export function commandOperationExamples() {
-  const aggregate = {
-    aggregate: defineAggregate({ name: 'command-destination' }),
-    version: 1,
-  };
-  const service = {
-    service: defineService({ name: 'command-destination' }),
-    version: 1,
-  };
-  const child = { version: 1, payload: { value: primitives.text() } };
-  const aggregateContract = makeContract({
-    definition: defineAggregateContract('aggregateChild'),
-    ...child,
-  });
-  const serviceContract = makeContract({
-    definition: defineServiceContract('serviceChild'),
-    ...child,
-    result: Schema.NumberFromString,
-    program: () => Effect.succeed(1),
-  });
-  const aggregateCommand = makeCommandOperation({
-    destination: aggregate,
-    contract: aggregateContract,
-  });
-  const serviceCommand = makeCommandOperation({
-    destination: service,
-    contract: serviceContract,
-    onSuccess: {
-      contract: aggregateContract,
-      payload: Effect.fn('commandOperationExamples.onSuccess')(input => {
-        assert<Equals<keyof typeof input, 'payload' | 'success'>>();
-        assert<Equals<typeof input.success, number>>();
-        return Effect.succeed({ value: input.payload.value + input.success });
-      }),
-    },
-    onFailure: {
-      contract: aggregateContract,
-      payload: Effect.fn('commandOperationExamples.onFailure')(input => {
-        assert<Equals<keyof typeof input, 'payload' | 'failure'>>();
-        return Effect.succeed({
-          value: input.payload.value + input.failure.code,
-        });
-      }),
-    },
-  });
-  const payload = { value: 'complete' };
-  aggregateCommand.make({ aggregateId: 'instance', payload });
-  serviceCommand.make({ payload });
-  // @ts-expect-error Aggregate commands require an instance ID.
-  aggregateCommand.make({ payload });
-  // @ts-expect-error Service commands cannot name an Aggregate instance.
-  serviceCommand.make({ aggregateId: 'instance', payload });
-  // @ts-expect-error Destination payloads retain their exact shape.
-  serviceCommand.make({ payload: { value: 1 } });
-  // @ts-expect-error Aggregate destinations require Aggregate contracts.
-  makeCommandOperation({ destination: aggregate, contract: serviceContract });
-  // @ts-expect-error Service destinations require Service contracts.
-  makeCommandOperation({ destination: service, contract: aggregateContract });
-  makeContract({
-    definition: defineServiceContract('child'),
-    version: 1,
-    // @ts-expect-error No ordinary contract overload accepts authentication claims.
-    payload: {},
-    claims: Schema.Struct({ userId: Schema.String }),
-  });
-  makeCommandOperation({
-    destination: service,
-    // @ts-expect-error External implementations cannot be command destinations.
-    contract: sendExternalReceiptV1,
-  });
-  makeContract({
-    definition: defineAggregateContract('aggregateEmits'),
-    version: 1,
-    payload: {},
-    operations: {
-      aggregateCommand,
-      serviceCommand,
-      external: playExternalOMoveV1.external.definition.externalOperation,
-    },
-  });
-  makeContract({
-    definition: defineServiceContract('serviceEmits'),
-    version: 1,
-    payload: {},
-    operations: {
-      aggregateCommand,
-      serviceCommand,
-      external: sendExternalReceiptV1.external.definition.externalOperation,
-    },
-  });
-}
-
 /** Flat command variants preserve required submission fields. */
 export function flatCommandVariantExamples(
   command: IAggregateCommand,
@@ -1112,7 +953,7 @@ export function flatCommandVariantExamples(
     actorVersion: 1,
     claims: {},
   };
-  // @ts-expect-error External requests produce ordinary continuations.
+  // @ts-expect-error External requests cannot be invoked as ordinary commands.
   'external' satisfies IAggregateCommand['kind'];
   // @ts-expect-error Session commands require the complete Node tuple.
   actorInput satisfies IAggregateCommand;

@@ -86,10 +86,13 @@ Do not read “selection” as write authorization. Exposing a cart query does n
 
 Register Agent-only commands in the owner's `contracts` map. Ordinary contracts
 can also be granted through an authenticated Actor or `actors.system`. The owner combines these
-declarations with `external` into one execution inventory. Repeated references
+declarations with `external` and the continuations named by operations into
+one execution inventory. Repeated references
 to one canonical object coalesce. A command name must resolve to one contract
 version in that release. External implementations belong only in
-`external`. Session definitions and locks contain the selected Actor capabilities.
+`external`. The operation registers its private continuation implicitly.
+Do not list it in `contracts` or grant it to an Actor or Agent.
+Session definitions and locks contain the selected Actor capabilities.
 
 ## Actor subscriptions
 
@@ -265,19 +268,20 @@ for cancellation and rearming.
 
 ## Contract authoring
 
-| Export                                                              | Inputs                                                                                                                      | Result and use                                                                                                                           |
-| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `defineAggregateContract` / `defineServiceContract`                 | Command name string                                                                                                         | Canonical immutable definition in the concrete aggregate or service family                                                               |
-| `makeContract`                                                      | `{ definition, version, payload, models?, operations?, failures?, guard?, result?, program? }`                              | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
-| `upgradeContract`                                                   | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }`                       | New declaration and explicit Effect-returned payload conversion edge                                                                     |
-| `makeContract`                                                      | `{ definition, version, resource, models?, operations?, failures?, guard?, result?, program? }`                             | Claims-free Agent-only contract. The unversioned `defineModel` identity types `payload.resourceId`.                                      |
-| `upgradeContract`                                                   | `{ from, version, models?, operations?, failures?, guard?, result?, program? }`                                             | Inherits the resource and supplies identity payload adapters in both directions.                                                         |
-| `defineAggregateExternalContract` / `defineServiceExternalContract` | `{ name, version, payload, response }`                                                                                      | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                            |
-| `makeExternalContract`                                              | `{ definition, serviceApis?, request, onSuccess, onFailure }`                                                               | Backend provider request and ordinary continuation branches using the definition's codecs                                                |
-| `makeCommandOperation`                                              | `{ destination: { aggregate: definition, version } or { service: definition, version }, contract, onSuccess?, onFailure? }` | Browser-safe operation definition for an exact `system`-granted claims-free ordinary command                                             |
-| `db.findFirst`, `db.findFirstOrThrow`, `db.findMany`                | `model, options?`                                                                                                           | Scoped read Effects returning an optional row, a required row or an array. A missing required row fails with `sdk.RowNotFound.make()`.   |
-| `ZerospinSuccess.schema`                                            | `{ code, data: Schema }`                                                                                                    | Typed domain outcome codec; `.make({ data })` constructs its value                                                                       |
-| `makeAggregateContractExtension`, `makeServiceContractExtension`    | Exact ordinary Aggregate or Service contract and `{ models, operations, program }`                                          | Server-only behavior applied after the shared operations in the same transaction                                                         |
+| Export                                                              | Inputs                                                                                                             | Result and use                                                                                                                           |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `defineAggregateContract` / `defineServiceContract`                 | Command name string                                                                                                | Canonical immutable definition in the concrete aggregate or service family                                                               |
+| `makeContract`                                                      | `{ definition, version, payload, models?, operations?, failures?, guard?, result?, program? }`                     | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
+| `upgradeContract`                                                   | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }`              | New declaration and explicit Effect-returned payload conversion edge                                                                     |
+| `makeContract`                                                      | `{ definition, version, resource, models?, operations?, failures?, guard?, result?, program? }`                    | Claims-free Agent-only contract. The unversioned `defineModel` identity types `payload.resourceId`.                                      |
+| `upgradeContract`                                                   | `{ from, version, models?, operations?, failures?, guard?, result?, program? }`                                    | Inherits the resource and supplies identity payload adapters in both directions.                                                         |
+| `defineAggregateExternalContract` / `defineServiceExternalContract` | `{ name, version, payload, response }`                                                                             | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                            |
+| `makeContinuation`                                                  | `{ definition, version, continues, models, operations, failures?, program }`                                       | Server-only private contract. Receives the admitted `commandId` plus inferred `payload` and `outcome`.                                   |
+| `makeExternalContract`                                              | `{ definition, serviceApis?, request, continuation? }`                                                             | Backend provider request and optional private continuation for the exact pure definition                                                 |
+| `makeCommandOperation`                                              | `{ destination: { aggregate: definition, version } or { service: definition, version }, contract, continuation? }` | Operation for an exact `system`-granted ordinary command. Declare operations that import a continuation on the server.                   |
+| `db.findFirst`, `db.findFirstOrThrow`, `db.findMany`                | `model, options?`                                                                                                  | Scoped read Effects returning an optional row, a required row or an array. A missing required row fails with `sdk.RowNotFound.make()`.   |
+| `ZerospinSuccess.schema`                                            | `{ code, data: Schema }`                                                                                           | Typed domain outcome codec; `.make({ data })` constructs its value                                                                       |
+| `makeAggregateContractExtension`, `makeServiceContractExtension`    | Exact ordinary contract and `{ models, operations, program }`                                                      | Server-only behavior applied after the shared operations in the same transaction                                                         |
 
 `models` grants reads through explicitly selected fields, for example `{ item: { model: itemV1, fields: ['name'] } }`. The ID is always available; pass the declared model directly, for example `yield* db.findFirst(itemV1)` in a guard or program. Compatible later model versions can add unrelated fields without changing the contract. A named `operations` definition map grants exact version-specific mutation permission, for example `{ createItem: itemV1.operations.create }`. Omission supplies no recording methods. Ordinary programs may record model, command and same-family external operations. Browser staging validates the whole batch and applies only model operations; it allocates no destination IDs and invokes no transport or provider.
 
@@ -305,14 +309,35 @@ on the external implementation, then call
 System's registry. The accepted SystemSpec retains that dependency while the
 calling release can execute or recover.
 
-External backend implementations declare a provider `request` and
-`onSuccess` and `onFailure` branches. Each branch names an ordinary
-continuation contract and a synchronous payload mapper. The emitting release
-constructs the ordinary payload from the frozen request and the first retained
-observation. Register each branch's exact ordinary version in the emitting
-release's `contracts` inventory. The recorded operation and selected branch
-authorize the follow-up. Successor releases can keep an inventory entry for
-replay and use ordinary version adapters.
+**Private continuations**
+
+Import `makeContinuation` from `@zerospin/sdk/server`. Use the emitting family's
+`defineAggregateContract` or `defineServiceContract` for `definition`.
+`continues` must be the same object as the `contract` on `makeCommandOperation`
+or the pure `definition` on `makeExternalContract`. Each operation accepts
+one optional `continuation`. Its program receives the child's admitted
+`commandId`, the operation's frozen `payload` and its typed `outcome` directly,
+alongside `db`, `operations` and declared failures. The source declaration
+supplies the payload and result codecs.
+
+| `continues`         | `payload`                            | `outcome`                                                                                     |
+| ------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Ordinary command    | Full frozen outgoing command payload | `ICommandOutcome<S, F>` with recognized execution failures, or `{ _tag: 'AdmissionRefused' }` |
+| External definition | Full frozen request payload          | `IExternalOutcome<Response>` with the decoded response or `IExternalRequestFailure`           |
+
+Narrow `outcome._tag` before reading `outcome.success` or `outcome.failure`.
+Both command execution branches carry the original `finalizedAt`. An omitted
+command result is encoded as `null`. `AdmissionRefused` has no destination ID,
+position, diagnostic or `finalizedAt`. Both external branches carry
+`recordedAt: Date` and neither can produce `AdmissionRefused`.
+
+The continuation program returns a void Effect and may read and change local
+models only. Extensions belong on ordinary contracts and can declare the
+issuing operation. Keep executable continuations outside browser modules. A
+later release can withdraw the operation and retain the continuation for replay.
+See the [typed examples](/guides/server-and-external-work#send-an-ordinary-command-to-another-release).
+
+**Evaluation**
 
 Checked evaluation scopes reads, runs the guard, collects operations and validates
 the complete batch and result without applying writes. Optimistic staging and
@@ -363,7 +388,7 @@ Models expose canonical operation definitions with `.schema` and `.make`. Pure e
 
 Outside a program, `definition.make(props)` returns a lazy Effect producing the decoded operation. `definition.schema` encodes and decodes that complete operation, restoring its captured canonical model or contract reference. A contract's derived `operationsSchema` handles complete permitted batches. Portable identities and permission facts are independent of local map names.
 
-The source Chain logs an explicit terminal admission refusal with the source operation position, destination address and refusal code, then consumes its pending row. Transport errors, lost replies and admission capacity leave delivery pending. For executed commands, the source Chain retains the destination’s finalized outcome on `commandOperationOutbox` until it admits the continuation and deletes that row atomically. The branch payload Effect receives the frozen outgoing payload and the decoded success or recorded destination failure. Authors choose the business facts to preserve in the continuation payload.
+The source Chain saves `AdmissionRefused` only after verifying a refusal of the exact recorded operation. A bare error, missing declaration, lost reply, stale position or conflict leaves delivery pending. The source retries the same input and position. See [recorded delivery](/handbook/command-lifecycle#follow-a-result-or-a-recorded-command) for assignment recovery and atomic continuation admission.
 
 AggregateChain or ServiceChain retains a declared command failure as
 `outcome.failure` with `outcome._tag === 'Failure'`. Execution defects leave
@@ -373,7 +398,7 @@ the admitted command pending for recovery.
 
 An external operation definition captures the exact pure definition. The originating aggregate or service release must register a same-family backend implementation under `external`, consuming that same object. Its recording method accepts only `{ payload }`; it does not select another owner or release. A payload property named `aggregateId` does not establish framework scope. For another ordinary command in the same System, use `makeCommandOperation`. System composition and original preparation resolve its exact owner definition, release version and `system`-granted contract object; matching names grant no authority. See [external work](/handbook/external-work).
 
-In synchronous tab/server evaluation, suspension is refused and the owning savepoint rolls back. Provider calls belong in external requests. Escaping evaluation failure exposes no batch; retrying the complete evaluation starts a fresh collector. [Shopping's quotation continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) validates retained lines before recording authoritative pricing and payment work.
+In synchronous tab/server evaluation, suspension is refused and the owning savepoint rolls back. Provider calls belong in external requests. Escaping evaluation failure exposes no batch; retrying the complete evaluation starts a fresh collector. The [computer move continuation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts) checks the current board before recording a local update.
 
 ## System config and administrative commands
 
@@ -437,8 +462,8 @@ admission. Use a stable business ID to handle repetition safely.
 A finalized command yields `ICommandOutcome`. Inspect `outcome._tag` and read
 `outcome.success` or `outcome.failure`. Both branches carry the original
 `outcome.finalizedAt` as a `Date`. The call waits for
-external continuations and their external descendants, then returns the
-original outcome. An attachment can fail after a successful message send.
+evaluation of the external continuations named by the original operations,
+then returns the original outcome. An attachment can fail after a successful message send.
 Ordinary outgoing commands proceed independently. A disconnect ends the wait
 while admitted work continues. See [the server guide](/guides/server-and-external-work).
 
@@ -533,6 +558,7 @@ These type-only exports support application boundaries without hand-writing shap
 | `ISystemApi`                                                                             | Trusted release bindings for direct Actor commands and named reads                     |
 | `ISeedProgram`                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
 | `ICommandOutcome<S, F>`                                                                  | `IResult<S, F>` with the original `finalizedAt` on both branches                       |
+| `IExternalOutcome<Response>`, `IExternalRequestFailure`                                  | Provider response or request failure with `recordedAt` on the outcome                  |
 | `IBrowserCommand`                                                                        | Browser-selected command shape                                                         |
 | `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
 | `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`       | Corresponding shared-service capability types                                          |

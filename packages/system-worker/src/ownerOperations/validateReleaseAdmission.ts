@@ -14,6 +14,7 @@ import {
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import type { IContractRelease } from '@zerospin/core/contracts/types';
+import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -122,7 +123,10 @@ export const validateNativeAggregateAdmission = Effect.fn(
     });
     return;
   }
-  const contract = release?.contracts[command.commandName];
+  const contract = release && executionContracts(release)[command.commandName];
+  if (contract?.continues !== undefined) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
   if (
     contract === undefined ||
     contract.version !== command.contractVersion ||
@@ -179,7 +183,10 @@ export const validateNativeServiceAdmission = Effect.fn(
     });
     return;
   }
-  const contract = release?.contracts[command.commandName];
+  const contract = release && executionContracts(release)[command.commandName];
+  if (contract?.continues !== undefined) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
   if (!matchesAgentInvocation(command, contract?.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }

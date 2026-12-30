@@ -1,5 +1,5 @@
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
-import * as Schema from 'effect/Schema';
+import * as Effect from 'effect/Effect';
 
 import { requestAggregateExternalProbe } from './aggregateExternalProbeControls.ts';
 import { probeAggregateReservationWorkDefinitionV2 } from './probeAggregateReservationWorkDefinitionV2.ts';
@@ -8,24 +8,8 @@ import { recordVersionedAggregateProbeV1 } from './recordVersionedAggregateProbe
 export const probeAggregateReservationWorkV2 = makeExternalContract({
   definition: probeAggregateReservationWorkDefinitionV2,
   request: ({ aggregateId, payload }) =>
-    requestAggregateExternalProbe(2, aggregateId, payload),
-  onSuccess: {
-    contract: recordVersionedAggregateProbeV1,
-    payload: ({ payload, response }) => {
-      const observation = Schema.decodeUnknownSync(
-        Schema.Struct({ providerVersion: Schema.Number }),
-      )(response);
-      return {
-        reservationId: payload.reservationId,
-        observation: `provider ${observation.providerVersion}`,
-      };
-    },
-  },
-  onFailure: {
-    contract: recordVersionedAggregateProbeV1,
-    payload: ({ payload, failure }) => ({
-      reservationId: payload.reservationId,
-      observation: failure.code,
-    }),
-  },
+    requestAggregateExternalProbe(aggregateId, payload).pipe(
+      Effect.as({ providerVersion: 2, reservationId: payload.reservationId }),
+    ),
+  continuation: recordVersionedAggregateProbeV1,
 });

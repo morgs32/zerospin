@@ -13,6 +13,10 @@ export const receiptV1 = makeModel({
     deliveryState: primitives.enum({ values: ['pending', 'sent', 'failed'] }),
     providerReference: primitives.text({ nullable: true }),
     failureMessage: primitives.text({ nullable: true }),
+    continuationCommandId: primitives.id({
+      abbreviation: 'cmd',
+      nullable: true,
+    }),
   },
   indexes: [],
 });

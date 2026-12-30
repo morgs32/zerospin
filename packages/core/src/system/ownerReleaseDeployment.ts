@@ -6,9 +6,9 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** The retained publisher declarations and pending selection baselines must agree before enrollment. */
+/** Verify selection baselines and durable continuation settlements before enrollment. */
 export const SYSTEM_WORKER_STORAGE_LAYOUT =
-  'aggregate-recovery-v2-flat-outcome-v1-selection-v1';
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,
@@ -26,7 +26,6 @@ export const VERIFY_OWNER_RELEASE_BINDING_PATH =
 export const PREPARE_AGGREGATE_REPLAY_PATH =
   '/__zerospin/prepare-aggregate-replay';
 export const PREPARE_SERVICE_REPLAY_PATH = '/__zerospin/prepare-service-replay';
-
 export const RUN_OWNER_OPERATION_PATH = '/__zerospin/run-owner-operation';
 
 export const OwnerReleaseSchema = Schema.Union([

@@ -7,7 +7,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IInferCommandPayload } from '../../models/types.ts';
-import { makeCommandPayloadCodec } from '../makeCommandPayloadCodec.ts';
+import type {
+  IContinuationInput,
+  IContinuationRelease,
+} from '../continuation.ts';
+import { commandPayloadCodec } from '../makeCommandPayloadCodec.ts';
 import type { IPayloadHistory } from '../payloadHistory.ts';
 import type { IContractRelease } from '../types.ts';
 
@@ -24,7 +28,9 @@ export function decodeAndAdaptPayload<CONTRACT extends IContractRelease>(
     };
   },
 ): Effect.Effect<
-  IInferCommandPayload<CONTRACT['payload']>,
+  CONTRACT extends IContinuationRelease
+    ? IContinuationInput<CONTRACT['continues']>
+    : IInferCommandPayload<CONTRACT['payload']>,
   | IZerospinError<
       | 'contract-command-name-mismatch'
       | 'contract-payload-version-unsupported'
@@ -46,7 +52,7 @@ export function decodeAndAdaptPayload(
   const { command, history } = props;
   return Effect.fn('contracts.decodeAndAdaptPayload')(function* () {
     const { commandName, version } = contract;
-    const payloadJsonSchema = makeCommandPayloadCodec(contract.payload);
+    const payloadJsonSchema = commandPayloadCodec(contract);
 
     if (command.commandName !== commandName) {
       return yield* Effect.fail(

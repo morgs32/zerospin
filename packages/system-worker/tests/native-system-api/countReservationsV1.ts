@@ -14,9 +14,5 @@ export const countReservationsV1 = makeExternalContract({
     serviceApis.reservations
       .countReservations('all')
       .pipe(Effect.map(result => result.count)),
-  onSuccess: {
-    contract: completeCountV1,
-    payload: ({ response }) => ({ count: response }),
-  },
-  onFailure: { contract: completeCountV1, payload: () => ({ count: -1 }) },
+  continuation: completeCountV1,
 });

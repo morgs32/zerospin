@@ -107,8 +107,8 @@ const work = {
 const observation = {
   commandName: 'recordReservationObservation',
   payload: JSON.stringify({
-    reservationId: 'rsv_replay',
-    observation: 'Success',
+    payload: { reservationId: 'rsv_replay' },
+    outcome: { _tag: 'Success', success: null, recordedAt: new Date(1000) },
   }),
 };
 
@@ -121,19 +121,20 @@ const program = {
   payload: JSON.stringify({ ...reservationInput, expiresAt: -2 }),
 };
 it.each([
-  ['missing local contract', work, unsupportedContract],
-  ['missing local Actor grant', actor, unsupportedContract],
   [
-    'disconnected lineage',
+    'missing local contract',
     {
-      ...observation,
-      kind: 'continuation',
-      origin: 'external',
-      branch: 'onSuccess',
-      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+      kind: 'agent',
+      agentName: 'expiry',
+      agentVersion: 1,
+      pushIndex: 1,
+      commandName: 'observeReservationExpiry',
+      payload: JSON.stringify({ resourceId: 'rsv_replay', dueAt: 60_000 }),
     },
     unsupportedContract,
   ],
+  ['missing local Actor grant', actor, unsupportedContract],
+  ['disconnected lineage', work, unsupportedContract],
   ['guard', guard, { ...createRefused, message: 'Guard refused replay' }],
   [
     'program',
@@ -231,15 +232,16 @@ it.each([
   ['bad payload', { ...work, payload: '{' }, 'decode-command-payload-failed'],
   ['external contract', external, 'external-contract-kind-mismatch'],
   [
-    'missing mapper failure',
+    'continuation at its own source position',
     {
+      ...observation,
+      serviceIndex: 1,
       kind: 'continuation',
       origin: 'external',
-      branch: 'onSuccess',
-      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
-      payload: null,
+      sourceIndex: 1,
+      operationIndex: 0,
     },
-    'service-command-payload-failure-missing',
+    'service-input-invalid',
   ],
   ['Actor name', { ...actor, actorName: 'unknown' }, invalidActor],
   ['Actor version', { ...actor, actorVersion: 99 }, invalidActor],
@@ -252,7 +254,12 @@ it.each([
   ['excess claims', excess, invalidClaims],
   ['absent prepared claims', actor, invalidPrepared, prepared],
   ['unexpected prepared claims', {}, invalidPrepared, forged],
-  ['unsupported with no receiver', work, invalidPrepared, unsupported],
+  [
+    'unsupported with no receiver',
+    { ...actor, ...work },
+    invalidPrepared,
+    unsupported,
+  ],
   [
     'unsupported at equal version',
     { contractVersion: 2 },
@@ -264,15 +271,18 @@ it.each([
   'rejects replay before publication (%s)',
   async (...[_, change, code, preparedReplayInput]) => {
     await runInDurableObject(await openRepo(2), async instance => {
+      const replay = {
+        key: instance.key,
+        commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+        serviceRelease: reservationsV2,
+        mode: 'replay',
+        retainedCommand: null,
+      } as const;
       const before = readMaterialization(instance);
       const exit = await runtime.runPromise(
         materializeCommandTx(instance.db, {
-          key: instance.key,
-          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
-          serviceRelease: reservationsV2,
+          ...replay,
           row: { ...command, ...change },
-          mode: 'replay',
-          retainedCommand: null,
           preparedReplayInput,
         }).pipe(Effect.exit),
       );
@@ -286,6 +296,53 @@ it.each([
     });
   },
 );
+
+it('rejects a fabricated command refusal in an external continuation without advancing past its parent', async () => {
+  await runInDurableObject(await openRepo(2), async instance => {
+    const replay = {
+      key: instance.key,
+      commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+      serviceRelease: reservationsV2,
+      mode: 'replay',
+      retainedCommand: null,
+    } as const;
+    await runtime.runPromise(
+      materializeCommandTx(instance.db, { ...replay, row: command }),
+    );
+    const before = readMaterialization(instance);
+    const exit = await runtime.runPromise(
+      Effect.exit(
+        materializeCommandTx(instance.db, {
+          ...replay,
+          row: {
+            ...command,
+            ...observation,
+            kind: 'continuation',
+            origin: 'external',
+            id: 'cmd_child',
+            serviceIndex: 2,
+            sourceIndex: 1,
+            operationIndex: 0,
+            payload: JSON.stringify({
+              payload: { reservationId: 'rsv_replay' },
+              outcome: { _tag: 'AdmissionRefused' },
+            }),
+          },
+        }),
+      ),
+    );
+    expect(exit).toMatchObject({
+      _tag: 'Failure',
+      cause: {
+        reasons: [
+          { _tag: 'Fail', error: { code: 'decode-command-payload-failed' } },
+        ],
+      },
+    });
+    expect(readMaterialization(instance)).toEqual(before);
+    expect(recordReservationWorkRequests).toEqual([]);
+  });
+});
 
 it('rejects an original addressed to another release without committing', async () => {
   await runInDurableObject(await openRepo(2), async instance => {

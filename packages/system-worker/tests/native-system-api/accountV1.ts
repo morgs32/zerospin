@@ -6,15 +6,18 @@ import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 
 import { accountSystemActorV1 } from './accountSystemActorV1.ts';
-import { completeCountV1 } from './completeCountV1.ts';
 import { countReservationsV1 } from './countReservationsV1.ts';
 import { holderV1 } from './holderV1.ts';
+import { reservationCountV1 } from './reservationCountV1.ts';
 import { viewerV1 } from './viewerV1.ts';
 
 export const accountV1 = makeAggregate({
   definition: accountAggregate,
   version: 1,
-  models: { agentReservation: agentReservationV1 },
+  models: {
+    agentReservation: agentReservationV1,
+    reservationCount: reservationCountV1,
+  },
   api: {
     accountSummary: {
       input: Schema.Void,
@@ -37,6 +40,5 @@ export const accountV1 = makeAggregate({
     holder: holderV1,
   },
 
-  contracts: { completeCount: completeCountV1 },
   external: { countReservations: countReservationsV1 },
 });

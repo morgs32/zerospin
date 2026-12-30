@@ -5,10 +5,10 @@ import type { IModel } from '../models/types.ts';
 
 import type { IAggregateExternalOperation } from './aggregateExternalOperation.ts';
 import type {
-  ICommandContinuationBranches,
   ICommandDestination,
   ICommandOperation,
 } from './commandOperation.ts';
+import type { IContinuationRelease } from './continuation.ts';
 import type { IPayloadFieldDescriptor } from './make/constructContractRelease.ts';
 import type { IServiceExternalOperation } from './serviceExternalOperation.ts';
 import type {
@@ -28,12 +28,13 @@ export type ICommandOperationBinding<
   CONTRACT extends IAggregateContractRelease | IServiceContractRelease =
     | IAggregateContractRelease
     | IServiceContractRelease,
+  CONTINUATION extends IContinuationRelease = IContinuationRelease,
 > = Readonly<{
   operationName: 'command';
   destination: DESTINATION;
   contract: CONTRACT;
-}> &
-  ICommandContinuationBranches;
+  continuation?: CONTINUATION;
+}>;
 export type IExternalOperationBinding<
   FAMILY extends 'aggregate' | 'service' = 'aggregate' | 'service',
 > = Readonly<{
@@ -73,6 +74,12 @@ export type IAnyOperationDefinition<
 export interface IOperationDefinitions {
   readonly [name: string]: IAnyOperationDefinition;
 }
+export type ILocalOperations = Readonly<
+  Record<
+    string,
+    IAnyOperationDefinition<IAnyOperation> & IModelOperationBinding
+  >
+>;
 export type IAggregateOperationDefinitions = Readonly<
   Record<
     string,
@@ -117,25 +124,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function hasName(value: unknown): boolean {
-  return isRecord(value) && typeof value.name === 'string';
-}
-
-function isCommandDestination(value: unknown): boolean {
-  if (!isRecord(value) || typeof value.version !== 'number') return false;
-  const aggregate = hasName(value.aggregate);
-  const service = hasName(value.service);
-  return aggregate !== service;
-}
-
-function isCommandContract(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    typeof value.commandName === 'string' &&
-    typeof value.version === 'number' &&
-    isRecord(value.payload)
-  );
-}
+// A copied binding could attach a different continuation to a maker that still
+// records the original operation. Only the factory can bind these together.
+const outgoingOperations = new WeakSet<object>();
 
 function isOperationModel(value: unknown): boolean {
   return (
@@ -154,27 +145,13 @@ export function isOperationDefinition(
     !Schema.isSchema(value.schema) ||
     !('make' in value) ||
     typeof value.make !== 'function'
-  )
+  ) {
     return false;
+  }
   if (!('operationName' in value)) return false;
-  if (value.operationName === 'command')
-    return (
-      'destination' in value &&
-      isCommandDestination(value.destination) &&
-      'contract' in value &&
-      isCommandContract(value.contract)
-    );
-  if (value.operationName === 'external')
-    return (
-      'contractName' in value &&
-      typeof value.contractName === 'string' &&
-      'contractVersion' in value &&
-      typeof value.contractVersion === 'number' &&
-      'payload' in value &&
-      isRecord(value.payload) &&
-      'family' in value &&
-      (value.family === 'aggregate' || value.family === 'service')
-    );
+  if (value.operationName === 'command' || value.operationName === 'external') {
+    return outgoingOperations.has(value);
+  }
   return (
     (value.operationName === 'create' ||
       value.operationName === 'update' ||
@@ -201,5 +178,8 @@ export function makeOperationDefinition<
     schema: Schema.Codec<OPERATION, ENCODED>;
     make: (props: PROPS) => Effect.Effect<OPERATION, ERROR, SERVICES>;
   }> {
-  return { ...binding, schema, make };
+  const definition = { ...binding, schema, make };
+  Object.freeze(definition);
+  outgoingOperations.add(definition);
+  return definition;
 }

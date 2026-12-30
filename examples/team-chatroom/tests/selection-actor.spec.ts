@@ -409,9 +409,10 @@ describe('Team invitation subscription', () => {
       spec.services.users?.contractVersions.refreshInvitations?.[1];
     assert(refresh);
     const decode = Schema.decodeUnknownSync(SystemSpecSchema);
+    const commandOperations = refresh.commandOperations;
     Object.assign(refresh, {
-      operations: [
-        {
+      commandOperations: {
+        invokeSubscription: {
           operationName: 'command',
           family: 'service',
           destinationName: 'users',
@@ -420,12 +421,13 @@ describe('Team invitation subscription', () => {
           contractVersion: 1,
           payloadJsonSchema: {},
         },
-      ],
+      },
     });
     expect(() => decode(spec)).toThrow(
       'Command operations cannot invoke a subscription',
     );
     Object.assign(refresh, {
+      commandOperations,
       operations: [
         {
           operationName: 'delete',

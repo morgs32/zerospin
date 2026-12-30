@@ -31,7 +31,6 @@ const delivery = {
   delivery: {
     sourceIndex: 7,
     operationIndex: 2,
-    destinationOutcome: null,
     command: {
       type: 'service',
       command: {

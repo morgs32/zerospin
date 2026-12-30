@@ -1,5 +1,4 @@
 /* oxlint-disable typescript/no-explicit-any -- Effect Schema encoded types are invariant. */
-import { PublicFailureSchema } from '@zerospin/error';
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
@@ -113,7 +112,6 @@ export const AgentCommandSchema = Schema.Struct({
 });
 export const continuationFields = {
   kind: Schema.Literal('continuation'),
-  branch: Schema.Literals(['onSuccess', 'onFailure']),
 };
 export const OperationDeclarationSchema = Schema.Struct({
   commandName: Schema.NonEmptyString,
@@ -131,7 +129,7 @@ const ExternalContinuationSchema = Schema.Struct({
   ...commandFields,
   ...continuationFields,
   origin: Schema.Literal('external'),
-  externalOrigin: ExternalOperationPositionSchema,
+  ...operationPosition,
 });
 
 /** The Chain assigns canonical IDs and stamps the origin from the admitting path. */
@@ -207,21 +205,6 @@ export const RecordedAggregateAdmissionSchema = Schema.Struct({
   ...aggregateFields,
   ...encoded,
 });
-/** Only a failed continuation mapper may leave the retained payload absent. */
-export const RetainedAggregateCommandSchema = Schema.Union([
-  ...EncodedAggregateCommandSchema.members,
-  Schema.Struct({
-    ...CommandContinuationSchema.fields,
-    ...aggregateFields,
-    payload: Schema.Null,
-  }),
-  Schema.Struct({
-    ...ExternalContinuationSchema.fields,
-    ...aggregateFields,
-    payload: Schema.Null,
-  }),
-]);
-
 export const UnknownServiceCommandSchema = CommandSchema.mapMembers(
   Tuple.map(Schema.fieldsAssign(serviceFields)),
 ) satisfies Schema.Codec<IServiceCommand, any>;
@@ -265,20 +248,6 @@ export const RecordedServiceAdmissionSchema = Schema.Struct({
   ...serviceFields,
   ...encoded,
 });
-/** Only a failed continuation mapper may leave the retained payload absent. */
-export const RetainedServiceCommandSchema = Schema.Union([
-  ...EncodedServiceCommandSchema.members,
-  Schema.Struct({
-    ...CommandContinuationSchema.fields,
-    ...serviceFields,
-    payload: Schema.Null,
-  }),
-  Schema.Struct({
-    ...ExternalContinuationSchema.fields,
-    ...serviceFields,
-    payload: Schema.Null,
-  }),
-]);
 /** Session drafts precede Node allocation and are not submitted Actor commands. */
 export const EncodedAggregateSessionSubmissionSchema = Schema.Struct(
   Struct.omit(EncodedActorAggregateCommandSchema.fields, [
@@ -310,38 +279,49 @@ const LowercaseSha256Schema = Schema.String.check(
 );
 const admittedResults = {
   actorAccess: Schema.optionalKey(ActorAccessSchema),
-  payloadFailure: Schema.optionalKey(PublicFailureSchema),
   outcome: Schema.NullOr(CommandOutcomeSchema),
 };
+export const serviceContinuationPosition = Schema.makeFilter(
+  (command: typeof CommandSchema.Type & { serviceIndex: number }) =>
+    command.kind !== 'continuation' ||
+    command.sourceIndex < command.serviceIndex ||
+    'A Service continuation must follow the command that emitted its operation',
+);
+export const aggregateContinuationPosition = Schema.makeFilter(
+  (command: typeof CommandSchema.Type & { aggregateIndex: number }) =>
+    command.kind !== 'continuation' ||
+    command.sourceIndex < command.aggregateIndex ||
+    'An Aggregate continuation must follow the command that emitted its operation',
+);
 export const AdmittedServiceCommandSchema =
-  RetainedServiceCommandSchema.mapMembers(
+  EncodedServiceCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
         ...admittedResults,
         serviceIndex: positiveIndexSchema,
       }),
     ),
-  );
+  ).check(serviceContinuationPosition);
 export const AdmittedAggregateCommandSchema =
-  RetainedAggregateCommandSchema.mapMembers(
+  EncodedAggregateCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
         ...admittedResults,
         aggregateIndex: positiveIndexSchema,
       }),
     ),
-  );
+  ).check(aggregateContinuationPosition);
 const disposition = {
   dispositionChainHash: Schema.NullOr(LowercaseSha256Schema),
 };
 export const ServiceChainedCommandSchema =
   AdmittedServiceCommandSchema.mapMembers(
     Tuple.map(Schema.fieldsAssign(disposition)),
-  );
+  ).check(serviceContinuationPosition);
 export const AggregateChainedCommandSchema =
   AdmittedAggregateCommandSchema.mapMembers(
     Tuple.map(Schema.fieldsAssign(disposition)),
-  );
+  ).check(aggregateContinuationPosition);
 
 /** Nodes supply producer coordinates. Only the Chain can label the admitted origin. */
 export const AggregateNodePushSchema = Schema.Struct(

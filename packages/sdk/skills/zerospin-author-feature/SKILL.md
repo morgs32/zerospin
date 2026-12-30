@@ -95,7 +95,9 @@ pending work or continuation history in application models.
    `outcome._tag` for a failure before completing open.
    Assemble owners with `makeAggregate` or `makeService`, then register them in
    `makeSystem`. Preserve the deployed `systemId`. Keep authentication, Actor
-   guards, providers and continuation implementations on the backend.
+   guards, providers and external continuations on the backend. A shared
+   `makeCommandOperation` imports its exact continuation, so keep that
+   declaration browser-safe or declare the operation in a server extension.
    Shared programs run on selected rows for every Actor, including `system`.
    Authorize any additional canonical effects of a server-only extension
    in the Actor guard.
@@ -134,8 +136,9 @@ the owner.
 Use an Agent when a committed owner row determines when to request work.
 Define an Agent-only contract with `sdk.makeContract`. Pass the unversioned `defineModel`
 identity as `resource`. Register the exact contract in the owner release’s
-`contracts` map. Only a schedule can grant fresh invocation. Keep Actor,
-System and continuation contracts ordinary.
+`contracts` map. Only a schedule can grant fresh invocation. Keep Actor and
+System contracts ordinary. A private `makeContinuation` belongs to its
+recorded operation and can only change local models.
 
 Bind the Agent to the exact registered Aggregate or Service release. Import
 the contract and versioned model as values. For example, schedule expiry

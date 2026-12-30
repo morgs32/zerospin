@@ -227,15 +227,20 @@ export function makeInvocationRunner<
         externalOutcome = row.externalOutcome;
       }
 
-      // 3 — If mapping is interrupted, rebuild from the recorded outcome. Once
-      // stored, every admission attempt must send exactly this submission.
-      const mapped = await runWorkerPromise(
+      // 3 — Freeze the private input from the durable provider observation.
+      // An interrupted append retries the same submission.
+      const continuation = await runWorkerPromise(
         provideReleaseLayer(
           release,
           buildExternalContinuation(release, { ...work, externalOutcome }),
         ),
       );
-      const { failure, ...continuation } = mapped;
+      if (continuation === null) {
+        db.delete(invocationDbConfig.schema.externalInvocations)
+          .where(position)
+          .run();
+        return;
+      }
       const parent =
         'parentServiceIndex' in work
           ? { parentServiceIndex: work.parentServiceIndex }
@@ -249,10 +254,7 @@ export function makeInvocationRunner<
           ...continuation,
           kind: 'continuation',
           origin: 'external',
-          branch:
-            externalOutcome._tag === 'Success' ? 'onSuccess' : 'onFailure',
         },
-        failure,
       });
       db.update(invocationDbConfig.schema.externalInvocations)
         .set({

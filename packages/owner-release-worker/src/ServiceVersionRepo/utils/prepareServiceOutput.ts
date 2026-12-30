@@ -1,3 +1,4 @@
+import { continuationRef } from '@zerospin/core/contracts/commandOperation';
 import { isServiceExternalContractDefinition } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { prepareCommandOperation } from '@zerospin/core/contracts/prepareCommandOperation';
 import type { IContractOutput } from '@zerospin/core/contracts/types';
@@ -25,6 +26,15 @@ export const prepareServiceOutput = makeFn(
   const output = [];
   for (const [index, operation] of operations.entries()) {
     const operationIndex = (extensionStartIndex ?? 0) + index;
+    if (
+      command.kind === 'continuation' &&
+      (operation.operationName === 'command' ||
+        operation.operationName === 'external')
+    ) {
+      return yield* makeZerospinError(
+        'command-continuation-outgoing-work-forbidden',
+      );
+    }
     if (operation.operationName === 'command') {
       if (mode === 'replay') continue;
       const recordedCommand = yield* prepareCommandOperation({
@@ -40,6 +50,7 @@ export const prepareServiceOutput = makeFn(
       output.push({
         kind: 'command' as const,
         command: recordedCommand,
+        ...continuationRef(operation.continuation),
         operationIndex,
       });
       continue;

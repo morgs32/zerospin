@@ -58,9 +58,10 @@ changing `system.ts`.
    program that passes the previous model to `db.findFirst` or another read.
    The program receives the executing release’s recording operations. Define each external request version with its exact pure
    definition and backend implementation. Rebind the emitted descriptor and
-   release registration together. Its emitting release uses the retained
-   observation to build an ordinary command. Use ordinary payload adapters
-   when that continuation contract changes.
+   release registration together. Bind a private continuation's `continues`
+   to the exact command or pure external definition. Keep the implementation
+   for replay after withdrawing the operation. A new source binding needs a
+   distinct continuation name if the release retains the previous one.
    A command descriptor pins an owner definition, release version and ordinary
    contract object; update all three registrations together when that binding
    changes.

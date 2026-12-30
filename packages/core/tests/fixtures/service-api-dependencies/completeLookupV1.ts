@@ -1,8 +1,14 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
+import { Effect } from 'effect';
 
-export const completeLookupV1 = makeContract({
+import { lookupUsernameDefinition } from './lookupUsernameDefinition.ts';
+
+export const completeLookupV1 = makeContinuation({
   definition: defineServiceContract('completeLookup'),
   version: 1,
-  payload: {},
+  continues: lookupUsernameDefinition,
+  models: {},
+  operations: {},
+  program: () => Effect.void,
 });

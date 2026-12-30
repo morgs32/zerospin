@@ -10,20 +10,5 @@ export const playExternalOMoveV1 = makeExternalContract({
   definition: playExternalOMoveDefinitionV1,
   request: ({ aggregateId, payload }) =>
     ChooseComputerMove.use(choose => choose(payload.board, aggregateId)),
-  onSuccess: {
-    contract: applyComputerMoveV1,
-    payload: ({ payload, response }) => ({
-      ...payload,
-      square: response,
-      requestFailure: null,
-    }),
-  },
-  onFailure: {
-    contract: applyComputerMoveV1,
-    payload: ({ payload, failure }) => ({
-      ...payload,
-      square: null,
-      requestFailure: failure.message,
-    }),
-  },
+  continuation: applyComputerMoveV1,
 });

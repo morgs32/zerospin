@@ -20,7 +20,12 @@ import type {
   IGrantedContracts,
   IUnscheduledGrants,
 } from '../../contracts/types.ts';
-import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
+import {
+  assembleOwnerContracts,
+  executionContracts,
+  type IActorGrants,
+  type IExplicitContracts,
+} from '../../declaration/assembleOwnerContracts.ts';
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   patchRecord,
@@ -51,7 +56,6 @@ import {
   type IReleaseContracts,
 } from '../../declaration/upgradeRelease.ts';
 import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
-import { validateReleaseContinuations } from '../../declaration/validateReleaseContinuations.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import {
   OwnerReleaseLayerSchema,
@@ -156,7 +160,7 @@ export function makeAggregate<
     version: VERSION;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     api?: IReleaseApiDefinition<IVisibleModels<MODELS, SOURCES>, API>;
-    contracts?: CONTRACTS;
+    contracts?: CONTRACTS & IExplicitContracts<NoInfer<CONTRACTS>>;
     models?: MODELS & IAssertValidModels<NoInfer<MODELS>>;
     subscriptions?: SOURCES;
     external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
@@ -193,12 +197,7 @@ export function makeAggregate<
   MODELS,
   ACTORS,
   VERSION,
-  IGrantedContracts<
-    | EXTERNAL
-    | ACTORS[keyof ACTORS]['contracts']
-    | ACTORS[keyof ACTORS]['deprecated']['contracts']
-    | CONTRACTS
-  >,
+  IGrantedContracts<EXTERNAL | IActorGrants<ACTORS> | CONTRACTS>,
   EXTERNAL,
   { readonly branchFrom?: never; readonly rebuildFrom?: never },
   API,
@@ -270,7 +269,9 @@ export function upgradeAggregate<
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
       IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
-    contracts?: CONTRACTS & IExistingRemovals<FROM['contracts'], CONTRACTS>;
+    contracts?: CONTRACTS &
+      IExplicitContracts<NoInfer<CONTRACTS>> &
+      IExistingRemovals<FROM['contracts'], CONTRACTS>;
     extensions?: EXTENSIONS & IExistingRemovals<FROM['extensions'], EXTENSIONS>;
     api?: API &
       IExistingRemovals<FROM['api'], API> &
@@ -382,10 +383,17 @@ function constructAggregate(
     declaredContracts,
     external,
   });
+  const inventory = executionContracts({
+    branchFrom,
+    rebuildFrom,
+    contracts: declared,
+    external,
+    extensions,
+  });
   validateSubscriptionModels({
     owned: models,
     selected,
-    contracts: declared,
+    contracts: inventory,
     extensions,
   });
   const visible = { ...models, ...selected };
@@ -434,7 +442,7 @@ function constructAggregate(
       );
   }
   const contracts = { ...declared, ...generated };
-  validateContractExtensions(extensions, contracts, visible);
+  validateContractExtensions(extensions, inventory, visible);
   const externalGrants: IAggregateContracts = Object.assign(
     Object.create(null),
     external,
@@ -455,7 +463,6 @@ function constructAggregate(
     extensions: { ...extensions },
     actors: { ...actors },
   };
-  validateReleaseContinuations(fields, declaredContracts);
   if (system && actors.system && Object.keys(modelsByPublisher).length) {
     authoredSystemActors.set(actors.system, system);
   }

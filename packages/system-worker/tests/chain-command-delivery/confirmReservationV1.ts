@@ -12,14 +12,20 @@ export const confirmReservation = makeContract({
     reservationId: primitives.id({ abbreviation: 'rsv' }),
     expiresAt: primitives.integer(),
   },
-  result: Schema.NumberFromString,
+  result: Schema.NumberFromString.check(Schema.isInt()),
   failures: {
-    refused: ContractError.schema({ code: 'reservation-confirm-refused' }),
+    refused: ContractError.schema({
+      code: 'reservation-confirm-refused',
+      extra: Schema.Struct({
+        expiresAt: Schema.NumberFromString.check(Schema.isInt()),
+      }),
+    }),
   },
   program: Effect.fn(function* ({ payload, failures }) {
     if (payload.expiresAt === -2) {
       return yield* failures.refused.make({
         message: 'Reservation could not be confirmed',
+        extra: { expiresAt: payload.expiresAt },
       });
     }
     return payload.expiresAt;

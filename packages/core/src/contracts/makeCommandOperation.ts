@@ -14,15 +14,16 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { isServiceDefinition } from '../service/defineService.ts';
 
 import {
-  commandContinuationRefs,
-  type ICommandContinuationBranches,
-  type ICommandContinuationContract,
+  continuationRef,
   type ICommandDestination,
   type ICommandOperation,
   type ICommandOperationProps,
 } from './commandOperation.ts';
+import type { IContinuationRelease } from './continuation.ts';
+import type { IContinuationReference } from './ContractOperationsSchema.ts';
 import {
   isAggregateContract,
+  isContract,
   isOrdinaryContract,
   isServiceContract,
 } from './make/constructContractRelease.ts';
@@ -38,7 +39,7 @@ import type {
 
 type ICommandOperationEncoded<
   DESTINATION extends ICommandDestination,
-  CONTRACT extends ICommandContinuationContract,
+  CONTRACT extends IAggregateContractRelease | IServiceContractRelease,
 > = Readonly<{
   operationName: 'command';
   family: DESTINATION extends { readonly aggregate: IAggregateDefinition }
@@ -56,11 +57,10 @@ type ICommandOperationEncoded<
   contractVersion: CONTRACT['version'];
   aggregateId: string | null;
   payload: IInferPortableRow<CONTRACT['payload']>;
-  onSuccess?: Readonly<{ commandName: string; version: number }>;
-  onFailure?: Readonly<{ commandName: string; version: number }>;
+  continuation?: IContinuationReference;
 }>;
 
-/** Bind a destination command and optional ordinary continuations in the sending release. */
+/** Bind a destination command and an optional continuation in the sending release. */
 export function makeCommandOperation<
   const DESTINATION extends ICommandDestination,
   const CONTRACT extends DESTINATION extends {
@@ -68,40 +68,43 @@ export function makeCommandOperation<
   }
     ? IAggregateContractRelease
     : IServiceContractRelease,
-  const SUCCESS extends ICommandContinuationContract,
-  const FAILURE extends ICommandContinuationContract,
-  SUCCESS_SERVICES = never,
-  FAILURE_SERVICES = never,
->(
-  props: {
-    destination: DESTINATION;
-    contract: CONTRACT & {
-      readonly external?: undefined;
-      readonly agentResource?: never;
-    };
-  } & ICommandContinuationBranches<
-    CONTRACT,
-    SUCCESS,
-    FAILURE,
-    SUCCESS_SERVICES,
-    FAILURE_SERVICES
-  >,
-): IOperationDefinition<
+  const CONTINUATION extends
+    | (IContinuationRelease & { readonly continues: NoInfer<CONTRACT> })
+    | undefined = undefined,
+>(props: {
+  destination: DESTINATION;
+  contract: CONTRACT & {
+    readonly external?: never;
+    readonly agentResource?: never;
+    readonly continues?: never;
+  };
+  continuation?: CONTINUATION;
+}): IOperationDefinition<
   ICommandOperationProps<DESTINATION, CONTRACT>,
-  ICommandOperation<DESTINATION, CONTRACT, SUCCESS_SERVICES, FAILURE_SERVICES>,
+  ICommandOperation<DESTINATION, CONTRACT, CONTINUATION>,
   ICommandOperationEncoded<DESTINATION, CONTRACT>,
   IZerospinError<'contract-program-operation-invalid'>
 > &
-  ICommandOperationBinding<DESTINATION, CONTRACT>;
-export function makeCommandOperation(
-  props: {
-    destination: ICommandDestination;
-    contract: ICommandContinuationContract;
-  } & ICommandContinuationBranches,
-): unknown {
-  const { destination, contract } = props;
-  const onSuccess = props.onSuccess && Object.freeze({ ...props.onSuccess });
-  const onFailure = props.onFailure && Object.freeze({ ...props.onFailure });
+  ICommandOperationBinding<DESTINATION, CONTRACT, NonNullable<CONTINUATION>>;
+export function makeCommandOperation(props: {
+  destination: ICommandDestination;
+  contract: IAggregateContractRelease | IServiceContractRelease;
+  continuation?: IContinuationRelease;
+}): unknown {
+  const { destination, contract, continuation } = props;
+  if (Object.hasOwn(props, 'continuation') && continuation === undefined) {
+    throw new Error(
+      'A continuation must continue the exact destination command',
+    );
+  }
+  Schema.decodeUnknownSync(
+    Schema.Struct({
+      destination: Schema.Unknown,
+      contract: Schema.Unknown,
+      continuation: Schema.optionalKey(Schema.Unknown),
+    }),
+    { onExcessProperty: 'error' },
+  )(props);
   const aggregate =
     'aggregate' in destination && isAggregateDefinition(destination.aggregate);
   const service =
@@ -118,49 +121,43 @@ export function makeCommandOperation(
     !isOrdinaryContract(contract)
   ) {
     throw new Error(
-      'Command operations require a ordinary contract of the destination family',
+      'Command operations require an ordinary contract of the destination family',
     );
   }
+  Schema.decodeUnknownSync(
+    aggregate
+      ? Schema.Struct({ aggregate: Schema.Unknown, version: VersionSchema })
+      : Schema.Struct({ service: Schema.Unknown, version: VersionSchema }),
+    { onExcessProperty: 'error' },
+  )(destination);
   const owner = aggregate ? destination.aggregate : destination.service;
   if (owner === undefined) {
     throw new Error('Command operation owner is missing');
   }
   const family = aggregate ? 'aggregate' : 'service';
   const payload = makeShapeCodecs(contract.payload).portableCompleteCodec;
-  for (const branch of [onSuccess, onFailure]) {
-    if (
-      branch !== undefined &&
-      (!(
-        isAggregateContract(branch.contract) ||
-        isServiceContract(branch.contract)
-      ) ||
-        !isOrdinaryContract(branch.contract) ||
-        typeof branch.payload !== 'function')
-    ) {
-      throw new Error('Command continuations require ordinary contracts');
-    }
+  if (
+    continuation !== undefined &&
+    (!isContract(continuation) || continuation.continues !== contract)
+  ) {
+    throw new Error(
+      'A continuation must continue the exact destination command',
+    );
   }
-  const branches = {
-    ...(onSuccess === undefined ? {} : { onSuccess }),
-    ...(onFailure === undefined ? {} : { onFailure }),
-  };
-  const branchSchema = <BRANCH extends object>(branch: BRANCH | undefined) =>
-    Schema.optionalKey(
-      branch === undefined
-        ? Schema.Never
-        : Schema.declare((value): value is BRANCH => value === branch),
-    );
-  const branchRefSchema = (branch: ICommandContinuationContract | undefined) =>
-    Schema.optionalKey(
-      branch === undefined
-        ? Schema.Never
-        : Schema.Struct({
-            commandName: Schema.Literal(branch.commandName),
-            version: Schema.Literal(branch.version),
-          }),
-    );
-  const branchRefs = commandContinuationRefs(branches);
-  const domain = Schema.Struct({
+  const binding = continuation === undefined ? {} : { continuation };
+  const reference = continuationRef(continuation);
+  const DomainContinuation = Schema.declare(
+    (value): value is IContinuationRelease =>
+      continuation !== undefined && value === continuation,
+  );
+  const WireContinuation =
+    continuation === undefined
+      ? Schema.Never
+      : Schema.Struct({
+          commandName: Schema.Literal(continuation.commandName),
+          version: Schema.Literal(continuation.version),
+        });
+  const Domain = Schema.Struct({
     operationName: Schema.Literal('command'),
     destination: Schema.declare(
       (value): value is typeof destination => value === destination,
@@ -170,11 +167,16 @@ export function makeCommandOperation(
     ),
     aggregateId: aggregate ? Schema.NonEmptyString : Schema.Null,
     payload: Schema.toType(payload),
-    onSuccess: branchSchema(onSuccess),
-    onFailure: branchSchema(onFailure),
-  });
-  const ownedDomain = Schema.declareConstructor<typeof domain.Type>()(
-    [domain],
+    continuation: Schema.optionalKey(DomainContinuation),
+  }).check(
+    Schema.makeFilter(
+      operation =>
+        operation.continuation === continuation ||
+        'Missing required continuation',
+    ),
+  );
+  const ownedDomain = Schema.declareConstructor<typeof Domain.Type>()(
+    [Domain],
     ([codec]) =>
       (value, _ast, options) =>
         SchemaParser.decodeUnknownEffect(codec)(value, options).pipe(
@@ -186,7 +188,7 @@ export function makeCommandOperation(
           ),
         ),
   );
-  const portable = Schema.Struct({
+  const Portable = Schema.Struct({
     operationName: Schema.Literal('command'),
     family: Schema.Literal(family),
     destinationName: Schema.Literal(owner.name),
@@ -195,22 +197,27 @@ export function makeCommandOperation(
     contractVersion: Schema.Literal(contract.version),
     aggregateId: aggregate ? Schema.NonEmptyString : Schema.Null,
     payload,
-    onSuccess: branchRefSchema(onSuccess?.contract),
-    onFailure: branchRefSchema(onFailure?.contract),
-  });
-  const schema = portable.pipe(
+    continuation: Schema.optionalKey(WireContinuation),
+  }).check(
+    Schema.makeFilter(
+      operation =>
+        (operation.continuation === undefined) ===
+          (continuation === undefined) || 'Missing or unexpected continuation',
+    ),
+  );
+  const schema = Portable.pipe(
     Schema.decodeTo(
       ownedDomain,
       SchemaTransformation.transform({
-        decode: (operation): typeof domain.Type => ({
+        decode: (operation): typeof Domain.Type => ({
           operationName: operation.operationName,
           destination,
           contract,
           aggregateId: operation.aggregateId,
           payload: operation.payload,
-          ...branches,
+          ...binding,
         }),
-        encode: (operation): typeof portable.Type => ({
+        encode: (operation): typeof Portable.Type => ({
           operationName: operation.operationName,
           family,
           destinationName: owner.name,
@@ -219,7 +226,7 @@ export function makeCommandOperation(
           contractVersion: contract.version,
           aggregateId: operation.aggregateId,
           payload: operation.payload,
-          ...branchRefs,
+          ...reference,
         }),
       }),
     ),
@@ -249,7 +256,7 @@ export function makeCommandOperation(
                 aggregateId:
                   'aggregateId' in decoded ? decoded.aggregateId : null,
                 payload: decoded.payload,
-                ...branches,
+                ...binding,
               },
               { onExcessProperty: 'error' },
             ),
@@ -265,7 +272,7 @@ export function makeCommandOperation(
       operationName: 'command',
       destination,
       contract,
-      ...branches,
+      ...binding,
     },
   );
 }

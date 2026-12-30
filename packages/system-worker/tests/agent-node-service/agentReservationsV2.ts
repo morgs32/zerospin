@@ -1,6 +1,5 @@
 import { upgradeService } from '@zerospin/core/service/make/makeService';
 
-import { recordReservationObservationV1 } from '../declarations/contracts/recordReservationObservationV1.ts';
 import { recordReservationWorkV1 } from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
@@ -20,7 +19,4 @@ export const agentReservationsV2 = upgradeService({
   },
 
   external: { recordReservationWork: recordReservationWorkV1 },
-  contracts: {
-    recordReservationObservation: recordReservationObservationV1,
-  },
 });

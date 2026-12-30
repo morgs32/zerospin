@@ -51,7 +51,17 @@ position and the Node’s producer checkpoint unchanged.
 | `system`   | The trusted release’s `actors.system` grant and complete payload, without user facts                |
 | `recorded` | The destination release’s `actors.system` grant, source address, `sourceIndex` and `operationIndex` |
 
-A continuation records `kind: 'continuation'` and the selected `onSuccess` or `onFailure` branch. For `origin: 'command'`, the declaration and source operation position identify the ordinary operation. For `origin: 'external'`, `externalOrigin` preserves the parent command ID and operation index. Only the declared branch can invoke that contract. Neither path carries an Actor grant or credentials.
+The emitting Chain admits a private command with `kind: 'continuation'`, its own `id` and a new `aggregateIndex` or `serviceIndex`. The child retains the parent position in `sourceIndex` and the operation's `operationIndex`. The ID of the parent is checked during delivery. The child encodes the frozen operation `payload` and `outcome`.
+
+- `origin: 'command'` includes the issuing declaration's parent contract and `operationKey`, with `extension: true` for an extension.
+- `origin: 'external'` identifies a provider request at the recorded source position.
+
+Only the recorded operation can issue the continuation. No Actor grant or
+credentials travel with it. A Session or direct caller cannot submit it.
+
+- For a recorded command, the emitting VersionRepo's `prepareCommandOperation` resolves the unique operation key on the parent contract or extension. The Chain's `prepareCommandContinuation` checks the frozen binding against the emitting release's `SystemSpec`. Before appending, the Chain checks the pending row, saved settlement and any retained parent ID.
+- For external work, `admitExternalContinuation` compares the parent position and declared continuation with the pending assignment and checks the exact submission retained by the emitting VersionRepo.
+- On execution and replay, `validateContinuationGrant` checks the originating release's declaration. The VersionRepo decodes the frozen input and supplies the admitted child's ID as `commandId`.
 
 ## Admit an Agent command
 
@@ -135,9 +145,10 @@ The caller checks the ID and index before using the outcome or following externa
 
 Selection startup needs the receiving release’s own evaluation. `SystemRepo` calls `executeCommandsThrough` on the Chain, then `catchupCommands` and `readEvaluatedCommand` on that VersionRepo. The last call reads pending publication or retained history. Replay page reads and evaluation reads leave execution progress alone.
 
-A [recorded command](/handbook/external-work#call-another-owner-through-its-command-boundary) starts another admission. For example, a purchase can request a promotion commitment from a Service.
+A [recorded command](/handbook/external-work#call-another-owner-through-its-command-boundary) starts another admission. A sending Service can ask the Reservations Service to confirm a reservation, then record the decision locally.
 
 1. The source Chain’s `commandOperationOutbox` sends the oldest unresolved operation to each destination Chain. It identifies the operation by source Chain, `sourceIndex` and `operationIndex`. Gaps are legal because other operations can address other owners.
-2. The destination saves its assigned index with the latest source position. An equal position recovers the same ID and index after comparing the frozen input with local or published history. A lower position is stale. A terminal admission refusal is logged and consumes the pending operation without a continuation. Capacity or an uncertain reply leaves it pending.
-3. The source checks the echoed position, calls `executeCommand` on the destination Chain and verifies the admitted ID and index. It saves `destinationOutcome` **before** sending the next operation to that Chain. Otherwise the next admission could overwrite the only assignment needed to recover a lost reply.
-4. Other destinations progress independently. The pinned sending release maps the saved result to a continuation when declared. Child admission and removal of the pending row commit together. A retry can resume from the saved result and any recorded mapper failure without repeating destination execution.
+2. The destination checks its latest assignment before consulting current grants. An equal position recovers the same ID and index after comparing the frozen input with local or published history. A lower position is stale. Lost replies, conflicts, capacity errors and other unproven refusals leave delivery pending. The source retries the same operation.
+3. The source checks the echoed position, calls `executeCommand` on the destination Chain and verifies the admitted ID, index, provenance and input. For a refusal, the destination Chain must prove `command-admission-grant-invalid` for the exact destination, producer, position and recorded command. A missing declaration or a bare error code cannot establish that proof. The source logs the diagnostic and saves `{ _tag: 'AdmissionRefused' }`.
+4. The source saves either settlement as `commandOperationOutbox.destinationOutcome` **before** sending the next operation to that Chain. The next admission could overwrite the only assignment needed to recover a lost reply. Other destinations progress independently.
+5. If the operation names a continuation, the emitting Chain freezes the original payload and saved settlement. It appends the private command and deletes the pending row in one transaction. After an interrupted append, recovery reuses the stored settlement. With no continuation, the Chain clears the settled row directly.

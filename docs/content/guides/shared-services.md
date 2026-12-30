@@ -55,10 +55,12 @@ product IDs and quantities. Its backend implementation binds only
 `findQuoteProducts` through `serviceApis` in the same Instance. The request
 looks up each distinct Product ID once and passes the rows and the complete
 snapshot to `quotePurchase`. Every frozen line contributes its own quantity,
-even when two lines share a Product. Only the ordinary `applyPurchaseQuote`
-command can install the validated prices on the purchase.
+even when two lines share a Product. The request gives the User Aggregate
+a quote to validate against the current purchase before recording prices.
 
-No owner holds a model transaction across the network request. Continue to [Server and external work](/guides/server-and-external-work) for the complete checkout flow.
+No owner holds a model transaction across the network request. See
+[Server and external work](/guides/server-and-external-work) for the
+private continuation that records an external result locally.
 
 ## Check the behavior
 

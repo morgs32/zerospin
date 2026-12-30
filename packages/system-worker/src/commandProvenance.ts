@@ -1,9 +1,12 @@
 import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
+import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import {
   OperationDeclarationSchema,
   type CommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { pickBy } from 'es-toolkit';
 
@@ -28,8 +31,6 @@ export const commandProvenanceShape = {
   source: primitives.text({ nullable: true }),
   sourceIndex: primitives.integer({ nullable: true }),
   operationIndex: primitives.integer({ nullable: true }),
-  parentCommandId: primitives.text({ nullable: true }),
-  branch: primitives.text({ nullable: true }),
   declaration: primitives.json({
     schema: OperationDeclarationSchema,
     nullable: true,
@@ -37,8 +38,6 @@ export const commandProvenanceShape = {
 };
 
 export function encodeCommandProvenance(command: typeof CommandSchema.Type) {
-  const external =
-    'externalOrigin' in command ? command.externalOrigin : undefined;
   return {
     kind: command.kind,
     actorAccess: null,
@@ -55,38 +54,71 @@ export function encodeCommandProvenance(command: typeof CommandSchema.Type) {
     pushIndex: 'pushIndex' in command ? command.pushIndex : null,
     source: 'source' in command ? command.source : null,
     sourceIndex: 'sourceIndex' in command ? command.sourceIndex : null,
-    operationIndex:
-      'operationIndex' in command
-        ? command.operationIndex
-        : (external?.operationIndex ?? null),
-    parentCommandId: external?.parentCommandId ?? null,
-    branch: command.kind === 'continuation' ? command.branch : null,
+    operationIndex: 'operationIndex' in command ? command.operationIndex : null,
     declaration: 'declaration' in command ? command.declaration : null,
   };
 }
 
+/** Only a successful original can emit work. Once compacted, its outbox owns the binding. */
+export const validateContinuationParent = Effect.fn(
+  'validateContinuationParent',
+)(function* (props: {
+  parent:
+    | {
+        id: string;
+        version: number;
+        commandName: string;
+        outcome: string | null;
+      }
+    | undefined;
+  parentCommandId: string;
+  sourceIndex: number;
+  version: number;
+  declaration?: typeof OperationDeclarationSchema.Type | undefined;
+  compactedThroughIndex: number;
+  outcomeCodec: Schema.Codec<ICommandOutcome | null, string | null>;
+  code:
+    | 'command-continuation-unregistered'
+    | 'external-continuation-assignment-mismatch';
+}) {
+  const {
+    parent,
+    parentCommandId,
+    sourceIndex,
+    version,
+    declaration,
+    compactedThroughIndex,
+    outcomeCodec,
+    code,
+  } = props;
+  if (parent === undefined) {
+    if (sourceIndex <= compactedThroughIndex) return;
+    return yield* makeZerospinError(code);
+  }
+  const outcome = yield* Schema.decodeEffect(outcomeCodec)(parent.outcome).pipe(
+    mapParseError({ code, prefix: 'Invalid continuation parent outcome' }),
+  );
+  if (
+    parent.id !== parentCommandId ||
+    parent.version !== version ||
+    outcome?._tag !== 'Success' ||
+    (declaration !== undefined &&
+      parent.commandName !== declaration.commandName)
+  ) {
+    return yield* makeZerospinError(code);
+  }
+});
+
 /** Keep every populated column so strict decoding rejects contradictory provenance. */
 export function commandInput(row: Readonly<Record<string, unknown>>) {
   const {
-    parentCommandId,
-    operationIndex,
-    payload,
     actorAccess: _actorAccess,
     outcome: _outcome,
     operations: _operations,
     dispositionChainHash: _hash,
-    payloadFailure: _failure,
     aggregateIndex: _aggregateIndex,
     serviceIndex: _serviceIndex,
     ...fields
   } = row;
-  return {
-    ...pickBy(fields, value => value !== null),
-    payload,
-    ...(parentCommandId !== null
-      ? { externalOrigin: { parentCommandId, operationIndex } }
-      : operationIndex !== null
-        ? { operationIndex }
-        : {}),
-  };
+  return pickBy(fields, value => value !== null);
 }

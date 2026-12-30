@@ -1,5 +1,6 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAggregateExternalOperation } from '@zerospin/core/contracts/aggregateExternalOperation';
+import { continuationRef } from '@zerospin/core/contracts/commandOperation';
 import type { IServiceExternalOperation } from '@zerospin/core/contracts/serviceExternalOperation';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -54,6 +55,7 @@ const freezeExternalOperation = Effect.fn('freezeExternalOperation')(function* (
     externalContractName,
     externalContractVersion,
     payload,
+    ...continuationRef(contract.external.continuation),
   }).pipe(
     mapParseError({
       code: 'external-operation-invalid',

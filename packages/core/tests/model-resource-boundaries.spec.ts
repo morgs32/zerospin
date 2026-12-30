@@ -658,7 +658,6 @@ describe('Service release declarations', () => {
   const book = defineServiceContract('Book');
   const destination = defineServiceContract('Hold');
   const hold = makeContract({ definition: destination, ...emptyContract });
-  const branch = { contract: hold, payload: () => Effect.succeed({}) };
   const release = { version: 1, models: {} } as const;
   it('keeps the original release spec stable after composition', () => {
     const originalBook = makeContract({ definition: book, ...emptyContract });
@@ -739,7 +738,7 @@ describe('Service release declarations', () => {
     },
   });
 
-  it('preserves operation keys even when portable destinations are identical', () => {
+  it('distinguishes swapped operation keys for the same destination set', () => {
     const swapped = makeContract({
       definition: book,
       ...emptyContract,
@@ -758,41 +757,44 @@ describe('Service release declarations', () => {
         }),
       },
     });
-    expect(makeContractSpec(Book)).toEqual(makeContractSpec(swapped));
+    expect(makeContractSpec(Book).commandOperations.reserve).toMatchObject({
+      destinationName: 'inventory',
+    });
+    expect(makeReleaseSpec(sourceRelease).contracts.Book?.[1]).toEqual(
+      makeContractSpec(Book),
+    );
     expect(
-      makeReleaseSpec(sourceRelease).contracts.Book?.[1]?.commandOperations
-        .reserve?.destinationName,
-    ).toBe('inventory');
-    expect(
-      makeReleaseSpec(second).contracts.Book?.[1]?.commandOperations.reserve
-        ?.destinationName,
-    ).toBe('files');
+      makeReleaseSpec(second).contracts.Book?.[1]?.commandOperations.reserve,
+    ).toMatchObject({
+      destinationName: 'files',
+    });
   });
   it.effect.each([
     {
       field: 'destination',
-      changed: { destination: { service: inventory, version: 1 } },
+      replacement: { service: inventory, version: 1 },
     },
     {
       field: 'contract',
-      changed: {
-        contract: makeContract({ definition: destination, ...emptyContract }),
-      },
+      replacement: makeContract({ definition: destination, ...emptyContract }),
     },
-    { field: 'onSuccess', changed: { onSuccess: branch } },
-    { field: 'onFailure', changed: { onFailure: branch } },
-  ])('rejects a substituted operation $field at execution', ({ changed }) =>
-    Effect.gen(function* () {
-      const operation = yield* reserve.make({ payload: {} });
-      const error = yield* Effect.flip(
-        prepareCommandOperation({
-          sourceRelease,
-          declaration: { commandName: 'Book' },
-          operation: { ...operation, ...changed },
-        }),
-      );
-      expect(error.code).toBe('command-operation-destination-unregistered');
-    }),
+    { field: 'continuation', replacement: hold },
+  ])(
+    'rejects a substituted operation $field at execution',
+    ({ field, replacement }) =>
+      Effect.gen(function* () {
+        const operation = yield* reserve.make({ payload: {} });
+        const forged = { ...operation };
+        Reflect.set(forged, field, replacement);
+        const error = yield* Effect.flip(
+          prepareCommandOperation({
+            sourceRelease,
+            declaration: { commandName: 'Book' },
+            operation: forged,
+          }),
+        );
+        expect(error.code).toBe('command-operation-destination-unregistered');
+      }),
   );
   it('requires the destination System grant at composition', () => {
     const ungranted = makeService({
@@ -2158,29 +2160,20 @@ describe('Agent command schedules', () => {
         // @ts-expect-error A scheduled command is not a recorded System operation.
         contract: remove,
       }),
-    ).toThrow('Command operations require a ordinary contract');
+    ).toThrow('Command operations require an ordinary contract');
     const systemDb9 = makeQueryDbVersion({ models: folderModels });
-    const release = makeAggregate({
-      definition: account,
-      version: 1,
-      actors: {
-        system: makeActor({
-          definition: defineAggregateActor({ name: 'system' }),
-          version: 1,
-          db: systemDb9,
-          selections: { folder: systemDb9.findMany(systemDb9.models.folder) },
-          // @ts-expect-error Exercise the JavaScript System grant guard.
-          contracts: { remove },
-        }),
-      },
-      models: folderModels,
-    });
     expect(() =>
-      makeSystem({
-        name: 'bad-grant',
-        aggregates: { account: { releases: { 1: release } } },
+      makeActor({
+        definition: defineAggregateActor({ name: 'system' }),
+        version: 1,
+        db: systemDb9,
+        selections: { folder: systemDb9.findMany(systemDb9.models.folder) },
+        // @ts-expect-error Exercise the JavaScript System grant guard.
+        contracts: { remove },
       }),
-    ).toThrow('Actor system contract remove must be ordinary');
+    ).toThrow(
+      'Actor system contract remove must be an exact ordinary contract',
+    );
   });
   it('requires the actual registered declarations even at matching versions', () => {
     const copy = makeModel({

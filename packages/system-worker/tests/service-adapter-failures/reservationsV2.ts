@@ -15,7 +15,6 @@ export const reservationsV2 = upgradeService({
 
   external: { recordReservationWork: null },
   contracts: {
-    performReservationWork: null,
     recordReservationWork: null,
     observeReservationExpiry: null,
   },

@@ -9,6 +9,7 @@ import {
 import { runContractGuard } from './runContractGuard.ts';
 import { runContractProgram } from './runContractProgram.ts';
 import type {
+  ICommand,
   IContractFailure,
   IContractInput,
   IContractProgram,
@@ -41,11 +42,15 @@ export const evaluateContract = Effect.fn('evaluateContract')(
       guard: (
         input: IContractInput,
       ) => Effect.Effect<void, IContractFailure, unknown>;
-      program: IContractProgram;
+      program: (
+        input: Parameters<IContractProgram>[0],
+        commandId?: ICommand['id'],
+      ) => ReturnType<IContractProgram>;
     };
+    commandId: ICommand['id'] | undefined;
     input: Omit<IContractInput, 'failures'>;
   }) {
-    const { contract, callbacks, input } = props;
+    const { contract, callbacks, commandId, input } = props;
 
     // 1 — Validate references against the full set of projected models before
     // exposing a query handle to either callback.
@@ -76,7 +81,10 @@ export const evaluateContract = Effect.fn('evaluateContract')(
     // changed a resource yet.
     return yield* runContractProgram({
       contract,
-      program: callbacks.program,
+      program:
+        commandId === undefined
+          ? callbacks.program
+          : programInput => callbacks.program(programInput, commandId),
       input: callbackInput,
     });
   },

@@ -1,18 +1,27 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { primitives } from '@zerospin/shapes';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
+
+import { reservationV1 } from '../models/reservationV1.ts';
 
 import { recordReservationWorkDefinitionV1 } from './recordReservationWorkDefinitionV1.ts';
 
-export const recordReservationObservationV1 = makeContract({
+export const recordReservationObservationV1 = makeContinuation({
   definition: defineServiceContract('recordReservationObservation'),
   version: 1,
-  payload: {
-    ...recordReservationWorkDefinitionV1.payload,
-    observation: primitives.enum({ values: ['Success', 'Failure'] }),
-  },
-  result: Schema.Literals(['Success', 'Failure']),
-  program: ({ payload }) => Effect.succeed(payload.observation),
+  continues: recordReservationWorkDefinitionV1,
+  models: { reservation: { model: reservationV1, fields: ['expiresAt'] } },
+  operations: { expire: reservationV1.operations.update },
+  program: Effect.fn(function* ({ payload, outcome, db, operations }) {
+    if (outcome._tag !== 'Failure') return;
+    const reservation = yield* db.findFirst(reservationV1, {
+      where: { id: { eq: payload.reservationId } },
+    });
+    if (reservation) {
+      yield* operations.expire({
+        resourceId: reservation.id,
+        attributes: { expiresAt: 0 },
+      });
+    }
+  }),
 });

@@ -31,6 +31,18 @@
       "workerd": "./dist/actor/constructActor.js",
       "node": "./dist/actor/constructActor.js"
     },
+    "./contracts/make/constructContractRelease": {
+      "types": "./dist/contracts/make/constructContractRelease.d.ts",
+      "zerospin-native": "./dist/contracts/make/constructContractRelease.js",
+      "workerd": "./dist/contracts/make/constructContractRelease.js",
+      "node": "./dist/contracts/make/constructContractRelease.js"
+    },
+    "./contracts/make/makeContinuation": {
+      "types": "./dist/contracts/make/makeContinuation.d.ts",
+      "zerospin-native": "./dist/contracts/make/makeContinuation.js",
+      "workerd": "./dist/contracts/make/makeContinuation.js",
+      "node": "./dist/contracts/make/makeContinuation.js"
+    },
     "./*": {
       "types": "./dist/*.d.ts",
       "import": "./dist/*.js",

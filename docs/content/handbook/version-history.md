@@ -55,7 +55,16 @@ Even identical guards can produce different outcomes when they read different lo
 2. At 82, the member calls `sendMessage` on Acme V1. The guard finds the username, so V1 creates the message. Acme V3 replays the same command at 82, finds no username yet and records `username-required`.
 3. At 83, Acme V3 imports the profile from Users V2. The username is now available for future sends. Both releases keep their own `outcome` for 82.
 
-The receiving Actor, including `system`, must have an active or [deprecated grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant). Its selections still limit shared reads and writes after Session exposure ends. An extension runs only if the source also declared one. After grant removal, a valid command records `aggregate-contract-unsupported` or `service-contract-unsupported` with zero operations and advances the checkpoint, even when another Actor still grants the command. A rebuild can therefore omit rows a branch inherited through its inclusive checkpoint.
+A private continuation is itself an admitted command. At its own position,
+the receiving release reads the frozen `{ payload, outcome }` and evaluates
+its local program with the child's admitted `commandId` against its own models. Withdrawing the operation removes
+fresh invocation and retains the implementation for replay. The continuation
+uses the original destination's result even if another destination release
+disagrees. Replay never dispatches the parent operation or calls the provider
+to recreate the input. Reconstruction uses the continuation's recorded writes
+and `outcome` like any other evaluated command.
+
+For Actor commands, the receiving Actor, including `system`, must have an active or [deprecated grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant). Its selections still limit shared reads and writes after Session exposure ends. An extension runs only if the source also declared one. After grant removal, a valid command records `aggregate-contract-unsupported` or `service-contract-unsupported` with zero operations and advances the checkpoint, even when another Actor still grants the command. A rebuild can therefore omit rows a branch inherited through its inclusive checkpoint.
 
 ### Adapt historical Actor commands
 

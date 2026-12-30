@@ -25,9 +25,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
-import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
@@ -438,104 +436,6 @@ describe('Standalone committed contract reads', () => {
         expect(warm?.id).toBe((yield* first())?.id);
       }),
   );
-});
-
-describe('Aggregate operation inventory', () => {
-  const aggregate = defineAggregate({ name: 'sender' });
-  const service = defineService({ name: 'destination' });
-  const receive = makeContract({
-    definition: defineServiceContract('receive'),
-    version: 1,
-    payload: {},
-  });
-  const followUp = makeContract({
-    definition: defineAggregateContract('followUp'),
-    version: 1,
-    payload: {},
-  });
-  const followUpV2 = upgradeContract({ from: followUp, version: 2 });
-  const send = makeContract({
-    definition: defineAggregateContract('send'),
-    version: 1,
-    payload: {},
-    operations: {
-      receive: makeCommandOperation({
-        destination: { service, version: 1 },
-        contract: receive,
-        onFailure: { contract: followUp, payload: () => Effect.succeed({}) },
-      }),
-    },
-  });
-  const sender = {
-    version: 1,
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { send },
-      }),
-    },
-  } as const;
-  it('requires an explicitly registered continuation', () => {
-    expect(() => makeAggregate({ definition: aggregate, ...sender })).toThrow(
-      /explicitly registered/,
-    );
-  });
-
-  it('accepts a replay-only successor but rejects a rewritten continuation', () => {
-    const origin = makeAggregate({
-      definition: aggregate,
-      ...sender,
-      contracts: { followUp },
-    });
-    const deprecated = upgradeActor({
-      from: origin.actors.system,
-      deprecated: { contracts: { send } },
-    });
-    const successor = upgradeAggregate({
-      version: 2,
-      branchFrom: origin,
-      contracts: { followUp: followUpV2, send: null },
-      actors: {
-        system: upgradeActor({
-          from: deprecated,
-          deprecated: { contracts: { send: null } },
-        }),
-      },
-    });
-    const destination = makeService({
-      definition: service,
-      version: 1,
-      models: {},
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { receive },
-        }),
-      },
-    });
-    const spec = makeSystemSpec({
-      system: makeSystem({
-        name: 'operation-inventory',
-        aggregates: { sender: { releases: { 1: origin, 2: successor } } },
-        services: { destination: { releases: { 1: destination } } },
-      }),
-    });
-    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
-    expect(spec.aggregates.sender!.releases[2]!.contracts).toEqual({
-      followUp: 2,
-    });
-
-    Reflect.set(spec.aggregates.sender!.releases[1]!.contracts, 'followUp', 2);
-    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-      /Operation continuation must match an exact/,
-    );
-  });
 });
 
 describe('Aggregate predecessor validation', () => {

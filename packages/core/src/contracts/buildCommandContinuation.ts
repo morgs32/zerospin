@@ -1,40 +1,117 @@
-import '@zerospin/server-only';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { makeShapeCodecs } from '@zerospin/shapes';
+import '@zerospin/server-only';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
+import { executionContracts } from '../declaration/assembleOwnerContracts.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
+import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
+import { makeContinuationCodec } from './continuation.ts';
+import { encodeFrozenInput } from './encodeContinuationPayload.ts';
 import {
-  CommandOutcomeSchema,
-  type ICommandOutcome,
-} from './CommandOutcomeSchema.ts';
-import { encodeContinuationPayload } from './encodeContinuationPayload.ts';
+  isAggregateContract,
+  isOrdinaryContract,
+  isServiceContract,
+} from './make/constructContractRelease.ts';
 import { getCommandOperationDeclarations } from './operationSchema.ts';
-import {
-  RecordedCommandSchema,
-  type IRecordedCommand,
-} from './RecordedCommandSchema.ts';
+import { RecordedCommandSchema } from './RecordedCommandSchema.ts';
+
+export const CommandSettlementSchema = Schema.Union([
+  CommandOutcomeSchema,
+  Schema.Struct({ _tag: Schema.Literal('AdmissionRefused') }),
+]);
+
+export type ICommandSettlement = typeof CommandSettlementSchema.Type;
 
 export const CommandContinuationInputSchema = Schema.Struct({
   recorded: RecordedCommandSchema,
-  outcome: Schema.toType(CommandOutcomeSchema),
+  outcome: Schema.toType(CommandSettlementSchema),
 });
 export type ICommandContinuationInput =
   typeof CommandContinuationInputSchema.Type;
 
-/** Build the ordinary command using only the frozen destination payload and finalized outcome. */
+/** Check the original payload and outcome together, including deliveries without a child. */
+const encodeCommandSettlement = Effect.fn('encodeCommandSettlement')(
+  function* (props: {
+    codec: Schema.Codec<unknown, unknown>;
+    input: ICommandContinuationInput;
+  }) {
+    const { codec, input } = props;
+    const payload = yield* Schema.decodeUnknownEffect(
+      Schema.fromJsonString(Schema.JsonObject),
+    )(input.recorded.command.payload, { onExcessProperty: 'error' }).pipe(
+      mapParseError({
+        code: 'command-continuation-payload-invalid',
+        prefix: 'Invalid frozen command operation payload',
+      }),
+    );
+    const outcome = yield* Schema.encodeUnknownEffect(CommandSettlementSchema)(
+      input.outcome,
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'command-continuation-result-invalid',
+        prefix: 'Invalid destination command outcome',
+      }),
+    );
+    return yield* encodeFrozenInput({ codec, payload, outcome });
+  },
+);
+
+/** A continuation uses its emitting operation. Otherwise validate on the addressed destination. */
+export const prepareCommandSettlement = Effect.fn('prepareCommandSettlement')(
+  function* (
+    release: IAnyAggregateRelease | IAnyServiceRelease,
+    request: unknown,
+  ) {
+    const input = yield* Schema.decodeUnknownEffect(
+      CommandContinuationInputSchema,
+    )(request, { onExcessProperty: 'error' }).pipe(
+      mapParseError({
+        code: 'command-delivery-outcome-invalid',
+        prefix: 'Invalid recorded settlement',
+      }),
+    );
+    const { recorded } = input;
+    if (recorded.continuation !== undefined) {
+      return yield* buildCommandContinuation(release, input);
+    }
+    const { command } = recorded;
+    const contract = release.contracts[command.commandName];
+    const matches =
+      recorded.type === 'aggregate'
+        ? isAggregateContract(contract) &&
+          release.name === recorded.command.aggregateName &&
+          release.version === recorded.command.aggregateVersion
+        : isServiceContract(contract) &&
+          release.name === recorded.command.serviceName &&
+          release.version === recorded.command.serviceVersion;
+    if (
+      !matches ||
+      contract === undefined ||
+      !isOrdinaryContract(contract) ||
+      contract.commandName !== command.commandName ||
+      contract.version !== command.contractVersion
+    ) {
+      return yield* makeZerospinError('command-delivery-result-conflict');
+    }
+    yield* encodeCommandSettlement({
+      codec: makeContinuationCodec(contract),
+      input,
+    });
+    return null;
+  },
+);
+
+/** Resolve the exact emitting operation and freeze the destination settlement. */
 export const buildCommandContinuation = Effect.fn('buildCommandContinuation')(
   function* (
     release: IAnyAggregateRelease | IAnyServiceRelease,
-    input: {
-      recorded: IRecordedCommand;
-      outcome: ICommandOutcome;
-    },
+    input: ICommandContinuationInput,
   ) {
-    const { recorded, outcome } = input;
+    const { recorded } = input;
     const { continuation, command, type } = recorded;
     if (continuation === undefined) return null;
     if (release.version !== continuation.ownerVersion) {
@@ -64,45 +141,23 @@ export const buildCommandContinuation = Effect.fn('buildCommandContinuation')(
     ) {
       return yield* makeZerospinError('command-continuation-unregistered');
     }
-    const { onSuccess, onFailure } = operation;
-    const branch = outcome._tag === 'Success' ? onSuccess : onFailure;
-    if (branch === undefined) return null;
-    if (release.contracts[branch.contract.commandName] !== branch.contract) {
+    const contract = operation.continuation;
+    if (
+      contract === undefined ||
+      !isOrdinaryContract(operation.contract) ||
+      contract.continues !== operation.contract ||
+      executionContracts(release)[contract.commandName] !== contract
+    ) {
       return yield* makeZerospinError('command-continuation-unregistered');
     }
-    const payload = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(
-        makeShapeCodecs(operation.contract.payload).portableCompleteCodec,
-      ),
-    )(command.payload, { onExcessProperty: 'error' }).pipe(
-      mapParseError({
-        code: 'command-continuation-payload-invalid',
-        prefix: 'Invalid frozen command operation payload',
-      }),
-    );
-    let build: () => Effect.Effect<unknown, unknown, unknown>;
-    if (outcome._tag === 'Success' && onSuccess !== undefined) {
-      const success =
-        operation.contract.result === undefined
-          ? null
-          : yield* Schema.decodeUnknownEffect(operation.contract.result)(
-              outcome.success,
-            ).pipe(
-              mapParseError({
-                code: 'command-continuation-result-invalid',
-                prefix: 'Invalid destination command result',
-              }),
-            );
-      build = () => onSuccess.payload({ payload, success });
-    } else if (outcome._tag === 'Failure' && onFailure !== undefined) {
-      build = () => onFailure.payload({ payload, failure: outcome.failure });
-    } else {
-      return yield* makeZerospinError('command-continuation-unregistered');
-    }
-    return yield* encodeContinuationPayload({
-      contract: branch.contract,
-      payload: Effect.suspend(build),
-      mapperFailureCode: 'command-continuation-payload-builder-failed',
+    const payload = yield* encodeCommandSettlement({
+      codec: contract.continuationCodec,
+      input,
     });
+    return {
+      commandName: contract.commandName,
+      contractVersion: contract.version,
+      payload,
+    };
   },
 );

@@ -6,7 +6,6 @@ import { accountSystemActorV6 } from './accountSystemActorV6.ts';
 import { accountV5 } from './accountV5.ts';
 import { counter } from './counterV1.ts';
 import { createCounter } from './createCounterV1.ts';
-import { recordSentCounter } from './recordSentCounterV1.ts';
 import { external } from './sendCounterDefinitionV1.ts';
 import { sendCounter } from './sendCounterV1.ts';
 
@@ -40,5 +39,4 @@ export const accountV6 = upgradeAggregate({
   },
   extensions: { createCounter: extendCounterV6 },
   external: { sendCounter },
-  contracts: { recordSentCounter },
 });

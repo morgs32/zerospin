@@ -11,6 +11,7 @@ import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/r
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import { decodeAndValidateActorClaims } from '@zerospin/system-worker/AggregateVersionRepo/utils/decodeAndValidateActorClaims';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -19,6 +20,7 @@ import type * as Semaphore from 'effect/Semaphore';
 import { readEvaluatedCommand } from '../readEvaluatedCommand/readEvaluatedCommand.js';
 import type { replayCommand } from '../replayCommands/replayCommand.js';
 import type { replayCommandsFanoutSubscriber } from '../replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
+import { validateCommandIdentity } from '../validateCommandIdentity.js';
 
 type IReplaySubscriber = Effect.Success<
   ReturnType<
@@ -35,7 +37,7 @@ type IReplaySubscriber = Effect.Success<
  *
  * 1. Validate the addressed original.
  * 2. Recover an already committed result.
- * 3. Replay through the predecessor.
+ * 3. Verify the admitted continuation and replay through its predecessor.
  * 4. Recheck progress and protected access before materializing.
  * 5. Return the committed command or recover the racing result.
  */
@@ -76,7 +78,6 @@ export const finalizeCommand = Effect.fn(
   if (
     command.outcome !== null ||
     command.actorAccess !== undefined ||
-    (command.payload === null) !== (command.payloadFailure !== undefined) ||
     !Schema.is(Schema.toType(AggregateChainedCommandSchema))({
       ...command,
       dispositionChainHash: null,
@@ -99,7 +100,20 @@ export const finalizeCommand = Effect.fn(
     });
   }
 
-  // 3 — Catch-up takes the same execution permit. Await it before entering
+  // 3 — The declaration identifies the program. Only the admitted child
+  // proves which operation supplied its frozen input.
+  if (command.kind === 'continuation') {
+    const chain = yield* (yield* AggregateChains).getRepo({ key });
+    const admitted = yield* Effect.promise(() =>
+      chain.getAggregateCommand({ aggregateIndex: command.aggregateIndex }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (!admitted) {
+      return yield* makeZerospinError('aggregate-command-identity-mismatch');
+    }
+    yield* validateCommandIdentity(admitted, command, key);
+  }
+
+  // Catch-up takes the same execution permit. Await it before entering
   // the critical section and leave this pending position to the original.
   yield* Effect.promise(() => replayThrough(command.aggregateIndex - 1)).pipe(
     Effect.flatMap(readRpcEnvelope),

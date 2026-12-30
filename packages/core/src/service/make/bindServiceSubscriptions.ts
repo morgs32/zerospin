@@ -29,6 +29,7 @@ export function bindServiceSubscriptions(props: {
   models: IAnyModels;
   actors: IAnyServiceRelease['actors'];
   contracts: IAnyContracts;
+  inventory: IAnyContracts;
   extensions: IAnyServiceRelease['extensions'];
   previous: IAnyServiceRelease | undefined;
   inherited: {
@@ -50,7 +51,7 @@ export function bindServiceSubscriptions(props: {
   validateSubscriptionModels({
     owned: models,
     selected,
-    contracts,
+    contracts: props.inventory,
     extensions,
   });
   const system = actors.system;

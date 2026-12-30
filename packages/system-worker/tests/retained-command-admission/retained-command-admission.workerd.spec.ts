@@ -142,7 +142,6 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
         actorName: 'system',
         actorVersion: 1,
         origin: 'recorded',
-        sourceIndex: 1,
         operationIndex: 0,
         outcome: succeeded,
       },
@@ -209,14 +208,11 @@ it('executes fresh Service work and its external continuation on the omitted rel
         commandName: 'recordReservationObservation',
         kind: 'continuation',
         origin: 'external',
-        branch: 'onSuccess',
         serviceIndex: 2,
-        externalOrigin: {
-          parentCommandId: expect.stringMatching(/^cmd_/),
-          operationIndex: expect.any(Number),
-        },
+        sourceIndex: 1,
+        operationIndex: expect.any(Number),
         serviceVersion: 1,
-        outcome: { _tag: 'Success', success: 'Success' },
+        outcome: { _tag: 'Success', success: null },
       },
     });
 

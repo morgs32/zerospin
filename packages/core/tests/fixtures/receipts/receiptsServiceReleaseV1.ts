@@ -5,10 +5,7 @@ import * as Layer from 'effect/Layer';
 import { ReceiptDelivery } from './ReceiptDelivery.ts';
 import { receiptsSystemActorV1 } from './receiptsSystemActorV1.ts';
 import { receiptsService, receiptV1 } from './receiptV1.ts';
-import {
-  recordReceiptDelivery,
-  sendExternalReceiptV1,
-} from './sendExternalReceiptV1.ts';
+import { sendExternalReceiptV1 } from './sendExternalReceiptV1.ts';
 
 export const receiptsServiceReleaseV1 = makeService({
   definition: receiptsService,
@@ -20,6 +17,5 @@ export const receiptsServiceReleaseV1 = makeService({
   actors: {
     system: receiptsSystemActorV1,
   },
-  contracts: { recordReceiptDelivery },
   external: { sendExternalReceipt: sendExternalReceiptV1 },
 });

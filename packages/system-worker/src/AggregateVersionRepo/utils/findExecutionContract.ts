@@ -1,6 +1,10 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
+import {
+  isAggregateContract,
+  isNonExternalContract,
+} from '@zerospin/core/contracts/make/constructContractRelease';
 import type { IAggregateCommand } from '@zerospin/core/contracts/types';
+import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
 
 import { findActorReplayGrant } from '../../ownerOperations/findActorReplayGrant.js';
 
@@ -16,8 +20,8 @@ export function findExecutionContract(
             release.actors[command.actorName],
             command.commandName,
           )
-      : release.contracts[command.commandName];
-  return contract !== undefined && isNonExternalContract(contract)
+      : executionContracts(release)[command.commandName];
+  return isAggregateContract(contract) && isNonExternalContract(contract)
     ? contract
     : undefined;
 }

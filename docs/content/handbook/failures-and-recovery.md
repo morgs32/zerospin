@@ -219,6 +219,12 @@ reporting. Reporting does not change command outcomes.
 
 After a lost reply, let the Session repeat handoff at its original Session coordinates and let the connected Node retry the same private push position. Inspect the originating Session’s resolution, any private failure and authoritative domain state before submitting another irreversible operation. Staging again creates a new submission. Reexecuting a direct System call admits a fresh command.
 
+A Session guard refusal before recording work creates no continuation.
+For a recorded command, a lost reply leaves the source Chain's operation
+pending. Only a proven refusal of that exact operation can produce
+`AdmissionRefused`. An admitted command's execution failure carries
+`finalizedAt`. See [recorded delivery](/handbook/command-lifecycle#follow-a-result-or-a-recorded-command).
+
 A contract Effect exposes only its successful returned `{ operations, result }` batch. Failed attempts contribute no operations; retry or recovery returns a new complete batch. A later server failure prevents checked child operations from being applied. Result encoding also finishes before operation application. Keep irreversible provider calls in [external contracts](/handbook/external-work), where responses and continuation progress have explicit durable boundaries.
 
 For local storage/schema incompatibility during pre-release development, use the documented empty-storage/reset path rather than writing a fallback decoder. See [development and deployment](/guides/develop-and-deploy).

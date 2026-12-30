@@ -306,7 +306,8 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   });
   expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
   expect(rows[4]).toMatchObject({
-    externalOrigin: { parentCommandId: ids[3], operationIndex: 0 },
+    sourceIndex: 4,
+    operationIndex: 0,
   });
   expect(await commandAt(6)).toBeNull();
 }, 20_000);

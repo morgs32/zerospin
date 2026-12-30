@@ -7,7 +7,8 @@ import type {
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import { isContractFinalized } from '../../contracts/make/constructContractRelease.ts';
 import { getOperationLeaves } from '../../contracts/operationSchema.ts';
-import type { IContractRelease } from '../../contracts/types.ts';
+import type { IContractRelease, IContractSpec } from '../../contracts/types.ts';
+import { executionContracts } from '../../declaration/assembleOwnerContracts.ts';
 import { makeActorSpec } from '../../declaration/makeActorSpec.ts';
 import { makeContractSpec } from '../../declaration/makeContractSpec.ts';
 import {
@@ -55,7 +56,7 @@ function collectContracts(
   releases: Readonly<Record<number, IAnyAggregateRelease | IAnyServiceRelease>>,
 ) {
   const pending = Object.values(releases).flatMap(release =>
-    Object.values(release.contracts),
+    Object.values(executionContracts(release)),
   );
   const visited = new Set<IContractRelease>();
   while (pending.length > 0) {
@@ -73,10 +74,9 @@ function collectContracts(
   return visited;
 }
 
-export function projectModelAndContractVersions<CONTRACT>(
+export function projectModelAndContractVersions(
   models: readonly IModel[],
   contracts: Iterable<IContractRelease>,
-  projectContract: (contract: IContractRelease) => CONTRACT,
 ) {
   const modelVersions: Record<
     string,
@@ -84,7 +84,7 @@ export function projectModelAndContractVersions<CONTRACT>(
   > = Object.create(null);
   const contractVersions: Record<
     string,
-    Record<number, CONTRACT>
+    Record<number, IContractSpec>
   > = Object.create(null);
   function registerModel(model: IModel) {
     registerVersion(
@@ -104,7 +104,7 @@ export function projectModelAndContractVersions<CONTRACT>(
       contractVersions,
       contract.commandName,
       contract.version,
-      projectContract(contract),
+      makeContractSpec(contract),
       'contract',
     );
   }
@@ -142,7 +142,6 @@ function compileOwnerFacts<
         Object.values(visibleModels(release)),
       ),
       collectContracts(releases),
-      makeContractSpec,
     ),
     actorVersions: projectVersionRegistry(actorVersions),
     agentVersions: projectSortedRecord(agents ?? {}, agent => ({

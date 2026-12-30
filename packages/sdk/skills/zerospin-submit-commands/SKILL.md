@@ -69,7 +69,12 @@ apply its model-data invariant throughout this task.
 
 Canonical commands have scalar `kind` and applicable fields at the command
 root. Session submissions require their complete Node tuple. Direct calls and
-automatic Agent commands omit that tuple. An external result selects a declared branch and submits a `kind: 'continuation'` command without an Actor grant. The pinned version repo submits it with the parent command’s canonical `id`, `operationIndex` and parent Chain position. The originating Chain assigns the continuation its own canonical `id` on admission.
+automatic Agent commands omit that tuple. The emitting Chain admits a private
+`kind: 'continuation'` command only for the exact recorded operation. It has
+its own `id` and position and carries `sourceIndex` and `operationIndex`.
+The `command` origin also retains its issuing `declaration`. The continuation
+program receives the child's `commandId`, frozen `payload` and typed `outcome`.
+A Session guard failure before recording work creates no continuation.
 
 ## Trusted direct execution
 
@@ -97,11 +102,14 @@ Pre-admission refusals fail the Effect. A lost reply produces
 was admitted. The SDK never retries automatically. `AggregateChain` or
 `ServiceChain` assigns a fresh command `id` on each admission, so design for
 repeated business attempts.
-A recorded delivery instead recovers the first assignment at its source position.
+A recorded delivery retries the same frozen input and source position. It
+recovers any existing assignment. Only a verified refusal for that exact
+operation yields `AdmissionRefused` to a private continuation. Lost, stale
+or conflicting replies leave delivery pending.
 
 Inspect `outcome._tag` on the original `ICommandOutcome`. A finalized
-refusal is available as `outcome.failure`. Direct commands wait for evaluation of external
-continuations and their external descendants. An attachment can fail after a
+refusal is available as `outcome.failure`. Direct commands wait for evaluation
+of their declared external continuations and return the parent's original outcome. An attachment can fail after a
 successful send. Ordinary outgoing commands proceed independently. A verified
 content conflict fails the wait and preserves the original outcome.
 

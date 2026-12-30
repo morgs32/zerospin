@@ -6,7 +6,7 @@ import {
   type IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import { PublicFailureSchema } from '@zerospin/error';
+import type { PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 const PositiveIndex = Schema.Int.check(Schema.isGreaterThan(0));
@@ -39,9 +39,7 @@ export const ServiceExternalContinuationSchema = Schema.Struct({
     ...RecordedServiceInputSchema.fields,
     ...continuationFields,
     origin: Schema.Literal('external'),
-    payload: Schema.NullOr(Schema.String),
   }),
-  failure: Schema.NullOr(PublicFailureSchema),
 });
 export const AggregateExternalContinuationSchema = Schema.Struct({
   parentAggregateIndex: PositiveIndex,
@@ -50,9 +48,7 @@ export const AggregateExternalContinuationSchema = Schema.Struct({
     ...RecordedAggregateInputSchema.fields,
     ...continuationFields,
     origin: Schema.Literal('external'),
-    payload: Schema.NullOr(Schema.String),
   }),
-  failure: Schema.NullOr(PublicFailureSchema),
 });
 export function makeServiceContinuationAcknowledgementSchema({
   parentServiceIndex,

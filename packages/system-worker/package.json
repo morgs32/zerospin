@@ -200,12 +200,6 @@
       "import": "./src/ownerOperations/ownerReleaseWorkerBindings.ts",
       "default": "./src/ownerOperations/ownerReleaseWorkerBindings.ts"
     },
-    "./ownerOperations/ownerOperationSchema": {
-      "types": "./dist/ownerOperations/ownerOperationSchema.d.ts",
-      "workerd": "./src/ownerOperations/ownerOperationSchema.ts",
-      "import": "./src/ownerOperations/ownerOperationSchema.ts",
-      "default": "./src/ownerOperations/ownerOperationSchema.ts"
-    },
     "./AggregateVersionArchive/AggregateVersionArchive": {
       "types": "./dist/AggregateVersionArchive/AggregateVersionArchive.d.ts",
       "workerd": "./src/AggregateVersionArchive/AggregateVersionArchive.ts",
@@ -241,6 +235,12 @@
       "workerd": "./src/aggregateReplayAdapter/prepareAggregateReplaySource.ts",
       "import": "./src/aggregateReplayAdapter/prepareAggregateReplaySource.ts",
       "default": "./src/aggregateReplayAdapter/prepareAggregateReplaySource.ts"
+    },
+    "./commandOperations/validateContinuationGrant": {
+      "types": "./dist/commandOperations/validateContinuationGrant.d.ts",
+      "workerd": "./src/commandOperations/validateContinuationGrant.ts",
+      "import": "./src/commandOperations/validateContinuationGrant.ts",
+      "default": "./src/commandOperations/validateContinuationGrant.ts"
     },
     "./serviceReplayAdapter/prepareServiceReplaySource": {
       "types": "./dist/serviceReplayAdapter/prepareServiceReplaySource.d.ts",

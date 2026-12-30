@@ -12,7 +12,10 @@ import {
   scopeContractReadDb,
   type IContractReadDb,
 } from './make/makeContractReadDb.ts';
-import type { IOperationDefinitions } from './operationDefinition.ts';
+import {
+  isOperationDefinition,
+  type IOperationDefinitions,
+} from './operationDefinition.ts';
 import { deriveOperationsSchema } from './operationSchema.ts';
 import {
   assertReadProjection,
@@ -74,8 +77,29 @@ export function bindContractExtension<
   spanName: string,
   extensionIdentity: (input: INPUT) => INPUT,
 ) {
-  const { operations, program } = props;
+  const operations = Object.freeze({ ...props.operations });
+  const program = Schema.decodeUnknownSync(
+    Schema.declare(
+      (
+        value,
+      ): value is (
+        input: IContractProgramInput<
+          INPUT & {
+            db: IContractReadDb;
+            failures: IContractRelease['failures'];
+            payload: unknown;
+          },
+          OPERATIONS
+        >,
+      ) => Effect.Effect<void, ERROR, SERVICES> => typeof value === 'function',
+    ),
+  )(props.program);
   const models: MODELS = props.models;
+  mapValues(operations, operation => {
+    if (!isOperationDefinition(operation)) {
+      throw new Error('An extension requires canonical operation declarations');
+    }
+  });
   const operationSchema = deriveOperationsSchema(operations);
   const payloadSchema = Schema.toType(
     makeShapeCodecs<CONTRACT['payload']>(source.payload).portableCompleteCodec,
@@ -137,7 +161,7 @@ export function bindContractExtension<
   return Object.freeze({
     source,
     models: { ...models },
-    operations: { ...operations },
+    operations,
     evaluate,
   });
 }

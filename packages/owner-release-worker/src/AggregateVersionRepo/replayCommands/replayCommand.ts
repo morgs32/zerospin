@@ -119,12 +119,11 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     });
 
     // 3 — Resolve missing source information or a down adapter before SQL.
-    // A recorded Actor denial or failed payload needs no authored program.
+    // A recorded Actor denial needs no authored program.
     let preparedReplayPayload: IPreparedAggregateReplayPayload | undefined;
     if (
       prepareReplayPayload !== undefined &&
       retainedCommand === null &&
-      command.payload !== null &&
       command.actorAccess?._tag !== 'ActorAccessDenied'
     ) {
       const receivingContract = findExecutionContract(

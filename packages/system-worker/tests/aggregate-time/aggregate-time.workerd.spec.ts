@@ -747,11 +747,10 @@ testV2.each([
     {
       kind: 'continuation',
       origin: 'external',
-      branch: 'onSuccess',
-      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
-      payload: null,
+      sourceIndex: 1,
+      operationIndex: 0,
     },
-    'aggregate-command-payload-failure-missing',
+    'aggregate-admitted-input-invalid',
     fresh,
   ],
 ] as const)(

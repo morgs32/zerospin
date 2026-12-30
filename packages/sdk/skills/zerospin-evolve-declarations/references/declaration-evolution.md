@@ -134,10 +134,12 @@ least one registered release's actual contract lineage.
 
 Declare each external request version with its exact pure definition and
 backend implementation. The definition owns the payload and response codecs.
-The pinned emitting release interprets the retained observation with
-that declaration and encodes an ordinary continuation. To evolve the authored
-continuation payload, upgrade the ordinary contract and supply its payload
-adapters. Replay reads ordinary command history and produces no provider work.
+Use `makeContinuation` with `continues` set to that exact definition. For a
+command operation, use its exact destination contract. The operation registers
+the continuation implicitly. A successor that withdraws the operation keeps the
+implementation for replay. Give a replacement a distinct command name when
+both implementations must coexist. Replay reads the admitted `{ payload, outcome }`
+at the continuation's own position without reissuing the work.
 
 ## Models and exact bindings
 

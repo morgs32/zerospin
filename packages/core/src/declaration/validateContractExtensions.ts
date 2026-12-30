@@ -18,7 +18,8 @@ export function validateContractExtensions(
   mapValues(extensions, (extension, commandName) => {
     if (
       commandName !== extension.source.commandName ||
-      contracts[commandName] !== extension.source
+      contracts[commandName] !== extension.source ||
+      extension.source.continues !== undefined
     ) {
       throw new Error(
         `Extension ${commandName} must bind the owner's exact source contract`,

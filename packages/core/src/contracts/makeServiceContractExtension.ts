@@ -41,6 +41,7 @@ export function makeServiceContractExtension<
   const CONTRACT extends IServiceContractRelease & {
     readonly external?: never;
     readonly agentResource?: never;
+    readonly continues?: never;
   },
   const MODELS extends IReadProjections,
   const OPERATIONS extends IServiceOperationDefinitions,

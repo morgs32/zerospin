@@ -471,7 +471,6 @@ it('returns the original recorded result when V2 evaluates the same position dif
         delivery: {
           sourceIndex: 1,
           operationIndex: 0,
-          destinationOutcome: null,
           command: {
             type: 'service',
             command: {

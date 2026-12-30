@@ -4,6 +4,26 @@ description: Schedule server-owned requests and deterministic continuations for 
 order: 9
 ---
 
+## Register a private continuation
+
+An operation can name one `continuation` for all its results. Use
+`makeContinuation` from `@zerospin/sdk/server` with a versioned definition in
+the emitting family. Set `continues` to the exact destination command or pure
+external definition. The program receives its own admitted `commandId`, the
+operation's frozen `payload` and its typed `outcome`. The operation supplies
+both codecs.
+
+The emitting release includes that implementation in its execution inventory
+even when an extension declares the operation. Only that recorded operation
+can issue it. Leave it out of explicit `contracts`, Actor grants and Agent
+schedules. A continuation can read current local state and record local model
+operations. It cannot declare an extension, send a command or request external
+work. A committed change can update selections or make separately scheduled work due.
+
+The continuation has its own `id`, Chain position and `outcome`. The parent
+command settles independently. A guard or extension failure that rolls back
+the sending command leaves no operation and therefore no continuation.
+
 ## Separate a provider request from resource mutation
 
 Provider requests cannot participate in the synchronous resource transaction.
@@ -18,35 +38,34 @@ Pure external declarations and their backend implementations preserve that bound
    `enqueueIndex` for the addressed release and calls its version repo's
    `enqueueInvocation`. The pinned AggregateVersionRepo or ServiceVersionRepo
    commits the assignment, acknowledges the index and runs the authored request.
-4. The version repo records the first usable response or request failure. It
-   selects `onSuccess` or `onFailure` from that observation and stores the
-   resulting ordinary command and any payload failure before delivery. The
-   originating Chain identifies the operation by the parent command’s canonical `id` and `operationIndex`. It assigns the continuation its own canonical `id` on first admission.
-5. The ordinary command runs its guard and program against current owner
-   state. Every replaying release consumes the admitted contract and encoded
-   payload through ordinary replay and adaptation rules.
+4. The version repo stores the first usable response or request failure.
+   If the implementation names a continuation, the VersionRepo freezes the
+   complete request payload and observation and submits them to the originating
+   Chain. The Chain checks the parent ID, operation index, release and input.
+5. The continuation reads the current owner models at its own position.
+   [Replay](/handbook/version-history#replay-a-finalized-command) reads the
+   admitted input directly.
 
 Import `defineAggregateExternalContract` and `defineServiceExternalContract` from
-`@zerospin/sdk` for pure name, version, payload and response
-declarations. Supply the backend implementation using
-`makeExternalContract({ definition, request, onSuccess, onFailure })`. Each branch supplies `{ contract, payload }`.
-Its synchronous mapper receives `{ payload, response }` on success or
-`{ payload, failure }` on request failure, using the decoded frozen request
-payload. Rebuilding from the same frozen payload and recorded outcome must produce the same continuation payload. A usable declined payment response selects `onSuccess`.
+`@zerospin/sdk` for pure name, version, payload and response declarations.
+Use `makeExternalContract({ definition, request, continuation })` from
+`@zerospin/sdk/server` for the implementation. A usable decline is a
+`Success` carrying the provider's decision. A request that ends without a
+usable response yields `Failure` with `IExternalRequestFailure`. Both include
+`recordedAt`. Only recorded destination commands can yield `AdmissionRefused`.
 
 Keep provider calls in `request`. To read another Service, declare the exact
 Service release and methods on the external implementation. For example,
 `serviceApis: { users: { release: usersV1, methods: ['findUsername'] } }` supplies
-`serviceApis.users.findUsername(name)` inside `request`. The ordinary continuation's guard or
-program checks the current owner state before applying model changes.
+`serviceApis.users.findUsername(name)` inside `request`.
 
 ### Foreground execution and alarm recovery
 
-`executeDirectCommand` waits for exact admission of each external continuation
-and recursively drives evaluation of its external descendants. It returns the
-parent command’s outcome when those evaluations finish. Disconnecting ends the
-caller’s wait. The Chain continues to deliver outstanding assignments, and
-the version repo continues outstanding invocations.
+`executeDirectCommand` waits for admission and evaluation of the external
+continuations named by the original command's operations. It returns the
+original command's `outcome`. Ordinary destination commands proceed
+independently. Disconnecting ends the caller's wait. The Chain and the
+VersionRepo continue their outstanding work.
 
 The Chain dispatches consecutive assignments for each pinned release. Its
 dispatch row can be deleted when the VersionRepo commits the assignment and
@@ -54,78 +73,47 @@ its enqueue cursor together. That acknowledgement proves durable transfer.
 It says nothing about whether the provider has run. A gap stops that release's
 dispatch. A repeated covered index returns the committed cursor.
 
-The pinned AggregateVersionRepo or ServiceVersionRepo starts the invocation at each new `enqueueIndex`. Its alarm skips a
-request already running in that activation. After a restart it repeats an
-unfinished request with the frozen payload, rebuilds a continuation from a
-recorded response, or resends the exact stored command. `AggregateVersionRepo`
-supplies the same owning `aggregateId` from its pinned address on every provider
-call. Service requests and continuation mappers do not receive that field. An exact resend returns
-the original Chain index. A content conflict stops that delivery, surfaces to
-the waiting caller, and leaves other invocations free to finish.
+The pinned AggregateVersionRepo or ServiceVersionRepo starts the invocation
+at each new `enqueueIndex`. Its alarm skips a request already running in that
+activation. After restart, the VersionRepo repeats an unfinished request with
+the frozen payload, builds the continuation from a saved observation, or
+resends the exact stored submission. AggregateVersionRepo supplies the same
+owning `aggregateId` on each provider call. A Service request has no Aggregate
+address.
+
+An exact resend returns the original Chain index. A content conflict pauses
+that delivery, surfaces to the waiting caller and leaves other invocations
+free to finish.
 
 ## The opponent in Tic Tac Toe
 
-The ordinary `playX` program records the board update and, while the game is in
-play, `operations.playO(...)` using the pure
-`playExternalOMoveDefinitionV1.externalOperation`. Browser staging applies only the
-X update. Original canonical preparation freezes the payload-only O work under
-the originating aggregate instance and release. `playExternalOMove` consumes that
-definition, requests a square through backend `ChooseComputerMove`, and checks the
-response through the definition's `Schema.Int` codec.
+`playX` commits the X move and, if the game is still in play, records a
+request for O. The provider can respond after the tab closes.
+`applyComputerMove` checks the frozen board against the current game before
+applying a valid move or recording a request failure. A stale board produces
+`invalid-move`. Read the game to see whether O played.
 
-The [`applyComputerMove` continuation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts) checks the retained board and the current authoritative game before applying O. If the move no longer fits, it fails as `invalid-move`. The external response is data for that check, not permission to bypass it.
-
-Read the complete [ordinary X move](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playXV1.ts) and [external O move](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts). The browser stage result for X does not mean O has finished, and O's work can continue with the tab closed.
+See the [move program and continuation](/guides/server-and-external-work#schedule-work-in-the-ordinary-move-program).
 
 ## Call another owner through its command boundary
 
-Use browser-safe `makeCommandOperation` for an ordinary command in another
-registered release of the same System:
+Use `makeCommandOperation` for an ordinary command on another release of the
+same System. The destination must grant the exact ordinary command.
+The [reservation example](/guides/server-and-external-work#send-an-ordinary-command-to-another-release)
+shows how to record the operation and handle its result on the sending Service.
 
-```ts
-const updateMembership = sdk.makeCommandOperation({
-  destination: { service: membershipService, version: 1 },
-  contract: setMembershipV1,
-});
-// Declare operations: { updateMembership } in the ordinary program or continuation.
-yield * operations.updateMembership({ payload: membership });
-```
-
-Aggregate destinations use `{ aggregate: ownerDefinition, version: 1 }` and require
-`aggregateId` when recording. The exact owner definition and claims-free ordinary
-contract must be granted in that release's `actors.system.contracts`. System construction and
-original preparation check both object identities. Original source execution
-freezes the destination address, release, contract and encoded payload with its
-source changes and `outcome`. The receiving Chain assigns the command ID on
-first admission. If the reply is lost, the source sends the same frozen input
-and source operation position. The receiving Chain returns the original ID and
-destination index. A terminal admission refusal is logged and
-consumes the pending operation without invoking either continuation. After
-admission, the originating Chain retains the first finalized destination
-`outcome` on the pending row until settlement.
-Destination execution or refusal remains independent of source success. Source
-replay, extra parallel releases, projections and optimistic rebasing create no
-fresh outgoing commands or destination IDs.
-
-To continue in the originating owner, add `onSuccess` or `onFailure` to
-`makeCommandOperation` and register every selected ordinary contract under
-`contracts` on the source release. Each branch is `{ contract, payload }`.
-The Effect receives `{ payload, success }` or `{ payload, failure }`.
-Here `payload` is the frozen outgoing command payload. `success` is the
-decoded destination result, and `failure` is the destination command's
-finalized execution failure. The pinned sending release builds the payload
-and its Chain admits the ordinary command. A finalized destination outcome
-selects the branch independently of work the destination emits. If continuation
-admission is interrupted, the sending Chain retries with the retained destination
-`outcome`. It assigns the child ID when it appends the command and deletes the
-pending operation in the same transaction.
-
-Shopping uses both branches when its User Aggregate sends `commitPromotion`
-to the Promotion Service before payment. See the [checkout example](/guides/server-and-external-work#send-an-ordinary-command-to-another-release).
+The emitting Chain freezes the destination address, release, contract and
+encoded payload with the parent's `outcome`. For an admitted command it
+uses the destination Chain's **original** `ICommandOutcome`, including
+`finalizedAt`. A proven refusal before admission supplies only
+`{ _tag: 'AdmissionRefused' }`. An uncertain reply leaves the operation
+pending. [Recorded delivery](/handbook/command-lifecycle#follow-a-result-or-a-recorded-command)
+explains how the Chain verifies the result and recovers an interrupted append.
 
 Use `makeAggregateContractExtension` or `makeServiceContractExtension` to add a
 server-only program to an ordinary contract. The extension declares its own
-projections and operations. Agent-only contracts declare their operations
+projections and operations, including a command operation that names a private
+continuation. Agent-only contracts declare their operations
 directly and cannot be extended. Register the extension under
 `extensions` on the source release. Shared model operations apply before the
 extension reads, and both batches and recorded outgoing work commit together.
@@ -139,22 +127,6 @@ backend capability. Keep credentials out of browser code and retained payloads, 
 reuse remote business idempotency keys across uncertain retries. Its recorded
 continuation returns to the originating owner; provider evidence grants no authority
 to bypass another owner's command rules.
-
-### Why a reservation outlives a checkout attempt
-
-In Shopping, the User Aggregate owns the shopper's intent to apply a
-promotion. The Promotion Service owns capacity, expiry and redemption.
-A read-only shopper session displays that Service decision. Seeing the
-reservation change never starts payment.
-
-An uncommitted hold can expire. After the Service commits it to a particular
-Purchase, a lost payment reply must leave the allocation in place until
-reconciliation. Otherwise a second shopper could consume the same capacity.
-A decline releases it. A redemption continues to count toward the lifetime
-limit. A cancellation that arrives before a reserve records a released row
-so a delayed request cannot reopen that ID. Follow the
-[checkout example](/guides/server-and-external-work#send-an-ordinary-command-to-another-release)
-to see where the continuation checks the Purchase identity.
 
 ## Access an app-owned R2 bucket from a Team release
 
@@ -221,46 +193,7 @@ const destination = await r2.fetch(new URL('/' + path, env.R2_ENDPOINT), {
 
 1. Inspect the destination first. A copy with matching source identity succeeds, even if the sender has since deleted the original. A conflicting source fails that attachment and leaves the existing object intact.
 2. If the destination is absent, query the sender’s User Aggregate to verify ownership before reading the original. Conditionally create the Team object with its source identity alongside its bytes. If another attempt created it first, inspect that object.
-3. If a write may have succeeded and its reply was lost, `copyAttachmentV1.request` retries the same copy with `Effect.retry(Schedule.spaced('5 seconds'))`. A definitive `ready` or `failed` response finishes the request. The Team’s `AggregateVersionRepo` maps that response to `finishAttachment`. `AggregateChain` admits the command and delivers it to `AggregateVersionRepo` to mark the attachment ready or failed. The private GET checks current Team membership and ready status before serving bytes.
-
-## Freeze checkout lines before requesting a quote
-
-Shopping keeps the cart and purchase together in the user aggregate. Checked `checkoutV1` creates a preparing purchase and frozen purchase-item rows and links the cart. The same ordinary program records the pure aggregate-owned quotation operation from that snapshot.
-
-Its request reads a typed Marketplace product selection and derives a quote outside the model transaction. The response carries authoritative names, prices and a total, or a typed refusal. The continuation validates the quote against the frozen lines and records prices. If the purchase has a promotion reservation, it records a `commitPromotion` command and waits for the commitment continuation before starting payment. Otherwise it schedules `processExternalPayment` immediately. A quotation failure can safely refuse checkout because no payment was requested.
-
-Payment uncertainty is different: a provider may have charged before its response was lost. Record `needs_reconciliation` and retain the cart lock. A paid result clears the matching cart items and updates the same purchase atomically; decline leaves the cart editable. The UI observes that retained purchase through its cart query.
-
-Read the [ordinary Shopping checkout](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/checkoutV1.ts) and [quotation continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts). Neither the local staging result nor the quotation command's completion represents a completed payment.
-
-## Register declarations explicitly
-
-The owner release’s `contracts` inventory includes explicitly listed versions
-and contracts declared in its Actor and external grants. Register each
-ordinary operation follow-up explicitly in `contracts`. Its recorded operation
-and branch grant invocation. A successor can keep a contract in its inventory
-for replay after removing the branch that produced it. Agent-only contracts cannot act as continuations.
-Their fresh invocation requires a [command schedule](/reference/sdk#agent-command-schedules).
-Each backend external implementation is registered in `release.external`. The
-implementation retains its pure object as `contract.external.definition`. Every emitted definition must resolve to that
-same-family implementation.
-The pinned version repo submits the selected continuation with
-the parent command’s canonical `id`, `operationIndex` and parent Chain position. The Chain validates
-the submitted release, parent position and branch against its frozen assignment.
-The admitted continuation uses its own guard and program with canonical owner
-reads and no Actor claims.
-
-The ordinary program receives decoded payload, declared failures, scoped
-reads, named recording methods and aggregate instance identity where applicable.
-Actor commands retain selected rows and columns. Guards cannot record operations;
-reads observe pre-application state throughout collection. Both evaluation contexts
-check the complete batch/result, while only original canonical execution prepares
-outgoing work. Escaping failure discards the complete evaluation, and whole-evaluation
-retries use a fresh collector. Result encoding finishes before operation application.
-
-The pinned version repo maps its recorded external outcome to the declared
-ordinary continuation and retains the complete submission through Chain
-acknowledgement. Replay consumes the admitted command's encoded payload.
+3. If a write may have succeeded and its reply was lost, `copyAttachmentV1.request` retries the same copy with `Effect.retry(Schedule.spaced('5 seconds'))`. A definitive `ready` or `failed` response finishes the request. The Team’s `AggregateVersionRepo` freezes the request payload and response for `finishAttachment`. `AggregateChain` admits the command and delivers it to `AggregateVersionRepo` to mark the attachment ready or failed. The private GET checks current Team membership and ready status before serving bytes.
 
 ## Design retries at the provider boundary
 
@@ -283,7 +216,9 @@ If saving the outcome fails, the version repo keeps recovery armed and retries
 from its last durable step. Once the outcome is stored, recovery can complete
 delivery without repeating the provider request.
 
-An originating command's retained `outcome` is independent of the continuation's
-later `outcome`. Represent payment state, delivery status, or a tracking label in domain resources and make the UI observe that state. Shopping permits tracking only for paid purchases. Avoid a generic “done” toast that combines all those stages.
+The originating command and the continuation each have their own `outcome`.
+To tell whether O played, read the game. To tell whether an attachment is
+ready, read its status. A successful parent command establishes that it
+recorded the work.
 
-The [server and external-work guide](/guides/server-and-external-work) covers the executable path, including server commands and the exact finalization boundary.
+See [server commands and external work](/guides/server-and-external-work) for the typed declarations.

@@ -1,60 +1,57 @@
-import {
-  encodeError,
-  makeZerospinError,
-  type IAnyError,
-} from '@zerospin/error';
-import * as Cause from 'effect/Cause';
+import { mapParseError, type IAnyError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
 
-import type {
-  EncodedContinuationPayloadSchema,
-  FailedContinuationPayloadSchema,
-} from './ContinuationPayloadSchema.ts';
-import { encodePayload } from './encodePayload.ts';
-import type { IContractRelease } from './types.ts';
+import type { IContinuationRelease } from './continuation.ts';
+import type { EncodedContinuationPayloadSchema } from './ContinuationPayloadSchema.ts';
 
-/** Record mapper and encoding failures for the selected ordinary contract. */
-export const encodeContinuationPayload = Effect.fn('encodeContinuationPayload')(
-  function* <SERVICES>(props: {
-    contract: IContractRelease;
-    payload: Effect.Effect<unknown, unknown, SERVICES>;
-    mapperFailureCode: string;
-  }): Effect.fn.Return<
-    | typeof EncodedContinuationPayloadSchema.Type
-    | typeof FailedContinuationPayloadSchema.Type,
-    IAnyError,
-    SERVICES
-  > {
-    const { contract, payload, mapperFailureCode } = props;
-    const mapperFailure = makeZerospinError({
-      code: mapperFailureCode,
-      message: `Failed to build payload for continuation "${contract.commandName}" at version "${contract.version}"`,
-    });
-    const exit = yield* Effect.exit(
-      payload.pipe(
-        Effect.mapError(() => mapperFailure),
-        Effect.flatMap(payload =>
-          encodePayload(contract, { version: contract.version, payload }),
-        ),
-      ),
+/** Preserve the original wire values while checking the declared transformations and refinements. */
+export const encodeFrozenInput = Effect.fn('encodeFrozenInput')(
+  function* (props: {
+    codec: Schema.Codec<unknown, unknown>;
+    payload: unknown;
+    outcome: unknown;
+  }): Effect.fn.Return<string, IAnyError> {
+    const { codec, payload, outcome } = props;
+    const encoded = yield* Schema.encodeUnknownEffect(
+      Schema.fromJsonString(Schema.JsonObject),
+    )({ payload, outcome }).pipe(
+      mapParseError({
+        code: 'encode-command-payload-failed',
+        prefix: 'Invalid frozen continuation input',
+      }),
     );
-    const selected = {
+    yield* Schema.decodeUnknownEffect(codec)(encoded, {
+      onExcessProperty: 'error',
+    }).pipe(
+      mapParseError({
+        code: 'validate-command-payload-failed',
+        prefix: 'Invalid continuation input',
+      }),
+    );
+    return encoded;
+  },
+);
+
+export const encodeContinuationPayload = Effect.fn('encodeContinuationPayload')(
+  function* (props: {
+    contract: IContinuationRelease;
+    payload: unknown;
+    outcome: unknown;
+  }): Effect.fn.Return<
+    typeof EncodedContinuationPayloadSchema.Type,
+    IAnyError
+  > {
+    const { contract, payload, outcome } = props;
+    const encoded = yield* encodeFrozenInput({
+      codec: contract.continuationCodec,
+      payload,
+      outcome,
+    });
+    return {
       commandName: contract.commandName,
       contractVersion: contract.version,
+      payload: encoded,
     };
-    if (Exit.isSuccess(exit)) {
-      return { ...selected, payload: exit.value, failure: null };
-    }
-    const { cause } = exit;
-    if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause);
-    const reason = cause.reasons[0];
-    const error =
-      cause.reasons.length === 1 &&
-      reason !== undefined &&
-      Cause.isFailReason(reason)
-        ? reason.error
-        : mapperFailure;
-    return { ...selected, payload: null, failure: yield* encodeError(error) };
   },
 );

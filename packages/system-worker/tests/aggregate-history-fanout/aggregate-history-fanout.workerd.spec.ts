@@ -668,8 +668,9 @@ it.each([
     {
       kind: 'continuation',
       origin: 'external',
-      branch: 'onSuccess',
-      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+      aggregateIndex: 2,
+      sourceIndex: 1,
+      operationIndex: 0,
       payload: null,
     },
     'aggregate-original-delivery-invalid',
@@ -687,10 +688,10 @@ it.each([
         pending: db.select().from(schema.aggregateVersionChainOutbox).all(),
       }));
     const before = await state();
-    const command: IAdmittedAggregateCommand = {
+    const command = {
       ...receive,
       ...('payload' in changed
-        ? changed
+        ? {}
         : {
             kind: 'actor' as const,
             actorName: 'system' as const,
@@ -701,9 +702,13 @@ it.each([
       aggregateId: 'acc_retry',
       aggregateIndex: 1,
       outcome: null,
-      ...('payload' in changed ? {} : changed),
+      ...changed,
     };
-    expect((await subscriber.receive([command])).result).toMatchObject({
+    // This fixture supplies malformed input to the subscriber's wire decoder.
+    const reply = await Reflect.apply(subscriber.receive, subscriber, [
+      [command],
+    ]);
+    expect(reply.result).toMatchObject({
       _tag: 'Failure',
       failure: { code },
     });

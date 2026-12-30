@@ -61,6 +61,7 @@ export function checkSubscriptionGrants(
       !contract ||
       !isEqual(contract.payloadShape, encodeShape(selectionCommandPayload)) ||
       !Object.keys(contract.models).length ||
+      Object.keys(contract.commandOperations).length > 0 ||
       contract.operations.some(
         operation =>
           !('model' in operation) ||

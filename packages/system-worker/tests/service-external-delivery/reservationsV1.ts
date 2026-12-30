@@ -3,21 +3,17 @@ import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
-import { recordReservationObservationV1 } from '../declarations/contracts/recordReservationObservationV1.ts';
 import { recordReservationWorkDefinitionV1 } from '../declarations/contracts/recordReservationWorkDefinitionV1.ts';
 import { recordReservationWorkV1 } from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
-import { completeReservationProbe } from './completeReservationProbeV1.ts';
 import { externalProbeLayer } from './externalProbeControls.ts';
 import { failingProbeDefinition } from './failingProbeDefinitionV1.ts';
 import { failingProbeV1 } from './failingProbeV1.ts';
 import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';
 import { probeReservationWorkV1 } from './probeReservationWorkV1.ts';
-import { recordFailedProbeV1 } from './recordFailedProbeV1.ts';
-import { rejectProbeObservation } from './rejectProbeObservationV1.ts';
 import { reservationsSystemActorV1 } from './reservationsSystemActorV1.ts';
 
 export const reservationsV1 = makeService({
@@ -31,22 +27,6 @@ export const reservationsV1 = makeService({
   },
 
   extensions: {
-    recordReservationObservation: makeServiceContractExtension(
-      recordReservationObservationV1,
-      {
-        models: {},
-        operations: {
-          probe: failingProbeDefinition.externalOperation,
-        },
-        program: Effect.fn(function* ({ payload, operations }) {
-          if (payload.reservationId === 'rsv_foreground') {
-            yield* operations.probe({
-              payload: { reservationId: 'rsv_foreground_child' },
-            });
-          }
-        }),
-      },
-    ),
     performReservationWork: makeServiceContractExtension(
       performReservationWorkV1,
       {
@@ -54,6 +34,7 @@ export const reservationsV1 = makeService({
         operations: {
           record: recordReservationWorkDefinitionV1.externalOperation,
           probe: probeReservationWorkDefinitionV1.externalOperation,
+          failingProbe: failingProbeDefinition.externalOperation,
           update: reservationV1.operations.update,
         },
         program: Effect.fn(function* ({ operations, payload }) {
@@ -82,6 +63,11 @@ export const reservationsV1 = makeService({
             });
             return;
           }
+          if (payload.reservationId === 'rsv_foreground') {
+            yield* operations.failingProbe({
+              payload: { reservationId: 'rsv_foreground_child' },
+            });
+          }
           if (payload.mode !== 'externalExtension') return;
           yield* operations.record({
             payload: { reservationId: payload.reservationId },
@@ -93,12 +79,6 @@ export const reservationsV1 = makeService({
         }),
       },
     ),
-  },
-  contracts: {
-    recordReservationObservation: recordReservationObservationV1,
-    completeReservationProbe,
-    recordFailedProbe: recordFailedProbeV1,
-    rejectProbeObservation,
   },
   external: {
     recordReservationWork: recordReservationWorkV1,

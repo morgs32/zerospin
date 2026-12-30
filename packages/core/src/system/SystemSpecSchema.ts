@@ -16,10 +16,12 @@ import {
   makeAuthoredNameRegistry,
 } from '../declaration/AuthoredNameSchema.ts';
 import { checkSubscriptionGrants } from '../declaration/checkSubscriptionGrants.ts';
+import { matchesContinuationInput } from '../declaration/matchesContinuationInput.ts';
+import { matchesOperationPayload } from '../declaration/matchesOperationPayload.ts';
 import {
   ActorSpecSchema,
   checkActorSpec,
-  checkExtensionSources,
+  checkReleaseOperations,
 } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
@@ -327,40 +329,8 @@ function validateOwner(
     if (release.name !== ownerName || String(release.version) !== version) {
       reject('Owner release identity must match its registry');
     }
-    mapValues(release.contracts, (contractVersion, commandName) => {
-      const contract = owner.contractVersions[commandName]?.[contractVersion];
-      if (contract === undefined) {
-        reject(
-          `Release ${ownerName}@${version} refers to missing contract ${commandName}@${contractVersion}`,
-        );
-      } else {
-        validateContractModels(contract, release);
-      }
-    });
-    const continuations = new Set<string>();
-    const validateContinuation = (branch: {
-      readonly commandName: string;
-      readonly version: number;
-    }): void => {
-      const { commandName, version } = branch;
-      continuations.add(commandName);
-      const contract = owner.contractVersions[commandName]?.[version];
-      if (
-        release.contracts[commandName] !== version ||
-        contract === undefined ||
-        contract.agentResource !== undefined ||
-        contract.external !== undefined
-      ) {
-        reject(
-          'Operation continuation must match an exact ordinary contract in the owner release inventory',
-        );
-      }
-    };
     const validateCommandOperation = (
-      operation: Extract<
-        IContract['operations'][number],
-        { operationName: 'command' }
-      >,
+      operation: IContract['commandOperations'][string],
     ) => {
       const destination = (
         operation.family === 'aggregate' ? spec.aggregates : spec.services
@@ -368,6 +338,8 @@ function validateOwner(
       const binding = destination?.releases[operation.destinationVersion];
       const systemVersion = binding?.actors.system;
       const { contractName, contractVersion } = operation;
+      const contract =
+        destination?.contractVersions[contractName]?.[contractVersion];
       if (
         binding &&
         'subscriptions' in binding &&
@@ -379,6 +351,7 @@ function validateOwner(
       }
       if (
         systemVersion === undefined ||
+        contract === undefined ||
         binding?.contracts[contractName] !== contractVersion ||
         destination?.actorVersions.system?.[systemVersion]?.contracts[
           contractName
@@ -387,45 +360,29 @@ function validateOwner(
         reject(
           `Command operation requires the exact destination System grant for ${operation.destinationName}@${operation.destinationVersion}.${contractName}@${contractVersion}`,
         );
-      }
-      for (const branch of [operation.onSuccess, operation.onFailure]) {
-        if (branch !== undefined) validateContinuation(branch);
+      } else if (
+        !matchesOperationPayload(
+          contract.payloadShape,
+          operation.payloadJsonSchema,
+        )
+      ) {
+        reject(
+          'Command operation payload must match its exact destination contract',
+        );
+      } else if (operation.continuation) {
+        const { commandName, version } = operation.continuation;
+        const source =
+          owner.contractVersions[commandName]?.[version]?.continues;
+        if (
+          !source ||
+          !matchesContinuationInput(source, contract.resultJsonSchema)
+        ) {
+          reject(
+            'Command continuation input must match the exact destination result',
+          );
+        }
       }
     };
-    if ('extensions' in release && release.extensions !== undefined) {
-      const valid = checkExtensionSources(release, owner.contractVersions);
-      if (valid !== true) reject(valid);
-      mapValues(release.extensions, (extension, commandName) => {
-        validateContractModels(
-          {
-            commandName,
-            models: extension.models,
-            operations: extension.operations,
-          },
-          release,
-        );
-        for (const operation of extension.operations) {
-          if (
-            'model' in operation &&
-            release.models[operation.model.modelName] !==
-              operation.model.version
-          ) {
-            reject('Extension operation model must match its owner release');
-          }
-          if (
-            operation.operationName === 'external' &&
-            release.external[operation.contractName] !==
-              operation.contractVersion
-          ) {
-            reject('Extension external operation must match its owner grant');
-          }
-          if (operation.operationName === 'command') {
-            validateCommandOperation(operation);
-          }
-        }
-      });
-    }
-    const granted = new Set<string>();
     const validateGrants = (
       grants: Readonly<Record<string, number>>,
       context: string,
@@ -433,9 +390,6 @@ function validateOwner(
       actor?: IActor,
     ) => {
       mapValues(grants, (contractVersion, commandName) => {
-        if (!actor || Object.hasOwn(actor.contracts, commandName)) {
-          granted.add(commandName);
-        }
         const contract = owner.contractVersions[commandName]?.[contractVersion];
         if (
           release.contracts[commandName] !== contractVersion ||
@@ -443,6 +397,7 @@ function validateOwner(
         ) {
           reject(`${context} contract must match its release binding`);
         } else if (
+          contract.continues !== undefined ||
           contract.agentResource !== undefined ||
           (contract.external !== undefined) !== external
         ) {
@@ -453,6 +408,23 @@ function validateOwner(
       });
     };
     validateGrants(release.external, 'External grant', true);
+    const validOperations = checkReleaseOperations(
+      release,
+      owner.contractVersions,
+      Object.hasOwn(spec.aggregates, ownerName) ? 'aggregate' : 'service',
+    );
+    if (validOperations !== true) reject(validOperations);
+    mapValues(release.extensions ?? {}, (extension, commandName) => {
+      validateContractModels(
+        {
+          commandName,
+          models: extension.models,
+          operations: extension.operations,
+        },
+        release,
+      );
+      mapValues(extension.commandOperations, validateCommandOperation);
+    });
     mapValues(release.external, (contractVersion, commandName) => {
       const request =
         owner.contractVersions[commandName]?.[contractVersion]?.external;
@@ -472,8 +444,6 @@ function validateOwner(
             }
           },
         );
-        validateContinuation(request.onSuccess);
-        validateContinuation(request.onFailure);
       }
     });
     const actors: IActor[] = [];
@@ -546,23 +516,10 @@ function validateOwner(
     });
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
-      for (const operation of contract?.operations ?? []) {
-        if (
-          operation.operationName === 'external' &&
-          release.external[operation.contractName] !== operation.contractVersion
-        ) {
-          reject('External operation must match the owner external grant');
-        }
-        if (operation.operationName === 'command') {
-          validateCommandOperation(operation);
-        }
-      }
+      if (!contract) return;
+      validateContractModels(contract, release);
+      mapValues(contract.commandOperations, validateCommandOperation);
     });
-    for (const commandName of continuations) {
-      if (granted.has(commandName)) {
-        reject('Continuation contracts cannot have direct invocation grants');
-      }
-    }
   });
   // Branches inherit physical rows. Names and versions alone cannot distinguish
   // owned rows from the same declaration supplied by a subscription.

@@ -142,6 +142,10 @@ const setup = Effect.gen(function* () {
   return { ...harness, emails, provider };
 });
 
+it('keeps the email observation private to the verified email request', () => {
+  expect(usersV1.contracts).not.toHaveProperty('applyVerifiedEmails');
+});
+
 it.effect('commits a direct acceptance before Users sees the decision', () =>
   Effect.gen(function* () {
     const { push, flush, openAggregateSession, systemApi } = yield* setup;

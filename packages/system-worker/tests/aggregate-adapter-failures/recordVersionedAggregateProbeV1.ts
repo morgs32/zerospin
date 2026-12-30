@@ -1,12 +1,23 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { primitives } from '@zerospin/shapes';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 
-export const recordVersionedAggregateProbeV1 = makeContract({
+import { probeAggregateReservationWorkDefinitionV2 } from './probeAggregateReservationWorkDefinitionV2.ts';
+import { probe } from './probeV1.ts';
+
+export const recordVersionedAggregateProbeV1 = makeContinuation({
   definition: defineAggregateContract('recordVersionedAggregateProbe'),
   version: 1,
-  payload: {
-    reservationId: primitives.id({ abbreviation: 'rsv' }),
-    observation: primitives.text(),
-  },
+  continues: probeAggregateReservationWorkDefinitionV2,
+  models: {},
+  operations: { create: probe.operations.create },
+  program: ({ payload, outcome, operations }) =>
+    operations.create({
+      resourceId: `prb_${payload.reservationId}`,
+      attributes: {
+        observation:
+          outcome._tag === 'Success'
+            ? `provider ${outcome.success.providerVersion}`
+            : outcome.failure.code,
+      },
+    }),
 });

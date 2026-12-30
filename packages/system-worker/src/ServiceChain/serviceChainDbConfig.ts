@@ -1,9 +1,9 @@
 import { ServiceHistoryCommandSchema } from '@zerospin/core/commandHistory/CommandHistorySchema';
+import { CommandSettlementSchema } from '@zerospin/core/contracts/buildCommandContinuation';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import { FailedContinuationPayloadSchema } from '@zerospin/core/contracts/ContinuationPayloadSchema';
+import { ContinuationReferenceSchema } from '@zerospin/core/contracts/ContractOperationsSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import { PublicFailureSchema } from '@zerospin/error';
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
@@ -52,11 +52,7 @@ export const serviceChainDbConfig = makeDbConfig({
         id: primitives.text({ unique: true }),
         commandName: primitives.text(),
         ...commandProvenanceShape,
-        payload: primitives.text({ nullable: true }),
-        payloadFailure: primitives.json({
-          schema: PublicFailureSchema,
-          nullable: true,
-        }),
+        payload: primitives.text(),
         contractVersion: primitives.integer(),
         serviceVersion: primitives.integer(),
         serviceIndex: primitives.integer({ primaryKey: true }),
@@ -67,9 +63,8 @@ export const serviceChainDbConfig = makeDbConfig({
       },
       indexes: [
         {
-          name: 'commands_external_origin',
-          columns: ['parentCommandId', 'operationIndex'],
-          unique: true,
+          name: 'commands_continuation_position',
+          columns: ['kind', 'origin', 'sourceIndex', 'operationIndex'],
         },
         {
           name: 'commands_node',
@@ -94,13 +89,14 @@ export const serviceChainDbConfig = makeDbConfig({
         serviceVersion: primitives.integer(),
         serviceIndex: primitives.integer(),
         operationIndex: primitives.integer(),
+        parentCommandId: primitives.id({ abbreviation: 'cmd' }),
         command: primitives.json({ schema: RecordedCommandSchema }),
-        destinationOutcome: primitives.json({
-          schema: CommandOutcomeSchema,
+        continuation: primitives.json({
+          schema: ContinuationReferenceSchema,
           nullable: true,
         }),
-        continuationFailure: primitives.json({
-          schema: FailedContinuationPayloadSchema,
+        destinationOutcome: primitives.json({
+          schema: CommandSettlementSchema,
           nullable: true,
         }),
       },

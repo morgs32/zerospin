@@ -92,6 +92,8 @@ describe('Service release work', () => {
           yield* serviceChainDbConfig.tables.commandOperationOutbox.encodeRow({
             ...position,
             serviceVersion: 1,
+            parentCommandId: 'cmd_order',
+            continuation: { commandName: 'recordReservation', version: 1 },
             command: {
               type: 'service',
               command: {
@@ -107,7 +109,6 @@ describe('Service release work', () => {
               },
             },
             destinationOutcome: null,
-            continuationFailure: null,
           });
         db.insert(table).values(row).run();
         expect(yield* inspectWork(db, key, 2)).toEqual(expected);

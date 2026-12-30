@@ -3,7 +3,6 @@ import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
 import { adminV2 } from './adminV2.ts';
 import { copyAttachmentV1 } from './contracts/copyAttachmentV1.ts';
-import { finishAttachmentV1 } from './contracts/finishAttachmentV1.ts';
 import { memberV2 } from './memberV2.ts';
 import { membershipV1 } from './models/membershipV1.ts';
 import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
@@ -30,5 +29,4 @@ export const teamV2 = makeAggregate({
   },
 
   external: { copyAttachment: copyAttachmentV1 },
-  contracts: { finishAttachment: finishAttachmentV1 },
 });

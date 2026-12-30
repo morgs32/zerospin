@@ -127,10 +127,13 @@ Omitted keys and empty maps preserve entries. An unknown removal is an error. Co
 
 An ordinary contract upgrade inherits an omitted result codec. Declare a new result codec when the domain result changes; a new contract without a result codec returns void completion. Payload conversion callbacks describe a declared version edge, not a catch-all fallback decoder. Keep each authored version in its own file and update all in-scope callers, owner releases, and session bindings together.
 
-A new external request version declares its pure payload and response codec. Its backend implementation supplies the request and both continuation
-branches. The emitting release interprets its retained observation before
-admitting an ordinary command. Evolve the admitted payload with ordinary
-contract upgrades and adapters. [External work](/handbook/external-work)
+A new external request version declares its pure payload and response codec.
+If the operation needs a continuation, bind its `continues` to that exact
+definition and name it on the backend implementation. For a destination
+command, bind `continues` to the exact contract and name the continuation
+on `makeCommandOperation`. When replacing a source declaration, give the new
+continuation a distinct command name so the release can retain the historical
+implementation. See [external work](/handbook/external-work).
 
 ### Withdraw an Actor grant
 
@@ -168,8 +171,8 @@ release that previously selected contract 1 automatically.
    Service predecessor with `branchFrom` or `rebuildFrom`. Keep existing
    invocation and session bindings until the candidate is ready.
 3. Materialize the new release against the retained history and inspect its
-   outcomes, progress, and application invariants. Verify payload adaptation for ordinary commands, including admitted external
-   continuations, and verify cross-owner destinations.
+   outcomes, progress, and application invariants. Verify ordinary payload adaptation and cross-owner destinations.
+   Replay the admitted continuation's frozen input after withdrawing its operation.
    Older registered releases also consume newer admitted commands. When an
    older release continues supporting an evolved contract, provide the required
    reverse adapters, including explicit identity adapters when the payload is

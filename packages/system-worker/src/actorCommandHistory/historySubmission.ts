@@ -12,7 +12,7 @@ export function historySubmission(
     actorVersion: number;
     commandName: string;
     contractVersion: number;
-    payload: string | null;
+    payload: string;
     outcome: ICommandOutcome;
   } & (
     | {
@@ -29,10 +29,7 @@ export function historySubmission(
     actorVersion: command.actorVersion,
     commandName: command.commandName,
     contractVersion: command.contractVersion,
-    payload:
-      command.payload === null
-        ? null
-        : Schema.decodeUnknownSync(payload)(command.payload),
+    payload: Schema.decodeUnknownSync(payload)(command.payload),
     sessionId: command.origin === 'session' ? command.sessionId : null,
     sessionIndex: command.origin === 'session' ? command.sessionIndex : null,
     outcome: {

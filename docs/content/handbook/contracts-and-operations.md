@@ -74,7 +74,7 @@ identity and claims in the Actor's authorization policy and guards.
 External implementations belong only in the owner's `external` map.
 
 The owner combines explicit `contracts` entries with these grants and external
-implementations in its execution inventory. A name must resolve to one canonical
+implementations in its execution inventory. It also includes continuations named by recorded operations, including those declared by extensions. A name must resolve to one canonical
 object per release. Registration alone grants no permission to invoke it.
 
 ## Agent-only contracts
@@ -85,7 +85,7 @@ as `resource`. Its abbreviation types `payload.resourceId`. The other payload
 field, `dueAt`, records the original scheduled time even if execution runs late.
 Only an Agent with a [matching schedule](/reference/sdk#agent-command-schedules)
 can submit a fresh command. Actor and System grants, recorded command
-destinations and continuation branches cannot use this contract.
+destinations and continuations cannot use this contract.
 The owner declares its own reads, operations and dependencies. For example,
 the owner can recheck whether a reservation has already been purchased and
 return `{ released: false }` under its result codec or report a declared failure.
@@ -110,10 +110,10 @@ An ordinary `down` adapter is explicit on each edge. Retained command
 bytes and recorded model operations are not rewritten.
 
 Each external request version pairs an exact pure definition with a backend
-implementation. The pinned emitting release interprets the first observation
-and encodes the selected ordinary continuation's payload. Version that ordinary
-contract and declare payload adapters when the admitted shape changes.
-[External work](/handbook/external-work)
+implementation. A continuation's `continues` identifies that exact definition
+or the exact ordinary command version. Its codec derives the complete input from
+the source. Keep the implementation available for replay when withdrawing the
+operation. See [external work](/handbook/external-work).
 
 Declare upgrades before composing the System. `makeSystem` finalizes the reachable
 lineage, and `makeSystemSpec` includes each reachable version's own metadata in the
@@ -210,12 +210,16 @@ its execution and retained `outcome`.
 Declare provider work with browser-safe `defineAggregateExternalContract` or
 `defineServiceExternalContract`. The pure definition owns the payload and response codecs
 and `.externalOperation`. The backend consumes the same object with
-`makeExternalContract({ definition, request, onSuccess, onFailure })`. Keep provider callbacks, credentials, Layers and recorded continuation
-models outside browser modules. Each emitted definition must resolve to its exact
+`makeExternalContract({ definition, request, continuation })`. Keep provider
+callbacks, credentials, Layers and external continuations outside browser modules. Each emitted definition must resolve to its exact
 same-family implementation in the originating release's `external` map.
 
 A recorded command runs with the destination System Actor’s selections and guards.
 The destination Chain records `kind: 'actor'`, `actorName: 'system'`, the granted
-Actor version and `origin: 'recorded'`. A follow-up declared on a branch records
-`kind: 'continuation'` and requires its own entry in the owner’s contract inventory. Read [external work](/handbook/external-work)
+Actor version and `origin: 'recorded'`. An operation can name one private
+`continuation`. Define it in the emitting family with `makeContinuation` from
+`@zerospin/sdk/server`. If a browser-imported ordinary command needs the operation,
+declare it in that command's server-only extension. The continuation program
+can read and change local models only. Its admitted command has
+`kind: 'continuation'` and its own `id` and `outcome`. Read [external work](/handbook/external-work)
 for request, continuation and recovery boundaries.

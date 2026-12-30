@@ -85,6 +85,19 @@ export function adaptPayload(
         }),
       );
     }
+    if (source.continuationCodec !== undefined) {
+      if (index !== targetIndex) {
+        return yield* makeZerospinError('contract-payload-version-unsupported');
+      }
+      return yield* Schema.decodeUnknownEffect(
+        Schema.toType(source.continuationCodec),
+      )(payload, { onExcessProperty: 'error' }).pipe(
+        mapParseError({
+          code: 'validate-command-payload-failed',
+          prefix: 'Invalid frozen continuation input',
+        }),
+      );
+    }
     if (Schema.is(Schema.Record(Schema.String, Schema.Unknown))(payload)) {
       yield* Effect.all(
         mapValues(source.payload, (descriptor, key) => {

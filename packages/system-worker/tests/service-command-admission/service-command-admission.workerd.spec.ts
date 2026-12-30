@@ -368,8 +368,8 @@ describe('ServiceChain admission', () => {
   const observation = {
     commandName: 'recordReservationObservation',
     payload: JSON.stringify({
-      reservationId: 'rsv_parent',
-      observation: 'Success',
+      payload: { reservationId: 'rsv_parent' },
+      outcome: { _tag: 'Success', success: null, recordedAt: new Date(1000) },
     }),
   };
   it.each([
@@ -708,7 +708,7 @@ describe('ServiceChain admission', () => {
 
   // 1. Freeze the quote operation. 2. Admit it. 3. Retry after eviction.
   it("admits Shopping's frozen commitPromotion once when AggregateChain repeats delivery", async () => {
-    // 1. Use the branch declared by the actual quote continuation.
+    // 1. Resolve the operation from the actual quote declaration.
     const { applyPurchaseQuote } = userAggregateReleaseV1.contracts;
     const operation = await Effect.runPromise(
       applyPurchaseQuote.operations.commitPromotion.make({

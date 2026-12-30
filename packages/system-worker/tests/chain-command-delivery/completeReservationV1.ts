@@ -1,13 +1,21 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { primitives } from '@zerospin/shapes';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 
-export const completeReservation = makeContract({
+import { confirmationV1 } from './confirmationV1.ts';
+import { confirmReservation } from './confirmReservationV1.ts';
+
+export const completeReservation = makeContinuation({
   definition: defineServiceContract('completeReservation'),
   version: 1,
-  payload: {
-    reservationId: primitives.id({ abbreviation: 'rsv' }),
-    expiresAt: primitives.integer(),
-    confirmation: primitives.integer(),
-  },
+  continues: confirmReservation,
+  models: {},
+  operations: { create: confirmationV1.operations.create },
+  program: ({ commandId, payload, outcome, operations }) =>
+    operations.create({
+      resourceId: `cnf_${payload.reservationId}`,
+      attributes: {
+        expiresAt: outcome._tag === 'Success' ? outcome.success : 0,
+        commandId,
+      },
+    }),
 });

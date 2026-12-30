@@ -202,11 +202,10 @@ testReplayClock.each([
     {
       kind: 'continuation',
       origin: 'external',
-      branch: 'onSuccess',
-      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
-      payload: null,
+      sourceIndex: 1,
+      operationIndex: 0,
     },
-    'service-command-payload-failure-missing',
+    'service-input-invalid',
     fresh,
   ],
 ] as const)(

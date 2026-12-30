@@ -41,6 +41,7 @@ export function makeAggregateContractExtension<
   const CONTRACT extends IAggregateContractRelease & {
     readonly external?: never;
     readonly agentResource?: never;
+    readonly continues?: never;
   },
   const MODELS extends IReadProjections,
   const OPERATIONS extends IAggregateOperationDefinitions,

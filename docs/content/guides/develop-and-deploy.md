@@ -248,9 +248,35 @@ changes fixed storage or its compatibility is unknown.
    authorization. Check browser Node compatibility separately.
    [Browser storage upgrades](/reference/browser#connected-browser-storage-upgrades)
 
+### Check continuation history
+
+The SystemRepo catalog and each owner's fixed storage must agree on the
+continuation format. Check the retained `SystemSpec` for the exact
+`continues` binding and input schemas, including operations on extensions.
+Both Chains use `commandOperationOutbox` with `parentCommandId`, a nullable
+`continuation` reference and a nullable `destinationOutcome`. The latter
+holds the original command outcome or `AdmissionRefused`.
+
+The VersionRepo's `externalInvocations` stores `assignment.payload` and
+nullable `externalOutcome` separately. When a continuation submission exists,
+`submission.command.payload` encodes the frozen `{ payload, outcome }` pair.
+Check that format in pending submissions and retained continuation commands.
+Both continuation origins retain `sourceIndex` and `operationIndex` in the
+admitted child. Delivery checks the parent command ID against the retained
+source before appending the child with its own ID and position.
+
+The SystemWorker requires the fixed layout
+`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1`. For a
+retained catalog on the preceding layout, `SystemRepo` reports
+`system-worker-storage-layout-incompatible` before activation. This check also
+covers a retained release that can still open its first Chain. Verify the
+physical layouts as part of preflight.
+
+Keep the serving Worker and its storage intact on rejection. The cutover
+requires empty affected fixed storage. A reset requires explicit authorization.
+
 ### Check Actor and Agent storage
 
-The SystemWorker requires the fixed layout `aggregate-recovery-v2-flat-outcome-v1-selection-v1`.
 Check the retained Actor declarations for publisher opt-in and each subscription
 key against the publishing Actor’s name. Check that each consuming release uses
 the original exposed model names. A retained alias or prefixed model name is

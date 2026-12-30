@@ -26,6 +26,15 @@ import type {
   CommandSchema,
   ServiceSessionSubmissionSchema,
 } from './CommandSchema.ts';
+import type {
+  IContinuationInput,
+  IContinuationRelease,
+  IContinuationSource,
+} from './continuation.ts';
+import type {
+  CommandOperationsSchema,
+  ContractOperationsSchema,
+} from './ContractOperationsSchema.ts';
 import type { ContractSpecSchema } from './ContractSpecSchema.ts';
 import type { ICreateOperation } from './createOperation.ts';
 import type { IDeleteOperation } from './deleteOperation.ts';
@@ -103,9 +112,11 @@ export type IGrantedContracts<SOURCE> = {
 };
 
 export type IUnscheduledGrants<CONTRACTS extends IAnyContracts> = {
-  [K in keyof CONTRACTS]: CONTRACTS[K] extends {
-    readonly agentResource: unknown;
-  }
+  [K in keyof CONTRACTS]: CONTRACTS[K] extends
+    | {
+        readonly agentResource: unknown;
+      }
+    | { readonly continues: unknown }
     ? never
     : CONTRACTS[K];
 };
@@ -137,28 +148,8 @@ export type IInferFailureJson<CONTRACT extends IContractRelease> =
 // --- Contracts & validation
 export type IContractSpec = typeof ContractSpecSchema.Type;
 export type IOperationSpec =
-  | Readonly<{
-      model: Readonly<{ modelName: string; version: number }>;
-      operationName: IOperationName;
-    }>
-  | Readonly<{
-      operationName: 'external';
-      family: 'aggregate' | 'service';
-      contractName: string;
-      contractVersion: number;
-      payloadJsonSchema: unknown;
-    }>
-  | Readonly<{
-      operationName: 'command';
-      family: 'aggregate' | 'service';
-      destinationName: string;
-      destinationVersion: number;
-      contractName: string;
-      contractVersion: number;
-      payloadJsonSchema: unknown;
-      onSuccess?: Readonly<{ commandName: string; version: number }>;
-      onFailure?: Readonly<{ commandName: string; version: number }>;
-    }>;
+  | (typeof ContractOperationsSchema.Type)[number]
+  | (typeof CommandOperationsSchema.Type)[string];
 /** Encoded optimistic operation before worker application adds apply metadata. */
 export type IEncodedOperation = Readonly<{
   commandId: string;
@@ -287,7 +278,9 @@ export type IPreparedInvocation<
 > = Omit<Parameters<CONTRACT['evaluate']>[0], 'db'> &
   Readonly<{
     contract: CONTRACT;
-    payload: IInferCommandPayload<CONTRACT['payload']>;
+    payload: CONTRACT extends IContinuationRelease
+      ? IContinuationInput<CONTRACT['continues']>
+      : IInferCommandPayload<CONTRACT['payload']>;
     aggregateId?: string;
   }>;
 
@@ -322,6 +315,10 @@ export interface IContractRelease<
 > {
   readonly agentResource?: Exclude<AGENT_RESOURCE, undefined>;
   readonly external?: IExternalContractDefinition;
+  readonly continues?: IContinuationSource;
+  readonly continuationCodec?: Schema.fromJsonString<
+    Schema.Codec<IContinuationInput<IContinuationSource>, unknown>
+  >;
   readonly failures: FAILURE;
   readonly __failures?: FAILURES;
   readonly __historicalExecutionRequirements?: HISTORICAL_EXECUTION_REQUIREMENTS;

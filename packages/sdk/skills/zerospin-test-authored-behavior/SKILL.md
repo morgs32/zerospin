@@ -24,7 +24,7 @@ releases. Create and change model rows through commands; do not insert fixtures
 directly into model tables.
 
 Push the command under test, then call `harness.flush()` to execute queued
-external and command operations, including registered command continuations, before querying or asserting their effects.
+external and command operations, including private continuations, before querying or asserting their effects.
 Substitute provider services with Effect Layers; never call live providers.
 Keep setup local and concise, with one representative success and rejection
 where those outcomes exist.

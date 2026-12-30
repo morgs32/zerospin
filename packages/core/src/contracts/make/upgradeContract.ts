@@ -71,6 +71,7 @@ export function upgradeContract<
   C extends (IAggregateContractRelease | IServiceContractRelease) & {
     readonly external?: never;
     readonly agentResource?: never;
+    readonly continues?: never;
   },
   const NEXT_VERSION extends number,
   PATCH extends Record<string, IPayloadFieldDescriptor | null> = Record<
@@ -164,7 +165,7 @@ export function upgradeContract<
     IScope<C>,
     IUpdatedOperations<C, OPERATIONS>,
     undefined
-  > & { readonly external?: never }
+  > & { readonly external?: never; readonly continues?: never }
 >;
 export function upgradeContract<
   PREVIOUS extends (IAggregateContractRelease | IServiceContractRelease) & {

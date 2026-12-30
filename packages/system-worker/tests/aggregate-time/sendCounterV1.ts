@@ -7,6 +7,5 @@ import { external } from './sendCounterDefinitionV1.ts';
 export const sendCounter = makeExternalContract({
   definition: external,
   request: () => Effect.succeed('ok'),
-  onSuccess: { contract: recordSentCounter, payload: ({ payload }) => payload },
-  onFailure: { contract: recordSentCounter, payload: ({ payload }) => payload },
+  continuation: recordSentCounter,
 });

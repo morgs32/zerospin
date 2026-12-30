@@ -1,5 +1,6 @@
 import type { IServiceContractExtension } from '../contracts/makeServiceContractExtension.ts';
 import type { IServiceContracts } from '../contracts/types.ts';
+import type { IExecutionDeclarations } from '../declaration/assembleOwnerContracts.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IAggregateSubscriptions } from '../declaration/subscriptions.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
@@ -64,6 +65,6 @@ export type IAnyServiceRelease = {
   readonly models: IAnyModels;
   readonly contracts: IServiceContracts;
   readonly external: IServiceContracts;
-} & IServiceReleaseHistory<IServiceReleaseIdentity>;
+} & IServiceReleaseHistory<IServiceReleaseIdentity & IExecutionDeclarations>;
 
 export type IServiceRegistry = Readonly<Record<number, IAnyServiceRelease>>;

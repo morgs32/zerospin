@@ -1,31 +1,37 @@
 import { generateKeyPairSync } from 'node:crypto';
 
 import { describe, expect, it } from '@effect/vitest';
+import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
+import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { validateAggregateCommand } from '@zerospin/core/contracts/validateAggregateCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { replayAggregateCommandTx } from '@zerospin/core/sessionExecution/replayAggregateCommandTx';
-import {
-  executeHarnessCommand,
-  resolveHarnessPrincipal,
-} from '@zerospin/core/testing/systemHarness/executeHarnessCommand';
-import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
+import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
+import { makeSystemHarness } from '@zerospin/sdk/testing';
 import { CuidFactory } from '@zerospin/shapes';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
+import * as TestClock from 'effect/testing/TestClock';
 import { SignJWT } from 'jose';
 import { afterEach, beforeEach, vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
-import { ChooseComputerMove } from '../src/chooseComputerMove.ts';
+import {
+  ChooseComputerMove,
+  deterministicComputerMove,
+} from '../src/chooseComputerMove.ts';
+import { applyComputerMoveV1 } from '../src/contracts/applyComputerMoveV1.ts';
 import { playX } from '../src/contracts/playXV1.ts';
 import { aggregateRelease } from '../src/gameAggregateReleaseV1.ts';
+import { gameReleaseV2 } from '../src/gameAggregateReleaseV2.ts';
 import { gameSessionDefinition } from '../src/gameSessionDefinition.ts';
 import { game, outcome, turn } from '../src/gameV1.ts';
 import { authenticateGameGuest } from '../src/guestClaims.ts';
@@ -250,20 +256,65 @@ const create = {
   payload: { id: 'gam_one' },
 } as const;
 
-function computerGame(choice: number) {
+// Intervene after playX commits, while the original O request is still queued.
+const changeGame = sdk.makeContract({
+  definition: sdk.defineAggregateContract('changeGame'),
+  version: 1,
+  payload: { board: sdk.primitives.text({ nullable: true }) },
+  operations: {
+    update: game.operations.update,
+    delete: game.operations.delete,
+  },
+  program: ({ payload, operations }) =>
+    payload.board === null
+      ? operations.delete({ resourceId: 'gam_one' })
+      : operations.update({
+          resourceId: 'gam_one',
+          attributes: {
+            board: payload.board,
+            computerMoveFailure: 'Earlier request failed',
+          },
+        }),
+});
+const gameWithChanges = server.makeAggregate({
+  definition: aggregateRelease.definition,
+  version: 1,
+  models: aggregateRelease.models,
+  layer: deterministicComputerMove,
+  external: aggregateRelease.external,
+  actors: {
+    human: aggregateRelease.actors.human,
+    system: server.makeActor({
+      definition: server.defineAggregateActor({ name: 'system' }),
+      version: 1,
+      db: queries,
+      selections: { game: queries.findMany(game) },
+      contracts: { changeGame },
+    }),
+  },
+});
+const changingGame = server.makeSystem({
+  name: 'tic-tac-toe',
+  aggregates: { game: { releases: { 1: gameWithChanges } } },
+});
+
+function computerGame(
+  choice: number,
+  gameSystem: typeof system | typeof changingGame = system,
+) {
   return Effect.gen(function* () {
     const choose = vi.fn<
       (board: string, aggregateId: string) => Effect.Effect<number>
     >(() => Effect.succeed(choice));
     const harness = yield* makeSystemHarness({
-      system,
+      system: gameSystem,
       layer: () => Layer.succeed(ChooseComputerMove, choose),
     });
     const games = harness.systemApi.executeAggregateQuery(gameRows);
     return { choose, harness, games };
   });
 }
-const openingMove = { id: 'gam_one', board: '.........', square: 0 } as const;
+const openingMove = { id: 'gam_one' as const, board: '.........', square: 0 };
 
 describe('Tic-Tac-Toe board and computer move', () => {
   it.each([
@@ -383,48 +434,116 @@ describe('Tic-Tac-Toe board and computer move', () => {
     {
       name: 'applies O',
       choice: 4,
-      board: 'X...O....',
-      computerMoveFailure: null,
+      expected: { board: 'X...O....', computerMoveFailure: null },
     },
     {
       name: 'retains an unusable response',
       choice: 0.5,
-      board: 'X........',
-      computerMoveFailure: 'External request ended without a usable response',
+      expected: {
+        board: 'X........',
+        computerMoveFailure: 'External request ended without a usable response',
+      },
     },
-  ])(
-    'requests one computer move and $name',
-    ({ choice, board, computerMoveFailure }) =>
-      Effect.gen(function* () {
-        const { choose, harness, games } = yield* computerGame(choice);
-        yield* harness.push({ ...actor, ...create, id: 'cmd_create' });
-        yield* harness.push({
-          ...actor,
-          id: 'cmd_x',
-          commandName: 'playX',
-          sessionIndex: 2,
-          pushIndex: 2,
-          payload: openingMove,
-        });
-        expect(choose).not.toHaveBeenCalled();
-        expect(yield* games).toMatchObject([
-          { board: 'X........', computerMoveFailure: null },
-        ]);
-        yield* harness.flush();
-        const applied = yield* games;
+    { name: 'refuses an occupied square', choice: 0, expected: null },
+    { name: 'refuses an out-of-range square', choice: 9, expected: null },
+  ])('requests one computer move and $name', ({ choice, expected }) =>
+    Effect.gen(function* () {
+      const { choose, harness, games } = yield* computerGame(choice);
+      yield* harness.push({ ...actor, ...create, id: 'cmd_create' });
+      const payload = { ...openingMove, board: String(openingMove.board) };
+      yield* harness.push({
+        ...actor,
+        id: 'cmd_x',
+        commandName: 'playX',
+        sessionIndex: 2,
+        pushIndex: 2,
+        payload,
+      });
+      payload.board = '.X.......';
+      expect(choose).not.toHaveBeenCalled();
+      const before = yield* games;
+      expect(before).toMatchObject([
+        { id: 'gam_one', board: 'X........', computerMoveFailure: null },
+      ]);
+      yield* TestClock.adjust('1 millis');
+      yield* harness.flush();
+      const applied = yield* games;
+      if (expected === null) {
+        expect(applied).toEqual(before);
+      } else {
         expect(applied).toEqual([
           {
             id: 'gam_one',
-            board,
-            computerMoveFailure,
+            ...expected,
             createdAt: expect.any(Date),
             updatedAt: expect.any(Date),
           },
         ]);
-        yield* harness.flush();
-        expect(choose.mock.calls).toEqual([['X........', 'player.one']]);
-        expect(yield* games).toEqual(applied);
-      }).pipe(Effect.provide(NanoIdFactory)),
+      }
+      yield* harness.flush();
+      expect(choose.mock.calls).toEqual([['X........', 'player.one']]);
+      expect(yield* games).toEqual(applied);
+    }).pipe(Effect.provide(NanoIdFactory)),
+  );
+
+  // 1. Queue O for the committed X move.
+  // 2. Change the game before the provider runs.
+  // 3. Settle the original request once and check the resulting board.
+  it.effect.each([
+    { name: 'missing game', board: null, choice: 4 },
+    { name: 'stale board', board: '.X.......', choice: 4 },
+    { name: 'stale failure', board: '.X.......', choice: 0.5 },
+    { name: 'a matching board', board: 'X........', choice: 4 },
+  ])('settles the recorded O request against $name', ({ board, choice }) =>
+    Effect.gen(function* () {
+      const { choose, harness, games } = yield* computerGame(
+        choice,
+        changingGame,
+      );
+      // 1. Queue O for the committed X move.
+      yield* harness.push({ ...actor, ...create, id: 'cmd_create' });
+      yield* harness.push({
+        ...actor,
+        id: 'cmd_x',
+        commandName: 'playX',
+        sessionIndex: 2,
+        pushIndex: 2,
+        payload: openingMove,
+      });
+      // 2. Change the game before the provider runs.
+      yield* harness.push({
+        ...owner,
+        kind: 'actor',
+        origin: 'system',
+        actorName: 'system',
+        actorVersion: 1,
+        id: 'cmd_change',
+        commandName: 'changeGame',
+        contractVersion: 1,
+        payload: { board },
+      });
+      const before = yield* games;
+      expect(before).toMatchObject(
+        board === null
+          ? []
+          : [{ board, computerMoveFailure: 'Earlier request failed' }],
+      );
+      expect(choose).not.toHaveBeenCalled();
+      // 3. Settle the original request once and check the resulting board.
+      yield* TestClock.adjust('1 millis');
+      yield* harness.flush();
+      const applied = yield* games;
+      if (board === 'X........') {
+        expect(applied).toMatchObject([
+          { board: 'X...O....', computerMoveFailure: null },
+        ]);
+      } else {
+        expect(applied).toEqual(before);
+      }
+      yield* harness.flush();
+      expect(choose.mock.calls).toEqual([['X........', 'player.one']]);
+      expect(yield* games).toEqual(applied);
+    }).pipe(Effect.provide(NanoIdFactory)),
   );
 
   it.effect('stores exactly the Game fields and round-trips its resource', () =>
@@ -447,107 +566,127 @@ describe('Tic-Tac-Toe board and computer move', () => {
     }),
   );
 
-  const openForObservation = Effect.gen(function* () {
-    const { db, config } = yield* gameDatabase;
-    db.insert(config.schema.game)
-      .values([
-        {
-          ...initial,
-          board: 'X........',
-          computerMoveFailure: 'Earlier request failed',
-        },
-        { ...initial, id: 'gam_other' },
-      ])
-      .run();
-    return {
-      kind: 'aggregate',
-      release: aggregateRelease,
-      aggregateId: owner.aggregateId,
-      chainAddress: JSON.stringify([owner.aggregateName, owner.aggregateId]),
-      subscriptions: [],
-      db,
-    } as const;
-  });
   const continuation = {
     ...owner,
     id: 'cmd_o',
     kind: 'continuation',
     origin: 'external',
-    branch: 'onSuccess',
-    externalOrigin: { parentCommandId: 'cmd_x', operationIndex: 0 },
+    sourceIndex: 1,
+    operationIndex: 1,
     commandName: 'applyComputerMove',
     contractVersion: 1,
   } as const;
-  const observation = {
-    id: 'gam_one',
-    board: 'X........',
-    square: 4,
-    requestFailure: null,
-  };
-  const failure = { square: null, requestFailure: 'Late failure' };
-  const wrongTurn = { id: 'gam_other', board: '.........' };
-  it.effect.each([
-    { name: 'missing game', change: { id: 'gam_missing' } },
-    { name: 'stale board', change: { board: '.X.......' } },
-    { name: 'stale failure', change: { ...failure, board: '.X.......' } },
-    { name: 'wrong turn', change: wrongTurn },
-    { name: 'wrong-turn failure', change: { ...failure, ...wrongTurn } },
-    { name: 'occupied square', change: { square: 0 } },
-    { name: 'out of range', change: { square: 9 } },
-  ])(
-    'refuses an O observation for $name without changing either game',
-    ({ change }) =>
-      Effect.gen(function* () {
-        const store = yield* openForObservation;
-        const { db } = store;
-        const before = db.query.game.findMany().sync();
+  const request = { id: 'gam_one', board: 'X........' } as const;
+  const success = { _tag: 'Success', success: 4, recordedAt: stamp } as const;
+  const failure = {
+    _tag: 'Failure',
+    failure: {
+      _tag: 'ExternalRequestFailure',
+      code: 'external-request-failed',
+      message: 'Late failure',
+    },
+    recordedAt: stamp,
+  } as const;
 
-        const command = {
-          ...continuation,
-          payload: { ...observation, ...change },
+  // flush hides the refusal code. Only an isolated input can match the board
+  // on an X turn because playX cannot request O on that board.
+  it.effect.each([
+    { name: 'missing game', board: null, outcome: success },
+    { name: 'stale board', board: '.X.......', outcome: success },
+    { name: 'stale failure', board: '.X.......', outcome: failure },
+    { name: 'wrong turn', board: '.........', outcome: success },
+    { name: 'wrong-turn failure', board: '.........', outcome: failure },
+    {
+      name: 'occupied square',
+      board: 'X........',
+      outcome: { ...success, success: 0 },
+    },
+    {
+      name: 'out of range',
+      board: 'X........',
+      outcome: { ...success, success: 9 },
+    },
+  ] as const)(
+    'declares invalid-move for a frozen O observation with $name',
+    ({ board, outcome }) =>
+      Effect.gen(function* () {
+        const { db, config, readDb } = yield* gameDatabase;
+        if (board !== null) {
+          db.insert(config.schema.game)
+            .values({ ...initial, board })
+            .run();
+        }
+        const payload = {
+          ...request,
+          board: board === '.........' ? board : request.board,
         };
-        const principal = yield* resolveHarnessPrincipal({
-          system,
-          store,
-          framework: true,
-          command,
-        });
-        const refused = yield* executeHarnessCommand({
-          store,
-          principal,
-          command,
-        }).pipe(Effect.provideContext(noServices), Effect.exit);
+        const refused = yield* Effect.exit(
+          applyComputerMoveV1.evaluate({
+            command: {
+              ...continuation,
+              payload: { payload, outcome },
+            },
+            db: readDb,
+          }),
+        );
         expect(Exit.findErrorOption(refused)).toMatchObject({
           value: { code: 'invalid-move' },
         });
-        expect(db.query.game.findMany().sync()).toEqual(before);
       }),
   );
 
-  it.effect('clears a retained failure only on a valid O move', () =>
-    Effect.gen(function* () {
-      const store = yield* openForObservation;
-      const { db } = store;
-      const command = { ...continuation, payload: observation };
-      const principal = yield* resolveHarnessPrincipal({
-        system,
-        store,
-        framework: true,
-        command,
-      });
-      const applied = yield* executeHarnessCommand({
-        store,
-        principal,
-        command,
-      }).pipe(Effect.provideContext(noServices));
-      expect(applied.work).toEqual([]);
-      expect(
-        db.query.game.findFirst({ where: { id: { eq: 'gam_one' } } }).sync(),
-      ).toMatchObject({ board: 'X...O....', computerMoveFailure: null });
-      expect(
-        db.query.game.findFirst({ where: { id: { eq: 'gam_other' } } }).sync(),
-      ).toEqual({ ...initial, id: 'gam_other' });
-    }),
+  it.effect(
+    'V1 and V2 evaluate the frozen O observation to one Game update',
+    () =>
+      Effect.gen(function* () {
+        const encoded = yield* buildExternalContinuation(aggregateRelease, {
+          externalContractName: 'playExternalOMove',
+          externalContractVersion: 1,
+          payload: request,
+          externalOutcome: success,
+        });
+        if (encoded === null) expect.fail('Missing computer move continuation');
+        const contract =
+          gameReleaseV2.external.playExternalOMove.external.continuation;
+        if (!contract) expect.fail('Missing V2 computer move continuation');
+        expect(gameReleaseV2.contracts).not.toHaveProperty('applyComputerMove');
+        const payload = yield* decodeAndAdaptPayload(contract, {
+          command: encoded,
+        });
+        expect(payload).toEqual({ payload: request, outcome: success });
+        const row = {
+          ...initial,
+          board: 'X........',
+          computerMoveFailure: 'Earlier request failed',
+        };
+        const original = yield* gameDatabase;
+        original.db.insert(original.config.schema.game).values(row).run();
+        const rebuilt = yield* openTestDb(gameReleaseV2.models);
+        rebuilt.db.insert(rebuilt.config.schema.game).values(row).run();
+        const command = { ...continuation, payload };
+        const v1 = yield* applyComputerMoveV1.evaluate({
+          command,
+          db: original.readDb,
+        });
+        const { operations } = yield* contract.evaluate({
+          command,
+          db: rebuilt.readDb,
+        });
+        expect(operations).toEqual(v1.operations);
+        expect(
+          yield* Schema.encodeEffect(contract.operationsSchema)(operations),
+        ).toEqual([
+          {
+            modelName: 'game',
+            modelVersion: 1,
+            operationName: 'update',
+            resourceId: 'gam_one',
+            body: JSON.stringify({
+              attributes: { board: 'X...O....', computerMoveFailure: null },
+            }),
+          },
+        ]);
+      }),
   );
 
   it.effect(

@@ -3,6 +3,7 @@ import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggreg
 
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 
+import { dispatchWithContinuation } from './dispatchAggregateWithContinuationV1.ts';
 import { failActorCommand } from './failActorCommandV1.ts';
 
 export const failureActor = makeActor({
@@ -13,5 +14,5 @@ export const failureActor = makeActor({
   session: {},
   authentication: viewerV1.authentication,
   selections: {},
-  contracts: { failActorCommand },
+  contracts: { failActorCommand, dispatchWithContinuation },
 });

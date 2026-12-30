@@ -11,7 +11,6 @@ export async function readAggregateExternalAttempts() {
 }
 
 export const requestAggregateExternalProbe = (
-  contractVersion: number,
   aggregateId: string,
   payload: { reservationId: `rsv_${string}` },
 ) =>
@@ -20,10 +19,4 @@ export const requestAggregateExternalProbe = (
       attemptsPrefix + crypto.randomUUID(),
       JSON.stringify({ aggregateId, payload }),
     );
-    return contractVersion === 1
-      ? null
-      : {
-          providerVersion: contractVersion,
-          reservationId: payload.reservationId,
-        };
   });

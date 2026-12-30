@@ -14,6 +14,7 @@ import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServi
 import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
+import { validateContinuationGrant } from '@zerospin/system-worker/commandOperations/validateContinuationGrant';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { decodeAndValidateActorClaims } from '@zerospin/system-worker/ServiceVersionRepo/utils/decodeAndValidateActorClaims';
 import { findServiceExecutionContract } from '@zerospin/system-worker/ServiceVersionRepo/utils/findServiceExecutionContract';
@@ -47,6 +48,12 @@ export const resolveServiceExecution = makeFn(
         );
       }
       return yield* makeZerospinError('service-contract-unsupported');
+    }
+    if (
+      command.kind === 'continuation' &&
+      preparedReplayInput.adaptedPayload !== command.payload
+    ) {
+      return yield* makeZerospinError('command-continuation-unregistered');
     }
     const actorClaims = preparedReplayInput.actorClaims ?? undefined;
     if ('claims' in command !== (actorClaims !== undefined)) {
@@ -89,7 +96,13 @@ export const resolveServiceExecution = makeFn(
           : undefined,
       invocation: {
         contract: executionContract,
-        command: { ...command, payload: preparedReplayInput.sourcePayload },
+        command: {
+          ...command,
+          payload:
+            command.kind === 'continuation'
+              ? payload
+              : preparedReplayInput.sourcePayload,
+        },
         payload,
       },
     };
@@ -97,6 +110,7 @@ export const resolveServiceExecution = makeFn(
   const system = yield* System;
   const serviceRegistry = system.services[command.serviceName]?.releases ?? {};
   const originatingRelease = serviceRegistry[command.serviceVersion];
+  yield* validateContinuationGrant({ release: originatingRelease, command });
   if (
     executionRelease.extensions[command.commandName] &&
     originatingRelease === undefined

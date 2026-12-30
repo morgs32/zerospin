@@ -106,10 +106,9 @@ export function getReleaseDependencies(
   function addCommandOperations(
     caller: string,
     binding: 'extension' | 'command',
-    operations: IContractSpec['operations'],
+    operations: IContractSpec['commandOperations'],
   ) {
-    for (const op of operations) {
-      if (op.operationName !== 'command') continue;
+    for (const op of Object.values(operations)) {
       const release =
         op.family === 'service'
           ? {
@@ -131,7 +130,7 @@ export function getReleaseDependencies(
   }
   mapValues(declared.contracts, (contractVersion, caller) => {
     const contract = owner.contractVersions[caller]![contractVersion]!;
-    addCommandOperations(caller, 'command', contract.operations);
+    addCommandOperations(caller, 'command', contract.commandOperations);
     mapValues(
       contract.external?.serviceApis ?? {},
       ({ serviceName, serviceVersion, methods }) => {
@@ -147,7 +146,7 @@ export function getReleaseDependencies(
     );
   });
   mapValues(declared.extensions ?? {}, (extension, caller) =>
-    addCommandOperations(caller, 'extension', extension.operations),
+    addCommandOperations(caller, 'extension', extension.commandOperations),
   );
   return dependencies;
 }

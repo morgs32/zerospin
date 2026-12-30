@@ -11,6 +11,7 @@ import { isNonExternalContract } from '@zerospin/core/contracts/make/constructCo
 import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
+import { executionContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
@@ -19,6 +20,7 @@ import { runSynchronousExit } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { validateContinuationGrant } from '../commandOperations/validateContinuationGrant.js';
 import { decodeAndValidateActorClaims } from '../ServiceVersionRepo/utils/decodeAndValidateActorClaims.js';
 
 export const ServiceReplaySourceRequestSchema = Schema.Struct({
@@ -55,6 +57,7 @@ export function prepareServiceReplaySource(
     finalizedAt,
   } = request;
   const preparation = Effect.gen(function* () {
+    yield* validateContinuationGrant({ release, command });
     const actor =
       command.kind === 'actor' ? release.actors[command.actorName] : undefined;
     // The stable ServiceChain already validated the Agent grant at admission.
@@ -63,7 +66,7 @@ export function prepareServiceReplaySource(
         ? actor?.version === command.actorVersion
           ? actor.contracts[command.commandName]
           : undefined
-        : release.contracts[command.commandName];
+        : executionContracts(release)[command.commandName];
     if (
       command.serviceName !== release.name ||
       command.serviceVersion !== release.version ||
@@ -108,7 +111,14 @@ export function prepareServiceReplaySource(
     return {
       _tag: 'Prepared',
       sourceHasExtension: release.extensions[command.commandName] !== undefined,
-      sourcePayload,
+      // A recognized failure is an Error instance. Preserve the original wire
+      // input and let the receiving release decode it with its own codec.
+      sourcePayload:
+        command.kind === 'continuation'
+          ? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))(
+              command.payload,
+            )
+          : sourcePayload,
       adaptedPayload,
       actorClaims: actorClaims ?? null,
       downFacts: yield* prepareDownFacts({

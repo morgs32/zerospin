@@ -108,7 +108,8 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
       grant !== command.contractVersion ||
       contract.version !== command.contractVersion ||
       !matchesAgentInvocation(command, contract.agentResource) ||
-      contract.external !== undefined
+      contract.external !== undefined ||
+      contract.continues !== undefined
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }

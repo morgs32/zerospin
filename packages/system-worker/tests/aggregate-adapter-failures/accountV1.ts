@@ -9,14 +9,13 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { accountSystemActorV1 } from './accountSystemActorV1.ts';
 import { bookerV1 } from './bookerV1.ts';
 import { probeAggregateReservationWorkV1 } from './probeAggregateReservationWorkV1.ts';
-import { recordAggregateProbeV1 } from './recordAggregateProbeV1.ts';
+import { probe } from './probeV1.ts';
 import { reserveV1 } from './reserveV1.ts';
-import { retryAggregateProbeV1 } from './retryAggregateProbeV1.ts';
 
 export const accountV1 = makeAggregate({
   definition: accountAggregate,
   version: 1,
-  models: { reservation: reservationV1 },
+  models: { reservation: reservationV1, probe },
   actors: {
     system: accountSystemActorV1,
     viewer: viewerV1,
@@ -31,8 +30,4 @@ export const accountV1 = makeAggregate({
   },
 
   external: { probeAggregateReservationWork: probeAggregateReservationWorkV1 },
-  contracts: {
-    recordAggregateProbe: recordAggregateProbeV1,
-    retryAggregateProbe: retryAggregateProbeV1,
-  },
 });

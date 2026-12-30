@@ -46,6 +46,7 @@ export function prepareSystemAggregateCommand<
         !actor ||
         !Object.hasOwn(actor.contracts, submitted.contractName) ||
         contract === undefined ||
+        contract.continues !== undefined ||
         contract.external !== undefined ||
         contract.agentResource !== undefined
       ) {

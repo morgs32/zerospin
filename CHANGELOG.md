@@ -1,12 +1,14 @@
 ## Unreleased
 
+Use `makeContinuation` from `@zerospin/sdk/server` to declare one private continuation for a command operation or external request. Its program receives its own admitted `commandId`, the frozen payload and the typed outcome. It can update local models. A proven refusal before admission supplies `AdmissionRefused`. Uncertain delivery remains pending.
+
 Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. Both Aggregate and Service publishers now require `subscribable: true` on the read-only source Actor. Aggregate publishers expose the original models. Service publishers can limit fields and filter rows by the subscribing Aggregate ID. Key each entry in `subscriptions` by the publishing Actor’s exact name. Import the exposed model directly in contracts, Actors, queries and Sessions. Remove generated model declarations and key each model by its original name. A release rejects duplicate names across owned and subscribed models.
 
 Each Aggregate instance supplies its selection at enrollment and every subsequent change in commit order. The source retains each change until every subscriber that needs it has applied it successfully. Full Service reads return `{ aggregateId, resource }` with the original model name, version, ID, timestamps and attributes. Use `sdk.whereSource(model, { aggregateId, id })` to address one copy. In Service Session definitions, list these models under `aggregateModels`. In Aggregate Sessions, list models selected from Services under `serviceModels`. Session locks check these lists against the consuming release.
 
 Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device. Standalone Aggregate storage now requires an empty version 24 database.
 
-Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `aggregate-recovery-v2-flat-outcome-v1-selection-v1` for Node push recovery, Actor selection paging, flat command outcomes and Aggregate subscriptions. Old prefixed subscription tables and their command history are incompatible. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
+Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1` for Node push recovery, Actor selection paging, flat command outcomes, Aggregate subscriptions and continuation settlement. Old prefixed subscription tables and their command history are incompatible. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
 
 ## 1.0.0-alpha.33
 

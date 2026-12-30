@@ -60,14 +60,10 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
       'aggregate-replay-finalized-command-unavailable',
     );
   }
-  if (command.payload === null) {
-    return yield* makeZerospinError('aggregate-replay-adapter-payload-missing');
-  }
   const {
     aggregateIndex,
     outcome,
     actorAccess: _actorAccess,
-    payloadFailure: _payloadFailure,
     ...sourceCommand
   } = command;
   if (

@@ -21,19 +21,14 @@ const submission = {
   command: {
     kind: 'continuation',
     origin: 'external',
-    branch: 'onSuccess',
     serviceName: 'reservations',
     serviceVersion: 1,
     commandName: 'recordReservationObservation',
     contractVersion: 1,
-    payload: null,
-  },
-  failure: {
-    _tag: 'ZerospinError',
-    code: 'external-continuation-payload-failed',
-    message: 'Mapping failed',
-    status: null,
-    extra: null,
+    payload: JSON.stringify({
+      payload: { reservationId: 'rsv_parent' },
+      outcome: { _tag: 'Success', success: null, recordedAt: new Date(1000) },
+    }),
   },
 } as const satisfies typeof ServiceExternalContinuationSchema.Type;
 

@@ -2,11 +2,12 @@ import type { IExternalOperationPosition } from '@zerospin/core/contracts/Comman
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
 import { isEqual } from 'es-toolkit';
 
+import { validateContinuationParent } from '../commandProvenance.js';
 import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
 import { externalOperationAt } from '../externalOperations/externalOperationAt.js';
 import type { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
@@ -30,15 +31,50 @@ const admitExternalContinuationTx = makeTx(
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   submission: IAggregateExternalContinuation,
+  pending: typeof pendingExternalOperations.$inferSelect,
 ) {
   const filter = externalOperationAt(pendingExternalOperations, submission);
-  if (!tx.select().from(pendingExternalOperations).where(filter).get()) return;
-  const { parentCommandId, operationIndex, command, failure } = submission;
-  const admitted = yield* appendAggregateCommand(
-    tx,
-    { ...command, externalOrigin: { parentCommandId, operationIndex } },
-    failure,
-  );
+  const current = tx
+    .select()
+    .from(pendingExternalOperations)
+    .where(filter)
+    .get();
+  if (current === undefined) return;
+  const { parentAggregateIndex, operationIndex, command } = submission;
+  const parent = tx
+    .select({
+      id: commands.id,
+      commandName: commands.commandName,
+      version: commands.aggregateVersion,
+      outcome: commands.outcome,
+    })
+    .from(commands)
+    .where(eq(commands.aggregateIndex, parentAggregateIndex))
+    .get();
+  // The grant and frozen submission were read outside the transaction.
+  // Compaction can remove the parent, but only the exact pending assignment can issue its child.
+  if (!isEqual(current, pending)) {
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
+  }
+  yield* validateContinuationParent({
+    parent,
+    parentCommandId: pending.parentCommandId,
+    sourceIndex: parentAggregateIndex,
+    version: pending.aggregateVersion,
+    compactedThroughIndex:
+      parent === undefined
+        ? (tx.select().from(commandProgress).get()?.compactedThroughIndex ?? 0)
+        : 0,
+    outcomeCodec: aggregateChainDbConfig.tables.commands.codec.fields.outcome,
+    code: 'external-continuation-assignment-mismatch',
+  });
+  const admitted = yield* appendAggregateCommand(tx, {
+    ...command,
+    sourceIndex: parentAggregateIndex,
+    operationIndex,
+  });
   tx.delete(pendingExternalOperations).where(filter).run();
   return { aggregateIndex: admitted.aggregateIndex };
 });
@@ -111,6 +147,9 @@ export const admitExternalContinuation = Effect.fn(
     aggregateVersion: pending.aggregateVersion,
   });
   const owner = spec.aggregates[key.aggregateName];
+  const continuation =
+    owner?.contractVersions[command.commandName]?.[command.contractVersion]
+      ?.continues;
   const contract =
     owner?.contractVersions[pending.externalContractName]?.[
       pending.externalContractVersion
@@ -119,25 +158,20 @@ export const admitExternalContinuation = Effect.fn(
     owner?.releases[pending.aggregateVersion]?.external[
       pending.externalContractName
     ] !== pending.externalContractVersion ||
-    contract === undefined ||
-    owner.contractVersions[command.commandName]?.[command.contractVersion]
-      ?.agentResource !== undefined ||
+    continuation?.operationName !== 'external' ||
+    continuation.contractName !== pending.externalContractName ||
+    continuation.contractVersion !== pending.externalContractVersion ||
     owner.releases[pending.aggregateVersion]?.contracts[command.commandName] !==
       command.contractVersion ||
-    contract[command.branch].commandName !== command.commandName ||
-    contract[command.branch].version !== command.contractVersion
+    contract?.continuation?.commandName !== command.commandName ||
+    contract.continuation.version !== command.contractVersion
   ) {
     return yield* makeZerospinError(
       'external-continuation-assignment-mismatch',
     );
   }
-  if ((command.payload === null) !== (submission.failure !== null)) {
-    return yield* makeZerospinError(
-      'aggregate-command-payload-failure-invalid',
-    );
-  }
-  // Both branches may invoke the same contract. Only the pinned release knows
-  // which branch and payload it froze after observing the provider outcome.
+  // The emitting VersionRepo freezes the submission after the provider result.
+  // A caller must match that exact input and parent before the Chain appends it.
   const frozen = yield* props.readSubmission(pending.aggregateVersion, {
     parentCommandId: submission.parentCommandId,
     operationIndex: submission.operationIndex,
@@ -148,9 +182,11 @@ export const admitExternalContinuation = Effect.fn(
       'external-continuation-assignment-mismatch',
     );
   }
-  const admitted = yield* admitExternalContinuationTx(db, submission).pipe(
-    props.commitWithRecovery,
-  );
+  const admitted = yield* admitExternalContinuationTx(
+    db,
+    submission,
+    pending,
+  ).pipe(props.commitWithRecovery);
   return admitted ?? (yield* readPriorAdmission);
 });
 
@@ -162,33 +198,48 @@ export const readAdmittedExternalContinuation = Effect.fn(
   parentAggregateIndex: number,
   submission?: IAggregateExternalContinuation,
 ) {
-  if (submission) {
-    const local = db
-      .select({ id: commands.id })
-      .from(commands)
-      .where(eq(commands.aggregateIndex, parentAggregateIndex))
-      .get();
-    const parent =
-      local ??
-      (yield* readPage({
-        afterIndex: parentAggregateIndex - 1,
-        maxIndex: parentAggregateIndex,
-      })).rows[0]?.row;
-    if (parent?.id !== position.parentCommandId) {
-      return yield* makeZerospinError(
-        'external-continuation-assignment-mismatch',
-      );
-    }
+  const local = db
+    .select({ id: commands.id, aggregateVersion: commands.aggregateVersion })
+    .from(commands)
+    .where(eq(commands.aggregateIndex, parentAggregateIndex))
+    .get();
+  const parent =
+    local ??
+    (yield* readPage({
+      afterIndex: parentAggregateIndex - 1,
+      maxIndex: parentAggregateIndex,
+    })).rows[0]?.row;
+  if (parent?.id !== position.parentCommandId) {
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
+  }
+  if (
+    submission &&
+    (submission.parentAggregateIndex !== parentAggregateIndex ||
+      submission.parentCommandId !== position.parentCommandId ||
+      submission.operationIndex !== position.operationIndex)
+  ) {
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
   }
   const row = db
     .select()
     .from(commands)
-    .where(externalOperationAt(commands, position))
+    .where(
+      and(
+        eq(commands.kind, 'continuation'),
+        eq(commands.origin, 'external'),
+        eq(commands.sourceIndex, parentAggregateIndex),
+        eq(commands.operationIndex, position.operationIndex),
+      ),
+    )
     .get();
   const retained =
     row === undefined
       ? yield* findPublishedExternalCommand(
-          position,
+          position.operationIndex,
           parentAggregateIndex,
           db.select().from(commandProgress).get()?.compactedThroughIndex ?? 0,
           readPage,
@@ -197,22 +248,32 @@ export const readAdmittedExternalContinuation = Effect.fn(
   const {
     aggregateIndex,
     outcome: _outcome,
-    payloadFailure,
     id,
     ...retainedCommand
   } = retained;
-  if (aggregateIndex <= parentAggregateIndex) {
+  if (
+    aggregateIndex <= parentAggregateIndex ||
+    retainedCommand.kind !== 'continuation' ||
+    retainedCommand.origin !== 'external' ||
+    position.parentCommandId === id ||
+    retainedCommand.aggregateVersion !== parent.aggregateVersion ||
+    retainedCommand.sourceIndex !== parentAggregateIndex ||
+    retainedCommand.operationIndex !== position.operationIndex
+  ) {
     return yield* makeZerospinError(
       'external-continuation-assignment-mismatch',
     );
   }
   if (
     submission &&
-    (!isEqual(
-      { ...submission.command, externalOrigin: position },
+    !isEqual(
+      {
+        ...submission.command,
+        sourceIndex: parentAggregateIndex,
+        operationIndex: position.operationIndex,
+      },
       retainedCommand,
-    ) ||
-      !isEqual(submission.failure, payloadFailure ?? null))
+    )
   ) {
     return yield* makeZerospinError({
       code: 'external-continuation-content-conflict',

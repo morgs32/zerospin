@@ -41,6 +41,9 @@ export const resolveInitializationCommand = Effect.fn(
       message: `Contract ${command.commandName}@${command.contractVersion} is not registered on this release`,
     });
   }
+  if (contract.continues !== undefined) {
+    return yield* makeZerospinError('authorization-command-invalid');
+  }
   if (contract.external !== undefined) {
     return yield* makeZerospinError('authorization-command-external');
   }

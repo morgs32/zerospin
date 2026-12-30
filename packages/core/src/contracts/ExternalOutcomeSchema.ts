@@ -21,7 +21,7 @@ export const ExternalOutcomeSchema = Schema.Union([
   }),
 ]);
 
-/** The retained provider observation used to choose an ordinary continuation. */
+/** The retained provider observation frozen for its private continuation. */
 export type IExternalOutcome<RESPONSE = typeof Schema.Json.Type> =
   | Readonly<{ _tag: 'Success'; success: RESPONSE; recordedAt: Date }>
   | Readonly<{

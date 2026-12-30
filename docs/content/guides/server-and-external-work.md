@@ -6,7 +6,7 @@ order: 9
 
 ## Prerequisites
 
-Understand [command completion](/guides/write-commands) and [contracts](/handbook/contracts-and-operations). You need a backend owner/actor, an application server endpoint for trusted requests where necessary, and provider services supplied through the release's Layer. This guide follows Tic Tac Toe's backend opponent and Shopping's checkout/payment flow.
+Understand [command completion](/guides/write-commands) and [contracts](/handbook/contracts-and-operations). You need a backend owner/actor, an application server endpoint for trusted requests where necessary, and provider services supplied through the release's Layer. This guide follows a reservation command between Services and the backend opponent in Tic Tac Toe.
 
 ## Execute administrative commands
 
@@ -102,69 +102,87 @@ the same request before deciding whether another attempt is safe.
 
 ## Send an ordinary command to another release
 
-When an ordinary program needs another release in the same System to do work,
-declare a `makeCommandOperation` in its `operations` map. In Shopping, the
-`user` Aggregate needs the `promotion` Service's decision before starting
-payment. The `promotion@1` release grants its claims-free `commitPromotion`
-contract in `actors.system.contracts`. The sending User release registers
-`applyPromotionCommitmentV1` in `contracts` so either outcome can continue checkout.
+A sending Service asks `reservations@2` to confirm a reservation. It
+records the reply in its own `confirmationV1` model. The destination grants
+`confirmReservation` through `actors.system.contracts`. Use the exact Service
+definition and contract object from that release.
+
+The [Chain delivery fixture](https://github.com/morgs32/zerospin/blob/main/packages/system-worker/tests/chain-command-delivery/completeReservationV1.ts)
+uses `0` for an unconfirmed reservation. Its private continuation receives its
+own admitted `commandId` and the frozen `reservationId` and `expiresAt` from the
+outgoing payload. The destination's `Schema.NumberFromString` result gives
+`outcome.success` type `number`. The continuation writes the local confirmation.
 
 ```ts
-const commitSelectedPromotion = sdk.makeCommandOperation({
-  destination: { service: promotionService, version: 1 },
-  contract: commitPromotion,
-  onSuccess: {
-    contract: applyPromotionCommitmentV1,
-    payload: ({ payload: { id, ...purchase }, success }) =>
-      Effect.succeed({
-        ...purchase,
-        reservationId: id,
-        committed:
-          success.reservationId === id &&
-          success.purchaseId === purchase.purchaseId &&
-          success.status === 'committed',
-      }),
-  },
-  onFailure: {
-    contract: applyPromotionCommitmentV1,
-    payload: ({ payload: { id, ...purchase } }) =>
-      Effect.succeed({ ...purchase, reservationId: id, committed: false }),
-  },
+import * as sdk from '@zerospin/sdk';
+import { makeContinuation } from '@zerospin/sdk/server';
+
+export const completeReservation = makeContinuation({
+  definition: sdk.defineServiceContract('completeReservation'),
+  version: 1,
+  continues: confirmReservation,
+  models: {},
+  operations: { create: confirmationV1.operations.create },
+  program: ({ payload, outcome, operations }) =>
+    operations.create({
+      resourceId: `cnf_${payload.reservationId}`,
+      attributes: {
+        expiresAt: outcome._tag === 'Success' ? outcome.success : 0,
+      },
+    }),
 });
 ```
 
-Declare the operation as `operations: { commitPromotion: commitSelectedPromotion }`
-alongside the other operations on `applyPurchaseQuote`. Once it has
-checked the quote and found a selected reservation, the program yields this Effect.
+Declare the operation on the server. The `continuation` entry registers
+`completeReservation` in the emitting release's execution inventory. Keep the
+continuation out of `contracts`, Actor grants and schedules. To use a sending
+contract in a browser Session, put the operation in the ordinary contract's
+server-only extension.
 
 ```ts
-operations.commitPromotion({
-  payload: {
-    id: purchase.reservationId,
-    aggregateId,
-    cartId: purchase.cartId,
-    purchaseId: purchase.id,
-  },
+const reserve = sdk.makeCommandOperation({
+  destination: { service: reservationService, version: 2 },
+  contract: confirmReservation,
+  continuation: completeReservation,
 });
 ```
 
-Original execution in `AggregateVersionRepo` commits the valid quote with one
-outgoing `commitPromotion` operation. Promotion’s ServiceChain assigns a command ID
-when it appends the operation and records its `serviceIndex` against the source
-AggregateChain, parent `aggregateIndex` and `operationIndex` in the same transaction.
-If the reply is lost, AggregateChain resends the frozen input. ServiceChain reads
-the command at the mapped index, checks the input and returns the original ID
-and index. AggregateChain checks that ID against the command evaluated by Promotion’s
-addressed ServiceVersionRepo before using its `outcome`.
+Bind the operation to the sending contract's server-only extension, then
+register the extension under `dispatchWithContinuation` in the sending Service's
+`extensions` map. The ordinary contract supplies the input used by the extension.
 
-| What happens                                                                                      | What checkout does                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ServiceVersionRepo finalizes Success                                                              | `onSuccess` maps the decoded decision and the frozen payload into `applyPromotionCommitment`. That command checks the current cart, purchase and reservation before queuing payment.                      |
-| ServiceVersionRepo finalizes Failure after admission, for example because the reservation expired | `onFailure` maps the frozen payload to `committed: false`. For the matching preparing purchase, `applyPromotionCommitment` records refusal and requests release of the reservation. Payment never starts. |
-| ServiceChain refuses admission terminally                                                         | AggregateChain logs the refusal and consumes the pending operation. Neither continuation runs because Promotion produced no execution `outcome`.                                                          |
+```ts
+import { makeServiceContractExtension } from '@zerospin/sdk/server';
 
-The [Shopping quote program](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) and
-[commitment continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPromotionCommitmentV1.ts) show both sides of checkout.
+export const dispatchWithContinuationExtension = makeServiceContractExtension(
+  dispatchWithContinuation,
+  {
+    models: {},
+    operations: { reserve },
+    program: ({ payload, operations }) => operations.reserve({ payload }),
+  },
+);
+```
+
+For an Aggregate destination, use
+`destination: { aggregate: definition, version }` and supply `aggregateId`
+alongside `payload`. The continuation's definition belongs to the **sending**
+family in either case.
+
+| Destination evidence                                                     | What the continuation receives                                                                                    |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Original execution succeeds                                              | `outcome.success` and `outcome.finalizedAt`                                                                       |
+| Original execution fails, for example with `reservation-confirm-refused` | Recognized `outcome.failure` and `outcome.finalizedAt`                                                            |
+| The destination proves it refused this operation before admission        | `{ _tag: 'AdmissionRefused' }`. There is no destination command ID, position or finalization time.                |
+| The reply is lost, stale or conflicting                                  | Delivery stays pending. The source retries the same operation. No continuation runs while admission is uncertain. |
+
+If the application needs to distinguish refusal from execution failure,
+branch on `outcome._tag` before reading the corresponding fields. The fixture
+uses the same local value for both. A guard failure in the **sending** command
+leaves no operation to settle.
+
+See [recorded delivery recovery](/handbook/command-lifecycle#follow-a-result-or-a-recorded-command)
+for the evidence the source Chain checks before admitting the continuation.
 
 ## Share the ordinary program and separate provider code
 
@@ -176,13 +194,14 @@ prepares the outgoing intents and commits them with local changes and `outcome`.
 
 Import ordinary constructors, `makeCommandOperation`, owner definitions and pure
 external definitions from `@zerospin/sdk`. Backend implementations use
-`makeExternalContract({ definition, request, onSuccess, onFailure })` from `@zerospin/sdk/server`. Keep provider Layers, bindings, secrets, owner
-authentication and continuation implementations in the backend graph.
+`makeExternalContract({ definition, request, continuation })` from
+`@zerospin/sdk/server`. Keep provider Layers, bindings, secrets, owner
+authentication and external continuations in the backend graph.
 
 ## Schedule work in the ordinary move program
 
-Tic Tac Toe registers the same `playX` object in its browser session, backend
-actor; the owner derives its ordinary inventory from that Actor grant. Its existing move guard validates the current selected game.
+Tic Tac Toe uses the same `playX` object in its browser Session and backend
+Actor. The owner derives its ordinary inventory from that Actor grant. Its existing move guard validates the current selected game.
 The ordinary program records the X update and an O request while the game remains
 in play. These fields belong directly to that contract:
 
@@ -207,18 +226,29 @@ The [ordinary move](https://github.com/morgs32/zerospin/blob/main/examples/tic-t
 imports only the [pure external definition](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playExternalOMoveDefinitionV1.ts),
 which owns name, version, payload, response codec and the exact emission descriptor.
 The backend [O implementation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts)
-consumes that same definition and supplies the provider request and two branches.
-Both branches use the same [ordinary continuation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts).
-Each branch maps its response or failure to the continuation payload synchronously.
-The owner release resolves exact definition identity before preparing work.
-The recording accepts payload alone. In the backend `request`, use the
-top-level `aggregateId` for the owning Aggregate instance instead of copying
-that address into the payload. Completed games record no O request. An escaping
-failure rolls back the entire source transaction.
+consumes that same definition. Its `request` takes the owning `aggregateId`
+from the execution context. The recorded `payload` contains the game ID and
+board after X's move.
+
+```ts
+import { makeExternalContract } from '@zerospin/sdk/server';
+
+export const playExternalOMoveV1 = makeExternalContract({
+  definition: playExternalOMoveDefinitionV1,
+  request: ({ aggregateId, payload }) =>
+    ChooseComputerMove.use(choose => choose(payload.board, aggregateId)),
+  continuation: applyComputerMoveV1,
+});
+```
+
+Register `external: { playExternalOMove: playExternalOMoveV1 }` on the
+[Game release](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/gameAggregateReleaseV1.ts).
+The implementation registers `applyComputerMoveV1` through its `continuation`
+field. The pure definition and `playX` stay browser-safe.
 
 ## Provide the external dependency
 
-The example's provider is a small Effect service:
+The example supplies `ChooseComputerMove` through the Game release's Layer.
 
 ```ts title="src/chooseComputerMove.ts"
 import { Context, Effect, Layer } from 'effect';
@@ -230,57 +260,100 @@ export class ChooseComputerMove extends Context.Service<
 
 export const deterministicComputerMove = Layer.succeed(
   ChooseComputerMove,
-  board => Effect.succeed(board.indexOf('.')),
+  board => {
+    const moveIndex = board.indexOf('.');
+    return Effect.logInfo('Computer move selected').pipe(
+      Effect.annotateLogs({ moveIndex }),
+      Effect.as(moveIndex),
+    );
+  },
 );
 ```
 
-The external request resolves that service; `makeAggregate` supplies its Layer. A real provider replaces that dependency, and its external response codec must describe the actual response. The success builder puts the square and frozen board in the `recordComputerMove` command. Its program checks the current board before applying the move. Replay consumes the admitted `recordComputerMove` payload through the receiving release's ordinary contract.
+Import `game` and `turn` from `gameV1` and `isValidMove` from its defining module.
+The [computer move continuation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts)
+uses `continues: playExternalOMoveDefinitionV1`. The definition's `Schema.Int`
+response makes `outcome.success` a number. The other case carries an
+`IExternalRequestFailure`. Both carry `outcome.recordedAt`.
 
-Use this same separation for payment and shipping. Network I/O must happen outside the synchronous model transaction. The continuation checks evidence and emits owner-local operations; a stale response cannot blindly overwrite newer state.
+```ts
+import { makeContinuation } from '@zerospin/sdk/server';
 
-## Follow checkout through its domain state
+export const applyComputerMoveV1 = makeContinuation({
+  definition: sdk.defineAggregateContract('applyComputerMove'),
+  version: 1,
+  continues: playExternalOMoveDefinitionV1,
+  models: {
+    game: {
+      model: game,
+      fields: ['createdAt', 'updatedAt', 'board', 'computerMoveFailure'],
+    },
+  },
+  failures: {
+    invalidMove: sdk.ContractError.schema({ code: 'invalid-move' }),
+  },
+  operations: { updateGame: game.operations.update },
+  program: Effect.fn('applyComputerMove.program')(function* (props) {
+    const { payload, outcome, db, operations, failures } = props;
+    const current = yield* db.findFirst(game, {
+      where: { id: { eq: payload.id } },
+    });
+    if (
+      current === undefined ||
+      current.board !== payload.board ||
+      turn(current.board) !== 'O' ||
+      (outcome._tag === 'Success' &&
+        !isValidMove(
+          current.board,
+          { board: payload.board, square: outcome.success },
+          'O',
+        ))
+    ) {
+      return yield* failures.invalidMove.make({ extra: null });
+    }
+    if (outcome._tag === 'Failure') {
+      return yield* operations.updateGame({
+        resourceId: payload.id,
+        attributes: { computerMoveFailure: outcome.failure.message },
+      });
+    }
+    const square = outcome.success;
+    const board =
+      payload.board.slice(0, square) + 'O' + payload.board.slice(square + 1);
+    yield* operations.updateGame({
+      resourceId: payload.id,
+      attributes: { board, computerMoveFailure: null },
+    });
+  }),
+});
+```
 
-Shopping stages an ordinary authenticated user-aggregate `checkout({ cartId, purchaseId, reservationId })`. The shared program creates a preparing purchase, freezes product IDs and quantities in purchase items, and links the cart to that purchase. That same program records `getExternalPurchaseQuoteDefinitionV1.externalOperation` alongside those model writes. It does not charge prices supplied by the browser.
-
-The backend [`getExternalPurchaseQuoteV1`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/getExternalPurchaseQuoteV1.ts)
-binds `serviceApis: { marketplace: { release: marketplaceServiceReleaseV1, methods: ['findQuoteProducts'] } }`.
-Its request calls `serviceApis.marketplace.findQuoteProducts({ productIds })`
-in the same Instance without acquiring a System client or credentials. The request
-retries only `service-api-read-failed`, at most twice, 250 ms apart.
-`quotePurchase` prices the frozen lines from the returned products.
-
-The first recorded observation determines the ordinary `applyPurchaseQuote`
-payload. A quoted response supplies the quote. A typed refusal also selects
-`onSuccess`, with `quote: null`. A request failure selects `onFailure` with
-`quote: null`. Both branches preserve the original snapshot. Neither the
-continuation nor replay reads Marketplace again.
-
-`applyPurchaseQuoteV1` rejects stale observations. For the matching preparing
-purchase it checks line identities, product IDs, quantities, nonnegative prices
-and the safe subtotal before recording prices. A selected reservation takes
-the commitment path above. Otherwise the command queues `processExternalPayment`
-immediately. An unusable quote records `refused` and leaves the cart editable
-without starting payment.
-
-The existing payment request runs outside the transaction with the retained key `shopping:<aggregateId>:<purchaseId>:payment`. The request release maps a usable payment response into `applyPaymentObservation` and a request failure into `markPaymentForReconciliation`. Both commands check the current cart pointer and pending purchase against their own admitted payloads. A paid outcome and clearing that cart's items commit together. Decline preserves the cart; uncertain payment records `needs_reconciliation` and keeps it locked. A new checkout cannot bypass that uncertainty.
-
-The button renders one cart query including its items and `checkoutPurchase`. The pointer remains after settlement, preserving the final outcome without component state, timers or subscriptions. Staging commits the prediction locally and attempts a best-effort journal write. Read the purchase status to determine whether payment completed.
-
-Shipping retains purchase, label and refresh-sequence identities independently. Paid purchases alone can request tracking work; repeated work coalesces and stale observations fail their checks. The payment and carrier implementations are deterministic examples, not real provider integrations.
+The program reads the current game at the continuation's own position.
+A stale board fails with `invalid-move` and leaves the game unchanged.
+A request failure on a matching board records the failure message. A valid
+move updates the board and clears the message. The continuation and any
+extension can record only local model operations.
 
 ## Retry the same intent after an uncertain response
 
-The session owns command handoff and reconciliation. Applications do not create a new command merely because an acknowledgement has not arrived. The purchase ID is generated once per checkout click and retained in the original command payload.
+After an uncertain Session handoff, let the Session retry its original
+submission. For a recorded command, the source Chain retries the same frozen
+input at the same operation position. A new direct call can admit a new command.
 
-External requests can repeat during recovery. Provider idempotency keys must remain stable, and the provider must honor them. Zerospin's replay discipline does not make an arbitrary payment API exactly once. Quote refusals and payment outcomes are retained domain state, while genuine command refusals use the session notification layer.
+A provider can finish before its reply is lost. Reuse a stable business key
+from the frozen request and require the provider to honor it across retries.
+For a payment, a valid decline is a response. A request failure can leave the
+charge uncertain. Record that uncertainty locally and reconcile the same key
+before attempting another charge.
 
 ## Check the behavior
 
-Use Shopping's existing scoped source checks and [authored-behavior tests](/guides/test-authored-behavior)
-for frozen checkout, quote validation, decline, payment uncertainty, recorded
-responses and tracking refusal. Use Workerd checks for durable delivery and
-recovery. Tic Tac Toe's existing
-harness cases exercise the opponent continuation and Actor-selected reads/guards;
-they do not prove closed-tab recovery.
+Use [authored-behavior tests](/guides/test-authored-behavior) to run `playX`,
+flush the queued O request and read the game. Check the board, a request
+failure and a stale move separately. For durable recovery, interrupt delivery
+after destination admission and again after the source saves the settlement.
+Check the original destination ID, one continuation at its own position and
+one local model effect. Rebuild the release and check that replay makes no
+provider call.
 
 See [External work](/handbook/external-work), [Failures and recovery](/handbook/failures-and-recovery), and the [SDK reference](/reference/sdk).

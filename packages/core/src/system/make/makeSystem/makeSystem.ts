@@ -1,8 +1,9 @@
-import '@zerospin/server-only';
 import { mapValues } from 'es-toolkit';
+import '@zerospin/server-only';
 
 import type { IAggregateReleaseIdentity } from '../../../aggregate/types.ts';
 import { finalizeContractLineage } from '../../../contracts/make/constructContractRelease.ts';
+import { executionContracts } from '../../../declaration/assembleOwnerContracts.ts';
 import type {
   IAggregateRegistryEntry,
   IServiceRegistryEntry,
@@ -120,12 +121,12 @@ export function makeSystem(props: unknown): ISystem {
   // change the codecs reachable from an already composed System.
   mapValues(system.aggregates, releases =>
     mapValues(releases.releases, release =>
-      mapValues(release.contracts, finalizeContractLineage),
+      mapValues(executionContracts(release), finalizeContractLineage),
     ),
   );
   mapValues(system.services, releases =>
     mapValues(releases.releases, release =>
-      mapValues(release.contracts, finalizeContractLineage),
+      mapValues(executionContracts(release), finalizeContractLineage),
     ),
   );
   return system;

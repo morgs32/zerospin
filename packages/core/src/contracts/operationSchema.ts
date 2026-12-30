@@ -1,4 +1,4 @@
-import { makeShapeCodecs } from '@zerospin/shapes';
+import { makeShapeCodecs, type IShape } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
@@ -6,9 +6,10 @@ import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 import {
-  commandContinuationRefs,
+  continuationRef,
   type ICommandDestination,
 } from './commandOperation.ts';
+import type { IContinuationReference } from './ContractOperationsSchema.ts';
 import type {
   IAnyOperationDefinition,
   ICommandOperationBinding,
@@ -17,7 +18,7 @@ import type {
   IOperationDefinitions,
 } from './operationDefinition.ts';
 import type { CommandOperationDeclarationSchema } from './RecordedCommandSchema.ts';
-import type { IAnyContracts, IOperationSpec } from './types.ts';
+import type { IAnyContracts, IContractSpec, IOperationSpec } from './types.ts';
 
 function canonicalOperations(records: readonly IOperationDefinitions[]) {
   const definitions = new Set<IAnyOperationDefinition>();
@@ -27,8 +28,8 @@ function canonicalOperations(records: readonly IOperationDefinitions[]) {
     });
   }
   return [...definitions].sort((left, right) => {
-    const leftKey = operationKey(left);
-    const rightKey = operationKey(right);
+    const leftKey = operationSortKey(left);
+    const rightKey = operationSortKey(right);
     if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
     const leftIdentity = operationIdentity(left);
     const rightIdentity = operationIdentity(right);
@@ -51,7 +52,7 @@ function uniqueOperationSchemas(
   });
 }
 
-function operationKey(definition: IAnyOperationDefinition) {
+function operationSortKey(definition: IAnyOperationDefinition) {
   if (definition.operationName === 'command') {
     const family =
       definition.destination.aggregate === undefined ? 'service' : 'aggregate';
@@ -83,7 +84,7 @@ function operationIdentity(definition: IAnyOperationDefinition) {
   ]);
 }
 
-/** The portable operation set describes permissions regardless of local aliases. */
+/** Codec composition and model permissions depend on the operation definitions. */
 export function getOperationLeaves(definitions: IOperationDefinitions) {
   return canonicalOperations([definitions]);
 }
@@ -115,6 +116,11 @@ export function deriveOperationsSchema(
   );
 }
 
+/** Project the wire fields, excluding identifiers attached to decoded JSON values. */
+export function operationPayloadSchema(payload: IShape) {
+  return Schema.toEncoded(makeShapeCodecs(payload).portableCompleteCodec);
+}
+
 function projectCommandOperationSpec(
   definition: ICommandOperationBinding,
 ): Extract<IOperationSpec, { operationName: 'command' }> {
@@ -126,18 +132,15 @@ function projectCommandOperationSpec(
     destinationVersion: definition.destination.version,
     contractName: definition.contract.commandName,
     contractVersion: definition.contract.version,
-    ...commandContinuationRefs(definition),
+    ...continuationRef(definition.continuation),
     payloadJsonSchema: Schema.toJsonSchemaDocument(
-      makeShapeCodecs(definition.contract.payload).portableCompleteCodec,
+      operationPayloadSchema(definition.contract.payload),
     ),
   };
 }
 
-/** Continuations persist the authored operation key and resolve it in the emitting release. */
-export function projectCommandOperationBindings(
-  definitions: IOperationDefinitions,
-) {
-  return Object.fromEntries(
+export function projectOperationSpecs(definitions: IOperationDefinitions) {
+  const commandOperations = Object.fromEntries(
     Object.keys(definitions)
       .sort()
       .flatMap(key => {
@@ -147,19 +150,18 @@ export function projectCommandOperationBindings(
           : [];
       }),
   );
-}
-
-export function projectOperationSpecs(
-  definitions: IOperationDefinitions,
-): readonly IOperationSpec[] {
-  const operations = new Map<string, IAnyOperationDefinition>();
+  const permissions = new Map<
+    string,
+    Exclude<IAnyOperationDefinition, ICommandOperationBinding>
+  >();
   for (const definition of getOperationLeaves(definitions)) {
-    operations.set(operationIdentity(definition), definition);
-  }
-  return [...operations.values()].map(definition => {
-    if (definition.operationName === 'command') {
-      return projectCommandOperationSpec(definition);
+    if (definition.operationName !== 'command') {
+      permissions.set(operationIdentity(definition), definition);
     }
+  }
+  const operations = [...permissions.values()].map<
+    IContractSpec['operations'][number]
+  >(definition => {
     if (definition.operationName === 'external') {
       return {
         operationName: 'external',
@@ -167,7 +169,7 @@ export function projectOperationSpecs(
         contractName: definition.contractName,
         contractVersion: definition.contractVersion,
         payloadJsonSchema: Schema.toJsonSchemaDocument(
-          makeShapeCodecs(definition.payload).portableCompleteCodec,
+          operationPayloadSchema(definition.payload),
         ),
       };
     }
@@ -179,6 +181,7 @@ export function projectOperationSpecs(
       operationName: definition.operationName,
     };
   });
+  return { operations, commandOperations };
 }
 
 function commandDestinationName(destination: ICommandDestination): string {
@@ -192,8 +195,7 @@ function commandOperationIdentity(input: {
   ownerVersion: number;
   commandName: string;
   contractVersion: number;
-  onSuccess?: Readonly<{ commandName: string; version: number }>;
-  onFailure?: Readonly<{ commandName: string; version: number }>;
+  continuation?: IContinuationReference;
 }): string {
   return JSON.stringify([
     'command',
@@ -202,10 +204,8 @@ function commandOperationIdentity(input: {
     input.ownerVersion,
     input.commandName,
     input.contractVersion,
-    input.onSuccess?.commandName,
-    input.onSuccess?.version,
-    input.onFailure?.commandName,
-    input.onFailure?.version,
+    input.continuation?.commandName,
+    input.continuation?.version,
   ]);
 }
 
@@ -219,7 +219,7 @@ function getCommandOperationIdentity(
     ownerVersion: operation.destination.version,
     commandName: operation.contract.commandName,
     contractVersion: operation.contract.version,
-    ...commandContinuationRefs(operation),
+    ...continuationRef(operation.continuation),
   });
 }
 
@@ -227,18 +227,15 @@ export function getReleaseCommandOperations(release: {
   contracts: IAnyContracts;
   extensions?: Readonly<Record<string, { operations: IOperationDefinitions }>>;
 }) {
-  const definitions = Object.values(release.contracts).map(
-    contract => contract.operations,
-  );
-  if (release.extensions !== undefined) {
-    definitions.push(
-      ...Object.values(release.extensions).map(
-        extension => extension.operations,
-      ),
-    );
-  }
-  return canonicalOperations(definitions).filter(
-    operation => operation.operationName === 'command',
+  const declarations = [
+    ...Object.values(release.contracts),
+    ...Object.values(release.extensions ?? {}),
+  ];
+  // Aliases must remain visible until the private bindings have been checked.
+  return declarations.flatMap(({ operations }) =>
+    Object.values(operations).filter(
+      operation => operation.operationName === 'command',
+    ),
   );
 }
 
@@ -246,7 +243,10 @@ export function getCommandOperationDeclarations(
   release: IAnyAggregateRelease | IAnyServiceRelease,
   declaration: typeof CommandOperationDeclarationSchema.Type,
 ): IOperationDefinitions | undefined {
-  return declaration.extension
-    ? release.extensions[declaration.commandName]?.operations
-    : release.contracts[declaration.commandName]?.operations;
+  const registry = declaration.extension
+    ? release.extensions
+    : release.contracts;
+  return Object.hasOwn(registry, declaration.commandName)
+    ? registry[declaration.commandName]?.operations
+    : undefined;
 }

@@ -39,8 +39,9 @@ To give an upgraded release ownership of a new model, add it to the
 [release's `models` patch](/handbook/versioning-and-deployment#upgrade-domain-declarations-explicitly).
 
 An Aggregate or Service release assembles its `contracts` inventory from
-Actor grants and its `contracts` and `external` maps. Repeated uses
-of the same canonical declaration coalesce. Conflicting objects or versions
+Actor grants, its `contracts` and `external` maps, and private continuations named by operations or their extensions. Repeated ordinary grants
+for the same canonical declaration coalesce. A continuation has exactly one
+operation binding, even across a contract and its extension. Conflicting objects or versions
 under one name fail validation. Each fresh command requires a grant for its
 exact version on the addressed release. Replay can decode and adapt historical
 versions without a fresh grant.
@@ -193,8 +194,7 @@ See [initialization and activation](/handbook/checkpointed-agent-initialization)
 
 Use `aggregate-contract-unsupported` and `service-contract-unsupported` as the
 consistent public codes when an executing release does not support a command's
-contract. The same codes apply to the ordinary continuation admitted after an
-external invocation. Describe the missing support in the diagnostic
+contract. The same codes apply to a private continuation whose implementation is unavailable on the receiving release. Describe the missing support in the diagnostic
 message rather than introducing separate public names for administrative,
 external or lineage support failures.
 
@@ -206,10 +206,11 @@ change the original supporting release's `outcome`. Missing or invalid source
 history, invalid authority, malformed input and adapter failures remain distinct
 failures; the contract-support category must not conceal them.
 
-AggregateVersionRepo and ServiceVersionRepo replay an external continuation
-using its admitted ordinary contract and payload. Its source release already
-mapped the recorded response or failure. A mapper or encoding failure travels
-as `payloadFailure` with a null payload and produces zero operations.
+Withdrawing an operation leaves its continuation available for replay.
+`AggregateVersionRepo` and `ServiceVersionRepo` evaluate the admitted
+continuation from its frozen input at its own position. The receiving
+release can reach a different `outcome`. Invalid input or provenance stops
+progress.
 
 Administrative invocation authority remains a separate check: having a contract
 in a release does not grant its System or Actor entry point.
@@ -224,7 +225,7 @@ release in `releases`. Release `models`, `contracts` and `actors` bind numeric
 versions from those registries. For a System command, the Chain reads
 `release.actors.system` and looks up the exact contract version in
 `owner.actorVersions.system[version].contracts`. The `release.external` map
-pins external contracts. The compiler derives each Agent installation's owner and
+pins external contracts. A continuation's `continues` records the source operation kind, contract name, version and input schemas. The compiler derives each Agent installation's owner and
 Agent versions from the single release in the owner's `agents` map.
 Each entry in `agentVersions` includes `ownerReleaseVersion` and the
 `commandSchedules` that grant specific contract versions. Each schedule

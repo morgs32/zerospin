@@ -117,7 +117,7 @@ export function makeContract<
     IScope<DEFINITION>,
     OPERATIONS,
     undefined
-  > & { readonly external?: never }
+  > & { readonly external?: never; readonly continues?: never }
 >;
 export function makeContract<
   const DEFINITION extends IContractDefinition,

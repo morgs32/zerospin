@@ -7,8 +7,7 @@ import {
   requestExternalProbe,
 } from './externalProbeControls.ts';
 import { failingProbeDefinition } from './failingProbeDefinitionV1.ts';
-import { recordFailedProbeV1 } from './recordFailedProbeV1.ts';
-import { rejectProbeObservation } from './rejectProbeObservationV1.ts';
+import { finishFailingProbeV1 } from './finishFailingProbeV1.ts';
 
 export const failingProbeV1 = makeExternalContract({
   definition: failingProbeDefinition,
@@ -20,12 +19,5 @@ export const failingProbeV1 = makeExternalContract({
     yield* requestExternalProbe(version, { ...payload, mode: 'success' });
     return 'received';
   }),
-  onSuccess: {
-    contract: rejectProbeObservation,
-    payload: ({ payload }) => ({ reservationId: payload.reservationId }),
-  },
-  onFailure: {
-    contract: recordFailedProbeV1,
-    payload: ({ payload }) => ({ reservationId: payload.reservationId }),
-  },
+  continuation: finishFailingProbeV1,
 });

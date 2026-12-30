@@ -21,6 +21,8 @@ import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { validateContinuationGrant } from '../../commandOperations/validateContinuationGrant.js';
+
 import { decodeAndValidateActorClaims } from './decodeAndValidateActorClaims.js';
 import { findExecutionContract } from './findExecutionContract.js';
 import { resolveSupportedAggregateContract } from './resolveSupportedAggregateContract.js';
@@ -67,6 +69,12 @@ export const resolveAggregateExecution = makeFn(
         );
       }
       return yield* Effect.fail(DownAdapterRefused);
+    }
+    if (
+      command.kind === 'continuation' &&
+      preparedReplayPayload.adaptedPayload !== command.payload
+    ) {
+      return yield* makeZerospinError('command-continuation-unregistered');
     }
     const actorClaims = preparedReplayPayload.actorClaims ?? undefined;
     if (
@@ -115,7 +123,13 @@ export const resolveAggregateExecution = makeFn(
           : undefined,
       invocation: {
         contract: executionContract,
-        command: { ...command, payload: preparedReplayPayload.sourcePayload },
+        command: {
+          ...command,
+          payload:
+            command.kind === 'continuation'
+              ? payload
+              : preparedReplayPayload.sourcePayload,
+        },
         payload,
         aggregateId: command.aggregateId,
       },
@@ -124,6 +138,8 @@ export const resolveAggregateExecution = makeFn(
   const system = yield* System;
   const aggregateRegistry =
     system.aggregates[command.aggregateName]?.releases ?? {};
+  const originatingRelease = aggregateRegistry[command.aggregateVersion];
+  yield* validateContinuationGrant({ release: originatingRelease, command });
   const sourceContract = resolveSupportedAggregateContract(
     aggregateRegistry,
     command,
@@ -141,7 +157,6 @@ export const resolveAggregateExecution = makeFn(
   const actorClaims =
     originalActorClaims ??
     (yield* decodeAndValidateActorClaims(command, actor));
-  const originatingRelease = aggregateRegistry[command.aggregateVersion];
   if (
     !isAggregateContract(sourceContract) ||
     !isNonExternalContract(sourceContract)

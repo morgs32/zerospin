@@ -22,6 +22,7 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { ContractSpecSchema } from '@zerospin/core/contracts/ContractSpecSchema';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
+import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
@@ -517,7 +518,10 @@ describe('Actor Release specs', () => {
   const operator = reservationsV1.actors.operator;
   const reservationProps = {
     models: reservationsV1.models,
-    contracts: reservationsV1.contracts,
+    contracts: {
+      observeReservationExpiry:
+        reservationsV1.contracts.observeReservationExpiry,
+    },
     external: reservationsV1.external,
   };
   it('preserves Effect service requirements on extensions and continuations', () => {
@@ -533,10 +537,12 @@ describe('Actor Release specs', () => {
         program: () => Effect.service(RequiredService).pipe(Effect.asVoid),
       },
     );
-    const continuation = makeContract({
+    const continuation = makeContinuation({
       definition: defineServiceContract('typedContinuation'),
       version: 1,
-      payload: {},
+      continues: sendExternalReceiptV1.external.definition,
+      models: {},
+      operations: {},
       program: () => Effect.service(RequiredService).pipe(Effect.asVoid),
     });
     expectTypeOf<
@@ -1100,6 +1106,7 @@ describe('SystemSpec bindings', () => {
     expect(account.actorVersions.system![1]!.contracts.receiveCommand).toBe(1);
     expect(release).toMatchObject({
       external: { recordReservationWork: 1 },
+      contracts: { recordReservationObservation: 1 },
       models: { reservation: 1 },
       actors: { operator: 1 },
     });
@@ -1155,10 +1162,28 @@ describe('SystemSpec bindings', () => {
       missing + ' model reservation@999',
     ],
     [
+      'private execution inventory',
+      release,
+      {
+        contracts: Object.fromEntries(
+          Object.entries(release.contracts).filter(
+            ([name]) => name !== 'recordReservationObservation',
+          ),
+        ),
+      },
+      'Operation continuation must match its exact source and release inventory',
+    ],
+    [
+      'continuation source',
+      owner.contractVersions.recordReservationObservation![1]!.continues!,
+      { contractVersion: 2 },
+      'Operation continuation must match its exact source and release inventory',
+    ],
+    [
       'contract binding',
       release,
       { contracts: { createReservation: 2 } },
-      missing + ' contract createReservation@2',
+      'Release must select its exact contract declaration',
     ],
   ] as const)('refuses a mismatched %s', (_name, section, change, error) => {
     // Clone the selected section with the spec so every case mutates only its own copy.
@@ -1433,8 +1458,7 @@ describe('SystemSpec serialization', () => {
       responseJsonSchema: Schema.toJsonSchemaDocument(
         sendExternalReceiptV1.external.response,
       ),
-      onSuccess: { commandName: 'recordReceiptDelivery', version: 1 },
-      onFailure: { commandName: 'recordReceiptDelivery', version: 1 },
+      continuation: { commandName: 'recordReceiptDelivery', version: 1 },
     });
     expect(external).not.toHaveProperty('claimsJsonSchema');
     expect(decode(JSON.parse(JSON.stringify(spec)))).toEqual(spec);

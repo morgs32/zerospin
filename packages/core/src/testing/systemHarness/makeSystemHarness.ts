@@ -13,7 +13,6 @@ import type * as Scope from 'effect/Scope';
 import * as Semaphore from 'effect/Semaphore';
 
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
-import { buildCommandContinuation } from '../../contracts/buildCommandContinuation.ts';
 import {
   UnknownAggregateCommandSchema,
   UnknownServiceCommandSchema,
@@ -41,7 +40,6 @@ import { makeHarnessExecutor } from './makeHarnessExecutor.ts';
 import { makeHarnessStores } from './makeHarnessStores.ts';
 import { readHarnessReleaseApi } from './readHarnessReleaseApi.ts';
 import { makeHarnessAgents } from './reconcileHarnessAgents.ts';
-import { runHarnessExternal } from './runHarnessExternal.ts';
 import type {
   ISystemHarness,
   ISystemHarnessApi,
@@ -186,11 +184,10 @@ export function makeSystemHarness(
                 'system-harness-owner-unregistered',
               );
             }
-            const command = yield* executor.decodeCommand({
+            const execution = yield* executor.executeEncoded({
               ...encoded,
               id: executor.assignCommandId(encoded),
             });
-            const execution = yield* executor.execute(command);
             return execution.outcome;
           }).pipe(
             Effect.catch(error =>
@@ -227,8 +224,9 @@ export function makeSystemHarness(
           ),
         );
         if (
-          command.kind === 'actor' &&
-          (command.origin === 'recorded' || command.origin === 'selection')
+          command.kind === 'continuation' ||
+          (command.kind === 'actor' &&
+            (command.origin === 'recorded' || command.origin === 'selection'))
         ) {
           return yield* makeZerospinError('system-harness-command-forbidden');
         }
@@ -279,13 +277,7 @@ export function makeSystemHarness(
                   break;
                 }
                 if (work.kind === 'external') {
-                  yield* runHarnessExternal({
-                    work,
-                    readServiceApi,
-                    executor,
-                    countExecution,
-                    provideReleaseLayer,
-                  });
+                  yield* executor.executeExternal({ work, readServiceApi });
                 } else if (work.kind === 'selection') {
                   const { subscription, changes, sourceIndex, store } = work;
                   const { binding, acknowledgedIndex } = subscription;
@@ -349,66 +341,7 @@ export function makeSystemHarness(
                   });
                   subscription.acknowledgedIndex = sourceIndex;
                 } else if (work.kind === 'command') {
-                  const input = work.command.command;
-                  const actor = (
-                    'aggregateName' in input
-                      ? system.aggregates[input.aggregateName]?.releases[
-                          input.aggregateVersion
-                        ]
-                      : system.services[input.serviceName]?.releases[
-                          input.serviceVersion
-                        ]
-                  )?.actors.system;
-                  if (!actor) {
-                    return yield* makeZerospinError(
-                      'command-admission-grant-invalid',
-                    );
-                  }
-                  work.destinationId ??= executor.assignCommandId(input);
-                  const destination = yield* executor.execute(
-                    yield* executor.decodeCommand({
-                      ...input,
-                      kind: 'actor',
-                      actorName: 'system',
-                      actorVersion: actor.version,
-                      origin: 'recorded',
-                      source: work.store.chainAddress,
-                      sourceIndex: work.sourceIndex,
-                      operationIndex: work.operationIndex,
-                      id: work.destinationId,
-                    }),
-                  );
-                  const continuation = yield* provideReleaseLayer(
-                    work.store.release,
-                    buildCommandContinuation(work.store.release, {
-                      recorded: work.command,
-                      outcome: destination.outcome,
-                    }),
-                  );
-                  if (continuation !== null && work.command.continuation) {
-                    const store = work.store;
-                    work.continuationId ??= executor.assignCommandId(
-                      store.kind === 'aggregate'
-                        ? {
-                            aggregateName: store.release.name,
-                            aggregateId: store.aggregateId,
-                          }
-                        : { serviceName: store.release.name },
-                    );
-                    yield* executor.executeContinuation(store, {
-                      ...continuation,
-                      kind: 'continuation',
-                      origin: 'command',
-                      branch:
-                        destination.outcome._tag === 'Success'
-                          ? 'onSuccess'
-                          : 'onFailure',
-                      sourceIndex: work.sourceIndex,
-                      operationIndex: work.operationIndex,
-                      declaration: work.command.continuation.declaration,
-                      id: work.continuationId,
-                    });
-                  }
+                  yield* executor.executeRecorded(work);
                 } else {
                   work.id ??= executor.assignCommandId(work.command);
                   yield* executor.execute(

@@ -1,5 +1,4 @@
 import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
-import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   AgentAggregateSubmissionSchema,
   DirectAggregateCommandSchema,
@@ -7,7 +6,6 @@ import {
   type AggregateNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { PREPARE_AGGREGATE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
@@ -75,7 +73,6 @@ import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegist
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import { ownerReleaseFetch } from '../ownerOperations/ownerReleaseFetch.js';
 import { getAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
-import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
   validateReleaseAdmission,
   type AggregateAdmissionInputSchema,
@@ -98,7 +95,6 @@ import {
 } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
 import {
   frameworkWorkerRuntime,
-  readAuthoredWorkerConfig,
   readExecutingSystemSpec,
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
@@ -108,7 +104,10 @@ import {
   admitAggregateAgentCommandTx,
   matchesAggregateAgentProducer,
 } from './admitAggregateAgentCommandTx.js';
-import { admitCommandContinuation } from './admitCommandContinuation.js';
+import {
+  admitCommandContinuation,
+  readVerifiedCommandDelivery,
+} from './admitCommandContinuation.js';
 import { admitDirectAggregateCommandTx } from './admitDirectAggregateCommandTx.js';
 import {
   admitExternalContinuation,
@@ -472,11 +471,16 @@ export class AggregateChain
       ),
     db: this.db,
     source: this.key,
+    verify: (db, delivery) =>
+      readVerifiedCommandDelivery(db, delivery).pipe(Effect.map(Boolean)),
     admit: delivery =>
       admitRecordedCommandFromAggregateChain({ source: this.key, delivery }),
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
     outboxTable: this.schema.commandOperationOutbox,
     indexColumnName: 'aggregateIndex',
+    settlementField:
+      aggregateChainDbConfig.tables.commandOperationOutbox.codec.fields
+        .destinationOutcome,
     readPending: () => {
       const rows = this.db
         .select()
@@ -487,61 +491,33 @@ export class AggregateChain
         )
         .all();
       return rows.map(row => {
-        const {
-          aggregateIndex: sourceIndex,
-          aggregateVersion: _emittingVersion,
-          continuationFailure,
-          ...delivery
-        } = Schema.decodeUnknownSync(
-          aggregateChainDbConfig.tables.commandOperationOutbox.codec,
-        )(row);
+        const { aggregateIndex: sourceIndex, ...delivery } =
+          Schema.decodeUnknownSync(
+            aggregateChainDbConfig.tables.commandOperationOutbox.codec,
+          )(row);
         return {
           ...delivery,
           sourceIndex,
-          ...(continuationFailure === null ? {} : { continuationFailure }),
         };
       });
     },
-    acknowledge: (delivery, outcome) =>
+    emittingRelease: delivery => ({
+      aggregateName: this.key.aggregateName,
+      aggregateVersion: delivery.aggregateVersion,
+    }),
+    acknowledge: (delivery, continuation) =>
       Effect.gen({ self: this }, function* () {
-        const recorded = delivery.command;
-        const prepared = recorded.continuation;
-        if (prepared !== undefined) {
-          yield* this.#releaseWork.admission(prepared.ownerVersion);
+        const binding = delivery.command.continuation;
+        if (binding !== undefined) {
+          yield* this.#releaseWork.admission(binding.ownerVersion);
         }
-        const continuation =
-          prepared === undefined
-            ? null
-            : delivery.continuationFailure !== undefined
-              ? delivery.continuationFailure
-              : yield* runOwnerOperation({
-                  env: this.env,
-                  release: {
-                    aggregateName: this.key.aggregateName,
-                    aggregateVersion: prepared.ownerVersion,
-                  },
-                  request: { recorded, outcome },
-                  local: Effect.gen({ self: this }, function* () {
-                    const config = readAuthoredWorkerConfig();
-                    const release =
-                      config?.system.aggregates[this.key.aggregateName]
-                        ?.releases[prepared.ownerVersion];
-                    if (config === undefined || release === undefined) {
-                      return yield* makeZerospinError(
-                        'command-continuation-owner-unavailable',
-                      );
-                    }
-                    const context = yield* config.managedRuntime.contextEffect;
-                    return yield* provideReleaseLayer(
-                      release,
-                      buildCommandContinuation(release, { recorded, outcome }),
-                    ).pipe(Effect.provideContext(context));
-                  }),
-                });
         yield* admitCommandContinuation(this.db, {
-          continuation,
           delivery,
-          key: this.key,
+          continuation,
+          key: {
+            aggregateName: this.key.aggregateName,
+            aggregateId: this.key.aggregateId,
+          },
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
         });
       }).pipe(Effect.scoped),

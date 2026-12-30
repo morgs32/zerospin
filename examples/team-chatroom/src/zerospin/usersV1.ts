@@ -2,7 +2,6 @@ import * as server from '@zerospin/sdk/server';
 
 import { accountV1 } from './actors/accountV1.ts';
 import { invitationPublisherV1 } from './actors/invitationPublisherV1.ts';
-import { applyVerifiedEmailsV1 } from './contracts/applyVerifiedEmailsV1.ts';
 import { readVerifiedEmailsV1 } from './contracts/readVerifiedEmailsV1.ts';
 import { addressV1 } from './models/addressV1.ts';
 import { emailCheckV1 } from './models/emailCheckV1.ts';
@@ -26,8 +25,5 @@ export const usersV1 = server.makeService({
   },
   actors: { account: accountV1 },
   external: { readVerifiedEmails: readVerifiedEmailsV1 },
-  contracts: {
-    applyVerifiedEmails: applyVerifiedEmailsV1,
-  },
   layer: VerifiedEmailProviderLive,
 });

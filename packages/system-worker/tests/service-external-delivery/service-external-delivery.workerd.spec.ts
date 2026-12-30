@@ -2,10 +2,12 @@ import {
   ExternalOperationPositionSchema,
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
+import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeSystemApi } from '@zerospin/sdk/server';
+import { advanceDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { newWebSocketRpcSession } from 'capnweb';
 import {
@@ -91,6 +93,12 @@ const readCommand = async (serviceIndex: number) =>
   Effect.runPromise(
     readRpcEnvelope(await source().getServiceCommand({ serviceIndex })),
   );
+const readFrozenInput = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ payload: Schema.Json, outcome: ExternalOutcomeSchema }),
+  ),
+  { onExcessProperty: 'error' },
+);
 const readProviderCalls = async () =>
   (await env.PINNED_PROVIDER.list({ prefix: 'provider/' })).objects.map(
     item => item.key,
@@ -349,7 +357,7 @@ it('covers the admitted continuation and the next v1 assignment with the same re
       command: {
         ...reservationWork,
         payload: JSON.stringify({
-          reservationId: 'rsv_foreground',
+          reservationId: 'rsv_initial',
           mode: 'success',
           expiresAt: 1,
         }),
@@ -360,6 +368,7 @@ it('covers the admitted continuation and the next v1 assignment with the same re
       .poll(readOutbox, window)
       .toMatchObject([{ parentServiceIndex: 1, enqueueIndex: 1 }]);
     const [first] = await readOutbox();
+    if (!first) expect.fail('Missing the first external assignment');
     const position = operationPosition(first);
     expect(await getRepoRows(repo, 'externalInvocations')).toEqual([]);
     const firstStep = { step: enqueueStep, ...position, enqueueIndex: 1 };
@@ -375,7 +384,11 @@ it('covers the admitted continuation and the next v1 assignment with the same re
     await control.holdEnqueue(2);
     await expect
       .poll(() => readCommand(2), window)
-      .toMatchObject({ externalOrigin: position, outcome: null });
+      .toMatchObject({
+        sourceIndex: first.parentServiceIndex,
+        operationIndex: position.operationIndex,
+        outcome: null,
+      });
     await expect
       .poll(() => getRepoRows(repo, 'externalInvocations'), window)
       .toEqual([]);
@@ -387,13 +400,24 @@ it('covers the admitted continuation and the next v1 assignment with the same re
     expect((await catalog().reconcileReleaseUse(release)).result).toMatchObject(
       { success: [{ ...registration, work: [child] }] },
     );
-    // 3. Finalize the child while the next assignment stays held.
+    // 3. Keep the registration live as the next parent records external work.
+    const nextParent = await source().admitDirectCommand({
+      command: {
+        ...reservationWork,
+        payload: JSON.stringify({
+          reservationId: 'rsv_next',
+          mode: 'noop',
+          expiresAt: 1,
+        }),
+      },
+    });
+    expect(nextParent.result).toMatchObject({ success: { serviceIndex: 3 } });
     await runInDurableObject(source(), ({ db }) => {
       db.run(releaseChildOutcome);
     });
     await expect
       .poll(readOutbox, window)
-      .toMatchObject([{ parentServiceIndex: 2, enqueueIndex: 2 }]);
+      .toMatchObject([{ parentServiceIndex: 3, enqueueIndex: 2 }]);
     const [second] = await readOutbox();
     const next = {
       step: enqueueStep,
@@ -410,13 +434,8 @@ it('covers the admitted continuation and the next v1 assignment with the same re
     });
   }
   await expect
-    .poll(() => readCommand(3), window)
-    .toMatchObject({
-      outcome: {
-        _tag: 'Failure',
-        failure: { code: 'fixture-continuation-failed' },
-      },
-    });
+    .poll(() => readCommand(4), window)
+    .toMatchObject({ outcome: { _tag: 'Success' } });
   await expect
     .poll(() => catalog().reconcileReleaseUse(release), window)
     .toMatchObject({ result: { success: [] } });
@@ -633,13 +652,18 @@ testDisconnect(
       expect(await readCommand(3)).toMatchObject({
         ...release,
         serviceIndex: 3,
-        externalOrigin: operationPosition(next.assignment),
+        sourceIndex: next.assignment.parentServiceIndex,
+        operationIndex: next.assignment.operationIndex,
         commandName: 'completeReservationProbe',
-        payload: JSON.stringify({
-          reservationId: 'rsv_43',
-          observation: 'rowan',
-        }),
         outcome: { _tag: 'Success' },
+      });
+      expect(readFrozenInput((await readCommand(3))?.payload)).toEqual({
+        payload: { ...second, mode: 'success' },
+        outcome: {
+          _tag: 'Success',
+          success: 'rowan',
+          recordedAt: expect.any(Date),
+        },
       });
       await scheduler.wait(45_000);
       await control.runInvocationAlarm();
@@ -677,14 +701,19 @@ testDisconnect(
       .toMatchObject({
         ...release,
         serviceIndex: 4,
-        externalOrigin: operationPosition(assignment),
+        sourceIndex: assignment.parentServiceIndex,
+        operationIndex: assignment.operationIndex,
         commandName: 'completeReservationProbe',
-        payload: JSON.stringify({
-          reservationId: 'rsv_42',
-          observation: 'juniper',
-        }),
         outcome: { _tag: 'Success' },
       });
+    expect(readFrozenInput((await readCommand(4))?.payload)).toEqual({
+      payload: { ...first, mode: 'success' },
+      outcome: {
+        _tag: 'Success',
+        success: 'juniper',
+        recordedAt: expect.any(Date),
+      },
+    });
     await expect
       .poll(() => getRepoRows(repo, 'externalInvocations'), window)
       .toEqual([]);
@@ -725,17 +754,27 @@ it('admits the callback before its enqueue reply and cools down only the failed 
         { parentServiceIndex: 1, enqueueIndex: 1, serviceVersion: 1 },
       ]);
     const [pending] = await readOutbox();
+    if (!pending) expect.fail('Missing the pending external assignment');
     await expect
       .poll(() => readCommand(2), window)
       .toMatchObject({
-        externalOrigin: operationPosition(pending),
+        sourceIndex: pending.parentServiceIndex,
+        operationIndex: pending.operationIndex,
         ...release,
         commandName: 'completeReservationProbe',
-        payload: JSON.stringify({
-          reservationId: 'rsv_before_ack',
-          observation: 'external-request-failed',
-        }),
       });
+    expect(readFrozenInput((await readCommand(2))?.payload)).toMatchObject({
+      payload: {
+        reservationId: 'rsv_before_ack',
+        mode: 'invalid-response',
+        userId: null,
+      },
+      outcome: {
+        _tag: 'Failure',
+        failure: { code: 'external-request-failed' },
+        recordedAt: expect.any(Date),
+      },
+    });
     const next = await source().admitDirectCommand({
       command: {
         ...reservationWork,
@@ -807,7 +846,6 @@ it('recovers the durable phase and resends the exact continuation after a lost a
   const repo = await getRepo();
   const control = getRepoControl();
   const reservationId = 'rsv_repeat_write';
-  const provider = env.EXTERNAL_DELIVERY_V1_CONTROL;
   const rows = () => getRepoRows(repo, 'externalInvocations');
 
   // 1. Wait for each trigger before inspecting the rolled-back state.
@@ -858,7 +896,6 @@ it('recovers the durable phase and resends the exact continuation after a lost a
   });
   expect(await control.readInvocationAlarm()).not.toBeNull();
   expect(await control.getActivationId()).toBe(activationId);
-  expect(await provider.getProbePayloadBuilds()).toEqual([]);
   await control.setInvocationFault('submission');
   await control.runInvocationAlarm();
   await expect
@@ -867,6 +904,16 @@ it('recovers the durable phase and resends the exact continuation after a lost a
   expect(await rows()).toMatchObject([
     { status: 'observed', submission: null },
   ]);
+  const [observation] = await rows();
+  if (!observation) expect.fail('Missing saved provider outcome');
+  const savedOutcome = Schema.decodeUnknownSync(
+    Schema.fromJsonString(ExternalOutcomeSchema),
+  )(observation.externalOutcome);
+  expect(savedOutcome).toEqual({
+    _tag: 'Success',
+    success: null,
+    recordedAt: expect.any(Date),
+  });
   const observed = expect.objectContaining({ ...invocation, step: 'observed' });
   expect((await catalog().reconcileReleaseUse(release)).result).toMatchObject({
     success: [{ ...registration, work: expect.arrayContaining([observed]) }],
@@ -925,15 +972,23 @@ it('recovers the durable phase and resends the exact continuation after a lost a
     command: {
       commandName: 'completeReservationProbe',
     },
-    failure: null,
   });
   expect(await readCommand(2)).toBeNull();
   const frozen = admissions.mock.calls[0]![0];
-  expect(frozen.command.branch).toBe('onSuccess');
+  expect(readFrozenInput(frozen.command.payload)).toEqual({
+    payload: { ...payload, userId: null },
+    outcome: savedOutcome,
+  });
   const forged = await runInDurableObject(source(), instance =>
     admit.call(instance, {
       ...frozen,
-      command: { ...frozen.command, branch: 'onFailure' },
+      command: {
+        ...frozen.command,
+        payload: JSON.stringify({
+          payload: { ...payload, userId: 'usr_other' },
+          outcome: savedOutcome,
+        }),
+      },
     }),
   );
   expect(forged.result).toMatchObject({
@@ -941,8 +996,6 @@ it('recovers the durable phase and resends the exact continuation after a lost a
     failure: { code: 'external-continuation-assignment-mismatch' },
   });
   expect(await readCommand(2)).toBeNull();
-  const builds = await provider.getProbePayloadBuilds();
-  expect(builds).toContain('success/' + reservationId);
   // 3. Lose one reply and reject a stale index before accepting a valid acknowledgement.
   await evictDurableObject(control);
   admissionFault = 'after';
@@ -955,8 +1008,11 @@ it('recovers the durable phase and resends the exact continuation after a lost a
   expect(await rows()).toEqual(stored);
   const admitted = await readCommand(2);
   expect(admitted).toMatchObject({
-    externalOrigin: write,
-    payload: JSON.stringify({ reservationId, observation: 'completed' }),
+    sourceIndex: frozen.parentServiceIndex,
+    operationIndex: write.operationIndex,
+    id: expect.stringMatching(/^cmd_reservations_/),
+    serviceIndex: 2,
+    payload: frozen.command.payload,
   });
   await expect.poll(readCompactedThrough, window).toBe(2);
   const submitting = expect.objectContaining({
@@ -988,10 +1044,12 @@ it('recovers the durable phase and resends the exact continuation after a lost a
     success: [],
   });
   expect(await readProviderCalls()).toEqual(calls);
-  expect(await provider.getProbePayloadBuilds()).toEqual(builds);
   expect(await readCommand(2)).toMatchObject({
     id: admitted?.id,
-    externalOrigin: write,
+    serviceIndex: 2,
+    sourceIndex: frozen.parentServiceIndex,
+    operationIndex: write.operationIndex,
+    payload: frozen.command.payload,
   });
   expect(await readCommand(3)).toBeNull();
 }, 15_000);
@@ -1026,19 +1084,21 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
     const competingCommand = {
       kind: 'continuation',
       origin: 'external',
-      branch: 'onSuccess',
       ...release,
       commandName: 'completeReservationProbe',
       contractVersion: 1,
       payload: JSON.stringify({
-        reservationId,
-        observation: 'different content',
+        payload: { reservationId, mode: 'held', userId: null },
+        outcome: {
+          _tag: 'Success',
+          success: null,
+          recordedAt: '2026-10-22T12:00:00.000Z',
+        },
       }),
     } as const;
     const competing = {
       ...position,
       parentServiceIndex: 1,
-      failure: null,
       command: competingCommand,
     };
     const refused = await source().admitExternalContinuation(competing);
@@ -1074,20 +1134,29 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
     expect(await readCommand(1)).toEqual(original);
     expect(await readCommand(2)).toMatchObject({
       ...competingCommand,
-      externalOrigin: position,
+      sourceIndex: competing.parentServiceIndex,
+      operationIndex: position.operationIndex,
     });
     const submission = {
       parentServiceIndex: 1,
       command: {
         ...competingCommand,
-        payload: JSON.stringify({ reservationId, observation: 'completed' }),
+        payload: expect.any(String),
       },
-      failure: null,
     };
     const invocation = { status: 'conflict', conflict, submission };
     await expect
       .poll(() => repo.inspectInvocation(position), window)
       .toMatchObject({ result: { success: { invocation } } });
+    const inspection = await Effect.runPromise(
+      readRpcEnvelope(await repo.inspectInvocation(position)),
+    );
+    const frozen = inspection.invocation?.submission?.command.payload;
+    expect(frozen).not.toEqual(competingCommand.payload);
+    expect(readFrozenInput(frozen)).toEqual({
+      payload: { reservationId, mode: 'held', userId: null },
+      outcome: { _tag: 'Success', success: null, recordedAt: expect.any(Date) },
+    });
     expect(await readCommand(3)).toBeNull();
   } finally {
     await env.PINNED_PROVIDER.put('release/rsv_conflict', 'ready');
@@ -1097,12 +1166,12 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
   await expect
     .poll(() => readCommand(3), window)
     .toMatchObject({
-      payload: JSON.stringify({
-        reservationId: 'rsv_sibling',
-        observation: 'completed',
-      }),
       outcome: { _tag: 'Success' },
     });
+  expect(readFrozenInput((await readCommand(3))?.payload)).toEqual({
+    payload: { reservationId: 'rsv_sibling', mode: 'held', userId: null },
+    outcome: { _tag: 'Success', success: null, recordedAt: expect.any(Date) },
+  });
   await expect
     .poll(rows, window)
     .toMatchObject([{ status: 'conflict', submission: expect.any(String) }]);
@@ -1132,12 +1201,12 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
 }, 15_000);
 
 // 1. Hold the admitted child. 2. Compare retries before and after retirement.
-it('redelivers the original mapper failure from published history after reservations@1 retires', async () => {
+it('retries the frozen input against published history after reservations@1 retires', async () => {
   const chain = source();
   const parentCommand = {
     ...reservationWork,
     payload: JSON.stringify({
-      reservationId: 'rsv_mapper_failure',
+      reservationId: 'rsv_publish',
       mode: 'noop',
       expiresAt: 1,
     }),
@@ -1155,28 +1224,41 @@ it('redelivers the original mapper failure from published history after reservat
     .toMatchObject({
       ...release,
       commandName: 'completeReservationProbe',
-      payload: null,
-      payloadFailure: { code: 'external-continuation-payload-failed' },
+      payload: expect.any(String),
       outcome: null,
     });
   const child = await readCommand(2);
   if (
     child?.kind !== 'continuation' ||
     child.origin !== 'external' ||
-    !child.payloadFailure ||
-    !child.externalOrigin
+    child.payload === null
   ) {
-    expect.fail('Expected the failed system child');
+    expect.fail('Expected an external continuation');
   }
   const {
     serviceIndex,
     outcome: _outcome,
-    payloadFailure: failure,
-    id: _id,
-    externalOrigin: position,
+    id,
+    sourceIndex,
+    operationIndex,
     ...command
   } = child;
-  const submission = { ...position, parentServiceIndex: 1, command, failure };
+  if (parent.result._tag !== 'Success')
+    expect.fail('Missing parent assignment');
+  const position = {
+    parentCommandId: parent.result.success.id,
+    operationIndex,
+  };
+  expect(sourceIndex).toBe(1);
+  expect(id).not.toBe(position.parentCommandId);
+  expect(child).not.toHaveProperty('parentCommandId');
+  const frozen = readFrozenInput(command.payload);
+  expect(frozen).toEqual({
+    payload: { reservationId: 'rsv_publish', mode: 'success', userId: null },
+    outcome: { _tag: 'Success', success: null, recordedAt: expect.any(Date) },
+  });
+  expect(command).not.toHaveProperty('actorAccess');
+  const submission = { ...position, parentServiceIndex: sourceIndex, command };
   const mismatch = { code: 'external-continuation-assignment-mismatch' };
   const conflict = {
     code: 'external-continuation-content-conflict',
@@ -1192,27 +1274,45 @@ it('redelivers the original mapper failure from published history after reservat
       const archive = await Effect.runPromise(
         getServiceVersionArchive({ key: { ...fixture, firstServiceIndex: 1 } }),
       );
-      const decodeJson = Schema.decodeUnknownSync(
-        Schema.fromJsonString(Schema.Json),
-      );
       await expect
         .poll(async () => {
           const rows = await getRepoRows(archive, 'commands');
-          const row = rows.find(item => item.serviceIndex === serviceIndex);
-          return (
-            row && {
-              ...row,
-              payloadFailure: decodeJson(row.payloadFailure),
-              outcome: decodeJson(row.outcome),
-            }
-          );
+          return rows.find(item => item.serviceIndex === serviceIndex);
         }, window)
         .toMatchObject({
           ...command,
+          id,
+          sourceIndex,
+          operationIndex,
           serviceIndex,
-          payloadFailure: failure,
-          outcome: { _tag: 'Failure', failure },
+          outcome: expect.any(String),
         });
+      const v2 = { ...fixture, serviceVersion: 2 };
+      const history = await Effect.runPromise(
+        getServiceVersionChain({ key: v2 }),
+      );
+      const repo = await Effect.runPromise(getServiceVersionRepo({ key: v2 }));
+      await expect
+        .poll(() => history.getEvaluatedCommand({ serviceIndex }), window)
+        .toMatchObject({
+          result: {
+            success: {
+              id,
+              serviceIndex,
+              sourceIndex,
+              operationIndex,
+              payload: command.payload,
+              outcome: { _tag: 'Success' },
+              operations: [
+                { operationName: 'create', resourceId: 'rsv_publish' },
+              ],
+            },
+          },
+        });
+      expect(await getMaterialization(repo)).toMatchObject({
+        resources: [{ id: 'rsv_publish', expiresAt: 1 }],
+        head: [{ serviceIndex }],
+      });
       await expect
         .poll(() => catalog().retireRelease(release), window)
         .toMatchObject({
@@ -1230,10 +1330,10 @@ it('redelivers the original mapper failure from published history after reservat
       _tag: 'Success',
       success: { serviceIndex },
     });
-    const differentFailure = {
-      ...failure,
-      message: 'Different mapper failure',
-    };
+    const differentOutcome = JSON.stringify({
+      ...frozen,
+      outcome: { ...frozen.outcome, recordedAt: '2026-10-22T12:00:00.000Z' },
+    });
     const unavailable = { code: 'external-admitted-command-unavailable' };
     const missing = { operationIndex: position.operationIndex + 1 };
     for (const [field, input, change, expected = conflict] of [
@@ -1245,7 +1345,7 @@ it('redelivers the original mapper failure from published history after reservat
       ['commandName', {}, { commandName: 'createReservation' }],
       ['contractVersion', {}, { contractVersion: 2 }],
       ['payload', {}, { payload: '{}' }],
-      ['failure', { failure: differentFailure }, {}],
+      ['outcome', {}, { payload: differentOutcome }],
     ] as const) {
       const retry = await chain.admitExternalContinuation({
         ...submission,
@@ -1287,8 +1387,9 @@ it('interrupts only the HTTP wait while ServiceChain finishes the admitted desce
   try {
     await expect
       .poll(readOutbox, window)
-      .toMatchObject([{ parentServiceIndex: 2, enqueueIndex: 2 }]);
+      .toMatchObject([{ parentServiceIndex: 1, enqueueIndex: 2 }]);
     const [pending] = await readOutbox();
+    if (!pending) expect.fail('Missing the pending external assignment');
     const position = operationPosition(pending);
     await expect
       .poll(() => control.getInspectionCount(position), window)
@@ -1308,9 +1409,11 @@ it('interrupts only the HTTP wait while ServiceChain finishes the admitted desce
     // admitExternalContinuation reads the frozen submission once. No caller polling resumes.
     expect(await control.getInspectionCount(position)).toBe(stopped + 1);
     expect(await readCommand(3)).toMatchObject({
+      sourceIndex: pending.parentServiceIndex,
+      operationIndex: position.operationIndex,
       outcome: {
         _tag: 'Failure',
-        failure: { code: 'fixture-continuation-failed' },
+        failure: { code: 'operation-row-not-found' },
       },
     });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -1320,12 +1423,11 @@ it('interrupts only the HTTP wait while ServiceChain finishes the admitted desce
   }
 });
 
-// 1. Hold the original reply. 2. Compare outcomes. 3. Replay without the branch.
-it('waits through published descendants and returns the parent outcome when the grandchild refuses', async () => {
-  // 1. Allow publication and compaction before the foreground reply.
+// 1. Hold the original read and the second enqueue. 2. Compare outcomes. 3. Replay the saved input.
+it('waits through published children and returns the parent outcome when one continuation fails', async () => {
   const control = getRepoControl();
+  await control.holdEnqueue(2);
   await env.PINNED_PROVIDER.put('hold-original', '');
-  let returned = false;
   using fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation((input, init) => SELF.fetch(input, init));
@@ -1336,68 +1438,91 @@ it('waits through published descendants and returns the parent outcome when the 
   const reservations = api.getServiceApi(
     system.services.reservations.releases[1],
   );
+  let finished = false;
   const foreground = Effect.runPromise(
     reservations.actors.system().performReservationWork({
       reservationId: 'rsv_foreground',
       expiresAt: 45,
       mode: 'success',
     }),
-  );
-  const completed = foreground.then(outcome => {
-    returned = true;
-    return outcome;
+  ).finally(() => {
+    finished = true;
   });
   try {
     await expect
       .poll(() => env.PINNED_PROVIDER.head('reading-original'), window)
       .not.toBeNull();
-    await expect.poll(readCompactedThrough, window).toBe(3);
-    expect(returned).toBe(false);
+    expect(finished).toBe(false);
+    await env.PINNED_PROVIDER.delete('hold-original');
+    await expect.poll(readCompactedThrough, window).toBe(2);
+    const [pending] = await readOutbox();
+    expect(pending).toMatchObject({ parentServiceIndex: 1, enqueueIndex: 2 });
+    await expect
+      .poll(
+        () => control.getInspectionCount(operationPosition(pending)),
+        window,
+      )
+      .toBeGreaterThan(0);
+    expect(await readCommand(3)).toBeNull();
+    expect(finished).toBe(false);
   } finally {
     await env.PINNED_PROVIDER.delete('hold-original');
+    await control.holdEnqueue(null);
   }
-  const outcome = await completed;
+  const outcome = await foreground;
   await expect.poll(readCompactedThrough, window).toBe(3);
 
-  // 2. A refused grandchild cannot replace the original outcome.
+  // 2. Both children belong to the same original command.
   const parent = await readCommand(1);
   expect(parent?.outcome).toMatchObject({ _tag: 'Success' });
   expect(outcome).toEqual(parent?.outcome);
   expect(fetch).toHaveBeenCalledTimes(1);
   const observation = await readCommand(2);
   const child = await readCommand(3);
-  if (!parent || !observation || !child)
+  if (!parent || !observation || !child) {
     expect.fail('Missing external continuation');
+  }
+  const recorded = { parentCommandId: parent.id, operationIndex: 1 };
+  const probe = { parentCommandId: parent.id, operationIndex: 3 };
   expect(observation).toMatchObject({
-    externalOrigin: { parentCommandId: parent.id, operationIndex: 1 },
+    sourceIndex: parent.serviceIndex,
+    operationIndex: recorded.operationIndex,
+    outcome: { _tag: 'Success' },
   });
-  expect(
-    await control.getInspectionCount({
-      parentCommandId: parent.id,
-      operationIndex: 1,
-    }),
-  ).toBeGreaterThan(0);
-  expect(
-    await control.getInspectionCount({
-      parentCommandId: observation.id,
-      operationIndex: 0,
-    }),
-  ).toBeGreaterThan(0);
+  expect(await control.getInspectionCount(recorded)).toBeGreaterThan(0);
+  expect(await control.getInspectionCount(probe)).toBeGreaterThan(0);
   expect(child).toMatchObject({
     kind: 'continuation',
     origin: 'external',
-    branch: 'onSuccess',
-    externalOrigin: { parentCommandId: observation.id, operationIndex: 0 },
-    commandName: 'rejectProbeObservation',
-    payload: JSON.stringify({ reservationId: 'rsv_foreground_child' }),
+    sourceIndex: parent.serviceIndex,
+    operationIndex: probe.operationIndex,
+    commandName: 'finishFailingProbe',
     outcome: {
       _tag: 'Failure',
-      failure: { code: 'fixture-continuation-failed' },
+      failure: { code: 'operation-row-not-found' },
+    },
+  });
+  expect(readFrozenInput(child.payload)).toEqual({
+    payload: { reservationId: 'rsv_foreground_child' },
+    outcome: {
+      _tag: 'Success',
+      success: 'received',
+      recordedAt: expect.any(Date),
     },
   });
 
-  // 3. V2 removed the emitting extension and its external branch. The recorded
-  // continuation still evaluates through the retained owner contract.
+  // Published originals answer Chain reads without activating the emitting Repo.
+  for (const command of [observation, child]) {
+    expect(
+      (await source().executeCommand({ serviceIndex: command.serviceIndex }))
+        .result,
+    ).toMatchObject({ success: command });
+  }
+
+  // 3. V2 removed the probe from its extension but retained the private implementation.
+  expect(system.services.reservations.releases[2].external).not.toHaveProperty(
+    'failingProbe',
+  );
   const rebuilt = await Effect.runPromise(
     getServiceVersionChain({ key: { ...fixture, serviceVersion: 2 } }),
   );
@@ -1420,7 +1545,7 @@ it('waits through published descendants and returns the parent outcome when the 
   expect((await readCommand(1))?.outcome).toEqual(outcome);
 }, 20_000);
 
-it('admits a successful ordinary continuation for a recorded provider failure', async () => {
+it('records a provider failure in the private continuation and replays its local write', async () => {
   const repo = await getRepo();
   const history = await Effect.runPromise(
     getServiceVersionChain({ key: fixture }),
@@ -1454,10 +1579,10 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
     .poll(() => readCommand(2), window)
     .toMatchObject({ outcome: { _tag: 'Success' } });
   const parent = await Effect.runPromise(
-    readRpcEnvelope(await history.getEvaluatedCommand({ serviceIndex: 1 })),
+    readRpcEnvelope(await source().executeCommand({ serviceIndex: 1 })),
   );
-  const external = parent?.operations[1];
-  if (!parent || external?.operationName !== 'external') {
+  const external = parent.operations[1];
+  if (external?.operationName !== 'external') {
     expect.fail('Expected an authored external operation');
   }
   const child = await readCommand(2);
@@ -1465,18 +1590,32 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
     ...release,
     kind: 'continuation',
     origin: 'external',
-    branch: 'onFailure',
     commandName: 'recordReservationObservation',
+    serviceIndex: 2,
+    id: expect.stringMatching(/^cmd_reservations_/),
     contractVersion: 1,
-    externalOrigin: {
-      parentCommandId: parent.id,
-      operationIndex: external.operationIndex,
-    },
-    payload: JSON.stringify({ reservationId, observation: 'Failure' }),
+    sourceIndex: parent.serviceIndex,
+    operationIndex: external.operationIndex,
     outcome: {
       _tag: 'Success',
-      success: 'Failure',
+      success: null,
       finalizedAt: expect.any(Date),
+    },
+  });
+  expect(child?.id).not.toBe(parent.id);
+  expect(child).not.toHaveProperty('parentCommandId');
+  expect(child).not.toHaveProperty('claims');
+  expect(child).not.toHaveProperty('actorAccess');
+  const frozen = readFrozenInput(child?.payload);
+  expect(frozen).toMatchObject({
+    payload: { reservationId },
+    outcome: {
+      _tag: 'Failure',
+      failure: {
+        _tag: 'ExternalRequestFailure',
+        code: 'external-request-failed',
+      },
+      recordedAt: expect.any(Date),
     },
   });
   expect(await provider.getReservationWorkRequests()).toEqual([reservationId]);
@@ -1486,15 +1625,41 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
   await expect
     .poll(() => history.getEvaluatedCommand({ serviceIndex: 2 }), window)
     .toMatchObject({
-      result: { success: { ...child, operations: [] } },
+      result: {
+        success: {
+          ...child,
+          operations: [{ operationName: 'update', resourceId: reservationId }],
+        },
+      },
     });
   expect(await readCommand(2)).toEqual(child);
   expect(await getMaterialization(repo)).toMatchObject({
-    resources: [{ id: reservationId, expiresAt: 60_001 }],
+    resources: [{ id: reservationId, expiresAt: 0 }],
+    head: [{ serviceIndex: 2 }],
+  });
+  const key = { ...fixture, serviceVersion: 2 };
+  const replay = await Effect.runPromise(getServiceVersionChain({ key }));
+  const receivingRepo = await Effect.runPromise(getServiceVersionRepo({ key }));
+  await expect
+    .poll(() => replay.getEvaluatedCommand({ serviceIndex: 2 }), window)
+    .toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: {
+          ...child,
+          operations: [{ operationName: 'update', resourceId: reservationId }],
+        },
+      },
+    });
+  expect(await getMaterialization(receivingRepo)).toMatchObject({
+    resources: [{ id: reservationId, expiresAt: 0 }],
     head: [{ serviceIndex: 2 }],
   });
   await expect.poll(readOutbox, window).toEqual([]);
   expect(await provider.getReservationWorkRequests()).toEqual([reservationId]);
+  expect(
+    await env.EXTERNAL_DELIVERY_V2_CONTROL.getReservationWorkRequests(),
+  ).toEqual([]);
 }, 20_000);
 
 // 1. Interrupt replay. 2. Compare release outcomes. 3. Verify both checkpoints.
@@ -1559,75 +1724,48 @@ testPinnedReleases(
       (await older.readEvaluatedCommand({ serviceIndex: 1 })).result._tag,
     ).toBe('Success');
     // 2. Each continuation is evaluated by both pinned releases.
-    const parent = await readCommand(1);
-    if (!parent) expect.fail('Expected the pinned parent');
     const success = { _tag: 'Success' };
     const unsupported = {
       _tag: 'Failure',
       failure: { code: 'service-contract-unsupported' },
-    };
-    const mappingFailure = {
-      _tag: 'Failure',
-      failure: { code: 'encode-command-payload-failed' },
-    };
-    const adapted = {
-      commandName: 'completeReservationProbe',
-      contractVersion: 2,
-    };
-    const recorded = { commandName: 'recordPinnedProbe', contractVersion: 1 };
+    } as const;
     for (const [
-      serviceIndex,
+      parentIndex,
       reservationId,
+      expiresAt,
       mode,
-      callback,
-      sourceResult,
-      replayedResult,
+      providerOutcome,
     ] of [
-      [2, 'rsv_pinned_adapted', 'success', adapted, success, success],
-      [3, 'rsv_pinned_unsupported', 'failure', recorded, success, unsupported],
+      [
+        2,
+        'rsv_pinned_success',
+        1,
+        'success',
+        {
+          _tag: 'Success',
+          success: { providerVersion: 2, reservationId: 'rsv_pinned_success' },
+        },
+      ],
       [
         4,
-        'rsv_pinned_mapping_failure',
+        'rsv_pinned_failure',
+        0,
         'failure',
-        recorded,
-        mappingFailure,
-        mappingFailure,
+        { _tag: 'Failure', failure: { code: 'external-request-failed' } },
       ],
     ] as const) {
-      const position = {
-        parentCommandId: parent.id,
-        operationIndex: serviceIndex - 2,
-      };
-      const enqueueIndex = serviceIndex - 1;
-      await runInDurableObject(chain, ({ db, schema }) => {
-        db.insert(schema.externalInvocationProgress)
-          .values({
-            serviceVersion: 2,
-            lastEnqueueIndex: enqueueIndex,
-            acknowledgedEnqueueIndex: 0,
-          })
-          .onConflictDoUpdate({
-            target: schema.externalInvocationProgress.serviceVersion,
-            set: { lastEnqueueIndex: enqueueIndex },
-          })
-          .run();
-        const pending = {
-          ...position,
-          externalContractName: 'probeReservationWork',
-          externalContractVersion: 2,
-          serviceVersion: 2,
-          enqueueIndex,
-          parentServiceIndex: 1,
-        };
-        db.insert(schema.pendingExternalOperations).values(pending).run();
-        db.insert(schema.externalOperationOutbox)
-          .values({
-            ...pending,
-            payload: JSON.stringify({ reservationId, mode }),
-          })
-          .run();
+      const completed = await chain.executeDirectCommand({
+        command: {
+          ...reservationWork,
+          ...v2,
+          actorVersion: reservationsSystemVersion,
+          payload: JSON.stringify({ reservationId, mode: 'noop', expiresAt }),
+        },
       });
-      await runInDurableObject(chain, instance => instance.onAlarm());
+      expect(completed.result).toMatchObject({ success });
+      const parent = await readCommand(parentIndex);
+      if (!parent) expect.fail('Expected the pinned parent');
+      const serviceIndex = parentIndex + 1;
       const result = await vi.waitFor(async () => {
         const command = await Effect.runPromise(
           readRpcEnvelope(
@@ -1635,42 +1773,63 @@ testPinnedReleases(
           ),
         );
         expect(command).toMatchObject({
-          externalOrigin: position,
-          ...callback,
+          sourceIndex: parent.serviceIndex,
+          operationIndex: 0,
+          commandName: 'completePinnedProbe',
+          contractVersion: 1,
           serviceVersion: 2,
-          payload: sourceResult === mappingFailure ? null : expect.any(String),
-          outcome: sourceResult,
+          serviceIndex,
+          outcome: success,
+          operations: [expect.any(Object)],
         });
         return command;
       }, window);
       if (!result) expect.fail('Expected the source continuation');
-      await expect
-        .poll(() => olderHistory.getEvaluatedCommand({ serviceIndex }), window)
-        .toMatchObject({
-          result: {
-            success: {
-              externalOrigin: position,
-              ...callback,
-              payload: result.payload,
-              operations: [],
-              outcome: {
-                ...replayedResult,
-                finalizedAt: result.outcome.finalizedAt,
-              },
-            },
-          },
-        });
+      expect(readFrozenInput(result.payload)).toMatchObject({
+        payload: { reservationId, mode },
+        outcome: { ...providerOutcome, recordedAt: expect.any(Date) },
+      });
+      const { previous, replay } = await vi.waitFor(async () => {
+        const previous = await Effect.runPromise(
+          readRpcEnvelope(
+            await olderHistory.getEvaluatedCommand({
+              serviceIndex: parentIndex,
+            }),
+          ),
+        );
+        const replay = await Effect.runPromise(
+          readRpcEnvelope(
+            await olderHistory.getEvaluatedCommand({ serviceIndex }),
+          ),
+        );
+        if (!previous || !replay)
+          expect.fail('Expected both positions on the receiving release');
+        return { previous, replay };
+      }, window);
+      expect(replay).toMatchObject({
+        ...result,
+        operations: [],
+        outcome: {
+          ...unsupported,
+          finalizedAt: result.outcome.finalizedAt,
+        },
+        dispositionChainHash: advanceDispositionChainHash({
+          previousDispositionChainHash: previous.dispositionChainHash,
+          serviceIndex,
+          commandId: result.id,
+          outcome: replay.outcome,
+        }),
+      });
     }
     const providerCalls = await readProviderCalls();
     expect(providerCalls).toEqual([
-      expect.stringMatching(/^provider\/rsv_pinned_adapted\/2\//),
-      expect.stringMatching(/^provider\/rsv_pinned_mapping_failure\/2\//),
-      expect.stringMatching(/^provider\/rsv_pinned_unsupported\/2\//),
+      expect.stringMatching(/^provider\/rsv_pinned_failure\/2\//),
+      expect.stringMatching(/^provider\/rsv_pinned_success\/2\//),
     ]);
 
     for (const [serviceIndex, commandName] of [
-      [5, 'recordFailedProbe'],
-      [6, 'failingProbe'],
+      [6, 'recordFailedProbe'],
+      [7, 'failingProbe'],
     ] as const) {
       const command = {
         ...v2,
@@ -1721,7 +1880,7 @@ testPinnedReleases(
       },
     });
     expect(next.result).toMatchObject({
-      success: { serviceIndex: 7, serviceVersion: 2 },
+      success: { serviceIndex: 8, serviceVersion: 2 },
     });
     for (const [repo, history] of [
       [older, olderHistory],
@@ -1729,14 +1888,25 @@ testPinnedReleases(
     ] as const) {
       await expect
         .poll(() => history.getInputCheckpoint(), window)
-        .toMatchObject({ result: { success: { serviceIndex: 7 } } });
-      expect(await getMaterialization(repo)).toMatchObject({
-        head: [{ serviceIndex: 7 }],
-        resources: [
-          { id: 'rsv_pinned_original', expiresAt: 1 },
-          { id: 'rsv_pinned_next', expiresAt: 5 },
-        ],
-      });
+        .toMatchObject({ result: { success: { serviceIndex: 8 } } });
+      const { head, resources } = await getMaterialization(repo);
+      expect(head).toMatchObject([{ serviceIndex: 8 }]);
+      const expected = [
+        { id: 'rsv_pinned_original', expiresAt: 1 },
+        { id: 'rsv_pinned_next', expiresAt: 5 },
+      ];
+      if (repo === newer) {
+        expected.push(
+          { id: 'rsv_pinned_success', expiresAt: 2 },
+          { id: 'rsv_pinned_failure', expiresAt: 0 },
+        );
+      }
+      expect(resources).toHaveLength(expected.length);
+      expect(resources).toEqual(
+        expect.arrayContaining(
+          expected.map(row => expect.objectContaining(row)),
+        ),
+      );
     }
     expect(await readProviderCalls()).toEqual(providerCalls);
   },

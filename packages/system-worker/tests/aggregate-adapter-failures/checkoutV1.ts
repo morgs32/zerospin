@@ -1,16 +1,16 @@
+import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
 import { makeCheckoutSystemActorV1 } from './checkoutSystemActorV1.ts';
 import { paymentLayer } from './paymentLayer.ts';
+import { paymentRequestV1 } from './paymentRequestV1.ts';
 import { payment } from './paymentV1.ts';
-import { makeRecordPayment } from './recordPaymentV1.ts';
 import { makeReviewScheduledPayment } from './reviewScheduledPaymentV1.ts';
 
-const checkout = { name: 'checkout' } as const;
+const checkout = defineAggregate({ name: 'checkout' });
 
 // The pinned and stable Systems finalize independent executable contract lineages.
 function makeCheckoutV1() {
-  const recordPayment = makeRecordPayment();
   return makeAggregate({
     definition: checkout,
     version: 1,
@@ -20,8 +20,8 @@ function makeCheckoutV1() {
       system: makeCheckoutSystemActorV1(),
     },
 
+    external: { paymentRequest: paymentRequestV1 },
     contracts: {
-      recordPayment,
       reviewScheduledPayment: makeReviewScheduledPayment(),
     },
   });

@@ -30,6 +30,7 @@ import type {
 } from '../../contracts/types.ts';
 import { validateAggregateCommand } from '../../contracts/validateAggregateCommand.ts';
 import { validateServiceCommand } from '../../contracts/validateServiceCommand.ts';
+import { executionContracts } from '../../declaration/assembleOwnerContracts.ts';
 import { validateContractModels } from '../../declaration/validateActorContracts.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
@@ -100,7 +101,7 @@ export const resolveHarnessPrincipal = Effect.fn(
   }
 
   const contract = yield* getByKeyOrThrow({
-    record: store.release.contracts,
+    record: executionContracts(store.release),
     key: command.commandName,
     recordKind: 'contracts',
   }).pipe(
@@ -146,7 +147,7 @@ export const resolveHarnessPrincipal = Effect.fn(
       return yield* forbidden();
     }
     return { actor, claims: undefined, contract };
-  } else if (!framework || !isOrdinaryContract(contract)) {
+  } else if (!framework || contract.continues === undefined) {
     return yield* forbidden();
   }
   return { actor: undefined, claims: undefined, contract };

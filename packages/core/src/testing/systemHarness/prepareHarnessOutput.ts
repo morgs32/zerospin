@@ -33,6 +33,15 @@ export const prepareHarnessOutput = Effect.fn('prepareHarnessOutput')(
 
     for (const [index, operation] of operations.entries()) {
       const operationIndex = (extensionOffset ?? 0) + index;
+      if (
+        command.kind === 'continuation' &&
+        (operation.operationName === 'command' ||
+          operation.operationName === 'external')
+      ) {
+        return yield* makeZerospinError(
+          'continuation-outgoing-operation-forbidden',
+        );
+      }
       if (operation.operationName === 'command') {
         work.push({
           kind: 'command',

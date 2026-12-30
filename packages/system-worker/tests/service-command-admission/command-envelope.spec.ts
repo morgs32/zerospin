@@ -53,7 +53,6 @@ const recorded = {
 const continuation = {
   kind: 'continuation',
   origin: 'command',
-  branch: 'onSuccess',
   sourceIndex: 1,
   operationIndex: 0,
   declaration: { commandName: 'reserve', operationKey: 'post' },
@@ -61,8 +60,8 @@ const continuation = {
 const external = {
   kind: 'continuation',
   origin: 'external',
-  branch: 'onFailure',
-  externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+  sourceIndex: 1,
+  operationIndex: 0,
 };
 const observation = {
   _tag: 'Success',
@@ -111,7 +110,11 @@ describe.each([
     ['impersonated System', { ...actor, actorName: 'system' }],
     ['asserted System facts', { ...system, claims: {} }],
     ['missing Actor version', { ...system, actorVersion: undefined }],
-    ['invalid continuation branch', { ...external, branch: 'onRetry' }],
+    ['continuation branch', { ...external, branch: 'onFailure' }],
+    ['continuation parent ID', { ...external, parentCommandId: 'cmd_parent' }],
+    ['invalid continuation source', { ...external, sourceIndex: 0 }],
+    ['invalid continuation operation', { ...external, operationIndex: -1 }],
+    ['missing frozen continuation input', { ...external, payload: null }],
     [
       'null position',
       { ...principal, nodeId: null, sessionName: null, pushIndex: null },

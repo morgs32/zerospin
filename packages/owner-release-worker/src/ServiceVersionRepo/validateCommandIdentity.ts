@@ -1,5 +1,5 @@
 import {
-  RetainedServiceCommandSchema,
+  EncodedServiceCommandSchema,
   ServiceChainedCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -49,7 +49,7 @@ export const validateCommandIdentity = Effect.fn(
     }),
   );
   const decodeInput = (command: IServiceCommandOccurrence) =>
-    Schema.decodeUnknownEffect(Schema.toType(RetainedServiceCommandSchema))(
+    Schema.decodeUnknownEffect(Schema.toType(EncodedServiceCommandSchema))(
       command,
     ).pipe(
       mapParseError({
@@ -57,10 +57,7 @@ export const validateCommandIdentity = Effect.fn(
         prefix: 'Invalid admitted command',
       }),
     );
-  if (
-    !isEqual(yield* decodeInput(retained), yield* decodeInput(input)) ||
-    !isEqual(retained.payloadFailure, input.payloadFailure)
-  ) {
+  if (!isEqual(yield* decodeInput(retained), yield* decodeInput(input))) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }
   if (

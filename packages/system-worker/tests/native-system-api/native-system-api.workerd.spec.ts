@@ -26,7 +26,7 @@ import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepo
 import { makeSystemApi } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { newHttpBatchRpcResponse, RpcTarget, serialize } from 'capnweb';
+import { newHttpBatchRpcResponse, RpcTarget } from 'capnweb';
 import {
   evictDurableObject,
   reset,
@@ -62,7 +62,6 @@ import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystem
 import { getSystemSpec } from '../../src/getSystemSpec/getSystemSpec.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { callActorRelease } from '../../src/ownerOperations/callActorRelease.ts';
-import { callOwnerRelease } from '../../src/ownerOperations/callOwnerRelease.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
@@ -1013,79 +1012,6 @@ describeSystem?.('Native typed SystemApi', () => {
     );
     expect(await response.text()).toBe('forwarded');
     expect(fetch).toHaveBeenCalledOnce();
-  });
-
-  const request = {
-    recorded: {
-      type: 'service',
-      command: {
-        ...release,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
-        origin: 'system',
-        commandName: 'reserve',
-        contractVersion: 1,
-        payload: '{}',
-      },
-    },
-    outcome: {
-      _tag: 'Success',
-      success: null,
-      finalizedAt: new Date(0),
-    },
-  } as const;
-
-  it('sends the exact emitting release and execution build over the private fetch binding', async () => {
-    const fetch = vi.fn(async (request: Request) => {
-      expect(request.headers.get('x-zerospin-owner-release')).toEqual(
-        JSON.stringify(release),
-      );
-      expect(request.headers.get('x-zerospin-execution-build')).toBe('build-a');
-      return new Response(serialize(null));
-    });
-    const result = await withEnv(
-      {
-        ...env,
-        ZEROSPIN_HOSTED_INSTANCE_ROUTING: { fetch },
-      },
-      () =>
-        Effect.runPromise(
-          callOwnerRelease({
-            env,
-            release,
-            executionBuildId: 'build-a',
-            request,
-            local: Effect.die('Expected a hosted call'),
-          }),
-        ),
-    );
-    expect(result).toBeNull();
-    expect(fetch).toHaveBeenCalledOnce();
-  });
-
-  it('keeps a colocated owner operation in its caller scope', async () => {
-    let released = false;
-    const local = Effect.acquireRelease(Effect.succeed(null), () =>
-      Effect.sync(() => {
-        released = true;
-      }),
-    );
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const value = yield* callOwnerRelease({
-            env: { SERVICE_VERSION_REPO: {} },
-            release,
-            local,
-            request,
-          });
-          expect(value).toBeNull();
-          expect(released).toBe(false);
-        }),
-      ),
-    );
-    expect(released).toBe(true);
   });
 
   const url = 'https://instance.test';
@@ -2092,7 +2018,8 @@ describeSystem?.('Native typed SystemApi', () => {
       actorName: 'system',
       actorVersion: 1,
       origin: 'system',
-      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+      sourceIndex: 1,
+      operationIndex: 0,
     },
   ];
   const invalid = {
@@ -3698,8 +3625,7 @@ aggregateTest(
       if (
         child._tag !== 'Success' ||
         child.success?.kind !== 'continuation' ||
-        child.success.origin !== 'external' ||
-        !child.success.externalOrigin
+        child.success.origin !== 'external'
       ) {
         throw new Error(
           'Expected the admitted completeCount command with its external origin',
@@ -3707,19 +3633,51 @@ aggregateTest(
       }
       expect(child.success).toMatchObject({
         commandName: 'completeCount',
-        payload: '{"count":0}',
+        sourceIndex: 1,
+        operationIndex: 0,
+        payload: expect.any(String),
         outcome: { _tag: 'Success' },
       });
       expect(
-        (await repo.inspectInvocation(child.success.externalOrigin)).result,
+        (await chain.executeCommand({ aggregateIndex: 2 })).result,
       ).toMatchObject({
+        _tag: 'Success',
+        success: {
+          id: child.success.id,
+          operations: [
+            {
+              operationName: 'create',
+              modelName: 'reservationCount',
+              resourceId: 'cnt_reservations',
+              body: JSON.stringify({ attributes: { count: 0 } }),
+            },
+          ],
+        },
+      });
+      expect(JSON.parse(child.success.payload)).toEqual({
+        payload: {},
+        outcome: {
+          _tag: 'Success',
+          success: 0,
+          recordedAt: expect.any(String),
+        },
+      });
+      const parent = await chain.executeCommand({
+        aggregateIndex: child.success.sourceIndex,
+      });
+      if (parent.result._tag !== 'Success')
+        expect.fail('Missing original parent');
+      const position = {
+        parentCommandId: parent.result.success.id,
+        operationIndex: child.success.operationIndex,
+      };
+      expect((await repo.inspectInvocation(position)).result).toMatchObject({
         success: {
           invocation: {
             status: 'submitting',
             submission: {
-              ...child.success.externalOrigin,
+              ...position,
               command: { commandName: 'completeCount' },
-              failure: null,
             },
           },
         },
@@ -3859,7 +3817,6 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
       api: original.api,
       actors: { system: original.actors.system, viewer },
 
-      contracts: { completeCount: original.contracts.completeCount },
       external: original.external,
     });
     const localSystem = makeSystem({

@@ -1,4 +1,3 @@
-import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   ActorFactsSchema,
   AgentServiceSubmissionSchema,
@@ -7,7 +6,6 @@ import {
   type RecordedServiceInputSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
@@ -64,7 +62,6 @@ import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.
 import type { IOriginalDeliveryWorker } from '../ownerOperations/ownerReleaseWorkerBindings.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
-import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
   validateReleaseAdmission,
   type ServiceAdmissionInputSchema,
@@ -100,14 +97,16 @@ import {
 } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
 import {
   frameworkWorkerRuntime,
-  readAuthoredWorkerConfig,
   readExecutingSystemSpec,
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
 import { requireAggregateSelection } from './admitAggregateSelection.js';
-import { admitCommandContinuation } from './admitCommandContinuation.js';
+import {
+  admitCommandContinuation,
+  readVerifiedCommandDelivery,
+} from './admitCommandContinuation.js';
 import { admitDirectServiceCommandTx } from './admitDirectServiceCommandTx.js';
 import {
   admitExternalContinuation,
@@ -549,11 +548,16 @@ export class ServiceChain
       ),
     db: this.db,
     source: this.key,
+    verify: (db, delivery) =>
+      readVerifiedCommandDelivery(db, delivery).pipe(Effect.map(Boolean)),
     admit: delivery =>
       admitRecordedCommandFromServiceChain({ source: this.key, delivery }),
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
     outboxTable: this.schema.commandOperationOutbox,
     indexColumnName: 'serviceIndex',
+    settlementField:
+      serviceChainDbConfig.tables.commandOperationOutbox.codec.fields
+        .destinationOutcome,
     readPending: () => {
       const rows = this.db
         .select()
@@ -564,96 +568,30 @@ export class ServiceChain
         )
         .all();
       return rows.map(row => {
-        const {
-          serviceIndex: sourceIndex,
-          serviceVersion: _emittingVersion,
-          continuationFailure,
-          ...delivery
-        } = Schema.decodeUnknownSync(
-          serviceChainDbConfig.tables.commandOperationOutbox.codec,
-        )(row);
+        const { serviceIndex: sourceIndex, ...delivery } =
+          Schema.decodeUnknownSync(
+            serviceChainDbConfig.tables.commandOperationOutbox.codec,
+          )(row);
         return {
           ...delivery,
           sourceIndex,
-          ...(continuationFailure === null ? {} : { continuationFailure }),
         };
       });
     },
-    acknowledge: (delivery, outcome) =>
+    emittingRelease: delivery => ({
+      serviceName: this.key.serviceName,
+      serviceVersion: delivery.serviceVersion,
+    }),
+    acknowledge: (delivery, continuation) =>
       Effect.gen({ self: this }, function* () {
-        const recorded = delivery.command;
-        const prepared = recorded.continuation;
-        if (prepared !== undefined) {
-          yield* this.#releaseWork.admission(prepared.ownerVersion);
+        const binding = delivery.command.continuation;
+        if (binding !== undefined) {
+          yield* this.#releaseWork.admission(binding.ownerVersion);
         }
-        // The emitting command's first execution fixes its mapper across patches.
-        let executionBuildId: string | undefined;
-        if (
-          prepared !== undefined &&
-          delivery.continuationFailure === undefined &&
-          Reflect.get(this.env, 'ZEROSPIN_HOSTED_SERVICE_BUILDS') === true
-        ) {
-          const catalog = this.env.SYSTEM_REPO.getByName('system');
-          const release = {
-            serviceName: this.key.serviceName,
-            serviceVersion: prepared.ownerVersion,
-          };
-          const assigned = yield* Effect.promise(() =>
-            catalog.getServiceExecutionBuild({
-              ...release,
-              serviceIndex: delivery.sourceIndex,
-            }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-          if (assigned === null) {
-            const accepted = yield* Effect.promise(() =>
-              catalog.readAcceptedServiceBuild(release),
-            ).pipe(Effect.flatMap(readRpcEnvelope));
-            if (accepted !== null) {
-              return yield* makeZerospinError(
-                'service-execution-build-unassigned',
-              );
-            }
-          } else {
-            executionBuildId = assigned;
-          }
-        }
-        const continuation =
-          prepared === undefined
-            ? null
-            : delivery.continuationFailure !== undefined
-              ? delivery.continuationFailure
-              : yield* runOwnerOperation({
-                  env: this.env,
-                  ...(executionBuildId === undefined
-                    ? {}
-                    : { executionBuildId }),
-                  release: {
-                    serviceName: this.key.serviceName,
-                    serviceVersion: prepared.ownerVersion,
-                  },
-                  request: { recorded, outcome },
-                  local: Effect.gen({ self: this }, function* () {
-                    const config = readAuthoredWorkerConfig();
-                    const release =
-                      config?.system.services[this.key.serviceName]?.releases[
-                        prepared.ownerVersion
-                      ];
-                    if (config === undefined || release === undefined) {
-                      return yield* makeZerospinError(
-                        'command-continuation-owner-unavailable',
-                      );
-                    }
-                    const context = yield* config.managedRuntime.contextEffect;
-                    return yield* provideReleaseLayer(
-                      release,
-                      buildCommandContinuation(release, { recorded, outcome }),
-                    ).pipe(Effect.provideContext(context));
-                  }),
-                });
         yield* admitCommandContinuation(this.db, {
-          continuation,
           delivery,
-          key: this.key,
+          continuation,
+          key: { serviceName: this.key.serviceName },
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
         });
       }).pipe(Effect.scoped),

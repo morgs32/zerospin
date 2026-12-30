@@ -10,7 +10,11 @@ import * as Schema from 'effect/Schema';
 
 import type { IInferCommandPayload } from '../models/types.ts';
 
-import { makeCommandPayloadCodec } from './makeCommandPayloadCodec.ts';
+import type {
+  IContinuationInput,
+  IContinuationRelease,
+} from './continuation.ts';
+import { commandPayloadCodec } from './makeCommandPayloadCodec.ts';
 import type { IContractRelease } from './types.ts';
 
 export function encodePayload<
@@ -20,21 +24,27 @@ export function encodePayload<
   contract: CONTRACT,
   props: {
     version: SOURCE_VERSION;
-    payload: IShape extends NonNullable<CONTRACT['__payloads']>[SOURCE_VERSION]
-      ? any
-      : IInferCommandPayload<
-          NoInfer<NonNullable<CONTRACT['__payloads']>[SOURCE_VERSION]>
-        >;
+    payload: CONTRACT extends IContinuationRelease
+      ? IContinuationInput<CONTRACT['continues']>
+      : IShape extends NonNullable<CONTRACT['__payloads']>[SOURCE_VERSION]
+        ? any
+        : IInferCommandPayload<
+            NoInfer<NonNullable<CONTRACT['__payloads']>[SOURCE_VERSION]>
+          >;
   },
 ): Effect.Effect<
   string,
   IZerospinError<
     'contract-payload-version-unsupported' | 'encode-command-payload-failed'
   >
-> {
+>;
+export function encodePayload(
+  contract: IContractRelease,
+  props: { version: number; payload: unknown },
+) {
   return Effect.fn('contracts.encodePayload')(function* () {
     const { commandName, version } = contract;
-    const payloadJsonSchema = makeCommandPayloadCodec(contract.payload);
+    const payloadJsonSchema = commandPayloadCodec(contract);
     const { payload, version: sourceVersion } = props;
     if (sourceVersion !== version) {
       const parent = contract.previous;
@@ -53,7 +63,7 @@ export function encodePayload<
         }),
       );
     }
-    return yield* Schema.encodeEffect(payloadJsonSchema)(payload, {
+    return yield* Schema.encodeUnknownEffect(payloadJsonSchema)(payload, {
       onExcessProperty: 'error',
     }).pipe(
       mapParseError({

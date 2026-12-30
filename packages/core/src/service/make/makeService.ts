@@ -14,7 +14,12 @@ import type {
   IServiceContracts,
   IUnscheduledGrants,
 } from '../../contracts/types.ts';
-import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
+import {
+  assembleOwnerContracts,
+  executionContracts,
+  type IActorGrants,
+  type IExplicitContracts,
+} from '../../declaration/assembleOwnerContracts.ts';
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   patchRecord,
@@ -46,7 +51,6 @@ import {
 import '@zerospin/server-only';
 
 import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
-import { validateReleaseContinuations } from '../../declaration/validateReleaseContinuations.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import {
   OwnerReleaseLayerSchema,
@@ -146,7 +150,7 @@ export function makeService<
     version: VERSION;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     api?: IReleaseApiDefinition<IVisibleModels<MODELS, SOURCES>, API>;
-    contracts?: CONTRACTS;
+    contracts?: CONTRACTS & IExplicitContracts<NoInfer<CONTRACTS>>;
     models: MODELS & IAssertValidModels<NoInfer<MODELS>>;
     subscriptions?: SOURCES;
     external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
@@ -174,12 +178,7 @@ export function makeService<
 ): IServiceRelease<
   NAME,
   MODELS,
-  IGrantedContracts<
-    | EXTERNAL
-    | ACTORS[keyof ACTORS]['contracts']
-    | ACTORS[keyof ACTORS]['deprecated']['contracts']
-    | CONTRACTS
-  >,
+  IGrantedContracts<EXTERNAL | IActorGrants<ACTORS> | CONTRACTS>,
   ACTORS,
   VERSION,
   EXTERNAL,
@@ -252,7 +251,9 @@ export function upgradeService<
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
       IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
-    contracts?: CONTRACTS & IExistingRemovals<FROM['contracts'], CONTRACTS>;
+    contracts?: CONTRACTS &
+      IExplicitContracts<NoInfer<CONTRACTS>> &
+      IExistingRemovals<FROM['contracts'], CONTRACTS>;
     extensions?: EXTENSIONS & IExistingRemovals<FROM['extensions'], EXTENSIONS>;
     api?: API &
       IExistingRemovals<FROM['api'], API> &
@@ -363,16 +364,25 @@ function constructService(
       }
     });
   }
+  const declared = assembleOwnerContracts({
+    actors: declaredActors,
+    declaredContracts,
+    external,
+  });
+  const inventory = executionContracts({
+    branchFrom,
+    rebuildFrom,
+    contracts: declared,
+    external,
+    extensions,
+  });
   const { actors, contracts } = bindServiceSubscriptions({
     actors: declaredActors,
     models,
     modelsByPublisher,
     selected,
-    contracts: assembleOwnerContracts({
-      actors: declaredActors,
-      declaredContracts,
-      external,
-    }),
+    contracts: declared,
+    inventory,
     version,
     extensions,
     previous,
@@ -390,7 +400,7 @@ function constructService(
     aggregateModels: selected,
     context: `Service ${name}@${version}`,
   });
-  validateContractExtensions(extensions, contracts, visible);
+  validateContractExtensions(extensions, inventory, visible);
   const externalGrants: IServiceContracts = Object.assign(
     Object.create(null),
     external,
@@ -411,7 +421,6 @@ function constructService(
     contracts,
     external: externalGrants,
   };
-  validateReleaseContinuations(fields, declaredContracts);
   if (
     declaredActors.system &&
     actors.system &&

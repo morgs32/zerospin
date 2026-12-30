@@ -7,6 +7,7 @@ import {
   isServiceContract,
 } from '../../../contracts/make/constructContractRelease.ts';
 import type { IAnyContracts } from '../../../contracts/types.ts';
+import { executionContracts } from '../../../declaration/assembleOwnerContracts.ts';
 import {
   validateActorContracts,
   validateContractExternalOperations,
@@ -82,7 +83,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
   ): void => {
     if (releases.has(release)) return;
     releases.add(release);
-    const { contracts } = release;
+    const contracts = executionContracts(release);
     const { models, ...sources } = resolveModels(release);
     const validateGrants = (
       grants: IAnyContracts,
@@ -96,6 +97,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
           );
         }
         if (
+          contract.continues !== undefined ||
           contract.agentResource !== undefined ||
           (contract.external !== undefined) !== external
         ) {
@@ -117,7 +119,12 @@ export function validateDeclarationMetadata(system: ISystem): void {
       ),
     );
     assertValidModels({ models, ...sources, context });
-    validateContractExternalOperations({ contracts, context });
+    validateContractExternalOperations({
+      contracts,
+      context,
+      external: release.external,
+      extensions: release.extensions,
+    });
     mapValues(contracts, (contract, contractName) => {
       if (contractName !== contract.commandName) {
         throw new Error(

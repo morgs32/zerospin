@@ -27,18 +27,5 @@ export const recordReservationWorkV1 = makeExternalContract({
           )
         : Effect.succeed(null);
     }),
-  onSuccess: {
-    contract: recordReservationObservationV1,
-    payload: ({ payload }) => ({
-      ...payload,
-      observation: 'Success' as const,
-    }),
-  },
-  onFailure: {
-    contract: recordReservationObservationV1,
-    payload: ({ payload }) => ({
-      ...payload,
-      observation: 'Failure' as const,
-    }),
-  },
+  continuation: recordReservationObservationV1,
 });

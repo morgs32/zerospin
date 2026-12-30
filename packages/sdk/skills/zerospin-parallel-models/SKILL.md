@@ -63,7 +63,7 @@ Authentication, admission, queries, render effects, external requests, and
 administrative helpers must not directly create, backfill, synchronize, or repair
 model rows. Express persisted domain changes through registered commands and
 their recorded model operations. External observations become model data only
-through a recorded command continuation; running a provider request is not a
+through a private continuation; running a provider request is not a
 model write.
 
 For either subscription direction, set `subscribable: true` on the publishing
@@ -97,7 +97,7 @@ generated System command can update subscribed rows.
 Use the consuming Actor for user authentication and authorization. Keep
 business decisions such as accepting an invitation in explicit contracts.
 
-For cross-owner actions, an ordinary program or recorded continuation may record
+For cross-owner actions, an ordinary program or its extension may record
 `makeCommandOperation({ destination: { service: ownerDefinition, version }, contract })`
 from `@zerospin/sdk` in its named operations. Aggregate destinations use
 `{ aggregate: ownerDefinition, version }` and require `aggregateId` when recording.
@@ -110,8 +110,12 @@ authored outbound work or allocating destination command IDs. Source replay
 never dispatches authored command operations.
 Destination releases replay their own admitted command history. Changing a
 historical derivation does not regenerate downstream commands: changed downstream
-facts require an explicit new source command. An optional command continuation
-runs in the originating exact release after the destination's final outcome.
+facts require an explicit new source command. An optional private continuation
+runs in the originating release after the destination's original execution or
+a proven admission refusal. It and its extension can only read and change local
+models. Selection updates and independent schedules can follow those changes.
+Replay uses the frozen `{ payload, outcome }` at the continuation's own position,
+including after the operation is withdrawn.
 On a release's first evaluation of a historical command, its server-only
 Aggregate extension runs only when the originating release also declared an
 extension for that command. It applies the target release's model effects but

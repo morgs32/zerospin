@@ -31,7 +31,6 @@ import { defineAggregate } from '@zerospin/sdk';
 import { makeAggregate } from '@zerospin/sdk/server';
 
 import { deterministicComputerMove } from './chooseComputerMove';
-import { applyComputerMoveV1 } from './contracts/applyComputerMoveV1';
 import { playExternalOMoveV1 } from './contracts/playExternalOMoveV1';
 import { game } from './gameV1';
 import { human } from './humanActorV1';
@@ -42,14 +41,13 @@ export const aggregateRelease = makeAggregate({
   layer: deterministicComputerMove,
   models: { game },
   external: { playExternalOMove: playExternalOMoveV1 },
-  contracts: { applyComputerMove: applyComputerMoveV1 },
   actors: { human },
 });
 ```
 
 [The `human` Actor](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/humanActorV1.ts) owns the authoritative guards. Its `playX` guard verifies the game ID and checks the proposed move against the current board. The shared guard checks the move during local prediction and authoritative execution.
 
-A service uses `defineService({ name })` and `makeService({ definition, version, models, subscriptions, contracts, actors, external })`. Actor contract maps grant ordinary actions. The `actors.system.contracts` map grants claims-free administrative and recorded actions. The `external` map registers external implementations. An [Agent schedule](/reference/sdk#agent-command-schedules) grants an Agent-only contract registered in `contracts`. The release combines explicitly registered contracts with Actor and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
+A service uses `defineService({ name })` and `makeService({ definition, version, models, subscriptions, contracts, actors, external })`. Actor contract maps grant ordinary actions. The `actors.system.contracts` map grants claims-free administrative and recorded actions. The `external` map registers external implementations. An [Agent schedule](/reference/sdk#agent-command-schedules) grants an Agent-only contract registered in `contracts`. The release combines explicitly registered contracts with Actor and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, `makeExternalContract` names `applyComputerMoveV1` as its `continuation` and registers it implicitly. Only the recorded O request can invoke it. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
 
 ## Subscribe to an Aggregate selection
 
@@ -180,7 +178,7 @@ During [replay](/handbook/system-runtime#recovery-and-replay), the guard sees th
 
 A contract declares the exact models whose operations it may emit. An actor exposes contracts from that owner and query selections over its allowed models. A session definition selects the browser-visible declarations for that actor. These checks keep a cart command from silently becoming a purchase command in another owner.
 
-Cross-owner work needs an explicit boundary. Shopping's user aggregate freezes checkout lines and schedules an external request for Marketplace's read-only quote. A guarded continuation records authoritative pricing before scheduling payment. Network work runs outside each local transaction. See [external work](/handbook/external-work).
+Cross-owner work needs an explicit boundary. A Service can record a `confirmReservation` command for the Reservations Service. Its private continuation records the decision on the sending Service's own model. Each owner commits its own transaction. See [external work](/handbook/external-work).
 
 Follow the [command lifecycle](/handbook/command-lifecycle) to see when the owner assigns an ID, commits resources and records an outcome. [Version history](/handbook/version-history) explains how another release evaluates the same input and how a branch inherits its predecessor’s resources.
 

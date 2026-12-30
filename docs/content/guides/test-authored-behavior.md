@@ -221,29 +221,19 @@ the owner received the original `dueAt`. A flush never advances time. If
 work exceeds 1,000 executions, the harness reports `system-harness-work-limit`
 with pending-work information.
 
-Shopping's User releases supply `ShoppingProvidersLive` for deterministic
-payment and shipping. The harness runs the declared Marketplace read directly.
+In [Tic Tac Toe's computer move tests](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/tests/computer-move.spec.ts),
+the optional `layer` factory supplies `ChooseComputerMove`. Push a move that
+leaves O to play and flush the queued work. Check the committed board after a
+valid move and the local `computerMoveFailure` after a request failure. Exercise
+a stale observation separately and assert `invalid-move` with no writes.
 
-```ts
-const harness = yield* makeSystemHarness({ system });
-```
-
-In [Shopping's checkout tests](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/system.spec.ts),
-`harness.flush()` runs `serviceApis.marketplace.findQuoteProducts` against
-committed Products and executes the ordinary continuation. Query the committed
-Purchase and PurchaseItem rows through `harness.systemApi` to check the subtotal,
-names and prices independently of the cart preview. No quote client or backend
-credentials are needed.
-
-Use the optional `layer` factory to replace a provider, as in the
-[payment decline and uncertainty tests](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/promotion-checkout.spec.ts).
-The factory receives `executeServiceQuery` and `getServiceApi`. Call
+The `layer` factory receives `executeServiceQuery` and `getServiceApi`. Call
 `api.getServiceApi(release).actors.system().createProduct(product)` to
 exercise the same named Service command as a seed. The harness checks the
 registered release and exposes only System grants. Each invocation yields
 a local `ICommandOutcome`, including any finalized business refusal. The
 harness keeps no Chain history. The provider request and
-recorded continuation still use the real declared codecs and programs. A real
+private continuation still use the real declared codecs and programs. A real
 network provider supplied by an application retains its real side effects, so
 choose deterministic services deliberately.
 

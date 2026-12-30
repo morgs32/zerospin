@@ -5,6 +5,7 @@ import { mapValues } from 'es-toolkit';
 
 import { AggregateReleaseSchema } from '../aggregate/AggregateReleaseSchema.ts';
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
+import { assertOrdinaryContracts } from '../contracts/externalContract.ts';
 import {
   isAggregateContract,
   isServiceContract,
@@ -186,6 +187,8 @@ function captureActor(props: {
 }) {
   const { actor, decoded, previous, address, makeClaims } = props;
   const { name, contracts, deprecated } = actor;
+  assertOrdinaryContracts(contracts, `Actor ${name}`);
+  assertOrdinaryContracts(deprecated.contracts, `Deprecated Actor ${name}`);
   const {
     db,
     selections,

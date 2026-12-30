@@ -5,7 +5,7 @@ import { isEqual, mapValues, pick } from 'es-toolkit';
 import { AccessDeclarationSchema } from '../actor/ActorAccessSchema.ts';
 import { isBackgroundActor } from '../actor/isSubscriptionActor.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
-import { CommandOperationSpecSchema } from '../contracts/ContractOperationsSchema.ts';
+import type { IContinuationReference } from '../contracts/ContractOperationsSchema.ts';
 import {
   checkContractLineage,
   ContractSpecSchema,
@@ -19,6 +19,8 @@ import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 import { AuthoredNameSchema } from './AuthoredNameSchema.ts';
 import { checkSubscriptionGrants } from './checkSubscriptionGrants.ts';
+import { matchesContinuationInput } from './matchesContinuationInput.ts';
+import { matchesOperationPayload } from './matchesOperationPayload.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
 const jsonSchema = Schema.Unknown.check(
@@ -90,18 +92,10 @@ export const AgentReleaseSpecFields = {
   ),
 };
 
-const commandBindings = Schema.Record(
-  Schema.String,
-  CommandOperationSpecSchema,
-);
-const releaseContract = Schema.Struct({
-  ...ContractSpecSchema.fields,
-  commandOperations: commandBindings,
-});
 const releaseFacts = {
   contracts: Schema.Record(
     Schema.String,
-    Schema.Record(Schema.String, releaseContract).check(
+    Schema.Record(Schema.String, ContractSpecSchema).check(
       Schema.makeFilter(checkContractLineage),
     ),
   ),
@@ -235,6 +229,7 @@ export function checkActorSpec(
       contract.commandName !== name ||
       contract.version !== version ||
       contract.external ||
+      contract.continues ||
       contract.agentResource
     ) {
       return 'Invalid Actor contract version';
@@ -360,16 +355,85 @@ export function checkActorSpec(
   return true;
 }
 
-/** Both portable inventories must bind extensions to an exact ordinary source. */
-export function checkExtensionSources(
+/** Resolve the executable declarations shared by a SystemSpec and an independent ReleaseSpec. */
+export function checkReleaseOperations(
   release: typeof AggregateSpecSchema.Type | typeof ServiceSpecSchema.Type,
   contracts: Readonly<
     Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
   >,
+  externalFamily: 'aggregate' | 'service',
 ) {
-  if (release.extensions === undefined) return true;
   let failure: string | undefined;
-  mapValues(release.extensions, ({ sourceVersion }, commandName) => {
+  const bound = new Set<string>();
+  const checkContinuation = (
+    reference: IContinuationReference,
+    operationName: 'command' | 'external',
+    contractName: string,
+    contractVersion: number,
+    matchesPayload: (payloadJsonSchema: unknown) => boolean,
+    responseJsonSchema?: unknown,
+  ) => {
+    const { commandName, version } = reference;
+    const contract = contracts[commandName]?.[version];
+    const source = contract?.continues;
+    if (
+      release.contracts[commandName] !== version ||
+      contract?.commandName !== commandName ||
+      contract.version !== version ||
+      source?.operationName !== operationName ||
+      source.contractName !== contractName ||
+      source.contractVersion !== contractVersion ||
+      !matchesPayload(source.payloadJsonSchema) ||
+      !matchesContinuationInput(source, responseJsonSchema)
+    ) {
+      failure ??=
+        'Operation continuation must match its exact source and release inventory';
+    } else if (bound.has(commandName)) {
+      failure ??= `A duplicate continuation binding for ${commandName} is forbidden`;
+    }
+    bound.add(commandName);
+  };
+  const checkOperations = (
+    declaration: Pick<
+      typeof ContractSpecSchema.Type,
+      'operations' | 'commandOperations'
+    >,
+  ) => {
+    for (const operation of declaration.operations) {
+      if (operation.operationName !== 'external') continue;
+      const { contractName, contractVersion } = operation;
+      const request = contracts[contractName]?.[contractVersion];
+      if (
+        operation.family !== externalFamily ||
+        release.external[contractName] !== contractVersion ||
+        release.contracts[contractName] !== contractVersion ||
+        !request?.external
+      ) {
+        failure ??= 'External operation must match the owner external grant';
+      } else if (
+        !matchesOperationPayload(
+          request.payloadShape,
+          operation.payloadJsonSchema,
+        )
+      ) {
+        failure ??=
+          'External operation payload must match its exact registered request';
+      }
+    }
+    mapValues(declaration.commandOperations, operation => {
+      if (operation.continuation) {
+        checkContinuation(
+          operation.continuation,
+          'command',
+          operation.contractName,
+          operation.contractVersion,
+          payload => isEqual(operation.payloadJsonSchema, payload),
+        );
+      }
+    });
+  };
+  mapValues(release.extensions ?? {}, (extension, commandName) => {
+    const { sourceVersion } = extension;
     const source = contracts[commandName]?.[sourceVersion];
     if (
       release.contracts[commandName] !== sourceVersion ||
@@ -380,24 +444,50 @@ export function checkExtensionSources(
     ) {
       failure ??=
         'Extension source must match an exact ordinary contract in its owner release';
+    } else if (source.continues !== undefined) {
+      failure ??= 'A continuation cannot have a contract extension';
+    }
+    checkOperations(extension);
+  });
+  let missingContract = false;
+  mapValues(release.contracts, (version, commandName) => {
+    const contract = contracts[commandName]?.[version];
+    if (contract?.commandName !== commandName || contract.version !== version) {
+      missingContract = true;
+      return;
+    }
+    checkOperations(contract);
+    if (contract.continues && Object.hasOwn(release.external, commandName)) {
+      failure ??= 'A continuation cannot have an external grant';
+    }
+    if (contract.external?.continuation) {
+      checkContinuation(
+        contract.external.continuation,
+        'external',
+        commandName,
+        version,
+        payload => matchesOperationPayload(contract.payloadShape, payload),
+        contract.external.responseJsonSchema,
+      );
     }
   });
-  return failure ?? true;
+  return (
+    failure ??
+    (missingContract
+      ? 'Release must select its exact contract declaration'
+      : true)
+  );
 }
 
 /** Only the declarations selected by one executable owner release. */
 export const ReleaseSpecSchema = Schema.Union([
   Schema.Struct({
     aggregate: AggregateSpecSchema,
-    extensionCommandOperations: Schema.Record(Schema.String, commandBindings),
     ...releaseFacts,
     actors: Schema.Record(Schema.String, ActorSpecSchema),
   }),
   Schema.Struct({
     service: ServiceSpecSchema,
-    extensionCommandOperations: Schema.optionalKey(
-      Schema.Record(Schema.String, commandBindings),
-    ),
     ...releaseFacts,
     actors: Schema.Record(Schema.String, ActorSpecSchema),
   }),
@@ -445,9 +535,10 @@ export const ReleaseSpecSchema = Schema.Union([
     return typeof writers === 'string' ? writers : true;
   }),
   Schema.makeFilter(spec =>
-    checkExtensionSources(
+    checkReleaseOperations(
       'aggregate' in spec ? spec.aggregate : spec.service,
       spec.contracts,
+      'aggregate' in spec ? 'aggregate' : 'service',
     ),
   ),
 );

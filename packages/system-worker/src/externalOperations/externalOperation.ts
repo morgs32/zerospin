@@ -1,3 +1,4 @@
+import { ContinuationReferenceSchema } from '@zerospin/core/contracts/ContractOperationsSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import * as Schema from 'effect/Schema';
 
@@ -11,6 +12,7 @@ export const PreparedExternalOperationSchema = Schema.Struct({
   externalContractName: Schema.String,
   externalContractVersion: VersionSchema,
   payload: Schema.Json,
+  continuation: Schema.optionalKey(ContinuationReferenceSchema),
 });
 export type IPreparedExternalOperation =
   typeof PreparedExternalOperationSchema.Type;

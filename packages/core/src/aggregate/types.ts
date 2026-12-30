@@ -1,6 +1,7 @@
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IAggregateContractExtension } from '../contracts/makeAggregateContractExtension.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
+import type { IExecutionDeclarations } from '../declaration/assembleOwnerContracts.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IServiceSubscriptions } from '../declaration/subscriptions.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
@@ -65,7 +66,9 @@ export type IAnyAggregateRelease = {
   readonly external: IAggregateContracts;
   readonly extensions: Readonly<Record<string, IAggregateContractExtension>>;
   readonly actors: Readonly<Record<string, IAnyAggregateActorRelease>>;
-} & IAggregateReleaseHistory<IAggregateReleaseIdentity>;
+} & IAggregateReleaseHistory<
+  IAggregateReleaseIdentity & IExecutionDeclarations
+>;
 
 /** All declared versions of one aggregate owner. */
 export type IAggregateRegistry = Readonly<Record<number, IAnyAggregateRelease>>;
