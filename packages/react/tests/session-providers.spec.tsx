@@ -459,7 +459,11 @@ describe('React live queries', () => {
         function Messages() {
           useLiveQuery({
             session,
-            query: db => db.findMany(message, { with: { room: true } }),
+            query: db =>
+              db.findMany(message, {
+                // @ts-expect-error Only the publishing Service can join messages to rooms.
+                with: { room: true },
+              }),
           });
           return null;
         }
