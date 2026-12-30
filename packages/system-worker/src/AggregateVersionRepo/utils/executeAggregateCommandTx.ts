@@ -207,11 +207,7 @@ export const executeAggregateCommandTx = makeFn(
   ) {
     return yield* Effect.failCause(exit.cause);
   }
-  if (
-    mode === 'replay' &&
-    executionContract === undefined &&
-    !unsupportedReplayCommand
-  ) {
+  if (executionContract === undefined && !unsupportedReplayCommand) {
     return yield* Effect.failCause(exit.cause);
   }
   if (
