@@ -217,7 +217,7 @@ describe('Invitation selection during replay', () => {
         const binding = {
           ...invitations,
           aggregateVersion: 3,
-          actorName: 'directory',
+          actorName: 'directoryPublisher',
           namespace: 'directory',
         };
         yield* enrollAggregateSelectionTx(db, binding, dualPublisherTeamV3);

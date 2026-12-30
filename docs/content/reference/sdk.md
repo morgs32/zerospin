@@ -109,7 +109,7 @@ subscriptions: {
 
 ```ts
 subscriptions: {
-  profiles: { service: usersService, version: 1, actor: memberProfilesV1 },
+  profiles: { service: usersService, version: 1, actor: memberProfilePublisherV1 },
 },
 ```
 

@@ -7,12 +7,12 @@ import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { team } from '../src/zerospin/team.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { directoryCopyV1 } from './selection/directoryCopyV1.ts';
+import { directoryPublisherCopyV1 } from './selection/directoryPublisherCopyV1.ts';
+import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
-import { directory as directoryV1 } from './selection/directoryV1.ts';
-import { memberProfilesCopyV1 } from './selection/memberProfilesCopyV1.ts';
-import { memberProfiles as memberProfilesV1 } from './selection/memberProfilesV1.ts';
+import { memberProfilePublisherCopyV1 } from './selection/memberProfilePublisherCopyV1.ts';
+import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import {
   organizationAggregate,
   usersService,
@@ -38,7 +38,7 @@ describe('Whole Actor subscriptions', () => {
       organizations: {
         aggregateName: 'organization',
         aggregateVersion: 3,
-        actorName: 'directory',
+        actorName: 'directoryPublisher',
         actorVersion: 1,
       },
     });
@@ -46,7 +46,7 @@ describe('Whole Actor subscriptions', () => {
       profiles: {
         serviceName: 'users',
         serviceVersion: 1,
-        actorName: 'memberProfiles',
+        actorName: 'memberProfilePublisher',
         actorVersion: 1,
       },
     });
@@ -58,13 +58,13 @@ describe('Whole Actor subscriptions', () => {
     expectTypeOf<
       keyof typeof organizations.teamInvitation.attributes
     >().toEqualTypeOf<
-      keyof typeof directoryV1.exposedModels.teamInvitation.attributes
+      keyof typeof directoryPublisherV1.exposedModels.teamInvitation.attributes
     >();
     expect(organizations.membership).toBe(
       subscribedUsersV1.models.organizations_membership,
     );
     expect(organizations.teamInvitation.attributes).toEqual(
-      directoryV1.exposedModels.teamInvitation.attributes,
+      directoryPublisherV1.exposedModels.teamInvitation.attributes,
     );
     const { profiles } = subscribedOrganizationV3.subscriptions;
     expectTypeOf<
@@ -79,7 +79,7 @@ describe('Whole Actor subscriptions', () => {
     const source = {
       aggregate: organizationAggregate,
       version: 3,
-      actor: directoryV1,
+      actor: directoryPublisherV1,
     };
     const users = server.makeService({
       definition: usersService,
@@ -112,7 +112,11 @@ describe('Whole Actor subscriptions', () => {
       'registered Aggregate team@3',
     ],
     ['release', { version: 4 }, 'registered Aggregate team@4'],
-    ['Actor', { actor: directoryCopyV1 }, 'Actor team@3.directory@1'],
+    [
+      'Actor',
+      { actor: directoryPublisherCopyV1 },
+      'Actor team@3.directoryPublisher@1',
+    ],
   ] as const)(
     'rejects a different Aggregate %s at System composition',
     (_, patch, expected) => {
@@ -124,7 +128,7 @@ describe('Whole Actor subscriptions', () => {
           organizations: {
             aggregate: team,
             version: 3,
-            actor: directoryV1,
+            actor: directoryPublisherV1,
             ...patch,
           },
         },
@@ -149,8 +153,8 @@ describe('Whole Actor subscriptions', () => {
     ['release', { version: 2 }, 'registered Service users@2'],
     [
       'Actor',
-      { actor: memberProfilesCopyV1 },
-      'Actor users@1.memberProfiles@1',
+      { actor: memberProfilePublisherCopyV1 },
+      'Actor users@1.memberProfilePublisher@1',
     ],
   ] as const)(
     'rejects a different Service %s at System composition',
@@ -163,7 +167,7 @@ describe('Whole Actor subscriptions', () => {
           profiles: {
             service: registeredUsers,
             version: 1,
-            actor: memberProfilesV1,
+            actor: memberProfilePublisherV1,
             ...patch,
           },
         },

@@ -31,9 +31,9 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
-import { directory } from './selection/directoryV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { profileService, users } from './selection/profileServiceV1.ts';
 import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
@@ -199,7 +199,7 @@ describe('Subscription upgrades', () => {
           directory: {
             aggregate: defineAggregate({ name: 'other' }),
             version: 2,
-            actor: directory,
+            actor: directoryPublisherV1,
           },
         },
       }),
@@ -213,7 +213,7 @@ describe('Subscription upgrades', () => {
       rebuildFrom: profileService,
       version: 2,
       subscriptions: {
-        directory: { aggregate: team, version: 2, actor: directory },
+        directory: { aggregate: team, version: 2, actor: directoryPublisherV1 },
       },
     });
     const system = makeSystem({
@@ -237,7 +237,7 @@ describe('Subscription upgrades', () => {
       models: { profile },
       actors: { system: profileSystemActorV1 },
       subscriptions: {
-        directory: { aggregate: team, version: 2, actor: directory },
+        directory: { aggregate: team, version: 2, actor: directoryPublisherV1 },
       },
     });
     const next = upgradeService({
@@ -278,7 +278,7 @@ describe('Subscription upgrades', () => {
       rebuildFrom: removed,
       version: 3,
       subscriptions: {
-        directory: { aggregate: team, version: 2, actor: directory },
+        directory: { aggregate: team, version: 2, actor: directoryPublisherV1 },
       },
     });
     const system = makeSystem({

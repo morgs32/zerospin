@@ -142,7 +142,7 @@ const openOrganization = Effect.gen(function* () {
     ...source,
     ...key,
     aggregateVersion: 1,
-    actorName: 'memberProfiles',
+    actorName: 'memberProfilePublisher',
     actorVersion: 1,
     namespace: 'members',
   };

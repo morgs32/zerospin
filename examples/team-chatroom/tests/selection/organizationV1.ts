@@ -1,7 +1,7 @@
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 
-import { memberProfiles } from './memberProfilesV1.ts';
+import { memberProfilePublisherV1 } from './memberProfilePublisherV1.ts';
 import { users } from './profileServiceV1.ts';
 
 export const organization = server.makeAggregate({
@@ -9,6 +9,6 @@ export const organization = server.makeAggregate({
   version: 1,
   actors: {},
   subscriptions: {
-    members: { service: users, version: 1, actor: memberProfiles },
+    members: { service: users, version: 1, actor: memberProfilePublisherV1 },
   },
 });

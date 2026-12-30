@@ -5,12 +5,12 @@ import {
   upgradeActor,
 } from '@zerospin/sdk/server';
 
+import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directorySearchV2 } from './selection/directorySearchV2.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
-import { directory } from './selection/directoryV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
-import { memberProfiles } from './selection/memberProfilesV1.ts';
+import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileService } from './selection/profileServiceV1.ts';
 
@@ -38,19 +38,21 @@ export function checkSubscriptionPins() {
   });
 
   makeActor({
-    definition: defineServiceActor({ name: 'directory' }),
+    definition: defineServiceActor({ name: 'directoryPublisher' }),
     version: 1,
-    db: directory.db,
-    selections: directory.selections,
-    exposedModels: directory.exposedModels,
+    db: directoryPublisherV1.db,
+    selections: directoryPublisherV1.selections,
+    exposedModels: directoryPublisherV1.exposedModels,
     // @ts-expect-error Only Aggregate Actors declare publisher opt-in.
     subscribable: true,
   });
 
-  const memberProfilesV2 = upgradeActor({ from: memberProfiles });
+  const memberProfilePublisherV2 = upgradeActor({
+    from: memberProfilePublisherV1,
+  });
   makeSystem({
     name: 'chatroom',
-    // @ts-expect-error Organization subscribes to memberProfiles version 1.
+    // @ts-expect-error Organization subscribes to memberProfilePublisher version 1.
     aggregates: { organization: { releases: { 1: organization } } },
     services: {
       users: {
@@ -59,7 +61,7 @@ export function checkSubscriptionPins() {
             ...profileService,
             actors: {
               ...profileService.actors,
-              memberProfiles: memberProfilesV2,
+              memberProfilePublisher: memberProfilePublisherV2,
             },
           },
         },

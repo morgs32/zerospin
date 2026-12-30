@@ -28,8 +28,8 @@ import { users } from '../src/zerospin/users.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
-import { directory } from './selection/directoryV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { teamV3 } from './selection/teamV3.ts';
 
@@ -167,7 +167,7 @@ describe('Team invitation subscription', () => {
       version: 1,
       models: {},
       subscriptions: {
-        offers: { aggregate: team, version: 2, actor: directory },
+        offers: { aggregate: team, version: 2, actor: directoryPublisherV1 },
       },
     });
     expect(Object.keys(complete.subscriptions.offers).sort()).toEqual([
@@ -193,7 +193,7 @@ describe('Team invitation subscription', () => {
       }),
     ).toEqual([
       {
-        caller: 'directory.offers',
+        caller: 'directoryPublisher.offers',
         binding: 'command',
         release: { serviceName: 'users', serviceVersion: 1 },
         contractName: 'importSelection_offers',

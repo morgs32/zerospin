@@ -573,7 +573,7 @@ it('resolves an omitted Organization subscription through the pinned Users issue
       {
         ...acme,
         ...users,
-        actorName: 'memberProfiles',
+        actorName: 'memberProfilePublisher',
         actorVersion: 1,
         namespace: 'members',
       },

@@ -15,8 +15,8 @@ const source = sdk.makeLimitedModel({
   indexes: [],
 });
 const db = sdk.makeQueryDbVersion({ models: { profile: source } });
-const memberProfiles = server.makeActor({
-  definition: server.defineServiceActor({ name: 'memberProfiles' }),
+const memberProfilePublisherV3 = server.makeActor({
+  definition: server.defineServiceActor({ name: 'memberProfilePublisher' }),
   version: 3,
   db,
   exposedModels: db.models,
@@ -27,7 +27,7 @@ const first = server.makeAggregate({
   version: 1,
   actors: {},
   subscriptions: {
-    members: { service: users, version: 2, actor: memberProfiles },
+    members: { service: users, version: 2, actor: memberProfilePublisherV3 },
   },
 });
 
@@ -40,7 +40,7 @@ describe('Service selection subscriptions', () => {
       }),
     ).toEqual([
       {
-        caller: 'memberProfiles.members',
+        caller: 'memberProfilePublisher.members',
         binding: 'command',
         release: { aggregateName: 'organization', aggregateVersion: 1 },
         contractName: 'importSelection_members',
@@ -52,7 +52,7 @@ describe('Service selection subscriptions', () => {
   it('keeps the bound Service selection read-only through Aggregate upgrades', () => {
     const { profile } = sdk.serviceSelectionModels(
       'members',
-      memberProfiles.exposedModels,
+      memberProfilePublisherV3.exposedModels,
     );
     const next = server.upgradeAggregate({ branchFrom: first, version: 2 });
     expect(makeAggregateSpec(first).contracts).toEqual({
@@ -70,7 +70,7 @@ describe('Service selection subscriptions', () => {
       members: {
         serviceName: 'users',
         serviceVersion: 2,
-        actorName: 'memberProfiles',
+        actorName: 'memberProfilePublisher',
         actorVersion: 3,
       },
     });
@@ -89,7 +89,7 @@ describe('Service selection subscriptions', () => {
     const forged = {
       service: users,
       version: 2,
-      actor: memberProfiles,
+      actor: memberProfilePublisherV3,
       aggregateId: 'beacon',
     };
     expect(() =>
@@ -125,7 +125,11 @@ describe('Service selection subscriptions', () => {
         version: 1,
         actors: {},
         subscriptions: {
-          members: { service: users, version: 2, actor: memberProfiles },
+          members: {
+            service: users,
+            version: 2,
+            actor: memberProfilePublisherV3,
+          },
         },
         contracts: { write },
       }),

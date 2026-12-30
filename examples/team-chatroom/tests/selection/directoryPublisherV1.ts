@@ -14,8 +14,8 @@ const directoryDb = makeQueryDbVersion({
   },
 });
 const member = directoryDb.config.relations.membership.table;
-export const directory = makeActor({
-  definition: defineAggregateActor({ name: 'directory' }),
+export const directoryPublisherV1 = makeActor({
+  definition: defineAggregateActor({ name: 'directoryPublisher' }),
   version: 1,
   subscribable: true,
   db: directoryDb,

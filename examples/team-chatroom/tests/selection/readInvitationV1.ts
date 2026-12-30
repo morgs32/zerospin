@@ -6,11 +6,11 @@ import {
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { directory } from './directoryV1.ts';
+import { directoryPublisherV1 } from './directoryPublisherV1.ts';
 
 export const { teamInvitation } = aggregateSelectionModels(
   'directory',
-  directory.exposedModels,
+  directoryPublisherV1.exposedModels,
 );
 
 export const readInvitation = makeContract({

@@ -62,8 +62,8 @@ describe('Team invitation subscriptions', () => {
   });
   const models = { invitation: local };
   const db = sdk.makeQueryDbVersion({ models });
-  const directory = server.makeActor({
-    definition: server.defineAggregateActor({ name: 'directory' }),
+  const directoryPublisherV1 = server.makeActor({
+    definition: server.defineAggregateActor({ name: 'directoryPublisher' }),
     version: 1,
     db,
     subscribable: true,
@@ -79,7 +79,7 @@ describe('Team invitation subscriptions', () => {
     version: 1,
     models: {},
     subscriptions: {
-      invitations: { aggregate, version: 2, actor: directory },
+      invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
     },
   });
   const command = selectionCommandName('invitations');
@@ -98,7 +98,7 @@ describe('Team invitation subscriptions', () => {
           version: 1,
           db,
           exposedModels: models,
-          selections: directory.selections,
+          selections: directoryPublisherV1.selections,
         });
         const team = server.makeAggregate({
           definition: aggregate,
@@ -169,7 +169,7 @@ describe('Team invitation subscriptions', () => {
         db,
         subscribable: true,
         exposedModels: { invitation },
-        selections: directory.selections,
+        selections: directoryPublisherV1.selections,
       });
       const team = server.makeAggregate({
         definition: aggregate,
@@ -201,7 +201,7 @@ describe('Team invitation subscriptions', () => {
       invitations: {
         aggregateName: 'team',
         aggregateVersion: 2,
-        actorName: 'directory',
+        actorName: 'directoryPublisher',
         actorVersion: 1,
       },
     });
@@ -228,7 +228,7 @@ describe('Team invitation subscriptions', () => {
       version: 1,
       models,
       subscriptions: {
-        invitations: { aggregate, version: 2, actor: directory },
+        invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
       },
       actors: { system },
     });
@@ -268,7 +268,7 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directory },
+          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
         },
         actors: { system: filtered },
       }),
@@ -339,7 +339,7 @@ describe('Team invitation subscriptions', () => {
         definition: usersService,
         version: 1,
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directory },
+          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
         },
         models: {
           invitations_invitation: sdk.makeModel({
@@ -380,7 +380,7 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directory },
+          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
         },
         contracts: { [command]: collision },
       }),
@@ -396,7 +396,7 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directory },
+          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
         },
         extensions: { [command]: extension },
       }),
@@ -417,7 +417,7 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directory },
+          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
         },
         contracts: { write },
       }),
@@ -433,7 +433,7 @@ describe('Team invitation subscriptions', () => {
         version: 1,
         models: {},
         subscriptions: {
-          invitations: { aggregate, version: 2, actor: directory },
+          invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
         },
         contracts: { refresh },
         extensions: { refresh: extension },
@@ -479,14 +479,17 @@ describe('Team invitation subscriptions', () => {
           definition: aggregate,
           version: 2,
           models,
-          actors: { system: systemActor, directory },
+          actors: {
+            system: systemActor,
+            directoryPublisher: directoryPublisherV1,
+          },
         });
         const search = server.makeService({
           definition: sdk.defineService({ name: 'search' }),
           version: 1,
           models: {},
           subscriptions: {
-            invitations: { aggregate, version: 2, actor: directory },
+            invitations: { aggregate, version: 2, actor: directoryPublisherV1 },
           },
         });
         const system = server.makeSystem({

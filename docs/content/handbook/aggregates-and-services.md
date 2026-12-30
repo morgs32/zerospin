@@ -128,8 +128,8 @@ Delivery is asynchronous, so the inbox can still show an offer that Team has rev
 Suppose Users owns profiles and each Organization should see only its members. The Service Actor filters profiles by the Organization’s ID. Zerospin binds `aggregateId` to the verified ID of the subscribing Aggregate instance.
 
 ```ts
-export const memberProfilesV1 = server.makeActor({
-  definition: server.defineServiceActor({ name: 'memberProfiles' }),
+export const memberProfilePublisherV1 = server.makeActor({
+  definition: server.defineServiceActor({ name: 'memberProfilePublisher' }),
   version: 1,
   db,
   exposedModels: { profile: exposedProfile },
@@ -141,14 +141,14 @@ export const memberProfilesV1 = server.makeActor({
 });
 ```
 
-Users version 1 registers this Actor as `memberProfiles`. The Organization release declares its subscription in `makeAggregate`.
+Users release 1 registers `memberProfilePublisherV1` under `actors.memberProfilePublisher`. Organization subscribes under `profiles` in `makeAggregate`.
 
 ```ts
 subscriptions: {
   profiles: {
     service: usersService,
     version: 1,
-    actor: memberProfilesV1,
+    actor: memberProfilePublisherV1,
   },
 },
 ```

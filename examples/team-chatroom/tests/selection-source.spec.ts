@@ -34,7 +34,7 @@ const users = {
   aggregateVersion: 2,
   serviceName: 'users',
   serviceVersion: 1,
-  actorName: 'directory',
+  actorName: 'directoryPublisher',
   actorVersion: 1,
   namespace: 'offers',
 };

@@ -6,8 +6,8 @@ import { exposed } from './exposedProfileV1.ts';
 import { profile } from './profileV1.ts';
 
 const db = sdk.makeQueryDbVersion({ models: { profile } });
-export const memberProfiles = server.makeActor({
-  definition: server.defineServiceActor({ name: 'memberProfiles' }),
+export const memberProfilePublisherV1 = server.makeActor({
+  definition: server.defineServiceActor({ name: 'memberProfilePublisher' }),
   version: 1,
   db,
   exposedModels: { profile: exposed },

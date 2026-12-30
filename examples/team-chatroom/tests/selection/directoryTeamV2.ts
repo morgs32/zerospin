@@ -6,11 +6,11 @@ import { teamInvitationV1 } from '../../src/zerospin/models/teamInvitationV1.ts'
 import { team } from '../../src/zerospin/team.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { directory } from './directoryV1.ts';
+import { directoryPublisherV1 } from './directoryPublisherV1.ts';
 
 export const directoryTeamV2 = makeAggregate({
   definition: team,
   version: 2,
-  actors: { directory },
+  actors: { directoryPublisher: directoryPublisherV1 },
   models: { membership: membershipV1, teamInvitation: teamInvitationV1 },
 });

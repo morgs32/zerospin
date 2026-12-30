@@ -1,6 +1,6 @@
 import { upgradeAggregate } from '@zerospin/sdk/server';
 
-import { memberProfiles } from './memberProfilesV1.ts';
+import { memberProfilePublisherV1 } from './memberProfilePublisherV1.ts';
 import { organization } from './organizationV1.ts';
 import { users } from './profileServiceV1.ts';
 
@@ -8,6 +8,6 @@ export const organizationV2 = upgradeAggregate({
   branchFrom: organization,
   version: 2,
   subscriptions: {
-    members: { service: users, version: 2, actor: memberProfiles },
+    members: { service: users, version: 2, actor: memberProfilePublisherV1 },
   },
 });

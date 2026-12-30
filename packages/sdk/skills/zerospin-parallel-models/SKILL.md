@@ -68,9 +68,9 @@ model write.
 
 Declare `exposedModels` and `selections` on a read-only Actor without a
 Session, authentication, authorization or grants. On a consuming Service,
-declare `subscriptions: { organizations: { aggregate: organizationAggregate, version: 3, actor: directoryV1 } }`.
+declare `subscriptions: { organizations: { aggregate: organizationAggregate, version: 3, actor: directoryPublisherV1 } }`.
 On a consuming Aggregate, use
-`subscriptions: { profiles: { service: usersService, version: 1, actor: memberProfilesV1 } }`.
+`subscriptions: { profiles: { service: usersService, version: 1, actor: memberProfilePublisherV1 } }`.
 Use the exact source definition and standalone Actor registered on that release.
 The framework binds the subscribing Aggregate ID for Service selections.
 

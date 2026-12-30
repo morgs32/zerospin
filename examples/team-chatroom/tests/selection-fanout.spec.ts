@@ -158,7 +158,7 @@ describe('Whole Actor selection delivery', () => {
       Effect.gen(function* () {
         const binding = {
           ...users,
-          actorName: 'directory',
+          actorName: 'directoryPublisher',
           aggregateVersion: 3,
         };
         const store = yield* openSelectionStorage(teamDb);
@@ -708,7 +708,7 @@ describe('Whole Actor selection delivery', () => {
           ...users,
           aggregateName: 'organization',
           aggregateVersion: 1,
-          actorName: 'memberProfiles',
+          actorName: 'memberProfilePublisher',
           namespace: 'members',
         };
         const observed: string[] = [];

@@ -24,6 +24,13 @@ Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-o
 
 ## Publish to other releases
 
+We recommend the `*Publisher` suffix for Aggregate and Service Actors that other releases subscribe to. Name the Actor for what it publishes and the consumer’s namespace for the data it receives. Zerospin does not enforce the suffix.
+
+| Source release | Registered Actor                | Consumer     | Subscription namespace          |
+| -------------- | ------------------------------- | ------------ | ------------------------------- |
+| Team           | `actors.invitationPublisher`    | Users        | `subscriptions.teamInvitations` |
+| Users          | `actors.memberProfilePublisher` | Organization | `subscriptions.profiles`        |
+
 An Aggregate Actor with `subscribable: true` lets any Service release in the same System [subscribe to its selection](/reference/sdk#actor-subscriptions). The Service must declare the exact Aggregate release and Actor. Each Aggregate instance supplies the selected rows with every source field. Check that all those fields can be shared before opting in. The publisher has no user identity, Session or command authority and cannot be called through the direct or credential APIs.
 
 [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) separates three decisions.

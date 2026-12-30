@@ -107,14 +107,17 @@ describe('Aggregate selection backlog', () => {
     () =>
       Effect.gen(function* () {
         const { db } = yield* openInvitationTeam();
-        for (const actorName of ['invitationPublisher', 'directory']) {
+        for (const [actorName, namespace] of [
+          ['invitationPublisher', 'invitationPublisher'],
+          ['directoryPublisher', 'directory'],
+        ] as const) {
           yield* enrollAggregateSelectionTx(
             db,
             {
               ...binding,
               aggregateVersion: 3,
               actorName,
-              namespace: actorName,
+              namespace,
             },
             dualPublisherTeamV3,
           );
@@ -159,7 +162,7 @@ describe('Aggregate selection backlog', () => {
         const users = { ...binding, aggregateVersion: 3 };
         const search = {
           ...users,
-          actorName: 'directory',
+          actorName: 'directoryPublisher',
           namespace: 'directory',
           serviceName: 'search',
         };
