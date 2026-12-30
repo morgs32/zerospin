@@ -12,6 +12,7 @@ import type { ICommand } from '@zerospin/core/contracts/types';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -181,7 +182,12 @@ export const authorizeAggregateSession = Effect.fn(
   });
   const access = {
     aggregateId,
-    db: makeContractReadDb({ db, models: actor.db.models }),
+    db: makeContractReadDb({
+      db,
+      models: actor.db.models,
+      serviceModels: resolveModels(aggregateRelease).serviceModels,
+      projected: true,
+    }),
     executeCommand,
   };
   yield* Effect.suspend(() =>

@@ -27,6 +27,7 @@ export const aggregateActorVersionRepoMigratableDORepoConfig =
       // Retain the release graph until the selection API can express that dependency boundary.
       return makeResourceDbConfig({
         models: aggregateRelease.models,
+        subscriptions: aggregateRelease.subscriptions,
         otherTables: aggregateProjectionDbConfig.tables,
       });
     }),

@@ -80,6 +80,7 @@ export async function makeNativeStandaloneSession<
   }
   assertValidModels({
     models: sessionDefinition.models,
+    serviceModels: sessionDefinition.serviceModels,
     context: 'makeNativeStandaloneSession',
   });
   const { aggregateId, identity } = Schema.decodeUnknownEffect(

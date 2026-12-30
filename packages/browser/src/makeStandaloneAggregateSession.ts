@@ -92,6 +92,7 @@ export function makeStandaloneAggregateSession<
   }
   assertValidModels({
     models: definition.models,
+    serviceModels: definition.serviceModels,
     context: 'makeStandaloneAggregateSession',
   });
   const layer = getApplicationLayer(suppliedLayer);

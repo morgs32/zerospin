@@ -1127,7 +1127,7 @@ describe('Connected Node read tables', () => {
           };
           return {
             db,
-            models: { counter, archive },
+            sessionDefinition: { models: { counter, archive } },
             tables,
             definitions: Object.values(tables).map(table =>
               compileSqliteTableDefinition(table),

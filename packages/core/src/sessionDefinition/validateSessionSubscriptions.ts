@@ -1,5 +1,6 @@
 import { assertNoSubscribedWrites } from '../contracts/assertOperationsUseModels.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
+import { checkOwnedReferences } from '../models/checkOwnedReferences.ts';
 import type { IAnyModels } from '../models/types.ts';
 
 /** Both Session kinds check the local declarations before merging their model maps. */
@@ -19,6 +20,8 @@ export function validateSessionSubscriptions(props: {
     if (names.has(name.toLowerCase())) {
       throw new Error(`Duplicate Session model ${name}`);
     }
+    const checked = checkOwnedReferences(owned[name]!, names);
+    if (checked !== true) throw new Error(checked);
   }
   assertNoSubscribedWrites(Object.values(contracts), names);
 }

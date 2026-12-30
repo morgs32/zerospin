@@ -6,7 +6,6 @@ import {
 } from '../../../actor/isSubscriptionActor.ts';
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import type { IPublisher } from '../../../declaration/subscriptions.ts';
-import { isSubscribed } from '../../../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
 
@@ -47,7 +46,7 @@ function validatePublishers(
 ) {
   const checked = checkSubscriptionPublishers(
     Object.values(release.actors),
-    name => isSubscribed(release.models, name),
+    name => !Object.hasOwn(release.models, name),
   );
   if (checked !== true) throw new Error(checked);
 }

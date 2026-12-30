@@ -5,6 +5,7 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
@@ -66,11 +67,12 @@ const source = {
 };
 const key = { systemId: system.name, serviceName: 'users' };
 const current = { ...key, serviceVersion: 1 };
-const query = makeQueryDbVersion({ models: directoryUsers.models });
-const models: IAnyModels = directoryUsers.models;
+const query = makeQueryDbVersion(directoryUsers);
+const ownedModels: IAnyModels = directoryUsers.models;
 const openUsers = openHarnessDb(
   makeResourceDbConfig({
-    models,
+    models: ownedModels,
+    subscriptions: directoryUsers.subscriptions,
     otherTables: serviceVersionRepoDbConfig.tables,
   }),
 );
@@ -195,7 +197,7 @@ describe('Users directory history', () => {
           if (row.serviceIndex === 1) {
             importBranchPage(
               inherited,
-              directoryUsersV2.models,
+              visibleModels(directoryUsersV2),
               null,
               readPage(original, directoryUsers, null),
               serviceVersionRepoDbConfig.schema.materializationHead
@@ -204,21 +206,21 @@ describe('Users directory history', () => {
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                models,
+                ...directoryUsersV2,
                 selection: query.findMany(membershipV1),
               }),
             ).toEqual([{ aggregateId: 'red', resource: member }]);
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                models,
+                ...directoryUsersV2,
                 selection: query.findMany(teamInvitationV1),
               }),
             ).toEqual([{ aggregateId: 'red', resource: invitation }]);
             expect(
               yield* executeQuerySelection({
                 db: inherited,
-                models,
+                ...directoryUsersV2,
                 selection: query.findFirst(teamInvitationV1, {
                   where: whereSource(teamInvitationV1, {
                     aggregateId: 'red',
@@ -261,7 +263,7 @@ describe('Users directory history', () => {
         expect(
           yield* executeQuerySelection({
             db: inherited,
-            models,
+            ...directoryUsersV2,
             selection: query.findMany(teamInvitationV1),
           }),
         ).toEqual([
@@ -305,7 +307,7 @@ describe('Users directory history', () => {
           managedRuntime,
           afterApply: executeQuerySelection({
             db: users,
-            models,
+            ...directoryUsers,
             selection: query.findMany(teamInvitationV1),
           }).pipe(Effect.map(offers => void visible.push(offers))),
         });

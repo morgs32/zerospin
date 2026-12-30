@@ -15,6 +15,7 @@ import {
 import { validateActorModels } from '../../../declaration/validateActorModels.ts';
 import { assertValidModels } from '../../../models/assertValidModels.ts';
 import { assertSelectionQueryModels } from '../../../models/makeSelection.ts';
+import { visibleModels } from '../../../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { IAnyServiceActorRelease } from '../../../serviceActor/types.ts';
 import type { ISystem } from '../../types.ts';
@@ -75,7 +76,8 @@ export function validateDeclarationMetadata(system: ISystem): void {
   ): void => {
     if (releases.has(release)) return;
     releases.add(release);
-    const { models, contracts } = release;
+    const { contracts } = release;
+    const models = visibleModels(release);
     const validateGrants = (
       grants: IAnyContracts,
       grantContext: string,
@@ -108,7 +110,11 @@ export function validateDeclarationMetadata(system: ISystem): void {
         false,
       ),
     );
-    assertValidModels({ models, context });
+    assertValidModels({
+      models: release.models,
+      subscriptions: release.subscriptions,
+      context,
+    });
     validateContractExternalOperations({ contracts, context });
     mapValues(contracts, (contract, contractName) => {
       if (contractName !== contract.commandName) {
@@ -131,6 +137,13 @@ export function validateDeclarationMetadata(system: ISystem): void {
         }
       });
       mapValues(actor.capturedSelections, (selection, modelName) => {
+        for (const name of selection.joinedModels) {
+          if (!Object.hasOwn(release.models, name)) {
+            throw new Error(
+              `Actor ${actorName}.${modelName} cannot join subscribed model ${name}`,
+            );
+          }
+        }
         if (models[modelName] !== selection.model) {
           throw new Error(
             `Actor ${actorName}.${modelName} must reference ${release.name}@${release.version}`,

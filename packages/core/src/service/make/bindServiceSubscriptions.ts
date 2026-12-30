@@ -17,10 +17,7 @@ import {
   selectionActorProps,
   selectionGroups,
 } from '../../models/selectionGroups.ts';
-import {
-  bindAggregateSources,
-  type ISubscriptionGroups,
-} from '../../models/selectionModels.ts';
+import type { ISubscriptionGroups } from '../../models/selectionModels.ts';
 import type { IAnyModels } from '../../models/types.ts';
 import type { IAnyServiceRelease } from '../types.ts';
 
@@ -58,12 +55,11 @@ export function bindServiceSubscriptions(props: {
   });
   const system = actors.system;
   if (!needsSelectionActor(modelsByPublisher, system, previous)) {
-    return { models, actors, contracts };
+    return { actors, contracts };
   }
-  const storageModels = bindAggregateSources(models, selected);
   mapValues(actors, actor =>
     mapValues(actor.capturedSelections, selection =>
-      selection.validateIdFilters(storageModels),
+      selection.validateIdFilters(selected),
     ),
   );
   const groups = selectionGroups({ modelsByPublisher, system });
@@ -79,7 +75,6 @@ export function bindServiceSubscriptions(props: {
       }),
   );
   return {
-    models: storageModels,
     actors: {
       ...actors,
       system:

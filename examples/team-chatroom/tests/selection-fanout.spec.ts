@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
+import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
@@ -77,10 +78,10 @@ const teamDb = makeResourceDbConfig({
   otherTables: aggregateVersionRepoDbConfig.tables,
 });
 const openTeam = openHarnessDb(teamDb);
-function openService(models: IAnyModels) {
+function openService(release: IAnyServiceRelease) {
   return openSelectionStorage(
     makeResourceDbConfig({
-      models,
+      ...release,
       otherTables: serviceVersionRepoDbConfig.tables,
     }),
   );
@@ -288,8 +289,8 @@ describe('Whole Actor selection delivery', () => {
           .run();
         const usersChain = yield* openHarnessDb(serviceChainDbConfig);
         const searchChain = yield* openSelectionStorage(serviceChainDbConfig);
-        const usersRepo = yield* openService(usersV1.models);
-        const searchRepo = yield* openService(invitationSearchV1.models);
+        const usersRepo = yield* openService(usersV1);
+        const searchRepo = yield* openService(invitationSearchV1);
         const searchRows = () =>
           searchRepo.db.select().from(teamInvitationV1.drizzleSchema).all();
         const registered = makeSystemSpec({ system: fanoutSystem });

@@ -6,6 +6,7 @@ import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
 import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
+import { resolveModels } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { validateFailure } from './failureCodec.ts';
@@ -44,6 +45,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     if (actor === undefined) {
       return yield* makeZerospinError('service-command-actor-forbidden');
     }
+    const { aggregateModels } = resolveModels(serviceRelease);
     const identity = actor.authentication ? claims?.identity : {};
     if (!Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity)) {
       return yield* makeZerospinError('service-command-claims-invalid');
@@ -55,7 +57,8 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
             db: makeContractReadDb({
               db,
               models: actor.db.models,
-              storageModels: serviceRelease.models,
+              aggregateModels,
+              projected: true,
             }),
             payload,
             ...(actor.authentication
@@ -72,6 +75,6 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       validateBusinessFailure: failure =>
         validateFailure(contract, failure, 'actor'),
     });
-    return { actor, identity, storageModels: serviceRelease.models };
+    return { actor, identity, aggregateModels };
   },
 );

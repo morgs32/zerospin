@@ -5,6 +5,7 @@ import {
   type IContractReadDb,
 } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
+import type { IModelSources } from '@zerospin/core/models/selectionModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { isSoleAsyncSuspension } from '@zerospin/core/sessionExecution/isSoleAsyncSuspension';
 import type { ISessionLifecycleState } from '@zerospin/core/sessionFailure/types';
@@ -17,6 +18,10 @@ import { useStore } from 'zustand/react';
 
 import { SessionQueryError } from './SessionQueryError.js';
 
+type ILiveQueryModels<MODELS extends IAnyModels> = IModelSources & {
+  readonly models: MODELS;
+};
+
 type ILiveQuerySession<MODELS extends IAnyModels> = {
   readonly store: {
     subscribe(listener: () => void): () => void;
@@ -25,11 +30,8 @@ type ILiveQuerySession<MODELS extends IAnyModels> = {
     };
   };
 } & (
-  | { readonly models: MODELS }
-  | {
-      readonly models?: never;
-      readonly sessionDefinition: { readonly models: MODELS };
-    }
+  | ILiveQueryModels<MODELS>
+  | { readonly sessionDefinition: ILiveQueryModels<MODELS> }
 );
 
 type ILiveQueryInputs<MODELS extends IAnyModels, KEY, A, E> =
@@ -66,8 +68,8 @@ export function useLiveQuery<MODELS extends IAnyModels, KEY, A, E>(
   >,
 ): ILiveQuerySnapshot<A> {
   const { session, key } = props;
-  const models =
-    'models' in session ? session.models : session.sessionDefinition.models;
+  const { models, aggregateModels, serviceModels } =
+    'sessionDefinition' in session ? session.sessionDefinition : session;
   const getDb = () => session.store.getState().initialized?.db ?? null;
   const db = useSyncExternalStore(session.store.subscribe, getDb, getDb);
   const [previousKey, setPreviousKey] = useState(() => key);
@@ -90,7 +92,13 @@ export function useLiveQuery<MODELS extends IAnyModels, KEY, A, E>(
     return makeLiveQuery({
       client: db.$client,
       read: dependencies => {
-        const readDb = makeContractReadDb({ db, models, dependencies });
+        const readDb = makeContractReadDb({
+          db,
+          models,
+          aggregateModels,
+          serviceModels,
+          dependencies,
+        });
         const program =
           'key' in props ? props.query(readDb, props.key) : props.query(readDb);
         const exit = runSynchronousExit(program, Effect.runSyncExit);
@@ -102,7 +110,7 @@ export function useLiveQuery<MODELS extends IAnyModels, KEY, A, E>(
       },
     });
     // The key supplies changing inputs to the authored callback.
-  }, [db, models, session, stableKey]); // oxlint-disable-line eslint-plugin-react-hooks/exhaustive-deps
+  }, [db, models, aggregateModels, serviceModels, session, stableKey]); // oxlint-disable-line eslint-plugin-react-hooks/exhaustive-deps
 
   useEffect(() => live.subscribe(), [live]);
   const { data, updatedAt, failure } = useStore(live.store);

@@ -19,6 +19,25 @@ Declaration constructors capture native codecs, callbacks and references.
 continue to validate values because portable schemas cannot capture arbitrary
 executable predicates.
 
+An executable release keeps ownership in `models` and the publisher declarations
+in [`subscriptions`](/reference/sdk#pin-a-source-and-name-its-models).
+For example, Users owns `address` and `emailCheck`. Users reads Team invitations
+through the exact Actor it pinned on Team release 2.
+
+```ts
+const source = usersV1.subscriptions.invitationPublisher;
+const { teamInvitation } = source.actor.exposedModels;
+const db = sdk.makeQueryDbVersion(usersV1);
+const offer = db.findFirst(teamInvitation, {
+  where: sdk.whereSource(teamInvitation, { aggregateId: 'red', id: 'inv_offer' }),
+});
+```
+
+Both `makeQueryDbVersion` and `makeResourceDbConfig` derive the visible models
+from these two declarations. An Actor's database describes what the Actor reads.
+To give an upgraded release ownership of a new model, add it to the
+[release's `models` patch](/handbook/versioning-and-deployment#upgrade-domain-declarations-explicitly).
+
 An Aggregate or Service release assembles its `contracts` inventory from
 Actor grants and its `contracts` and `external` maps. Repeated uses
 of the same canonical declaration coalesce. Conflicting objects or versions
@@ -114,6 +133,11 @@ predecessor. It inherits that release’s current resources and evaluated histor
 through the same checkpoint, then evaluates subsequent admitted commands with
 its own contracts. Use `rebuildFrom` to change the model bindings. Registry keys must
 match release names and versions.
+
+Branch checks cover every locally visible model. Changing a subscribed model's
+version, its publishing Actor name or its ownership requires a rebuild.
+A Service also needs a rebuild to change the source Aggregate. A new pin on
+the same source can branch when those bindings stay the same.
 [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reuse-the-owner-chain-across-releases)
 
 `makeSystem` validates registry consistency, contract wiring, actor declarations,
@@ -209,8 +233,12 @@ stays in the Agent release. Mutation metadata carries `{ modelName, version }`.
 Each Actor version keeps its own `exposedModels` so a limited projection
 can expose fewer fields.
 
-The compiler collects canonical models from registered releases and
-mutation operations throughout reachable contract lineage. Historical
+Each portable release lists all locally visible models, including the models
+exposed through its subscriptions. For example, the Users release binds
+`address`, `emailCheck` and `teamInvitation`. Its isolated `ReleaseSpec` includes
+the definitions of all three so the hosted release can run independently.
+The compiler also collects models from mutation operations throughout reachable
+contract lineage. Historical
 source, intermediate and descendant Contract codecs are included automatically,
 without another authored registry. It rejects conflicting definitions under one
 owner-local version identity. Receiving boundaries validate registry identities,

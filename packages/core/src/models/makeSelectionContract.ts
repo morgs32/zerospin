@@ -11,12 +11,7 @@ import { modelOperationDefinitions } from '../contracts/modelOperationDefinition
 import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
 import { selectionCommandPayload } from './selectionInput.ts';
 import { aggregateSelectionRange, whereSource } from './selectionModels.ts';
-import type {
-  IAnyModels,
-  IDecodedResource,
-  IModel,
-  IModelOperations,
-} from './types.ts';
+import type { IAnyModels, IModel, IModelOperations } from './types.ts';
 
 type ISelectionOperations = Record<
   `create_${string}`,
@@ -34,32 +29,22 @@ function hasModelPrefix(
 
 export function bindAggregateSelection(model: IModel<IShape>) {
   return {
-    model,
-    definitions: modelOperationDefinitions(model, true),
-    fields: [...Object.keys(model.attributes), 'createdAt', 'updatedAt'],
     whereSource: (props: {
       aggregateId: string;
       id: IInferIdFromAbbreviation;
     }) => whereSource(model, props),
     whereBinding: (aggregateId: string) =>
       aggregateSelectionRange(model, aggregateId),
-    timestamps: (resource: IDecodedResource) => ({
-      sourceTime: pick(resource, ['createdAt', 'updatedAt']),
-    }),
   };
 }
 
-export function bindServiceSelection(model: IModel<IShape>) {
+export function bindServiceSelection() {
   return {
-    model,
-    definitions: modelOperationDefinitions(model),
-    fields: Object.keys(model.attributes),
     whereSource(props: { id: IInferIdFromAbbreviation }) {
       const { id } = props;
       return { id: { eq: id } };
     },
     whereBinding: () => ({}),
-    timestamps: () => ({}),
   };
 }
 
@@ -74,7 +59,12 @@ export function makeSelectionContract<
   bind: typeof bindServiceSelection | typeof bindAggregateSelection;
 }) {
   const { definition, version, selection: sources, bind } = props;
-  const selection = mapValues(sources, model => bind(model));
+  const selection = mapValues(sources, (model: IModel<IShape>) => ({
+    model,
+    definitions: modelOperationDefinitions(model, true),
+    fields: [...Object.keys(model.attributes), 'createdAt', 'updatedAt'],
+    ...bind(model),
+  }));
   const operations: ISelectionOperations = Object.create(null);
   const models = mapValues(
     selection,
@@ -146,7 +136,7 @@ export function makeSelectionContract<
         const operation = {
           resourceId,
           attributes,
-          ...entry.timestamps(decoded),
+          sourceTime: pick(decoded, ['createdAt', 'updatedAt']),
         };
         const current = yield* db.findFirst(model, { where });
         if (!current) {

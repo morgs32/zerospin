@@ -245,8 +245,8 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
   const invitationId = 'inv_offer';
   const userId = aliceFacts.identity.userId;
   const users = system.services.users.releases[1];
-  const db = makeQueryDbVersion({ models: users.models });
-  const teamDb = makeQueryDbVersion({ models: teamV2.models });
+  const db = makeQueryDbVersion(users);
+  const teamDb = makeQueryDbVersion(teamV2);
   const release = { serviceName: 'users', serviceVersion: 1 };
   const offers = api.executeServiceQuery({
     ...release,
@@ -1241,7 +1241,7 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
   );
   expect(offered._tag).toBe('Success');
   const users = system.services.users.releases[1];
-  const db = makeQueryDbVersion({ models: users.models });
+  const db = makeQueryDbVersion(users);
   const offers = api.executeServiceQuery({
     serviceName: 'users',
     serviceVersion: 1,

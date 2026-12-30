@@ -246,10 +246,12 @@ describe('Team invitation subscription', () => {
         },
       },
     });
-    expect(Object.keys(complete.models).sort()).toEqual([
-      'membership',
-      'teamInvitation',
-    ]);
+    expect(complete.models).toEqual({});
+    expect(
+      Object.keys(
+        complete.subscriptions.directoryPublisher.actor.exposedModels,
+      ).sort(),
+    ).toEqual(['membership', 'teamInvitation']);
     const spec = server.makeSystemSpec({
       system: server.makeSystem({
         name: 'chatroom',

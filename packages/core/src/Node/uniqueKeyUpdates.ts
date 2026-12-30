@@ -1,8 +1,8 @@
 import type { IDrizzleIndexConfig } from '@zerospin/shapes';
 import { isEqual, mapValues } from 'es-toolkit';
 
-import { isSubscribed } from '../models/selectionModels.ts';
-import type { IAnyModels, IModel } from '../models/types.ts';
+import { isSubscribed, type IModelSources } from '../models/selectionModels.ts';
+import type { IModel } from '../models/types.ts';
 
 type IRow = Readonly<Record<string, unknown>>;
 type IUniqueKey = Pick<IDrizzleIndexConfig, 'columns' | 'where'>;
@@ -26,11 +26,11 @@ function ownsKey(row: IRow, key: IUniqueKey) {
  */
 export function* uniqueKeyUpdates<ROW extends { model: IModel; values: IRow }>(
   upserted: readonly ROW[],
-  models: IAnyModels,
+  sources: IModelSources,
 ) {
   if (upserted.length < 2) return;
   for (const [model, rows] of Map.groupBy(upserted, row => row.model)) {
-    if (rows.length < 2 || isSubscribed(models, model.modelName)) continue;
+    if (rows.length < 2 || isSubscribed(sources, model.modelName)) continue;
     const keys: IUniqueKey[] = model.indexes.filter(index => index.unique);
     mapValues(model.table.shape, (field, column) => {
       if (field.unique) keys.push({ columns: [String(column)] });

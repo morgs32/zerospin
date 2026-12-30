@@ -2,6 +2,7 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import { checkDistinctAuthoredNames } from '../../../declaration/AuthoredNameSchema.ts';
 import type { IPublisher } from '../../../declaration/subscriptions.ts';
+import { visibleModels } from '../../../models/selectionModels.ts';
 import type { ISystem } from '../../types.ts';
 
 // Branches inherit physical rows. A rebuild is required before a table
@@ -76,8 +77,8 @@ export function validateReleaseRegistries(system: ISystem): void {
       if (
         branchRelease !== undefined &&
         !isEqual(
-          mapValues(serviceRelease.models, model => model.version),
-          mapValues(branchRelease.models, model => model.version),
+          mapValues(visibleModels(serviceRelease), model => model.version),
+          mapValues(visibleModels(branchRelease), model => model.version),
         )
       ) {
         throw new Error(
@@ -146,8 +147,8 @@ export function validateReleaseRegistries(system: ISystem): void {
         if (
           branchRelease !== undefined &&
           !isEqual(
-            mapValues(aggregateRelease.models, model => model.version),
-            mapValues(branchRelease.models, model => model.version),
+            mapValues(visibleModels(aggregateRelease), model => model.version),
+            mapValues(visibleModels(branchRelease), model => model.version),
           )
         ) {
           throw new Error(

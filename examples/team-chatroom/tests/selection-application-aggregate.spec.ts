@@ -113,8 +113,8 @@ describe('Organization profile history', () => {
                       version: 1,
                       id: `pro_${userId}`,
                       username: `@${userId}`,
-                      createdAt: new Date(0),
-                      updatedAt: new Date(0),
+                      createdAt: new Date(10),
+                      updatedAt: new Date(20),
                     },
                   ],
                   deleted: [],
@@ -147,6 +147,7 @@ describe('Organization profile history', () => {
         const models: IAnyModels = organization.models;
         const open = openHarnessDb(
           makeResourceDbConfig({
+            ...organization,
             models,
             otherTables: aggregateVersionRepoDbConfig.tables,
           }),
@@ -251,6 +252,12 @@ describe('Organization profile history', () => {
               .from(profile.drizzleSchema)
               .orderBy(profile.drizzleSchema.id)
               .all();
+            for (const row of selected) {
+              expect(yield* profile.table.decodeRow(row)).toMatchObject({
+                createdAt: new Date(10),
+                updatedAt: new Date(20),
+              });
+            }
             expect(selected).toMatchObject([
               ...(row.aggregateIndex >= 41
                 ? [{ id: 'pro_alice', username: '@alice' }]

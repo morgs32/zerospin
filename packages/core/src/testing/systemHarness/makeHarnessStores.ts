@@ -4,6 +4,7 @@ import * as Semaphore from 'effect/Semaphore';
 
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
+import { resolveModels } from '../../models/selectionModels.ts';
 import { makeSystemSpec } from '../../system/make/makeSystemSpec.ts';
 import {
   getAggregateSelectionSubscriptions,
@@ -34,7 +35,7 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
             ? [owner.release.name, owner.aggregateId]
             : [owner.release.name];
         const db = yield* openHarnessDb(
-          makeResourceDbConfig({ models: owner.release.models }),
+          makeResourceDbConfig(resolveModels(owner.release)),
         );
         const store: IHarnessOwnerStore = {
           ...owner,

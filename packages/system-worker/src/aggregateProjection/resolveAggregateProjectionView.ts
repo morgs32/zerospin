@@ -2,6 +2,7 @@ import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getAggregateActorVersion';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { pick } from 'es-toolkit';
@@ -33,7 +34,7 @@ export const resolveAggregateProjectionView = Effect.fn(
   return (db: IDb) =>
     readSelectedResources({
       db,
-      models: aggregateRelease.models,
+      models: visibleModels(aggregateRelease),
       exposedModels,
       selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
       identity: { ...projection, aggregateId: key.aggregateId },

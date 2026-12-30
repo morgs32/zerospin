@@ -3,6 +3,10 @@ import { mapValues } from 'es-toolkit';
 import type { IAgentRelease } from '../../../agent/AgentReleaseSchema.ts';
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import type { IAnyContracts } from '../../../contracts/types.ts';
+import {
+  visibleModels,
+  type IVisibleModels,
+} from '../../../models/selectionModels.ts';
 import type { IAnyModels } from '../../../models/types.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
@@ -21,16 +25,25 @@ type ICheckedAgentRelease<
         {
           contracts: infer CONTRACTS extends IAnyContracts;
           models: infer MODELS extends IAnyModels;
+          subscriptions: infer SOURCES;
         }
       >;
     }
     ? {
         commandSchedules: {
           [NAME in keyof SCHEDULES]: SCHEDULES[NAME] extends {
-            model: { modelName: infer MODEL extends keyof MODELS };
+            model: {
+              modelName: infer MODEL extends keyof IVisibleModels<
+                MODELS,
+                SOURCES
+              >;
+            };
           }
             ? NAME extends keyof CONTRACTS
-              ? { contract: CONTRACTS[NAME]; model: MODELS[MODEL] }
+              ? {
+                  contract: CONTRACTS[NAME];
+                  model: IVisibleModels<MODELS, SOURCES>[MODEL];
+                }
               : never
             : never;
         };
@@ -90,13 +103,14 @@ function validateCommandSchedules(
   agent: IAgentRelease,
   owner: IAnyAggregateRelease | IAnyServiceRelease,
 ) {
+  const models = visibleModels(owner);
   mapValues(agent.commandSchedules, ({ contract, model }, name) => {
     if (owner.contracts[name] !== contract) {
       throw new Error(
         `Agent ${agent.agentName} schedule ${name} must reference its exact registered contract`,
       );
     }
-    if (owner.models[model.modelName] !== model) {
+    if (models[model.modelName] !== model) {
       throw new Error(
         `Agent ${agent.agentName} schedule ${name} must reference its exact registered model`,
       );

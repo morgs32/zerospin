@@ -3,21 +3,27 @@ import { runSynchronousExit } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
 import {
   makeContractReadDb,
   type IContractReadDb,
 } from '../contracts/make/makeContractReadDb.ts';
 import { fenceTransaction } from '../drizzle/fenceTransaction.ts';
 import type { IDb } from '../drizzle/types.ts';
-import type { IAnyModels } from '../models/types.ts';
 import { isSoleAsyncSuspension } from '../sessionExecution/isSoleAsyncSuspension.ts';
 
 /** Fence synchronous contract reads to one evaluation on the committed model rows. */
 export function makeStandaloneContractReads(props: {
   resources: Pick<IDb, 'query'>;
-  models: IAnyModels;
+  sessionDefinition: Pick<
+    IAggregateSessionDefinition,
+    'models' | 'serviceModels'
+  >;
 }) {
-  const { resources, models } = props;
+  const {
+    resources,
+    sessionDefinition: { models, serviceModels },
+  } = props;
   return Effect.fn('standalone.withContractReads')(function* <A, E, R>(
     program: (db: IContractReadDb) => Effect.Effect<A, E, R>,
   ) {
@@ -26,7 +32,9 @@ export function makeStandaloneContractReads(props: {
     let exit;
     try {
       exit = runSynchronousExit(
-        Effect.scoped(program(makeContractReadDb({ db: reads.tx, models }))),
+        Effect.scoped(
+          program(makeContractReadDb({ db: reads.tx, models, serviceModels })),
+        ),
         Effect.runSyncExitWith(context),
         reads.close,
       );

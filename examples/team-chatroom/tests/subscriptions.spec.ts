@@ -1,9 +1,14 @@
 import { describe, expect, expectTypeOf, it } from '@effect/vitest';
 import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
+import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import {
   makeAggregateSpec,
   makeServiceSpec,
 } from '@zerospin/core/declaration/makeReleaseSpecs';
+import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
+import { projectModelSpec } from '@zerospin/core/system/project/projectModelSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
@@ -12,6 +17,7 @@ import * as Schema from 'effect/Schema';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom’s registered Aggregate and Session Actor. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { invitationPublisherV1 } from '../src/zerospin/actors/invitationPublisherV1.ts';
+import { memberIdentity } from '../src/zerospin/memberIdentity.ts';
 import { teamAdminV1 } from '../src/zerospin/models/teamAdminV1.ts';
 import {
   teamInvitation,
@@ -117,7 +123,12 @@ describe('Whole Actor subscriptions', () => {
         actorVersion: 1,
       },
     });
-    const directory = subscribedUsersV1.models;
+    expect(Object.keys(subscribedUsersV1.models)).toEqual(['profile']);
+    expect(Object.keys(subscribedOrganizationV3.models)).toEqual([
+      'membership',
+      'teamInvitation',
+    ]);
+    const directory = sdk.makeQueryDbVersion(subscribedUsersV1).models;
     expectTypeOf<keyof typeof directory>().toEqualTypeOf<
       'membership' | 'teamInvitation' | 'profile'
     >();
@@ -127,10 +138,142 @@ describe('Whole Actor subscriptions', () => {
     expect(directory.teamInvitation).toBe(
       directoryPublisherV1.exposedModels.teamInvitation,
     );
-    const { profile } = subscribedOrganizationV3.models;
+    const { profile } = sdk.makeQueryDbVersion(subscribedOrganizationV3).models;
     expectTypeOf<keyof typeof profile.attributes>().toEqualTypeOf<'username'>();
     expect(profile).toBe(memberProfilePublisherV1.exposedModels.profile);
     expect(Object.keys(profile.attributes)).toEqual(['username']);
+
+    const inventory = { membership: 1, teamInvitation: 1, profile: 1 };
+    const users = spec.services.users!;
+    const organization = spec.aggregates.organization!;
+    expect(users.releases[1]?.models).toEqual(inventory);
+    expect(organization.releases[3]?.models).toEqual(inventory);
+    const isolatedUsers = makeReleaseSpec(subscribedUsersV1);
+    const isolatedOrganization = makeReleaseSpec(subscribedOrganizationV3);
+    expect(isolatedUsers.models).toEqual(users.modelVersions);
+    expect(isolatedOrganization.models).toEqual(organization.modelVersions);
+    expect(isolatedUsers.models.teamInvitation?.[1]?.modelName).toBe(
+      'teamInvitation',
+    );
+    expect(isolatedOrganization.models.profile?.[1]?.attributes).toEqual([
+      'username',
+    ]);
+    expect(Schema.is(ReleaseSpecSchema)(isolatedUsers)).toBe(true);
+    expect(Schema.is(ReleaseSpecSchema)(isolatedOrganization)).toBe(true);
+  });
+
+  it('rejects a query database mixing Service and Aggregate subscriptions', () => {
+    expect(() =>
+      sdk.makeQueryDbVersion({
+        models: {},
+        // @ts-expect-error One release cannot subscribe to both kinds of publisher.
+        subscriptions: {
+          ...organization.subscriptions,
+          ...directorySearchV1.subscriptions,
+        },
+      }),
+    ).toThrow(/^Subscriptions require exactly one publisher kind per release$/);
+  });
+
+  describe('References to a subscribed invitation', () => {
+    const definition = sdk.defineModel({ name: 'note', abbreviation: 'nte' });
+    const note = sdk.makeModel({
+      definition,
+      version: 1,
+      indexes: [],
+      attributes: { invitationId: sdk.modelId({ model: teamInvitation }) },
+    });
+    const linkedNote = sdk.makeModel({
+      definition,
+      version: 1,
+      indexes: [],
+      attributes: {
+        invitationId: sdk.modelRef({
+          model: teamInvitation,
+          relation: 'invitation',
+          inverse: 'notes',
+        }),
+      },
+    });
+    const search = {
+      definition: directorySearchV1.definition,
+      version: 1,
+      subscriptions: directorySearchV1.subscriptions,
+    } as const;
+    const invalid =
+      'Owned field note.invitationId cannot reference subscribed model teamInvitation';
+    const declarations = {
+      models: { note: linkedNote },
+      subscriptions: search.subscriptions,
+    };
+
+    it('rejects an owned foreign key on a Service release', () => {
+      expect(() =>
+        server.makeService({
+          ...search,
+          // @ts-expect-error The referenced model must belong to the same owner.
+          models: declarations.models,
+        }),
+      ).toThrow(invalid);
+    });
+
+    it('rejects the foreign key when creating the resource schema', () => {
+      expect(() => makeResourceDbConfig(declarations)).toThrow(invalid);
+    });
+
+    it('rejects the foreign key when creating the query database', () => {
+      expect(() => sdk.makeQueryDbVersion(declarations)).toThrow(invalid);
+    });
+
+    it('allows the ID and rejects the foreign key in a Service Session', () => {
+      const session = {
+        identity: memberIdentity,
+        systemName: 'chatroom',
+        serviceName: 'search',
+        serviceVersion: 1,
+        actorName: 'reader',
+        actorVersion: 1,
+        sessionName: 'search',
+        aggregateModels: { teamInvitation: teamInvitationV1 },
+      };
+      expect(() =>
+        makeServiceSessionDefinition({
+          ...session,
+          models: { note: linkedNote },
+        }),
+      ).toThrow(invalid);
+      expect(
+        makeServiceSessionDefinition({ ...session, models: { note } }).models
+          .note,
+      ).toBe(note);
+    });
+
+    it('allows the ID and rejects the foreign key in a ReleaseSpec', () => {
+      const release = server.makeService({ ...search, models: { note } });
+      const spec = makeReleaseSpec(release);
+      expect(Schema.is(ReleaseSpecSchema)(spec)).toBe(true);
+      Object.assign(spec.models.note!, { 1: projectModelSpec(linkedNote) });
+      expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(spec)).toThrow(
+        invalid,
+      );
+    });
+
+    it('allows the ID and rejects the foreign key in a SystemSpec', () => {
+      const release = server.makeService({ ...search, models: { note } });
+      const system = server.makeSystem({
+        name: 'chatroom',
+        aggregates: { team: { releases: { 2: directoryTeamV2 } } },
+        services: { search: { releases: { 1: release } } },
+      });
+      const spec = server.makeSystemSpec({ system });
+      expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+      Object.assign(spec.services.search!.modelVersions.note!, {
+        1: projectModelSpec(linkedNote),
+      });
+      expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+        invalid,
+      );
+    });
   });
 
   it('refuses an Aggregate publisher that relays a subscribed profile', () => {

@@ -42,6 +42,7 @@ export const serviceVersionRepoMigratableDORepoConfig: IMigratableDORepoConfig<
         ...serviceVersionRepoDbConfig.tables,
       },
       models: serviceRelease.models,
+      subscriptions: serviceRelease.subscriptions,
     });
   }),
 });

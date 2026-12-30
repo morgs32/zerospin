@@ -1897,7 +1897,11 @@ describe('Scheduled Agent commands', () => {
       const removed = { ...entryResource, id: 'ent_removed', slug: 'removed' };
       const initial = { upserted: [secondEntry, other, removed], deleted: [] };
       yield* makeTx('installRows')(function* (tx) {
-        yield* applySelectedResourcesTx({ tx, models, delta: initial });
+        yield* applySelectedResourcesTx({
+          tx,
+          sessionDefinition: { models },
+          delta: initial,
+        });
       })(db);
       const renamed = { ...folderResource, label: 'Updated' };
       const delta = makeSelectedResourceDelta({
@@ -1909,7 +1913,11 @@ describe('Scheduled Agent commands', () => {
         deleted: [{ modelName: 'entry', id: removed.id }],
       });
       yield* makeTx('swapRows')(function* (tx) {
-        yield* applySelectedResourcesTx({ tx, models, delta });
+        yield* applySelectedResourcesTx({
+          tx,
+          sessionDefinition: { models },
+          delta,
+        });
       })(db);
       expect(db.query.folder.findFirst().sync()?.label).toBe('Updated');
       const rows = db.query.entry.findMany({}).sync();
@@ -2870,7 +2878,12 @@ describe('Model rows and resource envelopes', () => {
       );
       const delta = { upserted: [folderResource, replacement], deleted: [] };
       yield* makeTx('replaceResources')(function* (tx) {
-        yield* applySelectedResourcesTx({ tx, models, delta, replace: true });
+        yield* applySelectedResourcesTx({
+          tx,
+          sessionDefinition: { models },
+          delta,
+          replace: true,
+        });
       })(db);
       const { entries } = rows();
       expect(entries).toHaveLength(1);
@@ -2920,7 +2933,7 @@ describe('Model rows and resource envelopes', () => {
           makeTx('replaceResources')(function* (tx) {
             yield* applySelectedResourcesTx({
               tx,
-              models,
+              sessionDefinition: { models },
               delta,
               replace: true,
             });
@@ -2949,7 +2962,7 @@ describe('Model rows and resource envelopes', () => {
           makeTx('deleteResources')(function* (tx) {
             yield* applySelectedResourcesTx({
               tx,
-              models,
+              sessionDefinition: { models },
               delta: { deleted, upserted: [] },
             });
           })(db),

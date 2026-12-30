@@ -45,7 +45,7 @@ export const OperationIndexSchema = SafeIntegerSchema.check(
 const MoveValueSchema = Schema.NullOr(
   Schema.Union([Schema.String, SafeIntegerSchema]),
 );
-// Replaying an Aggregate import must preserve the source timestamps.
+// Replaying a subscription import must preserve the source timestamps.
 // Ordinary operations always use the consuming release's own clock.
 const SourceTimeSchema = Schema.Struct({
   createdAt: Schema.DateFromString,

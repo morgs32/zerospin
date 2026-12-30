@@ -31,6 +31,7 @@ export const serviceActorVersionRepoMigratableDORepoConfig =
       // Selection RAW SQL can read canonical tables without a complete declared dependency graph.
       return makeResourceDbConfig({
         models: serviceRelease.models,
+        subscriptions: serviceRelease.subscriptions,
         otherTables: serviceProjectionDbConfig.tables,
       });
     }),

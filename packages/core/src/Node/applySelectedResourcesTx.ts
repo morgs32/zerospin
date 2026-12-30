@@ -6,20 +6,21 @@ import { mapValues } from 'es-toolkit';
 
 import type { ITx } from '../drizzle/types.ts';
 import type { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
-import type { IAnyModels } from '../models/types.ts';
 
 import { makeEncodedRowFromResource } from './resourceEnvelope.ts';
+import type { INodeSessionModels } from './types.ts';
 import { uniqueKeyUpdates } from './uniqueKeyUpdates.ts';
 
 /** Materialize selected resources with their caller's checkpoint transaction. */
 export const applySelectedResourcesTx = Effect.fn('applySelectedResourcesTx')(
   function* (props: {
     tx: ITx;
-    models: IAnyModels;
+    sessionDefinition: INodeSessionModels;
     delta: typeof ActorDeltaSchema.Type;
     replace?: boolean;
   }) {
-    const { tx, models, delta, replace } = props;
+    const { tx, sessionDefinition, delta, replace } = props;
+    const { models } = sessionDefinition;
     const resolveModel = (modelName: string) => {
       const model = models[modelName];
       if (model === undefined) {
@@ -54,7 +55,10 @@ export const applySelectedResourcesTx = Effect.fn('applySelectedResourcesTx')(
       for (const { model, id, resourceId } of deleted) {
         tx.delete(model.drizzleSchema).where(eq(id, resourceId)).run();
       }
-      for (const { row, releasesKey } of uniqueKeyUpdates(upserted, models)) {
+      for (const { row, releasesKey } of uniqueKeyUpdates(
+        upserted,
+        sessionDefinition,
+      )) {
         const { model, id, resourceId } = row;
         const current = tx
           .select()

@@ -16,6 +16,7 @@ import {
   makeServiceSpec,
 } from '../../declaration/makeReleaseSpecs.ts';
 import type { IActorSpec } from '../../declaration/ReleaseSpecSchemas.ts';
+import { visibleModels } from '../../models/selectionModels.ts';
 import type { IModel, IModelSpec } from '../../models/types.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
 import { hashSystemSpec } from '../hashSystemSpec.ts';
@@ -137,7 +138,9 @@ function compileOwnerFacts<
   );
   return {
     ...projectModelAndContractVersions(
-      Object.values(releases).flatMap(release => Object.values(release.models)),
+      Object.values(releases).flatMap(release =>
+        Object.values(visibleModels(release)),
+      ),
       collectContracts(releases),
       makeContractSpec,
     ),

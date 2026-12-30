@@ -6,6 +6,7 @@ import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractRe
 import { modelOperationConflictCodes } from '@zerospin/core/contracts/modelOperationConflictCodes';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import { System } from '@zerospin/core/system/System';
 import {
   encodeError,
@@ -147,7 +148,7 @@ export const executeAggregateCommandTx = makeFn(
           payload: execution.invocation.payload,
           db: makeContractReadDb({
             db: commandTx,
-            models: executionAggregateRelease.models,
+            ...resolveModels(executionAggregateRelease),
           }),
         });
         const extensionOutput = yield* prepareAggregateOutput(

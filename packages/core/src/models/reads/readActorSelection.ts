@@ -14,6 +14,7 @@ import {
 } from '../../system/selectionSubscriptions.ts';
 import type { ISelectionDb } from '../makeSelection.ts';
 import type { ISelectionBinding } from '../selectionBinding.ts';
+import { visibleModels } from '../selectionModels.ts';
 
 import { readSelectedResources } from './readSelectedResources.ts';
 
@@ -63,7 +64,7 @@ export const readEnrolledSelection = Effect.fn('readEnrolledSelection')(
     const { exposedModels } = actor;
     return yield* readSelectedResources({
       db,
-      models: release.models,
+      models: visibleModels(release),
       exposedModels,
       selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
       identity: { aggregateId: selection.aggregateId },

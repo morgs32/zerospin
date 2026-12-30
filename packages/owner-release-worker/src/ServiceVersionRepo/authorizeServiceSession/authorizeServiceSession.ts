@@ -11,6 +11,7 @@ import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
 import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
@@ -211,7 +212,8 @@ export const authorizeServiceSession = Effect.fn(
           db: makeContractReadDb({
             db,
             models: actor.db.models,
-            storageModels: release.models,
+            aggregateModels: resolveModels(release).aggregateModels,
+            projected: true,
           }),
           executeCommand,
         }),

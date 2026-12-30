@@ -34,11 +34,10 @@ import {
   type IReleaseApiDefinition,
 } from '../../declaration/releaseApi.ts';
 import {
-  authoredDeclarations,
+  authoredSystemActors,
   bindSubscriptions,
   inheritedSelectionGrants,
   ServiceSubscriptionSchema,
-  subscriptionModels,
   validateSubscriptionModels,
   type IServiceSubscriptions,
 } from '../../declaration/subscriptions.ts';
@@ -48,7 +47,6 @@ import {
   type IActorBindings,
   type IActorChanges,
   type IAdoptedActors,
-  type IOwnedModels,
   type IPredecessor,
   type IReleaseContracts,
 } from '../../declaration/upgradeRelease.ts';
@@ -78,9 +76,8 @@ import {
   selectionGroups,
 } from '../../models/selectionGroups.ts';
 import {
-  bindSubscribedModels,
-  type IFlatModels,
-  type ISubscriptionModels,
+  subscriptionModels,
+  type IVisibleModels,
 } from '../../models/selectionModels.ts';
 import type {
   IAnyModels,
@@ -96,8 +93,6 @@ import {
   AggregateReleaseSchema,
 } from '../AggregateReleaseSchema.ts';
 import type { IAggregateRelease, IAnyAggregateRelease } from '../types.ts';
-
-type ISubscribedModels<SOURCES> = IFlatModels<ISubscriptionModels<SOURCES>>;
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
@@ -150,8 +145,7 @@ export function makeAggregate<
     Record<string, IAggregateContractExtension>
   > = {},
   const SOURCES extends IServiceSubscriptions = {},
-  const API extends IReleaseApi<NoInfer<MODELS & ISubscribedModels<SOURCES>>> =
-    {},
+  const API extends IReleaseApi<NoInfer<IVisibleModels<MODELS, SOURCES>>> = {},
   const LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
 >(
   props: {
@@ -161,7 +155,7 @@ export function makeAggregate<
     rebuildFrom?: never;
     version: VERSION;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
-    api?: IReleaseApiDefinition<MODELS & ISubscribedModels<SOURCES>, API>;
+    api?: IReleaseApiDefinition<IVisibleModels<MODELS, SOURCES>, API>;
     contracts?: CONTRACTS;
     models?: MODELS & IAssertValidModels<NoInfer<MODELS>>;
     subscriptions?: SOURCES;
@@ -174,8 +168,8 @@ export function makeAggregate<
         name: K;
         capturedSelections: {
           [M in keyof ACTORS[K]['capturedSelections']]: {
-            model: M extends keyof (MODELS & ISubscribedModels<SOURCES>)
-              ? (MODELS & ISubscribedModels<SOURCES>)[M]
+            model: M extends keyof IVisibleModels<MODELS, SOURCES>
+              ? IVisibleModels<MODELS, SOURCES>[M]
               : never;
           };
         };
@@ -196,7 +190,7 @@ export function makeAggregate<
   >,
 ): IAggregateRelease<
   NAME,
-  MODELS & ISubscribedModels<SOURCES>,
+  MODELS,
   ACTORS,
   VERSION,
   IGrantedContracts<
@@ -243,12 +237,7 @@ export function upgradeAggregate<
     FROM,
     ACTORS
   >,
-  NEXT_SUBSCRIPTIONS extends IServiceSubscriptions = IPatched<
-    FROM['subscriptions'],
-    SOURCES
-  >,
-  NEXT_MODELS extends IAnyModels = IPatched<IOwnedModels<FROM>, MODELS> &
-    ISubscribedModels<NEXT_SUBSCRIPTIONS>,
+  NEXT_MODELS extends IAnyModels = IPatched<FROM['models'], MODELS>,
   NEXT_EXTERNAL extends IAggregateContracts = IPatched<
     FROM['external'],
     EXTERNAL
@@ -273,7 +262,7 @@ export function upgradeAggregate<
     definition?: never;
     layer?: LAYER;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
-    models?: MODELS & IExistingRemovals<IOwnedModels<FROM>, MODELS>;
+    models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
     subscriptions?: SOURCES & IExistingRemovals<FROM['subscriptions'], SOURCES>;
     actors?: ACTORS &
       IActorBindings<BINDINGS> &
@@ -285,12 +274,11 @@ export function upgradeAggregate<
     extensions?: EXTENSIONS & IExistingRemovals<FROM['extensions'], EXTENSIONS>;
     api?: API &
       IExistingRemovals<FROM['api'], API> &
-      IReleaseApiDefinition<NEXT_MODELS, IPatched<{}, API>>;
-  } & ([NEXT_MODELS] extends [
-      IAssertValidModels<
-        Omit<NEXT_MODELS, keyof ISubscribedModels<NEXT_SUBSCRIPTIONS>>
-      >,
-    ]
+      IReleaseApiDefinition<
+        IVisibleModels<NEXT_MODELS, IPatched<FROM['subscriptions'], SOURCES>>,
+        IPatched<{}, API>
+      >;
+  } & ([NEXT_MODELS] extends [IAssertValidModels<NEXT_MODELS>]
       ? unknown
       : { models: never }) &
     IUpgradeLayerProps<
@@ -321,7 +309,7 @@ export function upgradeAggregate<
   IPatched<FROM['api'], API>,
   LAYER,
   NEXT_EXTENSIONS,
-  NEXT_SUBSCRIPTIONS
+  IPatched<FROM['subscriptions'], SOURCES>
 >;
 export function upgradeAggregate(
   props: IPredecessor<IAnyAggregateRelease> & { subscriptions?: unknown },
@@ -340,12 +328,7 @@ export function upgradeAggregate(
       { onExcessProperty: 'error' },
     )(patch ?? {}),
   );
-  const inherited = upgradeRelease(
-    from,
-    changes,
-    AggregateActorReleaseSchema,
-    authoredDeclarations.get(from),
-  );
+  const inherited = upgradeRelease(from, changes, AggregateActorReleaseSchema);
   return constructAggregate(from.definition, {
     ...inherited,
     subscriptions: sources,
@@ -386,7 +369,7 @@ function constructAggregate(
     branchFrom,
     rebuildFrom,
     actors: declaredActors,
-    models: owned = {},
+    models = {},
     subscriptions: sources = {},
     contracts: declaredContracts = {},
     external = {},
@@ -394,26 +377,31 @@ function constructAggregate(
   } = decodedRelease;
   const modelsByPublisher = bindSubscriptions(sources);
   const selected = subscriptionModels(modelsByPublisher);
-  const models = bindSubscribedModels(owned, selected);
-  assertValidModels({ models, context: `Aggregate ${name}@${version}` });
   const declared = assembleOwnerContracts({
     actors: declaredActors,
     declaredContracts,
     external,
   });
   validateSubscriptionModels({
-    owned,
+    owned: models,
     selected,
     contracts: declared,
     extensions,
+  });
+  const visible = { ...models, ...selected };
+  assertValidModels({
+    models: visible,
+    serviceModels: selected,
+    context: `Aggregate ${name}@${version}`,
   });
   const previous = branchFrom ?? rebuildFrom;
   const system = declaredActors.system;
   const inherited = inheritedSelectionGrants(
     sources,
-    previous,
+    previous?.subscriptions,
     source => source.service,
     system,
+    previous?.actors.system,
   );
   const groups = selectionGroups({ modelsByPublisher, system });
   const generated = mapValues(
@@ -446,7 +434,7 @@ function constructAggregate(
       );
   }
   const contracts = { ...declared, ...generated };
-  validateContractExtensions(extensions, contracts, models);
+  validateContractExtensions(extensions, contracts, visible);
   const externalGrants: IAggregateContracts = Object.assign(
     Object.create(null),
     external,
@@ -461,19 +449,15 @@ function constructAggregate(
     ...(layer === undefined ? {} : { layer }),
     ...(branchFrom === undefined ? {} : { branchFrom }),
     ...(rebuildFrom === undefined ? {} : { rebuildFrom }),
-    models,
+    models: Object.freeze(models),
     contracts,
     external: externalGrants,
     extensions: { ...extensions },
     actors: { ...actors },
   };
   validateReleaseContinuations(fields, declaredContracts);
-  const aggregateRelease = Object.assign(new AggregateRelease(), fields);
-  if (Object.keys(sources).length) {
-    authoredDeclarations.set(aggregateRelease, {
-      models: owned,
-      actors: declaredActors,
-    });
+  if (system && actors.system && Object.keys(modelsByPublisher).length) {
+    authoredSystemActors.set(actors.system, system);
   }
-  return aggregateRelease;
+  return Object.assign(new AggregateRelease(), fields);
 }

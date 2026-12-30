@@ -1,6 +1,5 @@
 import { mapValues } from 'es-toolkit';
 
-import { isSubscribed } from '../../../models/selectionModels.ts';
 import type { IModel } from '../../../models/types.ts';
 import type { ISystem } from '../../types.ts';
 
@@ -10,8 +9,6 @@ export function validateServiceModelOwnership(system: ISystem): void {
   mapValues(system.services, (serviceRegistry, serviceName) => {
     mapValues(serviceRegistry.releases, serviceRelease => {
       mapValues(serviceRelease.models, (model, modelName) => {
-        // Each consumer owns its own copy of the selected rows.
-        if (isSubscribed(serviceRelease.models, modelName)) return;
         const priorServiceName = serviceNameBySourceModel.get(model);
         if (
           priorServiceName !== undefined &&

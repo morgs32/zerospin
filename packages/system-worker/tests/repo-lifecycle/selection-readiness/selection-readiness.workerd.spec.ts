@@ -137,11 +137,10 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     });
     const api = getNativeSystemApi(getInstanceSystemId());
     const organizationV2 = system.aggregates.organization.releases[2];
-    const { models } = organizationV2;
     const read = api.executeAggregateQuery({
       ...branch,
       aggregateId: 'acme',
-      query: makeQueryDbVersion({ models }).findMany(profile),
+      query: makeQueryDbVersion(organizationV2).findMany(profile),
     });
     const write = api.executeSystemAggregateCommand(organizationV2, {
       aggregateId: 'acme',
@@ -661,73 +660,81 @@ it('does not enqueue an Organization enrollment once its source Service retires'
   });
 });
 
-it('refuses a retained Organization subscription missing its Actor version before changing the serving catalog', async () => {
-  const catalog = exports.SystemRepo.getByName('system');
-  await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
-    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
-      'Success',
-    );
-    const retained = { ...structuredClone(spec) };
-    const members =
-      retained.aggregates.organization?.releases[1]?.subscriptions
-        ?.memberProfilePublisher;
-    if (!members) expect.fail('Missing Organization subscription');
-    Reflect.deleteProperty(members, 'actorVersion');
-    retained.hash = hashSystemSpec(retained);
-    storage.sql.exec(
-      'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
-      retained.hash,
-      JSON.stringify(retained),
-      '[]',
-    );
-    const before = readRepoStorage(storage);
-    const refusal = {
-      _tag: 'Failure',
-      failure: {
-        code: 'system-spec-invalid',
-        message: expect.stringContaining('actorVersion'),
-      },
-    };
-    expect((await repo.preflightDeployment(candidate)).result).toMatchObject(
-      refusal,
-    );
-    expect(
-      (await repo.registerSystemSpec({ spec: candidate })).result,
-    ).toMatchObject(refusal);
-    expect(readRepoStorage(storage)).toEqual(before);
-    expect((await repo.getAcceptedSystemSpec()).result).toEqual({
-      _tag: 'Success',
-      success: spec,
+it.each(['actorVersion', 'createdAt', 'updatedAt'] as const)(
+  'refuses a retained Organization subscription missing %s before changing the serving catalog',
+  async field => {
+    const catalog = exports.SystemRepo.getByName('system');
+    await runInDurableObject(catalog, async (repo, { storage }) => {
+      deferCatalogAlarm(storage);
+      expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+        'Success',
+      );
+      const retained = { ...structuredClone(spec) };
+      const owner = retained.aggregates.organization;
+      const declaration =
+        field === 'actorVersion'
+          ? owner?.releases[1]?.subscriptions?.memberProfilePublisher
+          : owner?.contractVersions.importSelection_memberProfilePublisher?.[1]
+              ?.models.profile?.fields;
+      if (!declaration || !Object.hasOwn(declaration, field)) {
+        expect.fail(`Missing Organization subscription field ${field}`);
+      }
+      Reflect.deleteProperty(declaration, field);
+      retained.hash = hashSystemSpec(retained);
+      storage.sql.exec(
+        'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
+        retained.hash,
+        JSON.stringify(retained),
+        '[]',
+      );
+      const before = readRepoStorage(storage);
+      const refusal = {
+        _tag: 'Failure',
+        failure: {
+          code: 'system-spec-invalid',
+          message: expect.stringContaining(field),
+        },
+      };
+      expect((await repo.preflightDeployment(candidate)).result).toMatchObject(
+        refusal,
+      );
+      expect(
+        (await repo.registerSystemSpec({ spec: candidate })).result,
+      ).toMatchObject(refusal);
+      expect(readRepoStorage(storage)).toEqual(before);
+      expect((await repo.getAcceptedSystemSpec()).result).toEqual({
+        _tag: 'Success',
+        success: spec,
+      });
     });
-  });
-  const serving = Effect.runSync(AggregateChain.getRepo({ key: acme }));
-  expect((await serving.awaitStartup()).result._tag).toBe('Success');
-  expect((await catalog.hasAggregate(acme)).result).toEqual({
-    _tag: 'Success',
-    success: true,
-  });
-  const chain = Effect.runSync(
-    getServiceChain({ key: { systemId, ...users } }),
-  );
-  const saved = await chain.executeDirectCommand({
-    command: {
-      ...users,
-      kind: 'actor',
-      origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
-      commandName: 'saveProfile',
-      contractVersion: 1,
-      payload: JSON.stringify({
-        userId: 'alice',
-        organizationId: 'acme',
-        username: 'Alice',
-      }),
-    },
-  });
-  expect(saved.result).toMatchObject({
-    _tag: 'Success',
-    success: { _tag: 'Success' },
-  });
-});
+    const serving = Effect.runSync(AggregateChain.getRepo({ key: acme }));
+    expect((await serving.awaitStartup()).result._tag).toBe('Success');
+    expect((await catalog.hasAggregate(acme)).result).toEqual({
+      _tag: 'Success',
+      success: true,
+    });
+    const chain = Effect.runSync(
+      getServiceChain({ key: { systemId, ...users } }),
+    );
+    const saved = await chain.executeDirectCommand({
+      command: {
+        ...users,
+        kind: 'actor',
+        origin: 'system',
+        actorName: 'system',
+        actorVersion: 1,
+        commandName: 'saveProfile',
+        contractVersion: 1,
+        payload: JSON.stringify({
+          userId: 'alice',
+          organizationId: 'acme',
+          username: 'Alice',
+        }),
+      },
+    });
+    expect(saved.result).toMatchObject({
+      _tag: 'Success',
+      success: { _tag: 'Success' },
+    });
+  },
+);

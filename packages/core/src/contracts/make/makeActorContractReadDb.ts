@@ -17,7 +17,10 @@ import type {
   IAnyQueryDbVersion,
   ISelection,
 } from '../../models/make/makeQueryDbVersion.ts';
-import type { IAnyModels } from '../../models/types.ts';
+import {
+  resourceTable,
+  type IModelSources,
+} from '../../models/selectionModels.ts';
 import {
   makeProjectedReadModels,
   type IReadProjections,
@@ -67,23 +70,18 @@ class ActorReadQuery extends SQLiteRelationalQuery<
 }
 
 /** Shared guards and programs read selected rows and declared fields in the owning transaction. */
-export function makeActorContractReadDb(props: {
-  db: Pick<IDb, '_'>;
-  actor: {
-    db: IAnyQueryDbVersion;
-    capturedSelections: Readonly<Record<string, ISelection>>;
-  };
-  models: IReadProjections;
-  storageModels?: IAnyModels;
-  identity: Readonly<Record<string, unknown>>;
-}) {
-  const {
-    db,
-    actor,
-    identity,
-    models,
-    storageModels = actor.db.models,
-  } = props;
+export function makeActorContractReadDb(
+  props: IModelSources & {
+    db: Pick<IDb, '_'>;
+    actor: {
+      db: IAnyQueryDbVersion;
+      capturedSelections: Readonly<Record<string, ISelection>>;
+    };
+    models: IReadProjections;
+    identity: Readonly<Record<string, unknown>>;
+  },
+) {
+  const { db, actor, identity, models, aggregateModels, serviceModels } = props;
   // A Session-eligible grant already fits its exposure. A direct-only grant
   // may require private fields. Both read exactly the contract projection.
   const projected = makeProjectedReadModels(models);
@@ -100,7 +98,7 @@ export function makeActorContractReadDb(props: {
     return alias;
   });
   const definition = bindDatabaseDefinition(
-    mapValues(projected, model => model.table),
+    mapValues(projected, model => resourceTable(props, model)),
     { physicalTableNames: names, projectedModels: actor.db.models },
   );
   const schemas = renderDrizzleSchemas(definition, true);
@@ -131,7 +129,6 @@ export function makeActorContractReadDb(props: {
   }
   return scopeContractReadDb(
     {
-      storageModels,
       read: (model, options, first, related) =>
         Effect.sync(() => {
           const relation = relations[model.modelName];
@@ -150,6 +147,9 @@ export function makeActorContractReadDb(props: {
             true,
           ).read(db, visibleRows(model.modelName, related));
         }),
+      aggregateModels,
+      serviceModels,
+      projected: true,
     },
     projected,
   );

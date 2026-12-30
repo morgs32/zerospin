@@ -1,7 +1,6 @@
 import { encodeShape } from '@zerospin/shapes';
 
 import { compileIdentityBindings } from '../../declaration/validateActorContracts.ts';
-import { aggregateSourceModel } from '../../models/selectionModels.ts';
 import {
   projectSessionContracts,
   projectSessionModels,
@@ -14,10 +13,10 @@ export const makeServiceSessionLock = (
     IServiceSessionDefinition,
     'systemName' | 'identityBindings'
   >,
-  storageModels = sessionDefinition.models,
 ): IServiceSessionLock => {
-  const aggregateModels = Object.keys(sessionDefinition.models)
-    .filter(name => aggregateSourceModel(storageModels, name))
+  const { models, aggregateModels: selected = {} } = sessionDefinition;
+  const aggregateModels = Object.keys(models)
+    .filter(name => Object.hasOwn(selected, name))
     .sort();
   return {
     ...(aggregateModels.length ? { aggregateModels } : {}),
@@ -28,7 +27,7 @@ export const makeServiceSessionLock = (
     sessionName: sessionDefinition.sessionName,
     actorName: sessionDefinition.actorName,
     actorVersion: sessionDefinition.actorVersion,
-    models: projectSessionModels(sessionDefinition.models),
+    models: projectSessionModels(models),
     contracts: projectSessionContracts(sessionDefinition.contracts),
   };
 };

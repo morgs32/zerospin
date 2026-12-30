@@ -440,6 +440,7 @@ export const ReleaseSpecSchema = Schema.Union([
       release,
       Object.values(spec.actors),
       spec.contracts,
+      spec.models,
     );
     return typeof writers === 'string' ? writers : true;
   }),

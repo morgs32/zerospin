@@ -1,15 +1,22 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
 import { selectionCommandName } from '@zerospin/core/models/selectionInput';
+import {
+  resolveModels,
+  visibleModels,
+} from '@zerospin/core/models/selectionModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
+import { System } from '@zerospin/core/system/System';
+import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { whereSource } from '@zerospin/sdk';
+import { makeQueryDbVersion, whereSource } from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { sql } from 'drizzle-orm';
@@ -17,6 +24,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
+import * as Schema from 'effect/Schema';
 import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise both VersionRepos with the Team and Organization branches. */
@@ -87,10 +95,12 @@ const initialCommand = {
 } as const;
 
 describe('Initial selection replacement across source versions', () => {
-  const organizationModels: IAnyModels = organization.models;
+  const isolatedOrganization = { ...organization };
+  const organizationModels: IAnyModels = isolatedOrganization.models;
   const openOrganization = openHarnessDb(
     makeResourceDbConfig({
       models: organizationModels,
+      subscriptions: isolatedOrganization.subscriptions,
       otherTables: aggregateVersionRepoDbConfig.tables,
     }),
   );
@@ -118,7 +128,7 @@ describe('Initial selection replacement across source versions', () => {
         const result = yield* materializeAggregate(db, {
           ...replay,
           key,
-          aggregateRelease: { ...organization },
+          aggregateRelease: isolatedOrganization,
           row: {
             ...initialCommand,
             ...key,
@@ -134,10 +144,16 @@ describe('Initial selection replacement across source versions', () => {
             ),
           },
         });
-        const rows = db.select().from(profile.drizzleSchema).all();
+        const rows = yield* executeQuerySelection({
+          db,
+          ...isolatedOrganization,
+          selection: makeQueryDbVersion(isolatedOrganization).findMany(profile),
+        });
         if (serviceVersion === 1) {
           expect(result?.outcome._tag).toBe('Success');
-          expect(rows).toMatchObject([{ id: 'pro_alice' }]);
+          expect(rows).toEqual([
+            { id: 'pro_alice', username: 'alice', ...timestamp },
+          ]);
         } else {
           expect(result?.outcome).toMatchObject({
             failure: { code: 'aggregate-contract-unsupported' },
@@ -145,13 +161,23 @@ describe('Initial selection replacement across source versions', () => {
           expect(result?.operations).toEqual([]);
           expect(rows).toEqual([]);
         }
-      }).pipe(Effect.provide(runtime)),
+      }).pipe(
+        Effect.provideService(System, {
+          name: system.name,
+          aggregates: {
+            organization: { releases: { 1: isolatedOrganization } },
+          },
+          services: {},
+        }),
+        Effect.provide(runtime),
+      ),
   );
 
   it.effect(
     'clears the branched Organization profile without erasing the predecessor’s selection',
     () =>
       Effect.gen(function* () {
+        expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
         const original = yield* openOrganization;
         const inherited = yield* openOrganization;
         for (const release of [organization, organizationV2]) {
@@ -199,7 +225,7 @@ describe('Initial selection replacement across source versions', () => {
           if (previous) {
             importBranchPage(
               inherited,
-              organizationV2.models,
+              visibleModels(organizationV2),
               null,
               readPage(original, organization, null),
               aggregateVersionRepoDbConfig.schema.materializationHead
@@ -272,10 +298,12 @@ describe('Initial selection replacement across source versions', () => {
   const blueId = 'inv_3:red:inv_bob';
   const bea = { ...bob, id: blueId, targetUserId: 'bea' } as const;
 
-  const userModels: IAnyModels = usersV1.models;
+  const isolatedUsers = { ...usersV1 };
+  const usersModels: IAnyModels = isolatedUsers.models;
   const openUsers = openHarnessDb(
     makeResourceDbConfig({
-      models: userModels,
+      models: usersModels,
+      subscriptions: isolatedUsers.subscriptions,
       otherTables: serviceVersionRepoDbConfig.tables,
     }),
   );
@@ -304,7 +332,7 @@ describe('Initial selection replacement across source versions', () => {
         const result = yield* materializeService(db, {
           ...replay,
           key,
-          serviceRelease: { ...usersV1 },
+          serviceRelease: isolatedUsers,
           row: {
             ...initialCommand,
             ...key,
@@ -320,15 +348,27 @@ describe('Initial selection replacement across source versions', () => {
             ),
           },
         });
-        const rows = yield* makeContractReadDb({
+        const directory = makeQueryDbVersion(isolatedUsers);
+        const rows = yield* executeQuerySelection({
           db,
-          models: userModels,
-        }).findMany(teamInvitationV1);
+          ...isolatedUsers,
+          selection: directory.findMany(teamInvitationV1),
+        });
         if (actorVersion === 1) {
           expect(result?.outcome._tag).toBe('Success');
-          expect(rows).toMatchObject([
-            { aggregateId: 'red', resource: { id: 'inv_bob' } },
-          ]);
+          expect(rows).toEqual([{ aggregateId: 'red', resource: bob }]);
+          expect(
+            yield* executeQuerySelection({
+              db,
+              ...isolatedUsers,
+              selection: directory.findFirst(teamInvitationV1, {
+                where: whereSource(teamInvitationV1, {
+                  aggregateId: 'red',
+                  id: bob.id,
+                }),
+              }),
+            }),
+          ).toEqual({ aggregateId: 'red', resource: bob });
         } else {
           expect(result?.outcome).toMatchObject({
             failure: { code: 'service-contract-unsupported' },
@@ -337,6 +377,11 @@ describe('Initial selection replacement across source versions', () => {
           expect(rows).toEqual([]);
         }
       }).pipe(
+        Effect.provideService(System, {
+          name: repinned.name,
+          aggregates: {},
+          services: { users: { releases: { 1: isolatedUsers } } },
+        }),
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
   );
@@ -420,14 +465,14 @@ describe('Initial selection replacement across source versions', () => {
         const users = yield* openUsers;
         importBranchPage(
           users,
-          pendingUsersV2.models,
+          visibleModels(pendingUsersV2),
           null,
           readServicePage(original, usersV1, null),
           serviceVersionRepoDbConfig.schema.materializationHead.serviceIndex,
         );
         const reads = makeContractReadDb({
           db: users,
-          models: pendingUsersV2.models,
+          ...resolveModels(pendingUsersV2),
         });
         const invitations = reads
           .findMany(teamInvitationV1, { orderBy: { id: 'asc' } })

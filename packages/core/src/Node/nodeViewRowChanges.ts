@@ -15,6 +15,7 @@ import type {
 } from '../models/types.ts';
 
 import { applySelectedResourcesTx } from './applySelectedResourcesTx.ts';
+import type { INodeSessionModels } from './types.ts';
 
 type IBefore = Map<IModel, Map<string, IRowChange['before']>>;
 
@@ -35,13 +36,14 @@ function readRow(tx: ITx, model: IModel, id: string) {
 export const applyNodeViewResourcesTx = Effect.fn('applyNodeViewResourcesTx')(
   function* (props: {
     tx: ITx;
-    models: IAnyModels;
+    sessionDefinition: INodeSessionModels;
     delivery:
       | { _tag: 'Snapshot'; resources: readonly IEncodedResourceShape[] }
       | { _tag: 'Delta'; delta: IActorDelta };
     rows: readonly { inverseOperations: readonly IInverseOperation[] | null }[];
   }) {
-    const { tx, models, delivery, rows } = props;
+    const { tx, sessionDefinition, delivery, rows } = props;
+    const { models } = sessionDefinition;
     const before: IBefore = new Map();
     const inverses: IInverseOperation[] = [];
     const delta =
@@ -102,7 +104,7 @@ export const applyNodeViewResourcesTx = Effect.fn('applyNodeViewResourcesTx')(
     }
     yield* applySelectedResourcesTx({
       tx,
-      models,
+      sessionDefinition,
       delta,
       replace: delivery._tag === 'Snapshot',
     });

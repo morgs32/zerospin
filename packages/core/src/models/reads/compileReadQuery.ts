@@ -16,7 +16,9 @@ import { projectModelSpec } from '../../system/project/projectModelSpec.ts';
 import {
   aggregateSourceModel,
   assertSelectionIdFilter,
+  resolveModels,
   resourceTable,
+  type IModelDeclarations,
 } from '../selectionModels.ts';
 import type { IAnyModels } from '../types.ts';
 
@@ -145,7 +147,7 @@ function normalizeFieldFilter(value: unknown, ancestors: Set<object>): unknown {
 }
 
 interface IReadTraversal {
-  authoredModels: IAnyModels | undefined;
+  authoredAggregateModels: IAnyModels | undefined;
   schema: TablesRelationalConfig;
   ancestors: Set<object>;
   relatedModels: Set<string>;
@@ -192,9 +194,9 @@ function normalizeWhere(props: {
           }),
         );
       } else if (Object.hasOwn(fields, key)) {
-        if (key === 'id' && traversal.authoredModels) {
+        if (key === 'id' && traversal.authoredAggregateModels) {
           assertSelectionIdFilter(
-            aggregateSourceModel(traversal.authoredModels, table.name),
+            aggregateSourceModel(traversal.authoredAggregateModels, table.name),
             value,
           );
         }
@@ -345,19 +347,19 @@ function normalizeConfig(props: {
 function normalizeReadOptions(props: {
   // Only authored filters carry object identity. The portable request already
   // contains the qualified predicate when the VersionRepo compiles it.
-  authoredModels?: IAnyModels;
+  authoredAggregateModels?: IAnyModels | undefined;
   relations: TablesRelationalConfig;
   modelName: string;
   config: unknown;
 }) {
-  const { authoredModels, relations, modelName, config } = props;
+  const { authoredAggregateModels, relations, modelName, config } = props;
   if (!Object.hasOwn(relations, modelName)) {
     throw new Error(`Unknown read model ${modelName}`);
   }
   const relatedModels = new Set<string>();
   const options = normalizeConfig({
     traversal: {
-      authoredModels,
+      authoredAggregateModels,
       schema: relations,
       relatedModels,
       ancestors: new Set(),
@@ -369,21 +371,22 @@ function normalizeReadOptions(props: {
 }
 
 export function prepareReadRequest(props: {
+  aggregateModels?: IAnyModels | undefined;
   models: IAnyModels;
   relations: TablesRelationalConfig;
   modelName: string;
   mode: IReadQuery['mode'];
   config: unknown;
 }) {
-  const { modelName, mode, models, relations, config } = props;
+  const { modelName, mode, models, relations, config, aggregateModels } = props;
   const { options, relatedModels } = normalizeReadOptions({
-    authoredModels: models,
+    authoredAggregateModels: aggregateModels,
     modelName,
     relations,
     config,
   });
   const request: IReadQuery = {
-    ...(aggregateSourceModel(models, modelName)
+    ...(aggregateSourceModel(aggregateModels, modelName)
       ? { aggregateSource: true }
       : {}),
     modelName,
@@ -462,12 +465,15 @@ function readLayout(
  * 2. Resolve the referenced tables.
  * 3. Compile SQL and its positional layout.
  */
-export function compileReadQuery(props: {
-  models: IAnyModels;
-  query: IReadQuery;
-  physicalTableNames?: Readonly<Record<string, string>>;
-}) {
-  const { models, query: read, physicalTableNames } = props;
+export function compileReadQuery(
+  props: IModelDeclarations & {
+    query: IReadQuery;
+    physicalTableNames?: Readonly<Record<string, string>>;
+  },
+) {
+  const { query: read, physicalTableNames } = props;
+  const sources = resolveModels(props);
+  const { models, aggregateModels } = sources;
 
   // 1 — A name alone cannot prove the caller and owner agree on the stored fields
   // and codecs.
@@ -476,7 +482,7 @@ export function compileReadQuery(props: {
   }
   if (
     (read.aggregateSource === true) !==
-    Boolean(aggregateSourceModel(models, read.modelName))
+    Boolean(aggregateSourceModel(aggregateModels, read.modelName))
   ) {
     throw new Error(
       `Read model ${read.modelName} does not match the owner Aggregate source`,
@@ -494,7 +500,7 @@ export function compileReadQuery(props: {
   // 2 — Walk the owner's relations and require exactly the models reached by the
   // normalized options. Internal tables have no entry here.
   const { relations } = makeDbConfig({
-    tables: mapValues(models, model => resourceTable(models, model)),
+    tables: mapValues(models, model => resourceTable(sources, model)),
     ...(physicalTableNames === undefined ? {} : { physicalTableNames }),
   });
   const { options, relatedModels } = normalizeReadOptions({

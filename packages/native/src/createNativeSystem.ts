@@ -14,6 +14,7 @@ import type {
   ISqliteClient,
   ITx,
 } from '@zerospin/core/drizzle/types';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { makeResourceFromEncodedRow } from '@zerospin/core/Node/resourceEnvelope';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
@@ -211,6 +212,7 @@ export function createNativeSystem(system: ISystem) {
   };
   const resourcesConfig = makeResourceDbConfig({
     models: release.models,
+    subscriptions: release.subscriptions,
     otherTables: aggregateVersionRepoDbConfig.tables,
   });
   let systemDb: IOpenedDb<typeof systemDbConfig> | undefined;
@@ -728,7 +730,7 @@ export function createNativeSystem(system: ISystem) {
   };
 
   function snapshotResources(db: IDb<typeof resourcesConfig>) {
-    return mapValues(release!.models, model =>
+    return mapValues(visibleModels(release!), model =>
       db
         .select()
         .from(model.drizzleSchema)

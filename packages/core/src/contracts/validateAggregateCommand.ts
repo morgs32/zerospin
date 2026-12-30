@@ -7,6 +7,7 @@ import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
+import { resolveModels } from '../models/selectionModels.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
@@ -39,6 +40,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
     const actorName = command.kind === 'actor' ? command.actorName : undefined;
     const { aggregateId } = command;
     if (actorName === undefined) return;
+    const { serviceModels } = resolveModels(aggregateRelease);
     const actor = aggregateRelease.actors[actorName];
     if (!actor) {
       return yield* makeZerospinError('aggregate-contract-unsupported');
@@ -61,6 +63,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
             db: makeContractReadDb({
               db,
               models: actor.db.models,
+              serviceModels,
             }),
             aggregateId,
             payload,
@@ -77,6 +80,6 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       code: 'aggregate-guard-failed',
       validateBusinessFailure: failure => validateFailure(contract, failure),
     });
-    return { actor, identity: { ...identity, aggregateId } };
+    return { actor, identity: { ...identity, aggregateId }, serviceModels };
   },
 );

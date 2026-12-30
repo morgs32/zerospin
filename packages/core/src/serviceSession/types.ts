@@ -59,6 +59,7 @@ export type IServiceSessionDefinition<
   claimsSchema: CLAIMS;
   sessionName: DEFINITION_NAME;
   contracts: Readonly<Record<string, IServiceContractRelease>>;
+  aggregateModels?: IAnyModels | undefined;
   models: Readonly<MODELS>;
   modelNames: readonly string[];
 }>;

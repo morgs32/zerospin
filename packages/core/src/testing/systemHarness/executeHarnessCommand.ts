@@ -33,6 +33,7 @@ import { validateIdentityPayload } from '../../identity/validateIdentityPayload.
 import { makeSelectedResourceDelta } from '../../models/reads/makeSelectedResourceDelta.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
 import { isSelectionCommand } from '../../models/selectionInput.ts';
+import { resolveModels } from '../../models/selectionModels.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import type { ISystem } from '../../system/types.ts';
 import { getByKeyOrThrow } from '../../utils/getByKeyOrThrow.ts';
@@ -190,7 +191,7 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
     });
     const db =
       selection === undefined
-        ? makeContractReadDb({ db: tx, models: store.release.models })
+        ? makeContractReadDb({ db: tx, ...resolveModels(store.release) })
         : makeActorContractReadDb({
             db: tx,
             ...selection,
@@ -236,7 +237,7 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
     });
     const db =
       selection === undefined
-        ? makeContractReadDb({ db: tx, models: store.release.models })
+        ? makeContractReadDb({ db: tx, ...resolveModels(store.release) })
         : makeActorContractReadDb({
             db: tx,
             ...selection,
@@ -316,7 +317,7 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   yield* checkActorWrites({ ...shared, phase: 'after' });
   const extensionInput = {
     payload: evaluated.payload,
-    db: makeContractReadDb({ db: tx, models: store.release.models }),
+    db: makeContractReadDb({ db: tx, ...resolveModels(store.release) }),
   };
   const evaluateExtension =
     store.kind === 'aggregate' && 'aggregateName' in command

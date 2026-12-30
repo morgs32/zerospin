@@ -1,4 +1,5 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError } from '@zerospin/error';
 import { readResourceChangePage } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
@@ -15,7 +16,7 @@ export function readPage(
   const { materializationHead } = serviceVersionRepoDbConfig.schema;
   return readResourceChangePage(
     db,
-    release.models,
+    visibleModels(release),
     cursor,
     {
       table: materializationHead,

@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
@@ -448,10 +449,11 @@ describe('Aggregate selection backlog', () => {
 
         const db = yield* openHarnessDb(serviceChainDbConfig);
         const key = { systemId: system.name, serviceName: 'users' };
-        const userModels: IAnyModels = usersV1.models;
+        const ownedModels: IAnyModels = usersV1.models;
         const repo = yield* openHarnessDb(
           makeResourceDbConfig({
-            models: userModels,
+            models: ownedModels,
+            subscriptions: usersV1.subscriptions,
             otherTables: serviceVersionRepoDbConfig.tables,
           }),
         );
@@ -570,10 +572,10 @@ describe('Aggregate selection backlog', () => {
           { sourceIndex: 2, serviceIndex: 3 },
           { sourceIndex: 4, serviceIndex: 4 },
         ]);
-        const query = makeQueryDbVersion({ models: usersV1.models });
+        const query = makeQueryDbVersion(usersV1);
         const invitations = yield* executeQuerySelection({
           db: repo,
-          models: userModels,
+          ...resolveModels(usersV1),
           selection: query.findMany(teamInvitationV1, {
             orderBy: { id: 'asc' },
           }),

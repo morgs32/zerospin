@@ -14,14 +14,11 @@ import type {
   IQuerySelections,
 } from '../models/make/makeQueryDbVersion.ts';
 import { isSelectionCommand } from '../models/selectionInput.ts';
-import type {
-  IFlatModels,
-  ISubscriptionModels,
-} from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
 import { patchRecord, type IPatched } from './patchRecord.ts';
+import { authoredSystemActors } from './subscriptions.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
 type IRelease = IAnyAggregateRelease | IAnyServiceRelease;
@@ -67,11 +64,6 @@ export type IAdoptedActors<FROM extends IRelease, CHANGES> = IPatched<
   {
     [K in keyof CHANGES]: IAdopted<CHANGES[K]>;
   }
->;
-
-export type IOwnedModels<FROM extends IRelease> = Omit<
-  FROM['models'],
-  keyof IFlatModels<ISubscriptionModels<FROM['subscriptions']>>
 >;
 
 export type IReleaseContracts<
@@ -124,7 +116,6 @@ export function upgradeRelease<A extends IActor>(
   from: IRelease,
   changes: unknown,
   actorSchema: Schema.Decoder<A>,
-  authored?: Pick<IRelease, 'models' | 'actors'>,
 ) {
   const { models, actors, contracts, external, api, extensions, ...fields } =
     Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
@@ -154,20 +145,23 @@ export function upgradeRelease<A extends IActor>(
     }
     return decodeActor(value);
   });
-  const current = authored ?? from;
-  const nextActors = patchRecord<IActor>(current.actors, replacements);
-  mapValues(current.actors, (actor, name) => {
-    assertActorGrantTransition(actor, nextActors[name]);
-  });
-  const nextExternal = patchRecord<unknown>(from.external, external);
+  const current: Record<string, IActor> = { ...from.actors };
   const inventory = patchRecord<unknown>(from.contracts, contracts);
-  if (authored) {
+  if (current.system && Object.keys(from.subscriptions).length) {
+    const original = authoredSystemActors.get(current.system);
+    if (original) current.system = original;
+    else delete current.system;
     for (const name of Object.keys(from.contracts)) {
       if (isSelectionCommand(name) && !Object.hasOwn(contracts ?? {}, name)) {
         delete inventory[name];
       }
     }
   }
+  const nextActors = patchRecord<IActor>(current, replacements);
+  mapValues(current, (actor, name) => {
+    assertActorGrantTransition(actor, nextActors[name]);
+  });
+  const nextExternal = patchRecord<unknown>(from.external, external);
   const grants = new Set([...Object.keys(nextExternal)]);
   mapValues(nextActors, actor => {
     for (const key of Object.keys(actor.contracts)) grants.add(key);
@@ -187,7 +181,7 @@ export function upgradeRelease<A extends IActor>(
     ...fields,
     actors: nextActors,
     contracts: inventory,
-    models: patchRecord<unknown>(current.models, models),
+    models: patchRecord<unknown>(from.models, models),
     external: nextExternal,
     api: patchRecord<unknown>(from.api, api),
     extensions: patchRecord<unknown>(from.extensions, extensions),

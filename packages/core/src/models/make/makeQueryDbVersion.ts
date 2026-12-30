@@ -52,6 +52,11 @@ import type { SelectionDefinitionSchema } from '../SelectionDefinitionSchema.ts'
 import {
   aggregateSourceModel,
   assertSelectionIdFilter,
+  resolveModels,
+  type IModelDeclarations,
+  type IModelSources,
+  type ISubscriptionSources,
+  type IVisibleModels,
 } from '../selectionModels.ts';
 import type { ISelectionQuery } from '../SelectionQuerySchema.ts';
 import type { IAnyModels, IInferEncodedResource, IModel } from '../types.ts';
@@ -87,7 +92,7 @@ class ReadDescription<
       throw new Error('Read options must be a plain object');
     }
     if (
-      aggregateSourceModel(db.models, model.modelName) &&
+      aggregateSourceModel(db.aggregateModels, model.modelName) &&
       'where' in options
     ) {
       validateSelectionFields(db, db.config.relations[model.modelName]!, {
@@ -144,13 +149,16 @@ export function isProjectionDescription(
   );
 }
 
-type ISelectionIdFilter = { name: string; filter: unknown };
+type ISelectionFilters = {
+  ids: { name: string; filter: unknown }[];
+  joinedModels: Set<string>;
+};
 
 function validateSelectionFields(
   db: IAnyQueryDbVersion,
   table: TableRelationalConfig,
   config: true | { where?: unknown; orderBy?: unknown },
-  idFilters?: ISelectionIdFilter[],
+  filters?: ISelectionFilters,
 ): void {
   if (config === true) return;
   const fields = getColumns(table.table);
@@ -170,16 +178,16 @@ function validateSelectionFields(
   )(config.where);
   mapValues(where, (value, field) => {
     if (field === 'id') {
-      idFilters?.push({ name: table.name, filter: value });
+      filters?.ids.push({ name: table.name, filter: value });
       assertSelectionIdFilter(
-        aggregateSourceModel(db.models, table.name),
+        aggregateSourceModel(db.aggregateModels, table.name),
         value,
       );
     }
     if (field === 'RAW' || Object.hasOwn(fields, field)) return;
     if (field === 'AND' || field === 'OR' || field === 'NOT') {
       for (const branch of Array.isArray(value) ? value : [value]) {
-        validateSelectionFields(db, table, { where: branch }, idFilters);
+        validateSelectionFields(db, table, { where: branch }, filters);
       }
       return;
     }
@@ -189,8 +197,9 @@ function validateSelectionFields(
     if (relatedTable === undefined) {
       throw new Error(`Unknown selection filter ${table.name}.${field}`);
     }
+    filters?.joinedModels.add(table.name).add(relatedTable.name);
     if (typeof value === 'object' && value !== null) {
-      validateSelectionFields(db, relatedTable, { where: value }, idFilters);
+      validateSelectionFields(db, relatedTable, { where: value }, filters);
     }
   });
 }
@@ -369,27 +378,22 @@ function describeSelectionBindings(
   });
 }
 
-export function prepareReadQuery<RESULT>(
-  description: ReadDescription<RESULT>,
-  binding?: {
-    models: IAnyModels;
-    physicalTableNames: Readonly<Record<string, string>>;
-  },
-) {
-  const { models, config } = description[queryDb];
+export function prepareReadQuery<RESULT>(description: ReadDescription<RESULT>) {
+  const { models, config, aggregateModels, serviceModels } =
+    description[queryDb];
   const { request, relatedModels } = prepareReadRequest({
     models,
+    aggregateModels,
     relations: config.relations,
     modelName: description.model.modelName,
     mode: description.mode,
     config: description.options,
   });
   const compiled = compileReadQuery({
-    models: binding?.models ?? models,
+    models,
+    aggregateModels,
+    serviceModels,
     query: request,
-    ...(binding === undefined
-      ? {}
-      : { physicalTableNames: binding.physicalTableNames }),
   });
   const mapper = dialect.mapperGenerators.relationalRows({
     isFirst: description.mode === 'first',
@@ -428,7 +432,10 @@ export function prepareReadQuery<RESULT>(
         mapper
           ? values =>
               aggregateSelectionResult(
-                aggregateSourceModel(models, description.model.modelName),
+                aggregateSourceModel(
+                  aggregateModels,
+                  description.model.modelName,
+                ),
                 mapper(values),
                 'columns' in description.options,
               )
@@ -445,7 +452,7 @@ function projectionTable(
   description: IProjectionDescription,
   db: IAnyQueryDbVersion,
   key: string,
-  idFilters: ISelectionIdFilter[],
+  filters: ISelectionFilters,
 ) {
   if (
     !isProjectionDescription(description) ||
@@ -457,7 +464,7 @@ function projectionTable(
     );
   }
   const table = db.config.relations[key]!;
-  validateSelectionFields(db, table, description.options, idFilters);
+  validateSelectionFields(db, table, description.options, filters);
   return table;
 }
 
@@ -469,10 +476,10 @@ export function captureProjectionSource(
   identity?: IClaimsSchema,
 ) {
   const model = description.model;
-  // An Actor can be authored before the consuming Service is known. Retain
+  // An Actor can be authored before the consuming release is known. Retain
   // the captured predicates across upgrades, independent of later option edits.
-  const idFilters: ISelectionIdFilter[] = [];
-  const table = projectionTable(description, db, key, idFilters);
+  const filters: ISelectionFilters = { ids: [], joinedModels: new Set() };
+  const table = projectionTable(description, db, key, filters);
   const snapshot = snapshotSelectionCallbacks({
     config: description.options,
     schema: db.config.relations,
@@ -562,9 +569,13 @@ export function captureProjectionSource(
     models: db.models,
     definition: selectionDefinition,
     query: definition,
-    validateIdFilters(models: IAnyModels) {
-      for (const { name, filter } of idFilters) {
-        assertSelectionIdFilter(aggregateSourceModel(models, name), filter);
+    joinedModels: Object.freeze([...filters.joinedModels]),
+    validateIdFilters(aggregateModels: IAnyModels) {
+      for (const { name, filter } of filters.ids) {
+        assertSelectionIdFilter(
+          aggregateSourceModel(aggregateModels, name),
+          filter,
+        );
       }
     },
     bind,
@@ -585,10 +596,11 @@ export function captureProjectionSource(
   };
 }
 
-export type IAnyQueryDbVersion = Readonly<{
-  models: IAnyModels;
-  config: IDbConfig;
-}>;
+export type IAnyQueryDbVersion = IModelSources &
+  Readonly<{
+    models: IAnyModels;
+    config: IDbConfig;
+  }>;
 
 type IProjectionOptions<
   M extends IAnyModels,
@@ -645,27 +657,28 @@ type IFindRead<M extends IAnyModels, MODE extends 'first' | 'many'> = <
         : IContractReadResult<M, IModelName<M, MODEL>, Q> | undefined
     >;
 
-export type IQueryDbVersion<M extends IAnyModels = IAnyModels> = Readonly<{
-  findMany: (<
-    MODEL extends M[keyof M],
-    const Q extends IProjectionOptions<M, IModelName<M, NoInfer<MODEL>>> = {},
-  >(
-    model: MODEL,
-    options?: Q &
-      IProjectionOptions<M, IModelName<M, NoInfer<MODEL>>> &
-      Record<
-        Exclude<keyof Q, keyof IProjectionOptions<M, IModelName<M, MODEL>>>,
-        never
-      >,
-  ) => IProjectionDescription<
-    M[IModelName<M, MODEL>],
-    Q extends IPortableOptions<M, MODEL, Q> ? true : false
-  >) &
-    IFindRead<M, 'many'>;
-  findFirst: IFindRead<M, 'first'>;
-  models: M;
-  config: IResourceDbConfig<M, Record<never, never>, true>;
-}>;
+export type IQueryDbVersion<M extends IAnyModels = IAnyModels> = IModelSources &
+  Readonly<{
+    findMany: (<
+      MODEL extends M[keyof M],
+      const Q extends IProjectionOptions<M, IModelName<M, NoInfer<MODEL>>> = {},
+    >(
+      model: MODEL,
+      options?: Q &
+        IProjectionOptions<M, IModelName<M, NoInfer<MODEL>>> &
+        Record<
+          Exclude<keyof Q, keyof IProjectionOptions<M, IModelName<M, MODEL>>>,
+          never
+        >,
+    ) => IProjectionDescription<
+      M[IModelName<M, MODEL>],
+      Q extends IPortableOptions<M, MODEL, Q> ? true : false
+    >) &
+      IFindRead<M, 'many'>;
+    findFirst: IFindRead<M, 'first'>;
+    models: M;
+    config: IResourceDbConfig<M, Record<never, never>, true>;
+  }>;
 
 export const QueryDbSchema = Schema.declare(
   (value: unknown): value is IAnyQueryDbVersion =>
@@ -676,15 +689,32 @@ const queryDbEncoders = new WeakMap<
   ReadonlyMap<Column, Column['mapToDriverValue']>
 >();
 
-export function makeQueryDbVersion<const M extends IAnyModels>(props: {
-  models: M;
-}): IQueryDbVersion<M> {
-  const { models: declaredModels } = props;
+export function makeQueryDbVersion<
+  const M extends IAnyModels,
+  const SOURCES extends ISubscriptionSources = {},
+>(props: {
+  readonly models: M;
+  readonly subscriptions?: SOURCES;
+  readonly aggregateModels?: never;
+  readonly serviceModels?: never;
+}): IQueryDbVersion<IVisibleModels<M, SOURCES>>;
+export function makeQueryDbVersion(props: IModelDeclarations): unknown {
+  const { models: owned, subscriptions } = props;
+  const {
+    models: declaredModels,
+    aggregateModels,
+    serviceModels,
+  } = resolveModels({ models: owned, subscriptions });
   const models = Object.isFrozen(declaredModels)
     ? declaredModels
     : Object.freeze({ ...declaredModels });
   // An Actor can query a child without including the parent in its query graph.
-  const config = makeResourceDbConfig({ models, projected: true });
+  const config = makeResourceDbConfig({
+    models,
+    aggregateModels,
+    serviceModels,
+    projected: true,
+  });
   const encoders = new Map<Column, Column['mapToDriverValue']>();
   const captureEncoders = (table: unknown) => {
     if (is(table, Table)) {
@@ -697,23 +727,18 @@ export function makeQueryDbVersion<const M extends IAnyModels>(props: {
   mapValues(config.relations, relation => captureEncoders(relation.table));
   const db = {
     models,
+    aggregateModels,
+    serviceModels,
     config,
-    findMany(model: M[keyof M], options: SQLiteDBQueryConfigRoot<'many'> = {}) {
+    findMany(model: IModel, options: SQLiteDBQueryConfigRoot<'many'> = {}) {
       return describeModelRead(db, model, 'many', options);
     },
-    findFirst(model: M[keyof M], options: SQLiteDBQueryConfigRoot<'one'> = {}) {
+    findFirst(model: IModel, options: SQLiteDBQueryConfigRoot<'one'> = {}) {
       return describeModelRead(db, model, 'first', options);
     },
   };
   queryDbEncoders.set(db, encoders);
-  return Schema.decodeUnknownSync(
-    Schema.declare<IQueryDbVersion<M>>(
-      (value): value is IQueryDbVersion<M> =>
-        typeof value === 'object' &&
-        value !== null &&
-        queryDbEncoders.has(value),
-    ),
-  )(db);
+  return db;
 }
 
 export type IQuerySelections = Readonly<Record<string, IProjectionDescription>>;
@@ -735,7 +760,8 @@ export type ISelection<
   readonly models: IAnyModels;
   readonly definition: typeof SelectionDefinitionSchema.Type;
   readonly query: ISelectionQuery;
-  validateIdFilters(models: IAnyModels): void;
+  readonly joinedModels: readonly string[];
+  validateIdFilters(aggregateModels: IAnyModels): void;
   bind(identity: Readonly<Record<string, unknown>>): Query;
   all(db: Pick<IDb, '_'>, identity: IDENTITY): IInferEncodedResource<MODEL>[];
 };

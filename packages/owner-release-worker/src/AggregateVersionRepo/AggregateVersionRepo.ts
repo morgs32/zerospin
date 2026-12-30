@@ -130,6 +130,7 @@ const aggregateVersionRepoMigratableDORepoConfig = makeMigratableDORepoConfig({
     return makeResourceDbConfig({
       otherTables: aggregateVersionRepoDbConfig.tables,
       models: aggregateRelease.models,
+      subscriptions: aggregateRelease.subscriptions,
     });
   }),
 });
@@ -655,7 +656,7 @@ export class AggregateVersionRepo
   ): ReturnType<IAggregateVersionRepo['executeAggregateQuery']> {
     const prepared = prepareReleaseQuery({
       input: query,
-      models: this.#getRelease().models,
+      release: this.#getRelease(),
       code: 'aggregate-query-execution-failed',
     });
     if (prepared._tag === 'Failure') {

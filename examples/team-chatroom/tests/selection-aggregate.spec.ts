@@ -36,7 +36,11 @@ describe('Team invitation subscriptions', () => {
     expect(team.actors.invitationPublisher.exposedModels.teamInvitation).toBe(
       teamInvitationV1,
     );
-    expect(users.models.teamInvitation).toBe(teamInvitationV1);
+    expect(users.models).not.toHaveProperty('teamInvitation');
+    expect(
+      users.subscriptions.invitationPublisher.actor.exposedModels
+        .teamInvitation,
+    ).toBe(teamInvitationV1);
   });
 
   const aggregate = sdk.defineAggregate({ name: 'team' });
@@ -181,7 +185,10 @@ describe('Team invitation subscriptions', () => {
   );
 
   it('reuses the Aggregate declaration without changing its source constraints', () => {
-    expect(users.models.invitation).toBe(invitation);
+    expect(users.models).toEqual({});
+    expect(
+      users.subscriptions.directoryPublisher.actor.exposedModels.invitation,
+    ).toBe(invitation);
     expect(invitation.attributes.email).toEqual(
       sdk.primitives.text({ unique: true }),
     );
@@ -289,7 +296,7 @@ describe('Team invitation subscriptions', () => {
   });
 
   it('requires the Team as well as the invitation ID for a Users lookup', () => {
-    const usersDb = sdk.makeQueryDbVersion({ models: users.models });
+    const usersDb = sdk.makeQueryDbVersion(users);
     // This valid invitation ID is also the private key for Red's inv_offer.
     const id = 'inv_3:red:inv_offer';
     expect(() =>
@@ -303,9 +310,9 @@ describe('Team invitation subscriptions', () => {
     const wire = Schema.decodeUnknownSync(ReadQuerySchema)(
       JSON.parse(JSON.stringify(read.request)),
     );
-    expect(
-      compileReadQuery({ models: users.models, query: wire }).builtQuery,
-    ).toEqual(read.builtQuery);
+    expect(compileReadQuery({ ...users, query: wire }).builtQuery).toEqual(
+      read.builtQuery,
+    );
 
     const unqualified = prepareReadQuery(
       db.findFirst(invitation, {
@@ -313,7 +320,7 @@ describe('Team invitation subscriptions', () => {
       }),
     );
     expect(() =>
-      compileReadQuery({ models: users.models, query: unqualified.request }),
+      compileReadQuery({ ...users, query: unqualified.request }),
     ).toThrow(
       'Read model invitation does not match the owner Aggregate source',
     );
@@ -410,7 +417,7 @@ describe('Team invitation subscriptions', () => {
           publisher: { aggregate, version: 2, actor: publisher },
         },
       });
-      expect(release.models.invitation).toBe(model);
+      expect(sdk.makeQueryDbVersion(release).models.invitation).toBe(model);
     }
   });
 
@@ -581,7 +588,7 @@ describe('Team invitation subscriptions', () => {
           },
         });
         const harness = yield* makeSystemHarness({ system });
-        const usersDb = sdk.makeQueryDbVersion({ models: users.models });
+        const usersDb = sdk.makeQueryDbVersion(users);
         const query = usersDb.findMany(invitation);
         const invitationId = 'inv_offer';
         const blue = 'red:blue';

@@ -4,8 +4,12 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { VersionSchema } from '../declaration/VersionSchema.ts';
-import { aggregateSourceModel } from '../models/selectionModels.ts';
-import type { IAnyModels, IModel } from '../models/types.ts';
+import {
+  isSubscribed,
+  resolveModels,
+  type IModelDeclarations,
+} from '../models/selectionModels.ts';
+import type { IModel } from '../models/types.ts';
 
 import { operationCodecs } from './operationCodecs.ts';
 import type { IEncodedAppliedOperation } from './types.ts';
@@ -58,7 +62,7 @@ export const prepareReplayAppliedOperation = Effect.fn(
   'prepareReplayAppliedOperation',
 )(function* (props: {
   operation: IReplayOperation;
-  controller: { models: IAnyModels };
+  controller: IModelDeclarations;
 }) {
   const { controller, operation: inputOperation } = props;
   const operation = yield* Schema.decodeUnknownEffect(ReplayOperationSchema)(
@@ -70,7 +74,8 @@ export const prepareReplayAppliedOperation = Effect.fn(
       prefix: 'Invalid replay operation envelope',
     }),
   );
-  const model = controller.models[operation.modelName];
+  const sources = resolveModels(controller);
+  const model = sources.models[operation.modelName];
   if (model === undefined || model.version !== operation.modelVersion) {
     return yield* makeZerospinError({
       code: 'replay-operation-model-version-unavailable',
@@ -80,8 +85,6 @@ export const prepareReplayAppliedOperation = Effect.fn(
   return yield* prepareBoundReplayAppliedOperation({
     operation,
     model,
-    preserveSourceTime: Boolean(
-      aggregateSourceModel(controller.models, model.modelName),
-    ),
+    preserveSourceTime: isSubscribed(sources, model.modelName),
   });
 });

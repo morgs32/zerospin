@@ -21,6 +21,7 @@ import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
+import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSessionFailureReporter } from '@zerospin/core/sessionFailure/makeSessionFailureReporter';
 import type { ISessionLifecycleState } from '@zerospin/core/sessionFailure/types';
@@ -40,7 +41,14 @@ import {
   useSession,
   useSessionState,
 } from '@zerospin/react';
-import { defineModel, makeModel, primitives, RowNotFound } from '@zerospin/sdk';
+import {
+  defineModel,
+  makeModel,
+  modelRef,
+  primitives,
+  RowNotFound,
+  whereSource,
+} from '@zerospin/sdk';
 import { CuidFactory } from '@zerospin/shapes';
 import { eq } from 'drizzle-orm';
 import * as Context from 'effect/Context';
@@ -283,8 +291,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+const roomDefinition = defineModel({ name: 'room', abbreviation: 'rm' });
 const room = makeModel({
-  definition: defineModel({ name: 'room', abbreviation: 'rm' }),
+  definition: roomDefinition,
   version: 1,
   attributes: { state: primitives.text() },
   indexes: [],
@@ -357,6 +366,120 @@ const updateBob = (role: string | null) =>
   ({ ...row, operationName: 'update', body: bobRole(role) }) as const;
 
 describe('React live queries', () => {
+  it.effect.each(['Service Session', 'direct models'] as const)(
+    'reads a wrapped row from the selected Aggregate through $0',
+    source =>
+      Effect.gen(function* () {
+        const sessionDefinition = makeServiceSessionDefinition({
+          systemName: account.systemName,
+          identity: account.identity,
+          actorName: account.actorName,
+          actorVersion: account.actorVersion,
+          serviceName: 'directory',
+          serviceVersion: 1,
+          sessionName: 'directory',
+          models: {},
+          aggregateModels: { member },
+        });
+        const { models } = sessionDefinition;
+        const { db } = yield* openTestDb(models);
+        const store = createStore(() => ({
+          status: 'ready' as const,
+          failure: null,
+          initialized: { db },
+        }));
+        const session =
+          source === 'Service Session'
+            ? { models, store, sessionDefinition }
+            : { models, store, aggregateModels: { member } };
+        for (const aggregateId of ['red', 'blue']) {
+          const where = whereSource(member, {
+            aggregateId,
+            id: row.resourceId,
+          });
+          yield* write(db, {
+            ...createMember,
+            resourceId: where.id.eq,
+            body: bobRole(aggregateId === 'red' ? 'reader' : 'writer'),
+          });
+        }
+        function Member() {
+          const { data } = useLiveQuery({
+            session,
+            query: db =>
+              db.findFirstOrThrow(member, {
+                where: whereSource(member, {
+                  aggregateId: 'blue',
+                  id: row.resourceId,
+                }),
+              }),
+          });
+          return (
+            <p>
+              {data.aggregateId} {data.resource.id} {data.resource.role}
+            </p>
+          );
+        }
+        yield* Effect.promise(async () => {
+          await act(async () => root.render(<Member />));
+          expect(container.textContent).toBe('blue mem_one writer');
+        });
+      }),
+  );
+
+  it.effect(
+    'does not expose Service relationships through an Aggregate Session',
+    () =>
+      Effect.gen(function* () {
+        const message = makeModel({
+          definition: defineModel({ name: 'message', abbreviation: 'msg' }),
+          version: 1,
+          attributes: {
+            roomId: modelRef({
+              model: roomDefinition,
+              relation: 'room',
+              inverse: 'messages',
+            }),
+          },
+          indexes: [],
+        });
+        const sessionDefinition = makeAggregateSessionDefinition<ISystem>()({
+          ...account,
+          serviceModels: { room, message },
+        });
+        const { db } = yield* openTestDb(sessionDefinition.models);
+        const session = {
+          sessionDefinition,
+          store: createStore(() => ({
+            status: 'ready' as const,
+            failure: null,
+            initialized: { db },
+          })),
+        };
+        function Messages() {
+          useLiveQuery({
+            session,
+            query: db => db.findMany(message, { with: { room: true } }),
+          });
+          return null;
+        }
+        yield* Effect.promise(async () => {
+          await act(async () =>
+            root.render(
+              <UiBoundary>
+                <Messages />
+              </UiBoundary>,
+            ),
+          );
+          expect(caught).toHaveBeenCalledWith(
+            expect.objectContaining({
+              code: 'contract-read-relation-out-of-scope',
+            }),
+          );
+        });
+      }),
+  );
+
   it.effect(
     'reruns only for committed changes entering or leaving the current predicate',
     () =>

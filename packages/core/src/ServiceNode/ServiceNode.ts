@@ -142,7 +142,7 @@ export class ServiceNode {
     >,
     private readonly sessionDefinition: IServiceSessionDefinition,
   ) {
-    this.tables = makeNodeResourceTables(sessionDefinition.models);
+    this.tables = makeNodeResourceTables(sessionDefinition);
     this.readTableDefinitions = Object.values(this.tables).map(table =>
       compileSqliteTableDefinition(table),
     );
@@ -315,7 +315,7 @@ export class ServiceNode {
     const restored = await rebuildConnectedReadTablesTx({
       db: this.db,
       tables: this.tables,
-      models: this.sessionDefinition.models,
+      sessionDefinition: this.sessionDefinition,
       definitions: this.readTableDefinitions,
       nodeId: metadata.nodeId,
       positionColumn: 'serviceIndex',
@@ -882,7 +882,7 @@ export class ServiceNode {
               nodeTables: this.nodeTables,
               db: this.db,
               definition: this.definition,
-              models: this.sessionDefinition.models,
+              sessionDefinition: this.sessionDefinition,
               tables: this.tables,
               command,
             });

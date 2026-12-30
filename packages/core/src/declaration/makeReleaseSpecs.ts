@@ -11,6 +11,7 @@ import {
   readProjectionRequirement,
 } from '../contracts/readProjection.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
+import { visibleModels } from '../models/selectionModels.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
@@ -72,7 +73,7 @@ export function makeAggregateSpec(
     ...(release.rebuildFrom === undefined
       ? {}
       : { rebuildFrom: release.rebuildFrom.version }),
-    models: projectSortedRecord(release.models, model => model.version),
+    models: projectSortedRecord(visibleModels(release), model => model.version),
     contracts: projectSortedRecord(
       release.contracts,
       contract => contract.version,
@@ -106,7 +107,7 @@ export function makeServiceSpec(
     ...(release.rebuildFrom === undefined
       ? {}
       : { rebuildFrom: release.rebuildFrom.version }),
-    models: projectSortedRecord(release.models, model => model.version),
+    models: projectSortedRecord(visibleModels(release), model => model.version),
     contracts: projectSortedRecord(
       release.contracts,
       contract => contract.version,

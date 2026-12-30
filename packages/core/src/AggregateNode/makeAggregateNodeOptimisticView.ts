@@ -17,7 +17,7 @@ export function makeAggregateNodeOptimisticView(props: {
   return makeNodeOptimisticView<
     Extract<IAggregateNodeCommand, { nodeId: string }>
   >({
-    models: sessionDefinition.models,
+    sessionDefinition,
     runSync,
     openMemory,
     replay: (tx, command) =>

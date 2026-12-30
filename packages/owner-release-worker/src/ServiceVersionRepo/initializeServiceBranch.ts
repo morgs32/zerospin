@@ -1,4 +1,5 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { System } from '@zerospin/core/system/System';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { getLocalServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
@@ -48,7 +49,7 @@ export const initializeServiceBranch = Effect.fn(
     ).pipe(Effect.flatMap(readRpcEnvelope));
     importBranchPage(
       db,
-      release.models,
+      visibleModels(release),
       cursor,
       page,
       serviceVersionRepoDbConfig.schema.materializationHead.serviceIndex,

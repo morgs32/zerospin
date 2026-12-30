@@ -4,6 +4,7 @@ import { AggregateReleaseSchema } from '../aggregate/AggregateReleaseSchema.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import { projectCommandOperationBindings } from '../contracts/operationSchema.ts';
 import type { IContractRelease } from '../contracts/types.ts';
+import { visibleModels } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectModelAndContractVersions } from '../system/make/makeSystemSpec.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
@@ -25,7 +26,7 @@ export function makeReleaseSpec(
   }
   const { modelVersions: models, contractVersions: contracts } =
     projectModelAndContractVersions(
-      Object.values(release.models),
+      Object.values(visibleModels(release)),
       lineage,
       contract => ({
         ...makeContractSpec(contract),

@@ -69,15 +69,20 @@ export type IAggregateSessionDefinition<
   claimsSchema: CLAIMS;
   sessionName: DEFINITION_NAME;
   contracts: Readonly<CONTRACTS>;
+  serviceModels?: IAnyModels | undefined;
   models: Readonly<MODELS>;
   modelNames: readonly string[];
 }>;
 
-// A connected System can also be named "standalone". Check the complete
-// graph when binding a definition to a standalone host.
+// The standalone host requires the complete owned graph. A selected Service
+// model can reference private tables available only to its publisher.
 export type IStandaloneAggregateSessionDefinition<
   D extends IAggregateSessionDefinition,
-> = D & { models: IAssertValidModels<NoInfer<D['models']>> };
+> = D & {
+  models: IAssertValidModels<
+    NoInfer<Omit<D['models'], keyof D['serviceModels']>>
+  >;
+};
 
 export type IAnyAggregateSessionDefinition<INITIALIZE_REQUIREMENTS = never> =
   Readonly<{
@@ -94,6 +99,7 @@ export type IAnyAggregateSessionDefinition<INITIALIZE_REQUIREMENTS = never> =
     >;
     sessionName: string;
     contracts: Readonly<Record<string, IAggregateContractRelease>>;
+    serviceModels?: IAnyModels | undefined;
     models: Readonly<IAnyModels>;
     modelNames: readonly string[];
   }>;

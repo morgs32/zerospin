@@ -76,6 +76,7 @@ export function makeStandaloneWorkerRuntime(props: {
   } = props;
   assertValidModels({
     models: execution.sessionDefinition.models,
+    serviceModels: execution.sessionDefinition.serviceModels,
     context: 'makeStandaloneWorkerRuntime',
   });
   let discardAttempted = false;

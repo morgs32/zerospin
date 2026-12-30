@@ -76,7 +76,7 @@ export class AggregateNodeStorage {
     readonly sessionDefinition: IAggregateSessionDefinition,
     private readonly standaloneKey?: string,
   ) {
-    this.tables = makeNodeResourceTables(sessionDefinition.models);
+    this.tables = makeNodeResourceTables(sessionDefinition);
     // Only standalone executes against these tables. Bind its complete model graph
     // so SQLite can enforce references even when no tab is attached.
     this.readTableDefinitions =
@@ -84,8 +84,7 @@ export class AggregateNodeStorage {
         ? Object.values(this.tables).map(table =>
             compileSqliteTableDefinition(table),
           )
-        : makeResourceDbConfig({ models: sessionDefinition.models }).definition
-            .provisioning;
+        : makeResourceDbConfig(sessionDefinition).definition.provisioning;
   }
 
   async initializeFixed(

@@ -5,19 +5,20 @@ import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
 
 import type { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
-import type { IAnyModels } from '../models/types.ts';
 
 import { makeEncodedRowFromResource } from './resourceEnvelope.ts';
+import type { INodeSessionModels } from './types.ts';
 import { uniqueKeyUpdates } from './uniqueKeyUpdates.ts';
 
 /** Prove the complete selected delta before replacing any resource within the owning transaction. */
 export async function applyNodeResourceDeltaTx(props: {
   db: SqliteRemoteDatabase;
   tables: Record<string, SQLiteTable>;
-  models: IAnyModels;
+  sessionDefinition: INodeSessionModels;
   delta: typeof ActorDeltaSchema.Type;
 }) {
-  const { db, tables, models, delta } = props;
+  const { db, tables, sessionDefinition, delta } = props;
+  const { models } = sessionDefinition;
   const resolveResourceModel = (modelName: string) => {
     const table = tables[modelName],
       model = models[modelName];
@@ -54,7 +55,10 @@ export async function applyNodeResourceDeltaTx(props: {
   for (const row of deleted) {
     await db.delete(row.table).where(eq(row.id, row.resourceId));
   }
-  for (const { row, releasesKey } of uniqueKeyUpdates(upserted, models)) {
+  for (const { row, releasesKey } of uniqueKeyUpdates(
+    upserted,
+    sessionDefinition,
+  )) {
     const { table, id, resourceId } = row;
     const current = await db
       .select()

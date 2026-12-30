@@ -1,5 +1,9 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { prepareBoundReplayAppliedOperation } from '@zerospin/core/contracts/prepareReplayAppliedOperation';
+import {
+  isSubscribed,
+  resolveModels,
+} from '@zerospin/core/models/selectionModels';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Schema from 'effect/Schema';
@@ -42,6 +46,7 @@ export const prepareEvaluatedCommandForReplay = makeFn(
   ) {
     return yield* makeZerospinError('projection-operation-invalid');
   }
+  const sources = resolveModels(aggregateRelease);
   const modelOperations = [];
   let previousIndex = -1;
   for (const output of evaluatedCommand.operations) {
@@ -55,14 +60,14 @@ export const prepareEvaluatedCommandForReplay = makeFn(
     ) {
       continue;
     }
-    const model = aggregateRelease.models[output.modelName];
+    const model = sources.models[output.modelName];
     if (model === undefined || model.version !== output.modelVersion) {
       return yield* makeZerospinError('projection-operation-model-mismatch');
     }
     const operation = yield* prepareBoundReplayAppliedOperation({
       model,
       operation: output,
-      preserveSourceTime: false,
+      preserveSourceTime: isSubscribed(sources, model.modelName),
     });
     modelOperations.push({
       operation,

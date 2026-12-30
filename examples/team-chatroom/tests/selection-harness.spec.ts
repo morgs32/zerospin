@@ -5,10 +5,35 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
 import { exposed as profile } from './selection/exposedProfileV1.ts';
+import { organizationSession } from './selection/organizationSession.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileSystem } from './selectionFixtures.ts';
 
 describe('Actor inputs in the System harness', () => {
+  it.effect('rejects a Session that declares the Users profile as owned', () =>
+    Effect.gen(function* () {
+      const { openAggregateSession } = yield* makeSystemHarness({
+        system: profileSystem,
+      });
+      const result = yield* Effect.exit(
+        openAggregateSession({
+          definition: { ...organizationSession, serviceModels: {} },
+          aggregateId: 'acme',
+          claims: {
+            aggregateId: 'acme',
+            identity: { userId: 'jo' },
+            claims: {},
+            projection: {},
+            identityBindings: organization.actors.member.identityBindings,
+          },
+        }),
+      );
+      expect(Exit.findErrorOption(result)).toMatchObject({
+        value: { code: 'actor-capability-mismatch' },
+      });
+    }),
+  );
+
   it.effect(
     'delivers current profiles on first use and isolates later updates by Organization',
     () =>
@@ -28,14 +53,14 @@ describe('Actor inputs in the System harness', () => {
         } as const;
         yield* push({
           ...save,
-          id: 'cmd_alice',
+          id: 'cmd_jo',
           payload: {
-            userId: 'alice',
+            userId: 'jo',
             organizationId: 'acme',
-            username: 'alice',
+            username: 'jo',
           },
         });
-        const db = makeQueryDbVersion({ models: organization.models });
+        const db = makeQueryDbVersion(organization);
         const acme = {
           aggregateName: 'organization',
           aggregateVersion: 1,
@@ -46,22 +71,27 @@ describe('Actor inputs in the System harness', () => {
         yield* systemApi.executeAggregateQuery(acme);
         yield* systemApi.executeAggregateQuery(beacon);
         yield* flush();
-        expect(yield* systemApi.executeAggregateQuery(acme)).toMatchObject([
-          { id: 'pro_alice', username: 'alice' },
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([
+          {
+            id: 'pro_jo',
+            username: 'jo',
+            createdAt: expect.any(Date),
+            updatedAt: expect.any(Date),
+          },
         ]);
         expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
         yield* push({
           ...save,
-          id: 'cmd_amber',
+          id: 'cmd_josephine',
           payload: {
-            userId: 'alice',
+            userId: 'jo',
             organizationId: 'acme',
-            username: 'amber',
+            username: 'josephine',
           },
         });
         yield* flush();
         expect(yield* systemApi.executeAggregateQuery(acme)).toMatchObject([
-          { id: 'pro_alice', username: 'amber' },
+          { id: 'pro_jo', username: 'josephine' },
         ]);
         expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
       }),
@@ -81,7 +111,7 @@ describe('Actor inputs in the System harness', () => {
           aggregateVersion: 1,
           aggregateId: 'acme',
         };
-        const db = makeQueryDbVersion({ models: organization.models });
+        const db = makeQueryDbVersion(organization);
         const query = {
           ...address,
           query: db.findMany(profile),

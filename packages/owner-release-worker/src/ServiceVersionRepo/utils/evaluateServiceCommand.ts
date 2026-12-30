@@ -3,6 +3,7 @@ import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActor
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { validateServiceCommand } from '@zerospin/core/contracts/validateServiceCommand';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
 
@@ -30,7 +31,7 @@ export const evaluateServiceCommand = makeFn(
   });
   const db =
     selection === undefined
-      ? makeContractReadDb({ db: tx, models: executionRelease.models })
+      ? makeContractReadDb({ db: tx, ...resolveModels(executionRelease) })
       : makeActorContractReadDb({
           db: tx,
           ...selection,

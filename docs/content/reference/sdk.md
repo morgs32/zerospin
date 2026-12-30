@@ -27,7 +27,7 @@ Call each factory directly with one named object. Pass the stable definition to 
 | `makeLimitedModel`   | `{ definition, version, attributes, indexes }`      | Browser-safe exposed attributes with canonical identity/version and framework fields                        |
 | `upgradeModel`       | `{ from, version, attributes, indexes? }`           | New model declaration; patch entries replace/add descriptors and `null` removes an existing attribute       |
 | `primitives`         | Primitive-specific options                          | Descriptors for model attributes and contract payload fields                                                |
-| `makeQueryDbVersion` | `{ models }`                                        | Describes typed administrative reads and whole-row Actor projections                                        |
+| `makeQueryDbVersion` | `{ models, subscriptions? }`                        | Describes typed administrative reads and whole-row Actor projections                                        |
 | `db.findMany`        | Registered model declaration, options?              | Describes a list read. Whole-row reads can also declare an Actor projection.                                |
 | `db.findFirst`       | Registered model declaration, options?              | Describes a read of the first matching row, with `undefined` for an empty result.                           |
 | `makeId`             | Model declaration                                   | Effect returning a prefixed resource ID; requires `CuidFactory`                                             |
@@ -130,11 +130,15 @@ const profile = source.actor.exposedModels.profile;
 
 Replay checks the source that supplied the rows. A different publisher exposing the same model shape cannot supply updates for that subscription.
 
-`makeAggregate` and `makeService` reject aliases and duplicate model names. One release cannot subscribe to two Actors with the same name or receive the same model name from two publishers. List only owned models in the release’s `models` input. A subscribed model cannot also be owned there. The release binds each exposed model under its original name for local reads. A publishing Actor can expose only models its release owns.
+`makeAggregate` and `makeService` reject aliases and duplicate model names. One release cannot subscribe to two Actors with the same name or receive the same model name from two publishers. The executable release keeps only owned declarations in `release.models`. A publishing Actor can expose only models its release owns.
+
+Pass the release to `sdk.makeQueryDbVersion(release)` to query both owned and subscribed models. A plain object with the same `models` and `subscriptions` works too. The portable `ReleaseSpec` lists every locally available model and version so a hosted release can run independently.
+
+An owned field can use `sdk.modelId({ model: teamInvitation })` to store an invitation ID. Keep the Team ID alongside it. A `modelRef` from an owned model to a subscribed one is invalid because the publisher can remove a row from the selection at any time.
 
 Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write subscribed rows. The consumer cannot grant mutations on them, even through a different declaration with the same name. Command names beginning with `importSelection_` are reserved.
 
-Use `upgradeService` or `upgradeAggregate` to patch `subscriptions` by Actor name. Omit a key to keep its source, replace the entry to change its pin or set it to `null` to remove it. In either direction, use `rebuildFrom` to add or remove a subscribed model, switch between owned and subscribed rows, or move a model to a different publishing Actor name. A Service also needs `rebuildFrom` to change the source Aggregate. A branch copies existing rows, including any that the new source cannot clear.
+Use `upgradeService` or `upgradeAggregate` to patch `subscriptions` by Actor name. Omit a key to keep its source, replace the entry to change its pin or set it to `null` to remove it. In either direction, use `rebuildFrom` to add, remove or change the version of a subscribed model, switch between owned and subscribed rows, or move a model to a different publishing Actor name. A Service also needs `rebuildFrom` to change the source Aggregate. A branch copies existing rows, including any that the new source cannot clear.
 
 ### Read an Aggregate subscription
 
@@ -183,7 +187,7 @@ it.effect('reads the original invitation and a projected status', () =>
     yield* push(invite);
     yield* flush();
 
-    const db = sdk.makeQueryDbVersion({ models: usersV1.models });
+    const db = sdk.makeQueryDbVersion(usersV1);
     const users = { serviceName: usersV1.name, serviceVersion: usersV1.version };
     const [offer] = yield* systemApi.executeServiceQuery({
       ...users,

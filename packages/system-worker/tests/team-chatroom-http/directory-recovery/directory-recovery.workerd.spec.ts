@@ -107,7 +107,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     const subscriber = { systemId, serviceName, serviceVersion: 1 };
     const chain = Effect.runSync(getServiceChain({ key: subscriber }));
     const release = system.services[serviceName].releases[1];
-    const db = makeQueryDbVersion({ models: release.models });
+    const db = makeQueryDbVersion(release);
     const offers = api.executeServiceQuery({
       serviceName,
       serviceVersion: 1,

@@ -4,11 +4,13 @@ import { isEqual } from 'es-toolkit';
 import { checkSubscriptionPublishers } from '../actor/isSubscriptionActor.ts';
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import type { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import { checkOwnedReferences } from '../models/checkOwnedReferences.ts';
 import {
   isSelectionCommand,
   selectionCommandName,
   selectionCommandPayload,
 } from '../models/selectionInput.ts';
+import type { IModelSpec } from '../models/types.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 
 import type { IActorSpec } from './ReleaseSpecSchemas.ts';
@@ -31,6 +33,7 @@ export function checkSubscriptionGrants(
   contracts: Readonly<
     Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
   >,
+  models: Readonly<Record<string, Readonly<Record<number, IModelSpec>>>>,
 ) {
   const system = actors.find(actor => actor.name === 'system');
   const writers = new Map<string, string>();
@@ -68,6 +71,14 @@ export function checkSubscriptionGrants(
       return `Subscription ${actorName} requires its generated System grant`;
     }
     for (const name of Object.keys(contract.models)) {
+      // Import operations replay the publisher's timestamps. Check even a
+      // retired declaration, whose version the candidate may no longer list.
+      const { fields } = contract.models[name]!;
+      for (const field of ['createdAt', 'updatedAt']) {
+        if (!Object.hasOwn(fields, field)) {
+          return `Subscription ${actorName} requires ${name}.${field}`;
+        }
+      }
       const table = name.toLowerCase();
       if (subscribedTables.has(table)) {
         return `Duplicate subscribed model ${name}`;
@@ -91,9 +102,17 @@ export function checkSubscriptionGrants(
     }
   }
   for (const name of Object.keys(release.models)) {
-    if (subscribedTables.has(name.toLowerCase()) && !writers.has(name)) {
+    const version = release.models[name]!;
+    const model = models[name]?.[version];
+    if (model?.modelName !== name || model.version !== version) {
+      return `Release ${release.name}@${release.version} refers to missing model ${name}@${version}`;
+    }
+    if (writers.has(name)) continue;
+    if (subscribedTables.has(name.toLowerCase())) {
       return `Subscribed model ${name} cannot be owned by the consuming release`;
     }
+    const checked = checkOwnedReferences(model, subscribedTables);
+    if (checked !== true) return checked;
   }
   for (const command of Object.keys(release.contracts)) {
     if (isSelectionCommand(command) && !grants.has(command)) {

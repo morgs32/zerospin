@@ -27,6 +27,7 @@ export const openAggregateReplica = Effect.fn('openAggregateReplica')(
     const models: D['models'] = definition.models;
     const lock = makeAggregateSessionSpec(definition).aggregateSessionLock;
     const dbConfig = makeResourceDbConfig({
+      serviceModels: definition.serviceModels,
       models,
       projected: !props.standalone,
       otherTables: aggregateSessionRepoDbConfig.tables,

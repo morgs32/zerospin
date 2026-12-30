@@ -166,7 +166,7 @@ const outcome = yield* executeAggregateSessionCommand({
 });
 
 const release = userAggregateReleaseV3;
-const db = sdk.makeQueryDbVersion({ models: release.models });
+const db = sdk.makeQueryDbVersion(release);
 const cart = yield* harness.systemApi.executeAggregateQuery({
   aggregateName: release.name,
   aggregateVersion: release.version,
@@ -174,6 +174,9 @@ const cart = yield* harness.systemApi.executeAggregateQuery({
   query: db.findFirst(cartV1, { where: { id: { eq: 'crt_one' } }, with: { items: true } }),
 });
 ```
+
+Pass the release to include its subscriptions in the query. Passing only
+`release.models` limits the query to models the release owns.
 
 On `outcome._tag === 'Success'`, the addressed Aggregate's model changes
 are committed and immediately readable. Here `outcome.success` is `null`.

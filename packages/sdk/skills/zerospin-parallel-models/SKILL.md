@@ -84,7 +84,12 @@ Each model name must be unique across owned and subscribed models.
 Import the exposed model directly in contracts, Actors, queries and Sessions.
 For a limited exposure, use the limited declaration. Keep executable Actor
 and release imports out of the browser. List only owned models in the release’s
-`models` input. An Aggregate Session lists models from Service subscriptions
+`models` input, including explicit additions on upgrade. Actor reads never
+add a model to the owner. Pass the release to `makeQueryDbVersion` for both
+owned and subscribed models. Use `modelId` for an ID from a subscribed model.
+An owned model cannot use `modelRef` to reference a subscribed row.
+
+An Aggregate Session lists models from Service subscriptions
 under `serviceModels`. A Service Session lists Aggregate subscriptions under
 `aggregateModels`. Address each such row with
 `sdk.whereSource(model, { aggregateId, id })`. Only the consuming release’s

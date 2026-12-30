@@ -118,7 +118,9 @@ contract and declare payload adapters when the admitted shape changes.
 Declare upgrades before composing the System. `makeSystem` finalizes the reachable
 lineage, and `makeSystemSpec` includes each reachable version's own metadata in the
 whole SystemSpec accepted by SystemRepo. Contract read models bind versions in
-the owner's `modelVersions`; mutation metadata references `{ modelName, version }`
+the owner's `modelVersions`, including models available through subscriptions.
+Only the framework can apply subscription updates. Authored operations can
+write owned models. Mutation metadata references `{ modelName, version }`
 instead of repeating full models. These portable references do not replace native
 model or operation capabilities. New commands still require the exact
 version registered on their addressed aggregate/service release. A historical

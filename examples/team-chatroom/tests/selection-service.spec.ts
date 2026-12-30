@@ -190,8 +190,11 @@ describe('Service selection subscriptions', () => {
     expect(makeAggregateSpec(next).contracts).toEqual({
       importSelection_memberProfilePublisher: 1,
     });
-    expect(next.models.profile).toBe(uniqueProfileV1);
-    expect(next.models.profile.attributes.username).toEqual(
+    expect(next.models).toEqual({});
+    const selected =
+      next.subscriptions.memberProfilePublisher.actor.exposedModels.profile;
+    expect(selected).toBe(uniqueProfileV1);
+    expect(selected.attributes.username).toEqual(
       sdk.primitives.text({ unique: true }),
     );
     expect(makeAggregateSpec(next).subscriptions).toEqual({

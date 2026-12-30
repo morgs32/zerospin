@@ -511,6 +511,7 @@ function validateOwner(
       release,
       actors,
       owner.contractVersions,
+      owner.modelVersions,
     );
     if (typeof writers === 'string') {
       reject(writers);

@@ -18,8 +18,8 @@ import {
   isSelectionCommand,
   selectionCommandName,
 } from '../models/selectionInput.ts';
-import { type ISubscriptionGroups } from '../models/selectionModels.ts';
-import type { IAnyModels, IModel } from '../models/types.ts';
+import { validateOwnership } from '../models/selectionModels.ts';
+import type { IAnyModels } from '../models/types.ts';
 import { isServiceDefinition } from '../service/defineService.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
@@ -51,11 +51,11 @@ export type IServiceSubscriptions = Readonly<
   Record<string, typeof ServiceSubscriptionSchema.Type & { actor: IPublisher }>
 >;
 
-// Upgrades patch the authored models and Actors before regenerating the
-// System grants and subscribed tables of the new release.
-export const authoredDeclarations = new WeakMap<
+// Only the generated System Actor replaces an authored declaration. Keep the
+// original so an upgrade can remove a subscription without losing other grants.
+export const authoredSystemActors = new WeakMap<
   object,
-  Pick<IAnyAggregateRelease | IAnyServiceRelease, 'actors' | 'models'>
+  IAnyAggregateRelease['actors'][string] | IAnyServiceRelease['actors'][string]
 >();
 
 export function bindSubscriptions(
@@ -90,26 +90,6 @@ export function bindSubscriptions(
   );
 }
 
-export function subscriptionModels(modelsByPublisher: ISubscriptionGroups) {
-  const models: Record<string, IModel> = Object.create(null);
-  const names = new Set<string>();
-  mapValues(modelsByPublisher, (group, actor) => {
-    mapValues(group, (model, key) => {
-      if (key !== model.modelName) {
-        throw new Error(
-          `Expected a canonical exposed model for ${actor}.${key}`,
-        );
-      }
-      if (names.has(key.toLowerCase())) {
-        throw new Error(`Duplicate subscribed model ${key}`);
-      }
-      names.add(key.toLowerCase());
-      models[model.modelName] = model;
-    });
-  });
-  return models;
-}
-
 export function validateSubscriptionModels(props: {
   owned: IAnyModels;
   selected: IAnyModels;
@@ -122,17 +102,7 @@ export function validateSubscriptionModels(props: {
       throw new Error(`Subscription reserves command ${name}`);
     }
   }
-  const names = new Set(Object.keys(selected).map(name => name.toLowerCase()));
-  mapValues(owned, (model, name) => {
-    if (
-      names.has(name.toLowerCase()) ||
-      names.has(model.modelName.toLowerCase())
-    ) {
-      throw new Error(
-        `Subscribed model ${name} cannot be owned by the consuming release`,
-      );
-    }
-  });
+  const names = validateOwnership(owned, selected);
   assertNoSubscribedWrites(
     [...Object.values(contracts), ...Object.values(extensions)],
     names,
@@ -146,18 +116,13 @@ export function inheritedSelectionGrants<
   ACTOR extends { contracts: IAnyContracts },
 >(
   sources: Readonly<Record<string, SOURCE>>,
-  previous:
-    | {
-        subscriptions: Readonly<Record<string, NoInfer<SOURCE>>>;
-        actors: Readonly<Record<string, ACTOR>>;
-      }
-    | undefined,
+  previous: Readonly<Record<string, NoInfer<SOURCE>>> | undefined,
   definition: (source: SOURCE) => object,
   system: ACTOR | undefined,
+  predecessor: ACTOR | undefined,
 ) {
-  const predecessor = previous?.actors.system;
   const inherited = mapValues(sources, (source, name) => {
-    const prior = previous?.subscriptions[name];
+    const prior = previous?.[name];
     return prior?.actor === source.actor &&
       prior.version === source.version &&
       definition(source) === definition(prior)
@@ -168,9 +133,9 @@ export function inheritedSelectionGrants<
     contracts: mapKeys(inherited, (_, name) => selectionCommandName(name)),
     system:
       previous &&
-      authoredDeclarations.get(previous)?.actors.system === system &&
-      Object.keys(previous.subscriptions).length ===
-        Object.keys(sources).length &&
+      predecessor &&
+      authoredSystemActors.get(predecessor) === system &&
+      Object.keys(previous).length === Object.keys(sources).length &&
       Object.values(inherited).every(Boolean)
         ? predecessor
         : undefined,

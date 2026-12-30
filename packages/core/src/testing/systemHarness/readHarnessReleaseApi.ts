@@ -4,6 +4,7 @@ import * as Schema from 'effect/Schema';
 
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import type { IReleaseApiMethod } from '../../declaration/releaseApi.ts';
+import { resolveModels } from '../../models/selectionModels.ts';
 
 import type { IHarnessOwnerStore } from './executionTypes.ts';
 
@@ -18,7 +19,7 @@ export const readHarnessReleaseApi = Effect.fn('systemHarness.readReleaseApi')(
     const exit = store.db.transaction(tx => {
       const reader = makeContractReadDb({
         db: tx,
-        models: store.release.models,
+        ...resolveModels(store.release),
       });
       return Effect.runSyncExit(method.execute(reader, args));
     });

@@ -2,10 +2,7 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import {
-  getAggregateSessionContract,
-  getAggregateSessionModels,
-} from '../aggregateSession/executionDefinition.ts';
+import { getAggregateSessionContract } from '../aggregateSession/executionDefinition.ts';
 import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
 import { decodeAndAdaptPayload } from '../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import {
@@ -78,10 +75,10 @@ export function replayAggregateCommandTx(
       yield* Schema.decodeUnknownEffect(definition.claimsSchema)(inputClaims);
     }
     const payload = yield* decodeAndAdaptPayload(contract, { command });
-    const models = getAggregateSessionModels(definition);
+    const { models, serviceModels } = definition;
     return yield* replayOptimisticCommandTx({
       tx,
-      standaloneModels: props.standalone ? models : undefined,
+      standaloneSession: props.standalone ? definition : undefined,
       contract,
       appliedAt: stagedAt,
       evaluate: tx =>
@@ -92,7 +89,7 @@ export function replayAggregateCommandTx(
           });
           return yield* evaluatePreparedContract(
             invocation,
-            makeContractReadDb({ db: tx, models }),
+            makeContractReadDb({ db: tx, models, serviceModels }),
           );
         }),
     });

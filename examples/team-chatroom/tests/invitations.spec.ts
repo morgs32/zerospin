@@ -87,8 +87,8 @@ const refresh = {
   pushIndex: 1,
   payload: { userId: 'bob' },
 } as const;
-const teamDb = sdk.makeQueryDbVersion({ models: teamV2.models });
-const usersDb = sdk.makeQueryDbVersion({ models: usersV1.models });
+const teamDb = sdk.makeQueryDbVersion(teamV2);
+const usersDb = sdk.makeQueryDbVersion(usersV1);
 const members = {
   ...team,
   query: teamDb.findMany(membershipV1, { where: { userId: { eq: 'bob' } } }),

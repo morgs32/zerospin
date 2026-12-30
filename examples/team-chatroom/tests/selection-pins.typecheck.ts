@@ -1,3 +1,4 @@
+import { makeQueryDbVersion } from '@zerospin/sdk';
 import {
   makeSystem,
   upgradeActor,
@@ -16,6 +17,10 @@ import { profileService } from './selection/profileServiceV1.ts';
 import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 
 export function checkSubscriptionPins() {
+  expectTypeOf<keyof typeof organization.models>().toEqualTypeOf<
+    'membership' | 'message'
+  >();
+  expectTypeOf<keyof typeof directorySearchV2.models>().toEqualTypeOf<never>();
   expectTypeOf(
     organization.subscriptions.memberProfilePublisher.actor,
   ).toEqualTypeOf(memberProfilePublisherV1);
@@ -40,6 +45,13 @@ export function checkSubscriptionPins() {
     name: 'chatroom',
     // @ts-expect-error Organization needs Users even when services is omitted.
     aggregates: { organization: { releases: { 1: organization } } },
+  });
+
+  makeQueryDbVersion({
+    models: {},
+    // @ts-expect-error Browser Session bindings do not declare a release subscription.
+    aggregateModels:
+      directorySearchV1.subscriptions.directoryPublisher.actor.exposedModels,
   });
 
   const aggregates = { team: { releases: { 2: directoryTeamV2 } } };

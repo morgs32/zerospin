@@ -1,5 +1,6 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { makeZerospinError } from '@zerospin/error';
 import { genesisDispositionChainHash } from '@zerospin/system-worker/aggregateDispositionChainHash/aggregateDispositionChainHash';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
@@ -15,7 +16,7 @@ export function readPage(
   const { materializationHead } = aggregateVersionRepoDbConfig.schema;
   return readResourceChangePage(
     db,
-    release.models,
+    visibleModels(release),
     cursor,
     {
       table: materializationHead,

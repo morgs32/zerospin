@@ -5,11 +5,17 @@ import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { defineAggregate } from '@zerospin/sdk';
 import {
+  defineAggregate,
+  makeQueryDbVersion,
+  upgradeModel,
+} from '@zerospin/sdk';
+import {
+  makeAggregate,
   makeService,
   makeSystem,
   makeSystemSpec,
+  upgradeActor,
   upgradeAggregate,
   upgradeService,
 } from '@zerospin/sdk/server';
@@ -38,6 +44,7 @@ import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { exposed } from './selection/exposedProfileV1.ts';
+import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileService, users } from './selection/profileServiceV1.ts';
@@ -78,6 +85,7 @@ function openPublisher(props: {
     const db = yield* openHarnessDb(
       makeResourceDbConfig({
         models: release.models,
+        subscriptions: release.subscriptions,
         otherTables: aggregateSelectionDbConfig.tables,
       }),
     );
@@ -194,6 +202,81 @@ describe('Subscription upgrades', () => {
       }
     }),
   );
+
+  it('accepts the inherited Users branch and a repin to the same Team models', () => {
+    expect(Schema.is(SystemSpecSchema)(repinned)).toBe(true);
+  });
+
+  it('requires a rebuild for a subscribed model version change even when the shape is identical', () => {
+    const { invitationPublisher } = invitationSearchV1.subscriptions;
+    const first = makeAggregate({
+      definition: team,
+      version: 2,
+      models: { teamInvitation: teamInvitationV1 },
+      actors: { invitationPublisher: invitationPublisher.actor },
+    });
+    const teamInvitation = upgradeModel({
+      from: teamInvitationV1,
+      version: 2,
+      attributes: {},
+    });
+    const db = makeQueryDbVersion({ models: { teamInvitation } });
+    const actor = upgradeActor({
+      from: invitationPublisher.actor,
+      db,
+      exposedModels: { teamInvitation },
+      selections: { teamInvitation: db.findMany(teamInvitation) },
+    });
+    const next = upgradeAggregate({
+      rebuildFrom: first,
+      version: 3,
+      models: { teamInvitation },
+      actors: { invitationPublisher: actor },
+    });
+    const aggregates = { team: { releases: { 2: first, 3: next } } };
+    const subscriptions = {
+      invitationPublisher: { aggregate: team, version: 3, actor },
+    } as const;
+    const branch = upgradeService({
+      branchFrom: invitationSearchV1,
+      version: 2,
+      subscriptions,
+    });
+    const message =
+      'Service search@2 must bind the same model names and versions as its branchFrom predecessor';
+    expect(() =>
+      makeSystem({
+        name: 'chatroom',
+        aggregates,
+        services: {
+          search: { releases: { 1: invitationSearchV1, 2: branch } },
+        },
+      }),
+    ).toThrow(message);
+
+    const rebuilt = upgradeService({
+      rebuildFrom: invitationSearchV1,
+      version: 2,
+      subscriptions,
+    });
+    const spec = makeSystemSpec({
+      system: makeSystem({
+        name: 'chatroom',
+        aggregates,
+        services: {
+          search: { releases: { 1: invitationSearchV1, 2: rebuilt } },
+        },
+      }),
+    });
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+    const release = spec.services.search!.releases[2]!;
+    expect(release.models).toEqual({ teamInvitation: 2 });
+    Reflect.deleteProperty(release, 'rebuildFrom');
+    Object.assign(release, { branchFrom: 1 });
+    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+      message,
+    );
+  });
 
   it('requires a rebuild when a shared Service table would retain rows of another Aggregate', () => {
     expect(() =>

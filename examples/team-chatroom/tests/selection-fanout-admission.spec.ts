@@ -235,10 +235,11 @@ afterAll(() => managedRuntime.dispose());
 
 const openDelivery = Effect.gen(function* () {
   const { source, binding, store, key, registered, history } = yield* openUsers;
-  const models: IAnyModels = usersV1.models;
+  const ownedModels: IAnyModels = usersV1.models;
   const repo = yield* openSelectionStorage(
     makeResourceDbConfig({
-      models,
+      models: ownedModels,
+      subscriptions: usersV1.subscriptions,
       otherTables: serviceVersionRepoDbConfig.tables,
     }),
   );

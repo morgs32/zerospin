@@ -26,6 +26,7 @@ import {
   selectionCommandName,
   type ISelectionInput,
 } from '../../models/selectionInput.ts';
+import { resolveModels } from '../../models/selectionModels.ts';
 import { System } from '../../system/System.ts';
 import type { ISystem } from '../../system/types.ts';
 import { bindActors } from '../../systemApi/bindActors.ts';
@@ -150,7 +151,7 @@ export function makeSystemHarness(
         const store = yield* ownerStore;
         return yield* executeQuerySelection({
           db: store.db,
-          models: store.release.models,
+          ...resolveModels(store.release),
           selection: query,
         });
       }).pipe(

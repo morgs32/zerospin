@@ -239,9 +239,8 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
       const { tx, command } = props;
       const { operations, outcome, origin } = command;
       // Agent Workers receive the published evaluation without its owner
-      // executable. Only a Service selection imports Aggregate timestamps.
-      const preserveSourceTime =
-        'serviceVersion' in agent && origin === 'selection';
+      // executable. Only an imported selection supplies publisher timestamps.
+      const preserveSourceTime = origin === 'selection';
       const touched = new Map<string, Set<string>>();
       let previousIndex = -1;
       for (const output of operations) {

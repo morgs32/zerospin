@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
+import { resolveModels } from '@zerospin/core/models/selectionModels';
 import type {
   IAnyModels,
   IEncodedResourceShape,
@@ -420,15 +421,16 @@ describe('Search directory replay after repinning Team', () => {
   const registered = makeSystemSpec({ system });
   const { managedRuntime } = makeConfig({ system });
   afterAll(() => managedRuntime.dispose());
-  const models: IAnyModels = directorySearchV1.models;
+  const ownedModels: IAnyModels = directorySearchV1.models;
   const openSearch = openHarnessDb(
     makeResourceDbConfig({
-      models,
+      models: ownedModels,
+      subscriptions: directorySearchV1.subscriptions,
       otherTables: serviceVersionRepoDbConfig.tables,
     }),
   );
   const readOffers = (db: Effect.Success<typeof openSearch>) =>
-    makeContractReadDb({ db, models: directorySearchV1.models }).findMany(
+    makeContractReadDb({ db, ...resolveModels(directorySearchV1) }).findMany(
       teamInvitationV1,
       { orderBy: { id: 'asc' } },
     );

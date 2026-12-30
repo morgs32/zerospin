@@ -14,7 +14,9 @@ import type { IPredicateDependencies } from '../../models/reads/predicateDepende
 import {
   aggregateSourceModel,
   assertSelectionIdFilter,
-  type aggregateSource,
+  isSubscribed,
+  type IModelSources,
+  type subscriptionSource,
 } from '../../models/selectionModels.ts';
 import type { IAnyModels } from '../../models/types.ts';
 import {
@@ -190,7 +192,10 @@ type IFindRows<
 export interface IContractReadDb<M extends IReadModels = IReadModels> {
   readonly models: {
     readonly [K in keyof M]: Readonly<
-      Pick<M[K], 'modelName' | 'table' | (typeof aggregateSource & keyof M[K])>
+      Pick<
+        M[K],
+        'modelName' | 'table' | (typeof subscriptionSource & keyof M[K])
+      >
     >;
   };
   readonly findFirst: IFindRows<this['models'], 'first'>;
@@ -198,8 +203,8 @@ export interface IContractReadDb<M extends IReadModels = IReadModels> {
   readonly findMany: IFindRows<this['models'], 'many'>;
 }
 
-type IReadSource = {
-  storageModels: IAnyModels;
+type IReadSource = IModelSources & {
+  projected: boolean;
   dependencies?: IPredicateDependencies | undefined;
   read(
     model: IReadModel,
@@ -218,11 +223,13 @@ export function scopeContractReadDb(
   declaredModels: IReadModels,
 ): unknown {
   const models = Object.freeze({ ...declaredModels });
+  const aggregateModels = 'read' in source ? source.aggregateModels : undefined;
   const relations: Record<string, Record<string, string>> = Object.fromEntries(
     Object.keys(models).map(name => [name, {}]),
   );
   mapValues(models, (model, name) => {
     const modelName = String(name);
+    if ('read' in source && isSubscribed(source, modelName)) return;
     for (const descriptor of Object.values(model.table.shape)) {
       if (
         !isAttributeDescriptor(descriptor) ||
@@ -296,9 +303,9 @@ export function scopeContractReadDb(
           return;
         }
         if (field === 'where' && Object.hasOwn(config.table.shape, key)) {
-          if (key === 'id' && 'read' in source) {
+          if (key === 'id') {
             assertSelectionIdFilter(
-              aggregateSourceModel(source.storageModels, name),
+              aggregateSourceModel(aggregateModels, name),
               value,
             );
           }
@@ -459,9 +466,9 @@ export function scopeContractReadDb(
         // A nested projection already received decoded IDs from the owning read.
         if (!('read' in source)) return visible;
         return aggregateSelectionResult(
-          aggregateSourceModel(source.storageModels, name),
+          aggregateSourceModel(aggregateModels, name),
           visible,
-          'columns' in options || !aggregateSourceModel(declaredModels, name),
+          'columns' in options || source.projected,
         );
       });
     });
@@ -482,18 +489,26 @@ export function scopeContractReadDb(
 }
 
 /** Read the decoded relational schemas synchronously through the owning SQLite handle. */
-export function makeContractReadDb<M extends IAnyModels>(props: {
-  db: Readonly<Pick<IDb, 'query'>>;
-  models: M;
-  storageModels?: IAnyModels;
-  dependencies?: IPredicateDependencies;
-}): IContractReadDb<M> {
-  const { db, models, dependencies, storageModels = models } = props;
+export function makeContractReadDb<M extends IAnyModels>(
+  props: IModelSources & {
+    db: Readonly<Pick<IDb, 'query'>>;
+    models: M;
+    projected?: boolean;
+    dependencies?: IPredicateDependencies;
+  },
+): IContractReadDb<M> {
+  const {
+    db,
+    models,
+    dependencies,
+    aggregateModels,
+    serviceModels,
+    projected = false,
+  } = props;
 
   return scopeContractReadDb(
     {
       dependencies,
-      storageModels,
       read: (model, options, first) =>
         Effect.sync(() => {
           const query = db.query[model.modelName];
@@ -508,6 +523,9 @@ export function makeContractReadDb<M extends IAnyModels>(props: {
                 .findMany(options as Parameters<typeof query.findMany>[0])
                 .sync();
         }),
+      aggregateModels,
+      serviceModels,
+      projected,
     },
     models,
   );

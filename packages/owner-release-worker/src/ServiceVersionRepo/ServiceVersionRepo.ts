@@ -605,7 +605,7 @@ export class ServiceVersionRepo
   ): ReturnType<IServiceVersionRepo['executeServiceQuery']> {
     const prepared = prepareReleaseQuery({
       input: query,
-      models: this.#getRelease().models,
+      release: this.#getRelease(),
       code: 'service-query-execution-failed',
     });
     if (prepared._tag === 'Failure') {

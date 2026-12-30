@@ -81,6 +81,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   if (signal.aborted) return yield* Effect.interrupt;
   const config = makeResourceDbConfig({
     models: sessionDefinition.models,
+    serviceModels: sessionDefinition.serviceModels,
     projected: true,
     otherTables: aggregateSessionRepoDbConfig.tables,
   });
@@ -95,7 +96,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
       aggregateId: configuration.aggregateId,
       projection: retained?.projection,
       replica: replicaDbConfig.definition,
-      models: sessionDefinition.models,
+      sessionDefinition,
     }),
   );
   // 2 — Keep original claims stable when a renewed ticket changes the expiry.
