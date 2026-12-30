@@ -31,6 +31,7 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directory } from './selection/directoryV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
+import { teamV3 } from './selection/teamV3.ts';
 
 describe('Team invitation subscription', () => {
   const { name, version, db, selections, exposedModels } =
@@ -274,7 +275,6 @@ describe('Team invitation subscription', () => {
   );
 
   it('leaves a new Team release unsubscribed until a consumer pins it', () => {
-    const teamV3 = server.upgradeAggregate({ branchFrom: teamV2, version: 3 });
     const spec = server.makeSystemSpec({
       system: server.makeSystem({
         ...system,

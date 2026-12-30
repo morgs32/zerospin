@@ -9,12 +9,7 @@ import type {
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import {
-  makeSystem,
-  makeSystemSpec,
-  upgradeAggregate,
-  upgradeService,
-} from '@zerospin/sdk/server';
+import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -51,13 +46,15 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import { appliedAssignments } from './selection/appliedAssignments.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directorySearchV2 } from './selection/directorySearchV2.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
-import { directory } from './selection/directoryV1.ts';
+import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
+import { usersV2 } from './selection/usersV2.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
@@ -108,7 +105,6 @@ describe('Invitation selection during replay', () => {
     'refuses fresh deliveries to a release that only inherits the import for replay',
     () =>
       Effect.gen(function* () {
-        const usersV2 = upgradeService({ branchFrom: usersV1, version: 2 });
         const spec = makeSystemSpec({
           system: makeSystem({
             ...system,
@@ -217,11 +213,6 @@ describe('Invitation selection during replay', () => {
     'retains replay deltas from the first failed application and never resends a restored evaluation',
     () =>
       Effect.gen(function* () {
-        const release = upgradeAggregate({
-          rebuildFrom: teamV2,
-          version: 3,
-          actors: { directory },
-        });
         const db = yield* openTeam;
         const binding = {
           ...invitations,
@@ -229,9 +220,9 @@ describe('Invitation selection during replay', () => {
           actorName: 'directory',
           namespace: 'directory',
         };
-        yield* enrollAggregateSelectionTx(db, binding, release);
+        yield* enrollAggregateSelectionTx(db, binding, dualPublisherTeamV3);
         const search = { ...binding, serviceName: 'search' };
-        yield* enrollAggregateSelectionTx(db, search, release);
+        yield* enrollAggregateSelectionTx(db, search, dualPublisherTeamV3);
         const team = {
           aggregateName: 'team',
           aggregateVersion: 2,
@@ -239,7 +230,7 @@ describe('Invitation selection during replay', () => {
         };
         const replay = {
           key: { ...team, aggregateVersion: 3, systemId: system.name },
-          aggregateRelease: release,
+          aggregateRelease: dualPublisherTeamV3,
           commitWithRecovery: identity,
           mode: 'replay',
           retainedCommand: null,
@@ -374,15 +365,7 @@ describe('Invitation selection during replay', () => {
                 return Effect.fail({ code: 'selection-outcome-failed' });
               }
             }
-            return Effect.succeed(
-              inputs.map(({ sourceIndex }) => ({
-                binding,
-                sourceIndex,
-                destinationIndex: sourceIndex + 1,
-                id: `cmd_${sourceIndex}`,
-                applied: true,
-              })),
-            );
+            return Effect.succeed(appliedAssignments({ binding, inputs }));
           },
         });
         const failed = yield* Effect.exit(queue.catchup(search));
@@ -406,7 +389,11 @@ describe('Invitation selection during replay', () => {
         ).toEqual(pending);
 
         const restored = yield* openTeam;
-        yield* enrollAggregateSelectionTx(restored, binding, release);
+        yield* enrollAggregateSelectionTx(
+          restored,
+          binding,
+          dualPublisherTeamV3,
+        );
         const tips = restored.select().from(selections).all();
         for (const retainedCommand of [first, last]) {
           yield* materializeCommandTx(restored, {
@@ -464,10 +451,11 @@ describe('Search directory replay after repinning Team', () => {
           aggregateName: 'team',
           aggregateId: 'red',
         };
-        const openRelease = Effect.fn(function* (
-          serviceRelease: typeof directorySearchV1 | typeof directorySearchV2,
-          aggregateVersion: number,
-        ) {
+        const openRelease = Effect.fn(function* (props: {
+          serviceRelease: typeof directorySearchV1 | typeof directorySearchV2;
+          aggregateVersion: number;
+        }) {
+          const { serviceRelease, aggregateVersion } = props;
           const source = { ...team, aggregateVersion };
           const [binding] = getAggregateSelectionSubscriptions(
             registered,
@@ -482,8 +470,14 @@ describe('Search directory replay after repinning Team', () => {
             key: { ...key, serviceVersion: serviceRelease.version },
           };
         });
-        const earlier = yield* openRelease(directorySearchV1, 2);
-        const current = yield* openRelease(directorySearchV2, 3);
+        const earlier = yield* openRelease({
+          serviceRelease: directorySearchV1,
+          aggregateVersion: 2,
+        });
+        const current = yield* openRelease({
+          serviceRelease: directorySearchV2,
+          aggregateVersion: 3,
+        });
         const original = { ...offer, modelName: 'teamInvitation', version: 1 };
         const omitted = { ...original, id: 'inv_omitted' };
         const kept = { ...original, id: 'inv_saved' };

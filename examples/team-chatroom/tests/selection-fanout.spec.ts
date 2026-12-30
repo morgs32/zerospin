@@ -4,11 +4,7 @@ import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import {
-  makeSystem,
-  makeSystemSpec,
-  upgradeAggregate,
-} from '@zerospin/sdk/server';
+import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { eq } from 'drizzle-orm';
 import { Deferred, Effect, Exit, Fiber, Layer } from 'effect';
@@ -39,7 +35,8 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { directory } from './selection/directoryV1.ts';
+import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
@@ -159,11 +156,6 @@ describe('Whole Actor selection delivery', () => {
     'reopens with the original baseline, then delivers an add and a filter exit across an unrelated write',
     () =>
       Effect.gen(function* () {
-        const release = upgradeAggregate({
-          rebuildFrom: teamV2,
-          version: 3,
-          actors: { directory },
-        });
         const binding = {
           ...users,
           actorName: 'directory',
@@ -187,7 +179,7 @@ describe('Whole Actor selection delivery', () => {
         }
 
         // Enrollment sees both memberships. The invitation only matches while Bob is absent.
-        yield* enrollAggregateSelectionTx(db, binding, release);
+        yield* enrollAggregateSelectionTx(db, binding, dualPublisherTeamV3);
         for (const [aggregateIndex, commandName, contractVersion, payload] of [
           [1, 'removeTeamMember', 2, { userId: 'bob' }],
           [2, 'setTeamAdmin', 1, { userId: 'alice', admin: true }],
@@ -195,7 +187,7 @@ describe('Whole Actor selection delivery', () => {
         ] as const) {
           const result = yield* materializeCommandTx(db, {
             key: { ...source, aggregateVersion: 3 },
-            aggregateRelease: release,
+            aggregateRelease: dualPublisherTeamV3,
             mode: 'original',
             commitWithRecovery: identity,
             row: {
@@ -225,15 +217,7 @@ describe('Whole Actor selection delivery', () => {
             admitAggregateSelection: ({ inputs, binding }) => {
               batches.push(inputs);
               if (attempt === 1) return Effect.fail('lost reply');
-              return Effect.succeed(
-                inputs.map(({ sourceIndex }) => ({
-                  binding,
-                  applied: true,
-                  id: `cmd_${sourceIndex}`,
-                  sourceIndex,
-                  destinationIndex: sourceIndex + 1,
-                })),
-              );
+              return Effect.succeed(appliedAssignments({ binding, inputs }));
             },
           });
           const [subscriber] = queue.due();
@@ -244,7 +228,11 @@ describe('Whole Actor selection delivery', () => {
               value: 'lost reply',
             });
             yield* store.reopen;
-            yield* enrollAggregateSelectionTx(store.db, binding, release);
+            yield* enrollAggregateSelectionTx(
+              store.db,
+              binding,
+              dualPublisherTeamV3,
+            );
           } else {
             expect(yield* queue.catchup(binding)).toBe(3);
             expect(queue.due()).toEqual([]);

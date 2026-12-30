@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
+import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { defineAggregate } from '@zerospin/sdk';
@@ -9,7 +10,6 @@ import {
   makeService,
   makeSystem,
   makeSystemSpec,
-  upgradeAggregate,
   upgradeService,
 } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
@@ -30,6 +30,7 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import { appliedAssignments } from './selection/appliedAssignments.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directory } from './selection/directoryV1.ts';
@@ -37,23 +38,13 @@ import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { profileService, users } from './selection/profileServiceV1.ts';
 import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 import { profile } from './selection/profileV1.ts';
+import { teamV3 } from './selection/teamV3.ts';
+import { usersV2 } from './selection/usersV2.ts';
+import { usersV3 } from './selection/usersV3.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const original = makeSystemSpec({ system });
-const teamV3 = upgradeAggregate({ branchFrom: teamV2, version: 3 });
-const usersV2 = upgradeService({ branchFrom: usersV1, version: 2 });
-const usersV3 = upgradeService({
-  branchFrom: usersV2,
-  version: 3,
-  subscriptions: {
-    teamInvitations: {
-      aggregate: team,
-      version: 3,
-      actor: teamV3.actors.invitationPublisher,
-    },
-  },
-});
 const aggregates = {
   ...system.aggregates,
   team: { releases: { 1: teamV1, 2: teamV2, 3: teamV3 } },
@@ -73,9 +64,11 @@ const repinned = makeSystemSpec({
   }),
 });
 
-const disconnected = new Error('lost catch-up reply');
-
-function openPublisher(release: IAnyAggregateRelease) {
+function openPublisher(props: {
+  release: IAnyAggregateRelease;
+  afterCatchup: () => never;
+}) {
+  const { release, afterCatchup } = props;
   return Effect.gen(function* () {
     const db = yield* openHarnessDb(
       makeResourceDbConfig({
@@ -84,23 +77,17 @@ function openPublisher(release: IAnyAggregateRelease) {
       }),
     );
     const { recoveryRegistry } = yield* openSelectionAlarms;
-    const baselines: ISelectionBinding[] = [];
+    const baselines: {
+      binding: ISelectionBinding;
+      inputs: readonly ISelectionInput[];
+    }[] = [];
     const publisher = { registered: original, baselines };
     const queue = makeSelectionFanoutQueue({
       db,
       recoveryRegistry,
-      admitAggregateSelection: ({ binding, inputs }) => {
-        expect(inputs).toMatchObject([{ _tag: 'Initial', sourceIndex: 0 }]);
-        baselines.push(binding);
-        return Effect.succeed([
-          {
-            binding,
-            sourceIndex: 0,
-            applied: true,
-            id: 'cmd_initial',
-            destinationIndex: 1,
-          },
-        ]);
+      admitAggregateSelection: delivery => {
+        baselines.push(delivery);
+        return Effect.succeed(appliedAssignments(delivery));
       },
     });
     const routing: Pick<
@@ -126,8 +113,7 @@ function openPublisher(release: IAnyAggregateRelease) {
       },
       async catchupAggregateSelection(_, { binding }) {
         await Effect.runPromise(queue.catchup(binding));
-        // The next deployment must reuse the acknowledged stream after a lost reply.
-        throw disconnected;
+        return afterCatchup();
       },
     };
     Object.assign(env, { ZEROSPIN_HOSTED_INSTANCE_ROUTING: routing });
@@ -166,7 +152,14 @@ describe('Subscription upgrades', () => {
           actorVersion: 1,
           namespace: 'teamInvitations',
         };
-        const publisher = yield* openPublisher(release);
+        const disconnected = new Error('lost catch-up reply');
+        const publisher = yield* openPublisher({
+          release,
+          afterCatchup() {
+            // The next deployment must reuse the stream acknowledged before reply loss.
+            throw disconnected;
+          },
+        });
         for (const catalog of catalogs) {
           publisher.registered = catalog;
           if (release === teamV3 && catalog === inherited) {
@@ -180,7 +173,18 @@ describe('Subscription upgrades', () => {
           expect(Exit.findDefect(result)).toMatchObject({
             success: disconnected,
           });
-          expect(publisher.baselines).toEqual([binding]);
+          expect(publisher.baselines).toEqual([
+            {
+              binding,
+              inputs: [
+                {
+                  _tag: 'Initial',
+                  sourceIndex: 0,
+                  changes: { upserted: [], deleted: [] },
+                },
+              ],
+            },
+          ]);
         }
       }
     }),
