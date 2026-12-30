@@ -108,6 +108,7 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 import { reservations as readerReservationsV1 } from '../service-materialization/reservationsV1.ts';
 import { reservationsV2 as readerReservationsV2 } from '../service-materialization/reservationsV2.ts';
+import { system as chatroom } from '../team-chatroom-http/system.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { readRepoStorage } from './readRepoStorage.ts';
@@ -4152,6 +4153,38 @@ it('inspects a fresh bootstrap without provisioning it before acceptance', async
     expect(
       storage.sql.exec('SELECT hash FROM acceptedSystemSpecs').toArray(),
     ).toEqual(catalog);
+  });
+});
+
+it('rejects a retained Team subscription without publisher opt-in before writing', async () => {
+  const repo = exports.SystemRepo.getByName('system');
+  const candidate = makeSystemSpec({ system: chatroom });
+  const retained = structuredClone(candidate);
+  const publisher =
+    retained.aggregates.team?.actorVersions.invitationPublisher?.[1];
+  if (!publisher) throw new Error('Missing invitationPublisher@1');
+  Reflect.deleteProperty(publisher, 'subscribable');
+  const hash = hashSystemSpec(retained);
+
+  await repo.awaitStartup();
+  await runInDurableObject(repo, async (systemRepo, { storage }) => {
+    expect((await systemRepo.preflightDeployment(candidate)).result._tag).toBe(
+      'Success',
+    );
+    storage.sql.exec(
+      'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
+      hash,
+      JSON.stringify({ ...retained, hash }),
+      '[]',
+    );
+    const before = readPreflightState(storage);
+    expect(
+      (await systemRepo.preflightDeployment(candidate)).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-invalid' },
+    });
+    expect(readPreflightState(storage)).toEqual(before);
   });
 });
 
