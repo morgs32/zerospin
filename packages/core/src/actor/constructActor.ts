@@ -187,6 +187,7 @@ function captureActor(props: {
 }) {
   const { actor, decoded, previous, address, makeClaims } = props;
   const { name, contracts, deprecated } = actor;
+  if (name === 'system') throw new Error('Reserved Actor name system');
   assertOrdinaryContracts(contracts, `Actor ${name}`);
   assertOrdinaryContracts(deprecated.contracts, `Deprecated Actor ${name}`);
   const {
@@ -236,20 +237,6 @@ function captureActor(props: {
   ) {
     if (!isBackgroundActor(captured)) {
       throw new Error('Subscription requires a read-only Actor');
-    }
-    return captured;
-  }
-  if (name === 'system') {
-    if (
-      authentication ||
-      session ||
-      authorize ||
-      decoded.accessSchema ||
-      decoded.aggregateApis
-    ) {
-      throw new Error(
-        'System Actor cannot declare authentication, authorization or a Session',
-      );
     }
     return captured;
   }

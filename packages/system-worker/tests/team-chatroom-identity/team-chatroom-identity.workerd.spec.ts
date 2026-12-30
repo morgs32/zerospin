@@ -329,7 +329,7 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
   const send = moderator.sendMessage(directInput);
   expect(fetch).not.toHaveBeenCalled();
   const joined = await Effect.runPromise(
-    team.actors.system().addTeamMember({ userId: directIdentity.userId }),
+    team.addTeamMember({ userId: directIdentity.userId }),
   );
   expect(joined._tag).toBe('Success');
   const outcome = await Effect.runPromise(send);
@@ -559,10 +559,8 @@ it('refuses an open under backpressure and creates one welcome across concurrent
   const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
   if (result._tag === 'Failure') expect.fail(result.failure.message);
   const welcome = {
-    kind: 'actor',
+    kind: 'system',
     origin: 'system',
-    actorName: 'system',
-    actorVersion: 2,
     commandName: 'sendMessage',
     outcome: { _tag: 'Success' },
   };
@@ -619,10 +617,8 @@ it('refuses to open when the welcome conflicts with an existing message', async 
     _tag: 'Success',
     success: {
       commandName: 'sendMessage',
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 2,
       operations: [],
       outcome: {
         _tag: 'Failure',
@@ -989,7 +985,7 @@ it('binds Session and direct Team senders and copies only from the verified owne
       .sendMessage({ ...content, messageId: 'msg_credential' }),
   );
   const systemOutcome = await Effect.runPromise(
-    trusted.actors.system().sendMessage({
+    trusted.sendMessage({
       ...content,
       messageId: 'msg_system',
       senderUserId: 'user_alice',
@@ -1058,16 +1054,20 @@ it('binds Session and direct Team senders and copies only from the verified owne
     ['msg_bob', 'user_bob', 'moderator', 'session'],
     ['msg_trusted', 'user_alice', 'member', 'direct'],
     ['msg_credential', 'user_bob', 'moderator', 'direct'],
-    ['msg_system', 'user_alice', 'system', 'system'],
+    ['msg_system', 'user_alice', undefined, 'system'],
   ] as const) {
     const attachmentId = `mat_${messageId}-0`;
     const expected = JSON.parse(stagedPayloads[senderUserId]);
     const send = sends.find(
       row => JSON.parse(row.payload!).messageId === messageId,
     );
+    if (!send) expect.fail(`Missing evaluation for ${messageId}`);
+    const provenance =
+      actorName === undefined
+        ? { kind: 'system', origin }
+        : { kind: 'actor', actorName, origin };
     expect(send).toMatchObject({
-      actorName,
-      origin,
+      ...provenance,
       contractVersion: 2,
       outcome: { _tag: 'Success' },
       operations: [
@@ -1076,9 +1076,24 @@ it('binds Session and direct Team senders and copies only from the verified owne
         { operationName: 'external' },
       ],
     });
-    expect(JSON.parse(send!.payload!)).toEqual({ ...expected, messageId });
+    const { result: admission } = await chain.getAggregateCommand({
+      aggregateIndex: send.aggregateIndex,
+    });
+    if (admission._tag === 'Failure') expect.fail(admission.failure.message);
+    expect(admission.success).toMatchObject({
+      ...provenance,
+      id: send.id,
+      payload: send.payload,
+    });
+    expect(JSON.parse(send.payload!)).toEqual({ ...expected, messageId });
     if (origin !== 'session') expect(send).not.toHaveProperty('nodeId');
-    if (origin !== 'system') {
+    if (origin === 'system') {
+      for (const command of [send, admission.success]) {
+        expect(command).not.toHaveProperty('actorName');
+        expect(command).not.toHaveProperty('actorVersion');
+        expect(command).not.toHaveProperty('claims');
+      }
+    } else {
       expect(send).toMatchObject({
         claims: { identity: { userId: senderUserId } },
       });
@@ -1210,10 +1225,8 @@ it('renews moderator access without provisioning again or moving the expired pus
   const welcome = await sends();
   expect(welcome).toMatchObject([
     {
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 2,
       outcome: { _tag: 'Success' },
     },
   ]);
@@ -1393,7 +1406,7 @@ it('renews moderator access without provisioning again or moving the expired pus
   ]);
   // Duplicate welcomes leave one message row. Count the System commands themselves.
   const provisioning = afterRenewal.filter(
-    row => row.kind === 'actor' && row.origin === 'system',
+    row => row.kind === 'system' && row.origin === 'system',
   );
   expect(
     provisioning,

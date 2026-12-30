@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
+import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   makeAggregate,
@@ -337,16 +338,7 @@ describe('makeIdentity', () => {
       definition: { name: 'team' },
       version: 2,
       contracts: { send },
-      actors: {
-        member,
-        system: makeActor({
-          definition: defineAggregateActor({ name: 'system' }),
-          version: 7,
-          db: member.db,
-          selections: {},
-          contracts: { send },
-        }),
-      },
+      actors: { member },
     });
     const system = makeSystem({
       name: 'chat',
@@ -369,13 +361,7 @@ describe('makeIdentity', () => {
     });
     expect(actor?.authentication?.identity?.chatUserId?.kind).toBe('text');
     expect(local.actors.member).toEqual(actor);
-    expect(local.actors.system).toMatchObject({
-      name: 'system',
-      version: 7,
-      contracts: { send: 2 },
-    });
-    expect(local.actors.system).not.toHaveProperty('session');
-    expect(local.actors.system).not.toHaveProperty('authentication');
+    expect(Object.keys(local.actors)).toEqual(['member']);
     assert('aggregate' in local);
     expect(local.aggregate.trustedContracts).toEqual({ send: 2 });
     expect(projected.aggregates.team?.releases[2]?.trustedContracts).toEqual({
@@ -400,8 +386,8 @@ describe('makeIdentity', () => {
     Reflect.deleteProperty(incomplete.actors, 'member');
     expect(Schema.is(ReleaseSpecSchema)(incomplete)).toBe(false);
     const illegal = structuredClone(release);
-    Object.assign(illegal.actors.system!, {
-      authentication: local.actors.member!.authentication,
+    Object.assign(illegal.actors, {
+      system: { ...actor, name: 'system' },
     });
     expect(Schema.is(ReleaseSpecSchema)(illegal)).toBe(false);
     const incompatible = JSON.parse(JSON.stringify(spec));
@@ -461,22 +447,53 @@ describe('makeIdentity', () => {
     ).toThrow('identity');
   });
 
-  it.each([
-    { authentication: member.authentication },
-    { session: {} },
-    { authorize: () => Effect.void },
-  ])('rejects System Actor policy facts %o', facts => {
-    const props = {
-      definition: defineServiceActor({ name: 'system' }),
-      version: 1,
-      db: member.db,
-      selections: {},
-      ...facts,
-    };
-    expect(() => Reflect.apply(makeActor, undefined, [props])).toThrow(
-      'System Actor cannot declare',
-    );
+  it('reserves system as an Actor name', () => {
+    expect(() =>
+      makeActor({
+        // @ts-expect-error System commands do not have an Actor definition.
+        definition: defineServiceActor({ name: 'system' }),
+        version: 1,
+        db: member.db,
+        selections: {},
+        authentication: member.authentication,
+      }),
+    ).toThrow('Reserved Actor name system');
   });
+
+  it.effect('requires an explicit trusted grant for initialization', () =>
+    Effect.gen(function* () {
+      const actorOnly = makeAggregate({
+        definition: { name: 'team' },
+        version: 1,
+        actors: { member },
+      });
+      const trusted = upgradeAggregate({
+        branchFrom: actorOnly,
+        version: 2,
+        contracts: { send },
+      });
+      const unchanged = upgradeAggregate({ branchFrom: trusted, version: 3 });
+      const requested = {
+        commandName: 'send',
+        contractVersion: 2,
+        payload: { sender: 'initializer', body: 'hello' },
+      };
+      const denied = yield* Effect.flip(
+        resolveInitializationCommand({ release: actorOnly, requested }),
+      );
+      expect(denied.code).toBe('authorization-command-invalid');
+      const resolved = yield* resolveInitializationCommand({
+        release: unchanged,
+        requested,
+      });
+      expect(resolved.command).toEqual({
+        ...requested,
+        kind: 'system',
+        origin: 'system',
+      });
+      expect(resolved.contract).toBe(send);
+    }),
+  );
 
   it('keeps canonical queries when narrowing exposure and accepts literal lists starting with identity', () => {
     const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
@@ -773,12 +790,13 @@ describe('makeIdentity', () => {
   });
 
   it.effect(
-    'passes the renamed sender into the harness without allowing overrides',
+    'uses the supplied trusted sender and enforces the verified Session sender',
     () =>
       Effect.gen(function* () {
         const team = makeAggregate({
           definition: { name: 'team' },
           version: 2,
+          contracts: { send },
           actors: { member },
         });
         const system = makeSystem({
@@ -797,6 +815,10 @@ describe('makeIdentity', () => {
           contracts: { send },
         });
         const harness = yield* makeSystemHarness({ system });
+        const trusted = yield* harness.systemApi
+          .getAggregateApi(team, 'red')
+          .send({ sender: 'trusted', body: 'hello' });
+        expect(trusted).toMatchObject({ _tag: 'Success', success: 'trusted' });
         const session = yield* harness.openAggregateSession({
           definition,
           aggregateId: 'red',

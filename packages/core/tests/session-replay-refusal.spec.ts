@@ -18,6 +18,7 @@ import * as Exit from 'effect/Exit';
 import * as Option from 'effect/Option';
 import { vi } from 'vitest';
 
+import { authorV1 } from './fixtures/recovery/authorV1.ts';
 import { counterV1 } from './fixtures/recovery/counter.ts';
 import {
   first,
@@ -34,7 +35,6 @@ import {
   cleanupDefect,
   editWithDefectV1,
 } from './fixtures/recovery/editWithDefectV1.ts';
-import { mailboxSystemV1 } from './fixtures/recovery/mailboxSystemV1.ts';
 import { mailboxV1 } from './fixtures/recovery/mailboxV1.ts';
 import { openDraftReplica } from './fixtures/recovery/openDraftReplica.ts';
 
@@ -164,10 +164,9 @@ describe('Expected replay refusal preserves pending originals', () => {
         yield* harness.push({
           ...address,
           id: 'cmd_folder',
-          kind: 'actor',
+          kind: 'system',
           origin: 'system',
-          actorName: 'system',
-          actorVersion: 1,
+
           commandName: 'createFolder',
           contractVersion: 1,
           payload: { id: 'fld_bob', ownerId: 'bob' },
@@ -201,7 +200,7 @@ describe('Expected replay refusal preserves pending originals', () => {
         expect(failure.code).toBe('operation-row-not-found');
         const drafts = yield* harness.systemApi.executeAggregateQuery({
           ...address,
-          query: mailboxSystemV1.db.findMany(draftV1),
+          query: authorV1.db.findMany(draftV1),
         });
         expect(drafts).toEqual([]);
 

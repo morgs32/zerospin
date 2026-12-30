@@ -78,19 +78,20 @@ A Session guard failure before recording work creates no continuation.
 
 ## Trusted direct execution
 
-In a trusted backend, bind the exact release and select a granted Actor locally.
+In a trusted backend, bind the exact release. Call its trusted `contracts`
+directly or select an authenticated Actor for one of that Actor’s grants.
 
 ```ts
 import { makeSystemApi } from '@zerospin/sdk/server';
 
 const api = makeSystemApi({ url, secretKey });
 const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
-const create = marketplace.actors.system().createProduct(product);
+const create = marketplace.createProduct(product);
 const team = api.getAggregateApi(teamV2, teamId);
 const send = team.actors.member({ identity, claims }).sendMessage(input);
 ```
 
-Run each Effect once. The System Actor requires the full payload. For an
+Run each Effect once. A trusted command requires the full payload. For an
 authenticated Actor, supply trusted identity, exact claims and optional
 `expiresAt`. Omit all identity-bound payload fields. `SystemApi` supplies those
 fields. The addressed release enforces access and guards without verifying

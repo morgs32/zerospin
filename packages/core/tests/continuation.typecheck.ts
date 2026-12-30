@@ -326,10 +326,15 @@ export function continuationCommandExamples() {
     contracts: { finish },
   });
   makeActor({
-    definition: defineAggregateActor({ name: 'system' }),
+    definition: defineAggregateActor({ name: 'operator' }),
     version: 1,
     db: makeQueryDbVersion({ models: {} }),
     selections: {},
+    authentication: {
+      identity: makeIdentity({ userId: primitives.text() }),
+      credentialsSchema: Schema.String,
+      authenticate: () => Effect.die('unused'),
+    },
     // @ts-expect-error A continuation cannot be granted to an Actor.
     contracts: { finish },
   });

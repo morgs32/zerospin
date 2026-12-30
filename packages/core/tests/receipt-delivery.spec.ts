@@ -80,9 +80,7 @@ const system = makeSystem({
 });
 const systemCall = {
   ...address,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
   contractVersion: 1,
 } as const;
@@ -158,8 +156,9 @@ describe('Receipt delivery', () => {
       const harness = yield* makeSystemHarness({
         system,
         layer: api => {
-          const actor = api.getServiceApi(release).actors.system();
-          expect(actor).not.toHaveProperty('recordReceiptDelivery');
+          expect(api.getServiceApi(release)).not.toHaveProperty(
+            'recordReceiptDelivery',
+          );
           return Layer.succeed(ReceiptDelivery, deliver);
         },
       });
@@ -246,7 +245,7 @@ describe('Receipt delivery', () => {
           layer: Layer.succeed(ReceiptDelivery, () =>
             Effect.die('Unexpected provider call'),
           ),
-          actors: { system: release.actors.system },
+          contracts: release.contracts,
           external: { sendExternalReceipt: sendExternalReceiptV1 },
           extensions: { requestReceipt: copy },
         });
@@ -260,15 +259,8 @@ describe('Receipt delivery', () => {
           definition: defineService({ name: 'other' }),
           version: 1,
           models: {},
-          actors: {
-            system: makeActor({
-              definition: defineServiceActor({ name: 'system' }),
-              version: 1,
-              db: makeQueryDbVersion({ models: {} }),
-              selections: {},
-              contracts: { ping },
-            }),
-          },
+          contracts: { ping },
+          actors: {},
         });
         const system = makeSystem({
           ...receiptsSystem,
@@ -354,7 +346,7 @@ describe('Receipt delivery', () => {
         id = 'cmd_direct',
         expected = {
           code: 'system-harness-command-forbidden',
-          message: `No actor grant for ${commandName}@1`,
+          message: `No system grant for ${commandName}@1`,
         },
       } = row;
       const command = {
@@ -374,42 +366,32 @@ describe('Receipt delivery', () => {
   const spec = makeSystemSpec({ system });
   const decode = Schema.decodeUnknownSync(SystemSpecSchema);
   it('preserves exact grant identities and portable versions', () => {
-    expect(release.actors.system.contracts.requestReceipt).toBe(
-      requestReceiptV1,
-    );
+    expect(release.contracts.requestReceipt).toBe(requestReceiptV1);
     expect(release.external.sendExternalReceipt).toBe(sendExternalReceiptV1);
-    expect(release.contracts).toEqual({});
     const portable = spec.services.receipts!.releases[1]!;
-    expect(spec.services.receipts!.actorVersions.system![1]!.contracts).toEqual(
-      { requestReceipt: 1 },
-    );
+    expect(portable.actors).toEqual({});
     expect(portable.external).toEqual({ sendExternalReceipt: 1 });
-    expect(portable.trustedContracts).toEqual({});
+    expect(portable.trustedContracts).toEqual({ requestReceipt: 1 });
   });
 
-  it('requires the portable System grant registry', () => {
-    const invalid = structuredClone(spec);
-    Reflect.deleteProperty(invalid.services.receipts!.actorVersions, 'system');
-    expect(() => decode(invalid)).toThrow(/system/);
-  });
-
-  const systemKind = 'Invalid Actor contract version';
+  const ordinary =
+    'Trusted contract grant requires an ordinary invocation contract';
+  const exact = 'Trusted contract grant must match its exact release binding';
   const externalKind =
     'External grant contract has incompatible contract metadata';
-  const bound = 'Invalid Actor contract version';
   const required = 'External operation must match the owner external grant';
   it.each([
     [
       'external System grant',
-      { system: { sendExternalReceipt: 1 } },
-      systemKind,
+      { trustedContracts: { sendExternalReceipt: 1 } },
+      ordinary,
     ],
     [
       'direct continuation',
-      { system: { recordReceiptDelivery: 1 } },
-      systemKind,
+      { trustedContracts: { recordReceiptDelivery: 1 } },
+      ordinary,
     ],
-    ['wrong version', { system: { requestReceipt: 2 } }, bound],
+    ['wrong version', { trustedContracts: { requestReceipt: 2 } }, exact],
     [
       'ordinary external grant',
       { external: { requestReceipt: 1 } },
@@ -420,13 +402,7 @@ describe('Receipt delivery', () => {
     'refuses portable metadata with %s',
     (_issue, changed, message) => {
       const invalid = structuredClone(spec);
-      if ('system' in changed) {
-        Object.assign(invalid.services.receipts!.actorVersions.system![1]!, {
-          contracts: changed.system,
-        });
-      } else {
-        Object.assign(invalid.services.receipts!.releases[1]!, changed);
-      }
+      Object.assign(invalid.services.receipts!.releases[1]!, changed);
       expect(() => decode(invalid)).toThrow(message);
     },
   );
@@ -456,15 +432,8 @@ describe('Service contract evaluation', () => {
         definition: receiptsService,
         version: 1,
         models: {},
-        actors: {
-          system: makeActor({
-            definition: defineServiceActor({ name: 'system' }),
-            version: 1,
-            db: makeQueryDbVersion({ models: {} }),
-            selections: {},
-            contracts: { readNative: contract },
-          }),
-        },
+        contracts: { readNative: contract },
+        actors: {},
       });
       const system = makeSystem({
         ...receiptsSystem,
@@ -842,15 +811,8 @@ describe('Exact command destination registration', () => {
   const props = {
     version: 1,
     models: {},
-    actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts,
-      }),
-    },
+    contracts,
+    actors: {},
   } as const;
   const other = makeContract({
     definition: defineServiceContract('child'),
@@ -858,28 +820,44 @@ describe('Exact command destination registration', () => {
     payload: {},
   });
   const mismatch =
-    'Command operation receipts@1.child@1 must reference its exact ordinary contract System grant in this System';
+    'Command operation receipts@1.child@1 must reference its exact trusted release contract in this System';
+
+  const operator = {
+    definition: defineServiceActor({ name: 'operator' }),
+    version: 1,
+    db: makeQueryDbVersion({ models: {} }),
+    selections: {},
+    authentication: {
+      identity: makeIdentity({ userId: primitives.text() }),
+      credentialsSchema: Schema.String,
+      authenticate: () => Effect.die('unused'),
+    },
+  };
 
   it('coalesces identical grants on the same command owner', () => {
-    const release = makeService({ definition: owner, ...props, contracts });
-    expect(release.contracts.child).toBe(release.actors.system.contracts.child);
+    const release = makeService({
+      definition: owner,
+      ...props,
+      actors: { operator: makeActor({ ...operator, contracts: { child } }) },
+    });
+    expect(release.contracts.child).toBe(
+      release.actors.operator.contracts.child,
+    );
     const services = { receipts: { releases: { 1: release } } };
     expect(() => makeSystem({ ...receiptsSystem, services })).not.toThrow();
   });
 
   const lookalike = {
     ...props,
+    contracts: { source, child: other },
+    actors: {},
+  };
+  const conflict = {
+    ...props,
     actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { source, child: other },
-      }),
+      operator: makeActor({ ...operator, contracts: { child: other } }),
     },
   };
-  const conflict = { ...props, contracts: { child: other } };
   it.each([
     [
       'lookalike owner',

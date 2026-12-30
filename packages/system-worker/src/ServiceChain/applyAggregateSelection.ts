@@ -23,7 +23,7 @@ export const applyAggregateSelection = Effect.fn(
   props: Parameters<typeof admitAggregateSelection>[0] &
     Pick<Parameters<typeof executeCommand>[0], 'executeCommandOutbox'>,
 ) {
-  const { db, key, executeCommandOutbox, delivery, registered } = props;
+  const { db, key, executeCommandOutbox, delivery } = props;
   const assignment = yield* admitAggregateSelection(props);
   const command = yield* executeCommand({
     db,
@@ -32,17 +32,12 @@ export const applyAggregateSelection = Effect.fn(
     executeCommandOutbox,
   }).pipe(Effect.mapError(selectionOutcomeError));
   const { binding } = assignment;
-  const { input, actorVersion } = yield* verifySelectionOnService({
+  const input = yield* verifySelectionOnService({
     binding,
     assignment,
     command,
   });
-  const release =
-    registered.services[binding.serviceName]?.releases[binding.serviceVersion];
-  if (
-    !isEqual(input, delivery.input) ||
-    actorVersion !== release?.actors.system
-  ) {
+  if (!isEqual(input, delivery.input)) {
     return yield* makeZerospinError('selection-outcome-mismatch');
   }
   return { ...assignment, applied: true as const };

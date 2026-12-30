@@ -31,6 +31,7 @@ import type {
 import { validateAggregateCommand } from '../../contracts/validateAggregateCommand.ts';
 import { validateServiceCommand } from '../../contracts/validateServiceCommand.ts';
 import { executionContracts } from '../../declaration/executionContracts.ts';
+import { isTrustedCommandName } from '../../declaration/trustedCommandName.ts';
 import { validateContractModels } from '../../declaration/validateActorContracts.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
@@ -114,7 +115,7 @@ export const resolveHarnessPrincipal = Effect.fn(
   }
   if (
     isSelectionCommand(command.commandName) !==
-    (command.kind === 'actor' && command.origin === 'selection')
+    (command.kind === 'system' && command.origin === 'selection')
   ) {
     return yield* forbidden();
   }
@@ -136,17 +137,16 @@ export const resolveHarnessPrincipal = Effect.fn(
     ) {
       return yield* forbidden();
     }
-  } else if (command.kind === 'actor') {
-    const actor = store.release.actors.system;
-    if (
-      command.actorName !== 'system' ||
-      actor?.version !== command.actorVersion ||
-      actor.contracts[command.commandName] !== contract ||
-      !isOrdinaryContract(contract)
-    ) {
-      return yield* forbidden();
-    }
-    return { actor, claims: undefined, contract };
+  } else if (command.kind === 'system') {
+    const granted =
+      command.origin === 'selection'
+        ? framework &&
+          store.release.selectionContracts[command.commandName] === contract
+        : Object.hasOwn(store.release.contracts, command.commandName) &&
+          store.release.contracts[command.commandName] === contract &&
+          isTrustedCommandName(command.commandName) &&
+          isOrdinaryContract(contract);
+    if (!granted) return yield* forbidden();
   } else if (!framework || contract.continues === undefined) {
     return yield* forbidden();
   }

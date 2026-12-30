@@ -19,6 +19,7 @@ import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 import { prepareCommandOperation } from '@zerospin/core/contracts/prepareCommandOperation';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -458,10 +459,9 @@ describe('Private continuations', () => {
         for (const receiptId of ['rcp_late', 'rcp_next']) {
           yield* harness.push({
             ...address,
-            kind: 'actor',
+            kind: 'system',
             origin: 'system',
-            actorName: 'system',
-            actorVersion: 1,
+
             commandName: 'requestReceipt',
             contractVersion: 1,
             id: `cmd_${receiptId}`,
@@ -602,10 +602,15 @@ describe('Private continuations', () => {
         expect(() =>
           Reflect.apply(makeActor, undefined, [
             {
-              definition: defineServiceActor({ name: 'system' }),
+              definition: defineServiceActor({ name: 'operator' }),
               version: 1,
               db: makeQueryDbVersion({ models: {} }),
               selections: {},
+              authentication: {
+                identity: makeIdentity({ userId: primitives.text() }),
+                credentialsSchema: Schema.String,
+                authenticate: () => Effect.die('unused'),
+              },
               contracts: { finish },
             },
           ]),
@@ -771,10 +776,8 @@ describe('Private continuations', () => {
         });
         const forged = {
           ...command,
-          kind: 'actor',
+          kind: 'system',
           origin: 'system',
-          actorName: 'system',
-          actorVersion: 1,
         } as const;
         const rejected = yield* Effect.flip(
           finish.evaluate({ command: forged, db }),

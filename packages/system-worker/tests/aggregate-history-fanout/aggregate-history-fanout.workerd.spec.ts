@@ -407,9 +407,8 @@ it('executes a system Aggregate command without enrolling a synchronized view', 
     command: {
       ...receive,
       aggregateId,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
+
       origin: 'system',
     },
   });
@@ -424,7 +423,8 @@ it('executes a system Aggregate command without enrolling a synchronized view', 
     .toMatchObject({
       _tag: 'Success',
       success: {
-        actorName: 'system',
+        kind: 'system',
+        origin: 'system',
         outcome: { _tag: 'Success' },
       },
     });
@@ -462,9 +462,8 @@ it('replays an Aggregate command and keeps the first socket push private from a 
     const admitted = await source.admitDirectCommand({
       command: {
         ...command,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
+
         origin: 'system',
       },
     });
@@ -693,9 +692,7 @@ it.each([
       ...('payload' in changed
         ? {}
         : {
-            kind: 'actor' as const,
-            actorName: 'system' as const,
-            actorVersion: 1,
+            kind: 'system' as const,
             origin: 'system' as const,
           }),
       id: 'cmd_retry',
@@ -723,9 +720,8 @@ it('recovers a delivered Aggregate original after a lost acknowledgement without
   // This subscriber receives the full pending input even if AggregateChain cannot supply it again.
   const command: IAdmittedAggregateCommand = {
     ...receive,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
+    kind: 'system',
+
     origin: 'system',
     id: 'cmd_retry',
     aggregateId: 'acc_retry',
@@ -1118,9 +1114,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
 
 const systemInput = {
   ...receive,
-  kind: 'actor' as const,
-  actorName: 'system' as const,
-  actorVersion: 1,
+  kind: 'system' as const,
   origin: 'system' as const,
   operations: [],
 };
@@ -1312,10 +1306,8 @@ it('recovers only the phone pushes after compaction across full Archives', async
     command: {
       ...receive,
       aggregateId,
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
     },
   });
   expect(unrelated.result._tag).toBe('Success');

@@ -21,7 +21,7 @@ apply its model-data invariant throughout this task.
 Before choosing a mechanism, distinguish an ordinary command in another owner,
 a provider request, and observation of existing domain facts. Use
 `makeCommandOperation` for an ordinary command granted by the destination
-release's `actors.system.contracts`. Inspect Session selections and
+release’s `contracts`. Inspect Session selections and
 queries for the facts consumers need. Browser reads stay within authenticated
 service sessions and their selected local rows. Private backend observations use
 the named `queries` methods on a release bound through `makeSystemApi`. Recording a command does not return the destination's retained
@@ -33,7 +33,7 @@ behaviors only when their separate lifetime and coordination fit the requirement
 Separate provider effects, private material and observable domain results.
 External implementations are registered only in the originating release's `external` map. Actor and System grants may reuse the same ordinary contract release.
 Agent schedules reference Agent-only contracts. Command operations require an
-explicit destination `actors.system` grant.
+explicit grant in the destination release’s `contracts`.
 
 A continuation retains the complete outgoing payload and settlement. Keep
 credentials out of both. For a provider write, use a stable business key and a
@@ -52,7 +52,7 @@ state only for a domain need, such as reconciling an uncertain payment.
    Guards receive no operation methods, and reads do not see model changes
    recorded earlier in the batch. Derive command payloads from validated input
    and permitted current reads. A recorded command runs through
-   the exact destination release’s `system` Actor grant, selections and guards.
+   the exact destination release’s trusted grant and contract.
    Use an authorized server-only extension for additional canonical work.
 3. Record an ordinary destination command with browser-safe
    `makeCommandOperation({ destination: { service: ownerDefinition, version: 1 }, contract })`.
@@ -64,8 +64,8 @@ state only for a domain need, such as reconciling an uncertain payment.
    Matching portable names confer no execution authority. Application code never
    supplies destination command IDs, kind or transport. The source Chain
    retries the frozen input at the same source position until the destination
-   settles that exact operation. The destination Chain assigns `kind: 'actor'`,
-   `origin: 'recorded'` and the exact System Actor version. It recovers a prior
+   settles that exact operation. The destination Chain assigns `kind: 'system'`
+   and `origin: 'recorded'`. It recovers a prior
    assignment before checking fresh grants. Match the ID, index, producer,
    operation and payload against the destination's original evaluation.
 4. Treat a refusal as definitive only when the destination proves it for

@@ -18,7 +18,7 @@ import { makeSystemApi } from '@zerospin/sdk/server';
 
 const api = makeSystemApi({ url, secretKey });
 const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
-const outcome = yield* marketplace.actors.system().createProduct({
+const outcome = yield* marketplace.createProduct({
   id: 'prd_one',
   name: 'T-shirt',
   description: 'Classic cotton tee',
@@ -104,7 +104,7 @@ the same request before deciding whether another attempt is safe.
 
 A sending Service asks `reservations@2` to confirm a reservation. It
 records the reply in its own `confirmationV1` model. The destination grants
-`confirmReservation` through `actors.system.contracts`. Use the exact Service
+`confirmReservation` in the release’s `contracts`. Use the exact Service
 definition and contract object from that release.
 
 The [Chain delivery fixture](https://github.com/morgs32/zerospin/blob/main/packages/system-worker/tests/chain-command-delivery/completeReservationV1.ts)

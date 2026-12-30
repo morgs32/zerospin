@@ -10,18 +10,19 @@ import {
   isSubscriptionActor,
 } from '../actor/isSubscriptionActor.ts';
 import { isAggregateDefinition } from '../aggregate/defineAggregate.ts';
-import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import { assertNoSubscribedWrites } from '../contracts/assertOperationsUseModels.ts';
 import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
-import type { IAnyContracts } from '../contracts/types.ts';
+import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
 import {
   isSelectionCommand,
   selectionCommandName,
 } from '../models/selectionInput.ts';
-import { validateOwnership } from '../models/selectionModels.ts';
+import {
+  validateOwnership,
+  type ISubscriptionGroups,
+} from '../models/selectionModels.ts';
 import type { IAnyModels } from '../models/types.ts';
 import { isServiceDefinition } from '../service/defineService.ts';
-import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { VersionSchema } from './VersionSchema.ts';
 
@@ -50,13 +51,6 @@ export type IAggregateSubscriptions = Readonly<
 export type IServiceSubscriptions = Readonly<
   Record<string, typeof ServiceSubscriptionSchema.Type & { actor: IPublisher }>
 >;
-
-// Only the generated System Actor replaces an authored declaration. Keep the
-// original so an upgrade can remove a subscription without losing other grants.
-export const authoredSystemActors = new WeakMap<
-  object,
-  IAnyAggregateRelease['actors'][string] | IAnyServiceRelease['actors'][string]
->();
 
 export function bindSubscriptions(
   sources: Readonly<
@@ -111,33 +105,35 @@ export function validateSubscriptionModels(props: {
 
 // A successor replays commands from its predecessor only while the entire
 // binding is unchanged. Equal model shapes alone do not identify the source.
-export function inheritedSelectionGrants<
+export function compileSubscriptionContracts<
   SOURCE extends { version: number; actor: object },
-  ACTOR extends { contracts: IAnyContracts },
->(
-  sources: Readonly<Record<string, SOURCE>>,
-  previous: Readonly<Record<string, NoInfer<SOURCE>>> | undefined,
-  definition: (source: SOURCE) => object,
-  system: ACTOR | undefined,
-  predecessor: ACTOR | undefined,
-) {
-  const inherited = mapValues(sources, (source, name) => {
-    const prior = previous?.[name];
-    return prior?.actor === source.actor &&
+  CONTRACT extends IContractRelease,
+>(props: {
+  sources: Readonly<Record<string, SOURCE>>;
+  modelsByPublisher: ISubscriptionGroups;
+  previous:
+    | {
+        subscriptions: Readonly<Record<string, NoInfer<SOURCE>>>;
+        selectionContracts: Readonly<Record<string, NoInfer<CONTRACT>>>;
+      }
+    | undefined;
+  publisher: (source: SOURCE) => object;
+  makeContract: (name: string, selection: IAnyModels) => CONTRACT;
+}): Readonly<Record<string, CONTRACT>> {
+  const { sources, modelsByPublisher, previous, publisher, makeContract } =
+    props;
+  const contracts = mapValues(sources, (source, namespace) => {
+    const name = selectionCommandName(namespace);
+    const prior = previous?.subscriptions[namespace];
+    const inherited =
+      prior?.actor === source.actor &&
       prior.version === source.version &&
-      definition(source) === definition(prior)
-      ? predecessor?.contracts[selectionCommandName(name)]
-      : undefined;
+      publisher(source) === publisher(prior)
+        ? previous?.selectionContracts[name]
+        : undefined;
+    return inherited ?? makeContract(name, modelsByPublisher[namespace]!);
   });
-  return {
-    contracts: mapKeys(inherited, (_, name) => selectionCommandName(name)),
-    system:
-      previous &&
-      predecessor &&
-      authoredSystemActors.get(predecessor) === system &&
-      Object.keys(previous).length === Object.keys(sources).length &&
-      Object.values(inherited).every(Boolean)
-        ? predecessor
-        : undefined,
-  };
+  return Object.freeze(
+    mapKeys(contracts, (_, namespace) => selectionCommandName(namespace)),
+  );
 }

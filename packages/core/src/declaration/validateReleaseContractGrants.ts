@@ -5,6 +5,7 @@ import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
 import { isSelectionCommand } from '../models/selectionInput.ts';
 
 import type { IExecutionDeclarations } from './executionContracts.ts';
+import { isTrustedCommandName } from './trustedCommandName.ts';
 
 /** Every release and Actor binding must select the same canonical implementation. */
 export function validateReleaseContractGrants(
@@ -31,10 +32,12 @@ export function validateReleaseContractGrants(
       }
     });
   };
-  for (const name of [
-    ...Object.keys(release.contracts),
-    ...Object.keys(release.scheduled),
-  ]) {
+  for (const name of Object.keys(release.contracts)) {
+    if (!isTrustedCommandName(name)) {
+      throw new Error(`Reserved trusted command name ${name}`);
+    }
+  }
+  for (const name of Object.keys(release.scheduled)) {
     if (isSelectionCommand(name)) {
       throw new Error(`Subscription reserves command ${name}`);
     }

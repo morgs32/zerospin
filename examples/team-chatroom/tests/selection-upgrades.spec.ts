@@ -44,8 +44,8 @@ import { invitationTeamV3 } from './selection/invitationTeamV3.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileService, users } from './selection/profileServiceV1.ts';
-import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 import { profile } from './selection/profileV1.ts';
+import { saveProfile } from './selection/saveProfileV1.ts';
 import { teamV3 } from './selection/teamV3.ts';
 import { usersV2 } from './selection/usersV2.ts';
 import { usersV3 } from './selection/usersV3.ts';
@@ -353,8 +353,8 @@ describe('Subscription upgrades', () => {
       services: { users: { releases: { 1: profileService, 2: next } } },
     });
     const releases = makeSystemSpec({ system }).services.users?.releases;
-    expect(releases?.[1]?.actors.system).toBe(1);
-    expect(releases?.[2]?.actors.system).toBe(2);
+    expect(releases?.[1]?.trustedContracts).toEqual({ saveProfile: 1 });
+    expect(releases?.[2]?.trustedContracts).toEqual({ saveProfile: 1 });
     expect(releases?.[2]?.contracts).toMatchObject({
       saveProfile: 1,
       importSelection_directoryPublisher: 2,
@@ -366,7 +366,7 @@ describe('Subscription upgrades', () => {
       definition: users,
       version: 1,
       models: { profile },
-      actors: { system: profileSystemActorV1 },
+      contracts: { saveProfile },
       subscriptions: {
         directoryPublisher: {
           aggregate: team,
@@ -387,10 +387,10 @@ describe('Subscription upgrades', () => {
     });
     const releases = makeSystemSpec({ system }).services.users?.releases;
     expect(releases?.[2]?.contracts).toEqual({ saveProfile: 1 });
-    expect(releases?.[2]?.actors.system).toBe(2);
+    expect(releases?.[2]?.trustedContracts).toEqual({ saveProfile: 1 });
   });
 
-  it('rejects an orphaned selection grant in a portable System', () => {
+  it('rejects an orphaned selection command in a portable System', () => {
     const system = makeSystem({
       name: 'chatroom',
       aggregates: { team: { releases: { 2: directoryTeamV2 } } },

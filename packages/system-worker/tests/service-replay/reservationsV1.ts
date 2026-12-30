@@ -10,7 +10,10 @@ export const reservationsV1 = makeService({
   definition: reservationService,
   version: 1,
   models: { reservation: reservationV1 },
-  actors: { system: reservationWorkV1.actors.system, operator: operatorV1 },
+  actors: { operator: operatorV1 },
+  contracts: {
+    performReservationWork: operatorV1.contracts.performReservationWork,
+  },
 
   external: reservationWorkV1.external,
   extensions: reservationWorkV1.extensions,

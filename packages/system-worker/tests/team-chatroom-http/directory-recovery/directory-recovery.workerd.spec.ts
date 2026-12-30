@@ -197,9 +197,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   const owner = {
     ...team,
     origin: 'system',
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 2,
+    kind: 'system',
     contractVersion: 1,
   } as const;
   const userId = 'user_alice';

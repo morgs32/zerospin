@@ -49,7 +49,7 @@ export function bindServiceSelection() {
   };
 }
 
-/** Each subscription owns one System command. All recorded model operations
+/** Each subscription owns one internal command. All recorded model operations
  * therefore share the VersionRepo evaluation savepoint and outcome. */
 export function makeSelectionContract<
   DEFINITION extends IContractDefinition,

@@ -91,7 +91,7 @@ pending work or continuation history in application models.
    active commands in `contracts`. Its Session selects a subset compatible
    with the Actor’s `exposedModels`. Enable the Session with `session: {}`
    or supply `session.initialize` for fresh-open
-   provisioning through an exact `actors.system.contracts` grant and check
+   provisioning through an exact owner release `contracts` grant and check
    `outcome._tag` for a failure before completing open.
    Assemble owners with `makeAggregate` or `makeService`, then register them in
    `makeSystem`. Preserve the deployed `systemId`. Keep authentication, Actor

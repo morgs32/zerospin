@@ -131,7 +131,7 @@ export const findPublishedExternalCommand = Effect.fn(
         operationIndex: number;
       }
     | { kind: 'continuation'; origin: 'command' }
-    | { kind: 'actor' | 'agent' },
+    | { kind: 'actor' | 'system' | 'agent' },
   E,
   R,
 >(

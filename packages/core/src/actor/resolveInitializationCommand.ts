@@ -3,11 +3,12 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
+import { isOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
 import { getOperationLeaves } from '../contracts/operationSchema.ts';
 import type { ICommand } from '../contracts/types.ts';
+import { isTrustedCommandName } from '../declaration/trustedCommandName.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
-import { getByKeyOrThrow } from '../utils/getByKeyOrThrow.ts';
 
 export const resolveInitializationCommand = Effect.fn(
   'resolveInitializationCommand',
@@ -28,24 +29,25 @@ export const resolveInitializationCommand = Effect.fn(
       prefix: 'Invalid authorization command',
     }),
   );
-  const actor = release.actors.system;
-  if (!actor) return yield* makeZerospinError('authorization-command-invalid');
-  const contract = yield* getByKeyOrThrow({
-    record: actor.contracts,
-    key: command.commandName,
-    recordKind: 'System grants',
-  });
-  if (contract.version !== command.contractVersion) {
+  const contract = Object.hasOwn(release.contracts, command.commandName)
+    ? release.contracts[command.commandName]
+    : undefined;
+  if (
+    !contract ||
+    contract.commandName !== command.commandName ||
+    contract.version !== command.contractVersion ||
+    !isTrustedCommandName(command.commandName)
+  ) {
     return yield* makeZerospinError({
       code: 'authorization-command-invalid',
       message: `Contract ${command.commandName}@${command.contractVersion} is not registered on this release`,
     });
   }
-  if (contract.continues !== undefined) {
-    return yield* makeZerospinError('authorization-command-invalid');
-  }
   if (contract.external !== undefined) {
     return yield* makeZerospinError('authorization-command-external');
+  }
+  if (!isOrdinaryContract(contract)) {
+    return yield* makeZerospinError('authorization-command-invalid');
   }
   if (
     getOperationLeaves(contract.operations).some(
@@ -62,10 +64,8 @@ export const resolveInitializationCommand = Effect.fn(
   return {
     command: {
       ...command,
-      kind: 'actor' as const,
+      kind: 'system' as const,
       origin: 'system' as const,
-      actorName: 'system' as const,
-      actorVersion: actor.version,
     },
     contract,
   };

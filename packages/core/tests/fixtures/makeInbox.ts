@@ -108,16 +108,8 @@ export function makeInbox() {
   const mailboxV1 = makeAggregate({
     definition: { name: 'mailbox' },
     version: 1,
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { archive },
-      }),
-      web: webV1,
-    },
+    contracts: { archive },
+    actors: { web: webV1 },
   });
   const aggregates = {
     mailbox: { releases: { 1: mailboxV1 } },

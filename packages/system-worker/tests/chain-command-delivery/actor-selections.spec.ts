@@ -79,8 +79,10 @@ const serviceExecution = {
 const original = {
   kind: 'actor',
   actorVersion: 1,
-  actorName: 'system',
-  origin: 'system',
+  actorName: 'editor',
+  origin: 'direct',
+  claims: { identity: { userId: 'alice' }, claims: {} },
+  actorAccess: { _tag: 'Authorized', access: {} },
   commandName: 'edit',
   contractVersion: 1,
   outcome: null,
@@ -124,7 +126,7 @@ const seed = Effect.fn('seedRepositories')(function* (props: {
 });
 describe('Actor selections during command execution', () => {
   it.effect(
-    'Aggregate system writes give identical public refusals for hidden and absent rows',
+    'Aggregate Actor writes give identical public refusals for hidden and absent rows',
     () =>
       Effect.gen(function* () {
         const results = [];
@@ -156,7 +158,7 @@ describe('Actor selections during command execution', () => {
   );
 
   it.effect(
-    'Service system writes give identical public refusals for hidden and absent rows',
+    'Service Actor writes give identical public refusals for hidden and absent rows',
     () =>
       Effect.gen(function* () {
         const results = [];

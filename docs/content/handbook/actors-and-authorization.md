@@ -6,7 +6,7 @@ order: 5
 
 ## An actor is a capability
 
-A versioned Actor selects data and can grant commands on one Aggregate or Service release. Register the Actor in the release’s `actors` map. Reserve `actors.system` for trusted commands. It has its own version, selections, contracts and guards. It never authenticates or opens a Session.
+A versioned Actor selects data and can grant commands on one Aggregate or Service release. Register the Actor in the release’s `actors` map. Declare trusted commands in the addressed release’s `contracts` map.
 
 Use `makeIdentity` to declare at least one required field. Share the declaration between the authenticated Actor, its Session and any command payloads that use those fields.
 
@@ -283,9 +283,7 @@ guards: {
 },
 ```
 
-Declare `adminRequired` on the granted contract. The `system` Actor supplies
-the whole payload and has no identity or claims. Shared contract guards
-enforce business rules using the completed payload and selected reads.
+Declare `adminRequired` on the granted contract. A trusted caller supplies the complete payload. Shared contract guards enforce business rules using the completed payload and the contract’s declared reads.
 
 Shopping verifies that `aggregateId` equals the authenticated Clerk subject. Personal cart and purchase commands then execute only within that user aggregate.
 
@@ -293,7 +291,7 @@ Declare scoped error schemas at their actual use sites: `ContractError` for cont
 
 ## Keep exact release capabilities explicit
 
-Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and `actors.system` may grant the same claims-free ordinary command. System callers supply every payload field. External implementations belong in the owner’s `external` map. An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate Agent-only command.
+Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and the owner release may grant the same ordinary command. The Actor binds protected payload fields from verified identity. System callers supply every payload field. External implementations belong in the owner’s `external` map. An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate Agent-only command.
 
 Give every shared read and mutation an explicit selection, including write-only models, private models and deprecated commands. Use `db.findMany(model)` for all rows. Placeholders may reference string fields from the declared identity. Aggregate Actors and Service publishers can also use `aggregateId`. The query for a public model may depend on a private relation. That relation stays private.
 
@@ -307,7 +305,7 @@ Both families reuse an inherited capture as long as its original database models
 
 ## Provision through an owner command during authorization
 
-Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. On a fresh Aggregate or Service open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact `actors.system.contracts` grant. Check `outcome._tag` and handle `outcome.failure` before completing open.
+Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. On a fresh Aggregate or Service open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact release `contracts` grant. Check `outcome._tag` and handle `outcome.failure` before completing open.
 
 Two concurrent opens can request the same welcome message. Give it a stable ID and check the existing content in the command transaction. An identical retry can succeed without emitting operations. Reject conflicting content and fail that open. A failed open cannot undo a command that already committed.
 

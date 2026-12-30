@@ -2708,9 +2708,7 @@ for (const fixture of physicalLayouts) {
       command: {
         ...aggregate,
         aggregateVersion: 1,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
         commandName: 'receiveCommand',
         contractVersion: 1,
@@ -2903,9 +2901,7 @@ it.each([
       command: {
         ...aggregate,
         aggregateVersion: 1,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
         commandName: 'receiveCommand',
         contractVersion: 1,
@@ -4778,14 +4774,21 @@ it('locks Agent versions while allowing replacement independently of the owner',
 
 const reservations = catalogSpec.services.reservations!;
 const releaseV1 = reservations.releases[1]!;
-const { system: _system, ...remainingActors } = releaseV1.actors;
 
 it.each([
   ['undeclared queries', { queries: {} }],
   ['model', { models: { ...releaseV1.models, reservation: 99 } }],
   ['Actor', { actors: { ...releaseV1.actors, operator: 99 } }],
   ['contract', { contracts: { ...releaseV1.contracts, missing: 1 } }],
-  ['System grant', { actors: { ...releaseV1.actors, system: 99 } }],
+  [
+    'System grant',
+    {
+      trustedContracts: {
+        ...releaseV1.trustedContracts,
+        createReservation: 99,
+      },
+    },
+  ],
   [
     'external',
     { external: { ...releaseV1.external, recordReservationWork: 99 } },
@@ -4914,7 +4917,7 @@ it.each([
     'System grant',
     '"release","1"',
     {
-      releases: { 1: { ...releaseV1, actors: remainingActors } },
+      releases: { 1: { ...releaseV1, trustedContracts: {} } },
     },
   ],
 ] as const)(
@@ -4952,14 +4955,14 @@ it.each([
   },
 );
 
-it('allows a new release to drop a System grant while retaining its Actor and contract', async () => {
+it('allows a new release to drop a System grant while retaining the Actor grants and contracts', async () => {
   const repo = exports.SystemRepo.getByName('system');
   for (const spec of [history, emptySpec]) {
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
   }
-  const releases = { 3: { ...third, actors: remainingActors } };
+  const releases = { 3: { ...third, trustedContracts: {} } };
   const body = {
     ...history,
     services: { reservations: { ...reservations, releases } },

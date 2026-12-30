@@ -998,16 +998,7 @@ export class AggregateChain
     );
   }
 
-  #validateFreshCommand(
-    command:
-      | typeof AggregateAdmissionInputSchema.Type
-      | (typeof RecordedAggregateInputSchema.Type & {
-          origin: 'recorded';
-          source: string;
-          sourceIndex: number;
-          operationIndex: number;
-        }),
-  ) {
+  #validateFreshCommand(command: typeof AggregateAdmissionInputSchema.Type) {
     return this.#releaseWork
       .admission(command.aggregateVersion)
       .pipe(Effect.andThen(validateReleaseAdmission(command)));
@@ -1038,6 +1029,7 @@ export class AggregateChain
       return yield* readRecordedAdmissionEvidence({
         validate: this.#validateFreshCommand({
           ...command,
+          kind: 'system',
           origin: 'recorded',
           source,
           ...position,

@@ -37,7 +37,7 @@ rechecks permission outside the write transaction. An interrupted attempt
 must recheck. Recovery after commit uses the saved evaluation.
 
 In `session.initialize` use `executeCommand({ commandName, contractVersion, payload })`
-with an exact `actors.system.contracts` grant. Check `outcome._tag` and handle
+with an exact owner release `contracts` grant. Check `outcome._tag` and handle
 `outcome.failure` before completing open. Enforce uniqueness inside the creation
 command so concurrent opens can safely provision the same row. Renewal and direct
 commands skip initialization.

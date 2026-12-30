@@ -44,12 +44,15 @@ On a known release, a missing or stale grant returns
 rechecks the grant and expiry before appending. A refusal leaves the admitted
 position and the Node’s producer checkpoint unchanged.
 
-| Origin     | Evidence in the admitted command                                                                    |
-| ---------- | --------------------------------------------------------------------------------------------------- |
-| `session`  | Verified identity and claims, Session, Node and `pushIndex`                                         |
-| `direct`   | Verified identity, claims and optional `expiresAt`. Each invocation receives a fresh ID.            |
-| `system`   | The trusted release’s `actors.system` grant and complete payload, without user facts                |
-| `recorded` | The destination release’s `actors.system` grant, source address, `sourceIndex` and `operationIndex` |
+| Origin      | Evidence in the admitted command                                                            |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `session`   | Verified identity and claims, Session, Node and `pushIndex`                                 |
+| `direct`    | Verified identity, claims and optional `expiresAt`. Each invocation receives a fresh ID.    |
+| `system`    | The addressed release’s explicit trusted grant and the caller’s complete payload            |
+| `recorded`  | The destination release’s trusted grant, source address, `sourceIndex` and `operationIndex` |
+| `selection` | The exact subscription binding and its `sourceIndex`                                        |
+
+The last three origins carry `kind: 'system'` and omit Actor fields. Only internal subscription delivery can admit a command with `origin: 'selection'`.
 
 The emitting Chain admits a private command with `kind: 'continuation'`, its own `id` and a new `aggregateIndex` or `serviceIndex`. The child retains the parent position in `sourceIndex` and the operation's `operationIndex`. The ID of the parent is checked during delivery. The child encodes the frozen operation `payload` and `outcome`.
 

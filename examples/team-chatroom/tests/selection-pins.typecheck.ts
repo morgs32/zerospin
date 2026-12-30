@@ -14,7 +14,6 @@ import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileService } from './selection/profileServiceV1.ts';
-import { profileSystemActorV1 } from './selection/profileSystemActorV1.ts';
 
 export function checkSubscriptionPins() {
   assert<Equals<keyof typeof organization.models, 'membership' | 'message'>>();
@@ -70,9 +69,6 @@ export function checkSubscriptionPins() {
       search: { releases: { 1: directorySearchV1, 2: directorySearchV2 } },
     },
   });
-
-  // @ts-expect-error The System Actor cannot publish a selection.
-  upgradeActor({ from: profileSystemActorV1, subscribable: true });
 
   const { subscribable: _optIn, ...unpublished } = memberProfilePublisherV1;
   makeSystem({

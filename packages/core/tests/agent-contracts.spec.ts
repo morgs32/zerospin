@@ -135,9 +135,7 @@ describe('Agent-only contracts', () => {
       reason: 'System command',
       command: {
         ...serviceCommand,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
       },
     },
@@ -204,9 +202,7 @@ describe('Agent-only contracts', () => {
     expect(
       known({
         ...serviceCommand,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
       }),
     ).toBe(false);
@@ -785,11 +781,16 @@ it('refuses to remove declarations the release did not grant', () => {
     version: 1,
     models: {},
     actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
+      operator: makeActor({
+        definition: defineServiceActor({ name: 'operator' }),
         version: 1,
         db: makeQueryDbVersion({ models: {} }),
         selections: {},
+        authentication: {
+          identity: makeIdentity({ userId: primitives.text() }),
+          credentialsSchema: Schema.String,
+          authenticate: () => Effect.die('unused'),
+        },
         contracts: { deliver },
       }),
     },
@@ -805,7 +806,7 @@ it('refuses to remove declarations the release did not grant', () => {
     ]),
   ).toThrow('Cannot remove unknown declaration "deliver"');
   expect(owner.contracts).not.toHaveProperty('deliver');
-  expect(owner.actors.system.contracts.deliver).toBe(deliver);
+  expect(owner.actors.operator.contracts.deliver).toBe(deliver);
 });
 
 it('requires a replacement program when a recorded operation is withdrawn', () => {

@@ -12,7 +12,7 @@ export const seeds: sdk.ISeedProgram = api =>
     const aggregateId = 'user_release_demo';
     const user = api.getAggregateApi(release, aggregateId);
     const cartItemId = 'cit_release';
-    const outcome = yield* user.actors.system().addReleaseCartItem({
+    const outcome = yield* user.addReleaseCartItem({
       cartId: 'crt_release',
       cartItemId,
       product: { id: 'prd_release', name: 'Coffee Mug', price: 1400 },

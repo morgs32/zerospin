@@ -100,9 +100,8 @@ const reservation = {
 const change = {
   ...address,
   serviceVersion: 1,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
+
   origin: 'system',
   commandName: 'changeServiceReservation',
   contractVersion: 1,
@@ -783,7 +782,6 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
     command: {
       ...change,
       serviceVersion: 2,
-      actorVersion: 2,
       commandName: 'performReservationWork',
       payload: JSON.stringify({
         reservationId: 'rsv_provider',

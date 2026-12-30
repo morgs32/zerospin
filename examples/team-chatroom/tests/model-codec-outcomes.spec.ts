@@ -115,12 +115,6 @@ const extension = {
     }
   }),
 };
-const db = sdk.makeQueryDbVersion({ models: { profile } });
-const actor = {
-  version: 1,
-  db,
-  selections: { profile: db.findMany(profile) },
-} as const;
 const saveMember = sdk.makeContract({
   definition: sdk.defineAggregateContract('saveProfile'),
   ...save,
@@ -133,13 +127,8 @@ const team = server.makeAggregate({
   definition: sdk.defineAggregate({ name: 'team' }),
   version: 1,
   models: { profile },
-  actors: {
-    system: server.makeActor({
-      definition: server.defineAggregateActor({ name: 'system' }),
-      ...actor,
-      contracts: { saveProfile: saveMember },
-    }),
-  },
+  actors: {},
+  contracts: { saveProfile: saveMember },
   extensions: {
     saveProfile: server.makeAggregateContractExtension(saveMember, extension),
   },
@@ -148,13 +137,7 @@ const directory = server.makeService({
   definition: userDirectory,
   version: 1,
   models: { profile },
-  actors: {
-    system: server.makeActor({
-      definition: server.defineServiceActor({ name: 'system' }),
-      ...actor,
-      contracts: { saveProfile: saveUser, notify },
-    }),
-  },
+  contracts: { saveProfile: saveUser, notify },
   extensions: {
     saveProfile: server.makeServiceContractExtension(saveUser, extension),
   },
@@ -208,10 +191,8 @@ const usersProps = {
 };
 const admitted = {
   id: 'cmd_profile',
-  kind: 'actor',
+  kind: 'system',
   origin: 'system',
-  actorName: 'system',
-  actorVersion: 1,
   commandName: 'saveProfile',
   contractVersion: 1,
   outcome: null,

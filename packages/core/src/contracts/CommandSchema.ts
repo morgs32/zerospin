@@ -78,14 +78,12 @@ const DirectActorCommandSchema = Schema.Struct({
   origin: Schema.Literal('direct'),
   claims: ActorFactsSchema,
 });
-const systemActor = {
+const systemCommand = {
   ...commandFields,
-  kind: Schema.Literal('actor'),
-  actorName: Schema.Literal('system'),
-  actorVersion: VersionSchema,
+  kind: Schema.Literal('system'),
 };
 const TrustedCommandSchema = Schema.Struct({
-  ...systemActor,
+  ...systemCommand,
   origin: Schema.Literal('system'),
 });
 const operationPosition = {
@@ -93,13 +91,13 @@ const operationPosition = {
   operationIndex: ExternalOperationPositionSchema.fields.operationIndex,
 };
 const RecordedDestinationSchema = Schema.Struct({
-  ...systemActor,
+  ...systemCommand,
   origin: Schema.Literal('recorded'),
   source: Schema.NonEmptyString,
   ...operationPosition,
 });
 const SelectionCommandSchema = Schema.Struct({
-  ...systemActor,
+  ...systemCommand,
   origin: Schema.Literal('selection'),
   sourceIndex: SelectionPositionSchema,
 });

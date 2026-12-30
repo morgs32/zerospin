@@ -378,11 +378,7 @@ describe('ServiceChain admission', () => {
     ['invalid session ID', { sessionId: 'node_other' }, invalid],
     ['missing session index', { sessionIndex: undefined }, invalid],
     ['missing position', { pushIndex: null }, invalid],
-    [
-      'System with Actor fields',
-      { kind: 'actor', actorName: 'system', actorVersion: 1, origin: 'system' },
-      invalid,
-    ],
+    ['System with Actor fields', { kind: 'system', origin: 'system' }, invalid],
     [
       'forged external outcome',
       {
@@ -681,7 +677,7 @@ describe('ServiceChain admission', () => {
   it('refuses a registered Shopping command without the Marketplace system grant', async () => {
     const missingGrant = structuredClone(shoppingSpec);
     const grants =
-      missingGrant.services.marketplace!.actorVersions.system![1]!.contracts;
+      missingGrant.services.marketplace!.releases[1]!.trustedContracts;
     expect(Reflect.deleteProperty(grants, 'placeOrder')).toBe(true);
     await checkPlacementAdmission(async (admit, command) => {
       const refused = await admit(missingGrant);
@@ -699,10 +695,10 @@ describe('ServiceChain admission', () => {
     });
   });
 
-  it('keeps the placement operation pending when the Actor declaration is missing', async () => {
+  it('keeps the placement operation pending when the command declaration is missing', async () => {
     const incomplete = structuredClone(shoppingSpec);
-    const actors = incomplete.services.marketplace!.actorVersions.system!;
-    expect(Reflect.deleteProperty(actors, '1')).toBe(true);
+    const contracts = incomplete.services.marketplace!.contractVersions;
+    expect(Reflect.deleteProperty(contracts, 'placeOrder')).toBe(true);
     await checkPlacementAdmission(async admit => {
       await expect(admit(incomplete)).rejects.toMatchObject({
         code: 'command-admission-contract-unavailable',
@@ -796,9 +792,7 @@ describe('ServiceChain admission', () => {
             commandName: 'placeOrder',
             contractVersion: 1,
             payload: command.payload,
-            kind: 'actor',
-            actorName: 'system',
-            actorVersion: 1,
+            kind: 'system',
             origin: 'recorded',
             claims: null,
             sessionName: null,
@@ -974,8 +968,7 @@ describe('ServiceChain admission', () => {
     const chain = reservations();
     await chain.awaitStartup();
     const denied = structuredClone(spec);
-    const grants =
-      denied.services.reservations!.actorVersions.system![1]!.contracts;
+    const grants = denied.services.reservations!.releases[1]!.trustedContracts;
     expect(Reflect.deleteProperty(grants, work.commandName)).toBe(true);
     await runInDurableObject(chain, async instance => {
       const { db, key, repoAlarms } = instance;
@@ -1107,10 +1100,8 @@ describe('admission against a release with omitted contract versions', () => {
     services: { history: { releases: { 2: historyV2 } } },
   });
   const original = {
-    kind: 'actor' as const,
-    actorName: 'system' as const,
+    kind: 'system' as const,
     origin: 'system' as const,
-    actorVersion: 2,
     commandName: 'recordValue',
     contractVersion: 1,
     payload: '{"value":7}',

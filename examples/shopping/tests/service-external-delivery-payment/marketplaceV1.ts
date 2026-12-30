@@ -67,10 +67,8 @@ export const marketplaceV1 = makeService({
   definition: marketplaceService,
   version: marketplaceServiceReleaseV1.version,
   models: marketplaceServiceReleaseV1.models,
-  contracts: {
-    ...marketplaceServiceReleaseV1.contracts,
-    ...marketplaceServiceReleaseV1.scheduled,
-  },
+  contracts: marketplaceServiceReleaseV1.contracts,
+  scheduled: marketplaceServiceReleaseV1.scheduled,
   extensions: marketplaceServiceReleaseV1.extensions,
   external: marketplaceServiceReleaseV1.external,
   actors: marketplaceServiceReleaseV1.actors,

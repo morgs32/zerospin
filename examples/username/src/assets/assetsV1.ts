@@ -3,8 +3,9 @@ import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { assetsSystemActorV1 } from './assetsSystemActorV1';
 import { assetV1 } from './AssetV1';
+import { markAssetReadyV1 } from './MarkAssetReadyV1';
+import { reserveAssetV1 } from './ReserveAssetV1';
 
 const assets = defineService({ name: 'assets' });
 
@@ -29,7 +30,5 @@ export const assetsV1 = makeService({
           .pipe(Effect.map(asset => asset ?? null)),
     },
   },
-  actors: {
-    system: assetsSystemActorV1,
-  },
+  contracts: { reserveAsset: reserveAssetV1, markAssetReady: markAssetReadyV1 },
 });

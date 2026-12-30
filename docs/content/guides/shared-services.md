@@ -13,9 +13,9 @@ Place commands that require ordered, atomic personal state together. Cart edits 
 ## Register the shared catalog
 
 [marketplaceServiceReleaseV1.ts](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts)
-registers the product model and two Actors. The `catalog` Actor authenticates
-shoppers through Clerk and selects products without granting any commands.
-Only the `system` Actor grants `createProduct` for the
+registers the product model and `catalog` Actor. The Actor authenticates
+shoppers through Clerk and selects products without granting commands.
+The release grants `createProduct` in its `contracts` for the
 [seed program](/reference/cli#run-a-named-seed-program). The System registers
 this release under `services.marketplace.releases[1]`.
 

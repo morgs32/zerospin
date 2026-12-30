@@ -158,10 +158,10 @@ describe('Team invitation subscription', () => {
       expect(actors.invitationPublisher).toBeUndefined();
     }
     const service = direct.getServiceApi(usersV1);
-    const systemActor = Reflect.get(service.actors, 'system');
-    expect(systemActor?.()).not.toHaveProperty(
+    expect(service).not.toHaveProperty(
       selectionCommandName('invitationPublisher'),
     );
+    expect(service.actors).not.toHaveProperty('system');
     expect(credential.getServiceApi(usersV1).actors).not.toHaveProperty(
       'system',
     );
@@ -181,12 +181,12 @@ describe('Team invitation subscription', () => {
     ).toThrow('Subscription requires a read-only Actor');
   });
 
-  it('refuses exposed models on both System Actors', () => {
+  it('rejects the reserved System name for both Actor families', () => {
     expect(() => constructAggregateActor('system', declaration)).toThrow(
-      'Subscription requires a read-only Actor',
+      /system/iu,
     );
     expect(() => constructServiceActor('system', declaration)).toThrow(
-      'Subscription requires a read-only Actor',
+      /system/iu,
     );
   });
 

@@ -1,7 +1,6 @@
 import { expect, it } from '@effect/vitest';
 import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
-import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   makeAggregate,
   upgradeAggregate,
@@ -79,20 +78,11 @@ const holder = makeActor({
       }
     }),
 });
-const systemDb = makeQueryDbVersion({ models: { agentReservation } });
 const first = makeAggregate({
   definition: accountAggregate,
   version: 1,
+  contracts: { changeAggregateReservation: changeAggregateReservationV1 },
   actors: {
-    system: makeActor({
-      definition: defineAggregateActor({ name: 'system' }),
-      version: 1,
-      db: systemDb,
-      selections: {
-        agentReservation: systemDb.findMany(systemDb.models.agentReservation),
-      },
-      contracts: { changeAggregateReservation: changeAggregateReservationV1 },
-    }),
     holder,
   },
   models: { agentReservation },
@@ -100,12 +90,8 @@ const first = makeAggregate({
 const second = upgradeAggregate({
   version: 2,
   rebuildFrom: first,
+  contracts: { changeAggregateReservation: changeAggregateReservationV1 },
   actors: {
-    system: upgradeActor({
-      from: first.actors.system,
-      version: 2,
-      contracts: { changeAggregateReservation: changeAggregateReservationV1 },
-    }),
     holder,
   },
   models: { agentReservation },
@@ -154,10 +140,9 @@ const bob = {
   },
 };
 const reservationChange = {
-  kind: 'actor',
+  kind: 'system',
   origin: 'system',
-  actorName: 'system',
-  actorVersion: 1,
+
   aggregateName: 'account',
   aggregateId: key.aggregateId,
   aggregateVersion: 1,

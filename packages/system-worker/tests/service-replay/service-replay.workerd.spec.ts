@@ -149,13 +149,11 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     payload: JSON.stringify(payload),
     serviceName: key.serviceName,
     serviceVersion: 1,
-    kind: 'actor' as const,
-    actorName: 'system' as const,
-    actorVersion: 1,
+    kind: 'system' as const,
     origin: 'system' as const,
   };
   const refused = await source.admitDirectCommand({
-    command: { ...command, serviceVersion: 2, actorVersion: 2 },
+    command: { ...command, serviceVersion: 2 },
   });
   expect(refused.result).toMatchObject({
     _tag: 'Failure',
@@ -452,7 +450,7 @@ historical.each([
   'rejects a conflicting original Service %s after compaction',
   async (field, change) => {
     const { source, repo } = await openServiceReservations();
-    using session = await observeOperator(actor.nodeId);
+    using _session = await observeOperator(actor.nodeId);
     const admission = await source.admitFromServiceNode({
       commands: [{ ...performReservationWorkInput, payload: firstSlot }],
     });
@@ -833,9 +831,7 @@ const retained = {
   serviceName: 'reservations',
   serviceVersion: 1,
   serviceIndex: 1,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
   payload: JSON.stringify({ reservationId: 'rsv_historical', expiresAt: 7 }),
   outcome: {

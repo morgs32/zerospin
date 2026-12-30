@@ -21,6 +21,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { validateContinuationGrant } from '../commandOperations/validateContinuationGrant.js';
+import { findOriginalSystemContract } from '../ownerOperations/findOriginalSystemContract.js';
 import { decodeAndValidateActorClaims } from '../ServiceVersionRepo/utils/decodeAndValidateActorClaims.js';
 
 export const ServiceReplaySourceRequestSchema = Schema.Struct({
@@ -66,7 +67,9 @@ export function prepareServiceReplaySource(
         ? actor?.version === command.actorVersion
           ? actor.contracts[command.commandName]
           : undefined
-        : executionContracts(release)[command.commandName];
+        : command.kind === 'system'
+          ? findOriginalSystemContract(release, command)
+          : executionContracts(release)[command.commandName];
     if (
       command.serviceName !== release.name ||
       command.serviceVersion !== release.version ||

@@ -148,7 +148,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     aggregateModels = {},
   } = decodedProps;
   if (actorName === 'system') {
-    throw new Error('System Actor cannot open a Session');
+    throw new Error('System is reserved for trusted command provenance');
   }
   const identityBindings = compileIdentityBindings({
     actorName,

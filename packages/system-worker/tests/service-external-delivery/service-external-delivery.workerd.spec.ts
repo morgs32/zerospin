@@ -50,8 +50,6 @@ import { finishReservedUserV1 } from './finishReservedUserV1.ts';
 import { reservationSettlementV1 } from './reservationSettlementV1.ts';
 import { pinnedOlderConfig, system } from './system.ts';
 
-const reservationsSystemVersion =
-  system.services.reservations.releases[2].actors.system.version;
 const it = testIn('service-external-delivery');
 const testDisconnect = testIn('service-external-delivery-disconnect');
 const testPinnedReleases = testIn('service-external-delivery-pinned');
@@ -78,9 +76,8 @@ const window = { timeout: 5_000 };
 const release = { serviceName: 'reservations', serviceVersion: 1 } as const;
 const reservationWork = {
   ...release,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
+
   origin: 'system',
   commandName: 'performReservationWork',
   contractVersion: 1,
@@ -212,9 +209,8 @@ it('keeps an interrupted grant until ServiceChain confirms admission never commi
   const caller = runInDurableObject(source(), chain =>
     chain.admitDirectCommand({
       command: {
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
+
         origin: 'system',
         ...release,
         commandName: 'createReservation',
@@ -266,9 +262,8 @@ it('preserves a fresh ServiceChain grant when an older idle inspection replies',
   const chain = source();
   const completed = await chain.executeDirectCommand({
     command: {
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
+
       origin: 'system',
       ...release,
       commandName: 'createReservation',
@@ -500,9 +495,8 @@ testDisconnect(
     const second = { reservationId: 'rsv_43', userId: 'usr_43' };
     const lookup = {
       ...release,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
+
       origin: 'system',
       commandName: 'requestReservationUsername',
       contractVersion: 1,
@@ -524,9 +518,8 @@ testDisconnect(
     ]) {
       const created = await users.executeDirectCommand({
         command: {
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
+          kind: 'system',
+
           origin: 'system',
           serviceName: 'users',
           serviceVersion: 1,
@@ -799,9 +792,8 @@ it('admits the callback before its enqueue reply and cools down only the failed 
     expect(next.result).toMatchObject({ success: { serviceIndex: 3 } });
     const { result } = await source().executeDirectCommand({
       command: {
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: reservationsSystemVersion,
+        kind: 'system',
+
         origin: 'system',
         serviceName: 'reservations',
         serviceVersion: 2,
@@ -1389,7 +1381,7 @@ it('interrupts only the HTTP wait while ServiceChain finishes the admitted desce
     system.services.reservations.releases[1],
   );
   const caller = Effect.runFork(
-    reservations.actors.system().performReservationWork({
+    reservations.performReservationWork({
       reservationId: 'rsv_foreground',
       expiresAt: 45,
       mode: 'success',
@@ -1451,7 +1443,7 @@ it('waits through published children and returns the parent outcome when one con
   );
   let finished = false;
   const foreground = Effect.runPromise(
-    reservations.actors.system().performReservationWork({
+    reservations.performReservationWork({
       reservationId: 'rsv_foreground',
       expiresAt: 45,
       mode: 'success',
@@ -1701,9 +1693,8 @@ testPinnedReleases(
     const admitted = await chain.admitDirectCommand({
       command: {
         ...v2,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: reservationsSystemVersion,
+        kind: 'system',
+
         origin: 'system',
         commandName: 'createReservation',
         contractVersion: 1,
@@ -1770,7 +1761,7 @@ testPinnedReleases(
         command: {
           ...reservationWork,
           ...v2,
-          actorVersion: reservationsSystemVersion,
+
           payload: JSON.stringify({ reservationId, mode: 'noop', expiresAt }),
         },
       });
@@ -1845,9 +1836,8 @@ testPinnedReleases(
     ] as const) {
       const command = {
         ...v2,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: reservationsSystemVersion,
+        kind: 'system',
+
         origin: 'system',
         commandName,
         contractVersion: 2,
@@ -1879,9 +1869,8 @@ testPinnedReleases(
     const next = await chain.admitDirectCommand({
       command: {
         ...v2,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: reservationsSystemVersion,
+        kind: 'system',
+
         origin: 'system',
         commandName: 'createReservation',
         contractVersion: 1,
@@ -2127,7 +2116,7 @@ testPinnedReleases(
           command: {
             ...parentCommand,
             ...v2,
-            actorVersion: reservationsSystemVersion,
+
             commandName: child.commandName,
             payload: child.payload!,
           },
@@ -2147,7 +2136,6 @@ testPinnedReleases(
         command: {
           ...parentCommand,
           ...v2,
-          actorVersion: reservationsSystemVersion,
         },
       });
       expect(freshParent.result).toMatchObject({

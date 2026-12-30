@@ -1,6 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
-import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import {
   makeAggregate,
@@ -22,7 +21,6 @@ import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -122,29 +120,15 @@ describe('Aggregate operation inventory', () => {
     version: 1,
     models,
     extensions: { send: extension },
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db,
-        selections: { settlement: db.findMany(settlement) },
-        contracts: { send },
-      }),
-    },
+    contracts: { send },
+    actors: {},
   } as const;
   const destination = makeService({
     definition: service,
     version: 1,
     models: {},
-    actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { receive },
-      }),
-    },
+    contracts: { receive },
+    actors: {},
   });
   const origin = makeAggregate({
     definition: aggregate,
@@ -161,7 +145,7 @@ describe('Aggregate operation inventory', () => {
 
   it('registers only the operation’s exact private continuation', () => {
     expect(origin.contracts).not.toHaveProperty('followUp');
-    expect(origin.actors.system.contracts).toEqual({ send });
+    expect(origin.contracts).toEqual({ send });
     expect(() =>
       Reflect.apply(makeAggregate, undefined, [
         { definition: aggregate, ...sender, contracts: { followUp } },
@@ -209,10 +193,9 @@ describe('Aggregate operation inventory', () => {
         const payload = { label };
         yield* harness.push({
           ...address,
-          kind: 'actor',
+          kind: 'system',
           origin: 'system',
-          actorName: 'system',
-          actorVersion: 1,
+
           id: 'cmd_send',
           commandName: 'send',
           contractVersion: 1,
@@ -268,10 +251,9 @@ describe('Aggregate operation inventory', () => {
         // 1 — The destination finalized, but the continuation has no position yet.
         yield* executor.execute({
           ...address,
-          kind: 'actor',
+          kind: 'system',
           origin: 'system',
-          actorName: 'system',
-          actorVersion: 1,
+
           id: 'cmd_send',
           commandName: 'send',
           contractVersion: 1,
@@ -430,21 +412,11 @@ describe('Aggregate operation inventory', () => {
   );
 
   it('retains the withdrawn continuation for replay and rejects a rewritten binding', () => {
-    const deprecated = upgradeActor({
-      from: origin.actors.system,
-      deprecated: { contracts: { send } },
-    });
     const successor = upgradeAggregate({
       version: 2,
       branchFrom: origin,
       extensions: { send: null },
       contracts: { send: null },
-      actors: {
-        system: upgradeActor({
-          from: deprecated,
-          deprecated: { contracts: { send: null } },
-        }),
-      },
     });
     const spec = makeSystemSpec({
       system: makeSystem({

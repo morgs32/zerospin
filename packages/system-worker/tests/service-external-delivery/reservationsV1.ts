@@ -2,6 +2,7 @@ import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 
+import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
 import { recordReservationWorkDefinitionV1 } from '../declarations/contracts/recordReservationWorkDefinitionV1.ts';
 import { recordReservationWorkV1 } from '../declarations/contracts/recordReservationWorkV1.ts';
@@ -10,14 +11,15 @@ import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
 import { dispatchReservationProbeExtensionV1 } from './dispatchReservationProbeExtensionV1.ts';
+import { dispatchReservationProbeV1 } from './dispatchReservationProbeV1.ts';
 import { externalProbeLayer } from './externalProbeControls.ts';
 import { failingProbeDefinition } from './failingProbeDefinitionV1.ts';
 import { failingProbeV1 } from './failingProbeV1.ts';
 import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';
 import { probeReservationWorkV1 } from './probeReservationWorkV1.ts';
 import { probeReservedUserV1 } from './probeReservedUserV1.ts';
+import { requestReservationUsernameV1 } from './requestReservationUsernameV1.ts';
 import { reservationSettlementV1 } from './reservationSettlementV1.ts';
-import { reservationsSystemActorV1 } from './reservationsSystemActorV1.ts';
 
 export const reservationsV1 = makeService({
   definition: reservationService,
@@ -28,13 +30,14 @@ export const reservationsV1 = makeService({
     reservationSettlement: reservationSettlementV1,
   },
   actors: {
-    system: reservationsSystemActorV1,
     operator: operatorV1,
   },
 
   contracts: {
-    requestReservationUsername:
-      reservationsSystemActorV1.contracts.requestReservationUsername,
+    createReservation: createReservationV1,
+    dispatchReservationProbe: dispatchReservationProbeV1,
+    performReservationWork: performReservationWorkV1,
+    requestReservationUsername: requestReservationUsernameV1,
   },
   extensions: {
     dispatchReservationProbe: dispatchReservationProbeExtensionV1,

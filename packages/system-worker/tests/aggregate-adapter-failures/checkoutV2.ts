@@ -1,8 +1,9 @@
 import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
-import { checkoutSystemActorV2 } from './checkoutSystemActorV2.ts';
 import { stableOlderRelease } from './checkoutV1.ts';
+import { finishCheckoutV2 } from './finishCheckoutV2.ts';
 import { paymentLayer } from './paymentLayer.ts';
+import { requestPayment } from './requestPaymentV1.ts';
 import { reviewScheduledPaymentV2 } from './reviewScheduledPaymentV2.ts';
 
 export const pinnedNewerRelease = upgradeAggregate({
@@ -11,10 +12,11 @@ export const pinnedNewerRelease = upgradeAggregate({
   branchFrom: stableOlderRelease,
   extensions: { settleCheckout: null },
   external: { checkoutAuthorization: null },
+  contracts: {
+    requestPayment,
+    finishCheckout: finishCheckoutV2,
+  },
   scheduled: {
     reviewScheduledPayment: reviewScheduledPaymentV2,
-  },
-  actors: {
-    system: checkoutSystemActorV2,
   },
 });

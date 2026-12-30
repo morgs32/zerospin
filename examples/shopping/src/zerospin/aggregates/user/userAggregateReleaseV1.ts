@@ -3,12 +3,13 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { userActorV1 } from './actors/userActorV1';
+import { addReleaseCartItemV1 } from './contracts/addReleaseCartItemV1';
+import { addToCartV1 } from './contracts/addToCartV1';
 import { checkoutExtensionV1 } from './contracts/checkoutExtensionV1';
 import { cartV1 } from './models/cart/CartV1';
 import { cartItemV1 } from './models/cartItem/CartItemV1';
 import { cartSubmissionV1 } from './models/cartSubmission/CartSubmissionV1';
 import { userAggregate } from './userAggregate';
-import { userSystemActorV1 } from './userSystemActorV1';
 
 export const userAggregateReleaseV1 = sdk.makeAggregate({
   definition: userAggregate,
@@ -30,8 +31,11 @@ export const userAggregateReleaseV1 = sdk.makeAggregate({
           .pipe(Effect.map(item => item?.quantity ?? null)),
     },
   },
+  contracts: {
+    addToCart: addToCartV1,
+    addReleaseCartItem: addReleaseCartItemV1,
+  },
   actors: {
-    system: userSystemActorV1,
     user: userActorV1,
   },
 });

@@ -5,11 +5,11 @@ import * as Effect from 'effect/Effect';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Read the selected Team invitation declaration.
 import { teamInvitationV1 } from '../../src/zerospin/models/teamInvitationV1.ts';
 
-import { directorySystem } from './directorySystemV1.ts';
+import { directoryReaderV1 } from './directoryReaderV1.ts';
 
 const db = makeQueryDbVersion({ models: { teamInvitation: teamInvitationV1 } });
-export const directorySystemV2 = upgradeActor({
-  from: directorySystem,
+export const directoryReaderV2 = upgradeActor({
+  from: directoryReaderV1,
   version: 2,
   db,
   selections: { teamInvitation: db.findMany(teamInvitationV1) },

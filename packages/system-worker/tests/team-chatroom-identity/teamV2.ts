@@ -2,13 +2,15 @@ import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
 import { adminV2 } from './adminV2.ts';
+import { addTeamMemberV1 } from './contracts/addTeamMemberV1.ts';
 import { copyAttachmentV1 } from './contracts/copyAttachmentV1.ts';
+import { removeTeamMemberV1 } from './contracts/removeTeamMemberV1.ts';
+import { sendMessageV2 } from './contracts/sendMessageV2.ts';
 import { memberV2 } from './memberV2.ts';
 import { membershipV1 } from './models/membershipV1.ts';
 import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
 import { messageV1 } from './models/messageV1.ts';
 import { moderatorV1 } from './moderatorV1.ts';
-import { teamSystemActorV2 } from './teamSystemActorV2.ts';
 
 export const teamV2 = makeAggregate({
   definition: defineAggregate({ name: 'team' }),
@@ -21,8 +23,12 @@ export const teamV2 = makeAggregate({
     message: messageV1,
     messageAttachment: messageAttachmentV1,
   },
+  contracts: {
+    addTeamMember: addTeamMemberV1,
+    removeTeamMember: removeTeamMemberV1,
+    sendMessage: sendMessageV2,
+  },
   actors: {
-    system: teamSystemActorV2,
     admin: adminV2,
     member: memberV2,
     moderator: moderatorV1,

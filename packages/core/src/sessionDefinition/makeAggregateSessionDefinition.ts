@@ -208,7 +208,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       );
     }
     if (actorName === 'system') {
-      throw new Error('System Actor cannot open a Session');
+      throw new Error('System is reserved for trusted command provenance');
     }
     const identity = Schema.decodeUnknownSync(IdentityShapeSchema)(
       props.identity,

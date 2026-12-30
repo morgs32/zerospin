@@ -50,6 +50,7 @@ export type IAggregateRelease<
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
   readonly scheduled: Readonly<SCHEDULED>;
+  readonly selectionContracts: IAggregateContracts;
   readonly external: Readonly<EXTERNAL>;
   readonly extensions: Readonly<EXTENSIONS>;
   readonly actors: Readonly<ACTORS>;
@@ -66,6 +67,7 @@ export type IAnyAggregateRelease = {
   readonly models: IAnyModels;
   readonly contracts: IAggregateContracts;
   readonly scheduled: IAggregateContracts;
+  readonly selectionContracts: IAggregateContracts;
   readonly external: IAggregateContracts;
   readonly extensions: Readonly<Record<string, IAggregateContractExtension>>;
   readonly actors: Readonly<Record<string, IAnyAggregateActorRelease>>;

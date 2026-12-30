@@ -85,9 +85,8 @@ const reservation = {
 const change = {
   ...address,
   aggregateVersion: 1,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
+
   origin: 'system',
   commandName: 'changeAggregateReservation',
   contractVersion: 1,
@@ -274,7 +273,6 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
     command: {
       ...change,
       aggregateVersion: 2,
-      actorVersion: 2,
       commandName: 'requestProbe',
       payload: JSON.stringify({ reservationId: 'rsv_provider' }),
     },

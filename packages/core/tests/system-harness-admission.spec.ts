@@ -53,16 +53,8 @@ describe('Service harness admission', () => {
     const props = {
       version: 1,
       models: {},
-      actors: {
-        reader: readerV1,
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { readCommandId: readCommandIdV1 },
-        }),
-      },
+      contracts: { readCommandId: readCommandIdV1 },
+      actors: { reader: readerV1 },
       extensions: { readCommandId: extension },
     } as const;
     const release = makeService({ definition: orders, ...props });
@@ -198,7 +190,7 @@ describe('Service harness admission', () => {
       const { api, props, commandIds } = yield* setup;
       const other = makeService({ definition: orders, ...props });
       const error = yield* Effect.flip(
-        api.getServiceApi(other).actors.system().readCommandId({}),
+        api.getServiceApi(other).readCommandId({}),
       );
       expect(error.code).toBe('system-harness-owner-unregistered');
       expect(commandIds).toEqual([]);
@@ -207,10 +199,10 @@ describe('Service harness admission', () => {
   it.effect('refuses excess fields on an empty direct payload', () =>
     Effect.gen(function* () {
       const { api, release, commandIds } = yield* setup;
-      const actor = api.getServiceApi(release).actors.system();
+      const service = api.getServiceApi(release);
       const error = yield* Effect.flip(
         // @ts-expect-error A zero-field payload rejects unexpected input at both boundaries.
-        actor.readCommandId({ unexpected: true }),
+        service.readCommandId({ unexpected: true }),
       );
       expect(error.code).toBe('validate-command-payload-failed');
       expect(commandIds).toEqual([]);
@@ -221,10 +213,7 @@ describe('Service harness admission', () => {
     () =>
       Effect.gen(function* () {
         const { api, release, commandIds } = yield* setup;
-        const invocation = api
-          .getServiceApi(release)
-          .actors.system()
-          .readCommandId({});
+        const invocation = api.getServiceApi(release).readCommandId({});
         const outcomes = yield* Effect.all([invocation, invocation], {
           concurrency: 2,
         });
@@ -501,13 +490,14 @@ describe('Scheduled Agent harness admission', () => {
       ...behavior,
     });
     const { mailbox: inbox, organization } = makeInbox().system.aggregates;
-    const { actors } = inbox.releases[1];
+    const { actors, contracts } = inbox.releases[1];
     const first = makeAggregate({
       definition: { name: 'mailbox' },
       version: 1,
       models: { letter },
       actors,
-      contracts: { expire, unscheduled },
+      contracts: { archive: contracts.archive },
+      scheduled: { expire, unscheduled },
     });
     const second = upgradeAggregate({ version: 2, branchFrom: first });
     const expiry = makeAggregateAgentRelease({
@@ -702,9 +692,7 @@ describe('Scheduled Agent harness admission', () => {
         harness.push({
           ...original,
           ...delivery,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
+          kind: 'system',
           origin: 'system',
         }),
       );

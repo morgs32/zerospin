@@ -4,6 +4,7 @@ import { mapValues } from 'es-toolkit';
 
 import { ServiceActorReleaseSchema } from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
+import { defineServiceContract } from '../../contracts/defineServiceContract.ts';
 import { isServiceContract } from '../../contracts/make/constructContractRelease.ts';
 import {
   isServiceContractExtension,
@@ -36,9 +37,9 @@ import {
 } from '../../declaration/releaseApi.ts';
 import {
   AggregateSubscriptionSchema,
-  authoredSystemActors,
   bindSubscriptions,
-  inheritedSelectionGrants,
+  compileSubscriptionContracts,
+  validateSubscriptionModels,
   type IAggregateSubscriptions,
 } from '../../declaration/subscriptions.ts';
 import {
@@ -67,6 +68,10 @@ import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
 import {
+  bindAggregateSelection,
+  makeSelectionContract,
+} from '../../models/makeSelectionContract.ts';
+import {
   subscriptionModels,
   type IVisibleModels,
 } from '../../models/selectionModels.ts';
@@ -81,8 +86,6 @@ import {
   type IAggregateApiGrant,
 } from '../../system/aggregateApiGrants.ts';
 import type { IAnyServiceRelease, IServiceRelease } from '../types.ts';
-
-import { bindServiceSubscriptions } from './bindServiceSubscriptions.ts';
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
@@ -122,7 +125,12 @@ const ServiceReleasePropsSchema = Schema.Struct({
     Schema.Record(Schema.String, Schema.declare(isServiceContractExtension)),
   ),
   actors: Schema.optionalKey(
-    Schema.Record(Schema.String, ServiceActorReleaseSchema),
+    Schema.Record(Schema.String, ServiceActorReleaseSchema).check(
+      Schema.makeFilter(
+        actors =>
+          !Object.hasOwn(actors, 'system') || 'Reserved Actor key system',
+      ),
+    ),
   ),
 }).check(
   Schema.makeFilter(
@@ -161,7 +169,7 @@ export function makeService<
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
     };
-    actors?: ACTORS & {
+    actors?: ACTORS & { system?: never } & {
       [K in keyof ACTORS]: {
         name: K;
       };
@@ -258,8 +266,7 @@ export function upgradeService<
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
     subscriptions?: SOURCES & IExistingRemovals<FROM['subscriptions'], SOURCES>;
-    actors?: ACTORS &
-      IActorBindings<BINDINGS> &
+    actors?: ACTORS & { system?: never } & IActorBindings<BINDINGS> &
       IExistingRemovals<FROM['actors'], ACTORS>;
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
@@ -393,26 +400,36 @@ function constructService(
     rebuildFrom,
     contracts,
     scheduled,
+    selectionContracts: {},
     actors: declaredActors,
     external,
     extensions,
   });
-  const actors = bindServiceSubscriptions({
-    actors: declaredActors,
-    models,
-    modelsByPublisher,
+  validateSubscriptionModels({
+    owned: models,
     selected,
-    inventory,
-    version,
+    contracts: inventory,
     extensions,
+  });
+  if (Object.keys(modelsByPublisher).length) {
+    mapValues(declaredActors, actor =>
+      mapValues(actor.capturedSelections, selection =>
+        selection.validateIdFilters(selected),
+      ),
+    );
+  }
+  const selectionContracts = compileSubscriptionContracts({
+    sources,
+    modelsByPublisher,
     previous,
-    inherited: inheritedSelectionGrants(
-      sources,
-      previous?.subscriptions,
-      source => source.aggregate,
-      declaredActors.system,
-      previous?.actors.system,
-    ),
+    publisher: source => source.aggregate,
+    makeContract: (name, selection): IServiceContracts[string] =>
+      makeSelectionContract({
+        version,
+        definition: defineServiceContract(name),
+        selection,
+        bind: bindAggregateSelection,
+      }),
   });
   const visible = { ...models, ...selected };
   assertValidModels({
@@ -430,7 +447,7 @@ function constructService(
     aggregateApiGrants: decodedProps.aggregateApiGrants ?? [],
     api: { ...decodedProps.api },
     extensions: { ...extensions },
-    actors: { ...actors },
+    actors: { ...declaredActors },
     definition,
     name,
     version,
@@ -440,14 +457,8 @@ function constructService(
     models: Object.freeze(models),
     contracts,
     scheduled,
+    selectionContracts,
     external: externalGrants,
   };
-  if (
-    declaredActors.system &&
-    actors.system &&
-    Object.keys(modelsByPublisher).length
-  ) {
-    authoredSystemActors.set(actors.system, declaredActors.system);
-  }
   return Object.assign(new ServiceRelease(), fields);
 }

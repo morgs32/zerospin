@@ -22,7 +22,6 @@ export function isBackgroundActor<ACTOR extends IActor>(
 } {
   return (
     actor !== undefined &&
-    actor.name !== 'system' &&
     actor.exposedModels !== undefined &&
     Object.keys(actor.exposedModels).length > 0 &&
     !actor.authentication &&

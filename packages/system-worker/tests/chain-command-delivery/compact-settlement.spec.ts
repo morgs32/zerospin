@@ -223,10 +223,8 @@ describe('ServiceChain settlement after compaction', () => {
               commandName: 'dispatchWithContinuation',
               contractVersion: 1,
               payload: JSON.stringify(payload),
-              kind: 'actor',
+              kind: 'system',
               origin: 'system',
-              actorName: 'system',
-              actorVersion: 1,
             }),
           ),
         );

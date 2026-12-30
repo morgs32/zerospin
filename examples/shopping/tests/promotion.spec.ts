@@ -170,7 +170,7 @@ describe('Shopping promotion reservations', () => {
           ])
           .run();
         const { result, operations } =
-          yield* marketplaceServiceReleaseV1.actors.system.contracts.reservePromotion.evaluate(
+          yield* marketplaceServiceReleaseV1.contracts.reservePromotion.evaluate(
             {
               db: readDb,
               command: {
@@ -538,12 +538,10 @@ describe('Shopping promotion reservations', () => {
       Effect.gen(function* () {
         const { readDb, row, rows } = yield* readProtectedReservation(status);
         const released = yield* Effect.exit(
-          marketplaceServiceReleaseV1.actors.system.contracts.releasePromotion.evaluate(
-            {
-              command: { ...releasePromotion, id: 'cmd_remove', payload: hold },
-              db: readDb,
-            },
-          ),
+          marketplaceServiceReleaseV1.contracts.releasePromotion.evaluate({
+            command: { ...releasePromotion, id: 'cmd_remove', payload: hold },
+            db: readDb,
+          }),
         );
         expect(Exit.findErrorOption(released)).toMatchObject({
           value: { code: 'promotion-conflict' },

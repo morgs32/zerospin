@@ -337,7 +337,6 @@ function validateOwner(
         operation.family === 'aggregate' ? spec.aggregates : spec.services
       )[operation.destinationName];
       const binding = destination?.releases[operation.destinationVersion];
-      const systemVersion = binding?.actors.system;
       const { contractName, contractVersion } = operation;
       const contract =
         destination?.contractVersions[contractName]?.[contractVersion];
@@ -351,15 +350,11 @@ function validateOwner(
         reject('Command operations cannot invoke a subscription');
       }
       if (
-        systemVersion === undefined ||
         contract === undefined ||
-        binding?.contracts[contractName] !== contractVersion ||
-        destination?.actorVersions.system?.[systemVersion]?.contracts[
-          contractName
-        ] !== contractVersion
+        binding?.trustedContracts[contractName] !== contractVersion
       ) {
         reject(
-          `Command operation requires the exact destination System grant for ${operation.destinationName}@${operation.destinationVersion}.${contractName}@${contractVersion}`,
+          `Command operation requires the exact trusted destination contract for ${operation.destinationName}@${operation.destinationVersion}.${contractName}@${contractVersion}`,
         );
       } else if (
         !matchesOperationPayload(

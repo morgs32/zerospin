@@ -18,8 +18,6 @@ import { makeCommandPayloadCodec } from '../contracts/makeCommandPayloadCodec.ts
 import { validateCurrentPayload } from '../contracts/validatePayload.ts';
 import { directActorFacts } from '../identity/actorClaimsSchema.ts';
 import { protectedKeys } from '../identity/makeIdentity.ts';
-import { isSelectionCommand } from '../models/selectionInput.ts';
-import type { IInferPayloadInput } from '../models/types.ts';
 import type { ISessionPayload } from '../sessionExecution/bindSessionPayload.ts';
 import type { IApiFailure } from '../utils/getApi/getApi.ts';
 
@@ -28,11 +26,7 @@ type IActors = Readonly<Record<string, IActor>>;
 type IExactInput<T> = keyof T extends never ? Record<string, never> : T;
 type ICommands<ACTOR extends IActor> = {
   readonly [K in keyof ACTOR['contracts']]: (
-    input: IExactInput<
-      ACTOR['name'] extends 'system'
-        ? IInferPayloadInput<ACTOR['contracts'][K]['payload']>
-        : ISessionPayload<ACTOR['contracts'][K]['payload']>
-    >,
+    input: IExactInput<ISessionPayload<ACTOR['contracts'][K]['payload']>>,
   ) => Effect.Effect<ICommandOutcome, IApiFailure | IAnyError>;
 };
 type IFacts<ACTOR extends IActor> = Effect.Success<
@@ -44,22 +38,17 @@ type IAssertedFacts<ACTOR extends IActor> = {
   expiresAt?: number;
 };
 type IInvocableActorNames<ACTORS extends IActors> = {
-  [K in keyof ACTORS]: K extends 'system'
+  [K in keyof ACTORS]: ACTORS[K] extends { readonly authentication: unknown }
     ? K
-    : ACTORS[K] extends { readonly authentication: unknown }
-      ? K
-      : never;
+    : never;
 }[keyof ACTORS];
 export type ITrustedActors<ACTORS extends IActors> = {
   readonly [K in IInvocableActorNames<ACTORS>]: (
-    ...args: K extends 'system' ? [] : [facts: IAssertedFacts<ACTORS[K]>]
+    facts: IAssertedFacts<ACTORS[K]>,
   ) => ICommands<ACTORS[K]>;
 };
-type IWithoutAddress<C> = C extends unknown
-  ? Omit<C, 'serviceName' | 'serviceVersion'>
-  : never;
 export type ICredentialActors<ACTORS extends IActors> = {
-  readonly [K in Exclude<IInvocableActorNames<ACTORS>, 'system'>]: (props: {
+  readonly [K in IInvocableActorNames<ACTORS>]: (props: {
     credentials: NonNullable<
       ACTORS[K]['authentication']
     >['credentialsSchema']['Type'];
@@ -77,17 +66,14 @@ type ISubmitCredentials = (
   command: ICredentialCommand,
 ) => Effect.Effect<ICommandOutcome, IApiFailure | IAnyError>;
 type ISubmit = (
-  command: IWithoutAddress<typeof DirectServiceCommandSchema.Encoded>,
+  command: Omit<
+    Extract<typeof DirectServiceCommandSchema.Encoded, { origin: 'direct' }>,
+    'serviceName' | 'serviceVersion'
+  >,
 ) => Effect.Effect<ICommandOutcome, IApiFailure | IAnyError>;
 
 function authority(actor: IActor, args: unknown[]) {
   return Effect.gen(function* () {
-    if (actor.name === 'system') {
-      if (args.length) {
-        return yield* makeZerospinError('system-actor-facts-forbidden');
-      }
-      return { origin: 'system' as const, actorName: 'system' as const };
-    }
     const { authentication } = actor;
     if (!authentication || args.length !== 1) {
       return yield* makeZerospinError('actor-facts-invalid');
@@ -115,9 +101,7 @@ export function bindActors(actors: IActors, submit: ISubmit): unknown {
   return mapValues(
     pick(
       actors,
-      Object.keys(actors).filter(
-        name => name === 'system' || actors[name]?.authentication,
-      ),
+      Object.keys(actors).filter(name => actors[name]?.authentication),
     ),
     actor =>
       (...args: unknown[]) =>
@@ -176,21 +160,11 @@ function bindCommands<A>(
   apiName: 'SystemApi' | 'ActorApi',
 ) {
   const bindingExit = Effect.runSyncExit(binding);
-  const grants =
-    actor.name === 'system'
-      ? pick(
-          actor.contracts,
-          Object.keys(actor.contracts).filter(
-            name => !isSelectionCommand(name),
-          ),
-        )
-      : actor.contracts;
-  return mapValues(grants, contract => (input: unknown) => {
+  return mapValues(actor.contracts, contract => (input: unknown) => {
     const prepared = Effect.runSyncExit(
       Effect.gen(function* () {
         const actorInput = yield* bindingExit;
-        const fields =
-          actor.name !== 'system' ? protectedKeys(contract.payload) : [];
+        const fields = protectedKeys(contract.payload);
         if (
           input === null ||
           typeof input !== 'object' ||

@@ -68,9 +68,7 @@ export const removePromotion = {
 export const checkout = { ...userContract, commandName: 'checkout' } as const;
 export const createProduct = {
   ...marketplace,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
   contractVersion: 1,
   commandName: 'createProduct',
@@ -98,9 +96,7 @@ export const marketplaceDb = sdk.makeQueryDbVersion({
 
 export const releasePromotion = {
   ...marketplace,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
   commandName: 'releasePromotion',
   contractVersion: 1,

@@ -13,7 +13,7 @@ import {
   checkSelectionRetry,
   encodeSelectionPayload,
   matchesServiceSelection,
-  resolveSelectionGrant,
+  resolveSelectionCommand,
   type ServiceSelectionAssignmentsSchema,
   type ServiceSelectionDeliverySchema,
 } from '../commandOperations/selectionDelivery.js';
@@ -80,7 +80,7 @@ const admitServiceSelectionTx = makeTx(
   if (prior) return { assignment: { binding, ...prior }, retry: true };
 
   const { aggregateName, aggregateVersion, aggregateId } = binding;
-  const grant = yield* resolveSelectionGrant({
+  const selectionCommand = yield* resolveSelectionCommand({
     consumer: registered.aggregates[aggregateName],
     version: aggregateVersion,
     namespace: binding.namespace,
@@ -96,10 +96,9 @@ const admitServiceSelectionTx = makeTx(
     aggregateName,
     aggregateVersion,
     aggregateId,
-    kind: 'actor',
+    kind: 'system',
     origin: 'selection',
-    actorName: 'system',
-    ...grant,
+    ...selectionCommand,
     sourceIndex: input.sourceIndex,
     payload,
   });

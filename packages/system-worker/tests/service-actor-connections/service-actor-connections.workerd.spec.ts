@@ -235,7 +235,7 @@ it('exposes only credential bindings and rejects asserted facts locally', async 
   const http = routeServiceHttp();
   const service = makeActorApi({ url }).getServiceApi(reservationsV1);
   // @ts-expect-error Only the trusted API grants System commands.
-  expect(service.actors.system).toBeUndefined();
+  expect(service.createReservation).toBeUndefined();
   // @ts-expect-error Only the trusted API grants privileged reads.
   expect(service.queries).toBeUndefined();
   const forged = { credentials: { token: 'reader' as const }, ...claims };
@@ -328,8 +328,8 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
   ).toMatchObject({
     _tag: 'Success',
     success: {
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
       commandName: 'createReservation',
       contractVersion: 1,
     },
@@ -370,7 +370,7 @@ it('refuses an ungranted command without running the provisioning initializer', 
 it.each([
   ['asserted identity', { identity: claims.identity }],
   ['asserted facts', { claims }],
-  ['System Actor', { actorName: 'system' }],
+  ['reserved System name', { actorName: 'system' }],
   ['privileged query', { query: 'countReservations' }],
   ['forged origin', { origin: 'system' }],
   ['asserted facts beside the arguments', {}, { claims }],
@@ -679,9 +679,7 @@ it('withholds protected Service operations, fresh admissions and live frames aft
   const revoked = await source.executeDirectCommand({
     command: {
       ...release,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       commandName: 'createReservation',
       contractVersion: 1,
@@ -804,9 +802,7 @@ it('replays a Service command published between ready and resume before the firs
   const admitted = await source.admitDirectCommand({
     command: {
       ...release,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       commandName: 'createReservation',
       contractVersion: 1,
@@ -1061,9 +1057,8 @@ it('provisions a read-only Service Session through the exact System grant on fre
   ).toMatchObject({
     _tag: 'Success',
     success: {
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
       commandName: 'createReservation',
       contractVersion: 1,
     },
@@ -1710,9 +1705,7 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
   const admitted = await source.admitDirectCommand({
     command: {
       ...release,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       commandName: 'createReservation',
       contractVersion: 1,
@@ -1728,7 +1721,7 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
     (await source.getServiceCommand({ serviceIndex: 4 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { actorName: 'system', outcome: { _tag: 'Success' } },
+    success: { kind: 'system', origin: 'system', outcome: { _tag: 'Success' } },
   });
   for (const client of [reader, editor, ...peers, empty]) {
     await expect
@@ -2049,9 +2042,7 @@ it('keeps separate Service projections for employees in the same organization', 
   const created = await source.executeDirectCommand({
     command: {
       ...release,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       commandName: 'createReservation',
       contractVersion: 1,

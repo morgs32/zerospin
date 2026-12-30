@@ -1,5 +1,7 @@
 ## Unreleased
 
+Declare trusted command grants in the addressed Aggregate or Service release’s `contracts`. Call them directly on `api.getAggregateApi(release, id)` or `api.getServiceApi(release)` with the complete payload. System commands now record `kind: 'system'` and their origin. Existing authenticated Actor calls keep their verified identity bindings.
+
 Use `makeContinuation` from `@zerospin/sdk/server` to declare one private continuation for a command operation or external request. Its program receives its own admitted `commandId`, the frozen payload and the typed outcome. It can update local models. A proven refusal before admission supplies `AdmissionRefused`. Uncertain delivery remains pending.
 
 Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. Both Aggregate and Service publishers now require `subscribable: true` on the read-only source Actor. Aggregate publishers expose the original models. Service publishers can limit fields and filter rows by the subscribing Aggregate ID. Key each entry in `subscriptions` by the publishing Actor’s exact name. Import the exposed model directly in contracts, Actors, queries and Sessions. Remove generated model declarations and key each model by its original name. A release rejects duplicate names across owned and subscribed models.

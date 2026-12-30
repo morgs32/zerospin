@@ -16,7 +16,6 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
 import { patchRecord, type IPatched } from './patchRecord.ts';
-import { authoredSystemActors } from './subscriptions.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
 type IRelease = IAnyAggregateRelease | IAnyServiceRelease;
@@ -134,12 +133,7 @@ export function upgradeRelease<A extends IActor>(
     }
     return decodeActor(value);
   });
-  const current: Record<string, IActor> = { ...from.actors };
-  if (current.system && Object.keys(from.subscriptions).length) {
-    const original = authoredSystemActors.get(current.system);
-    if (original) current.system = original;
-    else delete current.system;
-  }
+  const current = from.actors;
   const nextActors = patchRecord<IActor>(current, replacements);
   mapValues(current, (actor, name) => {
     assertActorGrantTransition(actor, nextActors[name]);

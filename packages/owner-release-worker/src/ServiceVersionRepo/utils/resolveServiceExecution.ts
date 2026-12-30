@@ -16,6 +16,7 @@ import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { validateContinuationGrant } from '@zerospin/system-worker/commandOperations/validateContinuationGrant';
+import { findOriginalSystemContract } from '@zerospin/system-worker/ownerOperations/findOriginalSystemContract';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { decodeAndValidateActorClaims } from '@zerospin/system-worker/ServiceVersionRepo/utils/decodeAndValidateActorClaims';
 import { findServiceExecutionContract } from '@zerospin/system-worker/ServiceVersionRepo/utils/findServiceExecutionContract';
@@ -126,8 +127,14 @@ export const resolveServiceExecution = makeFn(
     return yield* makeZerospinError('service-version-unsupported');
   }
   const sourceContract =
-    continuationContract ??
-    resolveSupportedServiceContract(serviceRegistry, command);
+    command.kind === 'system'
+      ? findOriginalSystemContract(
+          originatingRelease ??
+            findExecutionPredecessor(executionRelease, command.serviceVersion),
+          command,
+        )
+      : (continuationContract ??
+        resolveSupportedServiceContract(serviceRegistry, command));
   if (sourceContract === undefined) {
     return yield* makeZerospinError('service-contract-version-unsupported');
   }

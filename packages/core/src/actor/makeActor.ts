@@ -81,7 +81,8 @@ export function makeActor<
   const SUBSCRIBABLE extends true | undefined = undefined,
 >(
   props: {
-    definition: DEFINITION;
+    definition: DEFINITION &
+      (DEFINITION['name'] extends 'system' ? never : unknown);
     version: VERSION;
     db: DB;
     exposedModels?: MODELS;
@@ -98,53 +99,51 @@ export function makeActor<
         DB['models'],
         EXTRA['Type'],
         K,
-        DEFINITION['name'],
         IDENTITY,
         IAccessFacts<NoInfer<ACCESS>>
       > &
       Record<Exclude<keyof GUARDS, keyof CONTRACTS | keyof DEPRECATED>, never>;
-  } & (DEFINITION['name'] extends 'system'
-    ? IUnauthenticated & { exposedModels?: never; subscribable?: never }
-    :
-        | (IUnauthenticated & {
-            exposedModels: IAnyModels;
-            subscribable?: SUBSCRIBABLE;
-            contracts?: never;
-            deprecated?: never;
-            guards?: never;
-          })
-        | ({
-            subscribable?: never;
-            authentication: IAuthentication<
-              IAddress<K>,
-              CREDENTIALS,
-              EXTRA,
-              IDENTITY
-            >;
-            accessSchema?: ACCESS;
-            authorize?: AUTHORIZE &
-              IAuthorization<
-                K,
-                DB['models'],
-                IDENTITY,
-                EXTRA['Type'],
-                IAccessFacts<NoInfer<ACCESS>>,
-                R,
-                DEPENDENCIES
-              >;
-            aggregateApis?: DEPENDENCIES;
-          } & NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
-            (ACCESS extends IAccessSchema ? { authorize: unknown } : unknown) &
-            (
-              | { session?: never; exposedModels?: never }
-              | {
-                  exposedModels: IAnyModels;
-                  session: {
-                    initialize?: INITIALIZE &
-                      IInitialization<K, DB['models'], IDENTITY, EXTRA['Type']>;
-                  };
-                }
-            ))),
+  } & (
+    | (IUnauthenticated & {
+        exposedModels: IAnyModels;
+        subscribable?: SUBSCRIBABLE;
+        contracts?: never;
+        deprecated?: never;
+        guards?: never;
+      })
+    | ({
+        subscribable?: never;
+        authentication: IAuthentication<
+          IAddress<K>,
+          CREDENTIALS,
+          EXTRA,
+          IDENTITY
+        >;
+        accessSchema?: ACCESS;
+        authorize?: AUTHORIZE &
+          IAuthorization<
+            K,
+            DB['models'],
+            IDENTITY,
+            EXTRA['Type'],
+            IAccessFacts<NoInfer<ACCESS>>,
+            R,
+            DEPENDENCIES
+          >;
+        aggregateApis?: DEPENDENCIES;
+      } & NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
+        (ACCESS extends IAccessSchema ? { authorize: unknown } : unknown) &
+        (
+          | { session?: never; exposedModels?: never }
+          | {
+              exposedModels: IAnyModels;
+              session: {
+                initialize?: INITIALIZE &
+                  IInitialization<K, DB['models'], IDENTITY, EXTRA['Type']>;
+              };
+            }
+        ))
+  ),
 ): NoInfer<
   IActorRelease<
     K,

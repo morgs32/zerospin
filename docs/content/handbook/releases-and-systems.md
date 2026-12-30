@@ -78,8 +78,10 @@ Cloudflare deployment identities remain separate.
 
 A frontend session selects the same canonical ordinary contract exposed by its
 backend Actor. The owner derives that contract's inventory entry from the Actor
-grant. The current administrative and recorded command paths resolve their
-grants in `actors.system.contracts`. Register external implementations under
+grant. Declare ordinary commands for trusted SystemApi calls and recorded
+destinations in the owner release’s `contracts` map. The execution inventory
+also includes Actor grants, generated subscription inputs and replay-only
+implementations. Register external implementations under
 `external`. A [scheduled command](#register-agents) needs both the owner's
 Agent-only implementation and the Agent's schedule. The destination declaration
 supplies the grant for a recorded command.
@@ -232,9 +234,9 @@ in a release does not grant its System or Actor entry point.
 `modelVersions`, `contractVersions`, `actorVersions` and `agentVersions`, keyed
 by declaration name and exact version. Both owner families retain every registered
 release in `releases`. Release `models`, `contracts` and `actors` bind numeric
-versions from those registries. For a System command, the Chain reads
-`release.actors.system` and looks up the exact contract version in
-`owner.actorVersions.system[version].contracts`. The `release.external` map
+versions from those registries. For a System command, the Chain reads that
+release’s `trustedContracts` in the accepted SystemSpec and checks the exact
+command version. The `release.external` map
 pins external contracts. A continuation's `continues` records the source operation kind, contract name, version and input schemas. The compiler derives each Agent installation's owner and
 Agent versions from the single release in the owner's `agents` map.
 Each entry in `agentVersions` includes `ownerReleaseVersion` and the

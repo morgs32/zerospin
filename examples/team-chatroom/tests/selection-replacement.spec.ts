@@ -74,8 +74,7 @@ afterAll(() => profiles.dispose());
 const runtime = Layer.effectContext(profiles.contextEffect);
 const timestamp = { createdAt: new Date(0), updatedAt: new Date(0) };
 const initial = {
-  kind: 'actor',
-  actorName: 'system',
+  kind: 'system',
   origin: 'selection',
   sourceIndex: 0,
   outcome: null,
@@ -89,7 +88,6 @@ const replay = {
 const initialCommand = {
   ...initial,
   id: 'cmd_initial',
-  actorVersion: 1,
   contractVersion: 1,
   outcome: { _tag: 'Success', success: null, finalizedAt: new Date(1) },
 } as const;
@@ -189,10 +187,6 @@ describe('Initial selection replacement across source versions', () => {
           };
           const [binding] = getServiceSelectionSubscriptions(spec, key);
           assert.isDefined(binding);
-          const actorVersion =
-            spec.aggregates.organization?.releases[release.version]?.actors
-              .system;
-          assert.isDefined(actorVersion);
           const previous = release === organization;
           const result = yield* materializeAggregate(
             previous ? original : inherited,
@@ -207,7 +201,6 @@ describe('Initial selection replacement across source versions', () => {
                 id: previous ? 'cmd_first' : 'cmd_second',
                 aggregateIndex: release.version,
                 contractVersion: binding.aggregateVersion,
-                actorVersion,
                 commandName: selectionCommandName(binding.namespace),
                 payload: yield* encodeSelectionPayload(binding, {
                   _tag: 'Initial',

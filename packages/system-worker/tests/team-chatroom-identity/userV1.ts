@@ -4,8 +4,8 @@ import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContract
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { registerAssetV1 } from './contracts/registerAssetV1.ts';
 import { assetV1 } from './models/assetV1.ts';
-import { userSystemActorV1 } from './userSystemActorV1.ts';
 
 const models = { asset: assetV1 };
 
@@ -13,9 +13,8 @@ export const userV1 = makeAggregate({
   definition: defineAggregate({ name: 'user' }),
   version: 1,
   models,
-  actors: {
-    system: userSystemActorV1,
-  },
+  actors: {},
+  contracts: { registerAsset: registerAssetV1 },
 
   api: {
     ownsOriginal: {

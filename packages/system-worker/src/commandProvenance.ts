@@ -12,7 +12,9 @@ import { pickBy } from 'es-toolkit';
 
 /** Root Chains and VersionChains retain the same authority and source evidence. */
 export const commandProvenanceShape = {
-  kind: primitives.enum({ values: ['actor', 'agent', 'continuation'] }),
+  kind: primitives.enum({
+    values: ['actor', 'system', 'agent', 'continuation'],
+  }),
   origin: primitives.text({ nullable: true }),
   actorName: primitives.text({ nullable: true }),
   actorAccess: primitives.json({ schema: ActorAccessSchema, nullable: true }),

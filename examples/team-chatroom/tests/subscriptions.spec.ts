@@ -172,9 +172,11 @@ describe('Whole Actor subscriptions', () => {
     const binding = { importSelection_directoryPublisher: 1 };
     expect(isolated.service.contracts).toEqual(binding);
     expect(isolated.service.trustedContracts).toEqual({});
+    const decode = Schema.decodeUnknownSync(ReleaseSpecSchema);
+    expect(() => decode(isolated)).not.toThrow();
     Object.assign(isolated.service.trustedContracts, binding);
-    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(isolated)).toThrow(
-      'Trusted contract grant requires an ordinary invocation contract',
+    expect(() => decode(isolated)).toThrow(
+      'Subscription directoryPublisher requires its generated internal command',
     );
   });
 

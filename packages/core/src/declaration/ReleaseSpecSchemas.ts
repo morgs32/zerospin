@@ -22,6 +22,7 @@ import { AuthoredNameSchema } from './AuthoredNameSchema.ts';
 import { checkSubscriptionGrants } from './checkSubscriptionGrants.ts';
 import { matchesContinuationInput } from './matchesContinuationInput.ts';
 import { matchesOperationPayload } from './matchesOperationPayload.ts';
+import { isTrustedCommandName } from './trustedCommandName.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
 const jsonSchema = Schema.Unknown.check(
@@ -184,6 +185,7 @@ export function checkActorSpec(
   >,
   addressFields: readonly string[],
 ) {
+  if (actor.name === 'system') return 'Reserved Actor name system';
   const fields = new Set(addressFields);
   const aggregatePublisher =
     actor.subscribable && addressFields.includes('aggregateId');
@@ -229,6 +231,7 @@ export function checkActorSpec(
       !contract ||
       contract.commandName !== name ||
       contract.version !== version ||
+      isSelectionCommand(name) ||
       contract.external ||
       contract.continues ||
       contract.agentResource
@@ -307,15 +310,6 @@ export function checkActorSpec(
     return 'Invalid Actor selection';
   }
   if (background) return true;
-  if (actor.name === 'system') {
-    return actor.authentication ||
-      actor.session ||
-      actor.accessSchema !== undefined ||
-      actor.authorize ||
-      actor.identityBindings
-      ? 'System Actor cannot declare authentication, authorization or a Session'
-      : true;
-  }
   if (!actor.authentication) return 'Actor requires authentication';
 
   const grants = actor.identityBindings;
@@ -376,7 +370,7 @@ export function checkTrustedContractGrants(
       contract.external !== undefined ||
       contract.continues !== undefined ||
       contract.agentResource !== undefined ||
-      isSelectionCommand(name)
+      !isTrustedCommandName(name)
     ) {
       failure ??=
         'Trusted contract grant requires an ordinary invocation contract';

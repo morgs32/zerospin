@@ -80,7 +80,7 @@ export async function uploadPersonalAsset(
           secretKey: config.ZEROSPIN_SECRET_KEY,
         });
         const user = api.getAggregateApi(userV1, userId);
-        const outcome = yield* user.actors.system().registerAsset({ assetId });
+        const outcome = yield* user.registerAsset({ assetId });
         if (outcome._tag === 'Failure') {
           return yield* Effect.fail(outcome.failure);
         }

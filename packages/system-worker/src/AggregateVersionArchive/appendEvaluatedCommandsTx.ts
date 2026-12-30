@@ -79,7 +79,7 @@ export function appendNativeEvaluatedCommandTx(
   db: IDb<typeof nativeAggregateArchiveDbConfig>,
   command: IEvaluatedAggregateCommand,
 ) {
-  if (command.kind !== 'actor' || command.origin !== 'system') {
+  if (command.kind !== 'system' || command.origin !== 'system') {
     throw makeZerospinError('native-aggregate-command-invalid');
   }
   db.transaction(tx => {

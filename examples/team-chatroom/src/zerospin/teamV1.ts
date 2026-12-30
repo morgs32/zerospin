@@ -5,12 +5,14 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { memberV1 } from './actors/memberV1.ts';
+import { addTeamMemberV1 } from './contracts/addTeamMemberV1.ts';
 import { copyAttachmentV1 } from './contracts/copyAttachmentV1.ts';
+import { removeTeamMemberV1 } from './contracts/removeTeamMemberV1.ts';
+import { sendMessageV2 } from './contracts/sendMessageV2.ts';
 import { membershipV1 } from './models/membershipV1.ts';
 import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
 import { messageV1 } from './models/messageV1.ts';
 import { team } from './team.ts';
-import { teamSystemActorV1 } from './teamSystemActorV1.ts';
 
 function isAttachmentId(value: string): value is `mat_${string}` {
   return value.startsWith('mat_');
@@ -34,8 +36,12 @@ export const teamV1 = makeAggregate({
   version: 1,
   models,
 
+  contracts: {
+    addTeamMember: addTeamMemberV1,
+    removeTeamMember: removeTeamMemberV1,
+    sendMessage: sendMessageV2,
+  },
   actors: {
-    system: teamSystemActorV1,
     member: memberV1,
   },
   external: { copyAttachment: copyAttachmentV1 },

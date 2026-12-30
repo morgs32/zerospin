@@ -54,7 +54,6 @@ describe('Portable subscription publishers', () => {
   it.each([
     ['admin', teamV2],
     ['account', usersV1],
-    ['system', profileService],
   ] as const)('rejects publisher opt-in on %s', (name, release) => {
     const spec = makeReleaseSpec(release);
     const actor = spec.actors[name];
@@ -62,6 +61,18 @@ describe('Portable subscription publishers', () => {
     Object.assign(actor, { subscribable: true });
     expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(spec)).toThrow(
       'Subscription requires a read-only Actor',
+    );
+  });
+
+  it('rejects a publisher with the reserved System Actor name', () => {
+    const spec = makeReleaseSpec(profileService);
+    assert('service' in spec);
+    const publisher = spec.actors.memberProfilePublisher;
+    assert(publisher);
+    Object.assign(spec.actors, { system: { ...publisher, name: 'system' } });
+    Object.assign(spec.service.actors, { system: publisher.version });
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(spec)).toThrow(
+      'Reserved Actor name system',
     );
   });
 

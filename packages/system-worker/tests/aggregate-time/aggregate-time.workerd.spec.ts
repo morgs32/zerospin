@@ -1,4 +1,4 @@
-import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { DirectAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readPage as readAggregatePage } from '@zerospin/owner-release-worker/AggregateVersionRepo/readPage';
@@ -57,7 +57,7 @@ const chainName = (aggregateId: string) =>
 
 interface IAggregateTimeFixtureChain extends DurableObject {
   stageAggregateTimePrefix(
-    command: typeof DirectSystemAggregateCommandSchema.Type,
+    command: typeof DirectAggregateCommandSchema.Type,
   ): Promise<IAdmittedAggregateCommand['id']>;
   enrollAggregateTimeReleases(): Promise<void>;
 }
@@ -177,14 +177,22 @@ const unsupported = {
   failure: { code: 'aggregate-contract-unsupported' },
 };
 const accountInput = {
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
   aggregateName: 'account',
   aggregateVersion: 1,
   contractVersion: 1,
   payload: '{}',
+} as const;
+
+const reservationInput = {
+  ...accountInput,
+  kind: 'actor',
+  origin: 'direct',
+  actorName: 'reservationManager',
+  actorVersion: 1,
+  claims: { identity: { userId: 'manager' }, claims: {} },
+  commandName: 'reserveBatch',
 } as const;
 
 testSystem(
@@ -193,9 +201,8 @@ testSystem(
     await acceptAccountReleases(1);
     const source = env.AGGREGATE_CHAIN.getByName(chainName('acc_branch'));
     const command = {
-      ...accountInput,
+      ...reservationInput,
       aggregateId: 'acc_branch',
-      commandName: 'reserveBatch',
     };
     const first = await source.admitDirectCommand({ command });
     expect(first.result).toMatchObject({ success: { aggregateIndex: 1 } });
@@ -252,7 +259,11 @@ testSystem(
       failure: { code: 'command-admission-grant-invalid' },
     });
     const second = await source.admitDirectCommand({
-      command: { ...command, commandName: 'observeTime' },
+      command: {
+        ...accountInput,
+        aggregateId: command.aggregateId,
+        commandName: 'observeTime',
+      },
     });
     expect(second.result).toMatchObject({ success: { aggregateIndex: 2 } });
     const rebuild = await aggregateRepo('acc_branch', 3);
@@ -337,10 +348,10 @@ testSystem(
     }
     const fresh = await source.executeDirectCommand({
       command: {
-        ...command,
+        ...accountInput,
+        aggregateId: command.aggregateId,
         commandName: 'observeTime',
         aggregateVersion: 2,
-        actorVersion: 2,
         contractVersion: 2,
       },
     });
@@ -361,9 +372,8 @@ testV2(
     const childHistory = localV2History('acc_pending');
     const child = localRepo('acc_pending', 2);
     const input = {
-      ...accountInput,
+      ...reservationInput,
       aggregateId: 'acc_pending',
-      commandName: 'reserveBatch',
     };
     const fixtureChain = env.AGGREGATE_TIME_CHAIN.getByName(
       chainName('acc_pending'),
@@ -507,7 +517,6 @@ testSystem(
               ...command,
               aggregateVersion: 2,
               contractVersion: 2,
-              actorVersion: 2,
             }),
           ),
         );
@@ -580,9 +589,7 @@ testV3(
           aggregateName: 'account',
           aggregateVersion: 3,
           aggregateIndex: 1,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 3,
+          kind: 'system',
           origin: 'system',
           outcome: null,
         };
@@ -641,7 +648,6 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
         aggregateId,
         aggregateVersion: from,
         commandName: 'createCounter',
-        actorVersion: accountReleases[from].actors.system.version,
         payload: JSON.stringify({ id: 'ctr_good', fail }),
       };
       const { result: admission } = await source.admitDirectCommand({
@@ -710,9 +716,7 @@ testV6('decodes source JSON once during server materialization', async () => {
           aggregateName: 'account',
           aggregateVersion: 6,
           aggregateIndex: 1,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 6,
+          kind: 'system',
           origin: 'system',
           outcome: null,
         },
@@ -802,6 +806,7 @@ testV2.each(['original', 'replay'] as const)(
       ...clockInput,
       id: 'cmd_time',
       aggregateVersion: mode === 'original' ? 2 : 1,
+      contractVersion: mode === 'original' ? 2 : 1,
       outcome:
         mode === 'replay'
           ? {
@@ -837,7 +842,7 @@ testV2.each(['original', 'replay'] as const)(
       ),
     );
     expect(evaluation.times).toEqual([
-      { phase: 'adapter', millis: 1_000 },
+      ...(mode === 'replay' ? [{ phase: 'adapter', millis: 1_000 }] : []),
       { phase: 'guard', millis: 1_000 },
       { phase: 'program', millis: 1_000 },
     ]);
@@ -1035,9 +1040,8 @@ testV2(
       chainName(aggregateId),
     );
     const command = {
-      ...accountInput,
+      ...reservationInput,
       aggregateId,
-      commandName: 'reserveBatch',
     };
     expect((await source.awaitStartup()).result._tag).toBe('Success');
     await fixtureChain.stageAggregateTimePrefix(command);
@@ -1078,7 +1082,11 @@ testV2(
       });
     });
     const second = await source.admitDirectCommand({
-      command: { ...command, commandName: 'observeTime' },
+      command: {
+        ...accountInput,
+        aggregateId: command.aggregateId,
+        commandName: 'observeTime',
+      },
     });
     expect(second.result).toMatchObject({ success: { aggregateIndex: 2 } });
     expect((await source.executeCommandsThrough(2)).result._tag).toBe(

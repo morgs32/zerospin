@@ -8,6 +8,7 @@ import type {
   ICommandAdmissionInput,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
+import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeEffectSchema } from '@zerospin/shapes';
@@ -61,14 +62,15 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
         actorVersion === command.actorVersion &&
         actor?.version === actorVersion &&
         actor.name === command.actorName &&
-        authenticated === (actor.authentication !== undefined) &&
-        authenticated === (command.actorName !== 'system') &&
+        actor.authentication !== undefined &&
         (command.origin !== 'session' || actor.session !== undefined)
       ) {
         grant = actor.contracts[command.commandName];
         identityBindings =
           actor.identityBindings?.[command.commandName]?.identityBindings;
       }
+    } else if (command.kind === 'system' && command.origin !== 'selection') {
+      grant = release.trustedContracts[command.commandName];
     } else if (command.kind === 'agent') {
       const agent =
         owner.agentVersions[command.agentName]?.[command.agentVersion];
@@ -106,6 +108,7 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
     }
     if (
       grant !== command.contractVersion ||
+      isSelectionCommand(command.commandName) ||
       contract.version !== command.contractVersion ||
       !matchesAgentInvocation(command, contract.agentResource) ||
       contract.external !== undefined ||

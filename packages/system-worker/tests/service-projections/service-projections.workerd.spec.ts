@@ -95,9 +95,8 @@ test('a direct-only system command allocates no Actor projection or subscription
   const created = await source.executeDirectCommand({
     command: {
       ...createReservation,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
+
       origin: 'system',
       payload: JSON.stringify({ reservationId: 'rsv_direct', expiresAt: -1 }),
     },

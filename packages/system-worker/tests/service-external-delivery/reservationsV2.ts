@@ -6,9 +6,10 @@ import { performReservationWorkV1 } from '../declarations/contracts/performReser
 import { operatorV2 } from '../declarations/serviceActors/operatorV2.ts';
 
 import { externalProbeLayer } from './externalProbeControls.ts';
+import { failingProbeV2 } from './failingProbeV2.ts';
 import { probeReservationWorkDefinitionV2 } from './probeReservationWorkDefinitionV2.ts';
 import { probeReservationWorkV2 } from './probeReservationWorkV2.ts';
-import { reservationsSystemActorV3 } from './reservationsSystemActorV3.ts';
+import { recordFailedProbeV2 } from './recordFailedProbeV2.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 
 export const reservationsV2 = upgradeService({
@@ -37,12 +38,13 @@ export const reservationsV2 = upgradeService({
     ),
   },
   actors: {
-    system: reservationsSystemActorV3,
     operator: operatorV2,
   },
 
   contracts: {
     requestReservationUsername: null,
+    recordFailedProbe: recordFailedProbeV2,
+    failingProbe: failingProbeV2,
   },
   external: {
     probeReservedUser: null,

@@ -2,10 +2,7 @@ import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import {
-  AggregateActorReleaseSchema,
-  constructAggregateActor,
-} from '../../actor/constructActor.ts';
+import { AggregateActorReleaseSchema } from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { defineAggregateContract } from '../../contracts/defineAggregateContract.ts';
 import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
@@ -41,9 +38,8 @@ import {
   type IReleaseApiDefinition,
 } from '../../declaration/releaseApi.ts';
 import {
-  authoredSystemActors,
   bindSubscriptions,
-  inheritedSelectionGrants,
+  compileSubscriptionContracts,
   ServiceSubscriptionSchema,
   validateSubscriptionModels,
   type IServiceSubscriptions,
@@ -75,11 +71,6 @@ import {
   bindServiceSelection,
   makeSelectionContract,
 } from '../../models/makeSelectionContract.ts';
-import {
-  needsSelectionActor,
-  selectionActorProps,
-  selectionGroups,
-} from '../../models/selectionGroups.ts';
 import {
   subscriptionModels,
   type IVisibleModels,
@@ -132,7 +123,11 @@ const AggregateReleasePropsSchema = Schema.Struct({
   extensions: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isAggregateContractExtension)),
   ),
-  actors: Schema.Record(Schema.String, AggregateActorReleaseSchema),
+  actors: Schema.Record(Schema.String, AggregateActorReleaseSchema).check(
+    Schema.makeFilter(
+      actors => !Object.hasOwn(actors, 'system') || 'Reserved Actor key system',
+    ),
+  ),
 }).check(
   Schema.makeFilter(
     props =>
@@ -171,7 +166,7 @@ export function makeAggregate<
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
     };
-    actors: ACTORS & {
+    actors: ACTORS & { system?: never } & {
       [K in keyof ACTORS]: {
         name: K;
         capturedSelections: {
@@ -276,8 +271,7 @@ export function upgradeAggregate<
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
     subscriptions?: SOURCES & IExistingRemovals<FROM['subscriptions'], SOURCES>;
-    actors?: ACTORS &
-      IActorBindings<BINDINGS> &
+    actors?: ACTORS & { system?: never } & IActorBindings<BINDINGS> &
       IExistingRemovals<FROM['actors'], ACTORS>;
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
@@ -407,6 +401,7 @@ function constructAggregate(
     rebuildFrom,
     contracts,
     scheduled,
+    selectionContracts: {},
     actors: declaredActors,
     external,
     extensions,
@@ -423,45 +418,19 @@ function constructAggregate(
     serviceModels: selected,
     context: `Aggregate ${name}@${version}`,
   });
-  const previous = branchFrom ?? rebuildFrom;
-  const system = declaredActors.system;
-  const inherited = inheritedSelectionGrants(
+  const selectionContracts = compileSubscriptionContracts({
     sources,
-    previous?.subscriptions,
-    source => source.service,
-    system,
-    previous?.actors.system,
-  );
-  const groups = selectionGroups({ modelsByPublisher, system });
-  const generated = mapValues(
-    groups,
-    (selection, command) =>
-      inherited.contracts[command] ??
+    modelsByPublisher,
+    previous: branchFrom ?? rebuildFrom,
+    publisher: source => source.service,
+    makeContract: (name, selection): IAggregateContracts[string] =>
       makeSelectionContract({
         version,
-        definition: defineAggregateContract(command),
+        definition: defineAggregateContract(name),
         selection,
         bind: bindServiceSelection,
       }),
-  );
-  const actors = { ...declaredActors };
-  if (needsSelectionActor(modelsByPublisher, system, previous)) {
-    actors.system =
-      inherited.system ??
-      Schema.decodeUnknownSync(AggregateActorReleaseSchema)(
-        constructAggregateActor(
-          'system',
-          selectionActorProps({
-            system,
-            version,
-            previousVersion: previous?.actors.system?.version,
-            serviceModels: selected,
-            generated,
-          }),
-          system,
-        ),
-      );
-  }
+  });
   validateContractExtensions(extensions, inventory, visible);
   const externalGrants: IAggregateContracts = Object.assign(
     Object.create(null),
@@ -480,12 +449,10 @@ function constructAggregate(
     models: Object.freeze(models),
     contracts,
     scheduled,
+    selectionContracts,
     external: externalGrants,
     extensions: { ...extensions },
-    actors: { ...actors },
+    actors: { ...declaredActors },
   };
-  if (system && actors.system && Object.keys(modelsByPublisher).length) {
-    authoredSystemActors.set(actors.system, system);
-  }
   return Object.assign(new AggregateRelease(), fields);
 }

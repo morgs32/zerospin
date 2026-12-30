@@ -17,7 +17,6 @@ import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { recordedAuthority } from '../ownerOperations/recordedAuthority.js';
 
 const sourceIndex = Schema.Number.check(
   Schema.isInt(),
@@ -104,23 +103,17 @@ export const checkRecordedGrant = Effect.fn('checkRecordedGrant')(function* <
   const { evidence, binding } = props;
   const { command, source, position } = binding;
   const registered = 'unchecked' in evidence ? evidence.unchecked : evidence;
-  const recorded = {
+  const input = {
     ...command,
     source,
     ...position,
+    kind: 'system' as const,
     origin: 'recorded' as const,
   };
-  const grant = yield* Effect.fn('recordedCommandProducer.resolveGrant')(
-    function* () {
-      const principal = yield* recordedAuthority({
-        command: recorded,
-        registered,
-      });
-      const input = { ...recorded, ...principal };
-      yield* checkAdmissionGrant({ command: input, systemSpec: registered });
-      return input;
-    },
-  )().pipe(Effect.result);
+  const grant = yield* checkAdmissionGrant({
+    command: input,
+    systemSpec: registered,
+  }).pipe(Effect.result);
   if (Result.isFailure(grant)) {
     if (grant.failure.code !== 'command-admission-grant-invalid') {
       return yield* grant.failure;
@@ -134,7 +127,7 @@ export const checkRecordedGrant = Effect.fn('checkRecordedGrant')(function* <
   if ('unchecked' in evidence) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
-  return { input: grant.success, registered };
+  return { input, registered };
 });
 
 export const aggregateCommandProducer = {

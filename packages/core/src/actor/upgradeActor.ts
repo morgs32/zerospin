@@ -119,22 +119,20 @@ type IRequiredPolicyChanges<
   ACTOR extends IActor,
   IDENTITY extends IIdentityShape,
   CLAIMS extends IClaimsSchema,
-> = ACTOR['name'] extends 'system'
+> = [IDENTITY, CLAIMS['Type']] extends [
+  ILogin<ACTOR>['identity'],
+  NonNullable<ILogin<ACTOR>['claimsSchema']>['Type'],
+]
   ? unknown
-  : [IDENTITY, CLAIMS['Type']] extends [
-        ILogin<ACTOR>['identity'],
-        NonNullable<ILogin<ACTOR>['claimsSchema']>['Type'],
-      ]
-    ? unknown
-    : ('authorize' extends ACTOR['__authoredPolicies']
-        ? { authorize: unknown }
+  : ('authorize' extends ACTOR['__authoredPolicies']
+      ? { authorize: unknown }
+      : unknown) &
+      ('initialize' extends ACTOR['__authoredPolicies']
+        ? { session: null | { initialize: unknown } }
         : unknown) &
-        ('initialize' extends ACTOR['__authoredPolicies']
-          ? { session: null | { initialize: unknown } }
-          : unknown) &
-        (keyof ACTOR['guards'] extends never
-          ? unknown
-          : { guards: Record<keyof ACTOR['guards'], unknown> });
+      (keyof ACTOR['guards'] extends never
+        ? unknown
+        : { guards: Record<keyof ACTOR['guards'], unknown> });
 
 export function upgradeActor<
   const ACTOR extends IActor,
@@ -179,45 +177,38 @@ export function upgradeActor<
         IExistingRemovals<ACTOR['deprecated']['contracts'], DEPRECATED> &
         IValidActorContracts<NoInfer<IPatched<{}, DEPRECATED>>, DB['models']>;
     };
-    up?: ACTOR['name'] extends 'system'
-      ? never
-      : (
-          facts: IPreviousFacts<ACTOR>,
-        ) => IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>;
-    down?: ACTOR['name'] extends 'system'
-      ? never
-      : (
-          facts: IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>,
-        ) => IPreviousFacts<ACTOR>;
-    authentication?: ACTOR['name'] extends 'system'
-      ? never
-      : IAuthentication<IAddress<ACTOR['kind']>, CREDENTIALS, EXTRA, IDENTITY>;
-    accessSchema?: ACTOR['name'] extends 'system' ? never : ACCESS;
-    authorize?: ACTOR['name'] extends 'system'
-      ? never
-      : IAuthorization<
-          ACTOR['kind'],
-          DB['models'],
-          IDENTITY,
-          CLAIMS['Type'],
-          IAccessFacts<NoInfer<ACCESS>>,
-          R,
-          DEPENDENCIES
-        >;
-    aggregateApis?: ACTOR['name'] extends 'system' ? never : DEPENDENCIES;
-    exposedModels?: ACTOR['name'] extends 'system'
-      ? never
-      : MODELS & IExistingRemovals<IExposed<ACTOR>, MODELS>;
-    session?: ACTOR['name'] extends 'system'
-      ? never
-      : null | {
-          initialize?: IInitialization<
-            ACTOR['kind'],
-            DB['models'],
-            IDENTITY,
-            CLAIMS['Type']
-          >;
-        };
+    up?: (
+      facts: IPreviousFacts<ACTOR>,
+    ) => IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>;
+    down?: (
+      facts: IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>,
+    ) => IPreviousFacts<ACTOR>;
+    authentication?: IAuthentication<
+      IAddress<ACTOR['kind']>,
+      CREDENTIALS,
+      EXTRA,
+      IDENTITY
+    >;
+    accessSchema?: ACCESS;
+    authorize?: IAuthorization<
+      ACTOR['kind'],
+      DB['models'],
+      IDENTITY,
+      CLAIMS['Type'],
+      IAccessFacts<NoInfer<ACCESS>>,
+      R,
+      DEPENDENCIES
+    >;
+    aggregateApis?: DEPENDENCIES;
+    exposedModels?: MODELS & IExistingRemovals<IExposed<ACTOR>, MODELS>;
+    session?: null | {
+      initialize?: IInitialization<
+        ACTOR['kind'],
+        DB['models'],
+        IDENTITY,
+        CLAIMS['Type']
+      >;
+    };
     guards?: GUARDS &
       Record<
         Exclude<
@@ -235,12 +226,11 @@ export function upgradeActor<
           DB['models'],
           CLAIMS['Type'],
           ACTOR['kind'],
-          ACTOR['name'],
           IDENTITY,
           IAccessFacts<NoInfer<ACCESS>>
         >
       >;
-  } & (ACTOR extends { authentication: unknown } | { name: 'system' }
+  } & (ACTOR extends { authentication: unknown }
       ? unknown
       : {
           up?: never;

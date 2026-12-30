@@ -107,23 +107,12 @@ const pricingMarketplace = server.makeService({
   models: marketplaceServiceReleaseV1.models,
   contracts: {
     ...marketplaceServiceReleaseV1.contracts,
-    ...marketplaceServiceReleaseV1.scheduled,
+    changeCatalogPrice,
   },
+  scheduled: marketplaceServiceReleaseV1.scheduled,
   extensions: marketplaceServiceReleaseV1.extensions,
   external: marketplaceServiceReleaseV1.external,
-  actors: {
-    ...marketplaceServiceReleaseV1.actors,
-    system: server.makeActor({
-      definition: server.defineServiceActor({ name: 'system' }),
-      version: 1,
-      db: marketplaceServiceReleaseV1.actors.system.db,
-      selections: marketplaceServiceReleaseV1.actors.system.selections,
-      contracts: {
-        ...marketplaceServiceReleaseV1.actors.system.contracts,
-        changeCatalogPrice,
-      },
-    }),
-  },
+  actors: marketplaceServiceReleaseV1.actors,
 });
 const pricingCheckoutHarness = makeCheckoutHarness(
   server.makeSystem({

@@ -23,6 +23,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { validateContinuationGrant } from '../../commandOperations/validateContinuationGrant.js';
+import { findOriginalSystemContract } from '../../ownerOperations/findOriginalSystemContract.js';
 
 import { decodeAndValidateActorClaims } from './decodeAndValidateActorClaims.js';
 import { findExecutionContract } from './findExecutionContract.js';
@@ -152,8 +153,17 @@ export const resolveAggregateExecution = makeFn(
     command,
   });
   const sourceContract =
-    continuationContract ??
-    resolveSupportedAggregateContract(aggregateRegistry, command);
+    command.kind === 'system'
+      ? findOriginalSystemContract(
+          originatingRelease ??
+            findExecutionPredecessor(
+              executionAggregateRelease,
+              command.aggregateVersion,
+            ),
+          command,
+        )
+      : (continuationContract ??
+        resolveSupportedAggregateContract(aggregateRegistry, command));
   if (sourceContract === undefined) {
     return yield* makeZerospinError('actor-contract-lineage-unsupported');
   }

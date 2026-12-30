@@ -49,7 +49,7 @@ export function agentReleaseInferenceExamples(api: ISystemApi) {
   const payload: IExpiry = { resourceId: 'prv_one', dueAt: 600000 };
   const service = api.getServiceApi(system.services.marketplace.releases[1]);
   // @ts-expect-error An Agent schedule does not grant System execution.
-  service.actors.system().expireReservation(payload);
+  service.expireReservation(payload);
 }
 
 export function checkoutAuthority(api: ISystemApi) {
@@ -59,12 +59,8 @@ export function checkoutAuthority(api: ISystemApi) {
     claims: {},
   });
   expectTypeOf<keyof typeof shopper>().toEqualTypeOf<'retryPayment'>();
-  expectTypeOf<ReturnType<typeof service.actors.system>>().not.toHaveProperty(
-    'retryPayment',
-  );
-  expectTypeOf<ReturnType<typeof service.actors.system>>().not.toHaveProperty(
-    'finishPayment',
-  );
+  expectTypeOf<typeof service>().not.toHaveProperty('retryPayment');
+  expectTypeOf<typeof service>().not.toHaveProperty('finishPayment');
   type IMarketplaceSession = typeof marketplaceSessionDefinition;
   expectTypeOf<
     IMarketplaceSession['serviceName']
@@ -91,9 +87,7 @@ export function checkoutAuthority(api: ISystemApi) {
   expectTypeOf<
     typeof shopperSessionDefinition.models.cartSubmission
   >().toEqualTypeOf<typeof cartSubmissionV1>();
-  expectTypeOf<ReturnType<typeof user.actors.system>>().not.toHaveProperty(
-    'finishCartSubmission',
-  );
+  expectTypeOf<typeof user>().not.toHaveProperty('finishCartSubmission');
   expectTypeOf<typeof shopperSessionDefinition.contracts>().not.toHaveProperty(
     'finishCartSubmission',
   );
@@ -117,9 +111,7 @@ export const systemHarnessExamples = Effect.gen(function* () {
     ...marketplace,
     id: 'cmd_reserve',
     contractVersion: 1,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
+    kind: 'system',
     origin: 'system',
     commandName: 'reservePromotion',
     payload: { ...selection, userId: 'user_one' },
@@ -161,8 +153,7 @@ export function shopperSessionDefinitionExamples() {
     contracts: {
       // @ts-expect-error The release grants addReleaseCartItem to the System only.
       addReleaseCartItem:
-        system.aggregates.user.releases[3].actors.system.contracts
-          .addReleaseCartItem,
+        system.aggregates.user.releases[3].contracts.addReleaseCartItem,
     },
   });
 }

@@ -73,7 +73,7 @@ describe('Team member grants', () => {
         expect(
           findReplayContractVersion(team, team.releases[3], admitted),
         ).toBe(2);
-        expect(teamV4.actors.system.contracts.sendMessage).toBe(
+        expect(teamV4.contracts.sendMessage).toBe(
           teamV2.actors.member.contracts.sendMessage,
         );
         expect(

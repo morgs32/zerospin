@@ -65,10 +65,8 @@ describe('Native System Archive', () => {
       };
       const command = {
         id: 'cmd_native' as const,
-        kind: 'actor' as const,
+        kind: 'system' as const,
         origin: 'system' as const,
-        actorName: 'system' as const,
-        actorVersion: 1,
         aggregateName: 'account',
         aggregateVersion: 1,
         aggregateId: 'acc_native',
@@ -88,6 +86,8 @@ describe('Native System Archive', () => {
       expect(() =>
         appendNativeEvaluatedCommandTx(db, {
           ...command,
+          kind: 'actor',
+          actorVersion: 1,
           actorName: 'member',
           origin: 'direct',
           claims: { identity: { userId: 'one' }, claims: {} },

@@ -91,20 +91,6 @@ async function packageOwners() {
       import { cart } from './cart.mjs';
       export const remind = sdk.makeContract({ definition: sdk.defineAggregateContract('remind'), version: 1, resource: cart });
     `,
-    'systemActor.mjs': `
-      import * as sdk from '@zerospin/sdk';
-      import * as server from '@zerospin/sdk/server';
-      import { cartV1 } from './cart.mjs';
-      import { addToCartV1 } from './addToCart.mjs';
-      const db = sdk.makeQueryDbVersion({ models: { cart: cartV1 } });
-      export const systemActor = server.makeActor({
-        definition: server.defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db,
-        selections: { cart: db.findMany(cartV1) },
-        contracts: { addToCart: addToCartV1 },
-      });
-    `,
     'checkout.mjs': `
       import * as sdk from '@zerospin/sdk';
       import * as server from '@zerospin/sdk/server';
@@ -112,16 +98,13 @@ async function packageOwners() {
       import { cartV1 } from './cart.mjs';
       import { addToCartV1 } from './addToCart.mjs';
       import { remind } from './remind.mjs';
-      import { systemActor } from './systemActor.mjs';
       export const checkout = server.makeAggregate({
         definition: sdk.defineAggregate({ name: 'checkout' }),
         version: 1,
-        actors: { system: systemActor },
         models: { cart: cartV1 },
-        contracts: { remind },
+        contracts: { addToCart: addToCartV1, remind },
       });
-      assert.equal(checkout.actors.system, systemActor);
-      assert.equal(checkout.actors.system.contracts.addToCart, addToCartV1);
+      assert.equal(checkout.contracts.addToCart, addToCartV1);
       assert.equal(checkout.models.cart, cartV1);
     `,
     'reservation.mjs': `

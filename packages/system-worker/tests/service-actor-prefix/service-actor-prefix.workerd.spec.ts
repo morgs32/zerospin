@@ -711,9 +711,8 @@ it('bounds pending Actor publications before resource changes and drains them be
         reservationId: 'rsv_selected',
         expiresAt: serviceIndex,
       }),
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
+
       origin: 'system',
       outcome,
       dispositionChainHash,

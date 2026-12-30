@@ -56,9 +56,8 @@ const reservationCommand = {
   serviceName: 'reservations',
   serviceVersion: 1,
   contractVersion: 1,
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
+
   origin: 'system',
 } as const;
 
@@ -796,7 +795,6 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       command: {
         ...reservationCommand,
         serviceVersion: 2,
-        actorVersion: 2,
         contractVersion: 2,
         payload: JSON.stringify({ ...first, reservationId: 'rsv_branch_3' }),
       },

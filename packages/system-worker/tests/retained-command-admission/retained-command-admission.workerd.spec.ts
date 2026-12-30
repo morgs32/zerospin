@@ -84,6 +84,89 @@ it('enrolls an omitted Aggregate branch on the first query of a new instance', a
   );
 });
 
+it('AggregateChain refuses System use of an Actor-only command without admitting or advancing the recorded producer', async () => {
+  const systemId = getInstanceSystemId();
+  const aggregateId = 'acc_actor_only';
+  const chain = env.AGGREGATE_CHAIN.getByName(
+    `ac_${systemId}/${aggregateId}/account`,
+  );
+  const command = {
+    aggregateName: 'account',
+    aggregateVersion: 3,
+    aggregateId,
+    commandName: 'receiveCommand',
+    contractVersion: 1,
+    payload: '{}',
+  };
+  const diagnostic = 'command-admission-grant-invalid';
+  const direct = await chain.admitDirectCommand({
+    command: { ...command, kind: 'system', origin: 'system' },
+  });
+  expect(direct.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: diagnostic },
+  });
+
+  const position = { sourceIndex: 1, operationIndex: 0 };
+  const delivery = await chain.admitFromServiceChain({
+    source: { systemId, serviceName: 'reservations' },
+    position,
+    command,
+  });
+  expect(delivery.result).toMatchObject({
+    _tag: 'Success',
+    success: { _tag: 'AdmissionRefused', diagnostic, position, command },
+  });
+  expect(
+    (await chain.getAggregateCommand({ aggregateIndex: 1 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
+  expect(
+    await runInDurableObject(chain, ({ db, schema }) =>
+      db.select().from(schema.recordedCommandCheckpoints).all(),
+    ),
+  ).toEqual([]);
+});
+
+it('ServiceChain refuses System use of an external implementation without admitting or advancing the recorded producer', async () => {
+  const systemId = getInstanceSystemId();
+  const chain = env.SERVICE_CHAIN.getByName(`sc_${systemId}/reservations`);
+  const command = {
+    serviceName: 'reservations',
+    serviceVersion: 1,
+    commandName: 'recordReservationWork',
+    contractVersion: 1,
+    payload: JSON.stringify({ reservationId: 'rsv_external' }),
+  };
+  const diagnostic = 'command-admission-grant-invalid';
+  const direct = await chain.admitDirectCommand({
+    command: { ...command, kind: 'system', origin: 'system' },
+  });
+  expect(direct.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: diagnostic },
+  });
+
+  const position = { sourceIndex: 1, operationIndex: 0 };
+  const delivery = await chain.admitFromAggregateChain({
+    source: { systemId, aggregateName: 'account', aggregateId: 'acc_external' },
+    position,
+    command,
+  });
+  expect(delivery.result).toMatchObject({
+    _tag: 'Success',
+    success: { _tag: 'AdmissionRefused', diagnostic, position, command },
+  });
+  expect((await chain.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  expect(
+    await runInDurableObject(chain, ({ db, schema }) =>
+      db.select().from(schema.recordedCommandCheckpoints).all(),
+    ),
+  ).toEqual([]);
+});
+
 it('executes fresh direct and recorded commands on the omitted Aggregate release until retirement', async () => {
   const release = { aggregateName: 'account', aggregateVersion: 1 };
   const aggregateId = 'acc_historical';
@@ -94,9 +177,7 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
   const command = {
     ...release,
     aggregateId,
-    kind: 'actor' as const,
-    actorName: 'system' as const,
-    actorVersion: 1,
+    kind: 'system' as const,
     origin: 'system' as const,
     commandName: 'observeTime',
     contractVersion: 1,
@@ -138,9 +219,7 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
         id,
         ...delivery.command,
         aggregateIndex: 2,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'recorded',
         operationIndex: 0,
         outcome: succeeded,
@@ -178,9 +257,7 @@ it('executes fresh Service work and its external continuation on the omitted rel
   const chain = env.SERVICE_CHAIN.getByName(`sc_${systemId}/reservations`);
   const command = {
     ...release,
-    kind: 'actor' as const,
-    actorName: 'system' as const,
-    actorVersion: 1,
+    kind: 'system' as const,
     origin: 'system' as const,
     commandName: 'performReservationWork',
     contractVersion: 1,

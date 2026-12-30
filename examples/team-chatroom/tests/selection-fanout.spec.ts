@@ -48,7 +48,12 @@ vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const fanoutSystem = makeSystem({
   name: system.name,
-  aggregates: system.aggregates,
+  aggregates: {
+    ...system.aggregates,
+    team: {
+      releases: { ...system.aggregates.team.releases, 3: dualPublisherTeamV3 },
+    },
+  },
   services: {
     users: system.services.users,
     search: { releases: { 1: invitationSearchV1 } },
@@ -195,10 +200,8 @@ describe('Whole Actor selection delivery', () => {
               aggregateName: source.aggregateName,
               aggregateId: source.aggregateId,
               aggregateVersion: 3,
-              kind: 'actor',
+              kind: 'system',
               origin: 'system',
-              actorName: 'system',
-              actorVersion: 2,
               id: `cmd_${aggregateIndex}`,
               aggregateIndex,
               commandName,

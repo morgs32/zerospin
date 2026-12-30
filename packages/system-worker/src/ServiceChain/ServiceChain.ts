@@ -835,16 +835,7 @@ export class ServiceChain
     );
   }
 
-  #validateFreshCommand(
-    command:
-      | typeof ServiceAdmissionInputSchema.Type
-      | (typeof RecordedServiceInputSchema.Type & {
-          origin: 'recorded';
-          source: string;
-          sourceIndex: number;
-          operationIndex: number;
-        }),
-  ) {
+  #validateFreshCommand(command: typeof ServiceAdmissionInputSchema.Type) {
     if (command.serviceName !== this.key.serviceName) {
       return Effect.fail(makeZerospinError('service-command-scope-mismatch'));
     }
@@ -861,6 +852,7 @@ export class ServiceChain
     readRecordedAdmissionEvidence({
       validate: this.#validateFreshCommand({
         ...command,
+        kind: 'system',
         origin: 'recorded',
         source,
         ...position,

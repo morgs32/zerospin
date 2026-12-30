@@ -1,6 +1,7 @@
 import type { IAnyError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
+import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
 import type {
   IAggregateCommand,
@@ -10,9 +11,8 @@ import type {
   IServiceCommand,
 } from '../../contracts/types.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
-import type { IAnyServiceActorRelease } from '../../serviceActor/types.ts';
 import type { ISystem } from '../../system/types.ts';
-import type { ITrustedActors } from '../../systemApi/bindActors.ts';
+import type { ISystemCommands } from '../../systemApi/bindSystemCommands.ts';
 import type { ISystemApi } from '../../systemApi/ISystemApi.ts';
 
 import type {
@@ -25,20 +25,20 @@ export type ISystemHarnessCommand = IAggregateCommand | IServiceCommand;
 export type ISystemHarnessApi = Pick<
   ISystemApi,
   'executeAggregateQuery' | 'executeServiceQuery'
->;
+> & {
+  getAggregateApi<RELEASE extends IAnyAggregateRelease>(
+    release: RELEASE,
+    aggregateId: string,
+  ): ISystemCommands<RELEASE['contracts']>;
+  getServiceApi<RELEASE extends IAnyServiceRelease>(
+    release: RELEASE,
+  ): ISystemCommands<RELEASE['contracts']>;
+};
 
 export type ISystemHarnessApplicationApi = Pick<
-  ISystemApi,
-  'executeServiceQuery'
-> & {
-  getServiceApi<
-    R extends IAnyServiceRelease & {
-      actors: { system: IAnyServiceActorRelease };
-    },
-  >(
-    release: R,
-  ): { actors: ITrustedActors<{ system: R['actors']['system'] }> };
-};
+  ISystemHarnessApi,
+  'executeServiceQuery' | 'getServiceApi'
+>;
 
 type IGrantResult<
   SOURCE,
@@ -60,14 +60,12 @@ type IReleaseResult<
     ? IGrantResult<
         Extract<
           ACTORS[keyof ACTORS & COMMAND['actorName']],
-          { version: COMMAND['actorVersion'] } & (COMMAND['origin'] extends
-            | 'direct'
-            | 'session'
-            ? { authentication: unknown }
-            : unknown) &
-            (COMMAND['origin'] extends 'session'
-              ? { session: object }
-              : unknown)
+          {
+            version: COMMAND['actorVersion'];
+            authentication: unknown;
+          } & (COMMAND['origin'] extends 'session'
+            ? { session: object }
+            : unknown)
         >,
         COMMAND
       >
@@ -76,7 +74,9 @@ type IReleaseResult<
     ? RELEASE extends { readonly scheduled: infer SCHEDULED }
       ? IGrantResult<{ readonly contracts: SCHEDULED }, COMMAND>
       : never
-    : never;
+    : COMMAND extends { kind: 'system'; origin: 'system' }
+      ? IGrantResult<RELEASE, COMMAND>
+      : never;
 
 type IAggregateResult<
   SYSTEM extends ISystem,

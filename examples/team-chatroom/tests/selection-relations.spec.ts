@@ -47,8 +47,8 @@ describe('Message relations across a Files subscription', () => {
     );
   });
 
-  it('augments the System Actor without binding Files to an unrelated local message', () => {
-    const { db } = attachmentOrganizationV1.actors.system;
+  it('resolves Files models without binding them to an unrelated local message', () => {
+    const db = makeQueryDbVersion(attachmentOrganizationV1);
     expect(db.models.message).toBe(localMessageV1);
     expect(db.serviceModels?.messageAttachment).toBe(messageAttachmentV1);
   });

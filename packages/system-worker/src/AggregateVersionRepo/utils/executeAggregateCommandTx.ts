@@ -201,7 +201,7 @@ export const executeAggregateCommandTx = makeFn(
   // A required subscription update cannot be skipped. A replay for a
   // different publisher still records that this release lacks support.
   if (
-    command.kind === 'actor' &&
+    command.kind === 'system' &&
     command.origin === 'selection' &&
     !unsupportedReplayCommand
   ) {

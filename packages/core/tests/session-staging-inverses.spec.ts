@@ -4,14 +4,11 @@ import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
 import { makeCommittedContractReads } from '@zerospin/browser/StandaloneNode/makeCommittedContractReads';
-import { makeActor } from '@zerospin/core/actor/makeActor';
-import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import {
   makeAggregate,
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
@@ -39,7 +36,6 @@ import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makePredicateDependencies } from '@zerospin/core/models/reads/predicateDependencies';
 import { defineService } from '@zerospin/core/service/defineService';
@@ -47,7 +43,6 @@ import {
   makeService,
   upgradeService,
 } from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
@@ -1751,15 +1746,8 @@ describe('Fresh harness commands', () => {
         definition: service,
         version: 1,
         models: {},
-        actors: {
-          system: makeActor({
-            definition: defineServiceActor({ name: 'system' }),
-            version: 1,
-            db: makeQueryDbVersion({ models: {} }),
-            selections: {},
-            contracts: { greet },
-          }),
-        },
+        contracts: { greet },
+        actors: {},
         layer: Layer.effect(
           StagingGreeting,
           Effect.promise(async () => {
@@ -1772,13 +1760,6 @@ describe('Fresh harness commands', () => {
         version: 2,
         rebuildFrom: first,
         models: {},
-        actors: {
-          system: upgradeActor({
-            from: first.actors.system,
-            version: 2,
-            contracts: { greet },
-          }),
-        },
         layer: Layer.succeed(StagingGreeting, 'second'),
       });
       const harness = yield* makeSystemHarness({
@@ -1792,9 +1773,7 @@ describe('Fresh harness commands', () => {
       });
       expect(acquisitions).toBe(0);
       const input = {
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
         serviceName: 'greeting',
         commandName: 'greet',
@@ -1854,15 +1833,8 @@ describe('Fresh harness commands', () => {
       definition: defineAggregate({ name: 'staging' }),
       version: 1,
       models: {},
-      actors: {
-        system: makeActor({
-          definition: defineAggregateActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { create: aggregateCommand },
-        }),
-      },
+      contracts: { create: aggregateCommand },
+      actors: {},
 
       extensions: { create: extension },
     });
@@ -1881,15 +1853,8 @@ describe('Fresh harness commands', () => {
       definition: defineService({ name: 'staging-service' }),
       version: 1,
       models: {},
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { create: serviceCommand },
-        }),
-      },
+      contracts: { create: serviceCommand },
+      actors: {},
     });
     const system = makeSystem({
       name: 'staging',
@@ -1905,9 +1870,7 @@ describe('Fresh harness commands', () => {
   const base = {
     commandName: 'create',
     contractVersion: 1,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
+    kind: 'system',
     origin: 'system',
     payload,
   } as const;

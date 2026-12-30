@@ -55,7 +55,6 @@ import type { ISystem } from '@zerospin/core/system/types';
 import type { ISystemApi } from '@zerospin/core/systemApi/ISystemApi';
 import type { ISystemHarnessApi } from '@zerospin/core/testing/systemHarness/types';
 import type { IApiFailure } from '@zerospin/core/utils/getApi/getApi';
-import { ContractError } from '@zerospin/sdk';
 import { primitives } from '@zerospin/shapes';
 import type { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
 import * as Context from 'effect/Context';
@@ -96,14 +95,7 @@ export function ownerReleaseLayerExamples() {
     guard: () => Effect.asVoid(ReleasePolicy),
   });
   const aggregate = defineAggregate({ name: 'publication' });
-  const system = makeActor({
-    definition: defineAggregateActor({ name: 'system' }),
-    version: 1,
-    db: makeQueryDbVersion({ models: {} }),
-    selections: {},
-    contracts: { publish },
-  });
-  const aggregateRelease = { version: 1, actors: { system } };
+  const aggregateRelease = { version: 1, contracts: { publish }, actors: {} };
   // @ts-expect-error The release must provide its command guard's service.
   makeAggregate({ definition: aggregate, ...aggregateRelease });
   makeAggregate({
@@ -121,28 +113,12 @@ export function ownerReleaseLayerExamples() {
   upgradeAggregate({
     branchFrom: empty,
     version: 2,
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 2,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { publish },
-      }),
-    },
+    contracts: { publish },
   });
   const withPolicy = upgradeAggregate({
     branchFrom: empty,
     version: 2,
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 2,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { publish },
-      }),
-    },
+    contracts: { publish },
     layer: Layer.succeed(ReleasePolicy, true),
   });
   upgradeAggregate({ rebuildFrom: withPolicy, version: 3 });
@@ -227,19 +203,6 @@ export function actorGrantExamples() {
     selections: {},
     contracts: { post },
   };
-  makeActor({
-    definition: defineAggregateActor({ name: 'system' }),
-    version: 1,
-    ...shared,
-    guards: {
-      post: props => {
-        assert<Equals<typeof props.payload.sender, string>>();
-        // @ts-expect-error System has no authenticated identity.
-        void props.identity;
-        return Effect.void;
-      },
-    },
-  });
   const member = makeActor({
     definition: defineAggregateActor({ name: 'member' }),
     version: 2,
@@ -361,20 +324,21 @@ export function actorGrantExamples() {
     contracts: { readReceipt },
   });
   makeActor({
-    definition: defineServiceActor({ name: 'system' }),
+    definition: defineServiceActor({ name: 'maker' }),
     version: 1,
     db: shared.db,
     selections: {},
+    authentication: member.authentication,
     // @ts-expect-error The Service mutation requires the exact model.
     contracts: { createReceipt },
   });
   makeActor({
+    // @ts-expect-error A trusted release must not declare a synthetic Actor.
     definition: defineServiceActor({ name: 'system' }),
     version: 1,
     db: shared.db,
     selections: {},
-    // @ts-expect-error System cannot authenticate or expose a Session.
-    session: {},
+    authentication: member.authentication,
   });
   const withdrawn = upgradeActor({
     from: member,
@@ -582,7 +546,7 @@ export function authorizationExamples(
   void props.sessionName;
 }
 
-export function explicitReleaseGrantExamples() {
+export function explicitReleaseGrantExamples(api: ISystemHarnessApi) {
   const sendMessage = makeContract({
     definition: defineAggregateContract('sendMessage'),
     version: 1,
@@ -594,34 +558,39 @@ export function explicitReleaseGrantExamples() {
     payload: {},
   });
   const db = makeQueryDbVersion({ models: {} });
+  const authentication = {
+    identity: makeIdentity({ userId: primitives.text() }),
+    credentialsSchema: Schema.String,
+    authenticate: () => Effect.die('unused'),
+  };
+  const member = makeActor({
+    definition: defineAggregateActor({ name: 'member' }),
+    version: 1,
+    db,
+    selections: {},
+    authentication,
+    contracts: { sendMessage },
+  });
+  const operator = makeActor({
+    definition: defineServiceActor({ name: 'operator' }),
+    version: 1,
+    db,
+    selections: {},
+    authentication,
+    contracts: { sendMessage: sendNotice },
+  });
   const team = makeAggregate({
     definition: defineAggregate({ name: 'team' }),
     version: 1,
     contracts: { sendMessage },
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db,
-        selections: {},
-        contracts: { sendMessage },
-      }),
-    },
+    actors: { member },
   });
   const directory = makeService({
     definition: defineService({ name: 'directory' }),
     version: 1,
     models: {},
     contracts: { sendMessage: sendNotice },
-    actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db,
-        selections: {},
-        contracts: { sendMessage: sendNotice },
-      }),
-    },
+    actors: { operator },
   });
   const teamV2 = upgradeAggregate({ branchFrom: team, version: 2 });
   const directoryV2 = upgradeService({ rebuildFrom: directory, version: 2 });
@@ -643,16 +612,34 @@ export function explicitReleaseGrantExamples() {
   assert<Equals<keyof typeof directoryV4.contracts, never>>();
   assert<
     Equals<
-      typeof teamV4.actors.system.contracts.sendMessage,
+      typeof teamV4.actors.member.contracts.sendMessage,
       typeof sendMessage
     >
   >();
   assert<
     Equals<
-      typeof directoryV4.actors.system.contracts.sendMessage,
+      typeof directoryV4.actors.operator.contracts.sendMessage,
       typeof sendNotice
     >
   >();
+  api.getAggregateApi(teamV2, 'red').sendMessage({});
+  api.getServiceApi(directoryV2).sendMessage({});
+  // @ts-expect-error The retained Member grant does not grant trusted execution.
+  api.getAggregateApi(teamV4, 'red').sendMessage({});
+  // @ts-expect-error The retained Operator grant does not grant trusted execution.
+  api.getServiceApi(directoryV4).sendMessage({});
+  const reserved = makeContract({
+    definition: defineAggregateContract('queries'),
+    version: 1,
+    payload: {},
+  });
+  makeAggregate({
+    definition: team.definition,
+    version: 1,
+    actors: {},
+    // @ts-expect-error Addressed queries have their own namespace.
+    contracts: { queries: reserved },
+  });
 }
 
 export function acceptedOperationExamples() {
@@ -794,7 +781,7 @@ export function typedReadExamples(api: ISystemApi) {
   assert<Equals<ReturnType<typeof getNativeSystemApi>, ISystemApi>>();
   assert<
     Equals<
-      ISystemHarnessApi,
+      Pick<ISystemHarnessApi, 'executeAggregateQuery' | 'executeServiceQuery'>,
       Pick<ISystemApi, 'executeAggregateQuery' | 'executeServiceQuery'>
     >
   >();
@@ -921,9 +908,7 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
   assert<Equals<IServiceSessionReplayRequirements<IMarketplace>, never>>();
 
   const receipts = receiptsServiceReleaseV1;
-  assert<
-    Equals<keyof typeof receipts.actors.system.contracts, 'requestReceipt'>
-  >();
+  assert<Equals<keyof typeof receipts.contracts, 'requestReceipt'>>();
   assert<Equals<keyof typeof receipts.external, 'sendExternalReceipt'>>();
   // @ts-expect-error Only the exact external request can issue its continuation.
   void receipts.contracts.recordReceiptDelivery;
@@ -952,16 +937,13 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
     // @ts-expect-error Private continuations have no System grant.
     contractName: 'recordReceiptDelivery',
   });
-  const receiptGrant = receipts.actors.system.contracts.requestReceipt;
+  const receiptGrant = receipts.contracts.requestReceipt;
   // @ts-expect-error Completed grant maps are readonly.
-  receipts.actors.system.contracts.requestReceipt = receiptGrant;
+  receipts.contracts.requestReceipt = receiptGrant;
 
   const user = userAggregateReleaseV1;
   assert<
-    Equals<
-      keyof typeof user.actors.system.contracts,
-      'addToCart' | 'addReleaseCartItem'
-    >
+    Equals<keyof typeof user.contracts, 'addToCart' | 'addReleaseCartItem'>
   >();
   const cartInput = {
     aggregateId: 'usr_one',
@@ -1008,9 +990,11 @@ export function flatCommandVariantExamples(
     assert<Equals<typeof command.sessionIndex, number>>();
     assert<Equals<typeof command.pushIndex, number>>();
   }
-  if (serviceCommand.kind === 'actor' && serviceCommand.origin === 'system') {
+  if (serviceCommand.kind === 'system' && serviceCommand.origin === 'system') {
     // @ts-expect-error A System command does not carry Actor claims.
     void serviceCommand.claims;
+    // @ts-expect-error A System command carries no synthetic Actor.
+    void serviceCommand.actorName;
     // @ts-expect-error A System command does not have an originating Node submission.
     void serviceCommand.nodeId;
   }
@@ -1449,37 +1433,14 @@ export function agentContractExamples(preferAgent: boolean) {
     // @ts-expect-error An ordinary contract is not schedulable.
     commandSchedules: { normal: { ...schedule, contract: ordinarySchedule } },
   });
-  const systemDb2 = makeQueryDbVersion({ models: { receipt: receiptV1 } });
-  makeService({
+  const serviceScheduled = makeService({
     definition: { name: 'inventory' },
     version: 1,
     models: { receipt: receiptV1 },
-    actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: systemDb2,
-        selections: { receipt: systemDb2.findMany(systemDb2.models.receipt) },
-        // @ts-expect-error Agent-only contracts cannot be granted to System.
-        contracts: { release },
-      }),
-    },
+    contracts: { release },
   });
-  makeAggregate({
-    definition: bookings,
-    ...inventory,
-    layer: Layer.succeed(ReleasePolicy, false),
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        // @ts-expect-error Agent-only contracts cannot be granted to System.
-        contracts: { expire },
-      }),
-    },
-  });
+  assert<Equals<keyof typeof serviceScheduled.contracts, never>>();
+  assert<Equals<typeof serviceScheduled.scheduled.release, typeof release>>();
   const next = upgradeContract({
     from: release,
     version: 2,

@@ -344,18 +344,26 @@ describe('Persisted model references', () => {
     ({ address, action }) =>
       Effect.gen(function* () {
         const release = { version: 1, models: shoppingModels } as const;
+        const member = {
+          version: 1,
+          db: shop,
+          selections: {
+            cart: shop.findMany(cartV1, { where: { id: 'crt_one' } }),
+            cartItem: shop.findMany(cartItemV1),
+          },
+          authentication: {
+            identity: makeIdentity({ userId: primitives.text() }),
+            credentialsSchema: Schema.String,
+            authenticate: () => Effect.die('unused'),
+          },
+        } as const;
         const userV1 = makeAggregate({
           definition: user,
           ...release,
           actors: {
-            system: makeActor({
-              definition: defineAggregateActor({ name: 'system' }),
-              version: 1,
-              db: shop,
-              selections: {
-                cart: shop.findMany(cartV1, { where: { id: 'crt_one' } }),
-                cartItem: shop.findMany(cartItemV1),
-              },
+            member: makeActor({
+              ...member,
+              definition: defineAggregateActor({ name: 'member' }),
               contracts: { editCart },
             }),
           },
@@ -364,14 +372,9 @@ describe('Persisted model references', () => {
           definition: store,
           ...release,
           actors: {
-            system: makeActor({
-              definition: defineServiceActor({ name: 'system' }),
-              version: 1,
-              db: shop,
-              selections: {
-                cart: shop.findMany(cartV1, { where: { id: 'crt_one' } }),
-                cartItem: shop.findMany(cartItemV1),
-              },
+            member: makeActor({
+              ...member,
+              definition: defineServiceActor({ name: 'member' }),
               contracts: {
                 editCart: makeContract({
                   definition: defineServiceContract('editCart'),
@@ -390,9 +393,10 @@ describe('Persisted model references', () => {
         const command = {
           ...address,
           kind: 'actor',
-          actorName: 'system',
+          origin: 'direct',
+          actorName: 'member',
           actorVersion: 1,
-          origin: 'system',
+          claims: { identity: { userId: 'member' }, claims: {} },
           commandName: 'editCart',
           contractVersion: 1,
         } as const;
@@ -633,22 +637,14 @@ describe('Service release declarations', () => {
     },
     { models: {}, grant: source, reason: 'must belong to its owner release' },
   ])('checks the extension binding: $reason', ({ models, grant, reason }) => {
-    const systemDb2 = makeQueryDbVersion({ models: folderModels });
     expect(() =>
       makeService({
         definition: files,
         version: 1,
         extensions: { changeFolder },
         models,
-        actors: {
-          system: makeActor({
-            definition: defineServiceActor({ name: 'system' }),
-            version: 1,
-            db: systemDb2,
-            selections: { folder: systemDb2.findMany(systemDb2.models.folder) },
-            contracts: { changeFolder: grant },
-          }),
-        },
+        contracts: { changeFolder: grant },
+        actors: {},
       }),
     ).toThrow(reason);
   });
@@ -661,20 +657,13 @@ describe('Service release declarations', () => {
   const release = { version: 1, models: {} } as const;
   it('keeps the original release spec stable after composition', () => {
     const originalBook = makeContract({ definition: book, ...emptyContract });
-    const systemDb3 = makeQueryDbVersion({ models: folderModels });
+
     const original = makeService({
       definition: reservations,
       version: 1,
       models: folderModels,
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: systemDb3,
-          selections: { folder: systemDb3.findMany(systemDb3.models.folder) },
-          contracts: { Book: originalBook },
-        }),
-      },
+      contracts: { Book: originalBook },
+      actors: {},
     });
     const expected = makeReleaseSpec(original);
     const successor = upgradeContract({ from: originalBook, version: 2 });
@@ -682,13 +671,7 @@ describe('Service release declarations', () => {
       version: 2,
       rebuildFrom: original,
       models: folderModels,
-      actors: {
-        system: upgradeActor({
-          from: original.actors.system,
-          version: 2,
-          contracts: { Book: successor },
-        }),
-      },
+      contracts: { Book: successor },
     });
     makeSystem({
       name: 'booking',
@@ -705,8 +688,12 @@ describe('Service release declarations', () => {
     expect(Object.keys(expected.contracts.Book!)).toEqual(['1']);
     expect(makeReleaseSpec(original)).toEqual(expected);
     expect(expected).toMatchObject({
-      service: { name: 'reservations', version: 1, actors: { system: 1 } },
-      actors: { system: { contracts: { Book: 1 } } },
+      service: {
+        name: 'reservations',
+        version: 1,
+        trustedContracts: { Book: 1 },
+      },
+      actors: {},
       contracts: { Book: { 1: { commandName: 'Book', version: 1 } } },
       models: { folder: { 1: { attributes: ['label'] } } },
     });
@@ -727,15 +714,8 @@ describe('Service release declarations', () => {
   const sourceRelease = makeService({
     definition: reservations,
     ...release,
-    actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { Book },
-      }),
-    },
+    contracts: { Book },
+    actors: {},
   });
 
   it('distinguishes swapped operation keys for the same destination set', () => {
@@ -747,15 +727,8 @@ describe('Service release declarations', () => {
     const second = makeService({
       definition: reservations,
       ...release,
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { Book: swapped },
-        }),
-      },
+      contracts: { Book: swapped },
+      actors: {},
     });
     expect(makeContractSpec(Book).commandOperations.reserve).toMatchObject({
       destinationName: 'inventory',
@@ -796,24 +769,30 @@ describe('Service release declarations', () => {
         expect(error.code).toBe('command-operation-destination-unregistered');
       }),
   );
-  it('requires the destination System grant at composition', () => {
+  it('requires the exact trusted destination contract at composition', () => {
     const ungranted = makeService({
       definition: inventory,
       ...release,
-      contracts: { Hold: hold },
+      actors: {
+        operator: makeActor({
+          definition: defineServiceActor({ name: 'operator' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          authentication: {
+            identity: makeIdentity({ userId: primitives.text() }),
+            credentialsSchema: Schema.String,
+            authenticate: () => Effect.die('unused'),
+          },
+          contracts: { Hold: hold },
+        }),
+      },
     });
     const granted = makeService({
       definition: files,
       ...release,
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { Hold: hold },
-        }),
-      },
+      contracts: { Hold: hold },
+      actors: {},
     });
     expect(() =>
       makeSystem({
@@ -826,7 +805,7 @@ describe('Service release declarations', () => {
         },
       }),
     ).toThrow(
-      'inventory@1.Hold@1 must reference its exact ordinary contract System grant',
+      'inventory@1.Hold@1 must reference its exact trusted release contract',
     );
   });
 });
@@ -1609,23 +1588,12 @@ describe('Scheduled Agent commands', () => {
           program: ({ payload, operations }) =>
             operations.update({ resourceId: 'fld_one', attributes: payload }),
         });
-        const systemDb7 = makeQueryDbVersion({ models: folderModels });
+
         const owner = makeService({
           definition: files,
           version: 1,
           models: folderModels,
-          actors: {
-            system: makeActor({
-              definition: defineServiceActor({ name: 'system' }),
-              version: 1,
-              db: systemDb7,
-              selections: {
-                folder: systemDb7.findMany(systemDb7.models.folder),
-              },
-              contracts: { create, setReminder },
-            }),
-          },
-          contracts: { remind },
+          contracts: { remind, create, setReminder },
         });
         const agent = makeServiceAgentRelease({
           ...observer,
@@ -1657,9 +1625,7 @@ describe('Scheduled Agent commands', () => {
         });
         yield* harness.push({
           ...service,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
+          kind: 'system',
           origin: 'system',
           commandName: 'create',
           contractVersion: 1,
@@ -1695,9 +1661,7 @@ describe('Scheduled Agent commands', () => {
         for (const label of ['cancelled', 'due'] as const) {
           yield* harness.push({
             ...service,
-            kind: 'actor',
-            actorName: 'system',
-            actorVersion: 1,
+            kind: 'system',
             origin: 'system',
             commandName: 'setReminder',
             contractVersion: 1,
@@ -1795,21 +1759,12 @@ describe('Scheduled Agent commands', () => {
           },
         },
       });
-    const systemDb8 = makeQueryDbVersion({ models: folderModels });
+
     const owner = makeService({
       definition: files,
       version: 1,
       models: folderModels,
-      contracts: { record },
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: systemDb8,
-          selections: { folder: systemDb8.findMany(systemDb8.models.folder) },
-          contracts: { writeFolder },
-        }),
-      },
+      contracts: { record, writeFolder },
     });
     const system = makeSystem({
       name: 'confirm-in-order',
@@ -1835,9 +1790,7 @@ describe('Scheduled Agent commands', () => {
 
   const writeFolderCommand = {
     ...service,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
+    kind: 'system',
     origin: 'system',
     commandName: 'writeFolder',
     contractVersion: 1,
@@ -2164,15 +2117,20 @@ describe('Agent command schedules', () => {
     const systemDb9 = makeQueryDbVersion({ models: folderModels });
     expect(() =>
       makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
+        definition: defineAggregateActor({ name: 'cleaner' }),
         version: 1,
         db: systemDb9,
         selections: { folder: systemDb9.findMany(systemDb9.models.folder) },
-        // @ts-expect-error Exercise the JavaScript System grant guard.
+        authentication: {
+          identity: makeIdentity({ userId: primitives.text() }),
+          credentialsSchema: Schema.String,
+          authenticate: () => Effect.die('unused'),
+        },
+        // @ts-expect-error Exercise the JavaScript Actor grant check.
         contracts: { remove },
       }),
     ).toThrow(
-      'Actor system contract remove must be an exact ordinary contract',
+      'Actor cleaner contract remove must be an exact ordinary contract',
     );
   });
   it('requires the actual registered declarations even at matching versions', () => {

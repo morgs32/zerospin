@@ -1,12 +1,9 @@
 import { describe, expect, it } from '@effect/vitest';
-import { makeActor } from '@zerospin/core/actor/makeActor';
-import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import {
   makeAggregate,
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
@@ -20,13 +17,11 @@ import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 import { makeContractSpec } from '@zerospin/core/declaration/makeContractSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import {
   makeService,
   upgradeService,
 } from '@zerospin/core/service/make/makeService';
-import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -179,15 +174,7 @@ describe('Command continuation declarations', () => {
     definition: storefront,
     version: 1,
     models: {},
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { confirm },
-      }),
-    },
+    actors: {},
     external: {
       charge: makeExternalContract({
         definition: charge,
@@ -202,7 +189,7 @@ describe('Command continuation declarations', () => {
         program: ({ operations, payload }) => operations.charge({ payload }),
       }),
     },
-    contracts: { checkout },
+    contracts: { checkout, confirm },
   });
   const confirmed = makeContinuation({
     definition: defineServiceContract('confirmed'),
@@ -216,15 +203,8 @@ describe('Command continuation declarations', () => {
     definition: orders,
     version: 1,
     models: {},
-    actors: {
-      system: makeActor({
-        definition: defineServiceActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: { reserve },
-      }),
-    },
+    contracts: { reserve },
+    actors: {},
     extensions: {
       reserve: makeServiceContractExtension(reserve, {
         models: {},
@@ -256,13 +236,7 @@ describe('Command continuation declarations', () => {
   const nextOrders = upgradeService({
     branchFrom: destination,
     version: 2,
-    actors: {
-      system: upgradeActor({
-        from: destination.actors.system,
-        version: 2,
-        contracts: { reserve: reserveV2 },
-      }),
-    },
+    contracts: { reserve: reserveV2 },
     extensions: { reserve: null },
   });
   const system = makeSystemSpec({

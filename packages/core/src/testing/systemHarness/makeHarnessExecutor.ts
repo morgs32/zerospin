@@ -34,6 +34,10 @@ import type { IExternalOutcome } from '../../contracts/ExternalOutcomeSchema.ts'
 import { encodeCommandRefusal } from '../../contracts/failureCodec.ts';
 import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type { IRecordedCommand } from '../../contracts/RecordedCommandSchema.ts';
+import {
+  supportsAggregateInput,
+  supportsServiceInput,
+} from '../../contracts/selectionCommand.ts';
 import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
 import type {
   IAggregateCommand,
@@ -235,7 +239,7 @@ export function makeHarnessExecutor(props: {
       };
       resultExit = exit;
     } else {
-      if (command.kind === 'actor' && command.origin === 'selection') {
+      if (command.kind === 'system' && command.origin === 'selection') {
         return yield* Effect.failCause(exit.cause);
       }
       const failure = yield* encodeCommandRefusal({
@@ -283,7 +287,7 @@ export function makeHarnessExecutor(props: {
 
   const execute = (
     inputCommand: ISystemHarnessCommand,
-    source: 'original' | 'push' | 'scheduled' = 'original',
+    source: 'original' | 'push' | 'scheduled' | 'selection' = 'original',
   ) =>
     Effect.gen(function* () {
       const store = yield* stores.forCommand(inputCommand);
@@ -291,7 +295,7 @@ export function makeHarnessExecutor(props: {
         store,
         command: inputCommand,
         system,
-        framework: false,
+        framework: source === 'selection',
       });
       const { contract } = principal;
       const encoded = {
@@ -308,7 +312,7 @@ export function makeHarnessExecutor(props: {
     function* (props: {
       store: IHarnessOwnerStore;
       encoded: IEncodedHarnessCommand;
-      source: 'original' | 'push' | 'scheduled';
+      source: 'original' | 'push' | 'scheduled' | 'selection';
       principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
     }) {
       const { store, encoded, source, principal } = props;
@@ -325,6 +329,17 @@ export function makeHarnessExecutor(props: {
           ),
         ),
       };
+      if (command.kind === 'system' && command.origin === 'selection') {
+        const supported =
+          store.kind === 'aggregate' && 'aggregateId' in command
+            ? supportsAggregateInput(store.release, command, command.payload)
+            : store.kind === 'service' &&
+              'serviceName' in command &&
+              supportsServiceInput(store.release, command, command.payload);
+        if (!supported) {
+          return yield* makeZerospinError('system-harness-command-forbidden');
+        }
+      }
       let access: Effect.Effect<IActorAccess, IAnyError> | undefined;
       if (actor?.authentication) {
         if (!claims) {
@@ -541,11 +556,13 @@ export function makeHarnessExecutor(props: {
       if (!release) {
         return yield* makeZerospinError('system-harness-owner-unregistered');
       }
-      const actor = release.actors.system;
-      const grant = actor?.contracts[recordedCommand.commandName];
+      const grant = release.contracts[recordedCommand.commandName];
 
       let outcome: ICommandSettlement;
-      if (!actor || grant?.version !== recordedCommand.contractVersion) {
+      if (
+        !Object.hasOwn(release.contracts, recordedCommand.commandName) ||
+        grant?.version !== recordedCommand.contractVersion
+      ) {
         // A prior assignment must recover its original execution.
         if (settlement.destinationId !== undefined) {
           return yield* makeZerospinError('command-admission-grant-invalid');
@@ -555,9 +572,7 @@ export function makeHarnessExecutor(props: {
         settlement.destinationId ??= assignCommandId(recordedCommand);
         const destination = yield* executeEncoded({
           ...recordedCommand,
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: actor.version,
+          kind: 'system',
           origin: 'recorded',
           source: work.store.chainAddress,
           sourceIndex: work.sourceIndex,

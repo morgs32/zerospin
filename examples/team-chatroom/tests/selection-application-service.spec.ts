@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from '@effect/vitest';
+import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
 import { serviceAgentScheduleDbConfig } from '@zerospin/core/agent/agentScheduleDbConfig';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
@@ -104,7 +105,7 @@ const invitation = {
 
 describe('Users directory history', () => {
   it.effect(
-    'applies one multi-model command per input and replays the read at its original position with a flat System guard',
+    'applies one multi-model command per input and replays the read at its original position with a flat Actor guard',
     () =>
       Effect.gen(function* () {
         const db = yield* openHarnessDb(serviceChainDbConfig);
@@ -134,9 +135,10 @@ describe('Users directory history', () => {
               serviceName: 'users',
               serviceVersion: 1,
               kind: 'actor',
-              origin: 'system',
-              actorName: 'system',
+              origin: 'direct',
+              actorName: 'directoryReader',
               actorVersion: 1,
+              claims: { identity: { userId: 'bob' }, claims: {} },
               commandName: 'readInvitation',
               contractVersion: 1,
               payload: '{}',
@@ -187,7 +189,21 @@ describe('Users directory history', () => {
         expect(history).toHaveLength(3);
         const executed = [];
         for (const command of history) {
-          const row = readServiceCommandOccurrence(command, key);
+          const admitted = readServiceCommandOccurrence(command, key);
+          const row =
+            'claims' in admitted
+              ? {
+                  ...admitted,
+                  actorAccess: yield* authorizeActor({
+                    db: original,
+                    release: directoryUsers,
+                    actor: directoryUsers.actors.directoryReader,
+                    facts: admitted.claims,
+                    readAggregateApi: () =>
+                      Effect.die('Unexpected remote read'),
+                  }),
+                }
+              : admitted;
           const result = yield* materializeCommandTx(original, {
             row,
             key: current,

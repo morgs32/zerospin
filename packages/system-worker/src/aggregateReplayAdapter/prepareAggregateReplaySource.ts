@@ -20,6 +20,7 @@ import * as Schema from 'effect/Schema';
 import { decodeAndValidateActorClaims } from '../AggregateVersionRepo/utils/decodeAndValidateActorClaims.js';
 import type { IPreparedAggregateReplayPayload } from '../AggregateVersionRepo/utils/resolveAggregateExecution.js';
 import { validateContinuationGrant } from '../commandOperations/validateContinuationGrant.js';
+import { findOriginalSystemContract } from '../ownerOperations/findOriginalSystemContract.js';
 
 export const AggregateReplaySourceRequestSchema = Schema.Struct({
   command: EncodedAggregateCommandSchema,
@@ -51,7 +52,9 @@ export function prepareAggregateReplaySource(
         ? actor?.version === command.actorVersion
           ? actor.contracts[command.commandName]
           : undefined
-        : executionContracts(release)[command.commandName];
+        : command.kind === 'system'
+          ? findOriginalSystemContract(release, command)
+          : executionContracts(release)[command.commandName];
     if (
       command.aggregateName !== release.name ||
       command.aggregateVersion !== release.version ||

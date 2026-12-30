@@ -2,7 +2,6 @@ import {
   isAuthenticatedActorCommand,
   resolveActorAdmission,
 } from '@zerospin/core/actor/resolveActorAdmission';
-import type { IAnyActorRelease } from '@zerospin/core/actor/types';
 import {
   AggregateNodePushSchema,
   DirectAggregateCommandSchema,
@@ -13,7 +12,6 @@ import {
   RecordedServiceAdmissionSchema,
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
-import type { IContractRelease } from '@zerospin/core/contracts/types';
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
@@ -42,7 +40,6 @@ import {
   resolveAdmissionGrant,
 } from './admissionGrant.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
-import { recordedAuthority, type IRecordedInput } from './recordedAuthority.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
@@ -68,20 +65,6 @@ export const ServiceAdmissionInputSchema = Schema.Union([
     origin: Schema.Literal('session'),
   }),
 ]);
-
-function matchesSystemGrant(
-  actor: IAnyActorRelease<'aggregate' | 'service'> | undefined,
-  command: { actorName: string; actorVersion: number; commandName: string },
-  contract: IContractRelease | undefined,
-) {
-  return (
-    command.actorName === 'system' &&
-    actor?.name === 'system' &&
-    actor.version === command.actorVersion &&
-    contract !== undefined &&
-    actor.contracts[command.commandName] === contract
-  );
-}
 
 export const validateNativeAggregateAdmission = Effect.fn(
   'validateNativeAggregateAdmission',
@@ -140,13 +123,13 @@ export const validateNativeAggregateAdmission = Effect.fn(
   if (!matchesAgentInvocation(command, contract.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
-  yield* validateSubmittedPayload(contract, command.payload);
   if (
-    command.kind === 'actor' &&
-    !matchesSystemGrant(release?.actors.system, command, contract)
+    command.kind === 'system' &&
+    release?.contracts[command.commandName] !== contract
   ) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
+  yield* validateSubmittedPayload(contract, command.payload);
 });
 
 export const validateNativeServiceAdmission = Effect.fn(
@@ -194,45 +177,44 @@ export const validateNativeServiceAdmission = Effect.fn(
   if (release && isSelectionCommand(command.commandName)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
-  yield* checkAdmission({ command, contract });
   if (
-    command.kind === 'actor' &&
-    !matchesSystemGrant(release?.actors.system, command, contract)
+    command.kind === 'system' &&
+    release?.contracts[command.commandName] !== contract
   ) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
+  yield* checkAdmission({ command, contract });
 });
 
 /** Ask the addressed release before starting a root Chain transaction. */
 export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
   function* (
-    input:
+    command:
       | typeof AggregateAdmissionInputSchema.Type
-      | typeof ServiceAdmissionInputSchema.Type
-      | IRecordedInput,
+      | typeof ServiceAdmissionInputSchema.Type,
   ) {
-    const aggregate = 'aggregateName' in input;
+    const aggregate = 'aggregateName' in command;
     const release = aggregate
       ? {
-          aggregateName: input.aggregateName,
-          aggregateVersion: input.aggregateVersion,
+          aggregateName: command.aggregateName,
+          aggregateVersion: command.aggregateVersion,
         }
       : {
-          serviceName: input.serviceName,
-          serviceVersion: input.serviceVersion,
+          serviceName: command.serviceName,
+          serviceVersion: command.serviceVersion,
         };
     let registered: ISystemSpec;
-    if ('kind' in input && input.kind === 'agent') {
+    if (command.kind === 'agent') {
       // The Chain rechecks this Agent's active producer inside the append transaction.
       registered = yield* getAcceptedAgentSpec({
         ...release,
-        agentName: input.agentName,
-        agentVersion: input.agentVersion,
+        agentName: command.agentName,
+        agentVersion: command.agentVersion,
       });
     } else if (
-      (input.origin === 'system' ||
-        input.origin === 'direct' ||
-        input.origin === 'session') &&
+      (command.origin === 'system' ||
+        command.origin === 'direct' ||
+        command.origin === 'session') &&
       (env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
         env.ZEROSPIN_HOSTED_INSTANCE_ROUTING ||
         env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
@@ -240,7 +222,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
       // System commands carry no claims and therefore never reach the Session check.
       const spec = yield* findExecutableOwnerSpec({
         release,
-        aggregateId: aggregate ? input.aggregateId : undefined,
+        aggregateId: aggregate ? command.aggregateId : undefined,
       });
       if (spec === null) {
         return yield* makeZerospinError('system-spec-not-accepted');
@@ -249,20 +231,12 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     } else {
       registered = yield* getEmittingSystemSpec(release);
     }
-    const command =
-      'kind' in input
-        ? input
-        : {
-            ...input,
-            ...(yield* recordedAuthority({ command: input, registered })),
-          };
-    const aggregateCommand = 'aggregateName' in command;
     const hosted = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
     const worker = hosted ?? env[getOwnerReleaseBindingName(release)];
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? worker;
     // Check the grant against the accepted SystemSpec before calling the owner Worker.
     yield* resolveAdmissionGrant({ command, systemSpec: registered });
-    const validate = aggregateCommand
+    const validate = aggregate
       ? worker &&
         (() =>
           worker.validateAggregateAdmission(getInstanceSystemId(), command))
@@ -274,7 +248,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           ));
     if (validate === undefined) {
       const local = readAuthoredWorkerConfig();
-      const namespace = aggregateCommand
+      const namespace = aggregate
         ? env.AGGREGATE_VERSION_REPO
         : env.SERVICE_VERSION_REPO;
       if (local === undefined || namespace === undefined) {
@@ -282,7 +256,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           'command-admission-release-unavailable',
         );
       }
-      if (aggregateCommand) {
+      if (aggregate) {
         yield* validateNativeAggregateAdmission(command, local.system);
       } else {
         yield* validateNativeServiceAdmission(command, local.system);

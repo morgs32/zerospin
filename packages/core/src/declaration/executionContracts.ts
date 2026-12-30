@@ -11,6 +11,11 @@ import type { CommandOperationDeclarationSchema } from '../contracts/RecordedCom
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
 import { isSelectionCommand } from '../models/selectionInput.ts';
 
+import {
+  isTrustedCommandName,
+  type IReservedTrustedCommandName,
+} from './trustedCommandName.ts';
+
 type IAgentOnly = { readonly agentResource: unknown };
 type INonExplicitContract =
   | { readonly continues: unknown }
@@ -31,7 +36,11 @@ export type IScheduledContracts<CONTRACTS> = {
 export type IExplicitContracts<CONTRACTS> = {
   [K in keyof CONTRACTS]: CONTRACTS[K] extends INonExplicitContract
     ? never
-    : CONTRACTS[K];
+    : CONTRACTS[K] extends IAgentOnly | null
+      ? CONTRACTS[K]
+      : K extends IReservedTrustedCommandName
+        ? never
+        : CONTRACTS[K];
 };
 
 export type ITrustedContractPatch<CONTRACTS> = {
@@ -67,6 +76,9 @@ export function resolveDeclaredContracts(
       throw new Error('External implementations must be declared in external');
     }
     if (contract.agentResource === undefined) {
+      if (!isTrustedCommandName(name)) {
+        throw new Error(`Reserved trusted command name ${name}`);
+      }
       contracts[name] = contract;
     } else if (initialRelease) {
       scheduled[name] = contract;
@@ -102,6 +114,7 @@ export type IExecutionDeclarations = {
   readonly rebuildFrom?: IExecutionPredecessor | undefined;
   readonly contracts: IAnyContracts;
   readonly scheduled: IAnyContracts;
+  readonly selectionContracts: IAnyContracts;
   readonly actors: Readonly<
     Record<
       string,
@@ -140,7 +153,8 @@ export function findExecutionPredecessor(
 function declaredExecutionContracts(
   release: IExecutionDeclarations,
 ): IAnyContracts {
-  const { actors, contracts, scheduled, external } = release;
+  const { actors, contracts, scheduled, selectionContracts, external } =
+    release;
   const current: Record<string, IContractRelease> = Object.assign(
     Object.create(null),
     external,
@@ -153,7 +167,7 @@ function declaredExecutionContracts(
   mapValues(actors, actor =>
     Object.assign(current, actor.contracts, actor.deprecated.contracts),
   );
-  return Object.assign(current, scheduled, contracts);
+  return Object.assign(current, scheduled, contracts, selectionContracts);
 }
 
 /** Resolve operations from an emitting release's current declarations. */

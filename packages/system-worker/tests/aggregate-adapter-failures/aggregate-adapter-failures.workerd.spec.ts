@@ -275,9 +275,7 @@ testPinnedOwners(
     const parent = await chain.admitDirectCommand({
       command: {
         ...checkout,
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 2,
+        kind: 'system',
         origin: 'system',
         commandName: 'requestPayment',
         contractVersion: 1,
@@ -378,9 +376,7 @@ testPinnedOwners(
     const input = {
       ...checkout,
       aggregateVersion: 1,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       commandName: 'settleCheckout',
       contractVersion: 1,
@@ -507,7 +503,7 @@ testPinnedOwners(
     ]);
     expect(await owners.readDestination(2)).toBeNull();
 
-    const current = { ...input, aggregateVersion: 2, actorVersion: 2 };
+    const current = { ...input, aggregateVersion: 2 };
     for (const child of [reserved, authorized]) {
       expect(
         (
@@ -547,9 +543,7 @@ testPinnedOwners(
     const { chain, older, newer } = owners;
     const address = {
       ...checkout,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 2,
+      kind: 'system',
       origin: 'system',
     } as const;
     const request = await chain.admitDirectCommand({
@@ -1871,9 +1865,7 @@ testAccountV2.each([
   {
     name: 'missing local contract',
     source: {
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
     },
   },
@@ -1884,9 +1876,7 @@ testAccountV2.each([
   {
     name: 'unsupported lineage',
     source: {
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       commandName: 'lineage',
       contractVersion: 2,
@@ -1937,9 +1927,7 @@ testAccountV2.each([
           ...replay,
           row: {
             ...replayInput,
-            kind: 'actor',
-            actorName: 'system',
-            actorVersion: 1,
+            kind: 'system',
             origin: 'system',
             id: 'cmd_next',
             aggregateIndex: 2,
@@ -1957,9 +1945,7 @@ testAccountV2.each([
 );
 
 const systemInput = {
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 1,
+  kind: 'system',
   origin: 'system',
 } as const;
 testAccountV2.each([
@@ -2064,9 +2050,7 @@ testAccountV1(
     try {
       const admitted = await chain.admitDirectCommand({
         command: {
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
+          kind: 'system',
           origin: 'system',
           ...release,
           aggregateId,
@@ -2320,9 +2304,7 @@ testAccountV2.each(['guard', 'program'] as const)(
     const repo = await openAccountRepo(2);
     const command = {
       ...replayInput,
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       commandName: 'refuseReplay',
       payload: JSON.stringify({ phase }),
@@ -2404,9 +2386,7 @@ for (const [name, adapter, code] of [
         commandName: name === 'missing' ? 'refuseReplay' : 'adaptPayload',
         contractVersion: 2,
         payload: name === 'missing' ? '{"phase":"program"}' : '{"value":0}',
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: mode === 'original' ? 1 : 3,
+        kind: 'system',
         origin: 'system',
         aggregateVersion,
         outcome,
@@ -2431,7 +2411,25 @@ for (const [name, adapter, code] of [
           ),
         );
         expect(replayProgram).not.toHaveBeenCalled();
-        if (name === 'refused' && mode === 'replay') {
+        if (mode === 'original') {
+          expect(exit).toMatchObject({
+            _tag: 'Failure',
+            cause: {
+              reasons: [
+                {
+                  _tag: 'Fail',
+                  error: { code: 'actor-contract-lineage-unsupported' },
+                },
+              ],
+            },
+          });
+          expect(readMaterialization(instance)).toEqual({
+            head: [],
+            outbox: [],
+          });
+          return;
+        }
+        if (name === 'refused') {
           assert(Exit.isSuccess(exit) && exit.value);
           expect(exit.value.outcome).toMatchObject({
             _tag: 'Failure',
@@ -2527,9 +2525,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
       const call = await chain.executeDirectCommand({
         command: {
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
+          kind: 'system',
           origin: 'system',
           aggregateName: 'account',
           aggregateVersion: 1,
@@ -2635,9 +2631,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         (
           await source.admitDirectCommand({
             command: {
-              kind: 'actor',
-              actorName: 'system',
-              actorVersion: 1,
+              kind: 'system',
               origin: 'system',
               ...destination,
               commandName: 'requestProbe',
@@ -2684,9 +2678,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
 
   describe('private external continuation delivery', () => {
     const parent = {
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       ...release,
       aggregateId: 'acc_external',

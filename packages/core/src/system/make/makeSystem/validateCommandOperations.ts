@@ -30,8 +30,7 @@ export function validateCommandOperations(system: ISystem): void {
       if (registered && isSelectionCommand(contract.commandName)) {
         throw new Error('Command operations cannot invoke a subscription');
       }
-      const destinationContract =
-        registered?.actors.system?.contracts[contract.commandName];
+      const destinationContract = registered?.contracts[contract.commandName];
       if (
         registered?.definition !== owner ||
         destinationContract === undefined ||
@@ -39,7 +38,7 @@ export function validateCommandOperations(system: ISystem): void {
         !isOrdinaryContract(contract)
       ) {
         throw new Error(
-          `Command operation ${owner.name}@${destination.version}.${contract.commandName}@${contract.version} must reference its exact ordinary contract System grant in this System`,
+          `Command operation ${owner.name}@${destination.version}.${contract.commandName}@${contract.version} must reference its exact trusted release contract in this System`,
         );
       }
     }

@@ -282,15 +282,9 @@ const gameWithChanges = server.makeAggregate({
   models: aggregateRelease.models,
   layer: deterministicComputerMove,
   external: aggregateRelease.external,
+  contracts: { changeGame },
   actors: {
     human: aggregateRelease.actors.human,
-    system: server.makeActor({
-      definition: server.defineAggregateActor({ name: 'system' }),
-      version: 1,
-      db: queries,
-      selections: { game: queries.findMany(game) },
-      contracts: { changeGame },
-    }),
   },
 });
 const changingGame = server.makeSystem({
@@ -513,10 +507,9 @@ describe('Tic-Tac-Toe board and computer move', () => {
       // 2. Change the game before the provider runs.
       yield* harness.push({
         ...owner,
-        kind: 'actor',
+        kind: 'system',
         origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
+
         id: 'cmd_change',
         commandName: 'changeGame',
         contractVersion: 1,

@@ -38,9 +38,7 @@ const agent = {
   pushIndex: 1,
 };
 const system = {
-  kind: 'actor',
-  actorName: 'system',
-  actorVersion: 2,
+  kind: 'system',
   origin: 'system',
 };
 const recorded = {
@@ -50,6 +48,7 @@ const recorded = {
   sourceIndex: 3,
   operationIndex: 0,
 };
+const selection = { ...system, origin: 'selection', sourceIndex: 0 };
 const continuation = {
   kind: 'continuation',
   origin: 'command',
@@ -93,6 +92,7 @@ describe.each([
     agent,
     system,
     recorded,
+    selection,
     continuation,
     external,
     { ...principal, origin: 'direct' },
@@ -109,7 +109,7 @@ describe.each([
     ['forged origin', { ...actor, origin: 'direct' }],
     ['impersonated System', { ...actor, actorName: 'system' }],
     ['asserted System facts', { ...system, claims: {} }],
-    ['missing Actor version', { ...system, actorVersion: undefined }],
+    ['asserted System Actor version', { ...system, actorVersion: 1 }],
     ['continuation branch', { ...external, branch: 'onFailure' }],
     ['continuation parent ID', { ...external, parentCommandId: 'cmd_parent' }],
     ['invalid continuation source', { ...external, sourceIndex: 0 }],

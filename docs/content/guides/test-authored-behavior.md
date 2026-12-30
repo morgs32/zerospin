@@ -42,15 +42,13 @@ const reservation = await Effect.runPromise(
     });
     yield* harness.push({
       id: 'cmd_reserve_one',
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: promotionServiceReleaseV1.actors.system.version,
+      kind: 'system',
       origin: 'system',
       serviceName: promotionServiceReleaseV1.name,
       serviceVersion: promotionServiceReleaseV1.version,
       commandName: 'reservePromotion',
       contractVersion:
-        promotionServiceReleaseV1.actors.system.contracts.reservePromotion.version,
+        promotionServiceReleaseV1.contracts.reservePromotion.version,
       payload: {
         id: 'prv_one',
         aggregateId: 'user_one',
@@ -84,7 +82,7 @@ command and external operations become runnable only after the model transaction
 commits. Supply a stable `id` for the occurrence. These local executions do not
 retain Chain history or prove distributed admission and duplicate recovery.
 
-A System command requires an exact `release.actors.system.contracts` grant. Session commands
+A System command requires an exact `release.contracts` grant. Session commands
 carry `actorName`, `actorVersion`, captured `claims`, `nodeId`, `sessionName` and
 `pushIndex`. The harness validates the Actor grant, runs Actor guards and
 scopes reads to the Actor’s selected rows and exposed columns. Exercise
@@ -228,7 +226,7 @@ valid move and the local `computerMoveFailure` after a request failure. Exercise
 a stale observation separately and assert `invalid-move` with no writes.
 
 The `layer` factory receives `executeServiceQuery` and `getServiceApi`. Call
-`api.getServiceApi(release).actors.system().createProduct(product)` to
+`api.getServiceApi(release).createProduct(product)` to
 exercise the same named Service command as a seed. The harness checks the
 registered release and exposes only System grants. Each invocation yields
 a local `ICommandOutcome`, including any finalized business refusal. The

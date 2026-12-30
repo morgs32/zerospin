@@ -224,7 +224,7 @@ never produce fresh outbound work. The receiving Chain assigns an ordinary comma
 records an exact ordinary command in the same System. Aggregate
 references use `{ aggregate: ownerDefinition, version: 1 }` and require an
 `aggregateId` when recording. Use the exact browser-safe owner definition retained
-by the release and exact completed contract object in that release's `actors.system.contracts`. Composition and original preparation verify that binding. Durable destination admission is separate from
+by the release and exact completed contract object in that release’s `contracts`. Composition and original preparation verify that binding. Durable destination admission is separate from
 its execution and retained `outcome`.
 
 Declare provider work with browser-safe `defineAggregateExternalContract` or
@@ -234,9 +234,9 @@ and `.externalOperation`. The backend consumes the same object with
 callbacks, credentials, Layers and external continuations outside browser modules. Each emitted definition must resolve to its exact
 same-family implementation in the originating release's `external` map.
 
-A recorded command runs with the destination System Actor’s selections and guards.
-The destination Chain records `kind: 'actor'`, `actorName: 'system'`, the granted
-Actor version and `origin: 'recorded'`. An operation can name one private
+A recorded command uses the destination release’s trusted grant. The destination
+Chain records `kind: 'system'`, `origin: 'recorded'`, the source address and
+the exact operation position. An operation can name one private
 `continuation`. Define it in the emitting family with `makeContinuation` from
 `@zerospin/sdk/server`. If a browser-imported ordinary command needs the operation,
 declare it in that command's server-only extension. The continuation program

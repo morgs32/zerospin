@@ -173,7 +173,7 @@ import { marketplaceServiceReleaseV1 } from './services/marketplace/marketplaceS
 export const seeds: ISeedProgram = api =>
   Effect.gen(function* () {
     const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
-    const outcome = yield* marketplace.actors.system().createProduct({
+    const outcome = yield* marketplace.createProduct({
       id: 'prd_one',
       name: 'T-shirt',
       description: 'Classic cotton tee',

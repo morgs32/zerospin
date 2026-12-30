@@ -290,9 +290,7 @@ describeSystem?.('Organization access to Mailbox', () => {
   const member = { mailboxId: 'mailbox', userId: 'carol' };
   const access = {
     ...organizationKey,
-    kind: 'actor' as const,
-    actorName: 'system' as const,
-    actorVersion: 1,
+    kind: 'system' as const,
     origin: 'system' as const,
     commandName: 'setAccess',
     contractVersion: 1,
@@ -357,9 +355,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     });
   const append = {
     ...mailboxKey,
-    kind: 'actor' as const,
-    actorName: 'system' as const,
-    actorVersion: 1,
+    kind: 'system' as const,
     origin: 'system' as const,
     commandName: 'append',
     contractVersion: 1,
@@ -379,9 +375,7 @@ describeSystem?.('Organization access to Mailbox', () => {
   const initialize = {
     command: {
       ...mailboxKey,
-      kind: 'actor' as const,
-      actorName: 'system' as const,
-      actorVersion: 1,
+      kind: 'system' as const,
       origin: 'system' as const,
       commandName: 'initialize',
       contractVersion: 1,
@@ -464,6 +458,7 @@ describeSystem?.('Organization access to Mailbox', () => {
           command: {
             ...append,
             ...webAddress,
+            kind: 'actor',
             origin: 'direct',
             claims: { identity: { userId: 'outsider' }, claims: {} },
             payload: JSON.stringify({ value: 'forbidden' }),
@@ -1423,18 +1418,13 @@ describeSystem?.('Native typed SystemApi', () => {
     expect(agentAccount.contracts).not.toHaveProperty(
       'expireScheduledReservation',
     );
-    expect(agentAccount.actors.system.contracts).not.toHaveProperty(
-      'expireScheduledReservation',
-    );
     await initializeApi();
     const aggregateId = 'acc_schedule';
     const chain = aggregateChain(aggregateId, agentAccount.name);
     const before = await aggregateProgress(chain);
     const denied = await chain.admitDirectCommand({
       command: {
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
+        kind: 'system',
         origin: 'system',
         aggregateId,
         aggregateName: agentAccount.name,
@@ -1542,7 +1532,6 @@ describeSystem?.('Native typed SystemApi', () => {
       claims: { department: 'finance' },
     };
     const operator = bound.actors.operator(facts);
-    const system = bound.actors.system();
     expect(fetch).not.toHaveBeenCalled();
     for (const [execution, result] of [
       [
@@ -1554,7 +1543,7 @@ describeSystem?.('Native typed SystemApi', () => {
         { _tag: 'Success' },
       ],
       [
-        system.createReservation({
+        bound.createReservation({
           reservationId: 'rsv_refused',
           expiresAt: -2,
         }),
@@ -1597,7 +1586,7 @@ describeSystem?.('Native typed SystemApi', () => {
               origin: 'direct',
               claims: facts,
             }
-          : { kind: 'actor', actorName: 'system', origin: 'system' },
+          : { kind: 'system', origin: 'system' },
       );
       expect(command).not.toHaveProperty('nodeId');
       ids.push(command?.id);
@@ -1619,11 +1608,7 @@ describeSystem?.('Native typed SystemApi', () => {
     service,
   );
   it.each([
-    [
-      'a public key with System',
-      publicApi.actors.system(),
-      'publishable-key-not-allowed',
-    ],
+    ['a public key with System', publicApi, 'publishable-key-not-allowed'],
     [
       'a public key with an operator',
       publicApi.actors.operator(operatorFacts),
@@ -1806,14 +1791,13 @@ describeSystem?.('Native typed SystemApi', () => {
       url,
       secretKey: 'sk_dev',
     }).getServiceApi(service);
-    const systemActor = reservations.actors.system();
     const payload = {
       reservationId: 'rsv_ambiguous',
       expiresAt: 10_000,
       mode: 'noop',
     } as const;
     const failure = await Effect.runPromise(
-      systemActor.performReservationWork(payload).pipe(Effect.flip),
+      reservations.performReservationWork(payload).pipe(Effect.flip),
     );
     expect(failure).toMatchObject({ code: 'command-admission-uncertain' });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -1824,7 +1808,7 @@ describeSystem?.('Native typed SystemApi', () => {
       { _tag: 'Success', success: null },
     );
     const result = await Effect.runPromise(
-      systemActor.performReservationWork(payload),
+      reservations.performReservationWork(payload),
     );
     expect(result._tag).toBe('Success');
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -1835,28 +1819,39 @@ describeSystem?.('Native typed SystemApi', () => {
     expect(second?.outcome).toEqual(result);
     expect(second!.id > first!.id).toBe(true);
   });
-  it('does not allocate an admission position for a malformed direct Service payload', async () => {
-    await initializeApi();
-    const chain = serviceChain();
-    const before = await serviceProgress(chain);
-    const { result } = await chain.admitDirectCommand({
-      command: {
-        ...reservations,
-        commandName: 'createReservation',
-        contractVersion: 1,
-        payload: '{}',
-        kind: 'actor',
-        actorName: 'system',
-        actorVersion: 1,
-        origin: 'system',
-      },
-    });
-    expect(result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'decode-command-payload-failed' },
-    });
-    expect(await serviceProgress(chain)).toEqual(before);
-  });
+  it.each([
+    {
+      case: 'malformed direct Service payload',
+      commandName: 'createReservation',
+      payload: '{}',
+      code: 'decode-command-payload-failed',
+    },
+    {
+      case: 'Actor-only command submitted as System',
+      commandName: 'reserveSeat',
+      payload: JSON.stringify({ expiresAt: 60_000, bookedBy: 'alice' }),
+      code: 'command-admission-grant-invalid',
+    },
+  ])(
+    'does not allocate a Service admission position for $case',
+    async ({ commandName, payload, code }) => {
+      await initializeApi();
+      const chain = serviceChain();
+      const before = await serviceProgress(chain);
+      const { result } = await chain.admitDirectCommand({
+        command: {
+          ...reservations,
+          commandName,
+          contractVersion: 1,
+          payload,
+          kind: 'system',
+          origin: 'system',
+        },
+      });
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+      expect(await serviceProgress(chain)).toEqual(before);
+    },
+  );
 
   const aggregateProgress = async (
     chain: ReturnType<typeof aggregateChain>,
@@ -1877,9 +1872,7 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = aggregateChain('acc_restart');
     const command = {
-      kind: 'actor' as const,
-      actorName: 'system' as const,
-      actorVersion: 1,
+      kind: 'system' as const,
       origin: 'system' as const,
       contractVersion: 1,
       ...account,
@@ -1926,9 +1919,7 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = serviceChain();
     const command = {
-      kind: 'actor' as const,
-      actorName: 'system' as const,
-      actorVersion: 1,
+      kind: 'system' as const,
       origin: 'system' as const,
       contractVersion: 1,
       ...reservations,
@@ -1987,10 +1978,8 @@ describeSystem?.('Native typed SystemApi', () => {
           command: {
             ...account,
             aggregateId: 'acc_empty',
-            actorName: 'system',
-            actorVersion: 1,
             origin: 'system',
-            kind: 'actor',
+            kind: 'system',
             commandName: 'requestCount',
             contractVersion: 1,
             payload: '{"unexpected":true}',
@@ -2007,9 +1996,7 @@ describeSystem?.('Native typed SystemApi', () => {
 
   const invalidProvenance = [
     {
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       id: 'cmd_admin_rejection',
     },
@@ -2017,9 +2004,7 @@ describeSystem?.('Native typed SystemApi', () => {
     { kind: 'agent' },
     { kind: 'external' },
     {
-      kind: 'actor',
-      actorName: 'system',
-      actorVersion: 1,
+      kind: 'system',
       origin: 'system',
       sourceIndex: 1,
       operationIndex: 0,
@@ -2200,19 +2185,14 @@ describeHolder?.('Account holder access', () => {
   const change = {
     ...account,
     aggregateId,
-    kind: 'actor' as const,
-    actorName: 'system' as const,
-    actorVersion: 1,
+    kind: 'system' as const,
     origin: 'system' as const,
     commandName: 'changeAggregateReservation',
     contractVersion: 1,
   };
-  const accountSystemVersion =
-    system.aggregates.account.releases[2].actors.system.version;
   const grant = {
     ...change,
     aggregateVersion: 2,
-    actorVersion: accountSystemVersion,
     payload: JSON.stringify({
       reservationId: userId,
       action: 'create',
@@ -2525,7 +2505,6 @@ describeHolder?.('Account holder access', () => {
           command: {
             ...change,
             aggregateVersion: 2,
-            actorVersion: accountSystemVersion,
             payload: JSON.stringify({
               reservationId: 'arv_carol',
               action: 'delete',
@@ -2559,7 +2538,6 @@ describeHolder?.('Account holder access', () => {
           command: {
             ...change,
             aggregateVersion: 2,
-            actorVersion: accountSystemVersion,
             payload: JSON.stringify({
               reservationId: 'arv_during',
               action: 'create',
@@ -2720,9 +2698,7 @@ aggregateTest(
     const change = {
       ...account,
       aggregateId: key.aggregateId,
-      kind: 'actor' as const,
-      actorName: 'system' as const,
-      actorVersion: 1,
+      kind: 'system' as const,
       origin: 'system' as const,
       commandName: 'changeAggregateReservation',
       contractVersion: 1,
@@ -3607,9 +3583,7 @@ aggregateTest(
     try {
       const result = await chain.executeDirectCommand({
         command: {
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
+          kind: 'system',
           origin: 'system',
           aggregateName: 'account',
           aggregateId: 'acc_count',
@@ -3768,8 +3742,14 @@ serviceTest.each([{ aggregateName: 'mailbox' }, { aggregateVersion: 2 }])(
     ).rejects.toThrow('Aggregate API read not granted to this owner release');
   },
 );
-aggregateTest.each(['framework', 'forged', 'copied'] as const)(
-  'distinguishes %s authorization command backpressure',
+aggregateTest.each([
+  'framework',
+  'forged',
+  'copied',
+  'grant missing',
+  'wrong version',
+] as const)(
+  'checks authorization command dispatch and backpressure for %s',
   async mode => {
     const repo = accountRepo('acc_authorization_pressure');
     const original = system.aggregates.account.releases[1];
@@ -3792,7 +3772,7 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
           }
           const execution = executeCommand({
             commandName: 'changeAggregateReservation',
-            contractVersion: 1,
+            contractVersion: mode === 'wrong version' ? 2 : 1,
             payload: {
               reservationId: 'arv_authorization',
               expiresAt: 1_000,
@@ -3818,8 +3798,8 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
       version: 1,
       models: original.models,
       api: original.api,
-      actors: { system: original.actors.system, viewer },
-
+      actors: { viewer },
+      contracts: mode === 'grant missing' ? {} : original.contracts,
       external: original.external,
     });
     const localSystem = makeSystem({
@@ -3864,8 +3844,14 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
           Effect.flip,
         ),
       );
-      expect(commands).toHaveLength(mode === 'forged' ? 0 : 1);
-      for (const command of commands) expect(command).not.toHaveProperty('id');
+      expect(commands).toHaveLength(
+        mode === 'framework' || mode === 'copied' ? 1 : 0,
+      );
+      for (const command of commands) {
+        expect(command).toMatchObject({ kind: 'system', origin: 'system' });
+        expect(command).not.toHaveProperty('id');
+        expect(command).not.toHaveProperty('actorName');
+      }
       if (mode === 'framework') {
         expect(failure).toBe(backpressure);
       } else {

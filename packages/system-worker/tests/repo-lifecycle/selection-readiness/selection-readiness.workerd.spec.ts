@@ -719,10 +719,8 @@ it.each(['actorVersion', 'createdAt', 'updatedAt'] as const)(
     const saved = await chain.executeDirectCommand({
       command: {
         ...users,
-        kind: 'actor',
+        kind: 'system',
         origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
         commandName: 'saveProfile',
         contractVersion: 1,
         payload: JSON.stringify({

@@ -64,7 +64,7 @@ disagrees. Replay never dispatches the parent operation or calls the provider
 to recreate the input. Reconstruction uses the continuation's recorded writes
 and `outcome` like any other evaluated command.
 
-For Actor commands, the receiving Actor, including `system`, must have an active or [deprecated grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant). Its selections still limit shared reads and writes after Session exposure ends. An extension runs only if the source also declared one. After grant removal, a valid command records `aggregate-contract-unsupported` or `service-contract-unsupported` with zero operations and advances the checkpoint, even when another Actor still grants the command. A rebuild can therefore omit rows a branch inherited through its inclusive checkpoint.
+For Actor commands, the receiving Actor must have an active or [deprecated grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant). Its selections still limit shared reads and writes after Session exposure ends. An extension runs only if the source also declared one. After grant removal, a valid command records `aggregate-contract-unsupported` or `service-contract-unsupported` with zero operations and advances the checkpoint, even when another Actor still grants the command. A rebuild can therefore omit rows a branch inherited through its inclusive checkpoint. A retained System command uses its original complete payload and an implementation supported by the receiving release.
 
 ### Adapt historical Actor commands
 

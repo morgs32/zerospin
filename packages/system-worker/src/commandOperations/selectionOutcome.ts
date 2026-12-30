@@ -54,9 +54,8 @@ export const verifySelectionOutcome = Effect.fn('verifySelectionOutcome')(
     }
     if (
       command.id !== id ||
-      command.kind !== 'actor' ||
+      command.kind !== 'system' ||
       command.origin !== 'selection' ||
-      command.actorName !== 'system' ||
       command.commandName !== selectionCommandName(binding.namespace) ||
       command.contractVersion !== contractVersion ||
       command.sourceIndex !== sourceIndex
@@ -81,7 +80,7 @@ export const verifySelectionOutcome = Effect.fn('verifySelectionOutcome')(
     if (outcome._tag !== 'Success') {
       return yield* makeZerospinError('selection-outcome-failed');
     }
-    return { input, actorVersion: command.actorVersion };
+    return input;
   },
 );
 

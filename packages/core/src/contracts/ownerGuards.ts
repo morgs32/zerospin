@@ -17,7 +17,6 @@ export type IOwnerGuards<
   MODELS extends IAnyModels,
   CLAIMS,
   K extends 'aggregate' | 'service',
-  NAME extends string,
   IDENTITY extends IIdentityShape,
   ACCESS,
 > = {
@@ -26,18 +25,15 @@ export type IOwnerGuards<
       db: IContractReadDb<MODELS>;
       payload: IInferCommandPayload<CONTRACTS[COMMAND]['payload']>;
       failures: CONTRACTS[COMMAND]['failures'];
-    } & (NAME extends 'system'
+      identity: IInferDecodedRow<IDENTITY>;
+      claims: CLAIMS;
+    } & (ACCESS extends void
         ? {}
         : {
-            identity: IInferDecodedRow<IDENTITY>;
-            claims: CLAIMS;
-          } & (ACCESS extends void
-            ? {}
-            : {
-                access: {
-                  readonly [F in keyof ACCESS]: Effect.Effect<ACCESS[F]>;
-                };
-              })),
+            access: {
+              readonly [F in keyof ACCESS]: Effect.Effect<ACCESS[F]>;
+            };
+          }),
   ) => Effect.Effect<
     void,
     | IFrameworkError

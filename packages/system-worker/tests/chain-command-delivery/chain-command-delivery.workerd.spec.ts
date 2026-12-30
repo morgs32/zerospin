@@ -255,13 +255,12 @@ it.each([
   },
 );
 
-it('rejects a registered operation without the exact destination System grant', () => {
+it('rejects a registered operation without the exact trusted release grant', () => {
   const spec = structuredClone(registered);
-  const grants =
-    spec.services.reservations!.actorVersions.system![2]!.contracts;
+  const grants = spec.services.reservations!.releases[2]!.trustedContracts;
   expect(Reflect.deleteProperty(grants, 'confirmReservation')).toBe(true);
   expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-    'destination System grant',
+    'exact trusted destination contract',
   );
 });
 
@@ -591,10 +590,9 @@ it('checks the addressed Aggregate result even without a continuation', async ()
         expiresAt: 60000,
         aggregateId: 'acc_self',
       }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...accountV1Address,
       aggregateId: 'acc_self',
     },
@@ -675,10 +673,9 @@ it.each([
         commandName: 'dispatchWithContinuation',
         contractVersion: 1,
         payload: JSON.stringify({ reservationId, expiresAt }),
-        kind: 'actor',
+        kind: 'system',
         origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
+
         ...dispatcherV1Address,
       },
     });
@@ -741,10 +738,10 @@ it.each([
         _tag: 'Success',
         success: {
           outcome: recorded,
-          kind: 'actor',
-          actorName: 'system',
+          kind: 'system',
+
           origin: 'recorded',
-          actorVersion: 2,
+
           serviceIndex: 1,
         },
       });
@@ -878,10 +875,9 @@ it.each(['completeReservation', 'completeExtendedReservation'])(
       command: {
         commandName,
         contractVersion: 1,
-        kind: 'actor',
+        kind: 'system',
         origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
+
         ...dispatcherV1Address,
         payload: JSON.stringify({
           payload: { reservationId: 'rsv_forbidden', expiresAt: 10 },
@@ -1036,8 +1032,7 @@ it.each([
 
 it('rejects a caller-supplied continuation payload', async () => {
   const operation =
-    dispatcherV1.actors.system.contracts.dispatchWithContinuation.operations
-      .reserve;
+    dispatcherV1.contracts.dispatchWithContinuation.operations.reserve;
   const invalid = Reflect.apply(operation.make, undefined, [
     {
       payload: { reservationId: 'rsv_missing', expiresAt: 1 },
@@ -1133,10 +1128,9 @@ it.each([
         commandName: 'dispatchWithContinuation',
         contractVersion: 1,
         payload: JSON.stringify(payload),
-        kind: 'actor',
+        kind: 'system',
         origin: 'system',
-        actorName: 'system',
-        actorVersion: 1,
+
         ...dispatcherV1Address,
       },
     });
@@ -1225,10 +1219,9 @@ it('recovers an Aggregate assignment after an undeclared failure and retains the
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...accountV1Address,
       aggregateId: 'acc_failure',
     },
@@ -2052,10 +2045,9 @@ it('settles an Aggregate operation after an exact refusal and retries a rolled b
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_admission_handler' }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...accountV1Address,
       aggregateId: 'acc_admission_handler',
     },
@@ -2169,10 +2161,9 @@ it('admits one Service continuation after an exact pre-admission refusal and app
         reservationId: 'rsv_refused',
         expiresAt: 60000,
       }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...dispatcherV1Address,
     },
   });
@@ -2294,10 +2285,9 @@ it('logs independent admission refusals from an Aggregate source', async () => {
         expiresAt: 60000,
         aggregateId: 'acc_destination',
       }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       ...accountV1Address,
       aggregateId: 'acc_source',
     },
@@ -2395,10 +2385,9 @@ it.each([
     ] as const) {
       const result = await source.admitDirectCommand({
         command: {
-          kind: 'actor',
+          kind: 'system',
           origin: 'system',
-          actorName: 'system',
-          actorVersion: 1,
+
           ...dispatcherV1Address,
           contractVersion: 1,
           commandName,
@@ -2600,10 +2589,8 @@ it.each(dispatchers)(
         expiresAt: -2,
         aggregateId: 'acc_destination',
       }),
-      kind: 'actor' as const,
+      kind: 'system' as const,
       origin: 'system' as const,
-      actorName: 'system' as const,
-      actorVersion: 1,
     };
 
     const { dispatcher, origin, read, producer } = await open();
@@ -2758,10 +2745,9 @@ it.each(dispatchers)(
     const parent = {
       commandName: 'dispatchWork',
       contractVersion: 1,
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
+
       payload: JSON.stringify({
         reservationId: 'rsv_refusal',
         expiresAt: -1,
@@ -3334,10 +3320,8 @@ it('rejects a changed Service continuation operation before writing the confirma
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_one', expiresAt: 10 }),
-      kind: 'actor',
+      kind: 'system',
       origin: 'system',
-      actorName: 'system',
-      actorVersion: 1,
     },
   });
   expect(submission.result._tag).toBe('Success');
@@ -3421,10 +3405,8 @@ it('rejects a changed Aggregate continuation parent before advancing the materia
     ...accountV1Address,
     aggregateId: 'acc_probe',
     contractVersion: 1,
-    kind: 'actor',
+    kind: 'system',
     origin: 'system',
-    actorName: 'system',
-    actorVersion: 1,
   } as const;
   expect(
     (

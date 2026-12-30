@@ -713,10 +713,7 @@ export function makeQueryDbVersion(props: IModelDeclarations): unknown {
   return makeResolvedQueryDb(resolveModels({ models, subscriptions }));
 }
 
-/** Generated System Actors already have the source models selected by their release. */
-export function makeResolvedQueryDb(
-  props: IModelSources & { models: IAnyModels },
-) {
+function makeResolvedQueryDb(props: IModelSources & { models: IAnyModels }) {
   const { models: declaredModels, aggregateModels, serviceModels } = props;
   const models = Object.isFrozen(declaredModels)
     ? declaredModels

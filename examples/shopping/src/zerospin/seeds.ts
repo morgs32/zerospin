@@ -84,9 +84,8 @@ const products = [
 export const seeds: ISeedProgram = api =>
   Effect.gen(function* () {
     const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
-    const system = marketplace.actors.system();
     for (const payload of products) {
-      const outcome = yield* system.createProduct(payload);
+      const outcome = yield* marketplace.createProduct(payload);
       if (outcome._tag === 'Failure') {
         return yield* Effect.fail(outcome.failure);
       }

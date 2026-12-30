@@ -110,7 +110,6 @@ export function validateActorContracts(props: {
       context: `Actor ${actorName}`,
     });
     if (
-      actorName !== 'system' &&
       !identityBindings?.[contractName] &&
       protectedKeys(contract.payload).length
     ) {

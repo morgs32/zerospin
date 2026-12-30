@@ -194,6 +194,12 @@
       "import": "./src/getSystemSpec/getSystemSpec.ts",
       "default": "./src/getSystemSpec/getSystemSpec.ts"
     },
+    "./ownerOperations/findOriginalSystemContract": {
+      "types": "./dist/ownerOperations/findOriginalSystemContract.d.ts",
+      "workerd": "./src/ownerOperations/findOriginalSystemContract.ts",
+      "import": "./src/ownerOperations/findOriginalSystemContract.ts",
+      "default": "./src/ownerOperations/findOriginalSystemContract.ts"
+    },
     "./ownerOperations/ownerReleaseWorkerBindings": {
       "types": "./dist/ownerOperations/ownerReleaseWorkerBindings.d.ts",
       "workerd": "./src/ownerOperations/ownerReleaseWorkerBindings.ts",

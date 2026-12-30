@@ -12,15 +12,15 @@ import { organizationV1 } from '../../declarations/models/organizationV1.ts';
 import type { repositoryDb } from '../../declarations/models/repositoryDb.ts';
 import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 
-export function checkSystemEdit(input: {
+export function checkEditor(input: {
   db: IContractReadDb<typeof repositoryDb.models>;
+  identity: { userId: string };
 }) {
   const { db } = input;
   if (
     'agentReservation' in db.models ||
     'command' in input ||
-    'identity' in input ||
-    'claims' in input
+    input.identity.userId !== 'alice'
   ) {
     return Effect.fail(makeZerospinError('unexpected-guard-input'));
   }

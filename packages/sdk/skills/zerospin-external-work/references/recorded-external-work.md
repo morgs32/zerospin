@@ -9,8 +9,7 @@ One ordinary program records its complete model, command and same-family externa
 batch. Both optimistic staging and original execution run that program once per
 evaluation and check its declared result and failures. Actor commands read current
 selected rows and exposed columns. Actor guards check caller-specific policy. A recorded
-destination command uses that release’s `system` Actor grant, selections
-and guards. The initiating Actor’s authority stays with its command. Reads never
+destination command uses the destination release’s trusted grant. The initiating Actor’s authority stays with its command. Reads never
 observe model operations recorded earlier in the same batch.
 
 Keep pure model/contract/owner/external definitions in browser-safe defining files.
@@ -225,11 +224,10 @@ export const dispatchWithContinuationExtension = makeServiceContractExtension(
 The constructor binds an exact browser-safe owner definition, explicit release
 version and completed ordinary contract without actor claims. System construction
 and original preparation require the same owner definition on the completed
-release and the same contract object in `release.actors.system.contracts`.
+release and the same contract object in `release.contracts`.
 Aggregate destinations require `aggregateId` in addition to payload.
-The destination Chain resolves its own System Actor version. It records
-`kind: 'actor'`, `actorName: 'system'`, `origin: 'recorded'` and the source
-operation position. Source Actor claims stay with the source. The source transaction freezes the
+The destination Chain records `kind: 'system'`, `origin: 'recorded'` and the
+source operation position. Source Actor claims stay with the source. The source transaction freezes the
 destination, release, contract and encoded payload with its model changes
 and `outcome`. The receiving Chain assigns
 the destination command ID on first admission. A failure before the sending

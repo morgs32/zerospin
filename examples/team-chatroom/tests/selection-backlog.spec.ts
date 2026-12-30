@@ -85,10 +85,8 @@ const {
 } = aggregateVersionRepoDbConfig.schema;
 
 const systemActor = {
-  kind: 'actor',
+  kind: 'system',
   origin: 'system',
-  actorName: 'system',
-  actorVersion: 2,
   contractVersion: 1,
 } as const;
 
