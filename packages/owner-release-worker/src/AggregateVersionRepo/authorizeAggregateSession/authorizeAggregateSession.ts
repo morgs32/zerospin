@@ -186,7 +186,6 @@ export const authorizeAggregateSession = Effect.fn(
       db,
       models: actor.db.models,
       serviceModels: resolveModels(aggregateRelease).serviceModels,
-      projected: true,
     }),
     executeCommand,
   };

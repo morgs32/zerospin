@@ -136,7 +136,7 @@ export function makeActorContractReadDb(
       db,
       aggregateModels,
       serviceModels,
-      projected: true,
+      aggregateResults: undefined,
       prepareRead: (model, options, first, related) => {
         const relation = relations[model.modelName];
         if (relation === undefined) {

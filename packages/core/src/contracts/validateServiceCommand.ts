@@ -58,7 +58,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
               db,
               models: actor.db.models,
               aggregateModels,
-              projected: true,
+              queryDb: actor.db,
             }),
             payload,
             ...(actor.authentication

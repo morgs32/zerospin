@@ -206,7 +206,7 @@ export interface IContractReadDb<M extends IReadModels = IReadModels> {
 
 type IReadSource = IModelSources & {
   db: object;
-  projected: boolean;
+  aggregateResults: IAnyModels | undefined;
   dependencies?: IPredicateDependencies | undefined;
   prepareRead(
     model: IReadModel,
@@ -462,7 +462,8 @@ export function scopeContractReadDb(
           aggregateSelectionResult(
             aggregateSourceModel(source.aggregateModels, name),
             limitResult(name, options, execute()),
-            'columns' in options || source.projected,
+            'columns' in options ||
+              !aggregateSourceModel(source.aggregateResults, name),
           ),
         );
       }
@@ -497,7 +498,7 @@ export function makeContractReadDb<M extends IAnyModels>(
   props: IModelSources & {
     db: Readonly<Pick<IDb, 'query'>>;
     models: M;
-    projected?: boolean;
+    queryDb?: IModelSources;
     dependencies?: IPredicateDependencies;
   },
 ): IContractReadDb<M> {
@@ -507,7 +508,7 @@ export function makeContractReadDb<M extends IAnyModels>(
     dependencies,
     aggregateModels,
     serviceModels,
-    projected = false,
+    queryDb = props,
   } = props;
 
   return scopeContractReadDb(
@@ -516,7 +517,9 @@ export function makeContractReadDb<M extends IAnyModels>(
       dependencies,
       aggregateModels,
       serviceModels,
-      projected,
+      // Storage determines which keys to decode. A full read wraps only
+      // the Aggregate subscriptions declared by this particular query DB.
+      aggregateResults: queryDb.aggregateModels,
       prepareRead: (model, options, first) => {
         const query = db.query[model.modelName];
         if (query === undefined) {

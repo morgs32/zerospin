@@ -68,7 +68,7 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
         db,
         models: actor.db.models,
         ...sources,
-        projected: true,
+        queryDb: actor.db,
       }),
       aggregateApis: bindAggregateApiReads(
         actor.aggregateApis ?? {},

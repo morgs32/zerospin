@@ -254,7 +254,6 @@ export const openHarnessAggregateSession = Effect.fn(
             db: store.db,
             models: actor.db.models,
             serviceModels: resolveModels(release).serviceModels,
-            projected: true,
           }),
           executeCommand,
           identity: actorClaims.identity,

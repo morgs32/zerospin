@@ -213,7 +213,7 @@ export const authorizeServiceSession = Effect.fn(
             db,
             models: actor.db.models,
             aggregateModels: resolveModels(release).aggregateModels,
-            projected: true,
+            queryDb: actor.db,
           }),
           executeCommand,
         }),
