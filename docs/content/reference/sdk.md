@@ -121,6 +121,15 @@ An Aggregate reads the Service’s selected rows with their original IDs and can
 
 Key each entry in `subscriptions` by the publishing Actor’s exact name. Pass the definition from `defineAggregate` or `defineService` and the standalone Actor declaration. `version` pins the source owner release. `makeSystem` requires that exact definition and Actor object on the registered release. A newer source release does not change the pin.
 
+Read the source from the consuming release. For example, `organization.subscriptions.memberProfilePublisher` retains the Users definition, release version and Actor even after a shallow copy or an upgrade that leaves the subscription unchanged.
+
+```ts
+const source = organization.subscriptions.memberProfilePublisher;
+const profile = source.actor.exposedModels.profile;
+```
+
+Replay checks the source that supplied the rows. A different publisher exposing the same model shape cannot supply updates for that subscription.
+
 `makeAggregate` and `makeService` reject aliases and duplicate model names. One release cannot subscribe to two Actors with the same name or receive the same model name from two publishers. List only owned models in the release’s `models` input. A subscribed model cannot also be owned there. The release binds each exposed model under its original name for local reads. A publishing Actor can expose only models its release owns.
 
 Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write subscribed rows. The consumer cannot grant mutations on them, even through a different declaration with the same name. Command names beginning with `importSelection_` are reserved.
