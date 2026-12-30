@@ -1,6 +1,8 @@
 ## Unreleased
 
-Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. To subscribe to a read-only Actor, name a namespace in the consuming release’s `subscriptions` and supply the source definition, release version and Actor. Each subscriber receives every exposed model. The consuming Chain admits the complete initial selection once and orders subsequent changes for replay.
+Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. To publish an Aggregate selection, declare `subscribable: true` on a read-only Actor and expose the exact source models. A Service pins the Aggregate definition, release and Actor under a namespace in `subscriptions`.
+
+Each Aggregate instance supplies its selection at enrollment and every subsequent change in commit order. The source retains each change until every subscriber that needs it has applied it successfully. Full Service reads return `{ aggregateId, resource }` with the original model name, version, ID, timestamps and attributes. Use `model.whereSource({ aggregateId, id })` to address one copy.
 
 Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device. Standalone Aggregate storage now requires an empty version 24 database.
 
