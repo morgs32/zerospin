@@ -44,6 +44,12 @@ export const OperationIndexSchema = SafeIntegerSchema.check(
 const MoveValueSchema = Schema.NullOr(
   Schema.Union([Schema.String, SafeIntegerSchema]),
 );
+// Replaying an Aggregate import must preserve the source timestamps.
+// Ordinary operations always use the consuming release's own clock.
+const SourceTimeSchema = Schema.Struct({
+  createdAt: Schema.DateFromString,
+  updatedAt: Schema.DateFromString,
+});
 const codecsByModel = new WeakMap<
   IModel,
   ReturnType<typeof makeOperationCodecs>
@@ -57,24 +63,20 @@ function makeOperationCodecs(model: IModel) {
       Schema.optionalKey(compileDescriptor(descriptor).rowCodec),
     ),
   );
-  // The Service must replay the source timestamps, even when the same row
-  // is applied on a different release much later. Ordinary operations cannot
-  // override their release's own clock.
-  const sourceTime = Schema.Struct({
-    createdAt: Schema.DateFromString,
-    updatedAt: Schema.DateFromString,
-  });
   const create = Schema.fromJsonString(
     'aggregateSource' in model
       ? Schema.Struct({
           attributes: attributes.portableCompleteCodec,
-          sourceTime,
+          sourceTime: SourceTimeSchema,
         })
       : Schema.Struct({ attributes: attributes.portableCompleteCodec }),
   );
   const update = Schema.fromJsonString(
     'aggregateSource' in model
-      ? Schema.Struct({ attributes: attributes.portablePatchCodec, sourceTime })
+      ? Schema.Struct({
+          attributes: attributes.portablePatchCodec,
+          sourceTime: SourceTimeSchema,
+        })
       : Schema.Struct({ attributes: attributes.portablePatchCodec }),
   );
   const remove = Schema.fromJsonString(

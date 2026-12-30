@@ -14,7 +14,7 @@ import {
   aggregateSelectionRange,
   isAggregateSelectionModel,
 } from './selectionModels.ts';
-import type { IModel, IModelOperations } from './types.ts';
+import type { IDecodedResource, IModel, IModelOperations } from './types.ts';
 
 type ISelectionOperations = Record<
   `create_${string}`,
@@ -35,14 +35,31 @@ function hasModelPrefix(
   return typeof id === 'string' && id.startsWith(`${model.abbreviation}_`);
 }
 
-function selectionFilter(
-  model: IModel,
-  aggregateId: string,
-  id: IInferIdFromAbbreviation,
-) {
-  return isAggregateSelectionModel(model)
-    ? model.whereSource({ aggregateId, id })
-    : { id: { eq: id } };
+function bindSelectionModel(selection: ISelectionModel) {
+  const { model } = selection;
+  const fields = Object.keys(model.attributes);
+  if (isAggregateSelectionModel(model)) {
+    return {
+      ...selection,
+      fields: [...fields, 'createdAt', 'updatedAt'],
+      whereSource: model.whereSource,
+      whereBinding: (aggregateId: string) =>
+        aggregateSelectionRange(model, aggregateId),
+      timestamps: (resource: IDecodedResource) => ({
+        sourceTime: pick(resource, ['createdAt', 'updatedAt']),
+      }),
+    };
+  }
+  return {
+    ...selection,
+    fields,
+    whereSource(props: { id: IInferIdFromAbbreviation }) {
+      const { id } = props;
+      return { id: { eq: id } };
+    },
+    whereBinding: () => ({}),
+    timestamps: () => ({}),
+  };
 }
 
 /** A namespace owns one System command. All recorded model operations
@@ -54,26 +71,23 @@ export function makeSelectionContract<
   version: number;
   selection: Record<string, ISelectionModel>;
 }) {
-  const { definition, selection } = props;
+  const { definition, version, selection: sources } = props;
+  const selection = mapValues(sources, bindSelectionModel);
   const operations: ISelectionOperations = Object.create(null);
   const models = mapValues(
     mapKeys(selection, ({ model }) => model.modelName),
-    ({ model }) => {
+    ({ model, fields }) => {
       const name = model.modelName;
       const definitions = modelOperationDefinitions(model);
       operations[`create_${name}`] = definitions.create;
       operations[`update_${name}`] = definitions.update;
       operations[`remove_${name}`] = definitions.delete;
-      const fields = Object.keys(model.attributes);
-      if (isAggregateSelectionModel(model)) {
-        fields.push('createdAt', 'updatedAt');
-      }
       return { model, fields };
     },
   );
   return makeContract({
     definition,
-    version: props.version,
+    version,
     payload: selectionCommandPayload,
     models,
     operations,
@@ -96,7 +110,7 @@ export function makeSelectionContract<
         }
         if (retained) continue;
         const { model } = entry;
-        const where = selectionFilter(model, aggregateId, id);
+        const where = entry.whereSource({ aggregateId, id });
         if (yield* db.findFirst(model, { where })) {
           yield* operations[`remove_${model.modelName}`]!({
             resourceId: where.id.eq,
@@ -125,32 +139,29 @@ export function makeSelectionContract<
             prefix: 'Invalid selected resource',
           }),
         );
-        const where = selectionFilter(model, aggregateId, id);
+        const where = entry.whereSource({ aggregateId, id });
         const resourceId = where.id.eq;
         retained?.[modelName]!.add(resourceId);
         const attributes = pick(decoded, Object.keys(exposed.attributes));
-        const write = { resourceId, attributes };
-        const sourceTime = isAggregateSelectionModel(model)
-          ? { createdAt: decoded.createdAt, updatedAt: decoded.updatedAt }
-          : undefined;
-        const operation = sourceTime ? { ...write, sourceTime } : write;
+        const operation = {
+          resourceId,
+          attributes,
+          ...entry.timestamps(decoded),
+        };
         const current = yield* db.findFirst(model, { where });
         if (!current) {
           yield* operations[`create_${model.modelName}`]!(operation);
         } else if (
-          !isEqual(pick(current, Object.keys(model.attributes)), attributes) ||
-          (sourceTime &&
-            !isEqual(pick(current, ['createdAt', 'updatedAt']), sourceTime))
+          !isEqual(pick(current, entry.fields), pick(decoded, entry.fields))
         ) {
           yield* operations[`update_${model.modelName}`]!(operation);
         }
       }
       if (!retained) return;
-      for (const { model, exposed } of Object.values(selection)) {
+      for (const entry of Object.values(selection)) {
+        const { model, exposed } = entry;
         const rows = yield* db.findMany(model, {
-          where: isAggregateSelectionModel(model)
-            ? aggregateSelectionRange(model, aggregateId)
-            : {},
+          where: entry.whereBinding(aggregateId),
           columns: { id: true },
           orderBy: { id: 'asc' },
         });
@@ -160,7 +171,7 @@ export function makeSelectionContract<
               'projection-projected-resource-invalid',
             );
           }
-          const resourceId = selectionFilter(model, aggregateId, id).id.eq;
+          const resourceId = entry.whereSource({ aggregateId, id }).id.eq;
           if (!retained[exposed.modelName]!.has(resourceId)) {
             yield* operations[`remove_${model.modelName}`]!({ resourceId });
           }

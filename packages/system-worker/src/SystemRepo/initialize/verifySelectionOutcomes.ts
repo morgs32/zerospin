@@ -46,7 +46,7 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
       IAnyError | IZerospinErrorJson
     >;
   }) {
-    const { through, assignments, read } = props;
+    const { through, assignments, read, allowLaterInitial } = props;
     const covered = yield* Schema.decodeUnknownEffect(Assignments)(
       assignments,
     ).pipe(invalidSelectionEvidence);
@@ -56,7 +56,7 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
     }
     if (
       last.sourceIndex > through &&
-      (!props.allowLaterInitial || covered.length !== 1)
+      (!allowLaterInitial || covered.length !== 1)
     ) {
       return yield* makeZerospinError('selection-outcome-mismatch');
     }

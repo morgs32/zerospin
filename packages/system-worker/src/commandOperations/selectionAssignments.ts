@@ -133,10 +133,11 @@ export function readSelectionAssignments(props: {
 export function readServiceSelectionAssignments(
   props: Parameters<typeof readSelectionAssignments>[0],
 ) {
-  const covered = readSelectionAssignments(props);
+  const { db, binding, through } = props;
+  const covered = readSelectionAssignments({ db, binding, through });
   if (covered.length) return covered;
-  return assignments(props.db)
-    .where(subscriptionWhere(table, props.binding))
+  return assignments(db)
+    .where(subscriptionWhere(table, binding))
     .orderBy(asc(sourceIndex))
     .limit(1)
     .all();
