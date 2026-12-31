@@ -3190,7 +3190,6 @@ serviceTest(
         ...operatorAddress,
         commandName: 'createReservation',
         contractVersion: 1,
-        kind: 'actor',
         origin: 'direct',
         claims: operatorClaims,
         payload: JSON.stringify({ reservationId, expiresAt: 100 }),
