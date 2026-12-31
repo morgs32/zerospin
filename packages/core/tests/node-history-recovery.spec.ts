@@ -49,8 +49,8 @@ import {
 } from '@zerospin/core/ServiceNode/readServiceNodeRecord';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
-  serviceOutcomeMigration,
   serviceNodeDatabase,
+  serviceOutcomeMigration,
 } from '@zerospin/core/ServiceNode/serviceNodeDatabase';
 import {
   serviceNodeCommands,
@@ -539,7 +539,7 @@ it.effect.each([
         pushIndex: 1,
         admission: { _tag: 'Admitted', id: assignedA },
       });
-      if (resolved)
+      if (resolved) {
         await node.receiveCommand({
           ...success,
           pushIndex: 1,
@@ -550,6 +550,7 @@ it.effect.each([
             finalizedAt: new Date(42),
           },
         });
+      }
       await node.setPushPaused(true);
       await node.close();
       // Reproduce the previous SQLite image with the original producer and read checkpoint.
@@ -570,8 +571,9 @@ it.effect.each([
     });
     const interrupted = yield* openService(
       nodeDb(client, query => {
-        if (query.includes('PRAGMA user_version = 24'))
+        if (query.includes('PRAGMA user_version = 24')) {
           throw new Error('Interrupted migration');
+        }
       }),
     );
     yield* Effect.promise(async () => {
@@ -653,6 +655,52 @@ it.effect(
             outcome: { ...final.outcome, finalizedAt: new Date(43) },
           }),
         ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
+        expect(await readStorage(db)).toEqual(before);
+      });
+    }),
+);
+
+it.effect.each([
+  { name: 'service index', change: { serviceIndex: 2 } },
+  {
+    name: 'disposition chain hash',
+    change: { dispositionChainHash: 'f'.repeat(64) },
+  },
+  { name: 'command name', change: { commandName: 'other' } },
+  {
+    name: 'failure',
+    change: { failure: { ...privateFailure, code: 'other' } },
+  },
+])(
+  'refuses to resume a Service push after its selected $name changes',
+  ({ change }) =>
+    Effect.gen(function* () {
+      const { db, node } = yield* serviceHistory;
+      const before = yield* Effect.promise(async () => {
+        await node.accept({ ...serviceInput, sessionIndex: 1 });
+        await node.receiveCommand({
+          ...rejection,
+          pushIndex: 1,
+          serviceIndex: 1,
+          outcome: {
+            _tag: 'Failure',
+            failure: privateFailure,
+            finalizedAt: new Date(42),
+          },
+        });
+        await node.close();
+        await db
+          .update(serviceNodeCommands)
+          .set(change)
+          .where(isNotNull(serviceNodeCommands.serviceIndex));
+        return readStorage(db);
+      });
+      const reopened = yield* openService(db);
+      yield* Effect.promise(async () => {
+        await reopened.initializeConnectedStorage(false);
+        await expect(reopened.synchronizationProgress()).rejects.toMatchObject({
+          code: 'node-outcome-conflict',
+        });
         expect(await readStorage(db)).toEqual(before);
       });
     }),

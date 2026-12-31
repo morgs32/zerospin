@@ -155,6 +155,20 @@ const rejected = {
   failure: privateFailure,
   delta: empty,
 } as const;
+const serviceRejection = {
+  ...rejected,
+  serviceIndex: 1,
+  outcome: {
+    _tag: 'Failure',
+    failure: privateFailure,
+    finalizedAt: new Date(42),
+  },
+} as const;
+const serviceSuccess = {
+  _tag: 'Success',
+  success: 1,
+  finalizedAt: new Date(42),
+} as const;
 const foreign = {
   id: 'cmd_foreign',
   commandName: 'foreignChange',
@@ -317,6 +331,7 @@ const counters = [
     index: 'aggregateIndex',
     invalidPayload: '{}',
     rejection: { ...rejected, aggregateIndex: 1 },
+    success: { ...rejected, aggregateIndex: 1, failure: null },
     change: { ...foreign, aggregateIndex: 2 },
     position: 2,
   },
@@ -326,7 +341,13 @@ const counters = [
     input: serviceInput,
     index: 'serviceIndex',
     invalidPayload: '{"extra":1}',
-    rejection: { ...rejected, serviceIndex: 1 },
+    rejection: serviceRejection,
+    success: {
+      ...rejected,
+      serviceIndex: 1,
+      failure: null,
+      outcome: serviceSuccess,
+    },
     change: { ...foreign, serviceIndex: 4 },
     position: 4,
   },
@@ -401,7 +422,7 @@ describe.each(counters)('$name publication', setup => {
       const { node } = yield* open;
       yield* Effect.promise(async () => {
         await node.accept({ ...input, sessionIndex: 1 });
-        await node.receiveCommand({ ...rejection, failure: null });
+        await node.receiveCommand(setup.success);
         await node.accept({ ...input, sessionIndex: 2 });
         const before = await readStorage(node);
         await expect(
@@ -796,7 +817,11 @@ describe('Late resolutions', () => {
             expect(readSharedCounter(db)).toMatchObject({ amount: 2 });
           }
           statements.length = 0;
-          await node.receiveCommand({ ...final, pushIndex: 2 });
+          await node.receiveCommand({
+            ...final,
+            pushIndex: 2,
+            outcome: serviceSuccess,
+          });
           for (const { db, delta } of installs) {
             expect(await delta).toMatchObject({
               _tag: 'Delta',
@@ -854,7 +879,9 @@ describe('Late resolutions', () => {
           });
           await node.receiveCommand({
             ...noChange,
+            pushIndex: 1,
             serviceIndex: 2,
+            outcome: serviceSuccess,
             delta: {
               upserted: [{ ...baselineResource, amount: 999 }],
               deleted: [],
@@ -910,7 +937,7 @@ describe('Service projection recovery', () => {
             },
           });
           const first = await node.accept(resolved);
-          await node.receiveCommand({ ...rejected, serviceIndex: 1 });
+          await node.receiveCommand(serviceRejection);
           const allocation = await node.accept(pending);
           replay.interrupt = true;
           await node.receiveCommand({ ...foreign, serviceIndex: 4 });

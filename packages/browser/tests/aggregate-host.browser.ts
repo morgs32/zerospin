@@ -1077,6 +1077,13 @@ export function installHostRecoveryTransport(props: {
             status: null,
             extra: null,
           };
+          if (command.outcome !== undefined) {
+            command.outcome = {
+              _tag: 'Failure',
+              failure: command.failure,
+              finalizedAt: command.outcome.finalizedAt,
+            };
+          }
           command.delta = { upserted: [], deleted: [] };
         }
         if (

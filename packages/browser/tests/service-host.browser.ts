@@ -661,28 +661,31 @@ export function installServiceRecoveryBackend(
         };
       }
       const { id, index } = assignment;
+      const admission = {
+        type: 'serviceCommandAdmission',
+        admission: { _tag: 'Admitted', id },
+        pushIndex: command.pushIndex,
+      };
+      if (!finalize) return [admission];
+      const fields = counterDeliveryFields(finalize, 'cnt_shared', index);
+      const finalizedAt = '2026-10-27T01:00:00.000Z';
       return [
+        admission,
         {
-          type: 'serviceCommandAdmission',
-          admission: { _tag: 'Admitted', id },
-          pushIndex: command.pushIndex,
+          type: 'commands',
+          commands: [
+            {
+              id,
+              pushIndex: command.pushIndex,
+              serviceIndex: index,
+              dispositionChainHash: index.toString(16).padStart(64, '0'),
+              ...fields,
+              outcome: fields.failure
+                ? { _tag: 'Failure', failure: fields.failure, finalizedAt }
+                : { _tag: 'Success', success: index, finalizedAt },
+            },
+          ],
         },
-        ...(finalize
-          ? [
-              {
-                type: 'commands',
-                commands: [
-                  {
-                    id,
-                    pushIndex: command.pushIndex,
-                    serviceIndex: index,
-                    dispositionChainHash: index.toString(16).padStart(64, '0'),
-                    ...counterDeliveryFields(finalize, 'cnt_shared', index),
-                  },
-                ],
-              },
-            ]
-          : []),
       ];
     },
   });
