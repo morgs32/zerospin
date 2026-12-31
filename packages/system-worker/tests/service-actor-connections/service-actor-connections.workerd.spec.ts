@@ -25,7 +25,7 @@ import {
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, vi } from 'vitest';
 
 import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import type { IServiceActorSessionAdmission } from '../../src/ownerOperations/validateNativeActorSession.ts';
@@ -37,7 +37,6 @@ import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/Servi
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
-import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { genesisDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
@@ -316,19 +315,18 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
     sessionName: secondLock.sessionName,
     serviceSessionLock: secondLock,
   });
-  const started = Promise.withResolvers<void>();
-  const releaseExecution = Promise.withResolvers<void>();
-  const execute = ServiceChain.prototype.executeCommand;
-  using execution = vi
-    .spyOn(ServiceChain.prototype, 'executeCommand')
-    .mockImplementationOnce(async function (this: ServiceChain, request) {
-      started.resolve();
-      await releaseExecution.promise;
-      return execute.call(this, request);
-    });
-  using descendant = vi
-    .spyOn(ServiceVersionRepo.prototype, 'enqueueInvocation')
-    .mockRejectedValue(new Error('Fixture descendant is paused'));
+  const hold = 'session-initializer/hold-execution';
+  const descendant = 'session-initializer/hold-descendant';
+  await env.BUCKET.put(hold, '');
+  await env.BUCKET.put(descendant, '');
+  onTestFinished(async () => {
+    await env.BUCKET.delete([
+      hold,
+      descendant,
+      'session-initializer/execution-entered',
+      'session-initializer/descendant-entered',
+    ]);
+  });
   let opened = false;
   const pending = session
     .createWebSocketTicket({
@@ -340,11 +338,23 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
       return ticket;
     });
   try {
-    await runInDurableObject(source, () => started.promise);
+    await expect
+      .poll(
+        async () =>
+          (await env.BUCKET.head('session-initializer/execution-entered')) !==
+          null,
+      )
+      .toBe(true);
+    expect(
+      (await source.getServiceCommand({ serviceIndex: 1 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { outcome: null },
+    });
     expect(opened).toBe(false);
     expect(await readTickets()).toEqual([]);
   } finally {
-    releaseExecution.resolve();
+    await env.BUCKET.delete(hold);
   }
   const ticket = await pending;
   if (ticket.result._tag === 'Failure') {
@@ -352,7 +362,49 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
       ticket.result.failure.code + ' ' + ticket.result.failure.message,
     );
   }
-  const snapshot = await session.getSnapshot(snapshotRequest);
+  const { openProof, claims: expectedClaims } = ticket.result.success;
+  if (!openProof) expect.fail('Expected the proof of the initialized open');
+  expect(openProof.initializedThrough).toBe(1);
+  const socket = observe(
+    await systemRepo.fetch(
+      new Request(
+        `https://system/ws-service-session-commands?ticket=${ticket.result.success.ticket}`,
+        { headers: { Upgrade: 'websocket' } },
+      ),
+    ),
+  );
+  await expect
+    .poll(() => socket.frames.at(-1)?.type, { timeout: 5000 })
+    .toBe('ready');
+  using baseline = newSyncRpcSession<GatewayApi>(url);
+  const snapshot = await baseline
+    .service({
+      publishableKey: 'pk_dev',
+      systemName: system.name,
+      name: 'reservations',
+      version: 2,
+    })
+    .admit({
+      actorName: 'capabilityViewer',
+      actorVersion: 2,
+      credentials: { token: 'reader' },
+    })
+    .authorize({
+      sessionName: secondLock.sessionName,
+      serviceSessionLock: secondLock,
+      expectedClaims,
+      openProof,
+    })
+    .getSnapshot(snapshotRequest);
+  await expect
+    .poll(
+      async () =>
+        (await env.BUCKET.head('session-initializer/descendant-entered')) !==
+        null,
+    )
+    .toBe(true);
+  if (snapshot.result._tag === 'Failure')
+    expect.fail(JSON.stringify(snapshot.result.failure));
   expect(snapshot.result).toMatchObject({
     _tag: 'Success',
     success: {
