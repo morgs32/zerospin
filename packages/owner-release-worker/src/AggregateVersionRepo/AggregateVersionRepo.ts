@@ -716,6 +716,13 @@ export class AggregateVersionRepo
               systemId: this.key.systemId,
             }),
           ),
+          Effect.tap(result =>
+            'initializedThrough' in result
+              ? this.#aggregateVersionChainOutbox.drain(
+                  result.initializedThrough,
+                )
+              : Effect.void,
+          ),
           Effect.provideService(AggregateVersionChains, {
             getRepo: getAggregateVersionChain,
           }),

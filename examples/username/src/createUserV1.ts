@@ -12,27 +12,22 @@ export const createUserV1 = sdk.makeContract({
   models: { user: { model: userV1, fields: [] } },
   failures: {
     invalidId: sdk.ContractError.schema({ code: 'invalid-user-id' }),
-    userExists: sdk.ContractError.schema({ code: 'user-already-exists' }),
   },
-  guard: Effect.fn('createUser.guard')(function* ({ db, failures, payload }) {
-    if (payload.id !== userId) {
-      return yield* failures.invalidId.make({
-        message: 'Expected usr_user.',
-      });
-    }
-    const user = yield* db.findFirst(userV1, {
-      where: { id: { eq: userId } },
-    });
-    if (user !== undefined) {
-      return yield* failures.userExists.make({
-        message: 'The user already exists.',
-      });
-    }
-  }),
   operations: { create: userV1.operations.create },
-  program: ({ payload, operations }) =>
-    operations.create({
+  program: Effect.fn('createUser.program')(function* ({
+    db,
+    failures,
+    payload,
+    operations,
+  }) {
+    if (payload.id !== userId) {
+      return yield* failures.invalidId.make({ message: 'Expected usr_user.' });
+    }
+    const user = yield* db.findFirst(userV1, { where: { id: { eq: userId } } });
+    if (user !== undefined) return;
+    yield* operations.create({
       resourceId: payload.id,
       attributes: { username: null },
-    }),
+    });
+  }),
 });

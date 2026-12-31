@@ -3,6 +3,8 @@ import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
+import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import {
@@ -11,6 +13,7 @@ import {
 } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeZerospinError } from '@zerospin/error';
 import {
   authorizeAggregateSession,
@@ -34,6 +37,7 @@ import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainD
 import { registerAggregateNodeTx } from '../../src/AggregateChain/registerAggregateNodeTx.ts';
 import { genesisDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
+import { resolveAdmissionGrant } from '../../src/ownerOperations/admissionGrant.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts';
 
@@ -41,12 +45,18 @@ vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const completeAuthorizationRead = vi.fn(() => Effect.void);
 const initialize = vi.fn(() => Effect.void);
+const observeAccess = makeContract({
+  definition: defineAggregateContract('observeAccess'),
+  version: 1,
+  payload: {},
+  program: () => Effect.void,
+});
 const moderator = makeActor({
   definition: defineAggregateActor({ name: 'moderator' }),
   version: 1,
   db: viewerV1.db,
   exposedModels: {},
-  session: { initialize },
+  session: { initialize: { command: observeAccess, payload: initialize } },
   selections: {},
   contracts: {},
   authentication: {
@@ -102,6 +112,53 @@ const selection = {
   aggregateName: account.name,
   aggregateVersion: account.version,
 };
+
+it.effect(
+  'grants an initializer on its exact release without granting direct execution',
+  () =>
+    Effect.gen(function* () {
+      const systemSpec = makeSystemSpec({ system });
+      const { actorName, actorVersion, ...owner } = selection;
+      const command = {
+        ...owner,
+        aggregateId: 'acc_one',
+        commandName: observeAccess.commandName,
+        contractVersion: observeAccess.version,
+        payload: '{}',
+      };
+      const actor = {
+        actorName,
+        actorVersion,
+        claims: {
+          identity: { subject: 'alice', organization: 'red' },
+          claims: { role: 'active' },
+        },
+      };
+      const grant = yield* resolveAdmissionGrant({
+        systemSpec,
+        command: { ...command, ...actor, origin: 'initialization' },
+      });
+      expect(grant.contract).toMatchObject({
+        commandName: observeAccess.commandName,
+        version: observeAccess.version,
+      });
+      for (const denied of [
+        { ...command, origin: 'direct' },
+        { ...command, ...actor, origin: 'direct' },
+        {
+          ...command,
+          ...actor,
+          actorVersion: actorVersion + 1,
+          origin: 'initialization',
+        },
+      ] as const) {
+        const error = yield* Effect.flip(
+          resolveAdmissionGrant({ systemSpec, command: denied }),
+        );
+        expect(error.code).toBe('command-admission-grant-invalid');
+      }
+    }),
+);
 
 it.effect(
   'keeps authority separate from private identity and never extends an expired credential',
@@ -168,8 +225,6 @@ it.effect(
               session,
               db,
               systemId: 'sys_test',
-              executeSystemAggregateCommand: () =>
-                Effect.die('Unexpected provisioning command'),
             }),
           ),
         );

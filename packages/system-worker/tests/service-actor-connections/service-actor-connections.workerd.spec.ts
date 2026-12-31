@@ -328,13 +328,7 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
     });
   using descendant = vi
     .spyOn(ServiceVersionRepo.prototype, 'enqueueInvocation')
-    .mockResolvedValue(
-      await Effect.runPromise(
-        makeWorkerRpcEnvelope(
-          Effect.fail(makeZerospinError('fixture-descendant-paused')),
-        ),
-      ),
-    );
+    .mockRejectedValue(new Error('Fixture descendant is paused'));
   let opened = false;
   const pending = session
     .createWebSocketTicket({

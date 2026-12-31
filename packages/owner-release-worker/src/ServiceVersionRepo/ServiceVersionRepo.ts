@@ -666,6 +666,11 @@ export class ServiceVersionRepo
           session,
           db: this.db,
         }).pipe(
+          Effect.tap(result =>
+            'initializedThrough' in result
+              ? this.#serviceVersionChainOutbox.drain(result.initializedThrough)
+              : Effect.void,
+          ),
           Effect.provideService(ServiceChains, { getRepo: getServiceChain }),
         ),
     });
