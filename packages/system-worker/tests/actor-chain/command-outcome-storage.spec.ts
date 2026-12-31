@@ -122,7 +122,7 @@ describe('fixed execution outcome storage', () => {
   }
 
   const evaluation = {
-    origin: 'system',
+    origin: 'direct',
     id: 'cmd_original',
     commandName: 'record',
     contractVersion: 1,
