@@ -1231,7 +1231,10 @@ it('renews moderator access without provisioning again or moving the expired pus
   const welcome = await sends();
   expect(welcome).toMatchObject([
     {
-      origin: 'direct',
+      origin: 'initialization',
+      actorName,
+      actorVersion,
+      aggregateIndex,
       outcome: { _tag: 'Success' },
     },
   ]);

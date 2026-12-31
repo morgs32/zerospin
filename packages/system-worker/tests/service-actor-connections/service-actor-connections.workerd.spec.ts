@@ -948,7 +948,7 @@ it.each([
   },
 );
 
-it('withholds the ticket when the Service System grant returns a failure', async () => {
+it('withholds the ticket when the Service initializer commits a failure', async () => {
   const access = await serviceApi().admit({
     ...authenticatedActor,
     credentials: { token: 'failed-provision' },
@@ -971,7 +971,9 @@ it('withholds the ticket when the Service System grant returns a failure', async
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      origin: 'direct',
+      origin: 'initialization',
+      actorName: authenticatedActor.actorName,
+      actorVersion: authenticatedActor.actorVersion,
       outcome: {
         _tag: 'Failure',
         failure: { code: 'reservation-create-refused' },
@@ -980,7 +982,7 @@ it('withholds the ticket when the Service System grant returns a failure', async
   });
 });
 
-it('provisions a read-only Service Session through the exact System grant on fresh open', async () => {
+it('provisions a read-only Service Session as the declaring Actor on fresh open', async () => {
   const access = await serviceApi().admit({
     ...authenticatedActor,
     credentials: { token: 'provision' },
@@ -1049,7 +1051,9 @@ it('provisions a read-only Service Session through the exact System grant on fre
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      origin: 'direct',
+      origin: 'initialization',
+      actorName: authenticatedActor.actorName,
+      actorVersion: authenticatedActor.actorVersion,
       commandName: 'createReservation',
       contractVersion: 1,
     },
