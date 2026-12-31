@@ -488,11 +488,16 @@ describe('ServiceVersionRepo profile commands', () => {
           },
         });
         assert.isDefined(original);
+        const {
+          operations: _operations,
+          dispositionChainHash: _hash,
+          ...row
+        } = original;
         const restored = yield* openUsers;
         const failed = yield* materializeService(restored, {
           ...usersProps,
           mode: 'replay',
-          row: original,
+          row,
           retainedCommand: {
             ...original,
             operations: original.operations.map(operation =>
@@ -533,6 +538,11 @@ describe('ServiceVersionRepo profile commands', () => {
           },
         });
         assert.isDefined(original);
+        const {
+          operations: _operations,
+          dispositionChainHash: _hash,
+          ...row
+        } = original;
         expect(encode).toHaveBeenCalledTimes(2);
         expect(original.operations).toMatchObject(expectedOperations);
         expect(
@@ -546,7 +556,7 @@ describe('ServiceVersionRepo profile commands', () => {
           key: { ...usersProps.key, serviceVersion: 2 },
           serviceRelease: rebuiltUsers,
           mode: 'replay',
-          row: original,
+          row,
           retainedCommand: null,
         });
         expect(replayed).toMatchObject({
@@ -566,7 +576,7 @@ describe('ServiceVersionRepo profile commands', () => {
         yield* materializeService(restored, {
           ...usersProps,
           mode: 'replay',
-          row: original,
+          row,
           retainedCommand: original,
         });
         expect(encode).toHaveBeenCalledTimes(3);

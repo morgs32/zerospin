@@ -181,14 +181,6 @@ describe('ServiceChain admission', () => {
   it('keeps Actor and trusted direct Service grants distinct with fresh IDs and no producer', async () => {
     const chain = reservations();
     const command = { ...work, ...directOperator };
-    const { result } = await chain.admitDirectCommand({ command });
-    if (result._tag === 'Failure') expect.fail(result.failure.message);
-    expect(
-      (await chain.getServiceCommand({ serviceIndex: 1 })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { ...command, id: result.success.id, serviceIndex: 1 },
-    });
     const trusted = { ...work, origin: 'direct' } as const;
     const before = await runInDurableObject(chain, readAdmission);
     for (const evidence of [
@@ -205,6 +197,15 @@ describe('ServiceChain admission', () => {
       });
     }
     expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+
+    const { result } = await chain.admitDirectCommand({ command });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    expect(
+      (await chain.getServiceCommand({ serviceIndex: 1 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { ...command, id: result.success.id, serviceIndex: 1 },
+    });
 
     const admission = await chain.admitDirectCommand({ command: trusted });
     if (admission.result._tag === 'Failure')

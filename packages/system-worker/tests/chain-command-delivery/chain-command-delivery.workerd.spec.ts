@@ -274,20 +274,6 @@ it('keeps Actor and trusted direct Aggregate grants distinct with fresh IDs and 
     actorVersion: 1,
     claims: { identity: { userId: 'one' }, claims: {} },
   } as const;
-  const ids = new Set<string>();
-  for (const aggregateIndex of [1, 2]) {
-    const { result } = await chain.admitDirectCommand({ command });
-    if (result._tag === 'Failure') expect.fail(result.failure.message);
-    const { id } = result.success;
-    ids.add(id);
-    expect(
-      (await chain.getAggregateCommand({ aggregateIndex })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { ...command, id, aggregateIndex },
-    });
-  }
-  expect(ids.size).toBe(2);
   const trusted = { ...receive, origin: 'direct' } as const;
   const before = await runInDurableObject(chain, readAdmission);
   for (const evidence of [
@@ -304,6 +290,21 @@ it('keeps Actor and trusted direct Aggregate grants distinct with fresh IDs and 
     });
   }
   expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+
+  const ids = new Set<string>();
+  for (const aggregateIndex of [1, 2]) {
+    const { result } = await chain.admitDirectCommand({ command });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    const { id } = result.success;
+    ids.add(id);
+    expect(
+      (await chain.getAggregateCommand({ aggregateIndex })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { ...command, id, aggregateIndex },
+    });
+  }
+  expect(ids.size).toBe(2);
 
   const admission = await chain.admitDirectCommand({ command: trusted });
   if (admission.result._tag === 'Failure')

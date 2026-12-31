@@ -1192,7 +1192,6 @@ historical(
   async () => {
     const command = {
       ...retained,
-      actorVersion: 2,
       contractVersion: 3,
       serviceVersion: 2,
       outcome: null,

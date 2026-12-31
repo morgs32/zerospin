@@ -1218,6 +1218,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   // 4 — V1 and V2 both used pushIndex 1. Only the V2 admission reply can clear this delivery.
   const command = decodeEvaluated({
     ...expiry,
+    origin: 'scheduled',
     id,
     pushIndex: 1,
     aggregateIndex,
@@ -1603,7 +1604,7 @@ describe('Agent delivery through 43', () => {
 
 it('resumes a bounded owner delivery after eviction and applies unrelated commands', async () => {
   expect((await agentRepo().initialize()).result).toEqual(ready);
-  const origins = [
+  const producers = [
     expiry,
     { ...expiry, agentName: 'other-expiry' },
     { ...expiry, agentVersion: 2 },
@@ -1620,10 +1621,10 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
       outcome,
     });
     previousDispositionChainHash = dispositionChainHash;
-    const origin = origins[offset];
+    const producer = producers[offset];
     return decodeEvaluated({
-      ...(origin
-        ? { ...origin, pushIndex: 1 }
+      ...(producer
+        ? { ...producer, origin: 'scheduled', pushIndex: 1 }
         : { ...change, payload: createPayload }),
       id,
       aggregateIndex,

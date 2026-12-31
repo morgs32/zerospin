@@ -360,7 +360,8 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
             key,
             command: {
               ...admitted,
-              ...key,
+              serviceName: key.serviceName,
+              serviceVersion: key.serviceVersion,
               commandName: 'createReservation',
               payload: JSON.stringify({
                 reservationId: 'rsv_one',
@@ -387,8 +388,11 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
       await managedRuntime.dispose();
     }
   }
-  const command =
-    original ?? expect.fail('Expected the dual-granted V1 command');
+  const {
+    operations: _operations,
+    dispositionChainHash: _hash,
+    ...command
+  } = original ?? expect.fail('Expected the dual-granted V1 command');
   expect(reservationsV2.contracts).toEqual({});
   expect(reservationsV2.actors.member.contracts.createReservation).toBe(
     createReservationV1,
