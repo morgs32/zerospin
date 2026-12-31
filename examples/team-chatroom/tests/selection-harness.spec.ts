@@ -100,8 +100,19 @@ describe('Actor inputs in the System harness', () => {
     'queues the Users end behind pending changes for one Organization',
     () =>
       Effect.gen(function* () {
+        const successor = upgradeAggregate({
+          branchFrom: organization,
+          version: 2,
+        });
+        const system = makeSystem({
+          name: profileSystem.name,
+          aggregates: {
+            organization: { releases: { 1: organization, 2: successor } },
+          },
+          services: profileSystem.services,
+        });
         const { endServiceSubscription, flush, systemApi } =
-          yield* makeSystemHarness({ system: profileSystem });
+          yield* makeSystemHarness({ system });
         const usersApi = systemApi.getServiceApi(profileService);
         const acme = {
           aggregateName: 'organization',
@@ -139,9 +150,19 @@ describe('Actor inputs in the System harness', () => {
         expect(yield* systemApi.executeAggregateQuery(beacon)).toMatchObject([
           { id: 'pro_ben', username: 'ben' },
         ]);
+        const inherited = {
+          ...acme,
+          aggregateVersion: 2,
+          query: makeQueryDbVersion(successor).findMany(profile),
+        };
+        expect(yield* systemApi.executeAggregateQuery(inherited)).toEqual([]);
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(inherited)).toEqual([]);
         yield* usersApi.saveProfile({ ...jo, username: 'after end' });
         yield* flush();
         expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(inherited)).toEqual([]);
       }),
   );
   it.effect(

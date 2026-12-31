@@ -32,6 +32,19 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
     const { system, queue, indexByChain } = props;
     const spec = makeSystemSpec({ system });
     const stores = new Map<string, IHarnessOwnerStore>();
+    // Enrollment belongs to the publisher selection and destination Chain.
+    // Remember it after end so another release cannot enqueue a second start.
+    const enrolledServiceSelections = new Set<string>();
+    const serviceSelectionKey = (binding: ISelectionBinding) =>
+      JSON.stringify([
+        binding.serviceName,
+        binding.serviceVersion,
+        binding.actorName,
+        binding.actorVersion,
+        binding.namespace,
+        binding.aggregateName,
+        binding.aggregateId,
+      ]);
     const executionByChain = new Map<string, Semaphore.Semaphore>();
     const acquisition = yield* Semaphore.make(1);
 
@@ -140,9 +153,7 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
               if (!inherited.delete(binding.namespace)) continue;
               const source = yield* openService(binding);
               if (
-                !source.subscriptions.some(entry =>
-                  isEqual(entry.binding, binding),
-                )
+                !enrolledServiceSelections.has(serviceSelectionKey(binding))
               ) {
                 sources.push({ source, binding });
               }
@@ -173,6 +184,9 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
             );
             for (const { source, binding, upserted, sourceIndex } of initial) {
               const subscription = { binding, acknowledgedIndex: null };
+              if (source.kind === 'service') {
+                enrolledServiceSelections.add(serviceSelectionKey(binding));
+              }
               source.subscriptions.push(subscription);
               queue.push({
                 kind: 'selection',
