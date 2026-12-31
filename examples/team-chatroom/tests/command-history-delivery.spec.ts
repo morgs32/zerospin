@@ -1,10 +1,12 @@
 import { expect, it } from '@effect/vitest';
+import { encodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { Clock, Deferred, Effect, Schema } from 'effect';
 import * as TestClock from 'effect/testing/TestClock';
 import { vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the owner Chain's private delivery queue and storage. */
+import { restoreHistoryOutcomeRow } from '../../../packages/system-worker/src/actorCommandHistory/historyOutcomeRow.ts';
 import { registerHistoryDelivery } from '../../../packages/system-worker/src/actorCommandHistory/registerHistoryDelivery.ts';
 import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
 
@@ -43,22 +45,22 @@ it.effect(
             sessionId: null,
             sessionIndex: null,
             payload: null,
-            outcome: {
-              phase: 'execution',
-              _tag: 'Success',
-              success: null,
-              finalizedAt: new Date(1000),
-            },
           },
+          ...encodeCommandOutcomeColumns({
+            _tag: 'Success',
+            success: null,
+            finalizedAt: new Date(1000),
+          }),
         }),
       );
       const started = yield* Deferred.make<void>();
       const sent: number[] = [];
-      registerHistoryDelivery<typeof codec.Type, never>({
+      registerHistoryDelivery({
         db,
         table,
         recoveryRegistry,
-        decodeRow: Schema.decodeUnknownSync(codec),
+        decodeRow: input =>
+          restoreHistoryOutcomeRow(Schema.decodeUnknownSync(codec)(input)),
         append: row =>
           Effect.gen(function* () {
             sent.push(row.sourceIndex);

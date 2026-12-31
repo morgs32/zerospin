@@ -1,3 +1,4 @@
+import { decodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -172,8 +173,8 @@ it.each([
           dispositionChainHash: refused!.dispositionChainHash,
         },
       ]);
-      expect(outbox.map(row => JSON.parse(row.outcome))).toEqual([
-        JSON.parse(JSON.stringify(refused!.outcome)),
+      expect(outbox.map(decodeCommandOutcomeColumns)).toEqual([
+        refused?.outcome,
       ]);
       const next = await runtime.runPromise(
         materializeCommandTx(db, {

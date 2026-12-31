@@ -304,7 +304,7 @@ it.each(['parent', 'assignment', 'outcome'])(
           if (changed === 'parent') {
             db.update(schema.commands).set({ id: 'cmd_other' }).run();
           } else if (changed === 'outcome') {
-            db.update(schema.commands).set({ outcome: '{}' }).run();
+            db.update(schema.commands).set({ result: null }).run();
           } else {
             db.update(schema.pendingExternalOperations)
               .set({ parentServiceIndex: 2 })
