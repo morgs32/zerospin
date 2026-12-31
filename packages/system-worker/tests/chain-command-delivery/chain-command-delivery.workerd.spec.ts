@@ -3016,15 +3016,20 @@ it.each([
     const destination = serviceChain('reservations');
     const other = await openAccount('acc_destination');
     const serviceAdmission = ServiceChain.prototype.admitFromServiceChain;
-    const attempts: number[] = [];
+    const uncertainAttempts: number[] = [];
+    const recoveredAttempts: number[] = [];
     let uncertain = true;
     vi.spyOn(
       ServiceChain.prototype,
       'admitFromServiceChain',
     ).mockImplementation(async function (this: ServiceChain, props) {
-      attempts.push(props.position.sourceIndex);
       const reply = await serviceAdmission.call(this, props);
-      if (!uncertain || props.position.sourceIndex !== 1) return reply;
+      if (!uncertain) {
+        recoveredAttempts.push(props.position.sourceIndex);
+        return reply;
+      }
+      uncertainAttempts.push(props.position.sourceIndex);
+      if (props.position.sourceIndex !== 1) return reply;
       if (code === null) throw new Error('Lost admission reply after commit');
       return {
         result: {
@@ -3071,7 +3076,7 @@ it.each([
       .toBe(1);
     await runDurableObjectAlarm(source);
     await expect.poll(() => runInDurableObject(other, aggregateIndex)).toBe(1);
-    expect(attempts).toEqual([1]);
+    expect(uncertainAttempts).toEqual([1]);
     expect(await runInDurableObject(source, serviceIndex)).toBe(2);
     await expect
       .poll(() => runInDurableObject(source, readOperations))
@@ -3107,7 +3112,9 @@ it.each([
       .toMatchObject([
         { serviceIndex: 1, destinationOutcome: expect.any(String) },
       ]);
-    expect(attempts).toEqual([1, 1, 2]);
+    // Startup may retry the frozen first position before the fault is lifted.
+    expect([...new Set(uncertainAttempts)]).toEqual([1]);
+    expect(recoveredAttempts).toEqual([1, 2]);
     expect(await runInDurableObject(source, serviceIndex)).toBe(2);
     expect(
       await runInDurableObject(destination, ({ db, schema }) =>
@@ -3151,7 +3158,7 @@ it.each([
     });
     expect(await runInDurableObject(source, readOperations)).toEqual([]);
     expect(await runInDurableObject(source, serviceIndex)).toBe(3);
-    expect(attempts).toEqual([1, 1, 2]);
+    expect(recoveredAttempts).toEqual([1, 2]);
   },
   20_000,
 );
