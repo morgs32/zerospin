@@ -17,6 +17,7 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
 import { executionContracts } from './executionContracts.ts';
+import { makeContractSpec } from './makeContractSpec.ts';
 
 type IAggregateSpecDeclaration = Pick<
   IAnyAggregateRelease,
@@ -62,6 +63,18 @@ type IAgentSpecDeclaration = {
   commandSchedules: IScheduleBindings;
 };
 
+function projectSubscriptionContracts(
+  contracts:
+    | IAnyAggregateRelease['subscriptions'][string]['contracts']
+    | IAnyServiceRelease['subscriptions'][string]['contracts'],
+) {
+  return {
+    startSubscription: makeContractSpec(contracts.startSubscription),
+    applySubscriptionDelta: makeContractSpec(contracts.applySubscriptionDelta),
+    endSubscription: makeContractSpec(contracts.endSubscription),
+  };
+}
+
 /** Compile portable owner facts after native declaration validation. */
 export function makeAggregateSpec(
   release: IAggregateSpecDeclaration,
@@ -71,6 +84,7 @@ export function makeAggregateSpec(
     serviceVersion: source.version,
     actorName: source.actor.name,
     actorVersion: source.actor.version,
+    contracts: projectSubscriptionContracts(source.contracts),
   }));
   return {
     ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
@@ -110,6 +124,7 @@ export function makeServiceSpec(
     aggregateVersion: source.version,
     actorName: source.actor.name,
     actorVersion: source.actor.version,
+    contracts: projectSubscriptionContracts(source.contracts),
   }));
   return {
     ...(Object.keys(subscriptions).length ? { subscriptions } : {}),

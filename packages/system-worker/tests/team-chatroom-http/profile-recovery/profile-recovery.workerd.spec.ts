@@ -26,9 +26,9 @@ afterEach(() => vi.restoreAllMocks());
 /*
  * 1. Initialize Beacon at zero and enroll Acme.
  * 2. Commit separate profiles at 41 and 42 before either delivery.
- * 3. Lose Acme’s initial reply at 42 while Beacon acknowledges 41.
- * 4. Change only Acme at 43 and lose the delta reply after recovering 42.
- * 5. Retry 43 and verify both Organizations’ independent progress.
+ * 3. Lose Acme’s delta reply at 42 while Beacon acknowledges 41.
+ * 4. Change only Acme at 43 and lose the batch reply after recovering 42.
+ * 5. Retry both deltas and verify both Organizations’ independent progress.
  */
 it('recovers each Organization’s own profiles without advancing the other subscription', async () => {
   const spec = await initializeSelectionSystem(system);
@@ -132,18 +132,19 @@ it('recovers each Organization’s own profiles without advancing the other subs
   ]);
   expect(await acme.assignments()).toEqual([]);
 
-  // 3 — Only Beacon should acknowledge its profile after this alarm.
-  const initial = 'users/acme/Initial/42';
-  await env.BUCKET.put(initial + '/lose', '');
+  // 3 — Acme acknowledges its frozen baseline at zero, then loses the delta reply.
+  const earlierDelta = 'users/acme/Delta/42';
+  await env.BUCKET.put(earlierDelta + '/lose', '');
   expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   const beaconAck = { ...beacon.binding, acknowledgedIndex: 41 };
   await expect
     .poll(subscriptions)
-    .toMatchObject([beaconAck, { ...acme.binding, acknowledgedIndex: null }]);
-  await expect
-    .poll(acme.assignments)
-    .toMatchObject([{ ...acme.binding, sourceIndex: 42, destinationIndex: 1 }]);
+    .toMatchObject([beaconAck, { ...acme.binding, acknowledgedIndex: 0 }]);
+  await expect.poll(acme.assignments).toMatchObject([
+    { ...acme.binding, sourceIndex: 0, destinationIndex: 1 },
+    { ...acme.binding, sourceIndex: 42, destinationIndex: 2 },
+  ]);
   expect(await rows(source, 'pendingChanges')).toMatchObject([
     { sourceIndex: 42, previousSourceIndex: 0 },
   ]);
@@ -151,7 +152,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
   const blair = { id: 'pro_blair', username: 'Blair' };
   await expect.poll(acme.profiles).toMatchObject([alice]);
   await expect.poll(beacon.profiles).toMatchObject([blair]);
-  await expect.poll(() => env.BUCKET.head(initial + '/lose')).toBeNull();
+  await expect.poll(() => env.BUCKET.head(earlierDelta + '/lose')).toBeNull();
   const beaconAssignments = await beacon.assignments();
   const acmeAssignments = await acme.assignments();
   expect(beaconAssignments).toMatchObject([
@@ -199,14 +200,31 @@ it('recovers each Organization’s own profiles without advancing the other subs
         binding: acme.binding,
         input: {
           _tag: 'Initial',
+          sourceIndex: 0,
+          changes: { upserted: [], deleted: [] },
+        },
+      },
+    });
+  await expect
+    .poll(() => acme.command(2))
+    .toMatchObject({
+      id: acmeAssignments[1]!.id,
+      aggregateIndex: 2,
+      outcome: succeeded,
+      payload: {
+        binding: acme.binding,
+        input: {
+          _tag: 'Delta',
+          previousSourceIndex: 0,
           sourceIndex: 42,
           changes: { upserted: [alice], deleted: [] },
         },
       },
     });
   const first = await acme.command(1);
+  const second = await acme.command(2);
 
-  // 4 — The new initial offer must recover 42 before Acme can admit the delta at 43.
+  // 4 — Acme retries 42 and admits 43 in the same batch. The batch reply is lost.
   const amber = { ...alice, username: 'Amber' };
   const changed = await usersChain.executeDirectCommand({
     command: {
@@ -236,25 +254,24 @@ it('recovers each Organization’s own profiles without advancing the other subs
   expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect.poll(() => env.BUCKET.head(delta + '/lose')).toBeNull();
-  expect(await recordedReply('users/acme/Initial/43/replied')).toMatchObject({
-    input: { sourceIndex: 43, changes: { upserted: [amber] } },
-    assignment: { sourceIndex: 42, destinationIndex: 1, id: first!.id },
-  });
+  expect(await recordedReply(earlierDelta + '/replied')).toEqual(
+    await recordedReply(earlierDelta + '/admitted'),
+  );
   expect(await subscriptions()).toMatchObject([
     beaconAck,
-    { ...acme.binding, acknowledgedIndex: 42 },
+    { ...acme.binding, acknowledgedIndex: 0 },
   ]);
-  expect(await rows(source, 'pendingChanges')).toEqual([changes[1]]);
+  expect(await rows(source, 'pendingChanges')).toEqual(changes);
   const assignments = await acme.assignments();
   expect(assignments).toMatchObject([
     ...acmeAssignments,
-    { ...acme.binding, sourceIndex: 43, destinationIndex: 2 },
+    { ...acme.binding, sourceIndex: 43, destinationIndex: 3 },
   ]);
   await expect
-    .poll(() => acme.command(2))
+    .poll(() => acme.command(3))
     .toMatchObject({
-      id: assignments[1]!.id,
-      aggregateIndex: 2,
+      id: assignments[2]!.id,
+      aggregateIndex: 3,
       outcome: succeeded,
       payload: {
         binding: acme.binding,
@@ -268,9 +285,9 @@ it('recovers each Organization’s own profiles without advancing the other subs
     });
   expect(await acme.profiles()).toMatchObject([amber]);
   expect(await beacon.profiles()).toMatchObject([blair]);
-  const second = await acme.command(2);
+  const third = await acme.command(3);
 
-  // 5 — Recover the delta without sending another input to Beacon.
+  // 5 — Recover the batch without sending another input to Beacon.
   expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect
@@ -284,7 +301,8 @@ it('recovers each Organization’s own profiles without advancing the other subs
   expect(await acme.assignments()).toEqual(assignments);
   expect(await acme.command(1)).toEqual(first);
   expect(await acme.command(2)).toEqual(second);
-  expect(await acme.command(3)).toBeNull();
+  expect(await acme.command(3)).toEqual(third);
+  expect(await acme.command(4)).toBeNull();
   expect(await beacon.command(3)).toBeNull();
   expect(await acme.profiles()).toMatchObject([amber]);
   expect(await beacon.profiles()).toMatchObject([blair]);

@@ -18,13 +18,11 @@ import {
   subscribeAggregateSelection,
   subscribeServiceSelection,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionEnrollment.ts';
-import {
-  aggregateSelectionDbConfig,
-  selectionDbConfig,
-} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 
+import { profileService } from './selection/profileServiceV1.ts';
 import { profileSpec } from './selectionFixtures.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
@@ -52,11 +50,10 @@ describe('VersionRepo selection enrollment', () => {
         const db = yield* openHarnessDb(
           makeResourceDbConfig({
             models,
-            otherTables: aggregateSelectionDbConfig.tables,
+            otherTables: selectionDbConfig.tables,
           }),
         );
-        const { subscriptions, pendingBaselines } =
-          aggregateSelectionDbConfig.schema;
+        const { subscriptions, pendingBaselines } = selectionDbConfig.schema;
         let attempts = 0;
         const failure = new Error('alarm failed');
         const { commitWithRecovery } = makeRepoAlarms(
@@ -74,6 +71,7 @@ describe('VersionRepo selection enrollment', () => {
           key,
           commitWithRecovery,
           getRelease: () => teamV2,
+          readSourceIndex: () => 0,
           subscription: {
             subscriber: {
               systemId: key.systemId,
@@ -115,7 +113,7 @@ describe('VersionRepo selection enrollment', () => {
         const baselines = db.select().from(pendingBaselines).all();
         expect(baselines).toHaveLength(1);
         expect(
-          yield* aggregateSelectionDbConfig.tables.pendingBaselines.decodeRow(
+          yield* selectionDbConfig.tables.pendingBaselines.decodeRow(
             baselines[0]!,
           ),
         ).toMatchObject({ resources: [] });
@@ -145,7 +143,12 @@ describe('VersionRepo selection enrollment', () => {
           subscriber,
         );
         if (!binding) throw new Error('Missing Organization subscription');
-        const db = yield* openHarnessDb(selectionDbConfig);
+        const db = yield* openHarnessDb(
+          makeResourceDbConfig({
+            models: profileService.models,
+            otherTables: selectionDbConfig.tables,
+          }),
+        );
         const { subscriptions } = selectionDbConfig.schema;
         const props = {
           db,
@@ -154,6 +157,8 @@ describe('VersionRepo selection enrollment', () => {
           commitWithRecovery: identity,
           activate: async () => {},
           getSystemSpec: () => Effect.succeed(profileSpec),
+          getRelease: () => profileService,
+          readSourceIndex: () => 0,
         };
         const forged = yield* Effect.exit(
           subscribeServiceSelection({

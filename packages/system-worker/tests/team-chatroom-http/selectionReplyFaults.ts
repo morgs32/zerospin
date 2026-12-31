@@ -16,7 +16,7 @@ export class SelectionSystemRepo extends SystemRepo {
   }
 }
 
-// Interrupt only the return trip. ServiceChain has verified application, while AggregateChain has admitted the command.
+// Interrupt the return trip after durable admission.
 async function interceptReply(
   input: ISelectionInput,
   assignment: { binding: ISelectionBinding },
@@ -55,7 +55,9 @@ export class ProfileAggregateChain extends AggregateChain {
   ) {
     const reply = await super.admitServiceSelection(props);
     if (reply.result._tag === 'Success') {
-      await interceptReply(props.input, reply.result.success);
+      for (const [index, assignment] of reply.result.success.entries()) {
+        await interceptReply(props.inputs[index]!, assignment);
+      }
     }
     return reply;
   }

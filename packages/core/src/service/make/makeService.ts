@@ -75,6 +75,7 @@ import {
   bindAggregateSelection,
   makeSelectionContract,
 } from '../../models/makeSelectionContract.ts';
+import { makeAggregatePublisherSubscriptionContracts } from '../../models/makeSubscriptionContracts.ts';
 import {
   subscriptionModels,
   type IVisibleModels,
@@ -412,7 +413,14 @@ function constructService(
     scheduled: declaredScheduled,
   } = decodedProps;
   const { name } = definition;
-  const modelsByPublisher = bindSubscriptions(sources);
+  const subscriptions = bindSubscriptions(
+    sources,
+    makeAggregatePublisherSubscriptionContracts,
+  );
+  const modelsByPublisher = mapValues(
+    subscriptions,
+    source => source.actor.exposedModels,
+  );
   const selected = subscriptionModels(modelsByPublisher);
   const previous = branchFrom ?? rebuildFrom;
   if (branchFrom) {
@@ -478,7 +486,7 @@ function constructService(
     external,
   );
   const fields = {
-    subscriptions: Object.freeze(sources),
+    subscriptions,
     aggregateApiGrants: decodedProps.aggregateApiGrants ?? [],
     api: { ...decodedProps.api },
     extensions: { ...extensions },

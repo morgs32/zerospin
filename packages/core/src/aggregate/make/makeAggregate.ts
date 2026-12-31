@@ -75,6 +75,7 @@ import {
   bindServiceSelection,
   makeSelectionContract,
 } from '../../models/makeSelectionContract.ts';
+import { makeServicePublisherSubscriptionContracts } from '../../models/makeSubscriptionContracts.ts';
 import {
   subscriptionModels,
   type IVisibleModels,
@@ -423,7 +424,14 @@ function constructAggregate(
     endSupport = [],
     deprecatedContracts = [],
   } = decodedRelease;
-  const modelsByPublisher = bindSubscriptions(sources);
+  const subscriptions = bindSubscriptions(
+    sources,
+    makeServicePublisherSubscriptionContracts,
+  );
+  const modelsByPublisher = mapValues(
+    subscriptions,
+    source => source.actor.exposedModels,
+  );
   const selected = subscriptionModels(modelsByPublisher);
   const { contracts, scheduled } = resolveDeclaredContracts(
     declaredContracts,
@@ -472,7 +480,7 @@ function constructAggregate(
     external,
   );
   const fields = {
-    subscriptions: Object.freeze(sources),
+    subscriptions,
     aggregateApiGrants: decodedRelease.aggregateApiGrants ?? [],
     api: { ...decodedRelease.api },
     definition: identity,

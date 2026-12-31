@@ -25,16 +25,11 @@ import { readEvaluatedCommand } from '../../../packages/owner-release-worker/src
 import { replayCommands } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommands.ts';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
-import {
-  aggregateSelectionDbConfig,
-  enrollAggregateSelectionTx,
-  selectionDbConfig,
-} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { ServiceChains } from '../../../packages/system-worker/src/repoServices/ServiceChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
-import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { readReplayCommandsPage } from '../../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import type { IServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/types.ts';
@@ -45,14 +40,16 @@ import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
-/* oxlint-enable eslint/no-restricted-imports */
 
-import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { admittedAssignments } from './selection/admittedAssignments.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directorySearchV2 } from './selection/directorySearchV2.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
+/* oxlint-enable eslint/no-restricted-imports */
+import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
+import { evaluateAggregateSelectionBatch } from './selection/evaluateAggregateSelection.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
@@ -191,18 +188,16 @@ describe('Invitation selection during replay', () => {
         },
         aggregateVersionRepoDbConfig.schema.materializationHead.aggregateIndex,
       );
-      yield* enrollAggregateSelectionTx(db, invitations, teamV2);
+      yield* enrollFixtureSelection(db, invitations, teamV2);
       const pending = db
         .select()
-        .from(aggregateSelectionDbConfig.schema.pendingBaselines)
+        .from(selectionDbConfig.schema.pendingBaselines)
         .get();
       assert.isDefined(pending);
       const selection = db.select().from(selections).get();
       assert.isDefined(selection);
       const { resources } =
-        yield* aggregateSelectionDbConfig.tables.pendingBaselines.decodeRow(
-          pending,
-        );
+        yield* selectionDbConfig.tables.pendingBaselines.decodeRow(pending);
       expect(resources).toEqual(
         yield* readEnrolledSelection({ db, release: teamV2, selection }),
       );
@@ -221,9 +216,9 @@ describe('Invitation selection during replay', () => {
           actorName: 'directoryPublisher',
           namespace: 'directoryPublisher',
         };
-        yield* enrollAggregateSelectionTx(db, binding, dualPublisherTeamV3);
+        yield* enrollFixtureSelection(db, binding, dualPublisherTeamV3);
         const search = { ...binding, serviceName: 'search' };
-        yield* enrollAggregateSelectionTx(db, search, dualPublisherTeamV3);
+        yield* enrollFixtureSelection(db, search, dualPublisherTeamV3);
         const team = {
           aggregateName: 'team',
           aggregateVersion: 2,
@@ -359,7 +354,7 @@ describe('Invitation selection during replay', () => {
                 return Effect.fail({ code: 'selection-outcome-failed' });
               }
             }
-            return Effect.succeed(appliedAssignments({ binding, inputs }));
+            return Effect.succeed(admittedAssignments({ binding, inputs }));
           },
         });
         const failed = yield* Effect.exit(queue.catchup(search));
@@ -383,11 +378,7 @@ describe('Invitation selection during replay', () => {
         ).toEqual(pending);
 
         const restored = yield* openTeam;
-        yield* enrollAggregateSelectionTx(
-          restored,
-          binding,
-          dualPublisherTeamV3,
-        );
+        yield* enrollFixtureSelection(restored, binding, dualPublisherTeamV3);
         const tips = restored.select().from(selections).all();
         for (const [row, retainedCommand] of [
           [accept.row, first],
@@ -532,7 +523,7 @@ describe('Search directory replay after repinning Team', () => {
             serviceRelease,
             managedRuntime,
           });
-          yield* applyAggregateSelectionBatch({
+          yield* evaluateAggregateSelectionBatch({
             ...chain,
             executeCommandOutbox,
             delivery: { binding, source, inputs },

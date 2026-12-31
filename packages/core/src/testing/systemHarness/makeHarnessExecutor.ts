@@ -17,6 +17,7 @@ import {
   requireUnexpired,
 } from '../../actor/authorizeActor.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
+import { applyAdmittedSubscriptionTx } from '../../contracts/applyAdmittedSubscriptionTx.ts';
 import {
   buildCommandContinuation,
   type ICommandSettlement,
@@ -34,17 +35,22 @@ import type { IExternalOutcome } from '../../contracts/ExternalOutcomeSchema.ts'
 import { encodeCommandRefusal } from '../../contracts/failureCodec.ts';
 import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type { IRecordedCommand } from '../../contracts/RecordedCommandSchema.ts';
-import {
-  supportsAggregateInput,
-  supportsServiceInput,
-} from '../../contracts/selectionCommand.ts';
 import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
+import {
+  AdmittedAggregateSubscriptionCommandSchema,
+  AdmittedServiceSubscriptionCommandSchema,
+  isSubscriptionCommand,
+  type IAdmittedAggregateSubscriptionCommand,
+  type IAdmittedServiceSubscriptionCommand,
+} from '../../contracts/subscriptionCommand.ts';
 import type {
   IAggregateCommand,
   IContractFailure,
   IEncodedCommand,
   IServiceCommand,
 } from '../../contracts/types.ts';
+import { makeTx } from '../../drizzle/make/makeTx.ts';
+import type { ITx } from '../../drizzle/types.ts';
 import type { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import { validateIdentityPayload } from '../../identity/validateIdentityPayload.ts';
 import type { ISystem } from '../../system/types.ts';
@@ -85,6 +91,34 @@ type IHarnessSettlement = {
 const commandKey = (store: IHarnessStore, id: ISystemHarnessCommand['id']) =>
   JSON.stringify([store.chainAddress, store.release.version, id]);
 
+const decodeHarnessSubscriptionAdmission = Schema.decodeUnknownEffect(
+  Schema.Union([
+    Schema.toType(AdmittedAggregateSubscriptionCommandSchema),
+    Schema.toType(AdmittedServiceSubscriptionCommandSchema),
+  ]),
+  { onExcessProperty: 'error' },
+);
+
+const applyHarnessSubscriptionTx = makeTx('systemHarness.applySubscription')(
+  function* (
+    tx: ITx,
+    props: {
+      store: IHarnessOwnerStore;
+      admitted:
+        | IAdmittedAggregateSubscriptionCommand
+        | IAdmittedServiceSubscriptionCommand;
+    },
+  ) {
+    const { store, admitted } = props;
+    return yield* applyAdmittedSubscriptionTx({
+      tx,
+      release: store.release,
+      command: admitted,
+      aggregateId: store.kind === 'aggregate' ? store.aggregateId : undefined,
+    });
+  },
+);
+
 /** Own command identity, local outcomes and completion after model commitment. */
 export function makeHarnessExecutor(props: {
   system: ISystem;
@@ -92,6 +126,7 @@ export function makeHarnessExecutor(props: {
   agents: Effect.Success<ReturnType<typeof makeHarnessAgents>>;
   stores: Effect.Success<ReturnType<typeof makeHarnessStores>>;
   queue: IQueuedHarnessWork[];
+  indexByChain: Map<string, number>;
   countExecution: (invocation: string) => Effect.Effect<void, IAnyError>;
   provideReleaseLayer: ReturnType<typeof makeOwnerReleaseLayerProvider>;
 }) {
@@ -99,6 +134,7 @@ export function makeHarnessExecutor(props: {
     system,
     stores,
     queue,
+    indexByChain,
     countExecution,
     readAggregateApi,
     agents,
@@ -121,7 +157,6 @@ export function makeHarnessExecutor(props: {
     return Effect.succeed(previous);
   };
   const lastUuidByChain = new Map<string, string>();
-  const indexByChain = new Map<string, number>();
   // The same Chain orders every release, including commands that ended in refusal.
   const advanceChain = (store: IHarnessStore) => {
     const index = (indexByChain.get(store.chainAddress) ?? 0) + 1;
@@ -145,6 +180,168 @@ export function makeHarnessExecutor(props: {
     lastUuidByChain.set(key, uuid);
     return `cmd_${name}_${uuid}`;
   };
+
+  const subscriptionHistory = new Map<
+    string,
+    (
+      | IAdmittedAggregateSubscriptionCommand
+      | IAdmittedServiceSubscriptionCommand
+    )[]
+  >();
+  const subscriptionProgress = new WeakMap<IHarnessOwnerStore, number>();
+  const applyPendingSubscriptions = Effect.fn(
+    'systemHarness.applyPendingSubscriptions',
+  )(function* (store: IHarnessOwnerStore) {
+    const history = subscriptionHistory.get(store.chainAddress);
+    if (history === undefined) return;
+    let cursor = subscriptionProgress.get(store) ?? 0;
+    // Advance this release only after its local transaction commits.
+    while (cursor < history.length) {
+      yield* applyHarnessSubscriptionTx(store.db, {
+        store,
+        admitted: history[cursor]!,
+      }).pipe(
+        Effect.mapError(error =>
+          error === DownAdapterRefused
+            ? makeZerospinError('contract-down-adapter-refused')
+            : error,
+        ),
+      );
+      subscriptionProgress.set(store, ++cursor);
+    }
+  });
+  const flushSubscriptions = Effect.fn('systemHarness.flushSubscriptions')(
+    function* (reportStalls = true) {
+      const applications = yield* Effect.forEach(
+        stores
+          .list()
+          .filter(store => subscriptionHistory.has(store.chainAddress)),
+        store =>
+          Effect.exit(
+            store.execution.withPermits(1)(applyPendingSubscriptions(store)),
+          ),
+      );
+      const stalled = applications.find(Exit.isFailure);
+      if (reportStalls && stalled)
+        return yield* Effect.failCause(stalled.cause);
+    },
+  );
+
+  const requireSubscriptionProgress = (store: IHarnessOwnerStore) =>
+    (subscriptionProgress.get(store) ?? 0) <
+    (subscriptionHistory.get(store.chainAddress)?.length ?? 0)
+      ? makeZerospinError('selection-outcome-missing')
+      : Effect.void;
+
+  const admitSubscription = Effect.fn('systemHarness.admitSubscription')(
+    function* (work: Extract<IQueuedHarnessWork, { kind: 'selection' }>) {
+      const { binding, acknowledgedIndex } = work.subscription;
+      const { store: publisher, sourceIndex, changes } = work;
+      const aggregatePublisher = publisher.kind === 'aggregate';
+      const destination = aggregatePublisher
+        ? yield* stores.forService(binding)
+        : yield* stores.forAggregate(binding);
+      const declared = Object.hasOwn(
+        destination.release.subscriptions,
+        binding.namespace,
+      )
+        ? destination.release.subscriptions[binding.namespace]
+        : undefined;
+      if (
+        !declared ||
+        declared.version !== publisher.release.version ||
+        declared.actor !== publisher.release.actors[binding.actorName] ||
+        declared.actor.version !== binding.actorVersion ||
+        (aggregatePublisher
+          ? !('aggregate' in declared) ||
+            declared.aggregate !== publisher.release.definition ||
+            publisher.aggregateId !== binding.aggregateId
+          : !('service' in declared) ||
+            declared.service !== publisher.release.definition)
+      ) {
+        return yield* makeZerospinError('selection-binding-mismatch');
+      }
+
+      const payload = {
+        subscription: binding.namespace,
+        ...(aggregatePublisher
+          ? { sourceAggregateId: publisher.aggregateId }
+          : {}),
+      };
+      const source = {
+        origin: 'subscription',
+        publisherName: publisher.release.name,
+        publisherVersion: publisher.release.version,
+        contractVersion: 1,
+        sourceIndex,
+        ...(!aggregatePublisher ? { aggregateId: binding.aggregateId } : {}),
+      };
+      const command =
+        acknowledgedIndex === null
+          ? {
+              ...source,
+              commandName: 'startSubscription',
+              payload: { ...payload, rows: changes.upserted },
+            }
+          : {
+              ...source,
+              commandName: 'applySubscriptionDelta',
+              payload: {
+                ...payload,
+                previousSourceIndex: acknowledgedIndex,
+                ...changes,
+              },
+            };
+      if (
+        !isSubscriptionCommand(command) ||
+        (acknowledgedIndex === null && changes.deleted.length > 0)
+      )
+        return yield* makeZerospinError('command-admission-grant-invalid');
+
+      // All releases share the Chain permit with authored execution. An
+      // authorization that suspends cannot let a private command take a
+      // position ahead of an authored command using the earlier view.
+      yield* destination.execution.withPermits(1)(
+        Effect.gen(function* () {
+          yield* countExecution(command.commandName);
+          const admittedAt = new Date(yield* Clock.currentTimeMillis);
+          // Reserve one Chain position, then acknowledge delivery before any VersionRepo applies it.
+          const position =
+            (indexByChain.get(destination.chainAddress) ?? 0) + 1;
+          const fields = {
+            ...command,
+            admittedAt,
+            id: assignCommandId(harnessAddress(destination)),
+          };
+          const address =
+            destination.kind === 'aggregate'
+              ? {
+                  aggregateName: destination.release.name,
+                  aggregateIndex: position,
+                }
+              : {
+                  serviceName: destination.release.name,
+                  serviceIndex: position,
+                };
+          const admitted = yield* decodeHarnessSubscriptionAdmission({
+            ...fields,
+            ...address,
+          }).pipe(
+            mapParseError({
+              code: 'command-admission-grant-invalid',
+              prefix: 'Invalid admitted subscription command',
+            }),
+          );
+          advanceChain(destination);
+          const history =
+            subscriptionHistory.get(destination.chainAddress) ?? [];
+          history.push(structuredClone(admitted));
+          subscriptionHistory.set(destination.chainAddress, history);
+          work.subscription.acknowledgedIndex = sourceIndex;
+        }),
+      );
+    },
+  );
 
   const executeAtStore = Effect.fn('systemHarness.execute')(function* (props: {
     store: IHarnessOwnerStore;
@@ -201,6 +398,7 @@ export function makeHarnessExecutor(props: {
       }
       return previous;
     }
+    yield* applyPendingSubscriptions(store);
     yield* countExecution(command.commandName);
     // Under the store permit, a denial finalizes this original without running
     // its program. An unavailable policy leaves no outcome and can be retried.
@@ -209,77 +407,79 @@ export function makeHarnessExecutor(props: {
       actorAccess?._tag === 'ActorAccessDenied'
         ? makeZerospinError('actor-access-denied')
         : undefined;
-    const exit = denied
-      ? Exit.fail(denied)
-      : yield* provideReleaseLayer(
-          store.release,
-          Effect.exit(
-            executeHarnessCommand({
-              store,
-              command,
-              principal: { ...principal, actorAccess },
-            }),
-          ),
-        );
-    const finalizedAt = new Date(yield* Clock.currentTimeMillis);
-    let outcome: ICommandOutcome;
-    let resultExit: IHarnessExecution['exit'];
-    if (Exit.isSuccess(exit)) {
-      outcome = {
-        _tag: 'Success',
-        success: exit.value.encodedResult,
-        finalizedAt,
-      };
-      resultExit = Exit.succeed(exit.value.value);
-    } else if (denied) {
-      outcome = {
-        _tag: 'Failure',
-        failure: yield* encodeError(denied),
-        finalizedAt,
-      };
-      resultExit = exit;
-    } else {
-      if (command.kind === 'system' && command.origin === 'selection') {
-        return yield* Effect.failCause(exit.cause);
-      }
-      const failure = yield* encodeCommandRefusal({
-        contract,
-        cause: exit.cause,
-      });
-      outcome = { _tag: 'Failure', failure, finalizedAt };
-      resultExit = Exit.failCause(exit.cause);
-    }
-    const execution: IHarnessExecution = {
-      command: structuredClone(encoded),
-      exit: resultExit,
-      outcome: structuredClone(outcome),
-    };
-    cache.set(key, execution);
-    const sourceIndex = advanceChain(store);
-    if (Exit.isSuccess(exit)) {
-      for (const work of exit.value.work) {
-        const queued = { ...work, sourceIndex };
-        if (queued.kind !== 'selection') {
-          // Snapshot the recorded operation without cloning the live owner store.
-          const input =
-            queued.kind === 'command' ? queued.command : queued.payload;
-          if (queued.kind === 'external') {
-            Object.freeze(queued.externalOrigin);
-          }
-          Object.freeze(queued);
-          settlements.set(queued, { input: structuredClone(input) });
+    const execution = yield* store.publication.withPermits(1)(
+      Effect.gen(function* () {
+        const exit = denied
+          ? Exit.fail(denied)
+          : yield* provideReleaseLayer(
+              store.release,
+              Effect.exit(
+                executeHarnessCommand({
+                  store,
+                  command,
+                  principal: { ...principal, actorAccess },
+                }),
+              ),
+            );
+        const finalizedAt = new Date(yield* Clock.currentTimeMillis);
+        let outcome: ICommandOutcome;
+        let resultExit: IHarnessExecution['exit'];
+        if (Exit.isSuccess(exit)) {
+          outcome = {
+            _tag: 'Success',
+            success: exit.value.encodedResult,
+            finalizedAt,
+          };
+          resultExit = Exit.succeed(exit.value.value);
+        } else if (denied) {
+          outcome = {
+            _tag: 'Failure',
+            failure: yield* encodeError(denied),
+            finalizedAt,
+          };
+          resultExit = exit;
+        } else {
+          const failure = yield* encodeCommandRefusal({
+            contract,
+            cause: exit.cause,
+          });
+          outcome = { _tag: 'Failure', failure, finalizedAt };
+          resultExit = Exit.failCause(exit.cause);
         }
-        queue.push(queued);
-      }
-    }
-    // A refusal also consumes the position. A later projection
-    // failure must not allow another command to reuse that position.
-    if (command.kind === 'agent') {
-      store.agentProgress.set(command.agentName, {
-        admitted: command.pushIndex,
-        enqueued: store.agentProgress.get(command.agentName)?.enqueued ?? 0,
-      });
-    }
+        const execution: IHarnessExecution = {
+          command: structuredClone(encoded),
+          exit: resultExit,
+          outcome: structuredClone(outcome),
+        };
+        cache.set(key, execution);
+        const sourceIndex = advanceChain(store);
+        if (Exit.isSuccess(exit)) {
+          for (const work of exit.value.work) {
+            const queued = { ...work, sourceIndex };
+            if (queued.kind !== 'selection') {
+              // Snapshot the recorded operation without cloning the live owner store.
+              const input =
+                queued.kind === 'command' ? queued.command : queued.payload;
+              if (queued.kind === 'external') {
+                Object.freeze(queued.externalOrigin);
+              }
+              Object.freeze(queued);
+              settlements.set(queued, { input: structuredClone(input) });
+            }
+            queue.push(queued);
+          }
+        }
+        // A refusal also consumes the position. A later projection
+        // failure must not allow another command to reuse that position.
+        if (command.kind === 'agent') {
+          store.agentProgress.set(command.agentName, {
+            admitted: command.pushIndex,
+            enqueued: store.agentProgress.get(command.agentName)?.enqueued ?? 0,
+          });
+        }
+        return execution;
+      }),
+    );
     agents.retainConfirmation(store);
     yield* agents.catchUp(store);
     return execution;
@@ -287,7 +487,7 @@ export function makeHarnessExecutor(props: {
 
   const execute = (
     inputCommand: ISystemHarnessCommand,
-    source: 'original' | 'push' | 'scheduled' | 'selection' = 'original',
+    source: 'original' | 'push' | 'scheduled' = 'original',
   ) =>
     Effect.gen(function* () {
       const store = yield* stores.forCommand(inputCommand);
@@ -295,7 +495,7 @@ export function makeHarnessExecutor(props: {
         store,
         command: inputCommand,
         system,
-        framework: source === 'selection',
+        framework: false,
       });
       const { contract } = principal;
       const encoded = {
@@ -312,7 +512,7 @@ export function makeHarnessExecutor(props: {
     function* (props: {
       store: IHarnessOwnerStore;
       encoded: IEncodedHarnessCommand;
-      source: 'original' | 'push' | 'scheduled' | 'selection';
+      source: 'original' | 'push' | 'scheduled';
       principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
     }) {
       const { store, encoded, source, principal } = props;
@@ -329,17 +529,6 @@ export function makeHarnessExecutor(props: {
           ),
         ),
       };
-      if (command.kind === 'system' && command.origin === 'selection') {
-        const supported =
-          store.kind === 'aggregate' && 'aggregateId' in command
-            ? supportsAggregateInput(store.release, command, command.payload)
-            : store.kind === 'service' &&
-              'serviceName' in command &&
-              supportsServiceInput(store.release, command, command.payload);
-        if (!supported) {
-          return yield* makeZerospinError('system-harness-command-forbidden');
-        }
-      }
       let access: Effect.Effect<IActorAccess, IAnyError> | undefined;
       if (actor?.authentication) {
         if (!claims) {
@@ -608,6 +797,9 @@ export function makeHarnessExecutor(props: {
 
   return {
     assignCommandId,
+    admitSubscription,
+    flushSubscriptions,
+    requireSubscriptionProgress,
     execute,
     executeEncoded,
     executeContinuation,

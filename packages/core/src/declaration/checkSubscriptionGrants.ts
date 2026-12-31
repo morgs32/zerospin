@@ -1,19 +1,50 @@
 import { encodeShape } from '@zerospin/shapes';
+import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { checkSubscriptionPublishers } from '../actor/isSubscriptionActor.ts';
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
-import type { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
 import { checkOwnedReferences } from '../models/checkOwnedReferences.ts';
 import {
+  aggregatePublisherSubscriptionPayloadShapes,
+  isPrivateSubscriptionCommandName,
   isSelectionCommand,
   selectionCommandName,
   selectionCommandPayload,
+  servicePublisherSubscriptionPayloadShapes,
 } from '../models/selectionInput.ts';
 import type { IModelSpec } from '../models/types.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 
 import type { IActorSpec } from './ReleaseSpecSchemas.ts';
+
+export const SubscriptionContractsSpecSchema = Schema.Struct({
+  startSubscription: ContractSpecSchema,
+  applySubscriptionDelta: ContractSpecSchema,
+  endSubscription: ContractSpecSchema,
+}).check(
+  Schema.makeFilter(contracts => {
+    for (const name of Object.keys(contracts)) {
+      if (!isPrivateSubscriptionCommandName(name)) return false;
+      const contract = contracts[name];
+      if (
+        contract.commandName !== name ||
+        contract.version !== 1 ||
+        contract.continues !== undefined ||
+        contract.external !== undefined ||
+        contract.agentResource !== undefined ||
+        contract.protectedKeys !== undefined ||
+        contract.resultJsonSchema !== null ||
+        contract.failureJsonSchema !== null ||
+        Object.keys(contract.commandOperations).length > 0
+      ) {
+        return `Invalid private subscription contract ${name}`;
+      }
+    }
+    return true;
+  }),
+);
 
 export function checkSubscriptionKeys(
   subscriptions: Readonly<Record<string, { actorName: string }>>,
@@ -39,7 +70,8 @@ export function checkSubscriptionGrants(
   // SQLite resolves table names case-insensitively even for quoted identifiers.
   const subscribedTables = new Set<string>();
   const selectionCommands = new Set<string>();
-  for (const actorName of Object.keys(release.subscriptions ?? {})) {
+  const subscriptions = release.subscriptions ?? {};
+  for (const actorName of Object.keys(subscriptions)) {
     const command = selectionCommandName(actorName);
     selectionCommands.add(command);
     const version = release.contracts[command];
@@ -96,6 +128,38 @@ export function checkSubscriptionGrants(
       subscribedTables.add(table);
       writers.set(name, command);
     }
+    const subscription = subscriptions[actorName]!;
+    const payloads =
+      'aggregateName' in subscription
+        ? aggregatePublisherSubscriptionPayloadShapes
+        : servicePublisherSubscriptionPayloadShapes;
+    for (const name of Object.keys(subscription.contracts)) {
+      if (!isPrivateSubscriptionCommandName(name)) {
+        return `Invalid private subscription contract ${name}`;
+      }
+      const implementation = subscription.contracts[name];
+      if (!isEqual(implementation.payloadShape, encodeShape(payloads[name]))) {
+        return `Invalid payload for subscription ${actorName}.${name}`;
+      }
+      for (const name of Object.keys(implementation.models)) {
+        const { fields } = implementation.models[name]!;
+        for (const field of ['createdAt', 'updatedAt']) {
+          if (!Object.hasOwn(fields, field)) {
+            return `Subscription ${actorName} requires ${name}.${field}`;
+          }
+        }
+      }
+      if (
+        !isEqual(implementation.models, contract.models) ||
+        !isEqual(implementation.operations, contract.operations) ||
+        !isEqual(
+          implementation.operationsJsonSchema,
+          contract.operationsJsonSchema,
+        )
+      ) {
+        return `Subscription ${actorName} private contracts must use its exact models and operations`;
+      }
+    }
   }
   for (const name of Object.keys(release.models)) {
     const version = release.models[name]!;
@@ -127,7 +191,12 @@ export function checkSubscriptionGrants(
       }
     }
   }
-  for (const extension of Object.values(release.extensions ?? {})) {
+  const extensions = release.extensions ?? {};
+  for (const command of Object.keys(extensions)) {
+    if (isPrivateSubscriptionCommandName(command)) {
+      return `Subscription reserves command ${command}`;
+    }
+    const extension = extensions[command]!;
     if (
       extension.operations.some(
         operation =>

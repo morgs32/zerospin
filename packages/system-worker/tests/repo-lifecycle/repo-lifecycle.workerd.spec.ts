@@ -2566,6 +2566,16 @@ const physicalLayouts = [
   },
   {
     test: serviceTest,
+    layout: 'ServiceVersionRepo pinned selection baseline',
+    binding: 'SERVICE_VERSION_REPO',
+    name: `svr_${systemId}/reservations/1`,
+    Repo: ServiceVersionRepo,
+    change: 'DROP TABLE pendingBaselines',
+    conflict:
+      /Database tables differ from their declaration: expected .*pendingBaselines.*found /,
+  },
+  {
+    test: serviceTest,
     layout: 'ServiceVersionRepo selection queue',
     binding: 'SERVICE_VERSION_REPO',
     name: `svr_${systemId}/reservations/1`,

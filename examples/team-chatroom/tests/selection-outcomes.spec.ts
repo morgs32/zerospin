@@ -14,7 +14,6 @@ import { vi } from 'vitest';
 /* oxlint-disable eslint/no-restricted-imports -- Check selection application and readiness at Chain and VersionRepo RPC boundaries. */
 import { encodeSelectionPayload } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
-import { applyAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { readPendingServiceCommand } from '../../../packages/system-worker/src/ServiceChain/readPendingServiceCommand.ts';
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { recordOriginalCommandOutcomeTx } from '../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
@@ -25,8 +24,9 @@ import {
   verifyServiceSelection,
 } from '../../../packages/system-worker/src/SystemRepo/initialize/verifySelectionOutcomes.ts';
 import { system } from '../src/zerospin/system.ts';
-/* oxlint-enable eslint/no-restricted-imports */
 
+import { evaluateAggregateSelection } from './selection/evaluateAggregateSelection.ts';
+/* oxlint-enable eslint/no-restricted-imports */
 import { profileSpec } from './selectionFixtures.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -173,7 +173,7 @@ const aggregateEvidence = Effect.gen(function* () {
   if (!binding) {
     throw new Error('Missing Organization profiles subscription');
   }
-  const request = { binding, through: 42 };
+  const request = { binding, through: 43 };
   const assignment = { ...initial, sourceIndex: 43 };
   const evaluated = {
     kind: 'system',
@@ -274,16 +274,15 @@ describe('ServiceChain selection application', () => {
         readEvaluatedCommand.mockResolvedValueOnce(
           reply(undefined, 'service-committed-result-missing'),
         );
-        const missing = yield* Effect.exit(applyAggregateSelection(request));
+        const missing = yield* Effect.exit(evaluateAggregateSelection(request));
         expect(Exit.findErrorOption(missing)).toMatchObject({
           value: { code: 'selection-outcome-missing' },
         });
-        expect(yield* applyAggregateSelection(request)).toEqual({
+        expect(yield* evaluateAggregateSelection(request)).toEqual({
           binding: invitations,
           sourceIndex: 0,
           destinationIndex: 1,
           id: evaluations[0]!.id,
-          applied: true,
         });
         expect(serviceRepo).toHaveBeenCalledWith('svr_chatroom/users/1');
       }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
@@ -309,7 +308,7 @@ describe('ServiceChain selection application', () => {
         readEvaluatedCommand.mockImplementationOnce(async () =>
           reply({ ...evaluations[0], ...patch }),
         );
-        const result = yield* Effect.exit(applyAggregateSelection(request));
+        const result = yield* Effect.exit(evaluateAggregateSelection(request));
         expect(Exit.findErrorOption(result)).toMatchObject({ value: { code } });
       }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
   );
@@ -553,7 +552,7 @@ describe('SystemRepo selection outcomes', () => {
   );
 
   it.effect(
-    'checks an initial snapshot above the captured bound on the exact Organization release',
+    'checks the frozen baseline on the exact Organization release',
     () =>
       Effect.gen(function* () {
         const {

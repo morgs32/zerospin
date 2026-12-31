@@ -16,19 +16,21 @@ import { identity } from 'effect/Function';
 import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise production Chain admission and retained command reads. */
-import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
+import {
+  admitServiceSelection,
+  admitServiceSelectionBatch,
+} from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
 import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
 import { readAdmittedAggregateCommand } from '../../../packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts';
-import {
-  readSelectionAssignments,
-  readServiceSelectionAssignments,
-} from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
+import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import { AggregateSelectionBatchSchema } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import type { IRecoveryRegistry } from '../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
-import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
-import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
+import {
+  admitAggregateSelection,
+  admitAggregateSelectionBatch,
+} from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
@@ -176,7 +178,7 @@ const openOrganization = Effect.gen(function* () {
     reopen: store.reopen,
     assignments: () => store.db.select().from(selectionAssignments).all(),
     covered: (through: number, requested = binding) =>
-      readServiceSelectionAssignments({
+      readSelectionAssignments({
         db: store.db,
         binding: requested,
         through,
@@ -200,6 +202,15 @@ const openOrganization = Effect.gen(function* () {
         },
       }).pipe(Effect.provideService(AggregateVersionChains, localHistory));
     },
+    admitBatch(inputs: readonly ISelectionInput[]) {
+      return admitServiceSelectionBatch({
+        db: store.db,
+        key,
+        registered,
+        commitWithRecovery: identity,
+        delivery: { source, binding, inputs },
+      }).pipe(Effect.provideService(AggregateVersionChains, localHistory));
+    },
     history: () =>
       store.db
         .select()
@@ -211,7 +222,6 @@ const openOrganization = Effect.gen(function* () {
 
 const changes = { upserted: [], deleted: [] };
 const initial = { _tag: 'Initial', sourceIndex: 42, changes } as const;
-const later = { ...initial, sourceIndex: 43 };
 
 const add = {
   _tag: 'Delta',
@@ -248,7 +258,10 @@ const openDelivery = Effect.gen(function* () {
     binding,
     history,
     reopen: Effect.andThen(store.reopen, repo.reopen),
-    connect(afterApply: Effect.Effect<void> = Effect.void) {
+    connect(
+      afterApply: Effect.Effect<void> = Effect.void,
+      beforeApply?: (serviceIndex: number) => Effect.Effect<void>,
+    ) {
       const { db } = store;
       const { executeCommandOutbox, applied } = selectionExecution({
         db,
@@ -257,6 +270,7 @@ const openDelivery = Effect.gen(function* () {
         serviceRelease: usersV1,
         managedRuntime,
         afterApply,
+        ...(beforeApply === undefined ? {} : { beforeApply }),
       });
       const request = {
         db,
@@ -270,116 +284,132 @@ const openDelivery = Effect.gen(function* () {
   };
 });
 
-describe('ServiceChain application of Team selections', () => {
+describe('ServiceChain batch admission of Team selections', () => {
   it.effect(
-    'ServiceChain acknowledges only the verified prefix and resumes a disconnected suffix after reopening',
+    'returns the durable prefix and recovers an assignment after a lost reply',
     () =>
       Effect.gen(function* () {
         const { binding, source, history, reopen, connect } =
           yield* openDelivery;
+        const { request, applied } = connect();
+        yield* admitAggregateSelectionBatch({
+          ...request,
+          delivery: { source, binding, inputs: [initial] },
+        });
+        const invalid = {
+          ...remove,
+          changes: {
+            upserted: [],
+            deleted: [{ modelName: 'private', id: 'inv_offer' }],
+          },
+        };
+        const prefix = yield* admitAggregateSelectionBatch({
+          ...request,
+          delivery: { source, binding, inputs: [add, invalid, restore] },
+        });
+        expect(prefix).toMatchObject([
+          { sourceIndex: 45, destinationIndex: 2 },
+        ]);
         let count = 0;
-        const { request, applied } = connect(
-          Effect.sync(() => {
-            if (++count === 3) throw new Error('Lost Users reply');
+        const lost = yield* Effect.exit(
+          admitAggregateSelectionBatch({
+            ...request,
+            commitWithRecovery: transaction =>
+              transaction.pipe(
+                Effect.tap(() =>
+                  ++count === 2
+                    ? Effect.die('Lost admission reply')
+                    : Effect.void,
+                ),
+              ),
+            delivery: { source, binding, inputs: [add, remove, restore] },
           }),
         );
-        yield* applyAggregateSelectionBatch({
-          ...request,
-          delivery: { source, binding, inputs: [initial] },
+        expect(Exit.findDefect(lost)).toMatchObject({
+          success: 'Lost admission reply',
         });
-        const prefix = yield* applyAggregateSelectionBatch({
-          ...request,
-          delivery: { source, binding, inputs: [add, remove, restore] },
-        });
-        expect(prefix).toEqual([
-          {
-            binding,
-            sourceIndex: 45,
-            destinationIndex: 2,
-            id: applied[1]!.id,
-            applied: true,
-          },
-        ]);
-        expect(history()).toHaveLength(3);
-        const lostId = applied[2]!.id;
-        yield* reopen;
-        const resumed = connect();
-        const suffix = yield* applyAggregateSelectionBatch({
-          ...resumed.request,
-          delivery: { source, binding, inputs: [remove, restore] },
-        });
-        expect(suffix).toMatchObject([
-          { id: lostId, sourceIndex: 47, destinationIndex: 3, applied: true },
-          { sourceIndex: 55, destinationIndex: 4, applied: true },
-        ]);
-        expect(resumed.applied.map(command => command.serviceIndex)).toEqual([
-          4,
-        ]);
-      }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
-  );
-
-  it.effect(
-    'ServiceChain refuses to skip a failed Users application in a later batch',
-    () =>
-      Effect.gen(function* () {
-        const { binding, source, history, reopen, connect } =
-          yield* openDelivery;
-        const { request } = connect();
-        yield* applyAggregateSelectionBatch({
-          ...request,
-          delivery: { source, binding, inputs: [initial] },
-        });
-        const other = { ...invitation, id: 'inv_other' };
-        const duplicate = {
-          ...remove,
-          changes: { upserted: [other, other], deleted: [] },
-        };
-        const prefix = yield* applyAggregateSelectionBatch({
-          ...request,
-          delivery: { source, binding, inputs: [add, duplicate, restore] },
-        });
-        expect(prefix).toMatchObject([{ sourceIndex: 45, applied: true }]);
         const before = history();
         expect(before).toMatchObject([
-          { sourceIndex: 42 },
-          { sourceIndex: 45 },
+          { sourceIndex: 42, outcome: null },
+          { sourceIndex: 45, outcome: null },
           { sourceIndex: 47, outcome: null },
         ]);
         yield* reopen;
         const resumed = connect();
-        const retry = yield* Effect.exit(
-          applyAggregateSelectionBatch({
+        const suffix = yield* admitAggregateSelectionBatch({
+          ...resumed.request,
+          delivery: { source, binding, inputs: [remove, restore] },
+        });
+        expect(suffix).toMatchObject([
+          { id: before[2]!.id, sourceIndex: 47, destinationIndex: 3 },
+          { sourceIndex: 55, destinationIndex: 4 },
+        ]);
+        expect(applied).toEqual([]);
+        expect(resumed.applied).toEqual([]);
+      }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
+  );
+
+  it.effect(
+    'acknowledges durable assignments while Users application is stalled',
+    () =>
+      Effect.gen(function* () {
+        const { binding, source, history, reopen, connect } =
+          yield* openDelivery;
+        const refuseApplication = (serviceIndex: number) =>
+          serviceIndex === 3
+            ? Effect.die(new Error('Users application unavailable'))
+            : Effect.void;
+        const { request, applied } = connect(Effect.void, refuseApplication);
+        yield* admitAggregateSelectionBatch({
+          ...request,
+          delivery: { source, binding, inputs: [initial] },
+        });
+        const admitted = yield* admitAggregateSelectionBatch({
+          ...request,
+          delivery: { source, binding, inputs: [add, remove, restore] },
+        });
+        expect(admitted.map(assignment => assignment.sourceIndex)).toEqual([
+          45, 47, 55,
+        ]);
+        expect(applied).toEqual([]);
+        yield* request.executeCommandOutbox.drain();
+        yield* request.executeCommandOutbox.drain();
+        const stalled = yield* Effect.exit(
+          request.executeCommandOutbox.drain(),
+        );
+        expect(Exit.findDefect(stalled)).toMatchObject({
+          success: { message: 'Users application unavailable' },
+        });
+        expect(applied.map(command => command.serviceIndex)).toEqual([1, 2]);
+        const before = history();
+        expect(before.slice(2)).toMatchObject([
+          { sourceIndex: 47, outcome: null },
+          { sourceIndex: 55, outcome: null },
+        ]);
+        yield* reopen;
+        const resumed = connect(Effect.void, refuseApplication);
+        expect(
+          yield* admitAggregateSelectionBatch({
             ...resumed.request,
-            delivery: { source, binding, inputs: [duplicate, restore] },
+            delivery: { source, binding, inputs: [remove, restore] },
+          }),
+        ).toEqual(admitted.slice(1));
+        const missing = yield* Effect.exit(
+          admitAggregateSelectionBatch({
+            ...resumed.request,
+            delivery: {
+              source,
+              binding,
+              inputs: [
+                { ...restore, sourceIndex: 60, previousSourceIndex: 50 },
+              ],
+            },
           }),
         );
-        expect(Exit.findDefect(retry)).toMatchObject({
-          success: { code: 'operation-unique-conflict' },
+        expect(Exit.findErrorOption(missing)).toMatchObject({
+          value: { code: 'selection-predecessor-mismatch' },
         });
         expect(history()).toEqual(before);
-        for (const { name, inputs, code } of [
-          {
-            name: 'skip failed application',
-            inputs: [restore],
-            code: 'selection-outcome-missing',
-          },
-          {
-            name: 'missing predecessor',
-            inputs: [{ ...restore, previousSourceIndex: 50 }],
-            code: 'selection-predecessor-mismatch',
-          },
-        ]) {
-          const result = yield* Effect.exit(
-            applyAggregateSelectionBatch({
-              ...resumed.request,
-              delivery: { source, binding, inputs },
-            }),
-          );
-          expect(Exit.findErrorOption(result), name).toMatchObject({
-            value: { code },
-          });
-          expect(history(), name).toEqual(before);
-        }
         expect(resumed.applied).toEqual([]);
       }).pipe(Effect.provideService(ServiceVersionChains, localHistory)),
   );
@@ -470,7 +500,11 @@ describe('ServiceChain application of Team selections', () => {
           model.propertiesShape,
           encodeShape({
             offeredAt: primitives.date(),
-            labels: primitives.json({ schema: Schema.Array(Schema.String) }),
+            labels: primitives.json({
+              schema: Schema.Array(
+                Schema.String.annotate({ identifier: 'InvitationLabel' }),
+              ),
+            }),
           }),
         );
         const offer = {
@@ -481,6 +515,7 @@ describe('ServiceChain application of Team selections', () => {
         for (const { name, patch } of [
           { name: 'invalid date', patch: { offeredAt: 'yesterday' } },
           { name: 'malformed JSON', patch: { labels: '[' } },
+          { name: 'invalid JSON projection', patch: { labels: '[42]' } },
           { name: 'unencoded JSON', patch: { labels: ['welcome'] } },
         ]) {
           const result = yield* Effect.exit(
@@ -546,20 +581,55 @@ describe('ServiceChain application of Team selections', () => {
   );
 });
 
+it.effect(
+  'AggregateChain acknowledges only its durable Service prefix and reuses its assignments',
+  () =>
+    Effect.gen(function* () {
+      const { admitBatch, history, resource } = yield* openOrganization;
+      yield* admitBatch([initial]);
+      const first = {
+        _tag: 'Delta',
+        previousSourceIndex: initial.sourceIndex,
+        sourceIndex: 45,
+        changes: { upserted: [resource], deleted: [] },
+      } as const;
+      const second = {
+        _tag: 'Delta',
+        previousSourceIndex: first.sourceIndex,
+        sourceIndex: 47,
+        changes: {
+          upserted: [],
+          deleted: [{ modelName: resource.modelName, id: resource.id }],
+        },
+      } as const;
+      const rejected = {
+        ...second,
+        changes: { upserted: [resource, resource], deleted: [] },
+      };
+      const prefix = yield* admitBatch([first, rejected]);
+      expect(prefix).toMatchObject([{ destinationIndex: 2, sourceIndex: 45 }]);
+      expect(history()).toHaveLength(2);
+      expect(yield* admitBatch([first, rejected])).toEqual(prefix);
+      expect(yield* admitBatch([first, second])).toMatchObject([
+        prefix[0]!,
+        { destinationIndex: 3, sourceIndex: 47 },
+      ]);
+      expect(history()).toHaveLength(3);
+    }),
+);
+
 describe.each([
   {
     name: 'ServiceChain',
     open: openUsers,
     retry: initial,
-    laterInitial: false,
   },
   {
     name: 'AggregateChain',
     open: openOrganization,
-    retry: later,
-    laterInitial: true,
+    retry: initial,
   },
-])('$name selection admission', ({ open, retry, laterInitial }) => {
+])('$name selection admission', ({ open, retry }) => {
   it.effect('refuses an initial selection without publisher opt-in', () =>
     Effect.gen(function* () {
       const { publisher, admit, history, assignments } = yield* open;
@@ -618,7 +688,7 @@ describe.each([
         });
         expect(yield* admit({ input: delta })).toEqual(next);
         const baseline = { id: first.id, sourceIndex: 42, destinationIndex: 1 };
-        expect(covered(41)).toEqual(laterInitial ? [baseline] : []);
+        expect(covered(41)).toEqual([]);
         expect(covered(43)).toEqual([
           baseline,
           { id: next.id, sourceIndex: 43, destinationIndex: 2 },
@@ -649,17 +719,18 @@ describe.each([
           }),
         );
         yield* Deferred.await(paused);
-        const first = yield* admit({ input: retry });
+        const first = yield* admit({ input: { ...retry, sourceIndex: 43 } });
         expect(first).toMatchObject({
           binding,
-          sourceIndex: retry.sourceIndex,
+          sourceIndex: 43,
           destinationIndex: 1,
         });
         yield* Deferred.succeed(resume, undefined);
-        expect(yield* Fiber.join(delayed)).toEqual(first);
-        expect(history()).toMatchObject([
-          { id: first.id, sourceIndex: retry.sourceIndex },
-        ]);
+        const refused = yield* Effect.exit(Fiber.join(delayed));
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'selection-initial-conflict' },
+        });
+        expect(history()).toMatchObject([{ id: first.id, sourceIndex: 43 }]);
       }),
   );
 
@@ -678,6 +749,19 @@ describe.each([
         } = yield* open;
         const { modelName, id } = resource;
         const baseline = { ...initial, sourceIndex: 0 };
+        const duplicate = yield* Effect.exit(
+          admit({
+            input: {
+              ...baseline,
+              changes: { upserted: [resource, resource], deleted: [] },
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(duplicate)).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
+        expect(history()).toEqual([]);
+        expect(assignments()).toEqual([]);
         const zero = yield* admit({ input: baseline });
         expect(zero).toMatchObject({
           binding,

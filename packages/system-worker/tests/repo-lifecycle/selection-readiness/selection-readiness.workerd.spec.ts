@@ -670,7 +670,7 @@ it('does not enqueue an Organization enrollment once its source Service retires'
   });
 });
 
-it.each(['actorVersion', 'createdAt', 'updatedAt'] as const)(
+it.each(['actorVersion', 'contracts', 'createdAt', 'updatedAt'] as const)(
   'refuses a retained Organization subscription missing %s before changing the serving catalog',
   async field => {
     const catalog = exports.SystemRepo.getByName('system');
@@ -682,10 +682,10 @@ it.each(['actorVersion', 'createdAt', 'updatedAt'] as const)(
       const retained = { ...structuredClone(spec) };
       const owner = retained.aggregates.organization;
       const declaration =
-        field === 'actorVersion'
+        field === 'actorVersion' || field === 'contracts'
           ? owner?.releases[1]?.subscriptions?.memberProfilePublisher
-          : owner?.contractVersions.importSelection_memberProfilePublisher?.[1]
-              ?.models.profile?.fields;
+          : owner?.releases[1]?.subscriptions?.memberProfilePublisher?.contracts
+              .startSubscription.models.profile?.fields;
       if (!declaration || !Object.hasOwn(declaration, field)) {
         expect.fail(`Missing Organization subscription field ${field}`);
       }

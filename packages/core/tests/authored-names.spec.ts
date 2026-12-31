@@ -9,11 +9,14 @@ import { makeAggregate } from '../src/aggregate/make/makeAggregate.ts';
 import { defineAggregateContract } from '../src/contracts/defineAggregateContract.ts';
 import { defineServiceContract } from '../src/contracts/defineServiceContract.ts';
 import { makeContract } from '../src/contracts/make/makeContract.ts';
+import { makeAggregateContractExtension } from '../src/contracts/makeAggregateContractExtension.ts';
+import { ReleaseSpecSchema } from '../src/declaration/ReleaseSpecSchemas.ts';
 import { defineModel } from '../src/models/defineModel.ts';
 import { makeModel } from '../src/models/make/makeModel.ts';
 import { defineService } from '../src/service/defineService.ts';
 import { makeService } from '../src/service/make/makeService.ts';
 import { makeSystem } from '../src/system/make/makeSystem/makeSystem.ts';
+import { makeSystemSpec } from '../src/system/make/makeSystemSpec.ts';
 import { SystemSpecBodySchema } from '../src/system/SystemSpecSchema.ts';
 
 const resource = defineModel({ name: 'order', abbreviation: 'ord' });
@@ -119,6 +122,91 @@ describe('authored names', () => {
     });
     expect(system.aggregates.user.releases[1]).toBe(user);
   });
+});
+
+describe('reserved subscription names', () => {
+  it.each(['startSubscription', 'applySubscriptionDelta', 'endSubscription'])(
+    'rejects %s as an authored command in both declaration formats',
+    commandName => {
+      const contract = makeContract({
+        definition: defineAggregateContract(commandName),
+        version: 1,
+        payload: {},
+        program: () => Effect.void,
+      });
+      expect(() =>
+        makeAggregate({
+          definition: user.definition,
+          version: 1,
+          actors: {},
+          models: { order },
+          contracts: { [commandName]: contract },
+        }),
+      ).toThrow(`Reserved trusted command name ${commandName}`);
+      expect(() =>
+        makeAggregateContractExtension(contract, {
+          models: {},
+          operations: {},
+          program: () => Effect.void,
+        }),
+      ).toThrow(
+        'A contract extension requires an exact ordinary Aggregate contract',
+      );
+
+      const spec = makeSystemSpec({ system: makeSystem(shop) });
+      const owner = spec.aggregates.user!;
+      const authored = owner.contractVersions.expire![1]!;
+      const release = owner.releases[1]!;
+      const candidate = {
+        ...spec,
+        aggregates: {
+          user: {
+            ...owner,
+            releases: {
+              1: {
+                ...release,
+                contracts: { [commandName]: 1 },
+                trustedContracts: {},
+              },
+            },
+            contractVersions: {
+              [commandName]: { 1: { ...authored, commandName } },
+            },
+          },
+        },
+      };
+      expect(() =>
+        Schema.decodeUnknownSync(SystemSpecBodySchema)(candidate),
+      ).toThrow(`Subscription reserves command ${commandName}`);
+      const portableOwner = candidate.aggregates.user;
+      expect(() =>
+        Schema.decodeUnknownSync(ReleaseSpecSchema)({
+          aggregate: portableOwner.releases[1],
+          actors: {},
+          models: portableOwner.modelVersions,
+          contracts: portableOwner.contractVersions,
+        }),
+      ).toThrow(`Subscription reserves command ${commandName}`);
+      expect(() =>
+        Schema.decodeUnknownSync(ReleaseSpecSchema)({
+          aggregate: {
+            ...release,
+            extensions: {
+              [commandName]: {
+                sourceVersion: 1,
+                models: {},
+                operations: [],
+                commandOperations: {},
+              },
+            },
+          },
+          actors: {},
+          models: owner.modelVersions,
+          contracts: owner.contractVersions,
+        }),
+      ).toThrow(`Subscription reserves command ${commandName}`);
+    },
+  );
 });
 
 describe('Agent registration', () => {

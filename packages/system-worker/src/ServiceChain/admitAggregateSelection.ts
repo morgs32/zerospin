@@ -9,11 +9,14 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import { readSelectionPosition } from '../commandOperations/selectionAssignments.js';
+import {
+  admitSelectionPrefix,
+  readSelectionPosition,
+} from '../commandOperations/selectionAssignments.js';
 import {
   checkSelectionRetry,
   encodeSelectionPayload,
-  matchesAggregateSelection,
+  matchesPublisherSelection,
   resolveSelectionCommand,
   type AggregateSelectionAssignmentsSchema,
   type AggregateSelectionBatchSchema,
@@ -60,11 +63,15 @@ export const requireAggregateSelection = Effect.fn(
     binding: delivery.binding,
   });
   if ('input' in delivery) {
+    const publisher = registered.aggregates[binding.aggregateName];
     const actor =
-      registered.aggregates[binding.aggregateName]?.actorVersions[
+      publisher?.actorVersions[binding.actorName]?.[binding.actorVersion];
+    if (
+      publisher?.releases[binding.aggregateVersion]?.actors[
         binding.actorName
-      ]?.[binding.actorVersion];
-    if (!matchesAggregateSelection(actor, delivery.input)) {
+      ] !== binding.actorVersion ||
+      !matchesPublisherSelection(actor, delivery.input)
+    ) {
       return yield* makeZerospinError('selection-binding-mismatch');
     }
   }
@@ -136,4 +143,21 @@ export const admitAggregateSelection = Effect.fn(
     });
   }
   return assignment;
+});
+
+/** Acknowledge only the contiguous prefix committed by ServiceChain. */
+export const admitAggregateSelectionBatch = Effect.fn(
+  'ServiceChain.admitAggregateSelectionBatch',
+)(function* (
+  props: Omit<Parameters<typeof admitAggregateSelection>[0], 'delivery'> & {
+    delivery: typeof AggregateSelectionBatchSchema.Type;
+  },
+) {
+  const {
+    delivery: { source, binding, inputs },
+    ...chain
+  } = props;
+  return yield* admitSelectionPrefix(inputs, input =>
+    admitAggregateSelection({ ...chain, delivery: { source, binding, input } }),
+  );
 });

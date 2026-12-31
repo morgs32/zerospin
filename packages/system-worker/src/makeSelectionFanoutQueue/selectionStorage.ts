@@ -6,7 +6,8 @@ import { ActorDeltaSchema } from '@zerospin/core/models/ActorDeltaSchema';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import { ResourceEnvelopeJsonCodec } from '@zerospin/core/models/ResourceEnvelopeJsonCodec';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
-import { mapParseError } from '@zerospin/error';
+import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeTable, primitives } from '@zerospin/shapes';
 import { and, countDistinct, eq, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
@@ -69,12 +70,6 @@ export const selectionDbConfig = makeDbConfig({
         },
       ],
     }),
-  },
-});
-
-export const aggregateSelectionDbConfig = makeDbConfig({
-  tables: {
-    ...selectionDbConfig.tables,
     pendingBaselines: makeTable({
       name: 'pendingBaselines',
       shape: {
@@ -101,7 +96,11 @@ export function countPendingSelectionCommits(db: IDb | ITx) {
 /** The caller verifies both addresses against the accepted declarations and
  * arms recovery first. Keep that binding for delivery after eviction, when
  * only the source release is loaded. */
-function enrollSelection(tx: ITx, binding: ISelectionBinding) {
+function* enrollSelection(
+  tx: ITx,
+  binding: ISelectionBinding,
+  readSourceIndex: (tx: ITx) => number,
+) {
   const { actorName, actorVersion, aggregateId } = binding;
   // The source VersionRepo fixes the System and release. SQLite
   // assigns local integer keys so pending changes can share a compact index.
@@ -129,13 +128,17 @@ function enrollSelection(tx: ITx, binding: ISelectionBinding) {
       .returning()
       .get();
 
+  const enrolledAt = readSourceIndex(tx);
+  if (enrolledAt < selection.tip) {
+    return yield* makeZerospinError('selection-predecessor-mismatch');
+  }
   return tx
     .insert(subscriptions)
     .values({
       ...binding,
       selectionId: selection.selectionId,
       subscriberId: sql`NULL`,
-      enrolledAt: selection.tip,
+      enrolledAt,
       acknowledgedIndex: null,
     })
     .onConflictDoNothing()
@@ -143,37 +146,28 @@ function enrollSelection(tx: ITx, binding: ISelectionBinding) {
     .get();
 }
 
-export const enrollServiceSelectionTx = makeTx('enrollServiceSelectionTx')(
-  function* (tx: ITx, binding: ISelectionBinding) {
-    enrollSelection(tx, binding);
-  },
-);
-
-/** A Team can change before the first delivery or while its reply is lost.
- * Capture the selected rows alongside enrolledAt only for a new subscriber. */
-export const enrollAggregateSelectionTx = makeTx('enrollAggregateSelectionTx')(
-  function* (
-    tx: ITx,
-    binding: ISelectionBinding,
-    release: IAnyAggregateRelease,
-  ) {
-    const subscription = enrollSelection(tx, binding);
-    if (!subscription) return;
-    const resources = yield* readEnrolledSelection({
-      db: tx,
-      release,
-      selection: binding,
-    });
-    const baseline = yield* aggregateSelectionDbConfig.tables.pendingBaselines
-      .encodeRow({ ...subscription, resources })
-      .pipe(
-        mapParseError({
-          code: 'selection-change-encode-failed',
-          prefix: 'Invalid initial Aggregate selection',
-        }),
-      );
-    tx.insert(aggregateSelectionDbConfig.schema.pendingBaselines)
-      .values(baseline)
-      .run();
-  },
-);
+/** Freeze the selected rows and their position in the enrollment transaction.
+ * A lost reply must retry the same start even after later source commits. */
+export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
+  tx: ITx,
+  binding: ISelectionBinding,
+  release: IAnyAggregateRelease | IAnyServiceRelease,
+  readSourceIndex: (tx: ITx) => number,
+) {
+  const subscription = yield* enrollSelection(tx, binding, readSourceIndex);
+  if (!subscription) return;
+  const resources = yield* readEnrolledSelection({
+    db: tx,
+    release,
+    selection: binding,
+  });
+  const baseline = yield* selectionDbConfig.tables.pendingBaselines
+    .encodeRow({ ...subscription, resources })
+    .pipe(
+      mapParseError({
+        code: 'selection-change-encode-failed',
+        prefix: 'Invalid initial selection',
+      }),
+    );
+  tx.insert(selectionDbConfig.schema.pendingBaselines).values(baseline).run();
+});

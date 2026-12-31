@@ -24,6 +24,7 @@ import {
   makeSystem,
   makeSystemSpec,
 } from '@zerospin/sdk/server';
+import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
@@ -37,7 +38,6 @@ import { ServiceVersionChains } from '../../../packages/system-worker/src/repoSe
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { admitDirectServiceCommandTx } from '../../../packages/system-worker/src/ServiceChain/admitDirectServiceCommandTx.ts';
-import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
@@ -46,11 +46,12 @@ import {
   teamInvitation,
   teamInvitationV1,
 } from '../src/zerospin/models/teamInvitationV1.ts';
-/* oxlint-enable eslint/no-restricted-imports */
 
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
+/* oxlint-enable eslint/no-restricted-imports */
 import { directoryUsers } from './selection/directoryUsersV1.ts';
 import { directoryUsersV2 } from './selection/directoryUsersV2.ts';
+import { evaluateAggregateSelectionBatch } from './selection/evaluateAggregateSelection.ts';
 import { invitationObservationV1 } from './selection/invitationObservationV1.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
 
@@ -345,7 +346,7 @@ describe('Users directory history', () => {
           commitWithRecovery: identity,
           executeCommandOutbox,
         };
-        yield* applyAggregateSelectionBatch({
+        yield* evaluateAggregateSelectionBatch({
           ...request,
           delivery: {
             source,
@@ -382,7 +383,7 @@ describe('Users directory history', () => {
             },
           ],
         } as const;
-        const assignments = yield* applyAggregateSelectionBatch({
+        const assignments = yield* evaluateAggregateSelectionBatch({
           ...request,
           delivery,
         });
@@ -391,20 +392,18 @@ describe('Users directory history', () => {
             sourceIndex: 7,
             destinationIndex: 2,
             id: applied[1]!.id,
-            applied: true,
           },
           {
             sourceIndex: 9,
             destinationIndex: 3,
             id: applied[2]!.id,
-            applied: true,
           },
         ]);
         expect(applied[1]!.id).not.toBe(applied[2]!.id);
 
         // The sender can lose the entire reply after both applications commit.
         expect(
-          yield* applyAggregateSelectionBatch({ ...request, delivery }),
+          yield* evaluateAggregateSelectionBatch({ ...request, delivery }),
         ).toEqual(assignments);
         expect(visible).toEqual([
           [],
@@ -441,7 +440,7 @@ describe('Users directory history', () => {
           createdAt: new Date(10),
           updatedAt: new Date(20),
         };
-        yield* applyAggregateSelectionBatch({
+        yield* evaluateAggregateSelectionBatch({
           db,
           key,
           registered,
@@ -539,7 +538,6 @@ describe('Users directory history', () => {
       const db = yield* openHarnessDb(serviceChainDbConfig);
       const [binding] = getAggregateSelectionSubscriptions(registered, source);
       assert.isDefined(binding);
-      // The two creates for Alice contend for one ID after the invitation write.
       yield* admitAggregateSelection({
         db,
         key,
@@ -552,7 +550,7 @@ describe('Users directory history', () => {
             _tag: 'Initial',
             sourceIndex: 7,
             changes: {
-              upserted: [invitation, member, member],
+              upserted: [invitation, member],
               deleted: [],
             },
           },
@@ -564,6 +562,9 @@ describe('Users directory history', () => {
         .get();
       assert.isDefined(admitted);
       const users = yield* openUsers;
+      users.run(sql`CREATE TRIGGER refuse_membership_after_invitation BEFORE INSERT ON membership
+        WHEN EXISTS (SELECT 1 FROM teamInvitation)
+        BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: membership.id'); END`);
       const result = yield* materializeCommandTx(users, {
         key: current,
         serviceRelease: directoryUsers,

@@ -119,7 +119,8 @@ export function makeSelectionDeliveryDrain(props: {
         .select({
           subscriberId: subscriptions.subscriberId,
           acknowledgedIndex: subscriptions.acknowledgedIndex,
-          through: selections.tip,
+          enrolledAt: subscriptions.enrolledAt,
+          tip: selections.tip,
         })
         .from(subscriptions)
         .innerJoin(
@@ -139,7 +140,8 @@ export function makeSelectionDeliveryDrain(props: {
         resume(Effect.fail(makeZerospinError('selection-binding-mismatch')));
         return;
       }
-      const { subscriberId, acknowledgedIndex, through } = row;
+      const { subscriberId, acknowledgedIndex } = row;
+      const through = Math.max(row.enrolledAt, row.tip);
       if (acknowledgedIndex !== null && acknowledgedIndex >= through) {
         resume(Effect.succeed(through));
         return;

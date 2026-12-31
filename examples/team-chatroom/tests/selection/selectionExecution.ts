@@ -23,9 +23,18 @@ export function selectionExecution(props: {
   key: { systemId: string; serviceName: string };
   serviceRelease: Parameters<typeof materializeCommandTx>[1]['serviceRelease'];
   managedRuntime: ReturnType<typeof makeConfig>['managedRuntime'];
+  beforeApply?: (serviceIndex: number) => Effect.Effect<void>;
   afterApply?: Effect.Effect<void, unknown>;
 }) {
-  const { db, repo, key, serviceRelease, managedRuntime, afterApply } = props;
+  const {
+    db,
+    repo,
+    key,
+    serviceRelease,
+    managedRuntime,
+    afterApply,
+    beforeApply,
+  } = props;
   const applied: IEvaluatedServiceCommand[] = [];
   const releaseKey = { ...key, serviceVersion: serviceRelease.version };
   // Each evaluation remains in the actual SQLite publication outbox for retry.
@@ -63,6 +72,7 @@ export function selectionExecution(props: {
         const pending = readPendingServiceCommand(db, through);
         assert.isDefined(pending);
         const row = readServiceCommandOccurrence(pending, key);
+        if (beforeApply) yield* beforeApply(row.serviceIndex);
         const evaluated = yield* materializeCommandTx(repo, {
           row,
           key: releaseKey,

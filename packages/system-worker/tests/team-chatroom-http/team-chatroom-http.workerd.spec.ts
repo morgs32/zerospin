@@ -188,7 +188,7 @@ it('rejects credentials mixed into trusted facts before sending', async () => {
  * 5. Accept one offer and verify membership and invitation state on both Teams.
  * 6. Decline the other offer without disturbing the first.
  */
-it('recovers a lost apply reply and routes equal invitation IDs by Team', async () => {
+it('recovers a lost admission reply and routes equal invitation IDs by Team', async () => {
   // 1 — Only the existing Team is in the catalog at initialization.
   const teamId = 'existing';
   const otherTeamId = 'new';
@@ -201,13 +201,12 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
   expect(registered.result._tag).toBe('Success');
   await Effect.runPromise(api.initialize());
 
-  // 2 — Drop the return trip only after Users has applied the invitation.
+  // 2 — Drop the return trip after ServiceChain admits the invitation delta.
   const { binding, users: subscriber } = invitationSubscription(teamId);
   const admit = ServiceChain.prototype.admitAggregateSelection;
   const attempts: {
     props: Parameters<typeof admit>[0];
     assignment: { id: string; destinationIndex: number };
-    command: Awaited<ReturnType<ServiceChain['getServiceCommand']>>['result'];
   }[] = [];
   vi.spyOn(
     ServiceChain.prototype,
@@ -221,10 +220,7 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
       props.inputs[0].sourceIndex === 3
     ) {
       const assignment = reply.result.success[0]!;
-      const { result } = await this.getServiceCommand({
-        serviceIndex: assignment.destinationIndex,
-      });
-      attempts.push({ props, assignment, command: result });
+      attempts.push({ props, assignment });
       if (attempts.length === 1) {
         throw new Error('Lost selection acknowledgement');
       }
@@ -290,21 +286,30 @@ it('recovers a lost apply reply and routes equal invitation IDs by Team', async 
   await expect.poll(() => attempts.length, { timeout: 12_000 }).toBe(2);
   expect(attempts[1]).toEqual(attempts[0]);
 
-  const { props: first, assignment, command } = attempts[0]!;
+  const { props: first, assignment } = attempts[0]!;
   const { destinationIndex, id } = assignment;
-  expect(assignment).toMatchObject({ applied: true, binding, sourceIndex: 3 });
-  expect(command).toMatchObject({
-    _tag: 'Success',
-    success: {
-      id,
-      serviceIndex: destinationIndex,
-      serviceVersion: 1,
-      outcome: { _tag: 'Success' },
-    },
-  });
+  expect(assignment).toMatchObject({ binding, sourceIndex: 3 });
+  const chain = Effect.runSync(getServiceChain({ key: subscriber }));
+  await expect
+    .poll(
+      async () =>
+        (await chain.getServiceCommand({ serviceIndex: destinationIndex }))
+          .result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        id,
+        serviceIndex: destinationIndex,
+        serviceVersion: 1,
+        outcome: { _tag: 'Success' },
+      },
+    });
 
   // 3 — A forged import must leave both offers and the next serviceIndex intact.
-  const chain = Effect.runSync(getServiceChain({ key: subscriber }));
+  const { result: command } = await chain.getServiceCommand({
+    serviceIndex: destinationIndex,
+  });
   if (
     command._tag !== 'Success' ||
     !command.success ||
@@ -1486,11 +1491,13 @@ it.each(['getServiceSelectionAssignments', 'admitServiceSelection'] as const)(
         ? await chain.getServiceSelectionAssignments({ ...request, through: 0 })
         : await chain.admitServiceSelection({
             ...request,
-            input: {
-              _tag: 'Initial',
-              sourceIndex: 0,
-              changes: { upserted: [], deleted: [] },
-            },
+            inputs: [
+              {
+                _tag: 'Initial',
+                sourceIndex: 0,
+                changes: { upserted: [], deleted: [] },
+              },
+            ],
           });
     expect(result).toMatchObject({
       _tag: 'Failure',

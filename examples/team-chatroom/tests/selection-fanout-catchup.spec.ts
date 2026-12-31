@@ -17,21 +17,19 @@ import { afterAll, vi } from 'vitest';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise source recovery against Team Chatroom storage. */
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
-import {
-  aggregateSelectionDbConfig,
-  enrollAggregateSelectionTx,
-} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
-import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
-/* oxlint-enable eslint/no-restricted-imports */
 
-import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { admittedAssignments } from './selection/admittedAssignments.ts';
+/* oxlint-enable eslint/no-restricted-imports */
+import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
+import { evaluateAggregateSelectionBatch } from './selection/evaluateAggregateSelection.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openInvitationTeam } from './selection/openInvitationTeam.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
@@ -57,12 +55,11 @@ const users = {
 const models: IAnyModels = teamV2.models;
 const teamDb = makeResourceDbConfig({
   models,
-  otherTables: aggregateSelectionDbConfig.tables,
+  otherTables: selectionDbConfig.tables,
 });
 const openTeam = openHarnessDb(teamDb);
 
-const { subscriptions, selections, pendingChanges } =
-  aggregateSelectionDbConfig.schema;
+const { subscriptions, selections, pendingChanges } = selectionDbConfig.schema;
 
 function advance(db: IDb, previousSourceIndex: number, sourceIndex: number) {
   return Effect.gen(function* () {
@@ -73,7 +70,7 @@ function advance(db: IDb, previousSourceIndex: number, sourceIndex: number) {
       .get()!;
     db.insert(pendingChanges)
       .values(
-        yield* aggregateSelectionDbConfig.tables.pendingChanges.encodeRow({
+        yield* selectionDbConfig.tables.pendingChanges.encodeRow({
           selectionId,
           sourceIndex,
           previousSourceIndex,
@@ -108,11 +105,11 @@ describe('Bounded selection catch-up', () => {
               attempts++;
               yield* Deferred.succeed(entered, undefined);
               yield* Deferred.await(applied);
-              return appliedAssignments({ binding, inputs });
+              return admittedAssignments({ binding, inputs });
             }),
         });
         yield* alarms.commitWithRecovery(
-          enrollAggregateSelectionTx(db, users, teamV2),
+          enrollFixtureSelection(db, users, teamV2),
         );
 
         // 1 — The enrolled subscription must remain idle.
@@ -160,7 +157,7 @@ describe('Bounded selection catch-up', () => {
         }));
         const feed = { ...users, serviceName: 'feed' };
         yield* alarms.commitWithRecovery(
-          enrollAggregateSelectionTx(db, search, teamV2),
+          enrollFixtureSelection(db, search, teamV2),
         );
         db.update(subscriptions)
           .set({ acknowledgedIndex: 25 })
@@ -171,7 +168,7 @@ describe('Bounded selection catch-up', () => {
         }
         for (const binding of [...stalled, users, feed]) {
           yield* alarms.commitWithRecovery(
-            enrollAggregateSelectionTx(db, binding, teamV2),
+            enrollFixtureSelection(db, binding, teamV2),
           );
         }
 
@@ -201,7 +198,7 @@ describe('Bounded selection catch-up', () => {
               if (serviceName !== 'users' && serviceName !== 'feed') {
                 yield* Deferred.await(through === 41 ? apply41 : applyRest);
               }
-              return appliedAssignments({ binding, inputs });
+              return admittedAssignments({ binding, inputs });
             }),
         });
 
@@ -262,13 +259,13 @@ describe('Bounded selection catch-up', () => {
             if (binding.serviceName === 'users') {
               positions.push(...inputs.map(input => input.sourceIndex));
             }
-            return Effect.succeed(appliedAssignments({ binding, inputs }));
+            return Effect.succeed(admittedAssignments({ binding, inputs }));
           },
         });
-        yield* enrollAggregateSelectionTx(db, users, teamV2);
+        yield* enrollFixtureSelection(db, users, teamV2);
         yield* advance(db, 0, 1);
         yield* advance(db, 2, 3);
-        yield* enrollAggregateSelectionTx(db, search, teamV2);
+        yield* enrollFixtureSelection(db, search, teamV2);
         yield* advance(db, 3, 4);
 
         const failed = yield* Effect.exit(queue.catchup(users));
@@ -292,7 +289,7 @@ describe('Bounded selection catch-up', () => {
     () =>
       Effect.gen(function* () {
         const store = yield* openSelectionStorage(teamDb);
-        yield* enrollAggregateSelectionTx(store.db, users, teamV2);
+        yield* enrollFixtureSelection(store.db, users, teamV2);
         yield* advance(store.db, 0, 1);
         yield* advance(store.db, 1, 3);
         yield* advance(store.db, 3, 4);
@@ -305,7 +302,7 @@ describe('Bounded selection catch-up', () => {
             admitAggregateSelection: ({ binding, inputs }) => {
               offers.push(inputs.map(input => input.sourceIndex));
               if (reply === 'lost') return Effect.fail('lost reply');
-              const applied = appliedAssignments({ binding, inputs });
+              const applied = admittedAssignments({ binding, inputs });
               return Effect.succeed(
                 reply === 'prefix' ? applied.slice(0, 1) : applied,
               );
@@ -357,7 +354,7 @@ describe('Bounded selection catch-up', () => {
         }));
         for (const binding of [...search, users]) {
           yield* alarms.commitWithRecovery(
-            enrollAggregateSelectionTx(db, binding, teamV2),
+            enrollFixtureSelection(db, binding, teamV2),
           );
         }
         const full = yield* Deferred.make<void>();
@@ -380,7 +377,7 @@ describe('Bounded selection catch-up', () => {
                   ),
                 );
               }
-              return appliedAssignments({ binding, inputs });
+              return admittedAssignments({ binding, inputs });
             }),
         });
 
@@ -414,14 +411,14 @@ describe('Bounded selection catch-up', () => {
       }),
   );
 
-  // 1. Search cannot confirm application while Users applies its baseline.
+  // 1. Search lacks a valid acknowledgement while Users confirms admission.
   // 2. Dispatch the alarm and request catch-up just before cooldown ends.
   // 3. Let the alarm retry Search without a caller.
   it.effect.each([
-    { reason: 'admission alone', code: 'selection-acknowledgement-invalid' },
+    { reason: 'a malformed reply', code: 'selection-acknowledgement-invalid' },
     { reason: 'an outage', code: 'search-offline' },
   ])(
-    'retains the Search baseline after $reason until the alarm recovers its application',
+    'retains the Search baseline after $reason until the alarm confirms admission',
     ({ reason, code }) =>
       Effect.gen(function* () {
         const db = yield* openTeam;
@@ -439,7 +436,7 @@ describe('Bounded selection catch-up', () => {
         const search = { ...users, serviceName: 'search' };
         for (const binding of [search, users]) {
           yield* alarms.commitWithRecovery(
-            enrollAggregateSelectionTx(db, binding, teamV2),
+            enrollFixtureSelection(db, binding, teamV2),
           );
         }
         let attempts = 0;
@@ -456,9 +453,11 @@ describe('Bounded selection catch-up', () => {
             if (binding.serviceName === 'search' && ++attempts === 1) {
               return reason === 'an outage'
                 ? Effect.fail({ code: 'search-offline' })
-                : Effect.succeed([assignment]);
+                : Effect.succeed([
+                    { ...assignment, outcome: 'application-pending' },
+                  ]);
             }
-            return Effect.succeed([{ ...assignment, applied: true }]);
+            return Effect.succeed([assignment]);
           },
         });
 
@@ -469,7 +468,7 @@ describe('Bounded selection catch-up', () => {
           value: { code },
         });
         expect(yield* queue.catchup(users)).toBe(0);
-        const { pendingBaselines } = aggregateSelectionDbConfig.schema;
+        const { pendingBaselines } = selectionDbConfig.schema;
         expect(db.select().from(pendingBaselines).all()).toMatchObject([
           { subscriberId: searchId },
         ]);
@@ -567,7 +566,7 @@ describe('Bounded selection catch-up', () => {
             db,
             recoveryRegistry,
             admitAggregateSelection: delivery =>
-              applyAggregateSelectionBatch({
+              evaluateAggregateSelectionBatch({
                 ...chain,
                 delivery: { source, ...delivery },
               }).pipe(
@@ -588,7 +587,7 @@ describe('Bounded selection catch-up', () => {
               ),
           });
           yield* alarms.commitWithRecovery(
-            enrollAggregateSelectionTx(db, binding, teamV2),
+            enrollFixtureSelection(db, binding, teamV2),
           );
           return { db, address, source, binding, queue, tip };
         });

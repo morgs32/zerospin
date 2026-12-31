@@ -34,18 +34,18 @@ import { readPage as readServicePage } from '../../../packages/owner-release-wor
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx as materializeAggregate } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import { encodeSelectionPayload } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
-import { enrollAggregateSelectionTx } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
-import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system as chatroom } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
-/* oxlint-enable eslint/no-restricted-imports */
 
+/* oxlint-enable eslint/no-restricted-imports */
+import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
+import { evaluateAggregateSelectionBatch } from './selection/evaluateAggregateSelection.ts';
 import { exposed as profile } from './selection/exposedProfileV1.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
@@ -174,12 +174,12 @@ describe('Initial selection replacement across source versions', () => {
   );
 
   it.effect(
-    'clears the branched Organization profile without erasing the predecessor’s selection',
+    'replaces the successor’s prior profile rows without erasing the predecessor’s selection',
     () =>
       Effect.gen(function* () {
         expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
         const original = yield* openOrganization;
-        const inherited = yield* openOrganization;
+        const successor = yield* openOrganization;
         for (const release of [organization, organizationV2]) {
           const key = {
             systemId: system.name,
@@ -191,7 +191,7 @@ describe('Initial selection replacement across source versions', () => {
           assert.isDefined(binding);
           const previous = release === organization;
           const result = yield* materializeAggregate(
-            previous ? original : inherited,
+            previous ? original : successor,
             {
               key,
               aggregateRelease: release,
@@ -220,8 +220,9 @@ describe('Initial selection replacement across source versions', () => {
           assert.isDefined(result);
           expect(result.outcome._tag).toBe('Success');
           if (previous) {
+            // Seed the successor with prior rows to exercise snapshot replacement.
             importBranchPage(
-              inherited,
+              successor,
               visibleModels(organizationV2),
               null,
               readPage(original, organization, null),
@@ -229,7 +230,7 @@ describe('Initial selection replacement across source versions', () => {
                 .aggregateIndex,
             );
             expect(
-              inherited.select().from(profile.drizzleSchema).all(),
+              successor.select().from(profile.drizzleSchema).all(),
             ).toMatchObject([{ id: 'pro_alice' }]);
           } else {
             // Organization V1 shares the command history but still reads Users V1.
@@ -255,7 +256,7 @@ describe('Initial selection replacement across source versions', () => {
             ).toMatchObject([{ id: 'pro_alice' }]);
           }
         }
-        expect(inherited.select().from(profile.drizzleSchema).all()).toEqual(
+        expect(successor.select().from(profile.drizzleSchema).all()).toEqual(
           [],
         );
       }).pipe(Effect.provide(runtime)),
@@ -432,12 +433,12 @@ describe('Initial selection replacement across source versions', () => {
               .values(yield* teamInvitationV1.table.encodeRow(offer))
               .run();
           }
-          yield* enrollAggregateSelectionTx(repo, binding, release);
+          yield* enrollFixtureSelection(repo, binding, release);
           const queue = makeSelectionFanoutQueue({
             db: repo,
             recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
             admitAggregateSelection: delivery =>
-              applyAggregateSelectionBatch({
+              evaluateAggregateSelectionBatch({
                 ...chain,
                 executeCommandOutbox: execution.executeCommandOutbox,
                 delivery: { source, ...delivery },

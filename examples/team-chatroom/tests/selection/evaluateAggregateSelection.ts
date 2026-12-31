@@ -4,21 +4,20 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { isEqual } from 'es-toolkit';
 
-import { readSelectionAssignment } from '../commandOperations/selectionAssignments.js';
-import type { AggregateSelectionBatchSchema } from '../commandOperations/selectionDelivery.js';
+import { readSelectionAssignment } from '../../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
+import type { AggregateSelectionBatchSchema } from '../../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import {
   selectionOutcomeError,
   verifySelectionOnService,
-} from '../commandOperations/selectionOutcome.js';
+} from '../../../../packages/system-worker/src/commandOperations/selectionOutcome.ts';
+import { admitAggregateSelection } from '../../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
+import { executeCommand } from '../../../../packages/system-worker/src/ServiceChain/executeCommand/executeCommand.ts';
+import { readServiceCommand } from '../../../../packages/system-worker/src/ServiceChain/readServiceCommand.ts';
 
-import { admitAggregateSelection } from './admitAggregateSelection.js';
-import { executeCommand } from './executeCommand/executeCommand.js';
-import { readServiceCommand } from './readServiceCommand.js';
-
-// A lost reply can leave a durable assignment on either side of execution.
-// Drive that exact position again before the source can reclaim its input.
-export const applyAggregateSelection = Effect.fn(
-  'ServiceChain.applyAggregateSelection',
+// Exercise the VersionRepo materialization and evidence path explicitly.
+// The publisher RPC separately acknowledges the durable Chain assignment.
+export const evaluateAggregateSelection = Effect.fn(
+  'test.evaluateAggregateSelection',
 )(function* (
   props: Parameters<typeof admitAggregateSelection>[0] &
     Pick<Parameters<typeof executeCommand>[0], 'executeCommandOutbox'>,
@@ -40,15 +39,15 @@ export const applyAggregateSelection = Effect.fn(
   if (!isEqual(input, delivery.input)) {
     return yield* makeZerospinError('selection-outcome-mismatch');
   }
-  return { ...assignment, applied: true as const };
+  return assignment;
 });
 
-// A later admission must wait for the preceding Service apply. A lost
-// reply leaves that entry and its suffix with the source for retry.
-export const applyAggregateSelectionBatch = Effect.fn(
-  'ServiceChain.applyAggregateSelectionBatch',
+// Tests of ordered materialization can drive execution immediately after
+// admission and collect the prefix their VersionRepo actually applied.
+export const evaluateAggregateSelectionBatch = Effect.fn(
+  'test.evaluateAggregateSelectionBatch',
 )(function* (
-  props: Omit<Parameters<typeof applyAggregateSelection>[0], 'delivery'> & {
+  props: Omit<Parameters<typeof evaluateAggregateSelection>[0], 'delivery'> & {
     delivery: typeof AggregateSelectionBatchSchema.Type;
   },
 ) {
@@ -82,11 +81,12 @@ export const applyAggregateSelectionBatch = Effect.fn(
       return yield* makeZerospinError('selection-outcome-failed');
     }
   }
-  const applied: Effect.Success<ReturnType<typeof applyAggregateSelection>>[] =
-    [];
+  const applied: Effect.Success<
+    ReturnType<typeof evaluateAggregateSelection>
+  >[] = [];
   for (const input of inputs) {
     const result = yield* Effect.exit(
-      applyAggregateSelection({
+      evaluateAggregateSelection({
         ...chain,
         delivery: { source, binding, input },
       }),

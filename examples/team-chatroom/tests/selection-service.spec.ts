@@ -204,7 +204,7 @@ describe('Service selection subscriptions', () => {
     expect(selected.attributes.username).toEqual(
       sdk.primitives.text({ unique: true }),
     );
-    expect(makeAggregateSpec(next).subscriptions).toEqual({
+    expect(makeAggregateSpec(next).subscriptions).toMatchObject({
       memberProfilePublisher: {
         serviceName: 'users',
         serviceVersion: 2,

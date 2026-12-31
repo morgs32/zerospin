@@ -14,6 +14,7 @@ import { assertNoSubscribedWrites } from '../contracts/assertOperationsUseModels
 import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
 import {
+  isPrivateSubscriptionCommandName,
   isSelectionCommand,
   selectionCommandName,
 } from '../models/selectionInput.ts';
@@ -52,14 +53,17 @@ export type IServiceSubscriptions = Readonly<
   Record<string, typeof ServiceSubscriptionSchema.Type & { actor: IPublisher }>
 >;
 
-export function bindSubscriptions(
-  sources: Readonly<
-    Record<
-      string,
-      | typeof ServiceSubscriptionSchema.Type
-      | typeof AggregateSubscriptionSchema.Type
-    >
-  >,
+export function bindSubscriptions<
+  SOURCE extends
+    | typeof ServiceSubscriptionSchema.Type
+    | typeof AggregateSubscriptionSchema.Type,
+  CONTRACTS,
+>(
+  sources: Readonly<Record<string, SOURCE>>,
+  compile: (
+    name: string,
+    source: SOURCE & { actor: { exposedModels: IAnyModels } },
+  ) => CONTRACTS,
 ) {
   return Object.freeze(
     mapValues(sources, (source, name) => {
@@ -70,7 +74,15 @@ export function bindSubscriptions(
             `Subscription key ${name} must match Actor ${actor.name}`,
           );
         }
-        return Object.freeze({ ...actor.exposedModels });
+        const entry = {
+          ...source,
+          actor,
+          contracts: compile(name, { ...source, actor }),
+        };
+        // An executable declaration can be reused as an authored subscription
+        // input. Only its publisher pin participates in authored schema decoding.
+        Object.defineProperty(entry, 'contracts', { enumerable: false });
+        return Object.freeze(entry);
       }
       if (!isBackgroundActor(actor)) {
         throw new Error(
@@ -92,7 +104,7 @@ export function validateSubscriptionModels(props: {
 }) {
   const { owned, selected, contracts, extensions } = props;
   for (const name of [...Object.keys(contracts), ...Object.keys(extensions)]) {
-    if (isSelectionCommand(name)) {
+    if (isSelectionCommand(name) || isPrivateSubscriptionCommandName(name)) {
       throw new Error(`Subscription reserves command ${name}`);
     }
   }

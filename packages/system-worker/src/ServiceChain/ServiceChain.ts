@@ -102,7 +102,10 @@ import {
 } from '../workerConfiguration/workerConfiguration.js';
 
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
-import { requireAggregateSelection } from './admitAggregateSelection.js';
+import {
+  admitAggregateSelectionBatch,
+  requireAggregateSelection,
+} from './admitAggregateSelection.js';
 import {
   admitCommandContinuation,
   readVerifiedCommandDelivery,
@@ -118,7 +121,6 @@ import {
   admitServiceAgentCommandTx,
   matchesServiceAgentProducer,
 } from './admitServiceAgentCommandTx.js';
-import { applyAggregateSelectionBatch } from './applyAggregateSelection.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import {
   enrollServiceReleases,
@@ -927,13 +929,12 @@ export class ServiceChain
           input: delivery.inputs[0]!,
         });
         yield* this.#releaseWork.admission(binding.serviceVersion);
-        return yield* applyAggregateSelectionBatch({
+        return yield* admitAggregateSelectionBatch({
           delivery,
           registered,
           key: this.key,
           db: this.db,
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
-          executeCommandOutbox: this.#executeCommandOutbox,
         }).pipe(
           Effect.provideService(ServiceVersionChains, {
             getRepo: getServiceVersionChain,

@@ -32,13 +32,11 @@ const Assignments = Schema.Array(
 );
 type IAssignment = (typeof Assignments.Type)[number];
 
-// Catch-up returns a selection tip, so a delta must match that exact position.
-// Only a Service source can supply a later initial snapshot.
+// Catch-up returns the frozen enrollment position or a selected tip.
 const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
   function* (props: {
     through: number;
     assignments: unknown;
-    allowLaterInitial?: true;
     read: (
       assignment: IAssignment,
     ) => Effect.Effect<
@@ -46,7 +44,7 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
       IAnyError | IZerospinErrorJson
     >;
   }) {
-    const { through, assignments, read, allowLaterInitial } = props;
+    const { through, assignments, read } = props;
     const covered = yield* Schema.decodeUnknownEffect(Assignments)(
       assignments,
     ).pipe(invalidSelectionEvidence);
@@ -54,10 +52,7 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
     if (!last || last.sourceIndex < through) {
       return yield* makeZerospinError('selection-outcome-missing');
     }
-    if (
-      last.sourceIndex > through &&
-      (!allowLaterInitial || covered.length !== 1)
-    ) {
+    if (last.sourceIndex > through) {
       return yield* makeZerospinError('selection-outcome-mismatch');
     }
     let previous: IAssignment | undefined;
@@ -167,7 +162,6 @@ export const verifyServiceSelection = Effect.fn(
   yield* verifySelectionOutcomes({
     through,
     assignments,
-    allowLaterInitial: true,
     read: Effect.fn('SystemRepo.readAggregateSelectionOutcome')(function* (
       assignment: IAssignment,
     ) {

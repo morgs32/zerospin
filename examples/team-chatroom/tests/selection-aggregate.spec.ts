@@ -30,7 +30,7 @@ describe('Team invitation subscriptions', () => {
   it('pins Users to the opted-in Team publisher and its complete invitation model', () => {
     const team = system.aggregates.team.releases[2];
     const users = system.services.users.releases[1];
-    expect(makeServiceSpec(users).subscriptions).toEqual({
+    expect(makeServiceSpec(users).subscriptions).toMatchObject({
       invitationPublisher: {
         aggregateName: 'team',
         aggregateVersion: 2,
@@ -193,7 +193,7 @@ describe('Team invitation subscriptions', () => {
     expect(invitation.attributes.email).toEqual(
       sdk.primitives.text({ unique: true }),
     );
-    expect(makeServiceSpec(users).subscriptions).toEqual({
+    expect(makeServiceSpec(users).subscriptions).toMatchObject({
       directoryPublisher: {
         aggregateName: 'team',
         aggregateVersion: 2,

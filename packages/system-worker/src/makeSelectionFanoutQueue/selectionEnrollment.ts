@@ -1,6 +1,7 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import type { IDb } from '@zerospin/core/drizzle/types';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { SelectionBindingSchema } from '@zerospin/core/models/selectionBinding';
+import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
@@ -13,10 +14,7 @@ import * as Schema from 'effect/Schema';
 import type { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
-import {
-  enrollAggregateSelectionTx,
-  enrollServiceSelectionTx,
-} from './selectionStorage.js';
+import { enrollSelectionTx } from './selectionStorage.js';
 
 const {
   systemId,
@@ -52,6 +50,7 @@ type ISubscriptionLookup = {
 type IEnrollment = {
   db: IDb;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
+  readSourceIndex: (tx: ITx) => number;
 };
 
 // A deployed source knows only its own release. Resolve the subscriber's
@@ -100,10 +99,11 @@ export const subscribeAggregateSelection = Effect.fn(
       subscription: IAggregateSelectionSubscription;
     },
 ) {
-  const { db, commitWithRecovery, getRelease, ...lookup } = props;
+  const { db, commitWithRecovery, getRelease, readSourceIndex, ...lookup } =
+    props;
   const declared = yield* resolveAggregateSubscription(lookup);
   yield* commitWithRecovery(
-    enrollAggregateSelectionTx(db, declared, getRelease()),
+    enrollSelectionTx(db, declared, getRelease(), readSourceIndex),
   );
 });
 
@@ -150,9 +150,13 @@ export const subscribeServiceSelection = Effect.fn(
     IEnrollment & {
       key: typeof ServiceAddress.Type;
       subscription: IServiceSelectionSubscription;
+      getRelease: () => IAnyServiceRelease;
     },
 ) {
-  const { db, commitWithRecovery, ...lookup } = props;
+  const { db, commitWithRecovery, getRelease, readSourceIndex, ...lookup } =
+    props;
   const declared = yield* resolveServiceSubscription(lookup);
-  yield* commitWithRecovery(enrollServiceSelectionTx(db, declared));
+  yield* commitWithRecovery(
+    enrollSelectionTx(db, declared, getRelease(), readSourceIndex),
+  );
 });

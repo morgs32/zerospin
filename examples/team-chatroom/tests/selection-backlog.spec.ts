@@ -25,11 +25,9 @@ import { recordOriginalCommandOutcomeTx } from '../../../packages/system-worker/
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
-import { enrollAggregateSelectionTx } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { AggregateChains } from '../../../packages/system-worker/src/repoServices/AggregateChains.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
-import { applyAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/applyAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
@@ -37,10 +35,12 @@ import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system as chatroom } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
-/* oxlint-enable eslint/no-restricted-imports */
 
-import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { admittedAssignments } from './selection/admittedAssignments.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
+/* oxlint-enable eslint/no-restricted-imports */
+import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
+import { evaluateAggregateSelectionBatch } from './selection/evaluateAggregateSelection.ts';
 import { inviteeAccess, inviteeSession } from './selection/inviteeSession.ts';
 import { openInvitationTeam } from './selection/openInvitationTeam.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
@@ -97,7 +97,7 @@ describe('Aggregate selection backlog', () => {
       Effect.gen(function* () {
         const { db } = yield* openInvitationTeam();
         for (const actorName of ['invitationPublisher', 'directoryPublisher']) {
-          yield* enrollAggregateSelectionTx(
+          yield* enrollFixtureSelection(
             db,
             {
               ...binding,
@@ -181,7 +181,7 @@ describe('Aggregate selection backlog', () => {
             },
           ],
         ] as const) {
-          yield* enrollAggregateSelectionTx(
+          yield* enrollFixtureSelection(
             team.db,
             subscriber,
             dualPublisherTeamV3,
@@ -224,7 +224,7 @@ describe('Aggregate selection backlog', () => {
                 yield* Deferred.succeed(held, undefined);
                 yield* Deferred.await(release);
               }
-              return appliedAssignments(offer);
+              return admittedAssignments(offer);
             }),
         });
         const draining = yield* Effect.forkChild(
@@ -254,7 +254,7 @@ describe('Aggregate selection backlog', () => {
       Effect.gen(function* () {
         const recipients = Array.from({ length: 65 }, (_, i) => String(i + 1));
         const team = yield* openInvitationTeam(recipients);
-        yield* enrollAggregateSelectionTx(team.db, binding, teamV2);
+        yield* enrollFixtureSelection(team.db, binding, teamV2);
         const rows = recipients.map(
           (userId, i) =>
             ({
@@ -320,7 +320,7 @@ describe('Aggregate selection backlog', () => {
           admitAggregateSelection: offer =>
             Effect.sync(() => {
               delivered.push(...offer.inputs.map(input => input.sourceIndex));
-              return appliedAssignments(offer);
+              return admittedAssignments(offer);
             }),
         });
 
@@ -375,7 +375,7 @@ describe('Aggregate selection backlog', () => {
           })
           .run();
         const team = yield* openInvitationTeam();
-        yield* enrollAggregateSelectionTx(team.db, binding, teamV2);
+        yield* enrollFixtureSelection(team.db, binding, teamV2);
         const nextCommand = () => {
           const next = readDeliverableAggregateCommand(chain);
           assert.isDefined(next);
@@ -469,7 +469,7 @@ describe('Aggregate selection backlog', () => {
           db: team.db,
           recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
           admitAggregateSelection: delivery =>
-            applyAggregateSelectionBatch({
+            evaluateAggregateSelectionBatch({
               db,
               key,
               registered,

@@ -30,7 +30,10 @@ import {
 } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
-import { selectionCommandName } from '../models/selectionInput.ts';
+import {
+  isPrivateSubscriptionCommandName,
+  selectionCommandName,
+} from '../models/selectionInput.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 const modelVersions = Schema.Record(
@@ -125,6 +128,11 @@ function validateOwner(
     }
     return model;
   };
+  for (const commandName of Object.keys(owner.contractVersions)) {
+    if (isPrivateSubscriptionCommandName(commandName)) {
+      reject(`Subscription reserves command ${commandName}`);
+    }
+  }
   mapValues(owner.contractVersions, (versions, commandName) =>
     mapValues(versions, (contract, version) => {
       if (
@@ -656,7 +664,7 @@ function matchesSubscription(props: {
   if (expected === undefined || consumer.contracts[command] !== expected) {
     return false;
   }
-  const grant = owner.contractVersions[command]?.[expected];
+  const grant = source.contracts.startSubscription;
   const exposed = actor.exposedModels;
   return (
     grant &&

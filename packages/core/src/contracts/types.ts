@@ -58,7 +58,12 @@ import type {
 import type { ServiceContractRelease } from './ServiceContractRelease.ts';
 import type { IServiceExternalOperation } from './serviceExternalOperation.ts';
 import type { StagingOutcomeSchema } from './StagingOutcomeSchema.ts';
+import type {
+  IAggregateSubscriptionCommand,
+  IServiceSubscriptionCommand,
+} from './subscriptionCommand.ts';
 import type { IUpdateOperation } from './updateOperation.ts';
+
 export type IOperationName = 'create' | 'delete' | 'move' | 'update';
 type IInferModelAttributesShape<MODEL extends IModel> = MODEL['attributes'];
 export type IOperation<
@@ -489,11 +494,13 @@ export type IServiceCommand<
   typeof CommandSchema.Type;
 export type IDecodedAggregateCommand = IAggregateCommand;
 export type IAggregateEvaluationCommand =
+  | IAggregateSubscriptionCommand
   | IDecodedAggregateCommand
   | IAggregateSessionSubmissionInput
   | Omit<Extract<IAggregateCommand, { kind: 'agent' }>, 'id' | 'pushIndex'>;
 export type IDecodedServiceCommand = IServiceCommand;
 export type IServiceEvaluationCommand =
+  | IServiceSubscriptionCommand
   | IDecodedServiceCommand
   | IServiceSessionSubmissionInput
   | Omit<Extract<IServiceCommand, { kind: 'agent' }>, 'id' | 'pushIndex'>;

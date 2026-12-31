@@ -24,6 +24,7 @@ import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { isIdentityField } from '../../identity/makeIdentity.ts';
 import { Model, ModelIdentitySchema } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
+import { isPrivateSubscriptionCommandName } from '../../models/selectionInput.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import { agentContractPayload } from '../agentContract.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
@@ -68,6 +69,11 @@ import {
 } from '../readProjection.ts';
 import { resolveContractVersion } from '../resolveContractVersion.ts';
 import { ServiceContractRelease } from '../ServiceContractRelease.ts';
+import {
+  hasSubscriptionOrigin,
+  isSubscriptionCommand,
+  subscriptionInvocationError,
+} from '../subscriptionCommand.ts';
 import type {
   IAggregateContractRelease,
   IContractEvaluationRequest,
@@ -149,6 +155,7 @@ export function isOrdinaryContract<CONTRACT extends IContractRelease>(
 } {
   return (
     isNonExternalContract(value) &&
+    !isPrivateSubscriptionCommandName(value.commandName) &&
     value.agentResource === undefined &&
     value.continues === undefined
   );
@@ -292,6 +299,10 @@ function invocationError(
   contract: IContractRelease,
   command: IContractEvaluationRequest['command'],
 ) {
+  const invalidSubscription = subscriptionInvocationError(contract, command);
+  if (invalidSubscription !== undefined || hasSubscriptionOrigin(command)) {
+    return invalidSubscription;
+  }
   if (
     (command.kind === 'continuation') !== (contract.continues !== undefined) ||
     (command.kind === 'continuation' &&
@@ -312,9 +323,14 @@ function invocationError(
 
 function makeKnownCommandSchema(contract: IContractRelease) {
   return Schema.declare<IKnownCommand>((value): value is IKnownCommand => {
-    if (!Schema.is(evaluationCommandSchema)(value)) {
-      return false;
+    if (hasSubscriptionOrigin(value)) {
+      return (
+        isSubscriptionCommand(value) &&
+        invocationError(contract, value) === undefined &&
+        isAggregateContract(contract) === 'aggregateId' in value
+      );
     }
+    if (!Schema.is(evaluationCommandSchema)(value)) return false;
     if (value.commandName !== contract.commandName) return false;
     if (invocationError(contract, value)) return false;
     let source: IContractRelease | undefined = contract;
@@ -797,7 +813,11 @@ function validateEvaluationArguments(
 ) {
   return Effect.gen(function* () {
     const { command } = input;
-    if (!Schema.is(evaluationCommandSchema)(command)) {
+    if (
+      !(hasSubscriptionOrigin(command)
+        ? isSubscriptionCommand(command)
+        : Schema.is(evaluationCommandSchema)(command))
+    ) {
       return yield* makeZerospinError('validate-command-payload-failed');
     }
     if (command.commandName !== contract.commandName) {
@@ -813,11 +833,13 @@ function validateEvaluationArguments(
     if (contract.external !== undefined) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
-    const payload = yield* adaptPayload(adapter, {
-      fromVersion: source.version,
-      toVersion: contract.version,
-      payload: command.payload,
-    });
+    const payload = hasSubscriptionOrigin(command)
+      ? command.payload
+      : yield* adaptPayload(adapter, {
+          fromVersion: source.version,
+          toVersion: contract.version,
+          payload: command.payload,
+        });
     return { payload, db: input.db };
   });
 }
@@ -857,7 +879,9 @@ function aggregateEvaluator(
         contract,
         callbacks,
         commandId:
-          input.command.kind === 'continuation' ? input.command.id : undefined,
+          'kind' in input.command && input.command.kind === 'continuation'
+            ? input.command.id
+            : undefined,
         input: {
           payload: arguments_.payload,
           db: arguments_.db,
@@ -882,7 +906,9 @@ function serviceEvaluator(
         contract,
         callbacks,
         commandId:
-          input.command.kind === 'continuation' ? input.command.id : undefined,
+          'kind' in input.command && input.command.kind === 'continuation'
+            ? input.command.id
+            : undefined,
         input: {
           payload: arguments_.payload,
           db: arguments_.db,
@@ -903,15 +929,33 @@ export function evaluatePreparedContract(
   if (callbacks === undefined) {
     return Effect.fail(makeZerospinError('contract-family-mismatch'));
   }
+  // Private version-1 input is complete on the checked command. Keep the
+  // source binding coupled to it on the prepared execution path.
+  const subscription = hasSubscriptionOrigin(command);
+  // Preparation retains the command by reference. Check the private envelope
+  // again before recording operations from the current payload.
+  if (
+    subscription &&
+    (!isSubscriptionCommand(command) ||
+      isAggregateContract(contract) !== ('aggregateId' in command))
+  ) {
+    return Effect.fail(makeZerospinError('validate-command-payload-failed'));
+  }
+  const aggregateId = subscription
+    ? 'aggregateId' in command
+      ? command.aggregateId
+      : undefined
+    : invocation.aggregateId;
   return evaluateContract({
     contract,
     callbacks,
-    commandId: command.kind === 'continuation' ? command.id : undefined,
+    commandId:
+      'kind' in command && command.kind === 'continuation'
+        ? command.id
+        : undefined,
     input: {
-      payload: invocation.payload,
-      ...(invocation.aggregateId === undefined
-        ? {}
-        : { aggregateId: invocation.aggregateId }),
+      payload: subscription ? command.payload : invocation.payload,
+      ...(aggregateId === undefined ? {} : { aggregateId }),
       db,
     },
   });

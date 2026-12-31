@@ -2,7 +2,6 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 
-import { readPendingServiceCommand } from '../readPendingServiceCommand.js';
 import type { ServiceChain } from '../ServiceChain.js';
 import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
 
@@ -31,7 +30,10 @@ export const executeCommandsThrough = makeFn(
       ?.lastIndex ?? 0;
   if (checkpoint <= finalizedThrough) return;
   yield* executeCommandOutbox.drain(checkpoint);
-  if (readPendingServiceCommand(db, checkpoint) !== undefined) {
+  const completedThrough =
+    db.select().from(serviceChainDbConfig.schema.finalizedPosition).get()
+      ?.lastIndex ?? 0;
+  if (completedThrough < checkpoint) {
     return yield* makeZerospinError('service-original-outcome-pending');
   }
 });

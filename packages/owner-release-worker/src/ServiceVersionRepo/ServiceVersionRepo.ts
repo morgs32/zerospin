@@ -213,7 +213,6 @@ export class ServiceVersionRepo
   readonly #selectionFanout = makeSelectionFanoutQueue({
     recoveryRegistry: this.recoveryRegistry,
     db: this.db,
-    getRelease: () => this.#getRelease(),
     admitServiceSelection: delivery =>
       Effect.gen({ self: this }, function* () {
         const { binding } = delivery;
@@ -558,6 +557,8 @@ export class ServiceVersionRepo
         key: this.key,
         db: this.db,
         getSystemSpec,
+        getRelease: () => this.#getRelease(),
+        readSourceIndex: tx => readServiceMaterializationHead(tx).serviceIndex,
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
       }).pipe(makeWorkerRpcEnvelope),
     );

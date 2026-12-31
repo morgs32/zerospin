@@ -17,12 +17,7 @@ import { materializeCommandTx as materializeServiceCommandTx } from '../../../pa
 import { readEvaluatedCommand } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readEvaluatedCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
-import {
-  aggregateSelectionDbConfig,
-  enrollAggregateSelectionTx,
-  enrollServiceSelectionTx,
-  selectionDbConfig,
-} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { ServiceChains } from '../../../packages/system-worker/src/repoServices/ServiceChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
@@ -34,10 +29,11 @@ import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
-/* oxlint-enable eslint/no-restricted-imports */
 
-import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { admittedAssignments } from './selection/admittedAssignments.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
+/* oxlint-enable eslint/no-restricted-imports */
+import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
@@ -113,7 +109,7 @@ describe('Whole Actor selection delivery', () => {
         db.insert(teamInvitationV1.drizzleSchema)
           .values(yield* teamInvitationV1.table.encodeRow(offer))
           .run();
-        yield* enrollAggregateSelectionTx(db, users, teamV2);
+        yield* enrollFixtureSelection(db, users, teamV2);
         const received: ISelectionInput[] = [];
         const queue = makeSelectionFanoutQueue({
           db,
@@ -124,7 +120,6 @@ describe('Whole Actor selection delivery', () => {
             return Effect.succeed([
               {
                 binding,
-                applied: true,
                 id: 'cmd_initial',
                 destinationIndex: 1,
                 sourceIndex: inputs[0]!.sourceIndex,
@@ -145,16 +140,13 @@ describe('Whole Actor selection delivery', () => {
             },
           },
         ]);
-        yield* enrollAggregateSelectionTx(db, users, teamV2);
+        yield* enrollFixtureSelection(db, users, teamV2);
         expect(db.select().from(subscriptions).get()?.acknowledgedIndex).toBe(
           0,
         );
         expect(queue.due()).toEqual([]);
         expect(
-          db
-            .select()
-            .from(aggregateSelectionDbConfig.schema.pendingBaselines)
-            .all(),
+          db.select().from(selectionDbConfig.schema.pendingBaselines).all(),
         ).toEqual([]);
       }),
   );
@@ -185,7 +177,7 @@ describe('Whole Actor selection delivery', () => {
         }
 
         // Enrollment sees both memberships. The invitation only matches while Bob is absent.
-        yield* enrollAggregateSelectionTx(db, binding, dualPublisherTeamV3);
+        yield* enrollFixtureSelection(db, binding, dualPublisherTeamV3);
         for (const [aggregateIndex, commandName, contractVersion, payload] of [
           [1, 'removeTeamMember', 2, { userId: 'bob' }],
           [2, 'setTeamAdmin', 1, { userId: 'alice', admin: true }],
@@ -221,7 +213,7 @@ describe('Whole Actor selection delivery', () => {
             admitAggregateSelection: ({ inputs, binding }) => {
               batches.push(inputs);
               if (attempt === 1) return Effect.fail('lost reply');
-              return Effect.succeed(appliedAssignments({ binding, inputs }));
+              return Effect.succeed(admittedAssignments({ binding, inputs }));
             },
           });
           const [subscriber] = queue.due();
@@ -232,7 +224,7 @@ describe('Whole Actor selection delivery', () => {
               value: 'lost reply',
             });
             yield* store.reopen;
-            yield* enrollAggregateSelectionTx(
+            yield* enrollFixtureSelection(
               store.db,
               binding,
               dualPublisherTeamV3,
@@ -361,7 +353,7 @@ describe('Whole Actor selection delivery', () => {
                 if (isSearch && committed) {
                   return yield* Effect.fail('lost application reply');
                 }
-                return { ...assignment, applied: true };
+                return assignment;
               }),
             ).pipe(
               Effect.provideService(ServiceVersionChains, {
@@ -387,7 +379,7 @@ describe('Whole Actor selection delivery', () => {
             .orderBy(subscriptions.subscriberId)
             .all()
             .map(row => row.acknowledgedIndex);
-        yield* enrollAggregateSelectionTx(db, users, teamV2);
+        yield* enrollFixtureSelection(db, users, teamV2);
         db.update(selections).set({ tip: 41 }).run();
         db.update(subscriptions).set({ enrolledAt: 41 }).run();
         const [usersId] = queue.due();
@@ -407,7 +399,7 @@ describe('Whole Actor selection delivery', () => {
             }),
           )
           .run();
-        yield* enrollAggregateSelectionTx(
+        yield* enrollFixtureSelection(
           db,
           { ...users, serviceName: 'search' },
           teamV2,
@@ -425,10 +417,7 @@ describe('Whole Actor selection delivery', () => {
         yield* Deferred.await(admitted);
         expect(searchRows()).toEqual([]);
         expect(
-          db
-            .select()
-            .from(aggregateSelectionDbConfig.schema.pendingBaselines)
-            .all(),
+          db.select().from(selectionDbConfig.schema.pendingBaselines).all(),
         ).toMatchObject([{ subscriberId: searchId }]);
         db.insert(aggregateVersionRepoDbConfig.schema.materializationHead)
           .values({
@@ -522,8 +511,8 @@ describe('Whole Actor selection delivery', () => {
   it.effect('never substitutes the current Team rows for a lost baseline', () =>
     Effect.gen(function* () {
       const db = yield* openTeam;
-      yield* enrollAggregateSelectionTx(db, users, teamV2);
-      db.delete(aggregateSelectionDbConfig.schema.pendingBaselines).run();
+      yield* enrollFixtureSelection(db, users, teamV2);
+      db.delete(selectionDbConfig.schema.pendingBaselines).run();
       const queue = makeSelectionFanoutQueue({
         db,
         recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
@@ -541,7 +530,6 @@ describe('Whole Actor selection delivery', () => {
   const mismatch = 'selection-acknowledgement-mismatch';
   const baseline = {
     binding: users,
-    applied: true,
     id: 'cmd_initial',
     destinationIndex: 1,
     sourceIndex: 40,
@@ -566,7 +554,12 @@ describe('Whole Actor selection delivery', () => {
       invalid,
     ],
     ['an empty reply', 40, [], invalid],
-    ['an unapplied delta', 40, [first, { ...second, applied: false }], invalid],
+    [
+      'an unexpected application flag',
+      40,
+      [first, { ...second, applied: false }],
+      invalid,
+    ],
     [
       'application on another Service release',
       null,
@@ -637,7 +630,7 @@ describe('Whole Actor selection delivery', () => {
       () =>
         Effect.gen(function* () {
           const db = yield* openTeam;
-          yield* enrollAggregateSelectionTx(db, users, teamV2);
+          yield* enrollFixtureSelection(db, users, teamV2);
           db.update(selections).set({ tip: 44 }).run();
           const before = db
             .update(subscriptions)
@@ -706,28 +699,42 @@ describe('Whole Actor selection delivery', () => {
           actorName: 'memberProfilePublisher',
           namespace: 'memberProfilePublisher',
         };
-        const observed: string[] = [];
+        const observed: { aggregateId: string; input: ISelectionInput }[] = [];
+        const offers: number[][] = [];
         let forge = true;
         const queue = makeSelectionFanoutQueue({
           db,
-          getRelease: () => profileService,
           recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
-          admitServiceSelection: delivery => {
-            const { input, binding } = delivery;
-            observed.push(binding.aggregateId);
-            return Effect.succeed({
-              binding: forge ? { ...binding, aggregateId: 'beacon' } : binding,
-              id: 'cmd_profile',
-              destinationIndex: 1,
-              sourceIndex: input.sourceIndex,
-            });
+          admitServiceSelection: ({ inputs, binding }) => {
+            offers.push(inputs.map(input => input.sourceIndex));
+            observed.push(
+              ...inputs.map(input => ({
+                aggregateId: binding.aggregateId,
+                input,
+              })),
+            );
+            return Effect.succeed(
+              inputs.slice(0, 1).map((input, index) => ({
+                binding: forge
+                  ? { ...binding, aggregateId: 'beacon' }
+                  : binding,
+                id: 'cmd_profile_' + input.sourceIndex,
+                destinationIndex: index + 1,
+                sourceIndex: input.sourceIndex,
+              })),
+            );
           },
         });
         for (const [aggregateId, tip, previousSourceIndex] of [
           ['acme', 42, 40],
           ['beacon', 41, 0],
         ] as const) {
-          yield* enrollServiceSelectionTx(db, { ...binding, aggregateId });
+          yield* enrollFixtureSelection(
+            db,
+            { ...binding, aggregateId },
+            profileService,
+            () => (aggregateId === 'beacon' ? 9 : 0),
+          );
           const { selectionId } = db
             .update(selections)
             .set({ tip })
@@ -748,6 +755,25 @@ describe('Whole Actor selection delivery', () => {
             )
             .run();
         }
+        const acmeSelection = db
+          .update(selections)
+          .set({ tip: 44 })
+          .where(eq(selections.aggregateId, 'acme'))
+          .returning()
+          .get()!;
+        db.insert(pendingChanges)
+          .values(
+            yield* selectionDbConfig.tables.pendingChanges.encodeRow({
+              selectionId: acmeSelection.selectionId,
+              sourceIndex: 44,
+              previousSourceIndex: 42,
+              changes: {
+                upserted: [],
+                deleted: [{ modelName: 'profile', id: 'pro_next' }],
+              },
+            }),
+          )
+          .run();
         const acme = db
           .update(subscriptions)
           .set({ acknowledgedIndex: 40 })
@@ -767,12 +793,19 @@ describe('Whole Actor selection delivery', () => {
 
         forge = false;
         yield* queue.deliver(beaconId!);
+        yield* queue.deliver(beaconId!);
         expect(db.select().from(pendingChanges).all()).toMatchObject([
           { sourceIndex: 42 },
+          { sourceIndex: 44 },
         ]);
         expect(queue.due()).toEqual([acme.subscriberId]);
         yield* queue.deliver(acme.subscriberId);
+        expect(db.select().from(pendingChanges).all()).toMatchObject([
+          { sourceIndex: 44 },
+        ]);
+        yield* queue.deliver(acme.subscriberId);
         expect(db.select().from(pendingChanges).all()).toEqual([]);
+        expect(offers).toEqual([[42, 44], [9], [41], [42, 44], [44]]);
         expect(queue.due()).toEqual([]);
         expect(
           db
@@ -781,21 +814,21 @@ describe('Whole Actor selection delivery', () => {
             .orderBy(subscriptions.aggregateId)
             .all(),
         ).toMatchObject([
-          { aggregateId: 'acme', acknowledgedIndex: 42 },
+          { aggregateId: 'acme', acknowledgedIndex: 44 },
           { aggregateId: 'beacon', acknowledgedIndex: 41 },
         ]);
 
-        // 44 is missing, so 45 cannot be offered. Beacon remains idle at 41.
+        // 45 is missing, so 46 cannot be offered. Beacon remains idle at 41.
         db.update(selections)
-          .set({ tip: 45 })
+          .set({ tip: 46 })
           .where(eq(selections.selectionId, acme.selectionId))
           .run();
         db.insert(pendingChanges)
           .values(
             yield* selectionDbConfig.tables.pendingChanges.encodeRow({
               selectionId: acme.selectionId,
-              sourceIndex: 45,
-              previousSourceIndex: 44,
+              sourceIndex: 46,
+              previousSourceIndex: 45,
               changes: {
                 upserted: [],
                 deleted: [{ modelName: 'profile', id: 'pro_new' }],
@@ -808,16 +841,22 @@ describe('Whole Actor selection delivery', () => {
         expect(Exit.findErrorOption(missing)).toMatchObject({
           value: { code: 'selection-predecessor-mismatch' },
         });
-        expect(observed).toEqual(['acme', 'beacon', 'acme']);
+        const beacon = observed.filter(
+          ({ aggregateId }) => aggregateId === 'beacon',
+        );
+        expect(beacon.map(({ input }) => input)).toMatchObject([
+          { _tag: 'Initial', sourceIndex: 9, changes: { upserted: [] } },
+          { _tag: 'Delta', previousSourceIndex: 9, sourceIndex: 41 },
+        ]);
         expect(
           db
             .select()
             .from(subscriptions)
             .where(eq(subscriptions.aggregateId, 'acme'))
             .get()?.acknowledgedIndex,
-        ).toBe(42);
+        ).toBe(44);
         expect(db.select().from(pendingChanges).all()).toMatchObject([
-          { sourceIndex: 45 },
+          { sourceIndex: 46 },
         ]);
       }),
   );

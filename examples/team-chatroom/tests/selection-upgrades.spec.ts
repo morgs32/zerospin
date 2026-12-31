@@ -21,7 +21,7 @@ import { vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Route the registered Team Chatroom releases through SystemRepo and AggregateVersionRepo. */
 import { subscribeAggregateSelection } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionEnrollment.ts';
-import { aggregateSelectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import type { IAggregateOperations } from '../../../packages/system-worker/src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import { initializeInstanceSelections } from '../../../packages/system-worker/src/SystemRepo/initialize/initializeSelections.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
@@ -33,7 +33,7 @@ import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { appliedAssignments } from './selection/appliedAssignments.ts';
+import { admittedAssignments } from './selection/admittedAssignments.ts';
 import { directoryPublisherV1 } from './selection/directoryPublisherV1.ts';
 import { directorySearchV1 } from './selection/directorySearchV1.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
@@ -82,7 +82,7 @@ function openPublisher(props: {
       makeResourceDbConfig({
         models: release.models,
         subscriptions: release.subscriptions,
-        otherTables: aggregateSelectionDbConfig.tables,
+        otherTables: selectionDbConfig.tables,
       }),
     );
     const { recoveryRegistry } = yield* openSelectionAlarms;
@@ -96,7 +96,7 @@ function openPublisher(props: {
       recoveryRegistry,
       admitAggregateSelection: delivery => {
         baselines.push(delivery);
-        return Effect.succeed(appliedAssignments(delivery));
+        return Effect.succeed(admittedAssignments(delivery));
       },
     });
     const routing: Pick<
@@ -112,6 +112,7 @@ function openPublisher(props: {
             commitWithRecovery: recoveryRegistry.commitWithRecovery,
             activate: async () => {},
             getRelease: () => release,
+            readSourceIndex: () => 0,
             getSystemSpec: () => Effect.succeed(publisher.registered),
           }),
         );

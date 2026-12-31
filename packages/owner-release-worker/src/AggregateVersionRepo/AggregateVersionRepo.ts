@@ -586,6 +586,8 @@ export class AggregateVersionRepo
       subscribeAggregateSelection({
         subscription: props,
         getRelease: () => this.#getRelease(),
+        readSourceIndex: tx =>
+          readAggregateMaterializationHead(tx).aggregateIndex,
         activate: this.activate,
         key: this.key,
         db: this.db,

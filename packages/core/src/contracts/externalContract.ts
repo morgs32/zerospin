@@ -3,6 +3,7 @@ import type { IShape } from '@zerospin/shapes';
 import type { Effect, Schema } from 'effect';
 import { mapValues } from 'es-toolkit';
 
+import { isPrivateSubscriptionCommandName } from '../models/selectionInput.ts';
 import type { IInferCommandPayload } from '../models/types.ts';
 
 import type { IContinuationRelease } from './continuation.ts';
@@ -65,6 +66,7 @@ export function assertOrdinaryContracts(
   mapValues(contracts, (contract, name) => {
     if (
       name !== contract.commandName ||
+      isPrivateSubscriptionCommandName(name) ||
       contract.continues !== undefined ||
       contract.external !== undefined ||
       contract.agentResource !== undefined

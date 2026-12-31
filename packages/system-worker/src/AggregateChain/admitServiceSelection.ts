@@ -1,5 +1,6 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import {
   getServiceSelectionSubscriptions,
   requireDeclaredSelection,
@@ -8,14 +9,17 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import { readSelectionPosition } from '../commandOperations/selectionAssignments.js';
+import {
+  admitSelectionPrefix,
+  readSelectionPosition,
+} from '../commandOperations/selectionAssignments.js';
 import {
   checkSelectionRetry,
   encodeSelectionPayload,
-  matchesServiceSelection,
+  matchesPublisherSelection,
   resolveSelectionCommand,
   type ServiceSelectionAssignmentsSchema,
-  type ServiceSelectionDeliverySchema,
+  type ServiceSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
@@ -26,7 +30,12 @@ import { enrollPinnedAggregatePredecessors } from './enrollAggregateRelease.js';
 import { readAggregateCommand } from './readAggregateCommand.js';
 
 type IAdmission = {
-  delivery: typeof ServiceSelectionDeliverySchema.Type;
+  delivery: Pick<
+    typeof ServiceSelectionBatchSchema.Type,
+    'binding' | 'source'
+  > & {
+    input: ISelectionInput;
+  };
   key: typeof aggregateChainName.keyCodec.Type;
   registered: ISystemSpec;
 };
@@ -58,11 +67,14 @@ export const requireServiceSelection = Effect.fn(
     binding: delivery.binding,
   });
   if ('input' in delivery) {
+    const publisher = registered.services[binding.serviceName];
     const actor =
-      registered.services[binding.serviceName]?.actorVersions[
-        binding.actorName
-      ]?.[binding.actorVersion];
-    if (!matchesServiceSelection(actor, delivery.input)) {
+      publisher?.actorVersions[binding.actorName]?.[binding.actorVersion];
+    if (
+      publisher?.releases[binding.serviceVersion]?.actors[binding.actorName] !==
+        binding.actorVersion ||
+      !matchesPublisherSelection(actor, delivery.input)
+    ) {
       return yield* makeZerospinError('selection-binding-mismatch');
     }
   }
@@ -127,7 +139,7 @@ export const admitServiceSelection = Effect.fn(
     key,
     registered,
   }).pipe(commitWithRecovery);
-  if (retry && delivery.input._tag === 'Delta') {
+  if (retry) {
     const retained = yield* readAggregateCommand({
       db,
       key,
@@ -141,4 +153,20 @@ export const admitServiceSelection = Effect.fn(
     });
   }
   return assignment;
+});
+
+export const admitServiceSelectionBatch = Effect.fn(
+  'AggregateChain.admitServiceSelectionBatch',
+)(function* (
+  props: Omit<Parameters<typeof admitServiceSelection>[0], 'delivery'> & {
+    delivery: typeof ServiceSelectionBatchSchema.Type;
+  },
+) {
+  const {
+    delivery: { source, binding, inputs },
+    ...chain
+  } = props;
+  return yield* admitSelectionPrefix(inputs, input =>
+    admitServiceSelection({ ...chain, delivery: { source, binding, input } }),
+  );
 });

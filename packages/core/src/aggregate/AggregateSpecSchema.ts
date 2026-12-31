@@ -2,7 +2,10 @@ import * as Schema from 'effect/Schema';
 
 import { ContractExtensionsSpecSchema } from '../contracts/ContractSpecSchema.ts';
 import { AuthoredNameSchema } from '../declaration/AuthoredNameSchema.ts';
-import { checkSubscriptionKeys } from '../declaration/checkSubscriptionGrants.ts';
+import {
+  checkSubscriptionKeys,
+  SubscriptionContractsSpecSchema,
+} from '../declaration/checkSubscriptionGrants.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { AggregateApiGrantSchema } from '../system/aggregateApiGrants.ts';
 
@@ -21,6 +24,7 @@ export const AggregateSpecSchema = Schema.Struct({
         serviceVersion: VersionSchema,
         actorName: Schema.NonEmptyString,
         actorVersion: VersionSchema,
+        contracts: SubscriptionContractsSpecSchema,
       }),
     ).check(Schema.makeFilter(checkSubscriptionKeys)),
   ),

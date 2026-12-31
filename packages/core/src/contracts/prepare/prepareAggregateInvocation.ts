@@ -11,6 +11,11 @@ import {
 } from '../make/constructContractRelease.ts';
 import type { IPayloadHistory } from '../payloadHistory.ts';
 import { resolveContractVersion } from '../resolveContractVersion.ts';
+import {
+  hasSubscriptionOrigin,
+  isSubscriptionCommand,
+  subscriptionInvocationError,
+} from '../subscriptionCommand.ts';
 import type {
   IAggregateContractRelease,
   IAggregateEvaluationCommand,
@@ -49,17 +54,24 @@ export function prepareAggregateInvocation<
     if (command.commandName !== contract.commandName) {
       return yield* makeZerospinError('contract-command-name-mismatch');
     }
+    if (hasSubscriptionOrigin(command) && !isSubscriptionCommand(command)) {
+      return yield* makeZerospinError('validate-command-payload-failed');
+    }
+    const invalidSubscription = subscriptionInvocationError(contract, command);
+    if (invalidSubscription !== undefined) return yield* invalidSubscription;
     const source = resolveContractVersion(contract, command.contractVersion);
     if (source === undefined) {
       return yield* makeZerospinError('contract-payload-version-unsupported');
     }
     const adapter = source.version > contract.version ? source : contract;
-    const payload = yield* adaptPayload(adapter, {
-      fromVersion: source.version,
-      toVersion: contract.version,
-      payload: command.payload,
-      history,
-    });
+    const payload = hasSubscriptionOrigin(command)
+      ? command.payload
+      : yield* adaptPayload(adapter, {
+          fromVersion: source.version,
+          toVersion: contract.version,
+          payload: command.payload,
+          history,
+        });
     const invocation = {
       contract,
       command,

@@ -364,7 +364,6 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   expect(await recordedReply('search/acme/Initial/42/replied')).toMatchObject({
     input: { sourceIndex: 42, changes: { upserted: [{ status: 'pending' }] } },
     assignment: {
-      applied: true,
       sourceIndex: 42,
       destinationIndex: 1,
       id: first!.id,

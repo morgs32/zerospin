@@ -52,10 +52,10 @@ import {
   readRecordedPosition,
   serviceCommandProducer,
 } from '../commandOperations/recordedCommandProducer.js';
-import { readServiceSelectionAssignments } from '../commandOperations/selectionAssignments.js';
+import { readSelectionAssignments } from '../commandOperations/selectionAssignments.js';
 import {
   ServiceSelectionAssignmentsSchema,
-  ServiceSelectionDeliverySchema,
+  ServiceSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
 import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
@@ -117,7 +117,7 @@ import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggreg
 import { validateAggregateSubmission } from './admitFromAggregateNode/validateAggregateSubmission.js';
 import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.js';
 import {
-  admitServiceSelection,
+  admitServiceSelectionBatch,
   requireServiceSelection,
 } from './admitServiceSelection.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
@@ -1051,7 +1051,7 @@ export class AggregateChain
   #openServiceSelection(
     delivery:
       | typeof ServiceSelectionAssignmentsSchema.Type
-      | typeof ServiceSelectionDeliverySchema.Type,
+      | typeof ServiceSelectionBatchSchema.Type,
   ) {
     return Effect.gen({ self: this }, function* () {
       const registered = yield* getEmittingSystemSpec({
@@ -1059,7 +1059,14 @@ export class AggregateChain
         aggregateVersion: delivery.binding.aggregateVersion,
       });
       const binding = yield* requireServiceSelection({
-        delivery,
+        delivery:
+          'inputs' in delivery
+            ? {
+                source: delivery.source,
+                binding: delivery.binding,
+                input: delivery.inputs[0]!,
+              }
+            : delivery,
         registered,
         key: this.key,
       });
@@ -1082,7 +1089,7 @@ export class AggregateChain
           }),
         );
         const { binding } = yield* this.#openServiceSelection(request);
-        return readServiceSelectionAssignments({
+        return readSelectionAssignments({
           db: this.db,
           binding,
           through: request.through,
@@ -1091,13 +1098,11 @@ export class AggregateChain
     );
   }
 
-  async admitServiceSelection(
-    props: typeof ServiceSelectionDeliverySchema.Type,
-  ) {
+  async admitServiceSelection(props: typeof ServiceSelectionBatchSchema.Type) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const delivery = yield* Schema.decodeUnknownEffect(
-          ServiceSelectionDeliverySchema,
+          ServiceSelectionBatchSchema,
         )(props, {
           onExcessProperty: 'error',
         }).pipe(
@@ -1109,7 +1114,7 @@ export class AggregateChain
         const { binding, registered } =
           yield* this.#openServiceSelection(delivery);
         yield* this.#releaseWork.admission(binding.aggregateVersion);
-        return yield* admitServiceSelection({
+        return yield* admitServiceSelectionBatch({
           delivery,
           registered,
           key: this.key,

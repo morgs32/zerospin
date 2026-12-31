@@ -14,6 +14,7 @@ import {
   readAdmittedAggregateCommand,
 } from '@zerospin/system-worker/nativeAggregateSystem';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
+import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
@@ -108,13 +109,15 @@ describe('Organization profile history', () => {
             input: {
               _tag: 'Initial',
               sourceIndex: 7,
-              changes: { upserted: [jo, jo], deleted: [] },
+              changes: { upserted: [jo], deleted: [] },
             },
           },
         });
         const admitted = chain.select().from(commands).get();
         assert.isDefined(admitted);
         const db = yield* open;
+        db.run(sql`CREATE TRIGGER refuse_profile BEFORE INSERT ON profile
+          BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: profile.id'); END`);
         const exit = yield* materializeCommandTx(db, {
           key: address,
           aggregateRelease: organization,

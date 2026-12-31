@@ -48,6 +48,7 @@ export type IHarnessOwnerStore = IHarnessStore &
   Readonly<{
     subscriptions: IHarnessSubscription[];
     execution: Semaphore.Semaphore;
+    publication: Semaphore.Semaphore;
     agentProgress: Map<string, { admitted: number; enqueued: number }>;
   }>;
 
@@ -61,7 +62,6 @@ export type IHarnessWork =
       readonly store: IHarnessStore;
       readonly subscription: IHarnessSubscription;
       readonly changes: IActorDelta;
-      destinationId?: ICommand['id'];
     }
   | {
       readonly kind: 'command';

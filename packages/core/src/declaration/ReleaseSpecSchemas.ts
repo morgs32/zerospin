@@ -15,7 +15,10 @@ import { isSelectionField } from '../identity/actorClaimsSchema.ts';
 import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { SelectionDefinitionSchema } from '../models/SelectionDefinitionSchema.ts';
-import { isSelectionCommand } from '../models/selectionInput.ts';
+import {
+  isPrivateSubscriptionCommandName,
+  isSelectionCommand,
+} from '../models/selectionInput.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 import { AuthoredNameSchema } from './AuthoredNameSchema.ts';
@@ -661,6 +664,11 @@ export const ReleaseSpecSchema = Schema.Union([
 ]).check(
   Schema.makeFilter(spec => {
     const release = 'aggregate' in spec ? spec.aggregate : spec.service;
+    const reserved = Object.keys(spec.contracts).find(
+      isPrivateSubscriptionCommandName,
+    );
+    if (reserved !== undefined)
+      return `Subscription reserves command ${reserved}`;
     if (
       Object.keys(release.actors).length !== Object.keys(spec.actors).length
     ) {

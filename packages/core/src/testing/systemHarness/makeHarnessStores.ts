@@ -1,6 +1,7 @@
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Semaphore from 'effect/Semaphore';
+import { isEqual } from 'es-toolkit';
 
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
@@ -22,10 +23,15 @@ import type { ISystemHarnessCommand } from './types.ts';
 
 /** Own one scoped resource database for each exact registered owner/release. */
 export const makeHarnessStores = Effect.fn('makeHarnessStores')(
-  function* (props: { system: ISystem; queue: IQueuedHarnessWork[] }) {
-    const { system, queue } = props;
+  function* (props: {
+    system: ISystem;
+    queue: IQueuedHarnessWork[];
+    indexByChain: ReadonlyMap<string, number>;
+  }) {
+    const { system, queue, indexByChain } = props;
     const spec = makeSystemSpec({ system });
     const stores = new Map<string, IHarnessOwnerStore>();
+    const executionByChain = new Map<string, Semaphore.Semaphore>();
     const acquisition = yield* Semaphore.make(1);
 
     const createStore = (owner: IHarnessOwner) =>
@@ -37,11 +43,16 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
         const db = yield* openHarnessDb(
           makeResourceDbConfig(resolveModels(owner.release)),
         );
+        const chainAddress = JSON.stringify(chain);
+        const execution =
+          executionByChain.get(chainAddress) ?? Semaphore.makeUnsafe(1);
+        executionByChain.set(chainAddress, execution);
         const store: IHarnessOwnerStore = {
           ...owner,
-          chainAddress: JSON.stringify(chain),
+          chainAddress,
           db,
-          execution: Semaphore.makeUnsafe(1),
+          execution,
+          publication: Semaphore.makeUnsafe(1),
           agentProgress: new Map(),
           subscriptions: [],
         };
@@ -107,33 +118,75 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
           const sources = getAggregateSelectionSubscriptions(spec, key).map(
             binding => ({ source: store, binding }),
           );
-          for (const binding of getServiceSelectionSubscriptions(spec, key)) {
-            const source = yield* openService(binding);
-            sources.push({ source, binding });
+          const releases = spec.aggregates[aggregateName]!.releases;
+          const current = releases[aggregateVersion]!;
+          const inherited = new Set(Object.keys(current.subscriptions ?? {}));
+          for (let ancestor = current; inherited.size > 0; ) {
+            for (const name of inherited) {
+              if (
+                !isEqual(
+                  ancestor.subscriptions?.[name],
+                  current.subscriptions?.[name],
+                )
+              ) {
+                inherited.delete(name);
+              }
+            }
+            for (const binding of getServiceSelectionSubscriptions(spec, {
+              ...key,
+              aggregateVersion: ancestor.version,
+            })) {
+              if (!inherited.delete(binding.namespace)) continue;
+              const source = yield* openService(binding);
+              if (
+                !source.subscriptions.some(entry =>
+                  isEqual(entry.binding, binding),
+                )
+              ) {
+                sources.push({ source, binding });
+              }
+            }
+            const previous = ancestor.branchFrom ?? ancestor.rebuildFrom;
+            if (previous === undefined) break;
+            ancestor = releases[previous]!;
           }
 
-          // Enroll only after every initial read succeeds. The harness's
-          // FIFO will apply these inputs before any subsequent deltas.
-          const initial = yield* Effect.forEach(
-            sources,
-            ({ source, binding }) =>
-              readEnrolledSelection({
-                db: source.db,
-                release: source.release,
-                selection: binding,
-              }).pipe(Effect.map(upserted => ({ source, binding, upserted }))),
+          // Publish each baseline and install its delta recipient under the same
+          // permit that covers the publisher's materialization and queue writes.
+          const enroll = Effect.gen(function* () {
+            const initial = yield* Effect.forEach(
+              sources,
+              ({ source, binding }) =>
+                readEnrolledSelection({
+                  db: source.db,
+                  release: source.release,
+                  selection: binding,
+                }).pipe(
+                  Effect.map(upserted => ({
+                    source,
+                    binding,
+                    upserted,
+                    sourceIndex: indexByChain.get(source.chainAddress) ?? 0,
+                  })),
+                ),
+            );
+            for (const { source, binding, upserted, sourceIndex } of initial) {
+              const subscription = { binding, acknowledgedIndex: null };
+              source.subscriptions.push(subscription);
+              queue.push({
+                kind: 'selection',
+                store: source,
+                subscription,
+                sourceIndex,
+                changes: { upserted, deleted: [] },
+              });
+            }
+          });
+          const publishers = new Set(sources.map(({ source }) => source));
+          yield* Array.from(publishers).reduce(
+            (effect, source) => source.publication.withPermits(1)(effect),
+            enroll,
           );
-          for (const { source, binding, upserted } of initial) {
-            const subscription = { binding, acknowledgedIndex: null };
-            source.subscriptions.push(subscription);
-            queue.push({
-              kind: 'selection',
-              store: source,
-              subscription,
-              sourceIndex: 0,
-              changes: { upserted, deleted: [] },
-            });
-          }
           stores.set(id, store);
           return store;
         }),

@@ -1,3 +1,4 @@
+import { Validator, type Schema as JsonSchema } from '@cfworker/json-schema';
 import { isSubscriptionActor } from '@zerospin/core/actor/isSubscriptionActor';
 import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import type { ICommand } from '@zerospin/core/contracts/types';
@@ -7,6 +8,7 @@ import {
   type ISelectionBinding,
 } from '@zerospin/core/models/selectionBinding';
 import {
+  hasDistinctSelectionRows,
   selectionCommandName,
   selectionCommandPayload,
   SelectionInputSchema,
@@ -28,13 +30,12 @@ import { isEqual, mapValues } from 'es-toolkit';
 import { aggregateVersionRepoName } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { serviceVersionRepoName } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 
-export const aggregateSelectionBatchLimit = 16;
-export const AggregateSelectionBatchSchema = Schema.Struct({
-  source: Schema.toType(aggregateVersionRepoName.keyCodec),
+export const selectionBatchLimit = 16;
+const selectionBatch = {
   binding: SelectionBindingSchema,
   inputs: Schema.Array(Schema.toType(SelectionInputSchema)).check(
     Schema.isMinLength(1),
-    Schema.isMaxLength(aggregateSelectionBatchLimit),
+    Schema.isMaxLength(selectionBatchLimit),
     Schema.makeFilter(
       inputs =>
         inputs.length === 1 ||
@@ -46,10 +47,13 @@ export const AggregateSelectionBatchSchema = Schema.Struct({
         ),
     ),
   ),
+};
+export const AggregateSelectionBatchSchema = Schema.Struct({
+  ...selectionBatch,
+  source: Schema.toType(aggregateVersionRepoName.keyCodec),
 });
-export const ServiceSelectionDeliverySchema = Schema.Struct({
-  binding: SelectionBindingSchema,
-  input: Schema.toType(SelectionInputSchema),
+export const ServiceSelectionBatchSchema = Schema.Struct({
+  ...selectionBatch,
   source: Schema.toType(serviceVersionRepoName.keyCodec),
 });
 
@@ -59,7 +63,7 @@ export const AggregateSelectionAssignmentsSchema = Schema.Struct({
   through: SelectionPositionSchema,
 });
 export const ServiceSelectionAssignmentsSchema = Schema.Struct({
-  source: ServiceSelectionDeliverySchema.fields.source,
+  source: ServiceSelectionBatchSchema.fields.source,
   binding: SelectionBindingSchema,
   through: SelectionPositionSchema,
 });
@@ -69,6 +73,7 @@ export const SelectionPayloadSchema = makeCommandPayloadCodec(
 );
 
 const PublisherDate = Schema.Union([Schema.Date, Schema.DateFromString]);
+const isJsonSchemaObject = Schema.is(Schema.JsonObject);
 
 function publisherField(descriptor: IEncodedShape[string]) {
   if (descriptor.kind === PrimitiveKind.Date) {
@@ -77,9 +82,22 @@ function publisherField(descriptor: IEncodedShape[string]) {
     return descriptor.nullable ? Schema.NullOr(PublisherDate) : PublisherDate;
   }
   if (descriptor.kind === PrimitiveKind.Json) {
-    // ServiceChain checks the JSON wire format. Only the consuming release
-    // has the authored codec for the value inside that column.
-    return descriptorToJsonEffectSchema({ ...descriptor, schema: Schema.Json });
+    const { schema, definitions } = descriptor.schema;
+    if (typeof schema !== 'boolean' && !isJsonSchemaObject(schema)) {
+      return Schema.Never;
+    }
+    const root =
+      typeof schema === 'boolean' ? schema : { ...schema, $defs: definitions };
+    // Dereferencing annotates schema nodes. The accepted declaration is shared
+    // by release comparison and every other field validator.
+    const validator = new Validator(
+      structuredClone(root) as JsonSchema | boolean,
+      '2020-12',
+    );
+    const value = Schema.Json.check(
+      Schema.makeFilter(json => validator.validate(json).valid),
+    );
+    return descriptorToJsonEffectSchema({ ...descriptor, schema: value });
   }
   return descriptorToJsonEffectSchema(descriptor);
 }
@@ -101,13 +119,14 @@ function matchesPublisherRow(shape: IEncodedShape, row: unknown) {
   return matches(row);
 }
 
-export function matchesAggregateSelection(
+export function matchesPublisherSelection(
   actor: IActorSpec | undefined,
   input: ISelectionInput,
 ) {
   if (!isSubscriptionActor(actor)) return false;
   const exposed = actor.exposedModels;
   const { upserted, deleted } = input.changes;
+  if (!hasDistinctSelectionRows(upserted, deleted)) return false;
   const selectedModel = ({ modelName, id }: IRef) => {
     const model = exposed[modelName];
     if (!model || !Object.hasOwn(exposed, modelName)) return;
@@ -119,29 +138,6 @@ export function matchesAggregateSelection(
     const model = selectedModel(row);
     if (!model || model.version !== row.version) return false;
     return matchesPublisherRow(model.propertiesShape, row);
-  });
-}
-
-export function matchesServiceSelection(
-  actor: IActorSpec | undefined,
-  input: ISelectionInput,
-) {
-  if (!isSubscriptionActor(actor)) return false;
-  const exposed = actor.exposedModels;
-  const { upserted, deleted } = input.changes;
-  if (!deleted.every(ref => Object.hasOwn(exposed, ref.modelName))) {
-    return false;
-  }
-  return upserted.every(row => {
-    // Service publishers can project a subset of the source fields.
-    const model = exposed[row.modelName];
-    return (
-      Object.hasOwn(exposed, row.modelName) &&
-      model?.version === row.version &&
-      Object.keys(row).every(field =>
-        Object.hasOwn(model.propertiesShape, field),
-      )
-    );
   });
 }
 

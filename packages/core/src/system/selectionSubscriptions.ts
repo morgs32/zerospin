@@ -30,9 +30,11 @@ function newSubscriptions<RELEASE extends IAggregateSpec | IServiceSpec>(
   const subscriptions = release.subscriptions ?? {};
   return Object.keys(subscriptions).flatMap(namespace => {
     const source = subscriptions[namespace];
-    return source && !isEqual(source, previous?.subscriptions?.[namespace])
-      ? [{ ...source, namespace }]
-      : [];
+    if (!source || isEqual(source, previous?.subscriptions?.[namespace])) {
+      return [];
+    }
+    const { contracts: _, ...route } = source;
+    return [{ ...route, namespace }];
   });
 }
 

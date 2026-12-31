@@ -16,6 +16,7 @@ import {
 } from '@zerospin/shapes';
 import { and, asc, desc, eq, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -31,35 +32,30 @@ export const AssignmentSchema = Schema.Struct({
   destinationIndex: Schema.Int.check(Schema.isGreaterThan(0)),
   id: makeAbbreviationIdSchema('cmd'),
 });
-const AppliedAssignmentsSchema = Schema.NonEmptyArray(
-  Schema.Struct({
-    ...AssignmentSchema.fields,
-    applied: Schema.Literal(true),
-  }),
-);
+const AdmittedAssignmentsSchema = Schema.NonEmptyArray(AssignmentSchema);
 
 // Other Service commands may interleave, so destination positions must
 // advance while source positions must match the offered prefix exactly.
-export const validateAppliedSelectionPrefix = Effect.fn(
-  'validateAppliedSelectionPrefix',
+export const validateAdmittedSelectionPrefix = Effect.fn(
+  'validateAdmittedSelectionPrefix',
 )(function* (props: {
   binding: ISelectionBinding;
   inputs: readonly ISelectionInput[];
   reply: unknown;
 }) {
   const { binding, inputs, reply } = props;
-  const applied = yield* Schema.decodeUnknownEffect(AppliedAssignmentsSchema)(
+  const admitted = yield* Schema.decodeUnknownEffect(AdmittedAssignmentsSchema)(
     reply,
     { onExcessProperty: 'error' },
   ).pipe(
     mapParseError({
       code: 'selection-acknowledgement-invalid',
-      prefix: 'Invalid applied selection assignments',
+      prefix: 'Invalid admitted selection assignments',
     }),
   );
   const ids = new Set<string>();
   let previous = 0;
-  for (const [index, assignment] of applied.entries()) {
+  for (const [index, assignment] of admitted.entries()) {
     if (
       !isEqual(assignment.binding, binding) ||
       assignment.sourceIndex !== inputs[index]?.sourceIndex ||
@@ -71,7 +67,7 @@ export const validateAppliedSelectionPrefix = Effect.fn(
     ids.add(assignment.id);
     previous = assignment.destinationIndex;
   }
-  return applied[applied.length - 1]!;
+  return admitted[admitted.length - 1]!;
 });
 
 // Commands own their inputs. This index survives compaction so a retry can
@@ -128,24 +124,7 @@ export function readSelectionAssignments(props: {
     .all();
 }
 
-// A Service source may first deliver its snapshot after catch-up captured
-// its tip. Aggregate sources capture their baseline at enrollment instead.
-export function readServiceSelectionAssignments(
-  props: Parameters<typeof readSelectionAssignments>[0],
-) {
-  const { db, binding, through } = props;
-  const covered = readSelectionAssignments({ db, binding, through });
-  if (covered.length) return covered;
-  return assignments(db)
-    .where(subscriptionWhere(table, binding))
-    .orderBy(asc(sourceIndex))
-    .limit(1)
-    .all();
-}
-
-/** A binding can have only one initial command. ServiceChain checks that
- * retry against the pinned baseline. AggregateChain allows a newer Service
- * snapshot to recover the first assignment. */
+/** Find the original assignment so the admitting Chain can verify the exact retry. */
 export const readSelectionPosition = Effect.fn('readSelectionPosition')(
   function* (props: {
     tx: ITx;
@@ -180,3 +159,42 @@ export const readSelectionPosition = Effect.fn('readSelectionPosition')(
     return undefined;
   },
 );
+
+const batchRefusals = new Set([
+  'selection-binding-mismatch',
+  'selection-initial-conflict',
+  'selection-delta-conflict',
+  'selection-predecessor-mismatch',
+  'aggregate-admission-backlog-full',
+  'service-admission-backlog-full',
+]);
+
+/** Reply with the durable prefix on refusal. A defect leaves the whole offer retryable. */
+export function admitSelectionPrefix<A, E extends object, R>(
+  inputs: readonly ISelectionInput[],
+  admit: (input: ISelectionInput) => Effect.Effect<A, E, R>,
+) {
+  return Effect.gen(function* () {
+    const admitted: A[] = [];
+    for (const input of inputs) {
+      const result = yield* Effect.exit(admit(input));
+      if (Exit.isFailure(result)) {
+        if (
+          admitted.length === 0 ||
+          !result.cause.reasons.every(
+            reason =>
+              reason._tag === 'Fail' &&
+              'code' in reason.error &&
+              typeof reason.error.code === 'string' &&
+              batchRefusals.has(reason.error.code),
+          )
+        ) {
+          return yield* Effect.failCause(result.cause);
+        }
+        break;
+      }
+      admitted.push(result.value);
+    }
+    return admitted;
+  });
+}

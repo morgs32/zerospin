@@ -7,6 +7,7 @@ import type {
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IAggregateSubscriptions } from '../declaration/subscriptions.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
+import type { makeAggregatePublisherSubscriptionContracts } from '../models/makeSubscriptionContracts.ts';
 import type { IAnyModels } from '../models/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 import type { IAggregateApiGrant } from '../system/aggregateApiGrants.ts';
@@ -45,7 +46,13 @@ export type IServiceRelease<
   ORDINARY_EXECUTION extends IOrdinaryExecution = IOrdinaryExecution,
 > = {
   readonly __ordinaryExecution?: ORDINARY_EXECUTION;
-  readonly subscriptions: SUBSCRIPTIONS;
+  readonly subscriptions: {
+    readonly [NAME in keyof SUBSCRIPTIONS]: SUBSCRIPTIONS[NAME] & {
+      readonly contracts: ReturnType<
+        typeof makeAggregatePublisherSubscriptionContracts
+      >;
+    };
+  };
   readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: API;
   readonly extensions: Readonly<EXTENSIONS>;
@@ -63,7 +70,7 @@ export type IServiceRelease<
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
 export type IAnyServiceRelease = {
-  readonly subscriptions: IAggregateSubscriptions;
+  readonly subscriptions: IServiceRelease['subscriptions'];
   readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: IReleaseApi;
   readonly extensions: Readonly<Record<string, IServiceContractExtension>>;

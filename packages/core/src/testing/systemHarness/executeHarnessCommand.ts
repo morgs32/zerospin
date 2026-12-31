@@ -114,7 +114,7 @@ export const resolveHarnessPrincipal = Effect.fn(
     return yield* makeZerospinError('contract-payload-version-unsupported');
   }
   if (
-    isSelectionCommand(command.commandName) !==
+    isSelectionCommand(command.commandName) ||
     (command.kind === 'system' && command.origin === 'selection')
   ) {
     return yield* forbidden();
@@ -139,13 +139,10 @@ export const resolveHarnessPrincipal = Effect.fn(
     }
   } else if (command.kind === 'system') {
     const granted =
-      command.origin === 'selection'
-        ? framework &&
-          store.release.selectionContracts[command.commandName] === contract
-        : Object.hasOwn(store.release.contracts, command.commandName) &&
-          store.release.contracts[command.commandName] === contract &&
-          isTrustedCommandName(command.commandName) &&
-          isOrdinaryContract(contract);
+      Object.hasOwn(store.release.contracts, command.commandName) &&
+      store.release.contracts[command.commandName] === contract &&
+      isTrustedCommandName(command.commandName) &&
+      isOrdinaryContract(contract);
     if (!granted) return yield* forbidden();
   } else if (!framework || contract.continues === undefined) {
     return yield* forbidden();
