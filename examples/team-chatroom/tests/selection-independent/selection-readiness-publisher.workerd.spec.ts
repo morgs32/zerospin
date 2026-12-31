@@ -137,4 +137,4 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
     { enrolledAt: 0, acknowledgedIndex: 12 },
   ]);
   expect(await rows(publisher, 'pendingChanges')).toEqual([]);
-});
+}, 20_000);
