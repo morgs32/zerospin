@@ -13,6 +13,27 @@ The full command runs Vitest in Node, jsdom and Workerd, then the SharedWorker
 host checks and two-tab Standalone sync. Bun.WebView drives headless Chromium.
 A failed check fails the full run.
 
+## Check a change before opening a PR
+
+While iterating, run just the relevant CI Vitest groups:
+
+```sh
+pnpm run check:pr -- aggregate runtime remaining
+```
+
+Use the group names in the table below. Passing group names skips formatting,
+lint and typechecks. Nx still builds the libraries needed by the tests.
+
+Before opening a PR, make sure the changed checkout passes:
+
+```sh
+pnpm run check:pr
+```
+
+This checks formatting, lint and TypeScript (including root test types) and
+runs all seven CI Vitest groups. Browser and platform packaging checks still
+run separately in GitHub CI.
+
 ## Test one package or example
 
 ```sh
