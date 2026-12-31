@@ -9,14 +9,13 @@ import {
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual, pick } from 'es-toolkit';
+import { pick } from 'es-toolkit';
 
 import { getAggregateChain } from '../../AggregateChain/getAggregateChain.js';
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import {
   invalidSelectionEvidence,
   selectionOutcomeError,
-  verifySelectionOnService,
   verifySelectionOutcome,
 } from '../../commandOperations/selectionOutcome.js';
 import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
@@ -93,10 +92,9 @@ export const verifyAggregateSelection = Effect.fn(
   const assignments = yield* Effect.promise(() =>
     chain.getAggregateSelectionAssignments({ source, binding, through }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  const successor =
-    serviceVersion === binding.serviceVersion
-      ? undefined
-      : yield* getServiceVersionRepo({ key: { ...key, serviceVersion } });
+  const repo = yield* getServiceVersionRepo({
+    key: { ...key, serviceVersion },
+  });
   yield* verifySelectionOutcomes({
     through,
     assignments,
@@ -104,33 +102,23 @@ export const verifyAggregateSelection = Effect.fn(
       assignment: IAssignment,
     ) {
       const serviceIndex = assignment.destinationIndex;
-      const command = yield* Effect.promise(() =>
-        chain.executeCommand({ serviceIndex }),
+      yield* Effect.promise(() =>
+        chain.executeCommandsThrough(serviceIndex),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      const original = yield* verifySelectionOnService({
-        binding,
-        assignment,
-        command,
-      });
-      if (!successor) return original;
-
-      // A successor records its own outcome for the same admitted input.
-      // Its successful replay cannot replace a failed original.
-      yield* Effect.promise(() => successor.catchupCommands(serviceIndex)).pipe(
+      yield* Effect.promise(() => repo.catchupCommands(serviceIndex)).pipe(
         Effect.flatMap(readRpcEnvelope),
       );
-      const replay = yield* Effect.promise(() =>
-        successor.readEvaluatedCommand({ serviceIndex }),
+      const command = yield* Effect.promise(() =>
+        repo.readEvaluatedCommand({ serviceIndex }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      const inherited = yield* verifySelectionOnService({
-        binding,
-        assignment,
-        command: replay,
-      });
-      if (!isEqual(inherited, original)) {
+      if (
+        command &&
+        (command.serviceIndex !== serviceIndex ||
+          command.serviceName !== key.serviceName)
+      ) {
         return yield* makeZerospinError('selection-outcome-mismatch');
       }
-      return original;
+      return yield* verifySelectionOutcome({ binding, assignment, command });
     }),
   });
 });
@@ -179,7 +167,6 @@ export const verifyServiceSelection = Effect.fn(
         command &&
         (command.aggregateIndex !== aggregateIndex ||
           command.aggregateName !== key.aggregateName ||
-          command.aggregateVersion !== key.aggregateVersion ||
           command.aggregateId !== key.aggregateId)
       ) {
         return yield* makeZerospinError('selection-outcome-mismatch');
@@ -188,7 +175,6 @@ export const verifyServiceSelection = Effect.fn(
         binding,
         assignment,
         command,
-        contractVersion: binding.aggregateVersion,
       });
     }),
   });

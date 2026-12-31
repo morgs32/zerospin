@@ -137,7 +137,6 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
           contractVersion:
             definition.contracts[decodedCommand.commandName]?.version,
           serviceName: definition.serviceName,
-          kind: 'actor',
           actorName: definition.actorName,
           actorVersion: definition.actorVersion,
           sessionName: definition.sessionName,

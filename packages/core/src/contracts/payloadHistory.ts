@@ -6,6 +6,8 @@ import * as Schema from 'effect/Schema';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../identity/types.ts';
 
+import type { CommandSchema } from './CommandSchema.ts';
+
 export interface IPayloadHistory {
   readonly actorName: string;
   readonly actorVersion: number;
@@ -21,17 +23,11 @@ export interface IPayloadHistory {
 
 /** Read decoded source facts explicitly, without importing an executable Actor into a contract. */
 export function payloadHistory(
-  command: { kind: string; actorName?: string; actorVersion?: number },
+  command: typeof CommandSchema.Type,
   original: Readonly<Record<string, unknown>> | undefined,
 ): IPayloadHistory | undefined {
-  const { kind, actorName, actorVersion } = command;
-  if (
-    kind !== 'actor' ||
-    actorName === undefined ||
-    actorVersion === undefined
-  ) {
-    return;
-  }
+  if (!('actorName' in command)) return;
+  const { actorName, actorVersion } = command;
   return {
     actorName,
     actorVersion,

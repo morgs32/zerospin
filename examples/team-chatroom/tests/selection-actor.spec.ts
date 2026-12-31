@@ -6,7 +6,6 @@ import {
 } from '@zerospin/core/actor/constructActor';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
-import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import {
@@ -152,7 +151,7 @@ describe('Team invitation subscription', () => {
     ).toThrow('Subscribed model teamInvitation is read-only');
   });
 
-  it('keeps selection Actors and generated grants out of the direct and credential APIs', () => {
+  it('keeps selection Actors and private contracts out of the direct and credential APIs', () => {
     const url = 'https://example.org';
     const direct = server.makeSystemApi({ url, secretKey: 'test' });
     const credential = server.makeActorApi({ url });
@@ -163,9 +162,13 @@ describe('Team invitation subscription', () => {
       expect(actors.invitationPublisher).toBeUndefined();
     }
     const service = direct.getServiceApi(usersV1);
-    expect(service).not.toHaveProperty(
-      selectionCommandName('invitationPublisher'),
-    );
+    for (const commandName of [
+      'startSubscription',
+      'applySubscriptionDelta',
+      'endSubscription',
+    ]) {
+      expect(service).not.toHaveProperty(commandName);
+    }
     expect(service.actors).not.toHaveProperty('system');
     expect(credential.getServiceApi(usersV1).actors).not.toHaveProperty(
       'system',
@@ -265,23 +268,23 @@ describe('Team invitation subscription', () => {
     });
     expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
     expect(getAggregateSelectionSubscriptions(spec, key)).toHaveLength(1);
-    expect(spec.services.users?.releases[1]?.contracts).toEqual({
-      importSelection_directoryPublisher: 1,
-    });
+    expect(spec.services.users?.releases[1]?.contracts).toEqual({});
     expect(
       getReleaseDependencies(spec, {
         aggregateName: 'team',
         aggregateVersion: 2,
       }),
-    ).toEqual([
-      {
-        caller: 'directoryPublisher',
-        binding: 'command',
-        release: { serviceName: 'users', serviceVersion: 1 },
-        contractName: 'importSelection_directoryPublisher',
-        contractVersion: 1,
-      },
-    ]);
+    ).toEqual(
+      ['startSubscription', 'applySubscriptionDelta', 'endSubscription'].map(
+        contractName => ({
+          caller: 'directoryPublisher',
+          binding: 'command',
+          release: { serviceName: 'users', serviceVersion: 1 },
+          contractName,
+          contractVersion: 1,
+        }),
+      ),
+    );
     const models = spec.services.users?.releases[1]?.models;
     assert(models);
     Reflect.deleteProperty(models, 'membership');
@@ -421,7 +424,7 @@ describe('Team invitation subscription', () => {
           family: 'service',
           destinationName: 'users',
           destinationVersion: 1,
-          contractName: selectionCommandName('invitationPublisher'),
+          contractName: 'startSubscription',
           contractVersion: 1,
           payloadJsonSchema: {},
         },

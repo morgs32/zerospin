@@ -197,9 +197,10 @@ the selected models and grants. It cannot prove continuing membership.
    claims. `AggregateVersionRepo.authorizeAggregateSession` validates the lock,
    checks access and runs any initializer before `openSession` issues
    `AggregateSessionApi`.
-2. `AggregateSessionApi.getSnapshot` checks again before opening
-   `AggregateActorVersionRepo`. This prevents a retained capability from
-   enrolling a user after removal. The addressed `AggregateVersionRepo`
+2. `AggregateSessionApi.getSnapshot` checks access again before reading.
+   Without a Node, it reads the owner selection without opening
+   `AggregateActorVersionRepo`. With a Node, the check prevents a retained
+   capability from enrolling a user after removal. The addressed `AggregateVersionRepo`
    first catches up through a fixed finalized position. The snapshot must
    reach at least that materialized index. A lagging projection reports
    `actor-initializing`. For a protected snapshot with a `nodeId`,

@@ -42,8 +42,7 @@ const reservation = await Effect.runPromise(
     });
     yield* harness.push({
       id: 'cmd_reserve_one',
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       serviceName: promotionServiceReleaseV1.name,
       serviceVersion: promotionServiceReleaseV1.version,
       commandName: 'reservePromotion',
@@ -82,13 +81,13 @@ command and external operations become runnable only after the model transaction
 commits. Supply a stable `id` for the occurrence. These local executions do not
 retain Chain history or prove distributed admission and duplicate recovery.
 
-A System command requires an exact `release.contracts` grant. Session commands
+A trusted direct command requires an exact `release.contracts` grant. Session commands
 carry `actorName`, `actorVersion`, captured `claims`, `nodeId`, `sessionName` and
 `pushIndex`. The harness validates the Actor grant, runs Actor guards and
 scopes reads to the Actor’s selected rows and exposed columns. Exercise
 external continuations through emitted work and `flush()`.
 
-To test Agent admission directly, call `harness.push()` with `kind: 'agent'`,
+To test Agent admission directly, call `harness.push()` with `origin: 'scheduled'`,
 the owner name and version, the Aggregate ID when applicable, `agentName`,
 `agentVersion`, a stable
 command `id`, the scheduled `commandName` and `contractVersion`, and

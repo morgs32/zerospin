@@ -49,7 +49,7 @@ export const aggregateChainDbConfig = makeDbConfig({
         ...commandProvenanceShape,
         payload: primitives.text(),
         contractVersion: primitives.integer(),
-        aggregateVersion: primitives.integer(),
+        aggregateVersion: primitives.integer({ nullable: true }),
         aggregateIndex: primitives.integer({ primaryKey: true }),
         outcome: primitives.json({
           schema: CommandOutcomeSchema,
@@ -59,7 +59,7 @@ export const aggregateChainDbConfig = makeDbConfig({
       indexes: [
         {
           name: 'commands_continuation_position',
-          columns: ['kind', 'origin', 'sourceIndex', 'operationIndex'],
+          columns: ['origin', 'sourceIndex', 'operationIndex'],
         },
         {
           name: 'commands_node',

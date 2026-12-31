@@ -198,8 +198,9 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     .where(eq(subscriptions.subscriberId, subscriberId))
     .run();
 
-  // A subscriber awaiting its first reply may need every change after enrollment.
-  // Retiring the covered prefix and advancing the cursor must commit together.
+  // Discard changes only through the slowest destination's durable admission.
+  // A subscriber awaiting its baseline still needs every change after enrollment.
+  // Committing deletion without the cursor would strand it on a missing link.
   const through = tx
     .select({
       index: sql<number>`min(coalesce(${subscriptions.acknowledgedIndex}, ${subscriptions.enrolledAt}))`,

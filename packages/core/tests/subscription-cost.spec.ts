@@ -366,7 +366,6 @@ describe('Subscription cost', () => {
             pushIndex: null,
             sessionId,
             sessionIndex,
-            kind: 'actor',
             commandName: 'record',
             contractVersion: 1,
             claims,

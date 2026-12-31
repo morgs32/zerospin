@@ -356,10 +356,11 @@ describe('Subscription upgrades', () => {
     const releases = makeSystemSpec({ system }).services.users?.releases;
     expect(releases?.[1]?.trustedContracts).toEqual({ saveProfile: 1 });
     expect(releases?.[2]?.trustedContracts).toEqual({ saveProfile: 1 });
-    expect(releases?.[2]?.contracts).toMatchObject({
-      saveProfile: 1,
-      importSelection_directoryPublisher: 2,
-    });
+    expect(releases?.[2]?.contracts).toEqual({ saveProfile: 1 });
+    expect(
+      releases?.[2]?.subscriptions?.directoryPublisher?.contracts
+        .startSubscription.version,
+    ).toBe(1);
   });
 
   it('keeps authored grants when removing the initial subscription', () => {
@@ -391,20 +392,24 @@ describe('Subscription upgrades', () => {
     expect(releases?.[2]?.trustedContracts).toEqual({ saveProfile: 1 });
   });
 
-  it('rejects an orphaned selection command in a portable System', () => {
+  it('rejects a portable subscription missing a private contract', () => {
     const system = makeSystem({
       name: 'chatroom',
       aggregates: { team: { releases: { 2: directoryTeamV2 } } },
       services: { search: { releases: { 1: directorySearchV1 } } },
     });
     const spec = makeSystemSpec({ system });
-    Reflect.deleteProperty(spec.services.search!.releases[1]!, 'subscriptions');
+    Reflect.deleteProperty(
+      spec.services.search!.releases[1]!.subscriptions!.directoryPublisher!
+        .contracts,
+      'endSubscription',
+    );
     expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-      'Missing subscription for importSelection_directoryPublisher',
+      'endSubscription',
     );
   });
 
-  it('makes a restored subscription a new subscriber, even for the same source', () => {
+  it('restores private contracts on a later release without adding authored grants', () => {
     const removed = upgradeService({
       rebuildFrom: directorySearchV1,
       version: 2,
@@ -429,8 +434,16 @@ describe('Subscription upgrades', () => {
       },
     });
     const releases = makeSystemSpec({ system }).services.search?.releases;
-    expect(releases?.[1]?.contracts.importSelection_directoryPublisher).toBe(1);
+    expect(releases?.[1]?.contracts).toEqual({});
+    expect(
+      releases?.[1]?.subscriptions?.directoryPublisher?.contracts
+        .startSubscription.version,
+    ).toBe(1);
     expect(releases?.[2]?.subscriptions).toBeUndefined();
-    expect(releases?.[3]?.contracts.importSelection_directoryPublisher).toBe(3);
+    expect(releases?.[3]?.contracts).toEqual({});
+    expect(
+      releases?.[3]?.subscriptions?.directoryPublisher?.contracts
+        .startSubscription.version,
+    ).toBe(1);
   });
 });

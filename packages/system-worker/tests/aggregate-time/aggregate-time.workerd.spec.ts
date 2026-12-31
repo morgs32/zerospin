@@ -182,8 +182,7 @@ const unsupported = {
   failure: { code: 'aggregate-contract-unsupported' },
 };
 const accountInput = {
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   aggregateName: 'account',
   aggregateVersion: 1,
   contractVersion: 1,
@@ -192,8 +191,6 @@ const accountInput = {
 
 const reservationInput = {
   ...accountInput,
-  kind: 'actor',
-  origin: 'direct',
   actorName: 'reservationManager',
   actorVersion: 1,
   claims: { identity: { userId: 'manager' }, claims: {} },
@@ -255,7 +252,7 @@ testSystem(
     const [committed] = await Effect.runPromise(
       readRpcEnvelope(await originalRepo.deliverCommands([admitted])),
     );
-    assert(committed);
+    assert(committed?.origin === 'direct');
     expect(head).toMatchObject([
       { aggregateIndex, dispositionChainHash: committed.dispositionChainHash },
     ]);
@@ -297,6 +294,7 @@ testSystem(
     const replayed = await Effect.runPromise(
       readRpcEnvelope(await receivingRepo.readEvaluatedCommand(position)),
     );
+    assert(replayed.origin === 'direct');
     expect(replayed).toMatchObject({
       ...pending,
       outcome: {
@@ -331,6 +329,7 @@ testSystem(
     const rebuilt = await Effect.runPromise(
       readRpcEnvelope(await rebuiltRepo.readEvaluatedCommand(position)),
     );
+    assert(rebuilt.origin === 'direct');
     expect(rebuilt).toMatchObject({
       ...pending,
       outcome: {
@@ -784,8 +783,7 @@ testV3(
           aggregateName: 'account',
           aggregateVersion: 3,
           aggregateIndex: 1,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           outcome: null,
         };
         const applied = await config.managedRuntime.runPromise(
@@ -911,8 +909,7 @@ testV6('decodes source JSON once during server materialization', async () => {
           aggregateName: 'account',
           aggregateVersion: 6,
           aggregateIndex: 1,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           outcome: null,
         },
         aggregateRelease: accountReleases[6],
@@ -942,10 +939,10 @@ testV2.each([
   [{ aggregateIndex: 1.5 }, 'aggregate-execution-gap', fresh],
   [{ aggregateIndex: 2 }, 'aggregate-execution-gap', fresh],
   [{ contractVersion: 0 }, 'aggregate-admitted-input-invalid', fresh],
+  [{ actorVersion: 1 }, 'aggregate-admitted-input-invalid', fresh],
   [
     {
-      kind: 'continuation',
-      origin: 'external',
+      origin: 'continuation',
       sourceIndex: 1,
       operationIndex: 0,
     },

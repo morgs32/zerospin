@@ -52,9 +52,7 @@ const work = {
   contractVersion: 1,
   serviceName: 'reservations',
   serviceVersion: 1,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
 } as const;
 
 beforeEach(async () => {
@@ -147,7 +145,7 @@ it('rolls back a failed output insert and recovers the same command before and a
   const { result } = await subscriber.receive([command]);
   assert(result._tag === 'Success');
   const [evaluated] = result.success;
-  assert.isDefined(evaluated);
+  assert(evaluated?.origin === 'direct');
   expect(evaluated).toMatchObject({
     ...command,
     outcome: { _tag: 'Success' },
@@ -227,7 +225,7 @@ it('retains noop and extension refusal without effects and restores both positio
     const { result } = await subscriber.receive([command]);
     assert(result._tag === 'Success');
     const [output] = result.success;
-    assert.isDefined(output);
+    assert(output?.origin === 'direct');
     evaluated.push(output);
     const { serviceIndex } = command;
     const retained = await source.getServiceCommand({ serviceIndex });

@@ -30,10 +30,7 @@ import {
 } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
-import {
-  isPrivateSubscriptionCommandName,
-  selectionCommandName,
-} from '../models/selectionInput.ts';
+import { isPrivateSubscriptionCommandName } from '../models/selectionInput.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 const modelVersions = Schema.Record(
@@ -352,13 +349,7 @@ function validateOwner(
       const { contractName, contractVersion } = operation;
       const contract =
         destination?.contractVersions[contractName]?.[contractVersion];
-      if (
-        binding &&
-        'subscriptions' in binding &&
-        Object.keys(binding.subscriptions ?? {}).some(
-          actorName => selectionCommandName(actorName) === contractName,
-        )
-      ) {
+      if (isPrivateSubscriptionCommandName(contractName)) {
         reject('Command operations cannot invoke a subscription');
       }
       if (
@@ -638,12 +629,11 @@ function checkReleaseSupportTransition(owner: IOwner, release: IRelease) {
 function matchesSubscription(props: {
   consumer: IRelease;
   owner: IOwner;
-  name: string;
   source: NonNullable<IRelease['subscriptions']>[string];
   provider: IOwner | undefined;
   version: number;
 }) {
-  const { consumer, owner, name, source, provider, version } = props;
+  const { consumer, owner, source, provider, version } = props;
   const { actorName, actorVersion } = source;
   const release = provider?.releases[version];
   const actor = provider?.actorVersions[actorName]?.[actorVersion];
@@ -651,17 +641,6 @@ function matchesSubscription(props: {
     release?.actors[actorName] !== actorVersion ||
     !isSubscriptionActor(actor)
   ) {
-    return false;
-  }
-  const command = selectionCommandName(name);
-  const predecessor = consumer.branchFrom ?? consumer.rebuildFrom;
-  const previous =
-    predecessor === undefined ? undefined : owner.releases[predecessor];
-  const expected =
-    previous && isEqual(previous.subscriptions?.[name], source)
-      ? previous.contracts[command]
-      : consumer.version;
-  if (expected === undefined || consumer.contracts[command] !== expected) {
     return false;
   }
   const grant = source.contracts.startSubscription;
@@ -696,7 +675,6 @@ function validateReferences(spec: typeof bodySchema.Type) {
           !matchesSubscription({
             consumer: release,
             owner,
-            name,
             source,
             provider: spec.services[source.serviceName],
             version: source.serviceVersion,
@@ -744,7 +722,6 @@ function validateReferences(spec: typeof bodySchema.Type) {
           !matchesSubscription({
             consumer: release,
             owner,
-            name,
             source,
             provider: spec.aggregates[source.aggregateName],
             version: source.aggregateVersion,

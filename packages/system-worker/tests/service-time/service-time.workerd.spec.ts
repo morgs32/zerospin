@@ -109,8 +109,7 @@ it('replays reservations at their original time but refuses new ones at expiry',
     payload: JSON.stringify({ reservationId: 'rsv_before', expiresAt }),
     serviceName: 'reservations',
     serviceVersion: 1,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
   };
   const { result: first } = await source.admitDirectCommand({ command });
   if (first._tag === 'Failure') expect.fail(JSON.stringify(first));
@@ -180,9 +179,7 @@ const clockInput = {
   commandName: 'observeTime',
   serviceName: 'reservations',
   serviceIndex: 1,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
   payload: '{}',
 } as const;
 const fresh = { mode: 'original' } as const;
@@ -195,10 +192,10 @@ testReplayClock.each([
   [{ serviceIndex: 1.5 }, 'service-execution-gap', fresh],
   [{ serviceIndex: 2 }, 'service-execution-gap', fresh],
   [{ contractVersion: 0 }, 'service-input-invalid', fresh],
+  [{ actorVersion: 1 }, 'service-input-invalid', fresh],
   [
     {
-      kind: 'continuation',
-      origin: 'external',
+      origin: 'continuation',
       sourceIndex: 1,
       operationIndex: 0,
     },

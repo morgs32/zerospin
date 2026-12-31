@@ -1,6 +1,6 @@
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 
-import { reservationV1 } from '../../declarations/models/reservationV1.ts';
+import { reservationV1 } from '../../../../packages/system-worker/tests/declarations/models/reservationV1.ts';
 
 import { expireAggregateReservationV1 } from './expireAggregateReservationV1.ts';
 

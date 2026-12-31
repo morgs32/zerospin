@@ -140,9 +140,7 @@ const bob = {
   },
 };
 const reservationChange = {
-  kind: 'system',
-  origin: 'system',
-
+  origin: 'direct',
   aggregateName: 'account',
   aggregateId: key.aggregateId,
   aggregateVersion: 1,

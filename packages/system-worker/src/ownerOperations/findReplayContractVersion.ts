@@ -15,7 +15,7 @@ export function findReplayContractVersion(
 ) {
   const { commandName } = command;
   let version: number | undefined;
-  if (command.kind === 'actor') {
+  if ('actorName' in command) {
     const actorVersion = release.actors[command.actorName];
     if (actorVersion === undefined) return null;
     const actor = owner.actorVersions[command.actorName]?.[actorVersion];

@@ -183,9 +183,11 @@ not force another owner execution or catch-up.
 For a Node, `getResolvedThrough` checks every private resolution through
 that boundary against the Actor, Session and full verified identity. The pushes must
 form a consecutive prefix from one, with no duplicates. That prefix gives
-`resolvedThrough`. A snapshot without a Node has zero private progress.
-Before enrollment and again after capturing this exact snapshot,
-`AggregateSessionApi` checks [current Actor access](/handbook/actors-and-authorization#open-and-resume-a-protected-session).
+`resolvedThrough`. Without a Node, the addressed `AggregateVersionRepo` or
+`ServiceVersionRepo` reads the selected resources and checkpoint directly.
+This gives zero private progress and does not enroll an Actor feed.
+The Session API checks [current Actor access](/handbook/actors-and-authorization#open-and-resume-a-protected-session)
+before and after either snapshot.
 The first imported checkpoint is shared across devices. An earlier public
 cursor fails even when the second device has a new producer ID.
 

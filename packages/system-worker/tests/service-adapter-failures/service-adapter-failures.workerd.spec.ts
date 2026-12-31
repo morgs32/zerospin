@@ -71,8 +71,7 @@ const reservationInput = {
 } as const;
 const command = {
   id: 'cmd_replay',
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   commandName: 'createReservation',
   contractVersion: 1,
   payload: JSON.stringify(reservationInput),
@@ -86,7 +85,6 @@ const command = {
   },
 } as const satisfies IServiceCommandOccurrence;
 const actor = {
-  kind: 'actor',
   origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
@@ -123,7 +121,7 @@ it.each([
   [
     'missing local contract',
     {
-      kind: 'agent',
+      origin: 'scheduled',
       agentName: 'expiry',
       agentVersion: 1,
       pushIndex: 1,
@@ -282,8 +280,7 @@ it.each([
     {
       ...observation,
       serviceIndex: 1,
-      kind: 'continuation',
-      origin: 'external',
+      origin: 'continuation',
       sourceIndex: 1,
       operationIndex: 0,
     },
@@ -367,8 +364,7 @@ it('rejects a fabricated command refusal in an external continuation without adv
           row: {
             ...command,
             ...observation,
-            kind: 'continuation',
-            origin: 'external',
+            origin: 'continuation',
             id: 'cmd_child',
             serviceIndex: 2,
             sourceIndex: 1,

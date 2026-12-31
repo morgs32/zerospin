@@ -114,8 +114,7 @@ export const systemHarnessExamples = Effect.gen(function* () {
     ...marketplace,
     id: 'cmd_reserve',
     contractVersion: 1,
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     commandName: 'reservePromotion',
     payload: { ...selection, userId: 'user_one' },
   } as const);

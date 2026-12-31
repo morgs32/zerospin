@@ -53,7 +53,7 @@ export type IHarnessOwnerStore = IHarnessStore &
   }>;
 
 export type IHarnessContinuation = IEncodedCommand<
-  Extract<typeof CommandSchema.Type, { kind: 'continuation' }>
+  Extract<typeof CommandSchema.Type, { origin: 'continuation' }>
 >;
 
 export type IHarnessWork =
@@ -61,7 +61,9 @@ export type IHarnessWork =
       readonly kind: 'selection';
       readonly store: IHarnessStore;
       readonly subscription: IHarnessSubscription;
-      readonly changes: IActorDelta;
+      readonly delivery:
+        | { readonly _tag: 'Changes'; readonly changes: IActorDelta }
+        | { readonly _tag: 'End' };
     }
   | {
       readonly kind: 'command';
@@ -84,7 +86,7 @@ export type IQueuedHarnessWork =
   | {
       readonly kind: 'agent';
       readonly command: ICommandAdmissionInput<
-        Extract<ISystemHarnessCommand, { kind: 'agent' }>
+        Extract<ISystemHarnessCommand, { origin: 'scheduled' }>
       >;
       id?: ICommand['id'];
     };

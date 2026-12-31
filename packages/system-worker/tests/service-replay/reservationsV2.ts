@@ -21,7 +21,7 @@ export function observeExtensionInput(
   const { commandId, payload } = input;
   extensionInputs.push({
     commandId,
-    hasCaller: 'kind' in input || 'claims' in input,
+    hasCaller: 'origin' in input || 'claims' in input,
     payload,
     hasNestedCommand: 'command' in input,
   });

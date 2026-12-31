@@ -7,18 +7,20 @@ import { nativeSqliteFile } from '../../../packages/native/tests/nativeSqliteFil
 import { system } from './system.ts';
 
 it.each([
-  { when: 'before preflight', opens: [true] },
-  { when: 'before writable open', opens: [true, false] },
+  { version: 0, when: 'before preflight', opens: [true] },
+  { version: 1, when: 'before preflight', opens: [true] },
+  { version: 0, when: 'before writable open', opens: [true, false] },
+  { version: 1, when: 'before writable open', opens: [true, false] },
 ])(
-  'rejects unversioned Native System history $when with no registered Chains',
-  async ({ when, opens }) => {
+  'rejects Native System history version $version $when with no registered Chains',
+  async ({ version, when, opens }) => {
     const catalog = await nativeSqliteFile();
     const { db, sqlite3 } = catalog;
     const opensObserved: boolean[] = [];
     let exists = false;
     let before: Uint8Array | undefined;
-    const loseMarker = () => {
-      sqlite3.exec(db, 'PRAGMA user_version = 0');
+    const replaceMarker = () => {
+      sqlite3.exec(db, `PRAGMA user_version = ${version}`);
       before = sqlite3.serialize(db, 'main');
     };
     onTestFinished(() => {
@@ -41,7 +43,7 @@ it.each([
             return exists;
           case 'open':
             opensObserved.push(request.readOnly);
-            if (exists && !request.readOnly) loseMarker();
+            if (exists && !request.readOnly) replaceMarker();
             exists = true;
             return db;
           case 'close':
@@ -74,7 +76,7 @@ it.each([
     first.initialize({ systemId: 'sys_native', requireExistingStorage: false });
     first.dispose();
 
-    if (when === 'before preflight') loseMarker();
+    if (when === 'before preflight') replaceMarker();
     opensObserved.length = 0;
     const candidate = createNativeSystem(system);
     expect(() =>
@@ -82,7 +84,7 @@ it.each([
         systemId: 'sys_native',
         requireExistingStorage: true,
       }),
-    ).toThrow('Native System command outcome storage is incompatible');
+    ).toThrow('Native System command storage is incompatible');
     expect(opensObserved).toEqual(opens);
     expect(sqlite3.serialize(db, 'main')).toEqual(before);
   },

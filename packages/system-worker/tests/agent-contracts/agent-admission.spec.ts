@@ -82,8 +82,7 @@ describe('AggregateChain scheduled command admission', () => {
           key,
           command: {
             ...input,
-            kind: 'system',
-            origin: 'system',
+            origin: 'direct',
           },
           systemSpec: spec,
         }),
@@ -105,7 +104,6 @@ describe('AggregateChain scheduled command admission', () => {
       const command = {
         ...input,
         ...producer,
-        kind: 'agent',
         payload: '{"resourceId":"arv_one"}',
       } as const;
       const refusal = yield* Effect.exit(
@@ -131,7 +129,7 @@ describe('AggregateChain scheduled command admission', () => {
     () =>
       Effect.gen(function* () {
         const db = yield* openChain;
-        const command = { ...input, ...producer, kind: 'agent' } as const;
+        const command = { ...input, ...producer } as const;
         expect(
           yield* admitAggregateAgentCommandTx(
             db,
@@ -169,7 +167,7 @@ describe('AggregateChain scheduled command admission', () => {
         const rows = db.select().from(commands).all();
         expect(rows).toMatchObject([{ ...producer, payload, pushIndex: 1 }]);
         const admitted = readAdmittedAggregateCommand(rows[0]!, key);
-        if (admitted.kind !== 'agent') {
+        if (admitted.origin !== 'scheduled') {
           throw new Error('Expected an admitted Agent command');
         }
         const decoded = yield* decodeAndAdaptPayload(
@@ -228,8 +226,7 @@ describe('ServiceChain scheduled command admission', () => {
             key,
             command: {
               ...input,
-              kind: 'system',
-              origin: 'system',
+              origin: 'direct',
             },
           },
           spec,
@@ -312,7 +309,6 @@ describe('ServiceChain scheduled command admission', () => {
         const command = {
           ...input,
           ...producer,
-          kind: 'agent',
           ...change,
         } as const;
         const refused = yield* Effect.exit(
@@ -339,7 +335,7 @@ describe('ServiceChain scheduled command admission', () => {
       Effect.gen(function* () {
         const db = yield* openHarnessDb(serviceChainDbConfig);
         yield* transitionAgentNodeProducerTx(db, producer, 'activate');
-        const command = { ...input, ...producer, kind: 'agent' } as const;
+        const command = { ...input, ...producer } as const;
         const submission = { key, source, command, pushIndex: 1 };
         expect(yield* admitServiceAgentCommandTx(db, submission, spec)).toEqual(
           {

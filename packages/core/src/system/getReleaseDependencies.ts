@@ -2,7 +2,6 @@ import { mapValues } from 'es-toolkit';
 
 import type { IContractSpec } from '../contracts/types.ts';
 import { getFreshOperationContractNames } from '../declaration/ReleaseSpecSchemas.ts';
-import { selectionCommandName } from '../models/selectionInput.ts';
 
 import type { IOwnerRelease } from './ownerReleaseDeployment.ts';
 import {
@@ -63,7 +62,7 @@ export function getReleaseDependencies(
       });
     }
   }
-  // Each subscribed Actor can emit one command, even if no delta is pending today.
+  // Retain every declared delivery dependency, including an inactive subscription.
   const subscribers =
     'aggregateName' in source
       ? getAggregateSelectionConsumers(spec, source).map(
@@ -80,14 +79,19 @@ export function getReleaseDependencies(
         );
   for (const { actorName, release } of subscribers) {
     const { declared: consumer } = getDeclaredOwnerRelease(spec, release);
-    const contractName = selectionCommandName(actorName);
-    dependencies.push({
-      caller: actorName,
-      binding: 'command',
-      release,
-      contractName,
-      contractVersion: consumer.contracts[contractName]!,
-    });
+    const subscription = consumer.subscriptions?.[actorName];
+    if (!subscription) {
+      throw new Error('Unregistered subscription in SystemSpec');
+    }
+    for (const contract of Object.values(subscription.contracts)) {
+      dependencies.push({
+        caller: actorName,
+        binding: 'command',
+        release,
+        contractName: contract.commandName,
+        contractVersion: contract.version,
+      });
+    }
   }
   const actors = Object.values(
     mapValues(

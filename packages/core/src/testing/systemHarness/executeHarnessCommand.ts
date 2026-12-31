@@ -37,7 +37,6 @@ import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
 import { makeSelectedResourceDelta } from '../../models/reads/makeSelectedResourceDelta.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
-import { isSelectionCommand } from '../../models/selectionInput.ts';
 import { resolveModels } from '../../models/selectionModels.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import type { ISystem } from '../../system/types.ts';
@@ -60,7 +59,7 @@ export const resolveHarnessPrincipal = Effect.fn(
   const forbidden = () =>
     makeZerospinError({
       code: 'system-harness-command-forbidden',
-      message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
+      message: `No ${command.origin} grant for ${command.commandName}@${command.contractVersion}`,
     });
   if (isAuthenticatedActorCommand(command)) {
     const { actor, contract, claimsSchema } = yield* resolveActorAdmission({
@@ -113,13 +112,7 @@ export const resolveHarnessPrincipal = Effect.fn(
   if (contract.version !== command.contractVersion) {
     return yield* makeZerospinError('contract-payload-version-unsupported');
   }
-  if (
-    isSelectionCommand(command.commandName) ||
-    (command.kind === 'system' && command.origin === 'selection')
-  ) {
-    return yield* forbidden();
-  }
-  if (command.kind === 'agent') {
+  if (command.origin === 'scheduled') {
     const agent =
       store.kind === 'aggregate'
         ? system.aggregates[store.release.name]?.agents?.[command.agentName]
@@ -137,7 +130,7 @@ export const resolveHarnessPrincipal = Effect.fn(
     ) {
       return yield* forbidden();
     }
-  } else if (command.kind === 'system') {
+  } else if (command.origin === 'direct' || command.origin === 'operation') {
     const granted =
       Object.hasOwn(store.release.contracts, command.commandName) &&
       store.release.contracts[command.commandName] === contract &&
@@ -343,7 +336,12 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   for (const { subscription, read, before } of graphs) {
     const changes = makeSelectedResourceDelta({ before, after: yield* read });
     if (changes.upserted.length || changes.deleted.length) {
-      work.push({ kind: 'selection', store, subscription, changes });
+      work.push({
+        kind: 'selection',
+        store,
+        subscription,
+        delivery: { _tag: 'Changes', changes },
+      });
     }
   }
   return {

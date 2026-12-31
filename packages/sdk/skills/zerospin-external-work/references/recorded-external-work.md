@@ -222,7 +222,7 @@ version and completed ordinary contract without actor claims. System constructio
 and original preparation require the same owner definition on the completed
 release and the same contract object in `release.contracts`.
 Aggregate destinations require `aggregateId` in addition to payload.
-The destination Chain records `kind: 'system'`, `origin: 'recorded'` and the
+The destination Chain records `origin: 'operation'` and the
 source operation position. Source Actor claims stay with the source. The source transaction freezes the
 destination, release, contract and encoded payload with its model changes
 and `outcome`. The receiving Chain assigns

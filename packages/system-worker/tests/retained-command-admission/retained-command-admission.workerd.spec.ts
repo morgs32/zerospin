@@ -100,7 +100,7 @@ it('AggregateChain refuses System use of an Actor-only command without admitting
   };
   const diagnostic = 'command-admission-grant-invalid';
   const direct = await chain.admitDirectCommand({
-    command: { ...command, kind: 'system', origin: 'system' },
+    command: { ...command, origin: 'direct' },
   });
   expect(direct.result).toMatchObject({
     _tag: 'Failure',
@@ -139,7 +139,7 @@ it('ServiceChain refuses System use of an external implementation without admitt
   };
   const diagnostic = 'command-admission-grant-invalid';
   const direct = await chain.admitDirectCommand({
-    command: { ...command, kind: 'system', origin: 'system' },
+    command: { ...command, origin: 'direct' },
   });
   expect(direct.result).toMatchObject({
     _tag: 'Failure',
@@ -177,8 +177,7 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
   const command = {
     ...release,
     aggregateId,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'observeTime',
     contractVersion: 1,
     payload: '{}',
@@ -219,8 +218,7 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
         id,
         ...delivery.command,
         aggregateIndex: 2,
-        kind: 'system',
-        origin: 'recorded',
+        origin: 'operation',
         operationIndex: 0,
         outcome: succeeded,
       },
@@ -257,8 +255,7 @@ it('executes fresh Service work and its external continuation on the omitted rel
   const chain = env.SERVICE_CHAIN.getByName(`sc_${systemId}/reservations`);
   const command = {
     ...release,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'performReservationWork',
     contractVersion: 1,
     payload: JSON.stringify({
@@ -283,8 +280,7 @@ it('executes fresh Service work and its external continuation on the omitted rel
       _tag: 'Success',
       success: {
         commandName: 'recordReservationObservation',
-        kind: 'continuation',
-        origin: 'external',
+        origin: 'continuation',
         serviceIndex: 2,
         sourceIndex: 1,
         operationIndex: expect.any(Number),

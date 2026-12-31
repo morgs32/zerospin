@@ -318,7 +318,6 @@ const original = {
   nodeId: null,
   nodeIndex: null,
   pushIndex: null,
-  kind: 'actor' as const,
   sessionId: 'sesn_history' as const,
   commandName: 'record',
   contractVersion: 1,

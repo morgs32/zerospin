@@ -151,8 +151,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     payload: JSON.stringify(payload),
     serviceName: key.serviceName,
     serviceVersion: 1,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
   };
   const refused = await source.admitDirectCommand({
     command: { ...command, serviceVersion: 2 },
@@ -355,7 +354,6 @@ historical(
         readRpcEnvelope(
           await source.admitDirectCommand({
             command: {
-              kind: 'actor',
               origin: 'direct',
               actorName: 'bookingClerk',
               actorVersion: 3,
@@ -434,7 +432,6 @@ it('replays private Actor access and a recorded denial from the pinned older Ser
       readRpcEnvelope(
         await source.admitDirectCommand({
           command: {
-            kind: 'actor',
             origin: 'direct',
             actorName: 'bookingClerk',
             actorVersion: 1,
@@ -452,6 +449,7 @@ it('replays private Actor access and a recorded denial from the pinned older Ser
     const original = await Effect.runPromise(
       readRpcEnvelope(await source.executeCommand(position)),
     );
+    assert(original.origin === 'direct');
     expect(original).toMatchObject(
       denied
         ? {
@@ -519,7 +517,6 @@ it('replays private Actor access and a recorded denial from the pinned older Ser
 }, 20_000);
 
 const actor = {
-  kind: 'actor',
   actorName: 'operator',
   actorVersion: 1,
   claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
@@ -641,6 +638,7 @@ historical.each([
     const original = await runtime.runPromise(
       readRpcEnvelope(await source.executeCommand(position)),
     );
+    assert(original.origin === 'session');
     await expect
       .poll(
         async () =>
@@ -734,12 +732,7 @@ historical(
       readRpcEnvelope(await repo.readEvaluatedCommand({ serviceIndex: 2 })),
     );
     expect(winner.outcome._tag).toBe('Success');
-    assert(
-      winner.kind === 'actor' &&
-        winner.origin === 'session' &&
-        loser.kind === 'actor' &&
-        loser.origin === 'session',
-    );
+    assert(winner.origin === 'session' && loser.origin === 'session');
     const loserSlot = loser.nodeId === actor.nodeId ? 'slt_rsv_a' : 'slt_rsv_b';
     const conflict = {
       code: 'operation-unique-conflict',
@@ -923,7 +916,8 @@ historical(
     const original = await runtime.runPromise(
       readRpcEnvelope(await source.getServiceCommand(position)),
     );
-    expect(original?.outcome?._tag).toBe('Success');
+    assert(original?.origin === 'session');
+    expect(original.outcome?._tag).toBe('Success');
 
     // 2 — V2 applies its own unique key when catching up.
     expect((await repo.catchupCommands(2)).result._tag).toBe('Success');
@@ -931,10 +925,10 @@ historical(
       readRpcEnvelope(await repo.readEvaluatedCommand(position)),
     );
     expect(evaluated).toMatchObject({
-      id: original?.id,
+      id: original.id,
       operations: [],
       outcome: {
-        finalizedAt: original?.outcome?.finalizedAt,
+        finalizedAt: original.outcome?.finalizedAt,
         _tag: 'Failure',
         failure: { code: 'operation-unique-conflict' },
       },
@@ -1013,8 +1007,7 @@ const retained = {
   serviceName: 'reservations',
   serviceVersion: 1,
   serviceIndex: 1,
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   payload: JSON.stringify({ reservationId: 'rsv_historical', expiresAt: 7 }),
   outcome: {
     _tag: 'Success',
@@ -1202,7 +1195,6 @@ historical(
   async () => {
     const command = {
       ...retained,
-      actorVersion: 2,
       contractVersion: 3,
       serviceVersion: 2,
       outcome: null,
@@ -1323,7 +1315,6 @@ historical.each([
 });
 
 const employee = {
-  kind: 'actor',
   origin: 'direct',
   actorName: 'employee',
   actorVersion: 1,

@@ -247,8 +247,8 @@ export function makeSystemHarness(
           ),
         );
         if (
-          command.kind === 'continuation' ||
-          (command.kind === 'system' && command.origin !== 'system')
+          command.origin === 'continuation' ||
+          command.origin === 'operation'
         ) {
           return yield* makeZerospinError('system-harness-command-forbidden');
         }
@@ -348,6 +348,8 @@ export function makeSystemHarness(
     return {
       push,
       flush,
+      endAggregateSubscription: stores.endAggregateSubscription,
+      endServiceSubscription: stores.endServiceSubscription,
       systemApi,
       openAggregateSession: input =>
         openHarnessAggregateSession({

@@ -1,4 +1,4 @@
-import { it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
@@ -22,7 +22,10 @@ import {
   authorizeAggregateSession,
   decodeAggregateSession,
 } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
-import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import {
+  AggregateVersionRepo,
+  ServiceVersionRepo,
+} from '@zerospin/owner-release-worker/VersionRepos';
 import { makeSystemApi } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -290,8 +293,7 @@ describeSystem?.('Organization access to Mailbox', () => {
   const member = { mailboxId: 'mailbox', userId: 'carol' };
   const access = {
     ...organizationKey,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'setAccess',
     contractVersion: 1,
   };
@@ -355,8 +357,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     });
   const append = {
     ...mailboxKey,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'append',
     contractVersion: 1,
   };
@@ -375,8 +376,7 @@ describeSystem?.('Organization access to Mailbox', () => {
   const initialize = {
     command: {
       ...mailboxKey,
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
       commandName: 'initialize',
       contractVersion: 1,
       payload: JSON.stringify({ organizationId: organizationKey.aggregateId }),
@@ -458,8 +458,6 @@ describeSystem?.('Organization access to Mailbox', () => {
           command: {
             ...append,
             ...webAddress,
-            kind: 'actor',
-            origin: 'direct',
             claims: { identity: { userId: 'outsider' }, claims: {} },
             payload: JSON.stringify({ value: 'forbidden' }),
           },
@@ -715,7 +713,6 @@ describeSystem?.('Organization access to Mailbox', () => {
         contractVersion: append.contractVersion,
         aggregateId: subject.aggregateId,
         ...webAddress,
-        kind: 'actor' as const,
         claims: {
           aggregateId: subject.aggregateId,
           identity: { userId: subject.userId },
@@ -1424,8 +1421,7 @@ describeSystem?.('Native typed SystemApi', () => {
     const before = await aggregateProgress(chain);
     const denied = await chain.admitDirectCommand({
       command: {
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         aggregateId,
         aggregateName: agentAccount.name,
         aggregateVersion: 1,
@@ -1578,16 +1574,18 @@ describeSystem?.('Native typed SystemApi', () => {
       expect(command?.id).toMatch(
         new RegExp(`^cmd_reservations_${uuidV7}$`, 'u'),
       );
-      expect(command).toMatchObject(
-        serviceIndex <= 2
-          ? {
-              kind: 'actor',
-              actorName: 'operator',
-              origin: 'direct',
-              claims: facts,
-            }
-          : { kind: 'system', origin: 'system' },
-      );
+      expect(command?.origin).toBe('direct');
+      if (serviceIndex <= 2) {
+        expect(command).toMatchObject({
+          actorName: 'operator',
+          actorVersion: 1,
+          claims: facts,
+        });
+      } else {
+        expect(command).not.toHaveProperty('actorName');
+        expect(command).not.toHaveProperty('actorVersion');
+        expect(command).not.toHaveProperty('claims');
+      }
       expect(command).not.toHaveProperty('nodeId');
       ids.push(command?.id);
     }
@@ -1659,7 +1657,6 @@ describeSystem?.('Native typed SystemApi', () => {
             contractVersion: 1,
             actorName: 'operator',
             actorVersion: 1,
-            kind: 'actor',
             origin: 'direct',
             claims: {
               ...operatorFacts,
@@ -1724,7 +1721,8 @@ describeSystem?.('Native typed SystemApi', () => {
       claims: facts,
       outcome,
     });
-    expect(JSON.parse(admitted!.payload!)).toEqual({
+    assert(admitted && admitted.origin === 'direct');
+    expect(JSON.parse(admitted.payload!)).toEqual({
       ...payload,
       bookedBy: 'alice',
     });
@@ -1815,6 +1813,8 @@ describeSystem?.('Native typed SystemApi', () => {
     const second = await Effect.runPromise(
       readRpcEnvelope(await chain.getServiceCommand({ serviceIndex: 2 })),
     );
+    assert(first && first.origin !== 'subscription');
+    assert(second && second.origin !== 'subscription');
     expect(first?.outcome?._tag).toBe('Success');
     expect(second?.outcome).toEqual(result);
     expect(second!.id > first!.id).toBe(true);
@@ -1844,8 +1844,7 @@ describeSystem?.('Native typed SystemApi', () => {
           commandName,
           contractVersion: 1,
           payload,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
         },
       });
       expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
@@ -1872,8 +1871,7 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = aggregateChain('acc_restart');
     const command = {
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
       contractVersion: 1,
       ...account,
       aggregateId: 'acc_restart',
@@ -1919,8 +1917,7 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = serviceChain();
     const command = {
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
       contractVersion: 1,
       ...reservations,
       commandName: 'performReservationWork',
@@ -1978,8 +1975,7 @@ describeSystem?.('Native typed SystemApi', () => {
           command: {
             ...account,
             aggregateId: 'acc_empty',
-            origin: 'system',
-            kind: 'system',
+            origin: 'direct',
             commandName: 'requestCount',
             contractVersion: 1,
             payload: '{"unexpected":true}',
@@ -1996,16 +1992,15 @@ describeSystem?.('Native typed SystemApi', () => {
 
   const invalidProvenance = [
     {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       id: 'cmd_admin_rejection',
     },
-    { kind: 'actor' },
-    { kind: 'agent' },
-    { kind: 'external' },
+    { origin: 'direct', actorName: 'viewer', actorVersion: 1 },
+    { origin: 'direct', claims: { identity: { userId: 'one' }, claims: {} } },
+    { origin: 'scheduled', agentName: 'expiry', agentVersion: 1, pushIndex: 1 },
+    { origin: 'continuation', sourceIndex: 1, operationIndex: 0 },
     {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       sourceIndex: 1,
       operationIndex: 0,
     },
@@ -2185,8 +2180,7 @@ describeHolder?.('Account holder access', () => {
   const change = {
     ...account,
     aggregateId,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'changeAggregateReservation',
     contractVersion: 1,
   };
@@ -2698,8 +2692,7 @@ aggregateTest(
     const change = {
       ...account,
       aggregateId: key.aggregateId,
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
       commandName: 'changeAggregateReservation',
       contractVersion: 1,
     };
@@ -2812,7 +2805,10 @@ aggregateTest.each([
 ] as const)(
   'refuses unavailable Aggregate selection %j without reading',
   async (selection, code) => {
-    const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const api = new AggregateApi({
       systemName: system.name,
       ...viewerAddress,
@@ -2843,7 +2839,10 @@ aggregateTest.each([
   'withholds the Aggregate projection for credentials %j even when telemetry fails',
   async (credentials, code) => {
     const batches = failDiagnosticDelivery();
-    const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const access = await viewerApi().authenticate({
       aggregateId: viewerClaims.aggregateId,
       credentials,
@@ -2921,7 +2920,10 @@ aggregateTest.each([
   'denies a verified viewer for %s before reading a snapshot',
   async (reason, change, code) => {
     failDiagnosticDelivery();
-    const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const access = await viewerApi().authenticate(
       reason === 'policy'
         ? { ...viewerIdentity, credentials: { userId: 'denied' } }
@@ -2939,21 +2941,19 @@ aggregateTest(
   'returns the addressed Aggregate rows and limits replay to the selected version when diagnostics fail',
   async () => {
     const batches = failDiagnosticDelivery();
-    const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const access = await viewerApi().authenticate(viewerIdentity);
     const session = await access.openSession({
       ...viewerRequest,
       expectedClaims: viewerClaims,
     });
-    const key = viewerKey();
-    const projection = Effect.runSync(
-      AggregateActorVersionRepo.getRepo({ key }),
+    const startup = vi.spyOn(
+      AggregateActorVersionRepo.prototype,
+      'onRepoStartup',
     );
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
     expect((await session.getSnapshot(snapshot())).result).toMatchObject({
       _tag: 'Success',
       success: {
@@ -2971,7 +2971,7 @@ aggregateTest(
       },
     });
     expect(reads).toHaveBeenCalledTimes(1);
-    expect(reads.mock.contexts[0]).toMatchObject({ key });
+    expect(startup).not.toHaveBeenCalled();
     const page = await session.getBrowserCommands({
       args: [{ aggregateVersion: 2, afterAggregateIndex: 0 }],
       traceContext: null,
@@ -3116,7 +3116,10 @@ serviceTest.each([
   'withholds the Service projection for %j when telemetry fails',
   async (changed, code) => {
     const batches = failDiagnosticDelivery();
-    const reads = vi.spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      ServiceVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const api = new ServiceApi({ systemName: system.name, ...reservations });
     const access = await api.admit({ ...operatorIdentity, ...changed });
     const session = await access.authorize(operatorRequest);
@@ -3159,7 +3162,10 @@ serviceTest.each([
   'denies a verified operator for %s before reading a snapshot',
   async (reason, change, code) => {
     failDiagnosticDelivery();
-    const reads = vi.spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      ServiceVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const api = new ServiceApi({ systemName: system.name, ...reservations });
     const access = await api.admit(
       reason === 'policy'
@@ -3177,8 +3183,27 @@ serviceTest.each([
 serviceTest(
   'returns the addressed Service snapshot for the admitted operator when diagnostic delivery fails',
   async () => {
+    const reservationId = 'rsv_stateless';
+    const created = await serviceChain().executeDirectCommand({
+      command: {
+        ...reservations,
+        ...operatorAddress,
+        commandName: 'createReservation',
+        contractVersion: 1,
+        origin: 'direct',
+        claims: operatorClaims,
+        payload: JSON.stringify({ reservationId, expiresAt: 100 }),
+      },
+    });
+    expect(created.result).toMatchObject({
+      _tag: 'Success',
+      success: { _tag: 'Success' },
+    });
     const batches = failDiagnosticDelivery();
-    const reads = vi.spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      ServiceVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const api = new ServiceApi({ systemName: system.name, ...reservations });
     const access = await api.admit(operatorIdentity);
     const session = await access.authorize({
@@ -3188,18 +3213,10 @@ serviceTest(
         identityBindings: {},
       },
     });
-    const key = {
-      systemId: getInstanceSystemId(),
-      ...reservations,
-      ...operatorAddress,
-      identity: operatorClaims.identity,
-    };
-    const projection = Effect.runSync(ServiceActorVersionRepo.getRepo({ key }));
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
+    const startup = vi.spyOn(
+      ServiceActorVersionRepo.prototype,
+      'onRepoStartup',
+    );
     expect((await session.getSnapshot(snapshot())).result).toMatchObject({
       _tag: 'Success',
       success: {
@@ -3207,12 +3224,13 @@ serviceTest(
         ...operatorAddress,
         sessionName: 'operator',
         claims: { identity: operatorClaims.identity, identityBindings: {} },
-        serviceIndex: 0,
-        resources: [],
+        serviceIndex: 1,
+        resolvedThrough: 0,
+        resources: [{ id: reservationId, expiresAt: 100 }],
       },
     });
     expect(reads).toHaveBeenCalledTimes(1);
-    expect(reads.mock.contexts[0]).toMatchObject({ key });
+    expect(startup).not.toHaveBeenCalled();
     const spans = batches.flatMap(batch => batch.spans);
     expect(spans).toContainEqual(
       expect.objectContaining({ name: 'ServiceApi.admit', status: 'ok' }),
@@ -3540,7 +3558,6 @@ systemTest.each([
     const command = {
       ...viewerAddress,
       aggregateId: viewerClaims.aggregateId,
-      kind: 'actor',
       claims: viewerClaims,
       nodeId,
       sessionName: 'reader',
@@ -3583,8 +3600,7 @@ aggregateTest(
     try {
       const result = await chain.executeDirectCommand({
         command: {
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           aggregateName: 'account',
           aggregateId: 'acc_count',
           aggregateVersion: 1,
@@ -3601,11 +3617,11 @@ aggregateTest(
         .result;
       if (
         child._tag !== 'Success' ||
-        child.success?.kind !== 'continuation' ||
-        child.success.origin !== 'external'
+        child.success?.origin !== 'continuation' ||
+        'declaration' in child.success
       ) {
         throw new Error(
-          'Expected the admitted completeCount command with its external origin',
+          'Expected the admitted completeCount command from the external operation',
         );
       }
       expect(child.success).toMatchObject({
@@ -3642,8 +3658,9 @@ aggregateTest(
       const parent = await chain.executeCommand({
         aggregateIndex: child.success.sourceIndex,
       });
-      if (parent.result._tag !== 'Success')
+      if (parent.result._tag !== 'Success') {
         expect.fail('Missing original parent');
+      }
       const position = {
         parentCommandId: parent.result.success.id,
         operationIndex: child.success.operationIndex,
@@ -3848,7 +3865,7 @@ aggregateTest.each([
         mode === 'framework' || mode === 'copied' ? 1 : 0,
       );
       for (const command of commands) {
-        expect(command).toMatchObject({ kind: 'system', origin: 'system' });
+        expect(command).toMatchObject({ origin: 'direct' });
         expect(command).not.toHaveProperty('id');
         expect(command).not.toHaveProperty('actorName');
       }

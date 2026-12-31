@@ -18,7 +18,6 @@ const submission = {
   aggregateName: 'team',
   aggregateVersion: 1,
   aggregateId: 'agg_team',
-  kind: 'actor',
   actorName: 'member',
   actorVersion: 1,
   claims: { userId: 'member' },
@@ -123,7 +122,7 @@ describe('direct Aggregate evaluation', () => {
               Equals<
                 Extract<
                   keyof typeof input,
-                  'claims' | 'identity' | 'command' | 'kind'
+                  'claims' | 'identity' | 'command' | 'origin'
                 >,
                 never
               >

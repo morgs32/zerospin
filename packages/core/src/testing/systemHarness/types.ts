@@ -10,6 +10,7 @@ import type {
   IInferContractResult,
   IServiceCommand,
 } from '../../contracts/types.ts';
+import type { ISelectionBinding } from '../../models/selectionBinding.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
 import type { ISystem } from '../../system/types.ts';
 import type { ISystemCommands } from '../../systemApi/bindSystemCommands.ts';
@@ -55,7 +56,7 @@ type IGrantResult<
 type IReleaseResult<
   RELEASE,
   COMMAND extends ISystemHarnessCommand,
-> = COMMAND extends { kind: 'actor' }
+> = COMMAND extends { actorName: string; actorVersion: number }
   ? RELEASE extends { readonly actors: infer ACTORS }
     ? IGrantResult<
         Extract<
@@ -70,11 +71,11 @@ type IReleaseResult<
         COMMAND
       >
     : never
-  : COMMAND extends { kind: 'agent' }
+  : COMMAND extends { origin: 'scheduled' }
     ? RELEASE extends { readonly scheduled: infer SCHEDULED }
       ? IGrantResult<{ readonly contracts: SCHEDULED }, COMMAND>
       : never
-    : COMMAND extends { kind: 'system'; origin: 'system' }
+    : COMMAND extends { origin: 'direct' }
       ? IGrantResult<RELEASE, COMMAND>
       : never;
 
@@ -127,6 +128,23 @@ export type ISystemHarnessResult<
       ? IServiceResult<SYSTEM, COMMAND>
       : never;
 
+type IAggregateSubscriptionEnd = Pick<
+  ISelectionBinding,
+  | 'aggregateName'
+  | 'aggregateVersion'
+  | 'aggregateId'
+  | 'serviceName'
+  | 'namespace'
+>;
+type IServiceSubscriptionEnd = Pick<
+  ISelectionBinding,
+  | 'serviceName'
+  | 'serviceVersion'
+  | 'aggregateName'
+  | 'aggregateId'
+  | 'namespace'
+>;
+
 export interface ISystemHarness<SYSTEM extends ISystem> {
   push<const COMMAND extends ISystemHarnessCommand>(
     command: COMMAND,
@@ -135,5 +153,12 @@ export interface ISystemHarness<SYSTEM extends ISystem> {
     props: IOpenHarnessAggregateSessionProps<D>,
   ): Effect.Effect<IHarnessAggregateSession<D['contracts']>, IAnyError>;
   flush(): Effect.Effect<void, IAnyError>;
+  /** Stop one publisher selection for a destination Chain; flush delivers its end. */
+  endAggregateSubscription(
+    input: IAggregateSubscriptionEnd,
+  ): Effect.Effect<void, IAnyError>;
+  endServiceSubscription(
+    input: IServiceSubscriptionEnd,
+  ): Effect.Effect<void, IAnyError>;
   readonly systemApi: ISystemHarnessApi;
 }

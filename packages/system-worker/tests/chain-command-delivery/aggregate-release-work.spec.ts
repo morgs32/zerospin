@@ -53,9 +53,7 @@ it.effect.each([1, 2])(
       const parent = db.transaction(tx =>
         Effect.runSync(
           appendAggregateCommand(tx, {
-            kind: 'system',
-            origin: 'system',
-
+            origin: 'direct',
             aggregateName: source.aggregateName,
             aggregateId: source.aggregateId,
             aggregateVersion: sourceVersion,

@@ -70,7 +70,6 @@ export function readAggregateNodeCommand(
     aggregateId: identity.aggregateId,
     aggregateName: identity.aggregateName,
     aggregateVersion: identity.aggregateVersion,
-    kind: 'actor',
     actorName: identity.actorName,
     actorVersion: identity.actorVersion,
     claims: row.claims,

@@ -1,9 +1,9 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import {
-  selectionCommandName,
-  SelectionInputSchema,
-} from '@zerospin/core/models/selectionInput';
+  AdmittedAggregateSubscriptionCommandSchema,
+  AdmittedServiceSubscriptionCommandSchema,
+} from '@zerospin/core/contracts/subscriptionCommand';
+import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import {
   makeZerospinError,
   mapParseError,
@@ -12,12 +12,9 @@ import {
 } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual } from 'es-toolkit';
 
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
-
-import { SelectionPayloadSchema } from './selectionDelivery.js';
 
 export function selectionOutcomeError(error: IAnyError | IZerospinErrorJson) {
   if (
@@ -44,66 +41,61 @@ export const verifySelectionOutcome = Effect.fn('verifySelectionOutcome')(
   function* (props: {
     binding: ISelectionBinding;
     assignment: { id: string; sourceIndex: number };
-    contractVersion: number;
     command: IEvaluatedAggregateCommand | IEvaluatedServiceCommand;
   }) {
-    const { binding, assignment, command, contractVersion } = props;
-    const { id, sourceIndex } = assignment;
+    const { binding, assignment, command } = props;
     if (!command?.outcome) {
       return yield* makeZerospinError('selection-outcome-missing');
     }
+    const {
+      outcome: _local,
+      operations: _operations,
+      dispositionChainHash: _hash,
+      ...input
+    } = command;
+    const schema =
+      'aggregateIndex' in input
+        ? AdmittedAggregateSubscriptionCommandSchema
+        : AdmittedServiceSubscriptionCommandSchema;
     if (
-      command.id !== id ||
-      command.kind !== 'system' ||
-      command.origin !== 'selection' ||
-      command.commandName !== selectionCommandName(binding.namespace) ||
-      command.contractVersion !== contractVersion ||
-      command.sourceIndex !== sourceIndex
-    ) {
-      return yield* makeZerospinError('selection-outcome-mismatch');
-    }
-    const { binding: retained, input } = yield* Schema.decodeUnknownEffect(
-      SelectionPayloadSchema,
-    )(command.payload, { onExcessProperty: 'error' }).pipe(
-      invalidSelectionEvidence,
-    );
-    if (
-      !isEqual(retained, binding) ||
-      !Schema.is(Schema.toType(SelectionInputSchema))(input) ||
-      input.sourceIndex !== sourceIndex
+      Schema.decodeUnknownResult(Schema.toType(schema))(input, {
+        onExcessProperty: 'error',
+      })._tag === 'Failure' ||
+      command.origin !== 'subscription' ||
+      command.id !== assignment.id ||
+      command.contractVersion !== 1 ||
+      command.sourceIndex !== assignment.sourceIndex ||
+      command.payload.subscription !== binding.namespace ||
+      command.commandName === 'endSubscription' ||
+      ('aggregateIndex' in command
+        ? command.publisherName !== binding.serviceName ||
+          command.publisherVersion !== binding.serviceVersion
+        : command.publisherName !== binding.aggregateName ||
+          command.publisherVersion !== binding.aggregateVersion ||
+          command.payload.sourceAggregateId !== binding.aggregateId)
     ) {
       return yield* makeZerospinError('selection-outcome-mismatch');
     }
     const outcome = yield* Schema.decodeUnknownEffect(
       Schema.toType(CommandOutcomeSchema),
-    )(command.outcome).pipe(invalidSelectionEvidence);
+    )(command.outcome, { onExcessProperty: 'error' }).pipe(
+      invalidSelectionEvidence,
+    );
     if (outcome._tag !== 'Success') {
       return yield* makeZerospinError('selection-outcome-failed');
     }
-    return input;
-  },
-);
-
-export const verifySelectionOnService = Effect.fn('verifySelectionOnService')(
-  function* (props: {
-    binding: ISelectionBinding;
-    assignment: { id: string; sourceIndex: number; destinationIndex: number };
-    command: IEvaluatedServiceCommand;
-  }) {
-    const { binding, assignment, command } = props;
     if (
-      command &&
-      (command.serviceIndex !== assignment.destinationIndex ||
-        command.serviceName !== binding.serviceName ||
-        command.serviceVersion !== binding.serviceVersion)
+      outcome.success !== null ||
+      !(command.admittedAt instanceof Date) ||
+      command.admittedAt.getTime() !== outcome.finalizedAt.getTime()
     ) {
       return yield* makeZerospinError('selection-outcome-mismatch');
     }
-    return yield* verifySelectionOutcome({
-      binding,
-      assignment,
-      command,
-      contractVersion: binding.serviceVersion,
-    });
+    return command.commandName === 'startSubscription'
+      ? ({ _tag: 'Initial' } as const)
+      : ({
+          _tag: 'Delta',
+          previousSourceIndex: command.payload.previousSourceIndex,
+        } as const);
   },
 );

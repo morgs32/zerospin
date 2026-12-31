@@ -56,9 +56,7 @@ const reservationCommand = {
   serviceName: 'reservations',
   serviceVersion: 1,
   contractVersion: 1,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
 } as const;
 
 function openService() {

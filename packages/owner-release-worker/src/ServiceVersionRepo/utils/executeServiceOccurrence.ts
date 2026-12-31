@@ -1,4 +1,5 @@
 import { UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
+import { applyAdmittedSubscriptionTx } from '@zerospin/core/contracts/applyAdmittedSubscriptionTx';
 import { checkActorWrites } from '@zerospin/core/contracts/checkActorWrites';
 import { commandRefusalCodes } from '@zerospin/core/contracts/commandRefusalCodes';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -47,6 +48,18 @@ export const executeServiceOccurrence = makeFn(
   originalActorClaims?: Readonly<Record<string, unknown>>,
 ) {
   const { command } = occurrence;
+  if (command.origin === 'subscription') {
+    if (mode !== 'replay' || preparedReplayInput !== undefined) {
+      return yield* makeZerospinError('service-admitted-input-invalid');
+    }
+    const operations = yield* applyAdmittedSubscriptionTx({
+      tx,
+      command,
+      release: executionRelease,
+      aggregateId: undefined,
+    });
+    return { kind: 'success' as const, result: null, operations };
+  }
 
   let executionContract:
     | Effect.Success<
@@ -170,15 +183,6 @@ export const executeServiceOccurrence = makeFn(
   }
   const unsupportedReplayCommand =
     mode === 'replay' && failure.code === 'service-contract-unsupported';
-  // A required subscription update cannot be skipped. A replay for a
-  // different publisher still records that this release lacks support.
-  if (
-    command.kind === 'system' &&
-    command.origin === 'selection' &&
-    !unsupportedReplayCommand
-  ) {
-    return yield* Effect.failCause(exit.cause);
-  }
   if (
     mode === 'replay' &&
     executionContract === undefined &&

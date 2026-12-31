@@ -14,7 +14,15 @@ import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { aggregateAgentRepoMigratableDORepoConfig as repoConfig } from '../../src/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.ts';
@@ -85,9 +93,7 @@ const reservation = {
 const change = {
   ...address,
   aggregateVersion: 1,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
   commandName: 'changeAggregateReservation',
   contractVersion: 1,
 } as const;
@@ -95,7 +101,6 @@ const createPayload = JSON.stringify(reservation);
 const expiry = {
   ...address,
   aggregateVersion: 1,
-  kind: 'agent',
   agentName: 'aggregate-expiry',
   agentVersion: 1,
   commandName: 'expireScheduledReservation',
@@ -253,7 +258,6 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   const original = {
     ...address,
     ...binding,
-    kind: 'actor' as const,
     commandName: 'receiveCommand',
     contractVersion: 1,
     payload: '{}',
@@ -268,7 +272,14 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
 
   vi.mocked(Date.now).mockReturnValue(now + 1_000);
   await agentRepo().onAlarm();
-  await expect.poll(() => commandAt(3)).toMatchObject({ kind: 'agent' });
+  await expect
+    .poll(() => commandAt(3))
+    .toMatchObject({
+      origin: 'scheduled',
+      agentName: expiry.agentName,
+      agentVersion: 1,
+      pushIndex: 1,
+    });
   const direct = await chain.executeDirectCommand({
     command: {
       ...change,
@@ -286,22 +297,25 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   const rows = await Promise.all([1, 2, 3, 4, 5].map(commandAt));
 
   expect(
-    rows.map(row => [row?.aggregateVersion, row?.kind, row?.commandName]),
+    rows.map(row => {
+      assert(row && row.origin !== 'subscription');
+      return [row.aggregateVersion, row.origin, row.commandName];
+    }),
   ).toEqual([
-    [1, 'system', 'changeAggregateReservation'],
-    [2, 'actor', 'receiveCommand'],
-    [1, 'agent', 'expireScheduledReservation'],
-    [2, 'system', 'requestProbe'],
+    [1, 'operation', 'changeAggregateReservation'],
+    [2, 'session', 'receiveCommand'],
+    [1, 'scheduled', 'expireScheduledReservation'],
+    [2, 'direct', 'requestProbe'],
     [2, 'continuation', 'recordAggregateProbe'],
   ]);
   const ids = rows.map(row => row?.id);
   for (const id of ids) expect(id).toMatch(commandId);
   expect(ids).toEqual([...new Set(ids)].sort());
   expect(first.success.id).toBe(ids[0]);
-  expect(rows[1]).toMatchObject({
-    sessionId: 'sesn_ordering',
-    sessionIndex: 7,
-  });
+  expect(rows[0]).toMatchObject(recorded.position);
+  expect(rows[1]).toMatchObject(original);
+  expect(rows[3]).not.toHaveProperty('actorName');
+  expect(rows[4]).not.toHaveProperty('declaration');
   expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
   expect(rows[4]).toMatchObject({
     sourceIndex: 4,
@@ -379,10 +393,10 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
         .toMatchObject([{ compactedThroughIndex: 64 }]);
     }
   }
-  background.mockRestore();
   await expect.poll(ownerTip).toBe(118);
   // An interrupted page leaves no partial schedule. The next read must use the durable cursor.
   await env.BUCKET.put('agent-test/import', 'interrupt');
+  background.mockRestore();
   await expect(Promise.resolve(agentRepo().initialize())).rejects.toThrow(
     'Agent import interrupted',
   );
@@ -415,8 +429,9 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
   if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
   const dispositionChainHash = result.success.rows[0]!.dispositionChainHash;
 
-  await env.BUCKET.put('agent-test/import', 'resume');
+  // An alarm can resume the import as soon as the page fault is lifted.
   await env.BUCKET.put('agent-test/enrollment', 'before');
+  await env.BUCKET.put('agent-test/import', 'resume');
   await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
     'Enrollment interrupted',
   );
@@ -1214,6 +1229,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   // 4 — V1 and V2 both used pushIndex 1. Only the V2 admission reply can clear this delivery.
   const command = decodeEvaluated({
     ...expiry,
+    origin: 'scheduled',
     id,
     pushIndex: 1,
     aggregateIndex,
@@ -1599,7 +1615,7 @@ describe('Agent delivery through 43', () => {
 
 it('resumes a bounded owner delivery after eviction and applies unrelated commands', async () => {
   expect((await agentRepo().initialize()).result).toEqual(ready);
-  const origins = [
+  const producers = [
     expiry,
     { ...expiry, agentName: 'other-expiry' },
     { ...expiry, agentVersion: 2 },
@@ -1616,10 +1632,10 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
       outcome,
     });
     previousDispositionChainHash = dispositionChainHash;
-    const origin = origins[offset];
+    const producer = producers[offset];
     return decodeEvaluated({
-      ...(origin
-        ? { ...origin, pushIndex: 1 }
+      ...(producer
+        ? { ...producer, origin: 'scheduled', pushIndex: 1 }
         : { ...change, payload: createPayload }),
       id,
       aggregateIndex,

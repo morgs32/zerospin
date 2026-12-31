@@ -42,7 +42,7 @@ export type IPreparedAggregateReplayPayload =
 export const resolveAggregateExecution = makeFn(
   'AggregateVersionRepo.resolveAggregateExecution',
 )(function* (
-  command: IAdmittedAggregateCommand,
+  command: Exclude<IAdmittedAggregateCommand, { origin: 'subscription' }>,
   executionAggregateRelease: IAnyAggregateRelease,
   preparedReplayPayload?: IPreparedAggregateReplayPayload,
   originalActorClaims?: Readonly<Record<string, unknown>>,
@@ -52,7 +52,7 @@ export const resolveAggregateExecution = makeFn(
     command,
   );
   const actor =
-    command.kind === 'actor'
+    'actorName' in command
       ? executionAggregateRelease.actors[command.actorName]
       : undefined;
   const originalAccess =
@@ -69,7 +69,7 @@ export const resolveAggregateExecution = makeFn(
       if (
         executionContract === undefined ||
         (command.contractVersion <= executionContract.version &&
-          (command.kind !== 'actor' ||
+          (!('actorName' in command) ||
             actor === undefined ||
             command.actorVersion <= actor.version))
       ) {
@@ -80,7 +80,7 @@ export const resolveAggregateExecution = makeFn(
       return yield* Effect.fail(DownAdapterRefused);
     }
     if (
-      command.kind === 'continuation' &&
+      command.origin === 'continuation' &&
       preparedReplayPayload.adaptedPayload !== command.payload
     ) {
       return yield* makeZerospinError('command-continuation-unregistered');
@@ -102,7 +102,7 @@ export const resolveAggregateExecution = makeFn(
       (command.contractVersion <= executionContract.version &&
         preparedReplayPayload.adaptedPayload !== command.payload) ||
       (preparedReplayPayload.downFacts !== null &&
-        (command.kind !== 'actor' ||
+        (!('actorName' in command) ||
           actor === undefined ||
           command.actorVersion <= actor.version))
     ) {
@@ -129,7 +129,7 @@ export const resolveAggregateExecution = makeFn(
       },
     });
     const receivingFacts =
-      command.kind === 'actor'
+      'actorName' in command
         ? yield* receivingActorFacts({
             actor,
             fromVersion: command.actorVersion,
@@ -161,7 +161,7 @@ export const resolveAggregateExecution = makeFn(
   ) {
     return yield* makeZerospinError('actor-contract-lineage-unsupported');
   }
-  if (command.kind === 'actor' && actor?.version !== command.actorVersion) {
+  if ('actorName' in command && actor?.version !== command.actorVersion) {
     return yield* makeZerospinError('actor-version-unsupported');
   }
   const actorClaims =

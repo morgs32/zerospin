@@ -7,7 +7,10 @@ import type { IAggregateCommand } from '@zerospin/core/contracts/types';
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 
 import { findActorReplayGrant } from '../../ownerOperations/findActorReplayGrant.js';
-import { findOriginalSystemContract } from '../../ownerOperations/findOriginalSystemContract.js';
+import {
+  findOriginalSystemContract,
+  usesReleaseGrant,
+} from '../../ownerOperations/findOriginalSystemContract.js';
 
 export function findExecutionContract(
   release: IAnyAggregateRelease,
@@ -16,7 +19,7 @@ export function findExecutionContract(
   const original = command.aggregateVersion === release.version;
   const { commandName } = command;
   const contract =
-    command.kind === 'actor'
+    'actorName' in command
       ? original
         ? release.actors[command.actorName]?.contracts[commandName]
         : findActorReplayGrant(
@@ -24,7 +27,7 @@ export function findExecutionContract(
             executionContracts(release),
             commandName,
           )
-      : command.kind === 'system' && original
+      : usesReleaseGrant(command) && original
         ? findOriginalSystemContract(release, command)
         : executionContracts(release)[commandName];
   return isAggregateContract(contract) && isNonExternalContract(contract)

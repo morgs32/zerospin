@@ -16,25 +16,25 @@ import { configureOwnerReleaseRuntime } from '@zerospin/owner-release-worker/own
 import { executeCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/executeCommand/executeCommand';
 import { readEvaluatedCommand as readServiceEvaluation } from '@zerospin/owner-release-worker/ServiceVersionRepo/readEvaluatedCommand';
 import { replayCommand as replayServiceCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/replayCommands/replayCommand';
+import { prepareAggregateReplaySource } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
+import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
+import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
+import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
+import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
+import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
+import { prepareServiceReplaySource } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
+import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
-import { expect, it, vi } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 
-import { prepareAggregateReplaySource } from '../../src/aggregateReplayAdapter/prepareAggregateReplaySource.ts';
-import type { IEvaluatedAggregateCommand } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
-import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
-import { checkAdmissionGrant } from '../../src/ownerOperations/admissionGrant.ts';
-import { AggregateVersionChains } from '../../src/repoServices/AggregateVersionChains.ts';
-import { ServiceChains } from '../../src/repoServices/ServiceChains.ts';
-import { ServiceVersionChains } from '../../src/repoServices/ServiceVersionChains.ts';
-import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
-import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
-import { serviceVersionRepoDbConfig } from '../../src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
-import { reserveBatch } from '../aggregate-time/reserveBatchV1.ts';
-import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
-import { reservationV1 } from '../declarations/models/reservationV1.ts';
+import { checkAdmissionGrant } from '../../../packages/system-worker/src/ownerOperations/admissionGrant.ts';
+import { reserveBatch } from '../../../packages/system-worker/tests/aggregate-time/reserveBatchV1.ts';
+import { createReservationV1 } from '../../../packages/system-worker/tests/declarations/contracts/createReservationV1.ts';
+import { reservationV1 } from '../../../packages/system-worker/tests/declarations/models/reservationV1.ts';
 
 import { accountExpiryV1 } from './executable-release-grants/accountExpiryV1.ts';
 import { accountMemberV1 } from './executable-release-grants/accountMemberV1.ts';
@@ -58,7 +58,6 @@ const models = { reservation: reservationV1 };
 const config = { systemName: 'store', systemSpecHash: undefined };
 const admitted = {
   id: 'cmd_reservation',
-  kind: 'actor',
   origin: 'direct',
   actorName: 'member',
   actorVersion: 1,
@@ -175,11 +174,12 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
       await managedRuntime.dispose();
     }
   }
+  assert(original && original.origin !== 'subscription');
   const {
     operations: _operations,
     dispositionChainHash: _hash,
     ...command
-  } = original ?? expect.fail('Expected the dual-granted V1 command');
+  } = original;
   expect(accountV2.contracts).toEqual({});
   expect(accountV2.actors.member.contracts.reserveBatch).toBe(reserveBatch);
   expect(accountV2.scheduled.expireReservation).toBe(
@@ -262,7 +262,7 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
           aggregateName: replayKey.aggregateName,
           aggregateVersion: replayKey.aggregateVersion,
           id: 'cmd_expire',
-          kind: 'agent',
+          origin: 'scheduled',
           agentName: 'expiry',
           agentVersion: 1,
           commandName: 'expireReservation',
@@ -361,7 +361,8 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
             key,
             command: {
               ...admitted,
-              ...key,
+              serviceName: key.serviceName,
+              serviceVersion: key.serviceVersion,
               commandName: 'createReservation',
               payload: JSON.stringify({
                 reservationId: 'rsv_one',
@@ -388,8 +389,12 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
       await managedRuntime.dispose();
     }
   }
-  const command =
-    original ?? expect.fail('Expected the dual-granted V1 command');
+  assert(original && original.origin !== 'subscription');
+  const {
+    operations: _operations,
+    dispositionChainHash: _hash,
+    ...command
+  } = original;
   expect(reservationsV2.contracts).toEqual({});
   expect(reservationsV2.actors.member.contracts.createReservation).toBe(
     createReservationV1,
@@ -479,7 +484,7 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
           serviceName: replayKey.serviceName,
           serviceVersion: replayKey.serviceVersion,
           id: 'cmd_expire',
-          kind: 'agent',
+          origin: 'scheduled',
           agentName: 'expiry',
           agentVersion: 1,
           commandName: 'expireReservation',

@@ -28,6 +28,10 @@ function admittedInput(
     dispositionChainHash: _hash,
     ...admitted
   } = evaluated;
+  if (admitted.origin === 'subscription') {
+    const { outcome: _localOutcome, ...input } = admitted;
+    return input;
+  }
   return admitted;
 }
 
@@ -53,10 +57,17 @@ export const readOriginalEvaluation = Effect.fn(
 }) {
   const { key, evidence } = props;
   const { command, publisherVersion, published } = evidence;
+  if (command.origin === 'subscription') {
+    return yield* makeZerospinError('service-original-delivery-invalid');
+  }
   const { serviceIndex, serviceVersion } = command;
   // A published original remains readable even if activating this release
   // would fail while evaluating a later position.
-  if (published && publisherVersion === serviceVersion) {
+  if (
+    published &&
+    published.origin !== 'subscription' &&
+    publisherVersion === serviceVersion
+  ) {
     return published;
   }
   // The addressed VersionRepo reads its pending publication first. A lost
@@ -68,12 +79,16 @@ export const readOriginalEvaluation = Effect.fn(
     repo.readEvaluatedCommand({ serviceIndex, command }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   const original = yield* decodeEvaluation(reply);
-  if (!validOriginalAccess(original)) {
+  if (original.origin === 'subscription' || !validOriginalAccess(original)) {
     return yield* makeZerospinError('service-evaluated-command-invalid');
   }
   const { outcome: recordedOutcome, ...input } = command;
-  const { outcome: originalOutcome, ...originalInput } =
-    admittedInput(original);
+  const {
+    outcome: originalOutcome,
+    operations: _ops,
+    dispositionChainHash: _hash,
+    ...originalInput
+  } = original;
   if (
     !isEqual(originalInput, input) ||
     !isEqual(originalOutcome?.finalizedAt, recordedOutcome?.finalizedAt) ||
@@ -103,6 +118,7 @@ export const decodePublishedInput = Effect.fn(
     return yield* makeZerospinError('service-command-identity-mismatch');
   }
   if (
+    published.origin !== 'subscription' &&
     published.serviceVersion === publisherVersion &&
     !validOriginalAccess(published)
   ) {
@@ -120,6 +136,7 @@ export const readOriginalInput = Effect.fn('ServiceChain.readOriginalInput')(
     const { key, evidence } = props;
     const { command, publisherVersion } = evidence;
     if (
+      command.origin === 'subscription' ||
       publisherVersion === undefined ||
       command.serviceVersion === publisherVersion
     ) {

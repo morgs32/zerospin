@@ -106,7 +106,7 @@ export const readReplayPage = Effect.fn('AggregateChain.readReplayPage')(
       if (
         row === undefined ||
         row.aggregateIndex !== afterIndex + 1 ||
-        row.outcome === null
+        (row.origin !== 'subscription' && row.outcome === null)
       ) {
         return yield* makeZerospinError('aggregate-history-missing');
       }

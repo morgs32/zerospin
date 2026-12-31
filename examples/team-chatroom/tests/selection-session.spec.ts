@@ -68,7 +68,6 @@ describe('Standalone Aggregate Session replay', () => {
               ...pinnedMessageAddress,
               aggregateId,
               claims,
-              kind: 'actor',
               sessionId: 'sesn_jo',
               commandName: 'removeMessage',
               contractVersion: 1,

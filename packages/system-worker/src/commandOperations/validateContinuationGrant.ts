@@ -19,7 +19,7 @@ export const validateContinuationGrant = Effect.fn('validateContinuationGrant')(
     command: IAggregateCommand | IServiceCommand;
   }) {
     const { release, command } = props;
-    if (command.kind !== 'continuation') return;
+    if (command.origin !== 'continuation') return;
     const contract =
       release && executionContracts(release)[command.commandName];
     if (
@@ -30,7 +30,7 @@ export const validateContinuationGrant = Effect.fn('validateContinuationGrant')(
     ) {
       return yield* makeZerospinError('command-continuation-unregistered');
     }
-    if (command.origin === 'external') {
+    if (!('declaration' in command)) {
       const external =
         release.external[contract.continues.commandName]?.external;
       if (

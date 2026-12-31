@@ -274,7 +274,6 @@ it('skips the Session initializer on a granted Service call and rechecks access 
     serviceVersion: 2,
     actorName: 'capabilityViewer',
     actorVersion: 2,
-    kind: 'actor',
     origin: 'direct',
     commandName: 'createReservation',
     contractVersion: 1,
@@ -330,8 +329,7 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'createReservation',
       contractVersion: 1,
     },
@@ -345,7 +343,6 @@ it('refuses an ungranted command without running the provisioning initializer', 
     args: [
       {
         ...release,
-        kind: 'actor',
         actorName: 'authenticatedViewer',
         actorVersion: 1,
         credentials: { token: 'provision' },
@@ -374,7 +371,7 @@ it.each([
   ['asserted facts', { claims }],
   ['reserved System name', { actorName: 'system' }],
   ['privileged query', { query: 'countReservations' }],
-  ['forged origin', { origin: 'system' }],
+  ['forged origin', { origin: 'direct' }],
   ['asserted facts beside the arguments', {}, { claims }],
 ] as const)(
   'refuses %s on the credential-only Service RPC before admission',
@@ -384,7 +381,6 @@ it.each([
     const command = {
       ...release,
       ...actorIdentity,
-      kind: 'actor' as const,
       commandName: 'createReservation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_selected', expiresAt: 1 }),
@@ -454,7 +450,23 @@ it('holds a Service session snapshot through its history reply and refuses anoth
         },
       }),
   );
-  const snapshot = session.getSnapshot(snapshotRequest);
+  const nodeId = 'node_retirement';
+  expect(
+    (
+      await source.registerNode({
+        nodeId,
+        serviceVersion: release.serviceVersion,
+        ...actorIdentity,
+        sessionName: lock.sessionName,
+        claims,
+        create: true,
+      })
+    ).result._tag,
+  ).toBe('Success');
+  const snapshot = session.getSnapshot({
+    args: [{ nodeId }],
+    traceContext: null,
+  });
   try {
     await expect.poll(() => history.mock.calls.length).toBe(1);
     expect((await catalog.retireRelease(release)).result).toMatchObject({
@@ -625,7 +637,6 @@ it('keeps the same Service push retryable while application access is pending', 
     type: 'pushServiceCommand',
     command: {
       ...viewer,
-      kind: 'actor',
       sessionId: 'sesn_writer',
       sessionIndex: 1,
       pushIndex: 1,
@@ -681,8 +692,7 @@ it('withholds protected Service operations, fresh admissions and live frames aft
   const revoked = await source.executeDirectCommand({
     command: {
       ...release,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'createReservation',
       contractVersion: 1,
       payload: JSON.stringify({
@@ -746,7 +756,6 @@ it('withholds protected Service operations, fresh admissions and live frames aft
   ).toMatchObject(denied);
   const command = {
     ...viewer,
-    kind: 'actor' as const,
     commandName: 'renewSelectedReservation',
     contractVersion: 1,
     sessionId: 'sesn_writer' as const,
@@ -762,7 +771,6 @@ it('withholds protected Service operations, fresh admissions and live frames aft
       await source.admitDirectCommand({
         command: {
           ...release,
-          kind: 'actor',
           origin: 'direct',
           ...actorIdentity,
           claims,
@@ -804,8 +812,7 @@ it('replays a Service command published between ready and resume before the firs
   const admitted = await source.admitDirectCommand({
     command: {
       ...release,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'createReservation',
       contractVersion: 1,
       payload: JSON.stringify({
@@ -854,7 +861,6 @@ it('replays a Service command published between ready and resume before the firs
       command: {
         ...viewer,
         claims: { ...claims, claims: { role: 'stale' } },
-        kind: 'actor',
         sessionId: 'sesn_writer',
         sessionIndex: 1,
         pushIndex: 1,
@@ -981,7 +987,7 @@ it('withholds the ticket when the Service System grant returns a failure', async
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      origin: 'system',
+      origin: 'direct',
       outcome: {
         _tag: 'Failure',
         failure: { code: 'reservation-create-refused' },
@@ -1059,8 +1065,7 @@ it('provisions a read-only Service Session through the exact System grant on fre
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'createReservation',
       contractVersion: 1,
     },
@@ -1113,7 +1118,7 @@ it('authenticates a notes-only Service Session and restores its socket without t
         'x-zerospin-claims': JSON.stringify({ role: 'writer' }),
         'x-zerospin-producer': JSON.stringify('node_forged'),
         'x-zerospin-service-session-lock': '{}',
-        'x-zerospin-origin': JSON.stringify({ kind: 'system' }),
+        'x-zerospin-origin': JSON.stringify({ origin: 'direct' }),
         'X-Zerospin-Untrusted': 'removed',
       },
     },
@@ -1364,7 +1369,6 @@ it.each([
     await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
     const command = {
       ...viewer,
-      kind: 'actor',
       commandName: 'renewSelectedReservation',
       contractVersion: 1,
       payload: '{}',
@@ -1431,7 +1435,6 @@ it('retains exact release selections across hibernation and rejects historical c
   }
   await evictDurableObject(chain, { webSockets: 'hibernate' });
   const command = {
-    kind: 'actor',
     commandName: 'renewSelectedReservation',
     sessionId: 'sesn_writer',
     sessionIndex: 1,
@@ -1565,7 +1568,6 @@ it('retains original Service submissions after compaction across sparse owner po
     ...release,
     ...actorIdentity,
     claims,
-    kind: 'actor',
     commandName: 'performReservationWork',
     contractVersion: 1,
   } as const;
@@ -1628,7 +1630,11 @@ it('retains original Service submissions after compaction across sparse owner po
     [1, 1, 1, success, 'Success'],
   ] as const) {
     const { result } = await source.getServiceCommand({ serviceIndex });
-    if (result._tag === 'Failure' || !result.success?.outcome) {
+    if (
+      result._tag === 'Failure' ||
+      result.success?.origin === 'subscription' ||
+      !result.success?.outcome
+    ) {
       expect.fail('Missing original outcome');
     }
     const { id, outcome } = result.success;
@@ -1689,7 +1695,6 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
     },
   ].map(({ commandName, ...payload }, index) => ({
     ...viewer,
-    kind: 'actor' as const,
     commandName,
     contractVersion: 1,
     sessionId: 'sesn_writer' as const,
@@ -1707,8 +1712,7 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
   const admitted = await source.admitDirectCommand({
     command: {
       ...release,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'createReservation',
       contractVersion: 1,
       payload: JSON.stringify({
@@ -1723,7 +1727,7 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
     (await source.getServiceCommand({ serviceIndex: 4 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { kind: 'system', origin: 'system', outcome: { _tag: 'Success' } },
+    success: { origin: 'direct', outcome: { _tag: 'Success' } },
   });
   for (const client of [reader, editor, ...peers, empty]) {
     await expect
@@ -1937,7 +1941,6 @@ it('keeps separate Service projections for employees in the same organization', 
         ...release,
         ...employeeSelection,
         claims: alice.claims,
-        kind: 'actor',
         sessionName: 'employees',
         nodeId: 'node_alice',
         sessionId: 'sesn_alice',
@@ -2054,8 +2057,7 @@ it('keeps separate Service projections for employees in the same organization', 
   const created = await source.executeDirectCommand({
     command: {
       ...release,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'createReservation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_red', expiresAt: 12345 }),
@@ -2254,7 +2256,6 @@ it.each([false, true])(
       const payload = { reservationId: reader.reservationId, expiresAt };
       const command = {
         ...reader.address,
-        kind: 'actor',
         commandName,
         contractVersion: reader.address.serviceVersion,
         sessionId: 'sesn_' + node,
@@ -2411,7 +2412,6 @@ it('keeps v2 live when v1 cannot authorize delivery on the same Service Actor Ch
       type: 'pushServiceCommand',
       command: {
         ...address,
-        kind: 'actor',
         commandName: 'createReservation',
         contractVersion: 1,
         sessionId: 'sesn_b',

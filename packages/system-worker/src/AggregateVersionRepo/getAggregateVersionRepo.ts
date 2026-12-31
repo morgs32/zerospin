@@ -21,6 +21,8 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
         worker.authorizeAggregateSession(key, ...args),
       readEvaluatedCommand: (...args) =>
         worker.readAggregateEvaluatedCommand(key, ...args),
+      readStatelessActorSnapshot: (...args) =>
+        worker.readAggregateStatelessActorSnapshot(key, ...args),
       readPage: (...args) => worker.readAggregatePage(key, ...args),
       inspectInvocation: (...args) =>
         worker.inspectAggregateInvocation(key, ...args),
@@ -50,6 +52,7 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       | 'checkSessionAccess'
       | 'authorizeAggregateSession'
       | 'readEvaluatedCommand'
+      | 'readStatelessActorSnapshot'
       | 'readPage'
       | 'inspectInvocation'
       | 'inspectPendingInvocations'

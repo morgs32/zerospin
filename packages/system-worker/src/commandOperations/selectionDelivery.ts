@@ -1,7 +1,9 @@
 import { Validator, type Schema as JsonSchema } from '@cfworker/json-schema';
 import { isSubscriptionActor } from '@zerospin/core/actor/isSubscriptionActor';
-import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
-import type { ICommand } from '@zerospin/core/contracts/types';
+import type {
+  AdmittedAggregateCommandSchema,
+  AdmittedServiceCommandSchema,
+} from '@zerospin/core/contracts/CommandSchema';
 import type { IActorSpec } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import {
   SelectionBindingSchema,
@@ -9,15 +11,12 @@ import {
 } from '@zerospin/core/models/selectionBinding';
 import {
   hasDistinctSelectionRows,
-  selectionCommandName,
-  selectionCommandPayload,
   SelectionInputSchema,
   SelectionPositionSchema,
   type ISelectionInput,
 } from '@zerospin/core/models/selectionInput';
 import type { IRef } from '@zerospin/core/models/types';
-import type { ISystemSpec } from '@zerospin/core/system/types';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import {
   descriptorToJsonEffectSchema,
   PrimitiveKind,
@@ -67,10 +66,6 @@ export const ServiceSelectionAssignmentsSchema = Schema.Struct({
   binding: SelectionBindingSchema,
   through: SelectionPositionSchema,
 });
-
-export const SelectionPayloadSchema = makeCommandPayloadCodec(
-  selectionCommandPayload,
-);
 
 const PublisherDate = Schema.Union([Schema.Date, Schema.DateFromString]);
 const isJsonSchemaObject = Schema.is(Schema.JsonObject);
@@ -123,7 +118,12 @@ export function matchesPublisherSelection(
   actor: IActorSpec | undefined,
   input: ISelectionInput,
 ) {
-  if (!isSubscriptionActor(actor)) return false;
+  if (
+    !isSubscriptionActor(actor) ||
+    (input._tag === 'Initial' && input.changes.deleted.length > 0)
+  ) {
+    return false;
+  }
   const exposed = actor.exposedModels;
   const { upserted, deleted } = input.changes;
   if (!hasDistinctSelectionRows(upserted, deleted)) return false;
@@ -141,46 +141,70 @@ export function matchesPublisherSelection(
   });
 }
 
-// Only the release that declares a new subscription admits its generated input.
-export function resolveSelectionCommand(props: {
-  consumer:
-    | ISystemSpec['aggregates'][string]
-    | ISystemSpec['services'][string]
-    | undefined;
-  version: number;
-  namespace: string;
-}) {
-  const { consumer, version, namespace } = props;
-  const release = consumer?.releases[version];
-  const commandName = selectionCommandName(namespace);
-  const contractVersion = release?.contracts[commandName];
-  if (contractVersion !== version) {
-    return Effect.fail(makeZerospinError('command-admission-grant-invalid'));
-  }
-  return Effect.succeed({ commandName, contractVersion });
+/** Only derived from a source and binding verified against retained declarations. */
+function selectionUpdate<S extends { subscription: string }>(
+  scope: S,
+  input: ISelectionInput,
+) {
+  return input._tag === 'Initial'
+    ? ({
+        commandName: 'startSubscription',
+        payload: { ...scope, rows: input.changes.upserted },
+      } as const)
+    : ({
+        commandName: 'applySubscriptionDelta',
+        payload: {
+          ...scope,
+          previousSourceIndex: input.previousSourceIndex,
+          ...input.changes,
+        },
+      } as const);
 }
-
-export function encodeSelectionPayload(
+export function serviceSubscriptionUpdate(
   binding: ISelectionBinding,
   input: ISelectionInput,
 ) {
-  return Schema.encodeEffect(SelectionPayloadSchema)({ binding, input }).pipe(
-    mapParseError({
-      code: 'encode-command-payload-failed',
-      prefix: 'Invalid selection input',
-    }),
-  );
+  return {
+    serviceName: binding.serviceName,
+    origin: 'subscription',
+    contractVersion: 1,
+    publisherName: binding.aggregateName,
+    publisherVersion: binding.aggregateVersion,
+    sourceIndex: input.sourceIndex,
+    ...selectionUpdate(
+      {
+        subscription: binding.namespace,
+        sourceAggregateId: binding.aggregateId,
+      },
+      input,
+    ),
+  } as const;
+}
+export function aggregateSubscriptionUpdate(
+  binding: ISelectionBinding,
+  input: ISelectionInput,
+) {
+  return {
+    aggregateName: binding.aggregateName,
+    aggregateId: binding.aggregateId,
+    origin: 'subscription',
+    contractVersion: 1,
+    publisherName: binding.serviceName,
+    publisherVersion: binding.serviceVersion,
+    sourceIndex: input.sourceIndex,
+    ...selectionUpdate({ subscription: binding.namespace }, input),
+  } as const;
 }
 
-/** A compacted command may require a VersionChain read. Check the actual
- * retained input after releasing the synchronous admission transaction. */
+/** Check a compacted retry outside the synchronous admission transaction. */
 export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
   function* (props: {
     binding: ISelectionBinding;
     input: ISelectionInput;
-    id: ICommand['id'];
+    id: string;
     retained:
-      | (ICommand & { kind: string; origin?: string; sourceIndex?: number })
+      | typeof AdmittedAggregateCommandSchema.Type
+      | typeof AdmittedServiceCommandSchema.Type
       | null;
   }) {
     const { retained, id, binding, input } = props;
@@ -188,26 +212,21 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
       input._tag === 'Initial'
         ? 'selection-initial-conflict'
         : 'selection-delta-conflict';
-    if (
-      retained?.kind !== 'system' ||
-      retained.origin !== 'selection' ||
-      retained.sourceIndex !== input.sourceIndex ||
-      retained.id !== id
-    ) {
+    if (retained?.origin !== 'subscription' || retained.id !== id) {
       return yield* makeZerospinError(code);
     }
-    const original = yield* Schema.decodeUnknownEffect(SelectionPayloadSchema)(
-      retained.payload,
-      { onExcessProperty: 'error' },
-    ).pipe(
-      mapParseError({
-        code,
-        prefix: 'Invalid retained selection input',
-      }),
-    );
+    const expected =
+      'serviceIndex' in retained
+        ? {
+            ...serviceSubscriptionUpdate(binding, input),
+            serviceIndex: retained.serviceIndex,
+          }
+        : {
+            ...aggregateSubscriptionUpdate(binding, input),
+            aggregateIndex: retained.aggregateIndex,
+          };
     if (
-      !isEqual(original.binding, binding) ||
-      !isEqual(original.input, input)
+      !isEqual({ ...expected, id, admittedAt: retained.admittedAt }, retained)
     ) {
       return yield* makeZerospinError(code);
     }

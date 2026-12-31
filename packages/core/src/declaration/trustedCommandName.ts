@@ -1,12 +1,9 @@
 import {
   isPrivateSubscriptionCommandName,
-  isSelectionCommand,
   type IPrivateSubscriptionCommandName,
-  type ISelectionCommandName,
 } from '../models/selectionInput.ts';
 
 export type IReservedTrustedCommandName =
-  | ISelectionCommandName
   | IPrivateSubscriptionCommandName
   | 'actors'
   | 'queries';
@@ -16,7 +13,6 @@ export function isTrustedCommandName(name: string) {
   return (
     name !== 'actors' &&
     name !== 'queries' &&
-    !isSelectionCommand(name) &&
     !isPrivateSubscriptionCommandName(name)
   );
 }

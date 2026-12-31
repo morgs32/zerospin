@@ -5,13 +5,11 @@ import { isEqual } from 'es-toolkit';
 import { checkSubscriptionPublishers } from '../actor/isSubscriptionActor.ts';
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import { normalizeReadField } from '../contracts/readProjection.ts';
 import { checkOwnedReferences } from '../models/checkOwnedReferences.ts';
 import {
   aggregatePublisherSubscriptionPayloadShapes,
   isPrivateSubscriptionCommandName,
-  isSelectionCommand,
-  selectionCommandName,
-  selectionCommandPayload,
   servicePublisherSubscriptionPayloadShapes,
 } from '../models/selectionInput.ts';
 import type { IModelSpec } from '../models/types.ts';
@@ -57,7 +55,7 @@ export function checkSubscriptionKeys(
     : `Subscription key ${key} must match Actor ${subscriptions[key]!.actorName}`;
 }
 
-/** Each subscribed model has exactly one writer, its generated internal command. */
+/** Each subscribed model belongs to one subscription and its three private contracts. */
 export function checkSubscriptionGrants(
   release: IServiceSpec | IAggregateSpec,
   actors: readonly IActorSpec[],
@@ -69,43 +67,44 @@ export function checkSubscriptionGrants(
   const writers = new Map<string, string>();
   // SQLite resolves table names case-insensitively even for quoted identifiers.
   const subscribedTables = new Set<string>();
-  const selectionCommands = new Set<string>();
   const subscriptions = release.subscriptions ?? {};
   for (const actorName of Object.keys(subscriptions)) {
-    const command = selectionCommandName(actorName);
-    selectionCommands.add(command);
-    const version = release.contracts[command];
-    const contract =
-      version === undefined ? undefined : contracts[command]?.[version];
+    const subscription = subscriptions[actorName]!;
+    const contract = subscription.contracts.startSubscription;
+    const projectedModels = new Set(Object.keys(contract.models));
     if (
-      version === undefined ||
-      version > release.version ||
-      Object.hasOwn(release.trustedContracts, command) ||
-      release.extensions?.[command] ||
-      !contract ||
-      contract.continues !== undefined ||
-      contract.external !== undefined ||
-      contract.agentResource !== undefined ||
-      !isEqual(contract.payloadShape, encodeShape(selectionCommandPayload)) ||
-      !Object.keys(contract.models).length ||
-      Object.keys(contract.commandOperations).length > 0 ||
+      projectedModels.size === 0 ||
       contract.operations.some(
         operation =>
           !('model' in operation) ||
-          !Object.hasOwn(contract.models, operation.model.modelName) ||
+          !projectedModels.has(operation.model.modelName) ||
           operation.model.version !== release.models[operation.model.modelName],
       )
     ) {
-      return `Subscription ${actorName} requires its generated internal command`;
+      return `Subscription ${actorName} requires its exact model operations`;
     }
-    for (const name of Object.keys(contract.models)) {
-      // Import operations replay the publisher's timestamps. Check even a
-      // retired declaration, whose version the candidate may no longer list.
-      const { fields } = contract.models[name]!;
-      for (const field of ['createdAt', 'updatedAt']) {
-        if (!Object.hasOwn(fields, field)) {
+    for (const name of projectedModels) {
+      const version = release.models[name];
+      const model = version === undefined ? undefined : models[name]?.[version];
+      const { abbreviation, fields } = contract.models[name]!;
+      if (!model || model.abbreviation !== abbreviation) {
+        return `Subscription ${actorName} requires model ${name}`;
+      }
+      const expected = ['id', 'createdAt', 'updatedAt', ...model.attributes];
+      for (const field of expected) {
+        const descriptor = model.propertiesShape[field];
+        if (
+          descriptor === undefined ||
+          !isEqual(
+            fields[field],
+            normalizeReadField(descriptor, projectedModels),
+          )
+        ) {
           return `Subscription ${actorName} requires ${name}.${field}`;
         }
+      }
+      if (Object.keys(fields).length !== expected.length) {
+        return `Subscription ${actorName} requires exactly the exposed fields of ${name}`;
       }
       const table = name.toLowerCase();
       if (subscribedTables.has(table)) {
@@ -123,12 +122,11 @@ export function checkSubscriptionGrants(
           ['create', 'delete', 'update'],
         )
       ) {
-        return `Subscription ${actorName} requires its generated internal command`;
+        return `Subscription ${actorName} requires its exact model operations`;
       }
       subscribedTables.add(table);
-      writers.set(name, command);
+      writers.set(name, actorName);
     }
-    const subscription = subscriptions[actorName]!;
     const payloads =
       'aggregateName' in subscription
         ? aggregatePublisherSubscriptionPayloadShapes
@@ -140,14 +138,6 @@ export function checkSubscriptionGrants(
       const implementation = subscription.contracts[name];
       if (!isEqual(implementation.payloadShape, encodeShape(payloads[name]))) {
         return `Invalid payload for subscription ${actorName}.${name}`;
-      }
-      for (const name of Object.keys(implementation.models)) {
-        const { fields } = implementation.models[name]!;
-        for (const field of ['createdAt', 'updatedAt']) {
-          if (!Object.hasOwn(fields, field)) {
-            return `Subscription ${actorName} requires ${name}.${field}`;
-          }
-        }
       }
       if (
         !isEqual(implementation.models, contract.models) ||
@@ -175,17 +165,13 @@ export function checkSubscriptionGrants(
     if (checked !== true) return checked;
   }
   for (const command of Object.keys(release.contracts)) {
-    if (isSelectionCommand(command) && !selectionCommands.has(command)) {
-      return `Missing subscription for ${command}`;
-    }
     const version = release.contracts[command];
     const contract =
       version === undefined ? undefined : contracts[command]?.[version];
     for (const operation of contract?.operations ?? []) {
       if (
         'model' in operation &&
-        subscribedTables.has(operation.model.modelName.toLowerCase()) &&
-        writers.get(operation.model.modelName) !== command
+        subscribedTables.has(operation.model.modelName.toLowerCase())
       ) {
         return 'Subscribed models are read-only';
       }

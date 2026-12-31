@@ -1,5 +1,7 @@
 import { isEqual } from 'es-toolkit';
 
+import type { IServiceCommand } from '../contracts/types.ts';
+
 import { serviceResolutionClaims } from './serviceResolutionClaims.ts';
 import type { IServiceExposedCommand } from './types.ts';
 
@@ -16,7 +18,7 @@ export function filterServiceBrowserCommand(
   },
   owner?:
     | {
-        kind: 'actor';
+        origin: 'session';
         actorName: string;
         actorVersion: number;
         claims: Readonly<Record<string, unknown>>;
@@ -24,12 +26,12 @@ export function filterServiceBrowserCommand(
         sessionName: string;
         pushIndex: number;
       }
-    | { kind: 'agent' | 'continuation' },
+    | { origin: Exclude<IServiceCommand['origin'], 'session'> },
 ): IServiceExposedCommand {
   const owns =
     recipient !== undefined &&
     owner !== undefined &&
-    owner.kind === 'actor' &&
+    owner.origin === 'session' &&
     owner.actorName === recipient.actorName &&
     owner.actorVersion === recipient.actorVersion &&
     owner.nodeId === recipient.nodeId &&

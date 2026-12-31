@@ -47,8 +47,7 @@ describe('Actor inputs in the System harness', () => {
         const save = {
           serviceName: 'users',
           serviceVersion: 1,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           commandName: 'saveProfile',
           contractVersion: 1,
         } as const;
@@ -95,6 +94,75 @@ describe('Actor inputs in the System harness', () => {
           { id: 'pro_jo', username: 'josephine' },
         ]);
         expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
+      }),
+  );
+  it.effect(
+    'queues the Users end behind pending changes for one Organization',
+    () =>
+      Effect.gen(function* () {
+        const successor = upgradeAggregate({
+          branchFrom: organization,
+          version: 2,
+        });
+        const system = makeSystem({
+          name: profileSystem.name,
+          aggregates: {
+            organization: { releases: { 1: organization, 2: successor } },
+          },
+          services: profileSystem.services,
+        });
+        const { endServiceSubscription, flush, systemApi } =
+          yield* makeSystemHarness({ system });
+        const usersApi = systemApi.getServiceApi(profileService);
+        const acme = {
+          aggregateName: 'organization',
+          aggregateVersion: 1,
+          aggregateId: 'acme',
+          query: makeQueryDbVersion(organization).findMany(profile),
+        };
+        const beacon = { ...acme, aggregateId: 'beacon' };
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
+        const jo = { organizationId: 'acme', userId: 'jo' };
+        yield* usersApi.saveProfile({ ...jo, username: 'initial' });
+        yield* usersApi.saveProfile({
+          organizationId: 'beacon',
+          userId: 'ben',
+          username: 'ben',
+        });
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toMatchObject([
+          { id: 'pro_jo', username: 'initial' },
+        ]);
+        yield* usersApi.saveProfile({ ...jo, username: 'pending' });
+        yield* endServiceSubscription({
+          aggregateName: 'organization',
+          aggregateId: 'acme',
+          serviceName: 'users',
+          serviceVersion: 1,
+          namespace: 'memberProfilePublisher',
+        });
+        expect(yield* systemApi.executeAggregateQuery(acme)).toMatchObject([
+          { id: 'pro_jo', username: 'initial' },
+        ]);
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(beacon)).toMatchObject([
+          { id: 'pro_ben', username: 'ben' },
+        ]);
+        const inherited = {
+          ...acme,
+          aggregateVersion: 2,
+          query: makeQueryDbVersion(successor).findMany(profile),
+        };
+        expect(yield* systemApi.executeAggregateQuery(inherited)).toEqual([]);
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(inherited)).toEqual([]);
+        yield* usersApi.saveProfile({ ...jo, username: 'after end' });
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(inherited)).toEqual([]);
       }),
   );
   it.effect(
@@ -225,42 +293,40 @@ describe('Actor inputs in the System harness', () => {
   );
 
   it.effect.each([
-    { origin: 'selection', sourceIndex: 0 },
-    { origin: 'system' },
-  ] as const)(
-    'refuses a caller-supplied $origin import without changing profiles',
-    origin =>
-      Effect.gen(function* () {
-        const { push, systemApi, flush } = yield* makeSystemHarness({
-          system: profileSystem,
-        });
-        const address = {
-          aggregateName: 'organization',
-          aggregateVersion: 1,
-          aggregateId: 'acme',
-        };
-        const db = makeQueryDbVersion(organization);
-        const query = {
+    'startSubscription',
+    'applySubscriptionDelta',
+    'endSubscription',
+  ] as const)('refuses a direct %s without changing profiles', commandName =>
+    Effect.gen(function* () {
+      const { push, systemApi, flush } = yield* makeSystemHarness({
+        system: profileSystem,
+      });
+      const address = {
+        aggregateName: 'organization',
+        aggregateVersion: 1,
+        aggregateId: 'acme',
+      };
+      const db = makeQueryDbVersion(organization);
+      const query = {
+        ...address,
+        query: db.findMany(profile),
+      };
+      yield* systemApi.executeAggregateQuery(query);
+      yield* flush();
+      const refused = yield* Effect.exit(
+        push({
           ...address,
-          query: db.findMany(profile),
-        };
-        yield* systemApi.executeAggregateQuery(query);
-        yield* flush();
-        const refused = yield* Effect.exit(
-          push({
-            ...address,
-            ...origin,
-            id: 'cmd_forged',
-            kind: 'system',
-            commandName: 'importSelection_memberProfilePublisher',
-            contractVersion: 1,
-            payload: {},
-          }),
-        );
-        expect(Exit.findErrorOption(refused)).toMatchObject({
-          value: { code: 'system-harness-command-forbidden' },
-        });
-        expect(yield* systemApi.executeAggregateQuery(query)).toEqual([]);
-      }),
+          origin: 'direct',
+          id: 'cmd_forged',
+          commandName,
+          contractVersion: 1,
+          payload: {},
+        }),
+      );
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'system-harness-contract-unregistered' },
+      });
+      expect(yield* systemApi.executeAggregateQuery(query)).toEqual([]);
+    }),
   );
 });

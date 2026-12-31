@@ -87,7 +87,6 @@ export const resolveAggregatePushes = Effect.fn('resolveAggregatePushes')(
         return yield* makeZerospinError('aggregate-push-order-invalid');
       }
       resolutions.push({
-        kind: command.kind,
         nodeId,
         id: command.id,
         commandName: command.commandName,

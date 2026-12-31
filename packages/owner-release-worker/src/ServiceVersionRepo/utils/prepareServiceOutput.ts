@@ -27,7 +27,7 @@ export const prepareServiceOutput = makeFn(
   for (const [index, operation] of operations.entries()) {
     const operationIndex = (extensionStartIndex ?? 0) + index;
     if (
-      command.kind === 'continuation' &&
+      command.origin === 'continuation' &&
       (operation.operationName === 'command' ||
         operation.operationName === 'external')
     ) {

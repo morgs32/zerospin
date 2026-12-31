@@ -392,7 +392,6 @@ describe('Persisted model references', () => {
         const harness = yield* makeSystemHarness({ system });
         const command = {
           ...address,
-          kind: 'actor',
           origin: 'direct',
           actorName: 'member',
           actorVersion: 1,
@@ -1650,7 +1649,7 @@ describe('Scheduled Agent commands', () => {
         const harness = yield* makeSystemHarness({ system });
         yield* harness.push({
           ...observer,
-          kind: 'agent',
+          origin: 'scheduled',
           commandName: 'remind',
           contractVersion: 1,
           pushIndex: 1,
@@ -1659,8 +1658,7 @@ describe('Scheduled Agent commands', () => {
         });
         yield* harness.push({
           ...service,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           commandName: 'create',
           contractVersion: 1,
           id: 'cmd_create',
@@ -1679,7 +1677,7 @@ describe('Scheduled Agent commands', () => {
         const conflict = yield* Effect.flip(
           harness.push({
             ...observer,
-            kind: 'agent',
+            origin: 'scheduled',
             commandName: 'remind',
             contractVersion: 1,
             pushIndex: 2,
@@ -1695,8 +1693,7 @@ describe('Scheduled Agent commands', () => {
         for (const label of ['cancelled', 'due'] as const) {
           yield* harness.push({
             ...service,
-            kind: 'system',
-            origin: 'system',
+            origin: 'direct',
             commandName: 'setReminder',
             contractVersion: 1,
             id: `cmd_${label}`,
@@ -1722,7 +1719,7 @@ describe('Scheduled Agent commands', () => {
         yield* TestClock.adjust('1 milli');
         yield* harness.push({
           ...observer,
-          kind: 'agent',
+          origin: 'scheduled',
           commandName: 'remind',
           contractVersion: 1,
           pushIndex: 3,
@@ -1824,8 +1821,7 @@ describe('Scheduled Agent commands', () => {
 
   const writeFolderCommand = {
     ...service,
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     commandName: 'writeFolder',
     contractVersion: 1,
   } as const;

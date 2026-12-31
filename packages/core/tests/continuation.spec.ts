@@ -479,8 +479,7 @@ describe('Private continuations', () => {
         for (const receiptId of ['rcp_late', 'rcp_next']) {
           yield* harness.push({
             ...address,
-            kind: 'system',
-            origin: 'system',
+            origin: 'direct',
             commandName: 'requestReceipt',
             contractVersion: 1,
             id: `cmd_${receiptId}`,
@@ -744,8 +743,7 @@ describe('Private continuations', () => {
           commandName: 'finish',
           contractVersion: 1,
           payload,
-          kind: 'continuation',
-          origin: 'command',
+          origin: 'continuation',
           sourceIndex: 1,
           operationIndex: 0,
           declaration: { commandName: 'checkout', operationKey: 'send' },
@@ -782,11 +780,9 @@ describe('Private continuations', () => {
             onUnknown: () => 'unexpected',
           }),
         ).toBe('invalid-receipt-number');
+        const { declaration: _declaration, ...external } = command;
         const mislabelled = yield* Effect.flip(
-          finish.evaluate({
-            command: { ...command, origin: 'external' },
-            db,
-          }),
+          finish.evaluate({ command: external, db }),
         );
         expect(mislabelled).toMatchObject({
           code: 'command-continuation-unregistered',
@@ -800,8 +796,7 @@ describe('Private continuations', () => {
         });
         const forged = {
           ...command,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
         } as const;
         const rejected = yield* Effect.flip(
           finish.evaluate({ command: forged, db }),

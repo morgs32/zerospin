@@ -8,7 +8,7 @@ order: 13
 
 Suppose a player submits a move from a [connected session](/handbook/sessions-and-synchronization). Two players can read the same board and both stage a move. The game’s `AggregateChain` assigns each admitted command a position. The addressed release checks the board in that order. Both players can receive `Admitted` even if the second move fails a guard.
 
-One `AggregateChain` orders commands across releases of **one instance**. One `ServiceChain` orders commands across releases of **one Service**. Each release owns its own resources and evaluations.
+One `AggregateChain` orders commands across releases of **one instance**. One `ServiceChain` orders commands across releases of **one Service**. Each release owns its own resources and evaluations. A command from a Node follows these steps.
 
 | Boundary                 | Aggregate                                               | Service                                               | Durable evidence                                                         |
 | ------------------------ | ------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -30,7 +30,7 @@ A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. A
 
 ## Read the authority of an admitted command
 
-Each Actor command records `kind: 'actor'`, `actorName` and `actorVersion`. The Chain stamps `origin` from the admission path. Only a Session supplies `sessionName`, `nodeId`, `sessionId` and `sessionIndex`.
+The Chain stamps `origin` from the admission path. It verifies the producer and grant before assigning a position. Each authenticated command carries `actorName`, `actorVersion` and the verified identity in `claims.identity`. Only a Session supplies `sessionName`, `nodeId`, `sessionId` and `sessionIndex`.
 
 For a fresh authenticated direct call or Session push, `AggregateChain` or
 `ServiceChain` looks up the exact owner release and Actor version in the
@@ -44,20 +44,23 @@ On a known release, a missing or stale grant returns
 rechecks the grant and expiry before appending. A refusal leaves the admitted
 position and the Node’s producer checkpoint unchanged.
 
-| Origin      | Evidence in the admitted command                                                            |
-| ----------- | ------------------------------------------------------------------------------------------- |
-| `session`   | Verified identity and claims, Session, Node and `pushIndex`                                 |
-| `direct`    | Verified identity, claims and optional `expiresAt`. Each invocation receives a fresh ID.    |
-| `system`    | The addressed release’s explicit trusted grant and the caller’s complete payload            |
-| `recorded`  | The destination release’s trusted grant, source address, `sourceIndex` and `operationIndex` |
-| `selection` | The exact subscription binding and its `sourceIndex`                                        |
+| Origin         | Producer and retained evidence                                                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `direct`       | An authenticated Actor supplies verified facts, including optional `expiresAt`. A trusted caller supplies the complete payload under the release’s explicit grant. |
+| `session`      | Verified Actor facts, Session and Node coordinates, and `pushIndex`                                                                                                |
+| `scheduled`    | The installed Agent’s `agentName`, `agentVersion`, `pushIndex` and scheduled payload                                                                               |
+| `operation`    | The destination command carries the source address, `sourceIndex` and `operationIndex`. The destination release must grant the contract.                           |
+| `subscription` | A private update carries the publisher name and version, `sourceIndex`, a scoped payload and `admittedAt`.                                                         |
+| `continuation` | The emitting Chain retains `sourceIndex`, `operationIndex` and the frozen input for the private command.                                                           |
 
-The last three origins carry `kind: 'system'` and omit Actor fields. Only internal subscription delivery can admit a command with `origin: 'selection'`.
+Every direct invocation receives a fresh ID. A trusted call requires the exact contract version in the addressed release’s `contracts`. Omitting Actor fields grants no authority. Only verified subscription delivery can admit subscription updates.
 
-The emitting Chain admits a private command with `kind: 'continuation'`, its own `id` and a new `aggregateIndex` or `serviceIndex`. The child retains the parent position in `sourceIndex` and the operation's `operationIndex`. The ID of the parent is checked during delivery. The child encodes the frozen operation `payload` and `outcome`.
+For a [subscription update](/handbook/system-runtime#deliver-an-actor-selection), the Chain acknowledges the assignment as soon as it commits. The admitted row has no original release or outcome. Each release evaluates the update in order and publishes its own result, including an empty set of operations for an unrelated subscription.
 
-- `origin: 'command'` includes the issuing declaration's parent contract and `operationKey`, with `extension: true` for an extension.
-- `origin: 'external'` identifies a provider request at the recorded source position.
+The emitting Chain assigns each continuation its own `id` and a new `aggregateIndex` or `serviceIndex`. It checks the parent ID during delivery. The child encodes the frozen operation `payload` and `outcome`.
+
+- A command operation also retains its `declaration` with the parent contract and `operationKey`, plus `extension: true` for an extension.
+- An external request uses the provider assignment at the recorded source position and omits `declaration`.
 
 Only the recorded operation can issue the continuation. No Actor grant or
 credentials travel with it. A Session or direct caller cannot submit it.
@@ -138,7 +141,7 @@ the owner position is 5.
 
 ## Follow a result or a recorded command
 
-An admitted command has `outcome: null` until its Chain records the original
+An admitted command with an original release has `outcome: null` until its Chain records the original
 evaluation. A finalized `outcome` has one of two shapes.
 
 - `{ _tag: 'Success', success, finalizedAt }` includes a successful JSON value, even when that value is `null`.

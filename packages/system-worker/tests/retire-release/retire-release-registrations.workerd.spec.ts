@@ -41,9 +41,7 @@ it('rejects the first Aggregate read and admission when retirement commits befor
   );
   const command = {
     ...release,
-    kind: 'system',
-
-    origin: 'system',
+    origin: 'direct',
     aggregateId,
     commandName: 'observeTime',
     contractVersion: 1,

@@ -54,7 +54,6 @@ export function readNodePushPage(
     );
     if (
       !command ||
-      command.kind !== 'actor' ||
       command.origin !== 'session' ||
       command.nodeId !== nodeId ||
       command.pushIndex !== position.pushIndex

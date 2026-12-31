@@ -306,7 +306,7 @@ database and Archive. The host runs ordinary System-granted model operations.
    and validates initialization on an isolated copy before serving it.
 2. **Execute and recover.** `createNativeSystem` drains earlier work before
    `admitDirectAggregateCommandTx` checks the release’s explicit grant and records
-   `kind: 'system'` and `origin: 'system'`. `materializeCommandTx`
+   `origin: 'direct'`. `materializeCommandTx`
    commits model changes and pending publication. The host records the original
    outcome, appends evaluated history to the Archive, advances the subscriber
    and compacts the Chain. It removes pending delivery last. If interrupted

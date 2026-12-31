@@ -286,7 +286,7 @@ testAggregateChain(
         return getCheckpoint.call(this, props);
       });
     const snapshot = session.getSnapshot({
-      args: [{ nodeId: null }],
+      args: [{ nodeId: 'node_retirement' }],
       traceContext: null,
     });
     try {
@@ -407,27 +407,24 @@ it('executes a system Aggregate command without enrolling a synchronized view', 
     command: {
       ...receive,
       aggregateId,
-      kind: 'system',
-
-      origin: 'system',
+      origin: 'direct',
     },
   });
   expect(result._tag).toBe('Success');
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   const history = versionChain(aggregateId);
-  await expect
-    .poll(
-      async () =>
-        (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
-    )
-    .toMatchObject({
-      _tag: 'Success',
-      success: {
-        kind: 'system',
-        origin: 'system',
-        outcome: { _tag: 'Success' },
-      },
-    });
+  const evaluated = await vi.waitUntil(async () => {
+    const { result } = await history.getEvaluatedCommand({ aggregateIndex: 1 });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    return result.success;
+  });
+  expect(evaluated).toMatchObject({
+    origin: 'direct',
+    outcome: { _tag: 'Success' },
+  });
+  expect(evaluated).not.toHaveProperty('actorName');
+  expect(evaluated).not.toHaveProperty('actorVersion');
+  expect(evaluated).not.toHaveProperty('claims');
   expect(await runInDurableObject(history, actorCursors)).toEqual([]);
   expect(await allocations()).toEqual(before);
 });
@@ -462,9 +459,7 @@ it('replays an Aggregate command and keeps the first socket push private from a 
     const admitted = await source.admitDirectCommand({
       command: {
         ...command,
-        kind: 'system',
-
-        origin: 'system',
+        origin: 'direct',
       },
     });
     if (admitted.result._tag !== 'Success') {
@@ -528,7 +523,6 @@ it('replays an Aggregate command and keeps the first socket push private from a 
           ...command,
           ...actor,
           ...session,
-          kind: 'actor',
           nodeId,
           sessionId: 'sesn_writer',
           sessionIndex: 1,
@@ -659,14 +653,14 @@ it.each([
   [{ aggregateIndex: 0 }, 'aggregate-execution-gap'],
   [{ aggregateIndex: 1.5 }, 'aggregate-execution-gap'],
   [{ contractVersion: 0 }, 'aggregate-original-delivery-invalid'],
+  [{ actorVersion: 1 }, 'aggregate-original-delivery-invalid'],
   [
     { aggregateIndex: 2, contractVersion: 0 },
     'aggregate-original-delivery-invalid',
   ],
   [
     {
-      kind: 'continuation',
-      origin: 'external',
+      origin: 'continuation',
       aggregateIndex: 2,
       sourceIndex: 1,
       operationIndex: 0,
@@ -689,12 +683,7 @@ it.each([
     const before = await state();
     const command = {
       ...receive,
-      ...('payload' in changed
-        ? {}
-        : {
-            kind: 'system' as const,
-            origin: 'system' as const,
-          }),
+      origin: 'direct',
       id: 'cmd_retry',
       aggregateId: 'acc_retry',
       aggregateIndex: 1,
@@ -720,9 +709,7 @@ it('recovers a delivered Aggregate original after a lost acknowledgement without
   // This subscriber receives the full pending input even if AggregateChain cannot supply it again.
   const command: IAdmittedAggregateCommand = {
     ...receive,
-    kind: 'system',
-
-    origin: 'system',
+    origin: 'direct',
     id: 'cmd_retry',
     aggregateId: 'acc_retry',
     aggregateIndex: 1,
@@ -795,8 +782,9 @@ it('recovers the committed Aggregate command after eviction while its Archive is
     const catalog = await env.SYSTEM_REPO.getByName('system').getRepoTableRows({
       tableName: 'repos',
     });
-    if (catalog.result._tag === 'Failure')
+    if (catalog.result._tag === 'Failure') {
       expect.fail(catalog.result.failure.message);
+    }
     return {
       catalog: catalog.result.success,
       state: await runInDurableObject(repo, ({ db, schema }) => ({
@@ -932,7 +920,11 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   // Finalization can finish before the first attempt reaches the Archive.
   const original = (await source.getAggregateCommand({ aggregateIndex: 1 }))
     .result;
-  if (original._tag === 'Failure' || !original.success?.outcome) {
+  if (
+    original._tag === 'Failure' ||
+    original.success?.origin !== 'operation' ||
+    !original.success.outcome
+  ) {
     expect.fail('Expected the finalized Aggregate command');
   }
   expect(original.success.outcome).toEqual({
@@ -1114,8 +1106,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
 
 const systemInput = {
   ...receive,
-  kind: 'system' as const,
-  origin: 'system' as const,
+  origin: 'direct' as const,
   operations: [],
 };
 
@@ -1225,7 +1216,6 @@ it.each([
           ...receive,
           ...rows[1]!,
           aggregateId,
-          kind: 'actor',
           origin: 'session',
           claims: { ...claims, identity },
           nodeId: 'phone',
@@ -1268,7 +1258,6 @@ it('recovers only the phone pushes after compaction across full Archives', async
     claims: binding.claims,
     ...receive,
     aggregateId,
-    kind: 'actor' as const,
     sessionId: 'sesn_phone' as const,
     sessionIndex: i + 1,
     pushIndex: i + 1,
@@ -1306,8 +1295,7 @@ it('recovers only the phone pushes after compaction across full Archives', async
     command: {
       ...receive,
       aggregateId,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
     },
   });
   expect(unrelated.result._tag).toBe('Success');
@@ -1462,7 +1450,6 @@ it('resolves an empty-delta failure only for the registered Session and refuses 
     ...phone,
     ...receive,
     aggregateId,
-    kind: 'actor' as const,
     pushIndex: 1,
     sessionId: 'sesn_phone' as const,
     sessionIndex: 7,
@@ -1542,7 +1529,6 @@ it('resolves an empty-delta failure only for the registered Session and refuses 
 
 const phoneInput = {
   ...receive,
-  kind: 'actor' as const,
   origin: 'session' as const,
   sessionId: 'sesn_phone' as const,
   operations: [],
@@ -1769,7 +1755,6 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
   const common = {
     ...receive,
     ...actor,
-    kind: 'actor' as const,
     aggregateId: 'acc_archive',
     operations: [],
   };
@@ -2713,7 +2698,6 @@ it('bounds real Actor projection publications, including empty deltas, and drain
       ...receive,
       ...position,
       ...origin,
-      kind: 'actor' as const,
       origin: 'session' as const,
       nodeId: index === 0 ? 'node_pending' : `node_peer_${index}`,
       sessionName: 'viewer',
@@ -2962,7 +2946,6 @@ testAggregateChain(
           command: {
             ...receive,
             ...session,
-            kind: 'actor',
             aggregateId: key.aggregateId,
             sessionId: 'sesn_hibernate',
             sessionIndex: 1,

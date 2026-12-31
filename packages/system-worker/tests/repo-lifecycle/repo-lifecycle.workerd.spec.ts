@@ -2584,11 +2584,29 @@ const physicalLayouts = [
   },
   {
     test: it,
+    layout: 'AggregateChain command origin',
+    binding: 'AGGREGATE_CHAIN',
+    name: `ac_${systemId}/acc_layout/account`,
+    Repo: AggregateChain,
+    change: 'ALTER TABLE commands RENAME COLUMN origin TO previousOrigin',
+    conflict: /column "origin" differs/,
+  },
+  {
+    test: it,
     layout: 'AggregateChain assignments',
     binding: 'AGGREGATE_CHAIN',
     name: `ac_${systemId}/acc_layout/account`,
     Repo: AggregateChain,
     ...missingAssignments,
+  },
+  {
+    test: it,
+    layout: 'ServiceChain command origin',
+    binding: 'SERVICE_CHAIN',
+    name: `sc_${systemId}/dispatcher`,
+    Repo: ServiceChain,
+    change: 'ALTER TABLE commands RENAME COLUMN origin TO previousOrigin',
+    conflict: /column "origin" differs/,
   },
   {
     test: it,
@@ -2718,8 +2736,7 @@ for (const fixture of physicalLayouts) {
       command: {
         ...aggregate,
         aggregateVersion: 1,
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         commandName: 'receiveCommand',
         contractVersion: 1,
         payload: '{}',
@@ -2783,7 +2800,10 @@ it.each([
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'aggregate-recovery-v1');
+        storage.kv.put(
+          storageKey,
+          'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1',
+        );
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -2803,7 +2823,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported aggregate-recovery-v1.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1.`,
             ),
           }),
         },
@@ -2911,8 +2931,7 @@ it.each([
       command: {
         ...aggregate,
         aggregateVersion: 1,
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         commandName: 'receiveCommand',
         contractVersion: 1,
         payload: '{}',

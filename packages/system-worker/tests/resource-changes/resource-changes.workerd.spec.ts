@@ -115,9 +115,7 @@ const outcome = {
 const evaluation = {
   ...release,
   aggregateId,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
   commandName: 'seed',
   contractVersion: 1,
   payload: '{}',
@@ -138,9 +136,7 @@ beforeEach(async () => {
     command: {
       ...release,
       aggregateId: key.aggregateId,
-      kind: 'system',
-
-      origin: 'system',
+      origin: 'direct',
       commandName: 'seed',
       contractVersion: 1,
       payload: '{}',
@@ -693,9 +689,7 @@ it('counts the actual terminal envelope and refuses an indivisible oversized sel
     command: {
       ...release,
       aggregateId,
-      kind: 'system',
-
-      origin: 'system',
+      origin: 'direct',
       commandName: 'seed',
       contractVersion: 1,
       payload: '{}',
