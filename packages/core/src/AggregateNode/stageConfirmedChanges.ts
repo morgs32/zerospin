@@ -48,6 +48,7 @@ export interface IConfirmedChanges {
   checkpoint: IAggregateCheckpoint;
   view: string;
   replace: boolean;
+  coveredBounds?: readonly IAggregateCheckpoint[];
   delta: IActorDelta;
   resolutions: readonly IAggregatePushResolution[];
 }
@@ -135,6 +136,7 @@ export function confirmLiveRange(
     checkpoint: covered ? installed : through,
     view: covered ? base.view : view,
     replace: false,
+    ...(covered && { coveredBounds: [from, through] }),
     delta: covered ? { upserted: [], deleted: [] } : delta,
     resolutions,
   };

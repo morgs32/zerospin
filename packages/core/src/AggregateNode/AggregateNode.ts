@@ -176,7 +176,8 @@ export class AggregateNode {
   }
 
   private pagedStorage: 'blocked' | 'needsSnapshot' | 'ready' | undefined;
-  private attachmentGeneration = 0;
+  // Each authentication owns a fresh snapshot, even when renewal keeps all claims.
+  private verifiedIdentity: IAggregateNodeDefinition['identity'] | undefined;
 
   private get needsSnapshot() {
     return (
@@ -189,7 +190,7 @@ export class AggregateNode {
     return this.gate
       .run(async () => {
         this.pagedStorage = 'blocked';
-        this.attachmentGeneration++;
+        this.verifiedIdentity = undefined;
         const { created, ready, metadata } = await openPagedAggregateStorage(
           this.storage,
           this.gate,
@@ -210,7 +211,7 @@ export class AggregateNode {
   }
 
   private async captureAttachment(attachment: IAggregateAttachment) {
-    const generation = this.attachmentGeneration;
+    const { verifiedIdentity } = this;
     const { nodeId } = attachment;
     const binding = structuredClone(this.definition);
     const assertCurrent = () => {
@@ -221,13 +222,14 @@ export class AggregateNode {
       attachment.assertCurrent();
       if (
         !('view' in this.nodeTables) ||
-        generation !== this.attachmentGeneration ||
+        !verifiedIdentity ||
+        verifiedIdentity !== this.verifiedIdentity ||
         this.suspended ||
         this.authenticationRejected ||
         this.authenticationState !== 'verified' ||
         attachment.nodeId !== nodeId ||
         !isEqual(this.definition, binding) ||
-        !isEqual(attachment.identity, binding.identity) ||
+        !isEqual(attachment.identity, verifiedIdentity) ||
         !isEqual(attachment.lock, binding.lock)
       ) {
         throw makeZerospinError('node-authentication-identity-mismatch');
@@ -1245,16 +1247,17 @@ export class AggregateNode {
     current: () => boolean = () => true,
   ): Promise<void> {
     this.gate.assertOpen();
+    const verifiedIdentity = structuredClone(identity);
     if (
-      (await sessionKey(identity)) !==
+      (await sessionKey(verifiedIdentity)) !==
         (await sessionKey(this.definition.identity)) ||
       (this.pagedStorage &&
         (!isEqual(
-          identity.claims.identityBindings,
+          verifiedIdentity.claims.identityBindings,
           this.definition.identity.claims.identityBindings,
         ) ||
           !isEqual(
-            identity.claims.projection,
+            verifiedIdentity.claims.projection,
             this.definition.identity.claims.projection,
           )))
     ) {
@@ -1266,7 +1269,7 @@ export class AggregateNode {
       if (!current()) {
         throw makeZerospinError({ code: 'node-authentication-cancelled' });
       }
-      this.attachmentGeneration++;
+      this.verifiedIdentity = verifiedIdentity;
       this.authenticationRejected = false;
       this.authenticationState = 'verified';
       this.suspended = false;
@@ -1276,7 +1279,7 @@ export class AggregateNode {
 
   async rejectAuthentication(): Promise<void> {
     await this.gate.run(async () => {
-      this.attachmentGeneration++;
+      this.verifiedIdentity = undefined;
       this.authenticationRejected = true;
       this.publisher.publish();
     });
@@ -1284,7 +1287,7 @@ export class AggregateNode {
 
   async clearAuthentication(): Promise<void> {
     await this.gate.run(async () => {
-      this.attachmentGeneration++;
+      this.verifiedIdentity = undefined;
       this.suspended = true;
       this.publisher.publish();
     });

@@ -68,7 +68,20 @@ async function installOriginalOutcomes(
   changes: IConfirmedChanges,
 ) {
   const { db, definition } = storage;
-  const { checkpoint, resolutions } = changes;
+  const { checkpoint, resolutions, coveredBounds } = changes;
+  // A covered range can omit a push whose retained outcome still pins an endpoint.
+  for (const bound of coveredBounds ?? []) {
+    const [retained] = await db
+      .select({ dispositionChainHash: commands.dispositionChainHash })
+      .from(commands)
+      .where(eq(commands.aggregateIndex, bound.aggregateIndex));
+    if (
+      retained &&
+      retained.dispositionChainHash !== bound.dispositionChainHash
+    ) {
+      throw makeZerospinError('node-outcome-conflict');
+    }
+  }
   const evidence = [];
   let outcomeIndex = base.outcomeIndex;
   let previous = 0;

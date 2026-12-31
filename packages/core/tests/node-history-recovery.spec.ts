@@ -3240,6 +3240,45 @@ describe('Standalone authoritative execution controls', () => {
   );
 });
 
+const pagedAggregate = Effect.gen(function* () {
+  const { db } = yield* openTestDb({});
+  const node = yield* openAggregate(nodeDb(db.$client));
+  const { nodeId } = yield* Effect.promise(() => node.initializePagedStorage());
+  const checkpoint = {
+    aggregateIndex: 150,
+    dispositionChainHash: 'a'.repeat(64),
+  };
+  const attachment = {
+    ...node.definition,
+    identity: {
+      ...aggregateIdentity,
+      claims: { ...aggregateIdentity.claims, expiresAt: 1 },
+    },
+    nodeId,
+    assertCurrent: vi.fn(),
+    async readResourceChanges() {
+      return {
+        checkpoint,
+        cursor: null,
+        view: 'b'.repeat(64),
+        rows: [
+          {
+            modelName: 'counter',
+            resourceId: baselineResource.id,
+            lastIndex: 100,
+            deleted: false as const,
+            resource: JSON.stringify(baselineResource),
+          },
+        ],
+      };
+    },
+    async readPushResolutions() {
+      return { through: 150, resolutions: [], hasMore: false };
+    },
+  };
+  return { node, attachment, checkpoint };
+});
+
 describe('Paged AggregateNode recovery', () => {
   it.effect(
     'upgrades the producer offline and keeps a single pending prediction',
@@ -3488,6 +3527,145 @@ describe('Paged AggregateNode recovery', () => {
               },
             },
           ]);
+        });
+      }),
+  );
+
+  it.effect(
+    'uses the renewed expiry for paged and live reads and fences earlier attachments',
+    () =>
+      Effect.gen(function* () {
+        const {
+          node,
+          attachment: previous,
+          checkpoint: from,
+        } = yield* pagedAggregate;
+        yield* Effect.promise(async () => {
+          const through = {
+            aggregateIndex: 155,
+            dispositionChainHash: 'b'.repeat(64),
+          };
+          const renewed = {
+            ...previous,
+            identity: {
+              ...aggregateIdentity,
+              claims: { ...aggregateIdentity.claims, expiresAt: 2 },
+            },
+          };
+          await node.authenticated(previous.identity);
+          await node.authenticated(renewed.identity);
+          await node.reconcile(renewed);
+          const before = await node.snapshot();
+          const frame = {
+            range: { from, through, delta: { upserted: [], deleted: [] } },
+            resolutions: [],
+            view: 'd'.repeat(64),
+          };
+          await expect(
+            node.receiveRange(previous, frame),
+          ).rejects.toMatchObject({
+            code: 'node-authentication-identity-mismatch',
+          });
+          await expect(
+            node.reconcile({
+              ...renewed,
+              async readResourceChanges() {
+                await node.authenticated(renewed.identity);
+                return renewed.readResourceChanges();
+              },
+            }),
+          ).rejects.toMatchObject({
+            code: 'node-authentication-identity-mismatch',
+          });
+          expect(await node.snapshot()).toEqual(before);
+          await node.receiveRange(renewed, frame);
+          expect((await node.snapshot()).metadata).toMatchObject(through);
+        });
+      }),
+  );
+
+  it.effect(
+    'checks covered range endpoints against retained outcomes before settling another push',
+    () =>
+      Effect.gen(function* () {
+        const { node, attachment, checkpoint } = yield* pagedAggregate;
+        yield* Effect.promise(async () => {
+          await node.authenticated(attachment.identity);
+          await node.reconcile(attachment);
+          const first = { ...aggregateInput, sessionIndex: 1 };
+          const second = { ...aggregateInput, ...secondInput };
+          const {
+            claims,
+            stagingOutcome: _staged,
+            nodeIndex: _index,
+            ...command
+          } = { ...first, ...(await node.accept(first)) };
+          const retained = await node.accept(second);
+          const from = {
+            aggregateIndex: 125,
+            dispositionChainHash: 'c'.repeat(64),
+          };
+          const through = {
+            aggregateIndex: 140,
+            dispositionChainHash: 'd'.repeat(64),
+          };
+          const delta = { upserted: [], deleted: [] };
+          const proof = {
+            ...command,
+            id: assignedA,
+            identity: claims.identity,
+            ...from,
+            outcome: {
+              _tag: 'Success',
+              success: 'A',
+              finalizedAt: new Date(1),
+            },
+          } as const;
+          const frame = {
+            range: { from, through, delta },
+            view: 'e'.repeat(64),
+            resolutions: [proof],
+          };
+          await node.receiveRange(attachment, frame);
+          const before = await node.snapshot();
+          const next = {
+            ...proof,
+            id: assignedB,
+            sessionIndex: second.sessionIndex,
+            payload: second.payload,
+            pushIndex: retained.pushIndex,
+            aggregateIndex: 133,
+            dispositionChainHash: 'f'.repeat(64),
+          };
+          const conflict = { ...from, dispositionChainHash: '0'.repeat(64) };
+          for (const [range, resolutions] of [
+            [{ from: conflict, through, delta }, [next]],
+            [
+              {
+                from: { ...from, aggregateIndex: 100 },
+                through: conflict,
+                delta,
+              },
+              [],
+            ],
+          ] as const) {
+            await expect(
+              node.receiveRange(attachment, {
+                ...frame,
+                range,
+                resolutions,
+              }),
+            ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
+            expect(await node.snapshot()).toEqual(before);
+          }
+          await node.receiveRange(attachment, {
+            ...frame,
+            resolutions: [next],
+          });
+          expect(await node.snapshot()).toMatchObject({
+            metadata: checkpoint,
+            outcomeIndex: 2,
+          });
         });
       }),
   );
