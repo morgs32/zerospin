@@ -245,7 +245,12 @@ describe('Aggregate operation inventory', () => {
           services,
         });
         const queue: IQueuedHarnessWork[] = [];
-        const stores = yield* makeHarnessStores({ system, queue });
+        const indexByChain = new Map<string, number>();
+        const stores = yield* makeHarnessStores({
+          system,
+          queue,
+          indexByChain,
+        });
         const store = yield* stores.forAggregate(address);
         let hold = true;
         const countExecution = vi.fn((name: string) =>
@@ -257,6 +262,7 @@ describe('Aggregate operation inventory', () => {
           system,
           stores,
           queue,
+          indexByChain,
           agents: yield* makeHarnessAgents(system),
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           countExecution,

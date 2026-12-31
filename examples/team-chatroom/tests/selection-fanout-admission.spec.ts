@@ -749,7 +749,7 @@ describe.each([
         } = yield* open;
         const { modelName, id } = resource;
         const baseline = { ...initial, sourceIndex: 0 };
-        const duplicate = yield* Effect.exit(
+        const duplicate = yield* Effect.exit<unknown, unknown, never>(
           admit({
             input: {
               ...baseline,

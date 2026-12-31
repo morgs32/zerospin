@@ -276,9 +276,11 @@ describe('Receipt delivery', () => {
           },
         });
         const queue: IQueuedHarnessWork[] = [];
+        const indexByChain = new Map<string, number>();
         const executor = makeHarnessExecutor({
           system,
-          stores: yield* makeHarnessStores({ system, queue }),
+          stores: yield* makeHarnessStores({ system, queue, indexByChain }),
+          indexByChain,
           agents: yield* makeHarnessAgents(system),
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           queue,
@@ -1165,7 +1167,11 @@ describe('Receipt continuations', () => {
   ])('rejects a $name emitted by a continuation', ({ operation }) =>
     Effect.gen(function* () {
       const queue: IQueuedHarnessWork[] = [];
-      const stores = yield* makeHarnessStores({ system, queue });
+      const stores = yield* makeHarnessStores({
+        system,
+        queue,
+        indexByChain: new Map(),
+      });
       const store = yield* stores.forService(address);
       const failure = yield* Effect.flip(
         prepareHarnessOutput({
@@ -1194,7 +1200,8 @@ describe('Receipt continuations', () => {
   const wrongOperation = { ...sourcePosition, operationIndex: 3 };
   const openExecutor = Effect.fn('receiptDelivery.openExecutor')(function* () {
     const queue: IQueuedHarnessWork[] = [];
-    const stores = yield* makeHarnessStores({ system, queue });
+    const indexByChain = new Map<string, number>();
+    const stores = yield* makeHarnessStores({ system, queue, indexByChain });
     const store = yield* stores.forService(address);
     const provideReleaseLayer = makeOwnerReleaseLayerProvider(
       yield* Effect.scope,
@@ -1209,6 +1216,7 @@ describe('Receipt continuations', () => {
       agents: yield* makeHarnessAgents(system),
       readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
       queue,
+      indexByChain,
       countExecution,
       provideReleaseLayer,
     });
