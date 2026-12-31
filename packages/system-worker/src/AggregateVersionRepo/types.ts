@@ -1,4 +1,5 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import type { IAggregateSessionSnapshot } from '@zerospin/core/aggregateSession/types';
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import type { IIdentityBindings } from '@zerospin/core/identity/IdentityBindingsSchema';
 import type {
@@ -11,7 +12,9 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
+import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
+import type { IAggregateActorProjectionSnapshotRequest } from '../aggregateProjection/types.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type {
   AggregateExternalContinuationSchema,
@@ -80,6 +83,13 @@ export interface IAggregateVersionRepo {
     index?: number,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
 
+  readStatelessActorSnapshot(
+    actor: Pick<
+      IAggregateActorVersionKey,
+      'actorName' | 'actorVersion' | 'identity'
+    >,
+    request: Omit<IAggregateActorProjectionSnapshotRequest, 'nodeId'>,
+  ): Promise<IRpcEnvelope<IAggregateSessionSnapshot, IZerospinErrorJson>>;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,

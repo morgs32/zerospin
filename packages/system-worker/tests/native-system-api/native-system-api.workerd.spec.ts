@@ -22,7 +22,10 @@ import {
   authorizeAggregateSession,
   decodeAggregateSession,
 } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
-import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import {
+  AggregateVersionRepo,
+  ServiceVersionRepo,
+} from '@zerospin/owner-release-worker/VersionRepos';
 import { makeSystemApi } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -2802,7 +2805,10 @@ aggregateTest.each([
 ] as const)(
   'refuses unavailable Aggregate selection %j without reading',
   async (selection, code) => {
-    const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const api = new AggregateApi({
       systemName: system.name,
       ...viewerAddress,
@@ -2833,7 +2839,10 @@ aggregateTest.each([
   'withholds the Aggregate projection for credentials %j even when telemetry fails',
   async (credentials, code) => {
     const batches = failDiagnosticDelivery();
-    const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const access = await viewerApi().authenticate({
       aggregateId: viewerClaims.aggregateId,
       credentials,
@@ -2911,7 +2920,10 @@ aggregateTest.each([
   'denies a verified viewer for %s before reading a snapshot',
   async (reason, change, code) => {
     failDiagnosticDelivery();
-    const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const access = await viewerApi().authenticate(
       reason === 'policy'
         ? { ...viewerIdentity, credentials: { userId: 'denied' } }
@@ -2929,21 +2941,19 @@ aggregateTest(
   'returns the addressed Aggregate rows and limits replay to the selected version when diagnostics fail',
   async () => {
     const batches = failDiagnosticDelivery();
-    const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const access = await viewerApi().authenticate(viewerIdentity);
     const session = await access.openSession({
       ...viewerRequest,
       expectedClaims: viewerClaims,
     });
-    const key = viewerKey();
-    const projection = Effect.runSync(
-      AggregateActorVersionRepo.getRepo({ key }),
+    const startup = vi.spyOn(
+      AggregateActorVersionRepo.prototype,
+      'onRepoStartup',
     );
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
     expect((await session.getSnapshot(snapshot())).result).toMatchObject({
       _tag: 'Success',
       success: {
@@ -2961,7 +2971,7 @@ aggregateTest(
       },
     });
     expect(reads).toHaveBeenCalledTimes(1);
-    expect(reads.mock.contexts[0]).toMatchObject({ key });
+    expect(startup).not.toHaveBeenCalled();
     const page = await session.getBrowserCommands({
       args: [{ aggregateVersion: 2, afterAggregateIndex: 0 }],
       traceContext: null,
@@ -3106,7 +3116,10 @@ serviceTest.each([
   'withholds the Service projection for %j when telemetry fails',
   async (changed, code) => {
     const batches = failDiagnosticDelivery();
-    const reads = vi.spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      ServiceVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const api = new ServiceApi({ systemName: system.name, ...reservations });
     const access = await api.admit({ ...operatorIdentity, ...changed });
     const session = await access.authorize(operatorRequest);
@@ -3149,7 +3162,10 @@ serviceTest.each([
   'denies a verified operator for %s before reading a snapshot',
   async (reason, change, code) => {
     failDiagnosticDelivery();
-    const reads = vi.spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      ServiceVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const api = new ServiceApi({ systemName: system.name, ...reservations });
     const access = await api.admit(
       reason === 'policy'
@@ -3167,8 +3183,27 @@ serviceTest.each([
 serviceTest(
   'returns the addressed Service snapshot for the admitted operator when diagnostic delivery fails',
   async () => {
+    const reservationId = 'rsv_stateless';
+    const created = await serviceChain().executeDirectCommand({
+      command: {
+        ...reservations,
+        ...operatorAddress,
+        commandName: 'createReservation',
+        contractVersion: 1,
+        origin: 'direct',
+        claims: operatorClaims,
+        payload: JSON.stringify({ reservationId, expiresAt: 100 }),
+      },
+    });
+    expect(created.result).toMatchObject({
+      _tag: 'Success',
+      success: { _tag: 'Success' },
+    });
     const batches = failDiagnosticDelivery();
-    const reads = vi.spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot');
+    const reads = vi.spyOn(
+      ServiceVersionRepo.prototype,
+      'readStatelessActorSnapshot',
+    );
     const api = new ServiceApi({ systemName: system.name, ...reservations });
     const access = await api.admit(operatorIdentity);
     const session = await access.authorize({
@@ -3178,18 +3213,10 @@ serviceTest(
         identityBindings: {},
       },
     });
-    const key = {
-      systemId: getInstanceSystemId(),
-      ...reservations,
-      ...operatorAddress,
-      identity: operatorClaims.identity,
-    };
-    const projection = Effect.runSync(ServiceActorVersionRepo.getRepo({ key }));
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
+    const startup = vi.spyOn(
+      ServiceActorVersionRepo.prototype,
+      'onRepoStartup',
+    );
     expect((await session.getSnapshot(snapshot())).result).toMatchObject({
       _tag: 'Success',
       success: {
@@ -3197,12 +3224,13 @@ serviceTest(
         ...operatorAddress,
         sessionName: 'operator',
         claims: { identity: operatorClaims.identity, identityBindings: {} },
-        serviceIndex: 0,
-        resources: [],
+        serviceIndex: 1,
+        resolvedThrough: 0,
+        resources: [{ id: reservationId, expiresAt: 100 }],
       },
     });
     expect(reads).toHaveBeenCalledTimes(1);
-    expect(reads.mock.contexts[0]).toMatchObject({ key });
+    expect(startup).not.toHaveBeenCalled();
     const spans = batches.flatMap(batch => batch.spans);
     expect(spans).toContainEqual(
       expect.objectContaining({ name: 'ServiceApi.admit', status: 'ok' }),

@@ -21,6 +21,8 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
         worker.authorizeServiceSession(key, ...args),
       readEvaluatedCommand: (...args) =>
         worker.readServiceEvaluatedCommand(key, ...args),
+      readStatelessActorSnapshot: (...args) =>
+        worker.readServiceStatelessActorSnapshot(key, ...args),
       readPage: (...args) => worker.readServicePage(key, ...args),
       inspectInvocation: (...args) =>
         worker.inspectServiceInvocation(key, ...args),
@@ -48,6 +50,7 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
       | 'checkSessionAccess'
       | 'authorizeServiceSession'
       | 'readEvaluatedCommand'
+      | 'readStatelessActorSnapshot'
       | 'readPage'
       | 'inspectInvocation'
       | 'inspectPendingInvocations'

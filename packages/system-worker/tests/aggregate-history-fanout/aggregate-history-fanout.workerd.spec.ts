@@ -286,7 +286,7 @@ testAggregateChain(
         return getCheckpoint.call(this, props);
       });
     const snapshot = session.getSnapshot({
-      args: [{ nodeId: null }],
+      args: [{ nodeId: 'node_retirement' }],
       traceContext: null,
     });
     try {

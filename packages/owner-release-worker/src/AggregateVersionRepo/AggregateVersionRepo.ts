@@ -18,6 +18,7 @@ import {
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { getAggregateChain } from '@zerospin/system-worker/AggregateChain/getAggregateChain';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
+import { getSnapshot } from '@zerospin/system-worker/aggregateProjection/getSnapshot/getSnapshot';
 import {
   decodeAggregateEvaluatedCommandRow,
   type IEvaluatedAggregateCommand,
@@ -506,6 +507,31 @@ export class AggregateVersionRepo
           getRepo: getAggregateChain,
         }),
         effect => makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  async readStatelessActorSnapshot(
+    ...[actor, requested]: Parameters<
+      IAggregateVersionRepo['readStatelessActorSnapshot']
+    >
+  ): ReturnType<IAggregateVersionRepo['readStatelessActorSnapshot']> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          yield* Effect.promise(this.activate);
+          return yield* getSnapshot({
+            db: this.db,
+            key: {
+              ...this.key,
+              actorName: actor.actorName,
+              actorVersion: actor.actorVersion,
+              identity: actor.identity,
+            },
+            requested: { ...requested, nodeId: null },
+            readOwnerHead: readAggregateMaterializationHead,
+          });
+        }),
       ),
     );
   }
