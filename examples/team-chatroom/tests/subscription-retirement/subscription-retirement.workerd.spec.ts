@@ -7,6 +7,7 @@ import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the real Workerd catalog and publisher. */
+import type { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
 import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getServiceChain } from '../../../../packages/system-worker/src/ServiceChain/getServiceChain.ts';
 import {
@@ -19,6 +20,18 @@ import { readRepoStorage } from '../../../../packages/system-worker/tests/repo-l
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { system } from './system.ts';
+
+declare global {
+  namespace Cloudflare {
+    interface GlobalProps {
+      mainModule: {
+        SystemRepo: typeof SystemRepo;
+        AggregateChain: typeof AggregateChain;
+      };
+      durableNamespaces: 'SystemRepo' | 'AggregateChain';
+    }
+  }
+}
 
 const organization = { aggregateName: 'organization', aggregateVersion: 1 };
 const branch = { ...organization, aggregateVersion: 2 };
