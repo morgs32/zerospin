@@ -887,6 +887,8 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
         ),
       ).toEqual(value === null ? [] : [{ id: 'ctr_good', value }]);
     },
+    // Each fixture starts a system and catches up a separate release in Workerd.
+    15_000,
   );
 }
 

@@ -27,6 +27,7 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
     installed: IInstalledNodeView<DELIVERY> | undefined;
     sessionId: ISessionId;
     checkpoint: number;
+    minimumInstalls?(advance: number): number;
     before:
       | {
           afterNodeIndex: number;
@@ -42,6 +43,7 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
       installed,
       sessionId,
       checkpoint,
+      minimumInstalls,
       before,
       discardPending,
       replaceCheckpoint,
@@ -110,18 +112,21 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
       return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
     }
     if (installed && !discardPending && !replaceCheckpoint) {
-      // Each append is an original or a final. Historical finals consume a
-      // position without advancing the authoritative checkpoint.
+      // A single Aggregate install may cover many positions. Service selected
+      // delivery still appends one final per position. Both need a local append.
       const originalCount = pushIndex - installed.pushIndex;
-      const finalCount = nodeIndex - installed.afterNodeIndex - originalCount;
+      const installations =
+        nodeIndex - installed.afterNodeIndex - originalCount;
+      const advance = before ? checkpoint - before.position : 0;
+      const required = minimumInstalls?.(advance) ?? advance;
       if (
         originalCount < 0 ||
-        finalCount < 0 ||
+        installations < 0 ||
         outcomeIndex < installed.outcomeIndex ||
         admittedThroughPushIndex < installed.admittedThroughPushIndex ||
         (before !== undefined &&
           generation === installed.generation &&
-          checkpoint - before.position > finalCount)
+          required > installations)
       ) {
         return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
       }

@@ -481,14 +481,25 @@ If an earlier cleanup record lacks that generation, opening reports
 `node-discovery-incomplete` and preserves the record. Finish that pending
 deletion with the runtime that started it before switching builds.
 
-Connected Aggregate and Service Nodes keep the original commands, producer identity,
-admission position and selected finals in SQLite. A resource table is a local
-copy of what the authenticated Actor can read. Changing its columns, indexes or
-materialization logic rebuilds the affected copy under the Node's storage lease.
-The Node replays from a retained snapshot and contiguous history, commits the
-confirmed rows and checkpoint together, then applies uncovered originals in order.
-A pending offline move stays visible once. If the Node lacks a suitable source,
-it keeps the commands and asks for an authenticated snapshot on reconnect.
+Connected Aggregate and Service Nodes keep original commands, producer identity
+and admission progress in SQLite. The browser's selected-command transport
+uses a retained snapshot and contiguous finals to rebuild affected read tables
+under the Node lease. A pending offline move stays visible once.
+
+For a host with [paged Aggregate delivery](/handbook/sessions-and-synchronization#install-paged-aggregate-changes),
+`AggregateNode.initializePagedStorage` opens the confirmed tables directly.
+It upgrades a compatible version 25 journal under the Node lease and preserves
+the original producer, Session pairs, push order, staging outcomes and pause
+state. A selected final matching a submission lacks the complete original
+execution outcome. Opening reports `node-storage-upgrade-original-outcome-required`
+and leaves the previous database intact. Recover the original result and
+execution time before upgrading that journal.
+
+When only the confirmed resources need replacement, opening returns
+`needsSnapshot: true`. Reading the view offline reports
+`node-read-tables-snapshot-required`. Reconnect with the same verified
+identity and Session lock to replace those resources. A snapshot cannot
+repair a malformed command or supply a missing command prerequisite.
 
 The command-storage format changes when its durable representation changes.
 The Node verifies the command schema and immutable migration ledger.

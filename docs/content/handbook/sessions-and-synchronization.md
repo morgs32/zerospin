@@ -167,13 +167,13 @@ Standalone journals follow the [local storage binding](/handbook/session-hosts#e
 
 ### Read each position in its own order
 
-| Position                           | What it measures                                                                                                            |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `sessionIndex`                     | A submission within one `sessionId`. Allocation and staging share a transaction.                                            |
-| `nodeIndex`                        | Append order of originals and finals in a Node generation. `afterNodeIndex` is the inclusive prefix installed in a replica. |
-| `pushIndex`                        | Dense order of this producer's originals. `admittedThroughPushIndex` records known admission progress.                      |
-| `outcomeIndex`                     | Contiguous prefix of pushes with matching retained finals. A later final cannot bridge a gap.                               |
-| `aggregateIndex` or `serviceIndex` | Authoritative resource position paired with `dispositionChainHash`. This can advance while a private resolution is missing. |
+| Position                           | What it measures                                                                                                             |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `sessionIndex`                     | A submission within one `sessionId`. Allocation and staging share a transaction.                                             |
+| `nodeIndex`                        | Local order of originals and installs in a Node generation. `afterNodeIndex` is the inclusive prefix installed in a replica. |
+| `pushIndex`                        | Dense order of this producer's originals. `admittedThroughPushIndex` records known admission progress.                       |
+| `outcomeIndex`                     | Contiguous prefix of pushes with matching retained finals. A later final cannot bridge a gap.                                |
+| `aggregateIndex` or `serviceIndex` | Authoritative resource position paired with `dispositionChainHash`. This can advance while a private resolution is missing.  |
 
 For irreversible server work, observe authoritative domain resources and their
 explicit progress. See [the server and external-work guide](/guides/server-and-external-work).
@@ -183,6 +183,49 @@ disposable SQL transaction, then rolls back all writes. Direct
 `rehearse(db, tx => effect)` succeeds with `void` and takes no options bag.
 Session validation substitutes disposable IDs and does not stage a command
 or invoke the journal callback.
+
+### Install paged Aggregate changes
+
+A host with authenticated resource and push reads opens
+`AggregateNode.initializePagedStorage` under its Node lease. The
+[storage checks](/reference/browser#connected-browser-storage-upgrades)
+run before the host exposes any confirmed rows. The selected-command socket
+uses its own delivery protocol and cannot supply the proof required here.
+
+`AggregateNode.authenticated` records the latest verified identity for paged
+reads and live ranges. A renewed expiry preserves the producer and its pending
+commands. Each authentication invalidates reads still in flight, even when the
+claims stay the same.
+
+1. After authentication, `AggregateNode.reconcile` calls
+   `readResourceChanges` with the installed index, hash and view binding.
+   A fresh view starts with `afterIndex: null`. Later pages replace earlier
+   values and deletions by model and resource ID. Only the last page fixes
+   the checkpoint.
+2. `readPushResolutions` starts after the Node's `outcomeIndex` and reads
+   through that checkpoint. If publication is behind, retry after publication
+   catches up. The Node verifies each original and its order even when the
+   resource page is empty.
+3. `installConfirmedChangesTx` rechecks the attachment, producer and installed
+   base. It writes confirmed rows, the checkpoint and each original's
+   execution outcome together. A crash before commit leaves the previous
+   view and submissions intact. Reopening offline reads those rows and
+   replays pending originals once in push order.
+
+For a live range, `AggregateNode.receiveRange` applies the net changes only
+when the installed index and hash match the start. A gap or overlap calls
+for pages from the installed position. A covered range can still supply
+missing private evidence. Before retaining an outcome, AggregateNode checks
+the hash at each endpoint against any outcome already retained at that
+position. A conflict leaves the journal and installed view unchanged.
+One install advances the local delivery order once, even when the range
+covers many Aggregate positions.
+
+`AggregateNode.readSubmissions` pages through this Node's journal in descending
+`pushIndex` order. An admission refusal has its own failure and no execution
+time. An execution retains the assigned ID, Aggregate position, success or
+failure payload and original `finalizedAt`. Replacing the view preserves every
+submission. Resetting the Node database ends local retention.
 
 ## Install a Node view without duplicating optimism
 

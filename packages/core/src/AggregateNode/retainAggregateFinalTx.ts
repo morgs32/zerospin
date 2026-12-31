@@ -15,7 +15,7 @@ import type { INodeSessionModels } from '../Node/types.ts';
 
 import {
   aggregateNodeTables,
-  type IAggregateNodeTables,
+  type ISelectedAggregateTables,
 } from './aggregateNodeTables.ts';
 import { hasAggregateNodeCheckpoint } from './hasAggregateNodeCheckpoint.ts';
 import { readAggregateNodeIndexes } from './readAggregateNodeIndexes.ts';
@@ -34,7 +34,7 @@ import type { IAggregateNodeDefinition } from './types.ts';
  */
 export async function retainAggregateFinalTx(props: {
   db: SqliteRemoteDatabase;
-  nodeTables?: IAggregateNodeTables;
+  nodeTables?: ISelectedAggregateTables;
   definition: IAggregateNodeDefinition;
   sessionDefinition: INodeSessionModels;
   tables: Record<string, SQLiteTable>;

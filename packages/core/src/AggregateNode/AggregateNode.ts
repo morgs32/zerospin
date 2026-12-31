@@ -1,8 +1,19 @@
 import { makeZerospinError, type IZerospinErrorJson } from '@zerospin/error';
 import { makeAbbreviationIdSchema, makeShapeCodecs } from '@zerospin/shapes';
-import { and, eq, gt, isNotNull, isNull, not, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  not,
+  sql,
+} from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { SessionIdentityClaimsSchema } from '../aggregateSession/sessionIdentityBindings.ts';
 import type {
@@ -43,21 +54,41 @@ import type {
 import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 
 import { type AggregateNodeCommandCoverageSchema } from './AggregateNodeCommandSchema.ts';
-import { aggregateNodeDatabase } from './aggregateNodeDatabase.ts';
+import {
+  aggregateNodeDatabase,
+  pagedAggregateNodeDatabase,
+} from './aggregateNodeDatabase.ts';
 import { AggregateNodeStorage } from './AggregateNodeStorage.ts';
 import {
   aggregateNodeTables,
-  type aggregateNodeCommands,
+  pagedAggregateTables,
   type aggregateNodeMetadata,
   type IAggregateNodeTables,
 } from './aggregateNodeTables.ts';
 import { hasAggregateNodeCheckpoint } from './hasAggregateNodeCheckpoint.ts';
+import {
+  installConfirmedChangesTx,
+  readConfirmedBase,
+} from './installConfirmedChangesTx.ts';
 import { makeAggregateNodeSessions } from './makeAggregateNodeSessions.ts';
+import {
+  openPagedAggregateStorage,
+  readAggregateView,
+} from './openPagedAggregateStorage.ts';
 import { readAggregateNodeIndexes } from './readAggregateNodeIndexes.ts';
 import { readAggregateNodeMetadata } from './readAggregateNodeMetadata.ts';
 import { readAggregateNodeOutcomeIndex } from './readAggregateNodeOutcomeIndex.ts';
 import { readAggregateNodeCommand } from './readAggregateNodeRecord.ts';
+import { readAggregateSubmission } from './readAggregateSubmission.ts';
 import { retainAggregateFinalTx } from './retainAggregateFinalTx.ts';
+import {
+  confirmLiveRange,
+  stageConfirmedChanges,
+  type IAggregateAttachment,
+  type IConfirmedBase,
+  type IConfirmedChanges,
+  type ILiveAggregateRange,
+} from './stageConfirmedChanges.ts';
 import type {
   IAggregateNodeBaseline,
   IAggregateNodeCommand,
@@ -65,7 +96,7 @@ import type {
 } from './types.ts';
 
 export type IAggregateNodeCommandRow =
-  typeof aggregateNodeCommands.$inferSelect;
+  IAggregateNodeTables['commands']['$inferSelect'];
 export type IAggregateNodeSnapshot = Readonly<{
   identity: IAggregateNodeDefinition['identity'];
   state: INodeStatus;
@@ -104,7 +135,10 @@ export class AggregateNode {
   private admissionRejection: INodeStatus['admissionRejection'] = null;
 
   private get connected() {
-    return this.storage.nodeTables === aggregateNodeTables;
+    return (
+      this.storage.nodeTables === aggregateNodeTables ||
+      this.storage.nodeTables === pagedAggregateTables
+    );
   }
 
   private get nodeTables(): IAggregateNodeTables {
@@ -141,10 +175,131 @@ export class AggregateNode {
     });
   }
 
+  private pagedStorage: 'blocked' | 'needsSnapshot' | 'ready' | undefined;
+  // Each authentication owns a fresh snapshot, even when renewal keeps all claims.
+  private verifiedIdentity: IAggregateNodeDefinition['identity'] | undefined;
+
+  private get needsSnapshot() {
+    return (
+      this.pagedStorage === 'needsSnapshot' || this.pagedStorage === 'blocked'
+    );
+  }
+
+  /** Open only under the exclusive Node lease and with a host that supports paged recovery. */
+  async initializePagedStorage(create = true) {
+    return this.gate
+      .run(async () => {
+        this.pagedStorage = 'blocked';
+        this.verifiedIdentity = undefined;
+        const { created, ready, metadata } = await openPagedAggregateStorage(
+          this.storage,
+          this.gate,
+          create,
+        );
+        this.admissionRejection = await readAdmissionRejection(
+          this.db,
+          pagedAggregateTables.commands,
+          metadata.admittedThroughPushIndex,
+        );
+        if (this.admissionRejection) this.connectionState('blocked');
+        this.pagedStorage = ready ? 'ready' : 'needsSnapshot';
+        return { created, needsSnapshot: !ready, nodeId: metadata.nodeId };
+      })
+      .catch(error => {
+        throw nodeStorageUpgradeError(error);
+      });
+  }
+
+  private async captureAttachment(attachment: IAggregateAttachment) {
+    const { verifiedIdentity } = this;
+    const { nodeId } = attachment;
+    const binding = structuredClone(this.definition);
+    const assertCurrent = () => {
+      this.gate.assertOpen();
+      if (!this.pagedStorage || this.pagedStorage === 'blocked') {
+        throw makeZerospinError('node-storage-upgrade-invalid');
+      }
+      attachment.assertCurrent();
+      if (
+        !('view' in this.nodeTables) ||
+        !verifiedIdentity ||
+        verifiedIdentity !== this.verifiedIdentity ||
+        this.suspended ||
+        this.authenticationRejected ||
+        this.authenticationState !== 'verified' ||
+        attachment.nodeId !== nodeId ||
+        !isEqual(this.definition, binding) ||
+        !isEqual(attachment.identity, verifiedIdentity) ||
+        !isEqual(attachment.lock, binding.lock)
+      ) {
+        throw makeZerospinError('node-authentication-identity-mismatch');
+      }
+    };
+    const { base } = await this.gate.run(async () => {
+      assertCurrent();
+      return readConfirmedBase(this.storage, nodeId, this.needsSnapshot);
+    });
+    return { base, nodeId, assertCurrent };
+  }
+
+  /** Stage the authorized selection and private results without holding the SQL gate over RPC. */
+  async reconcile(attachment: IAggregateAttachment) {
+    const captured = await this.captureAttachment(attachment);
+    const changes = await stageConfirmedChanges(
+      attachment,
+      captured.base,
+      captured.assertCurrent,
+    );
+    await this.installChanges(captured, changes);
+  }
+
+  async receiveRange(
+    attachment: IAggregateAttachment,
+    frame: ILiveAggregateRange,
+  ) {
+    const captured = await this.captureAttachment(attachment);
+    const changes =
+      confirmLiveRange(captured.base, frame) ??
+      (await stageConfirmedChanges(
+        attachment,
+        captured.base,
+        captured.assertCurrent,
+      ));
+    await this.installChanges(captured, changes);
+  }
+
+  private async installChanges(
+    captured: { nodeId: string; base: IConfirmedBase; assertCurrent(): void },
+    changes: IConfirmedChanges,
+  ) {
+    await this.gate.run(async () => {
+      const batch = await this.gate.transaction(() =>
+        installConfirmedChangesTx({
+          ...captured,
+          changes,
+          storage: this.storage,
+          needsSnapshot: this.needsSnapshot,
+        }),
+      );
+      if (!batch) return;
+      this.pagedStorage = 'ready';
+      if (!this.publisher.progress) return;
+      if (changes.replace) {
+        this.publisher.reset();
+        this.subscriptions.resnapshot();
+      } else {
+        await this.publisher.reconcile(this.optimisticView, batch);
+      }
+    });
+  }
+
   async initializeConnectedStorage(
     create = true,
     readBaseline?: IAggregateNodeBaseline,
   ): Promise<{ created: boolean }> {
+    if (this.pagedStorage) {
+      throw makeZerospinError('node-paged-recovery-required');
+    }
     this.storage.nodeTables = aggregateNodeTables;
     return this.gate
       .run(async () => {
@@ -277,6 +432,9 @@ export class AggregateNode {
 
   /** A baseline is installed exactly once; reconnect always resumes committed commands. */
   async initializeBaseline(baseline: IAggregateNodeBaseline): Promise<void> {
+    if (this.pagedStorage) {
+      throw makeZerospinError('node-paged-recovery-required');
+    }
     await this.gate.run(() =>
       this.gate.transaction(async () => {
         const nodeId = await this.storage.initializeBaselineTx(baseline);
@@ -302,6 +460,16 @@ export class AggregateNode {
     pendingCommands: readonly IAggregateNodeCommand[] = [],
     authoritative = false,
   ): Promise<IAggregateNodeSnapshot> {
+    if (this.pagedStorage === 'blocked') {
+      throw makeZerospinError('node-storage-upgrade-invalid');
+    }
+    if (this.needsSnapshot) {
+      throw makeZerospinError({
+        code: 'node-read-tables-snapshot-required',
+        message:
+          'Reconnect to install an authenticated snapshot. Stored submissions are preserved.',
+      });
+    }
     try {
       const metadata = await readAggregateNodeMetadata(
         this.db,
@@ -367,6 +535,14 @@ export class AggregateNode {
   }
 
   private readUnresolvedOriginals() {
+    if ('view' in this.nodeTables) {
+      const { commands } = this.nodeTables;
+      return this.db
+        .select()
+        .from(commands)
+        .where(and(isNull(commands.aggregateIndex), isNull(commands.failure)))
+        .orderBy(commands.pushIndex);
+    }
     return this.db
       .select()
       .from(this.nodeTables.commands)
@@ -388,6 +564,61 @@ export class AggregateNode {
         ),
       )
       .orderBy(this.nodeTables.commands.nodeIndex);
+  }
+
+  /** Newest first. Keep complete execution evidence private to this verified Node. */
+  readSubmissions({
+    beforePushIndex,
+    limit,
+  }: {
+    beforePushIndex?: number;
+    limit: number;
+  }) {
+    return this.gate.run(async () => {
+      if (this.pagedStorage === 'blocked') {
+        throw makeZerospinError('node-storage-upgrade-invalid');
+      }
+      if (
+        !('view' in this.nodeTables) ||
+        !Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > 200 ||
+        (beforePushIndex !== undefined &&
+          (!Number.isSafeInteger(beforePushIndex) || beforePushIndex < 1))
+      ) {
+        throw makeZerospinError('node-history-page-invalid');
+      }
+      if (this.suspended || this.authenticationRejected) return [];
+      const { nodeId, sessionKey: retained } = await readAggregateNodeMetadata(
+        this.db,
+      );
+      if (retained !== (await sessionKey(this.definition.identity))) {
+        throw makeZerospinError('node-storage-identity-mismatch');
+      }
+      await readAggregateView(this.storage, nodeId);
+      const { commands } = this.nodeTables;
+      const rows = await this.db
+        .select()
+        .from(commands)
+        .where(
+          beforePushIndex ? lt(commands.pushIndex, beforePushIndex) : undefined,
+        )
+        .orderBy(desc(commands.pushIndex))
+        .limit(limit);
+      return rows.map(row => {
+        const original = readAggregateSubmission(this.storage, row, nodeId);
+        const entry = historySubmission(original, row.failure);
+        return {
+          ...entry,
+          pushIndex: original.pushIndex,
+          aggregateVersion: original.aggregateVersion,
+          aggregateIndex: original.aggregateIndex,
+          outcome: original.outcome
+            ? { phase: 'execution' as const, ...original.outcome }
+            : entry.outcome,
+        };
+      });
+    });
   }
 
   readHistorySubmissions(page?: {
@@ -534,6 +765,9 @@ export class AggregateNode {
     isCurrent: () => boolean = () => true,
   ): Promise<void> {
     this.gate.assertOpen();
+    if (this.pagedStorage === 'blocked') {
+      throw makeZerospinError('node-storage-upgrade-invalid');
+    }
     if (!Number.isSafeInteger(input.pushIndex) || input.pushIndex < 1) {
       throw makeZerospinError({ code: 'node-admission-result-invalid' });
     }
@@ -615,9 +849,13 @@ export class AggregateNode {
           const deltas = [];
           const evidence = [];
           let changed = false;
+          const nodeTables = this.nodeTables;
+          if ('view' in nodeTables) {
+            throw makeZerospinError('node-paged-recovery-required');
+          }
           for (const command of commands) {
             const retained = await retainAggregateFinalTx({
-              nodeTables: this.nodeTables,
+              nodeTables,
               db: this.db,
               definition: this.definition,
               sessionDefinition: this.sessionDefinition,
@@ -681,7 +919,12 @@ export class AggregateNode {
 
   private async readConnectedRecoveryMetadata() {
     const [version] = await this.db.values<[number]>(sql`PRAGMA user_version`);
-    if (!this.connected) {
+    if (this.pagedStorage) {
+      if (this.pagedStorage === 'blocked') {
+        throw makeZerospinError('node-storage-upgrade-invalid');
+      }
+      await pagedAggregateNodeDatabase.assertCurrentSchema(this.db);
+    } else if (!this.connected) {
       if (version?.[0] !== 22) {
         throw makeZerospinError('node-storage-reset-required');
       }
@@ -712,6 +955,9 @@ export class AggregateNode {
     assertCurrent: () => void = () => {},
   ): Promise<void> {
     await this.gate.run(async () => {
+      if (this.pagedStorage) {
+        throw makeZerospinError('node-paged-recovery-required');
+      }
       assertCurrent();
       if (
         !Number.isSafeInteger(baseline.resolvedThrough) ||
@@ -810,6 +1056,9 @@ export class AggregateNode {
   ): Promise<void> {
     this.gate.assertOpen();
     await this.gate.run(async () => {
+      if (this.pagedStorage) {
+        throw makeZerospinError('node-paged-recovery-required');
+      }
       assertCurrent();
       if (
         baseline.resolvedThrough !== 0 ||
@@ -886,6 +1135,14 @@ export class AggregateNode {
           rejection,
         });
       });
+      if (
+        this.pagedStorage &&
+        !this.admissionRejection &&
+        this.publisher.progress
+      ) {
+        this.publisher.reset();
+        this.subscriptions.resnapshot();
+      }
       this.admissionRejection = rejection;
       this.connectionState('blocked');
     });
@@ -955,7 +1212,9 @@ export class AggregateNode {
     const denied = this.suspended || this.authenticationRejected;
     return {
       localAvailability:
-        this.persistenceFailure === null && this.publisher.failure === null
+        !this.needsSnapshot &&
+        this.persistenceFailure === null &&
+        this.publisher.failure === null
           ? 'available'
           : 'failed',
       authentication: this.suspended
@@ -966,6 +1225,7 @@ export class AggregateNode {
       synchronization: this.synchronization,
       blockedWork:
         denied ||
+        this.needsSnapshot ||
         this.persistenceFailure !== null ||
         this.publisher.failure !== null ||
         this.synchronization === 'blocked',
@@ -987,9 +1247,19 @@ export class AggregateNode {
     current: () => boolean = () => true,
   ): Promise<void> {
     this.gate.assertOpen();
+    const verifiedIdentity = structuredClone(identity);
     if (
-      (await sessionKey(identity)) !==
-      (await sessionKey(this.definition.identity))
+      (await sessionKey(verifiedIdentity)) !==
+        (await sessionKey(this.definition.identity)) ||
+      (this.pagedStorage &&
+        (!isEqual(
+          verifiedIdentity.claims.identityBindings,
+          this.definition.identity.claims.identityBindings,
+        ) ||
+          !isEqual(
+            verifiedIdentity.claims.projection,
+            this.definition.identity.claims.projection,
+          )))
     ) {
       throw makeZerospinError({
         code: 'node-authentication-identity-mismatch',
@@ -999,6 +1269,7 @@ export class AggregateNode {
       if (!current()) {
         throw makeZerospinError({ code: 'node-authentication-cancelled' });
       }
+      this.verifiedIdentity = verifiedIdentity;
       this.authenticationRejected = false;
       this.authenticationState = 'verified';
       this.suspended = false;
@@ -1008,6 +1279,7 @@ export class AggregateNode {
 
   async rejectAuthentication(): Promise<void> {
     await this.gate.run(async () => {
+      this.verifiedIdentity = undefined;
       this.authenticationRejected = true;
       this.publisher.publish();
     });
@@ -1015,6 +1287,7 @@ export class AggregateNode {
 
   async clearAuthentication(): Promise<void> {
     await this.gate.run(async () => {
+      this.verifiedIdentity = undefined;
       this.suspended = true;
       this.publisher.publish();
     });

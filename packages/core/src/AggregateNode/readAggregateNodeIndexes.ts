@@ -19,8 +19,16 @@ export async function readAggregateNodeIndexes(
   const [producer] = await db
     .select({ pushIndex: max(aggregateNodeCommands.pushIndex) })
     .from(aggregateNodeCommands);
+  const installed =
+    'view' in nodeTables
+      ? (
+          await db
+            .select({ nodeIndex: nodeTables.view.nodeIndex })
+            .from(nodeTables.view)
+        )[0]
+      : undefined;
   return {
-    nodeIndex: tail?.nodeIndex ?? 0,
+    nodeIndex: Math.max(tail?.nodeIndex ?? 0, installed?.nodeIndex ?? 0),
     pushIndex: producer?.pushIndex ?? 0,
   };
 }

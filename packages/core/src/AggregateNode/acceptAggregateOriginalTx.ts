@@ -106,7 +106,7 @@ export async function acceptAggregateOriginalTx(props: {
 
   assertNodeCommandPayload(release, command);
 
-  // 3 — Finals also consume nodeIndex. Only originals advance pushIndex.
+  // 3 — Resource installations also consume nodeIndex. Only originals advance pushIndex.
   const indexes = await readAggregateNodeIndexes(db, nodeTables);
   const nodeIndex = indexes.nodeIndex + 1;
   const pushIndex = indexes.pushIndex + 1;
