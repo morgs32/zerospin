@@ -386,6 +386,12 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
     expect(result.result).toMatchObject({ success });
     if (i === 64) {
       await expect.poll(ownerTip).toBe(64);
+      const firstOwner = await Effect.runPromise(
+        getAggregateVersionRepo({ key: ownerKey }),
+      );
+      for (const owner of [firstOwner, secondOwner]) {
+        expect((await owner.catchupCommands(64)).result).toMatchObject(success);
+      }
       await expect
         .poll(async () => {
           await source().onAlarm();
