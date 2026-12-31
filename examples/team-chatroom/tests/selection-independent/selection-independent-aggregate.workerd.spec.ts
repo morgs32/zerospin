@@ -1,3 +1,4 @@
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
@@ -10,6 +11,7 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Read the same exact-release evidence as SystemRepo. */
 import { getAggregateVersionRepo } from '../../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts';
+import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { subscribeServiceSelection } from '../../../../packages/system-worker/src/SystemRepo/initialize/initializeSelections.ts';
 import { verifyServiceSelection } from '../../../../packages/system-worker/src/SystemRepo/initialize/verifySelectionOutcomes.ts';
@@ -18,6 +20,7 @@ import {
   rows,
 } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
 /* oxlint-enable eslint/no-restricted-imports */
+import { exposed as profile } from '../selection/exposedProfileV1.ts';
 
 import { holdMaterialization, releaseStorage } from './releaseStorage.ts';
 import { system } from './system.ts';
@@ -290,6 +293,17 @@ it('Users → Organization: a cold consumer replays only the fixed readiness pre
     _tag: 'Failure',
     failure: { code: 'aggregate-committed-result-missing' },
   });
+  const db = makeQueryDbVersion({ models: { profile } });
+  const read = getNativeSystemApi(systemId).executeAggregateQuery({
+    ...key,
+    query: db.findMany(profile),
+  });
+  expect(await Effect.runPromise(read)).toHaveLength(2);
+  expect((await evaluated(3)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-committed-result-missing' },
+  });
+
   held.delete(3);
   // The normal replay capability still applies the finalized suffix.
   expect((await repo.catchupCommands()).result._tag).toBe('Success');

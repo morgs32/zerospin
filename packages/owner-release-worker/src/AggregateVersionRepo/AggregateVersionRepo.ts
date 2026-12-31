@@ -268,7 +268,7 @@ export class AggregateVersionRepo
   });
 
   async inspectPinnedReads(registrationId: string) {
-    await this.activate();
+    await this[prepareRepoStartup]();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(
         Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
@@ -716,7 +716,7 @@ export class AggregateVersionRepo
     return readReleaseApi({
       name: method,
       input,
-      activate: this.activate,
+      prepare: this[prepareRepoStartup],
       pinnedReads: this.#pinnedReads,
       catchup:
         freshness === 'finalized'
@@ -745,7 +745,9 @@ export class AggregateVersionRepo
         ),
       );
     }
-    await this.activate();
+    // SystemRepo grants the exact release and instance. Reading its committed
+    // materialization must not wait for a newer finalized prefix.
+    await this[prepareRepoStartup]();
     return this.#pinnedReads.run('executeAggregateQuery', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         executeAggregateQuery({

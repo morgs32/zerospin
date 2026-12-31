@@ -163,6 +163,8 @@ For a subscription lookup, the hosted registration issuer must pass both the sou
 
 A newly pinned consumer stays closed to application queries, direct commands and retained capabilities during this work. Delivery, execution and replay can still use the accepted catalog. Session clients can retry a temporary access refusal. SystemRepo rechecks the deployment attempt before granting access. Previously ready pins keep their grants through a failed deployment and normal eviction.
 
+Once SystemRepo grants application access, ordinary queries and named reads can use the addressed VersionRepo’s committed materialization after eviction. Startup preparation still checks registration, storage and predecessor initialization. The read acquires its release-use pin before accessing rows, but does not wait for replay through a later finalized position. Explicit finalized reads and session access checks still catch up to the finalized prefix they require. Chain execution still applies earlier commands before a newly admitted command can execute.
+
 The first application request for a new Organization’s profiles waits for that instance. Other ready Organizations remain available while it catches up.
 
 ## How a Repo opens its database
@@ -174,8 +176,9 @@ VersionRepos even though they share an AggregateChain.
 
 1. `makeDORepo` parses the physical name and binds the database definition
    for that key. A child Repo can answer `preflightStorage` without
-   activating. Its first ordinary request or alarm runs the activation
-   gate. SystemRepo can defer activation for a read-only bootstrap check.
+   activating. The first operation that needs local state runs startup
+   preparation. SystemRepo can defer activation for a read-only bootstrap
+   check.
 2. Before registration can change the catalog, `preflightRepoStorage` checks
    the migration ledger and expected source tables. Child registration
    checks the applicable deployment or Agent installation. A mismatch stops
@@ -199,8 +202,9 @@ eviction. They check the physical owner, schema and registration before
 reading the publication outbox or VersionChain history. A cold read skips
 schema initialization and replay. The VersionRepo checks its pending outbox
 before reading published history, so an Archive outage can leave an original
-readable from the pending copy. The next ordinary request or alarm runs
-the full activation gate.
+readable from the pending copy. An alarm runs startup preparation before
+its registered recovery work. It does not wait for the VersionRepo’s full
+startup replay.
 
 ## Why work resumes after eviction
 
