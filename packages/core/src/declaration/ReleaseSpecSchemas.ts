@@ -226,7 +226,7 @@ export function checkActorSpec(
       !actor.authentication ||
       contract?.commandName !== commandName ||
       contract.version !== contractVersion ||
-      isSelectionCommand(commandName) ||
+      isPrivateSubscriptionCommandName(commandName) ||
       contract.external ||
       contract.continues ||
       contract.agentResource

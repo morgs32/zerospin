@@ -74,7 +74,7 @@ export function validateReleaseContractGrants(
         'ordinary',
         contract =>
           isOrdinaryContract(contract) &&
-          !isSelectionCommand(contract.commandName),
+          !isPrivateSubscriptionCommandName(contract.commandName),
       );
     }
     mapValues(actor.historicalContracts, (contract, commandName) => {
