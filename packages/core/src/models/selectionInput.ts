@@ -1,13 +1,44 @@
 import { primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
-import { ActorDeltaSchema } from './ActorDeltaSchema.ts';
+import { ActorDeltaSchema, actorDeltaFields } from './ActorDeltaSchema.ts';
+import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
 import { SelectionBindingSchema } from './selectionBinding.ts';
 
 // A never-changed selection still needs an explicit initial admission at zero.
 export const SelectionPositionSchema = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
 );
+const subscriptionFields = { subscription: Schema.NonEmptyString };
+const start = {
+  ...subscriptionFields,
+  rows: Schema.Array(ResourceEnvelopeJsonCodec),
+};
+const delta = {
+  ...subscriptionFields,
+  previousSourceIndex: SelectionPositionSchema,
+  ...actorDeltaFields,
+};
+const sourceAggregateIdFields = { sourceAggregateId: Schema.NonEmptyString };
+
+export const ServicePublisherSubscriptionPayloads = {
+  startSubscription: Schema.Struct(start),
+  applySubscriptionDelta: Schema.Struct(delta),
+  endSubscription: Schema.Struct(subscriptionFields),
+};
+
+export const AggregatePublisherSubscriptionPayloads = {
+  startSubscription: Schema.Struct({ ...start, ...sourceAggregateIdFields }),
+  applySubscriptionDelta: Schema.Struct({
+    ...delta,
+    ...sourceAggregateIdFields,
+  }),
+  endSubscription: Schema.Struct({
+    ...subscriptionFields,
+    ...sourceAggregateIdFields,
+  }),
+};
+
 export const SelectionInputSchema = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal('Initial'),

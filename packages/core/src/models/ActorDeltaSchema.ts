@@ -5,7 +5,10 @@ import { RefSchema } from '../aggregateSession/AggregateActorCommandSchema/Resou
 import type { IActorDelta } from '../aggregateSession/types.ts';
 
 import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
-export const ActorDeltaSchema: Schema.Codec<IActorDelta, any> = Schema.Struct({
+
+export const actorDeltaFields = {
   upserted: Schema.Array(ResourceEnvelopeJsonCodec),
   deleted: Schema.Array(RefSchema),
-});
+};
+export const ActorDeltaSchema: Schema.Codec<IActorDelta, any> =
+  Schema.Struct(actorDeltaFields);
