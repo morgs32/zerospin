@@ -27,12 +27,16 @@ const resolution = {
   pushIndex: 1,
   sessionName: 'member',
   claims: { identity, aggregateId: 'red' },
-  failure: {
-    _tag: 'ZerospinError',
-    message: 'declined',
-    code: 'denied',
-    status: null,
-    extra: null,
+  outcome: {
+    _tag: 'Failure',
+    finalizedAt: new Date(100),
+    failure: {
+      _tag: 'ZerospinError',
+      message: 'declined',
+      code: 'denied',
+      status: null,
+      extra: null,
+    },
   },
 } as const;
 const fourth = {
@@ -58,7 +62,7 @@ const original = {
   outcome: {
     phase: 'execution',
     _tag: 'Failure',
-    failure: resolution.failure,
+    failure: resolution.outcome.failure,
     finalizedAt: new Date(100),
   },
 } as const;
@@ -250,7 +254,15 @@ describe('AggregateActorStorage', () => {
             i === 0
               ? resolution
               : i === 64
-                ? { ...resolution, pushIndex: 2, failure: null }
+                ? {
+                    ...resolution,
+                    pushIndex: 2,
+                    outcome: {
+                      _tag: 'Success' as const,
+                      success: null,
+                      finalizedAt: new Date(123),
+                    },
+                  }
                 : null,
         }));
         const chain = reopen();

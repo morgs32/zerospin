@@ -3,10 +3,10 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { and, eq, isNull } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
+import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
 import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
@@ -30,7 +30,7 @@ function readChainWork(
     .where(
       and(
         eq(commands.aggregateVersion, aggregateVersion),
-        isNull(commands.outcome),
+        isNull(commands.disposition),
       ),
     )
     .orderBy(commands.aggregateIndex)
@@ -92,9 +92,11 @@ function readChainWork(
       command,
       operationIndex,
       destinationOutcome,
-    } = Schema.decodeUnknownSync(
-      aggregateChainDbConfig.tables.commandOperationOutbox.codec,
-    )(row);
+    } = Effect.runSync(
+      aggregateChainDbConfig.tables.commandOperationOutbox
+        .decodeRow(row)
+        .pipe(Effect.flatMap(restoreSettlementRow)),
+    );
     const isDestinationRelease =
       command.type === 'aggregate' &&
       command.command.aggregateName === aggregateName &&

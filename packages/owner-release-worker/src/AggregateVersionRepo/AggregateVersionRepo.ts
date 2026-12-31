@@ -18,6 +18,7 @@ import {
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { getAggregateChain } from '@zerospin/system-worker/AggregateChain/getAggregateChain';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
+import { getSnapshot } from '@zerospin/system-worker/aggregateProjection/getSnapshot/getSnapshot';
 import {
   decodeAggregateEvaluatedCommandRow,
   type IEvaluatedAggregateCommand,
@@ -60,6 +61,7 @@ import {
 import {
   getAggregateVersionChain,
   getLocalAggregateVersionChain,
+  getLocalAggregateActorVersionRepo,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
@@ -85,6 +87,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
+import { makeOwnerWideActivation } from '../makeOwnerWideActivation.js';
 import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
 import { runSessionRead } from '../runSessionRead.js';
@@ -175,6 +178,21 @@ export class AggregateVersionRepo
     }>
 {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #armOwnerWideActivation = makeOwnerWideActivation({
+    storage: this.ctx.storage,
+    recovery: this.recoveryRegistry,
+    actors: () => this.#getRelease().actors,
+    start: actor =>
+      getLocalAggregateActorVersionRepo({
+        key: { ...this.key, ...actor },
+      }).pipe(
+        Effect.flatMap(repo =>
+          Effect.promise(() => repo.startOwnerWideActivation()),
+        ),
+        Effect.flatMap(readRpcEnvelope),
+      ),
+  });
 
   readonly #invocations = makeInvocationRunner({
     activate: this.activate,
@@ -431,6 +449,7 @@ export class AggregateVersionRepo
         );
       }
       yield* catchupMaterialization({ repo: this, key: this.key });
+      yield* this.#armOwnerWideActivation;
     }).pipe(Effect.scoped);
   }
 
@@ -505,6 +524,31 @@ export class AggregateVersionRepo
           getRepo: getAggregateChain,
         }),
         effect => makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  async readStatelessActorSnapshot(
+    ...[actor, requested]: Parameters<
+      IAggregateVersionRepo['readStatelessActorSnapshot']
+    >
+  ): ReturnType<IAggregateVersionRepo['readStatelessActorSnapshot']> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          yield* Effect.promise(this.activate);
+          return yield* getSnapshot({
+            db: this.db,
+            key: {
+              ...this.key,
+              actorName: actor.actorName,
+              actorVersion: actor.actorVersion,
+              identity: actor.identity,
+            },
+            requested: { ...requested, nodeId: null },
+            readOwnerHead: readAggregateMaterializationHead,
+          });
+        }),
       ),
     );
   }

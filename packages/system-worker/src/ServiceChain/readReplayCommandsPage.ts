@@ -99,14 +99,13 @@ export const readReplayCommandsPage = Effect.fn(
       .orderBy(asc(commands.serviceIndex))
       .limit(1)
       .get();
-    if (
-      stored === undefined ||
-      stored.serviceIndex !== afterIndex + 1 ||
-      (stored.origin !== 'subscription' && stored.outcome === null)
-    ) {
+    if (stored === undefined || stored.serviceIndex !== afterIndex + 1) {
       return yield* makeZerospinError('service-finalized-history-missing');
     }
     const row = readServiceCommandOccurrence(stored, key);
+    if (row.origin !== 'subscription' && row.outcome === null) {
+      return yield* makeZerospinError('service-finalized-history-missing');
+    }
     const rowBytes = new TextEncoder().encode(JSON.stringify(row)).byteLength;
     if (rows.length > 0 && bytes + rowBytes > 1_048_576) break;
     rows.push({ row, index: row.serviceIndex });

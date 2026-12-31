@@ -9,6 +9,7 @@ import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceActorVersionRepos } from '../../repoServices/ServiceActorVersionRepos.js';
 import { verifyServiceNode } from '../../ServiceChain/verifyServiceNode.js';
+import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { sessionFailure } from '../../sessionFailure.js';
 import { serviceSessionIdentity } from '../../sessionIdentity.js';
@@ -52,27 +53,42 @@ export const getSnapshot = rpcMethod({
         ),
       );
     }
-    const view = yield* (yield* ServiceActorVersionRepos).getRepo({
-      key: {
-        systemId: session.systemId,
-        serviceName: session.serviceName,
-        serviceVersion: session.serviceVersion,
-        identity: session.claims.identity,
-        actorName: session.serviceSessionLock.actorName,
-        actorVersion: session.serviceSessionLock.actorVersion,
-      },
+    const owner = {
+      systemId: session.systemId,
+      serviceName: session.serviceName,
+      serviceVersion: session.serviceVersion,
+    };
+    const actor = {
+      actorName: session.serviceSessionLock.actorName,
+      actorVersion: session.serviceSessionLock.actorVersion,
+      identity: session.claims.identity,
+    };
+    const request = {
+      claims: session.claims,
+      sessionName: session.sessionName,
+      serviceSessionLock: session.serviceSessionLock,
+    };
+    // Stateless reads use the owner checkpoint and never acquire an Actor feed.
+    const snapshot = yield* Effect.gen(function* () {
+      if (nodeId === null) {
+        const repo = yield* getServiceVersionRepo({ key: owner });
+        return yield* Effect.promise(() =>
+          repo.readStatelessActorSnapshot(actor, request),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }
+      const repo = yield* (yield* ServiceActorVersionRepos).getRepo({
+        key: { ...owner, ...actor },
+      });
+      return yield* Effect.promise(() =>
+        repo.getSnapshot({
+          ...request,
+          nodeId,
+          ...(session.initializedThrough === undefined
+            ? {}
+            : { initializedThrough: session.initializedThrough }),
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
     });
-    const snapshot = yield* Effect.promise(() =>
-      view.getSnapshot({
-        nodeId,
-        sessionName: session.sessionName,
-        claims: session.claims,
-        serviceSessionLock: session.serviceSessionLock,
-        ...(session.initializedThrough === undefined
-          ? {}
-          : { initializedThrough: session.initializedThrough }),
-      }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
     if (snapshot.serviceIndex < (session.initializedThrough ?? 0)) {
       return yield* makeZerospinError('actor-initializing');
     }

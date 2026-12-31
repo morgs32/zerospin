@@ -112,7 +112,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         return yield* makeZerospinError('service-version-unsupported');
       }
       const actor = serviceRelease.actors[actorName];
-      if (!actor?.session) {
+      if (!actor?.session && !actor?.ownerWide) {
         return yield* makeZerospinError({
           code: 'actor-version-unsupported',
           message: `Unsupported actor ${actorName} in ${this.key.serviceName}@${this.key.serviceVersion}`,

@@ -1,3 +1,4 @@
+import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import '@zerospin/server-only';
 import * as Schema from 'effect/Schema';
@@ -21,6 +22,10 @@ import {
   selectionFields,
 } from '../identity/actorClaimsSchema.ts';
 import { AuthenticationPolicySchema } from '../identity/AuthenticationPolicySchema.ts';
+import {
+  isIdentityField,
+  type IIdentityShape,
+} from '../identity/makeIdentity.ts';
 import { isModel } from '../models/make/makeModel.ts';
 import {
   captureSelections,
@@ -88,7 +93,18 @@ const SessionSchema = Schema.Struct({
     }),
   ),
 });
+const OwnerWide = Schema.Struct({
+  identityShape: Schema.declare(
+    (value: unknown): value is IIdentityShape =>
+      typeof value === 'object' &&
+      value !== null &&
+      Object.keys(value).length > 0 &&
+      Object.values(value).every(isIdentityField),
+  ),
+  identity: Schema.JsonObject,
+});
 const ActorFields = {
+  ownerWide: Schema.optionalKey(OwnerWide),
   version: VersionSchema,
   db: QueryDbSchema,
   selections: Schema.Record(
@@ -210,7 +226,34 @@ function captureActor(props: {
     session,
     guards = {},
     authorize,
+    ownerWide,
   } = decoded;
+  if (ownerWide) {
+    if (
+      authentication ||
+      session ||
+      decoded.subscribable ||
+      decoded.exposedModels ||
+      authorize ||
+      decoded.accessSchema ||
+      decoded.aggregateApis ||
+      Object.keys(contracts).length ||
+      Object.keys(actor.historicalContracts).length ||
+      Object.keys(guards).length ||
+      Object.keys(selections).length
+    ) {
+      throw new Error(
+        'Owner-wide Actor declaration cannot grant Session, subscription, selection or command access',
+      );
+    }
+    Schema.decodeUnknownSync(
+      makeShapeCodecs(ownerWide.identityShape).portableCompleteCodec,
+      { onExcessProperty: 'error' },
+    )(ownerWide.identity);
+    Object.freeze(ownerWide.identity);
+    Object.freeze(ownerWide);
+    return Object.assign(actor, { ...decoded, guards, capturedSelections: {} });
+  }
   if (session?.initialize) {
     const { command } = session.initialize;
     if (

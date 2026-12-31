@@ -249,6 +249,15 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.readEvaluatedCommand(...args));
     }
 
+    async readServiceStatelessActorSnapshot(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['readServiceStatelessActorSnapshot']
+      >
+    ): ReturnType<IServiceOperations['readServiceStatelessActorSnapshot']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.readStatelessActorSnapshot(...args));
+    }
+
     async readServicePage(
       ...[key, ...args]: Parameters<IServiceOperations['readServicePage']>
     ): ReturnType<IServiceOperations['readServicePage']> {

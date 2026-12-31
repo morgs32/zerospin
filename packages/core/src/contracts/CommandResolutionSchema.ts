@@ -1,8 +1,9 @@
-import { PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
+import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
+
 /** The complete private recipient and result owned by one actor publication. */
-export const CommandResolutionSchema = Schema.Struct({
+export const CommandRecipientSchema = Schema.Struct({
   nodeId: Schema.NonEmptyString,
   pushIndex: Schema.Number.check(
     Schema.isInt(),
@@ -11,7 +12,10 @@ export const CommandResolutionSchema = Schema.Struct({
   ),
   sessionName: Schema.NonEmptyString,
   claims: Schema.Record(Schema.String, Schema.Unknown),
-  failure: Schema.NullOr(PublicFailureSchema),
+});
+export const CommandResolutionSchema = Schema.Struct({
+  ...CommandRecipientSchema.fields,
+  outcome: CommandOutcomeSchema,
 });
 export type ICommandResolution = Schema.Schema.Type<
   typeof CommandResolutionSchema

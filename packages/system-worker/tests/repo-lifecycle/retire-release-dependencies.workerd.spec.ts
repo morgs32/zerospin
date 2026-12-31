@@ -118,7 +118,7 @@ it('enrolls a new Team once for each executable Service even when the catalog om
   });
 });
 
-it('keeps Search pinned when a later catalog adds it to an unchanged Team selection', async () => {
+it('allows Search to retire while its exact Team publisher remains executable', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const search = { serviceName: 'search', serviceVersion: 1 };
   const team = { aggregateName: 'team', aggregateVersion: 2 };
@@ -128,27 +128,29 @@ it('keeps Search pinned when a later catalog adds it to an unchanged Team select
       'Success',
     );
   }
-  expect((await catalog.retireRelease(search)).result).toEqual({
+  expect((await catalog.retireRelease(team)).result).toMatchObject({
     _tag: 'Success',
     success: {
       status: 'blocked',
-      release: search,
-      blockers: [
-        ...[
-          'startSubscription',
-          'applySubscriptionDelta',
-          'endSubscription',
-        ].map(contractName => ({
+      release: team,
+      blockers: expect.arrayContaining([
+        {
           status: 'dependency',
-          source: team,
+          source: search,
           caller: 'invitationPublisher',
-          binding: 'command',
-          release: search,
-          contractName,
-          contractVersion: 1,
-        })),
-      ],
+          binding: 'subscription',
+          release: team,
+        },
+      ]),
     },
+  });
+  expect((await catalog.retireRelease(search)).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retired', release: search },
+  });
+  expect((await catalog.getExecutableOwnerSpec(team)).result).toMatchObject({
+    _tag: 'Success',
+    success: { hash: expect.any(String) },
   });
 });
 

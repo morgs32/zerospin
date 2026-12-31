@@ -134,6 +134,23 @@ const dispatcherV1 = serviceRelease(
   'dispatcherV1',
 );
 
+const shoppingActivationUser = aggregateRelease(
+  'user',
+  1,
+  'userV1.ts',
+  'userV1',
+);
+const shoppingActivationMarketplace = serviceRelease(
+  'marketplace',
+  1,
+  'marketplaceV1.ts',
+  'marketplaceV1',
+);
+const shoppingActivationReleases = [
+  shoppingActivationUser,
+  shoppingActivationMarketplace,
+];
+
 const nativeAccount = aggregateRelease(
   'account',
   1,
@@ -484,6 +501,14 @@ const fixturePlacements: Readonly<
     releases: replayReleases,
     runner: replayParallelRelease.release,
   },
+  'shopping-owner-wide-activation': {
+    releases: shoppingActivationReleases,
+    runner: 'system',
+  },
+  'shopping-owner-wide-activation-service': {
+    releases: shoppingActivationReleases,
+    runner: shoppingActivationMarketplace.release,
+  },
   'service-replay-lifecycle': {
     releases: serviceReplayLifecycleReleases,
     runner: serviceReplayLifecycleV1.release,
@@ -544,6 +569,18 @@ const fixturePlacements: Readonly<
   },
   'repo-lifecycle': { releases: lifecycleReleases, runner: 'system' },
   'selection-readiness': {
+    releases: [
+      ...profileReleases,
+      aggregateRelease(
+        'organization',
+        2,
+        './organizationV2.ts',
+        'organizationV2',
+      ),
+    ],
+    runner: 'system',
+  },
+  'subscription-retirement': {
     releases: [
       ...profileReleases,
       aggregateRelease(
@@ -730,6 +767,9 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
       'aggregate-time-v4',
       'aggregate-time-v5',
       'aggregate-time-v6',
+    ],
+    'shopping-owner-wide-activation': [
+      'shopping-owner-wide-activation-service',
     ],
     'native-system-api': [
       'native-system-api-colocated',

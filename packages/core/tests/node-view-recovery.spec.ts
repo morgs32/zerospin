@@ -1189,6 +1189,15 @@ const rejectedA = {
   failure: rejectedIncrement,
   delta: { upserted: [], deleted: [] },
 };
+const rejectedService = {
+  ...rejectedA,
+  serviceIndex: 1,
+  outcome: {
+    _tag: 'Failure' as const,
+    failure: rejectedIncrement,
+    finalizedAt: new Date(5),
+  },
+};
 const lastIndex = Number.MAX_SAFE_INTEGER - 1;
 function openAggregateOrigin(
   initial: IAggregateNodeSnapshot = counterSnapshot,
@@ -1292,7 +1301,7 @@ const connectedNodes = [
         },
       },
     ],
-    rejected: { ...rejectedA, serviceIndex: 1 },
+    rejected: rejectedService,
     foreign: { ...foreignFinal, serviceIndex: 2 },
     next: { serviceIndex: 3 },
   },
@@ -2388,9 +2397,7 @@ describe('Service Session view installation', () => {
         expect(readServiceReplica(db)).toEqual(covered);
 
         // 3 — Rejecting A restores zero only until the uncovered B replays.
-        yield* Effect.promise(() =>
-          node.receiveCommand({ ...rejectedA, serviceIndex: 1 }),
-        );
+        yield* Effect.promise(() => node.receiveCommand(rejectedService));
         const pendingCommands = [{ ...command, ...lost, id: null }];
         const final = yield* Effect.promise(() =>
           node.snapshot({ pendingCommands }),
@@ -2445,9 +2452,7 @@ describe('Service Session view installation', () => {
         const { command: b } = yield* stageServiceSessionCommandTx(increment);
         const originalB = readServiceReplica(db).commands[1];
         yield* Effect.promise(() => node.accept(a));
-        yield* Effect.promise(() =>
-          node.receiveCommand({ ...rejectedA, serviceIndex: 1 }),
-        );
+        yield* Effect.promise(() => node.receiveCommand(rejectedService));
         const retainedB = yield* Effect.promise(() => node.accept(b));
         yield* Effect.promise(() =>
           node.admitted({

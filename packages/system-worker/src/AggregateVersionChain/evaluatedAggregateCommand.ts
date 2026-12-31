@@ -1,4 +1,5 @@
 import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
+import { encodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import {
   aggregateContinuationPosition,
@@ -13,6 +14,10 @@ import * as Struct from 'effect/Struct';
 import * as Tuple from 'effect/Tuple';
 
 import { CommandOperationSchema } from '../commandOperations/commandOperation.js';
+import {
+  commandOutcomeShape,
+  decodeFinalCommandOutcomeRow,
+} from '../commandOutcomeStorage.js';
 import {
   commandInput,
   commandProvenanceShape,
@@ -119,7 +124,7 @@ export const evaluatedAggregateCommandShape = {
   aggregateId: primitives.text(),
   aggregateName: primitives.text(),
   aggregateVersion: primitives.integer({ nullable: true }),
-  outcome: primitives.json({ schema: CommandOutcomeSchema }),
+  ...commandOutcomeShape,
   dispositionChainHash: primitives.text(),
   operations: primitives.json({
     schema: Schema.Array(EvaluatedAggregateOperationSchema),
@@ -130,8 +135,10 @@ export const evaluatedAggregateCommandShape = {
 export function encodeAggregateEvaluatedCommandRow(
   command: IEvaluatedAggregateCommand,
 ) {
+  const { outcome, ...admitted } = command;
   return {
-    ...command,
+    ...admitted,
+    ...encodeCommandOutcomeColumns(outcome),
     ...encodeCommandProvenance(command),
     actorAccess:
       command.origin === 'subscription' ? null : (command.actorAccess ?? null),
@@ -162,12 +169,18 @@ export function decodeAggregateEvaluatedCommandRow(
       AdmittedAggregateSubscriptionCommandSchema,
     )(subscriptionInput(row), { onExcessProperty: 'error' }).pipe(
       Effect.flatMap(command =>
+        Effect.map(decodeFinalCommandOutcomeRow(row), outcome => ({
+          command,
+          outcome,
+        })),
+      ),
+      Effect.flatMap(({ command, outcome }) =>
         Schema.decodeUnknownEffect(
           Schema.toType(EvaluatedAggregateCommandSchema),
         )(
           {
             ...command,
-            outcome: row.outcome,
+            outcome,
             dispositionChainHash: row.dispositionChainHash,
             operations: row.operations,
           },
@@ -178,13 +191,19 @@ export function decodeAggregateEvaluatedCommandRow(
   }
   return decodeAggregateCommandRow(row).pipe(
     Effect.flatMap(command =>
+      Effect.map(decodeFinalCommandOutcomeRow(row), outcome => ({
+        command,
+        outcome,
+      })),
+    ),
+    Effect.flatMap(({ command, outcome }) =>
       Schema.decodeUnknownEffect(
         Schema.toType(EvaluatedAggregateCommandSchema),
       )({
         ...command,
         aggregateIndex: row.aggregateIndex,
         ...(row.actorAccess === null ? {} : { actorAccess: row.actorAccess }),
-        outcome: row.outcome,
+        outcome,
         dispositionChainHash: row.dispositionChainHash,
         operations: row.operations,
       }),

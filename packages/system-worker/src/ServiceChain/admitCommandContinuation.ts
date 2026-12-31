@@ -6,6 +6,7 @@ import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
 import type { IPreparedContinuation } from '../commandOperations/prepareCommandContinuation.js';
+import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
 import { validateContinuationParent } from '../commandProvenance.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
@@ -13,7 +14,12 @@ import { appendServiceCommand } from './appendServiceCommand.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 const table = serviceChainDbConfig.tables.commandOperationOutbox;
-type IDelivery = Omit<typeof table.codec.Type, 'serviceIndex'> & {
+type IDelivery = Omit<
+  Effect.Success<
+    ReturnType<typeof restoreSettlementRow<typeof table.codec.Type>>
+  >,
+  'serviceIndex'
+> & {
   sourceIndex: number;
 };
 
@@ -45,12 +51,15 @@ export const readVerifiedCommandDelivery = Effect.fn(
       id: commands.id,
       commandName: commands.commandName,
       version: commands.serviceVersion,
-      outcome: commands.outcome,
+      disposition: commands.disposition,
+      result: commands.result,
+      finalizedAt: commands.finalizedAt,
     })
     .from(commands)
     .where(eq(commands.serviceIndex, sourceIndex))
     .get();
   const observed = yield* table.decodeRow(pending).pipe(
+    Effect.flatMap(restoreSettlementRow),
     mapParseError({
       code: 'command-continuation-unregistered',
       prefix: 'Invalid recorded command delivery',
@@ -70,7 +79,6 @@ export const readVerifiedCommandDelivery = Effect.fn(
         ? (db.select().from(finalizedPosition).get()?.compactedThroughIndex ??
           0)
         : 0,
-    outcomeCodec: serviceChainDbConfig.tables.commands.codec.fields.outcome,
     code: 'command-continuation-unregistered',
   });
   return pending;

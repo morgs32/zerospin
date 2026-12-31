@@ -5,6 +5,7 @@ import type {
 } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
+import type { IServiceSessionSnapshot } from '@zerospin/core/serviceSession/types';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import type { IZerospinErrorJson } from '@zerospin/error';
@@ -23,7 +24,9 @@ import type {
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
+import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
+import type { IServiceSnapshotRequest } from '../serviceProjection/captureServiceSnapshot.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
 import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
@@ -96,6 +99,13 @@ export interface IServiceVersionRepo {
     modelName: string;
     id: string;
   }): Promise<IRpcEnvelope<IEncodedResourceShape | null, IZerospinErrorJson>>;
+  readStatelessActorSnapshot(
+    actor: Pick<
+      IServiceActorVersionKey,
+      'actorName' | 'actorVersion' | 'identity'
+    >,
+    request: Omit<IServiceSnapshotRequest, 'nodeId'>,
+  ): Promise<IRpcEnvelope<IServiceSessionSnapshot, IZerospinErrorJson>>;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumServiceIndex?: number,

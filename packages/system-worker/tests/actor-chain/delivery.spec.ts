@@ -47,7 +47,11 @@ const commandResolution = {
   sessionName: 'web',
   pushIndex: 1,
   claims: { identity, aggregateId: 'red' },
-  failure: null,
+  outcome: {
+    _tag: 'Success' as const,
+    success: { order: 17 },
+    finalizedAt: new Date(123),
+  },
 };
 const fourth = {
   aggregateIndex: 4,

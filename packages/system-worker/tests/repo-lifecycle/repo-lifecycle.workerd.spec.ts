@@ -2595,6 +2595,26 @@ const physicalLayouts = [
   },
   {
     test: it,
+    layout: 'AggregateChain outcome tuple',
+    preflightOnly: true,
+    binding: 'AGGREGATE_CHAIN',
+    name: `ac_${systemId}/acc_layout/account`,
+    Repo: AggregateChain,
+    change: 'ALTER TABLE commands RENAME COLUMN disposition TO outcome',
+    conflict: /column "disposition" differs/,
+  },
+  {
+    test: it,
+    layout: 'ServiceChain outcome tuple',
+    preflightOnly: true,
+    binding: 'SERVICE_CHAIN',
+    name: `sc_${systemId}/dispatcher`,
+    Repo: ServiceChain,
+    change: 'ALTER TABLE commands RENAME COLUMN disposition TO outcome',
+    conflict: /column "disposition" differs/,
+  },
+  {
+    test: it,
     layout: 'AggregateChain assignments',
     binding: 'AGGREGATE_CHAIN',
     name: `ac_${systemId}/acc_layout/account`,
@@ -2670,6 +2690,12 @@ for (const fixture of physicalLayouts) {
       'Success',
     );
     expect(startup).not.toHaveBeenCalled();
+    if ('preflightOnly' in fixture) {
+      // Reuse a serving instance so an unrelated activation cannot race the
+      // deliberately corrupted layout while the candidate is being rejected.
+      await repo.awaitStartup();
+      startup.mockClear();
+    }
     const readCatalog = () =>
       Promise.all(
         ['acceptedSystemSpecs', 'currentSystemSpec', 'repos', 'aggregates'].map(
@@ -2704,6 +2730,17 @@ for (const fixture of physicalLayouts) {
       _tag: 'Success',
       success: catalogSpec,
     });
+    if ('preflightOnly' in fixture) {
+      // Inspect the physical mismatch without starting the incompatible fixture:
+      // a failed Durable Object startup closes its input gate in Workerd.
+      expect(
+        await runInDurableObject(repo, (_, { storage }) =>
+          readRepoStorage(storage),
+        ),
+      ).toEqual(before);
+      expect(startup).not.toHaveBeenCalled();
+      return;
+    }
     await runInDurableObject(repo, async (instance, state) => {
       if (!(instance instanceof Repo)) {
         expect.fail(`Unexpected Repo for ${name}`);
@@ -2804,7 +2841,7 @@ it.each([
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
         storage.kv.put(
           storageKey,
-          'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1',
+          'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2',
         );
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
@@ -2825,7 +2862,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2.`,
             ),
           }),
         },

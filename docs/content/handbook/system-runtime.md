@@ -231,6 +231,15 @@ requires another inspection. Blockers leave the release available. Otherwise
 the retirement marker prevents new grants, and retrying returns the retired
 result. Retained declarations still support historical comparisons.
 
+An executable consumer pins the exact publisher release named in its retained
+subscription declaration, even if no consumer instance has enrolled. This is a
+consumer-to-publisher dependency: the subscription alone does not block
+retirement of the consumer. Authored command and read dependencies still apply.
+Deployment preflight checks the exact release graph across retained executable
+releases and pending declarations. It rejects cycles containing a subscription
+edge, including cycles that return through authored dependencies. Catalog
+registration rechecks the decision before accepting the candidate.
+
 For rollout steps see [versioning and deployment](/handbook/versioning-and-deployment).
 For a command that committed before interruption, follow
 [publication and replay](/handbook/version-history) or

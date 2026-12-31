@@ -8,7 +8,9 @@ import {
 import type { RpcTarget } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
+import * as Schema from 'effect/Schema';
 
+import { restorePendingResolution } from '../actorVersionHistory/resolutionStorage.js';
 import {
   makeOutboxQueue,
   type IWorkerOutboxQueue,
@@ -18,6 +20,7 @@ import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerIn
 import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 
+import { ServiceExposedPublicationSchema } from './serviceExposedPublication.js';
 import {
   serviceProjectionDbConfig,
   type IServiceExposedPublication,
@@ -64,6 +67,12 @@ export function makeExposedCommandOutbox<R>(props: {
         serviceProjectionDbConfig.tables.exposedCommandOutbox
           .decodeRow(row)
           .pipe(
+            Effect.flatMap(restorePendingResolution),
+            Effect.flatMap(
+              Schema.decodeUnknownEffect(
+                Schema.toType(ServiceExposedPublicationSchema),
+              ),
+            ),
             mapParseError({
               code: 'exposed-command-outbox-invalid',
               prefix: 'Invalid pending exposed service command',

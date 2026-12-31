@@ -25,6 +25,10 @@ export const resolveAggregateProjectionView = Effect.fn(
     { [aggregateRelease.version]: aggregateRelease },
     key,
   );
+  if (actor.ownerWide) {
+    yield* validateActorIdentity({ actor, identity: key.identity });
+    return (_db: IDb) => Effect.succeed([]);
+  }
   if (!actor.session || !actor.exposedModels) {
     return yield* makeZerospinError('actor-capability-mismatch');
   }

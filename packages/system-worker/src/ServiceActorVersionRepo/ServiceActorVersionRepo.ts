@@ -3,7 +3,11 @@ import type { IServiceSessionSnapshot } from '@zerospin/core/serviceSession/type
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { type IZerospinError, type IZerospinErrorJson } from '@zerospin/error';
+import {
+  makeZerospinError,
+  type IZerospinError,
+  type IZerospinErrorJson,
+} from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
@@ -13,6 +17,7 @@ import * as Exit from 'effect/Exit';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
+import { validateActorIdentity } from '../projection/actorProjection.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
@@ -38,7 +43,10 @@ import type { IServiceProjectionSubscriber } from '../serviceProjection/types.js
 import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { makePinnedReads } from '../SystemRepo/releaseUse/makePinnedReads.js';
-import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
+import {
+  authoredReleaseRepoRuntime,
+  requireAuthoredWorkerConfig,
+} from '../workerConfiguration/workerConfiguration.js';
 
 import { serviceActorVersionRepoMigratableDORepoConfig } from './serviceActorVersionRepoMigratableDORepoConfig.js';
 
@@ -118,6 +126,31 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
+  #declaredActor() {
+    const system = requireAuthoredWorkerConfig().system;
+    const actor =
+      system.services[this.key.serviceName]?.releases[this.key.serviceVersion]
+        ?.actors[this.key.actorName];
+    return actor?.version === this.key.actorVersion ? actor : undefined;
+  }
+
+  /** The owner release requests its declared identity, without issuing a Session. */
+  async startOwnerWideActivation() {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          const actor = this.#declaredActor();
+          if (!actor?.ownerWide) {
+            return yield* makeZerospinError('actor-capability-mismatch');
+          }
+          yield* validateActorIdentity({ actor, identity: this.key.identity });
+          yield* Effect.promise(this.activate);
+          yield* this.#enrollment.start();
+        }),
+      ),
+    );
+  }
+
   #materializedIndex() {
     const table = this.schema.materializationHead;
     return this.db.select().from(table).get()?.serviceIndex ?? 0;
@@ -128,7 +161,9 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     IZerospinError | IZerospinErrorJson
   > {
     return Effect.gen({ self: this }, function* () {
-      yield* this.#enrollment.start();
+      if (this.#declaredActor()?.session) {
+        yield* this.#enrollment.start();
+      }
       if (this.#enrollment.status().status !== 'ready') return;
       yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>

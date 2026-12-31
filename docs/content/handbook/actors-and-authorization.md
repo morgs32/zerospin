@@ -22,6 +22,12 @@ Using `chatIdentity.userId` for the contract’s `senderUserId` binds that paylo
 
 Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-only Actor. For a browser Session, declare `exposedModels` on the authenticated Actor alongside `session: {}` or `session: { initialize }`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
 
+## Activate an owner-wide Actor
+
+Declare `ownerWide` with an `identityShape` from `makeIdentity` and its exact `identity`. The Aggregate or Service release can start this Actor when its VersionRepo opens, before anyone signs in. An Aggregate instance’s address is separate from the identity. Every instance gets its own Actor and checkpoint, even when the declared identity values match.
+
+An owner-wide Actor needs no Session or selection model. Its activation does not grant credentials, a Session, command execution, or consumer subscription access. This activation follows the owner’s ordered evaluation feed; it does not schedule commands or run authored activity hooks.
+
 ## Publish to other releases
 
 We recommend the `*Publisher` suffix for Aggregate and Service Actors that publish selections. The suffix is optional. The subscribing release must use the Actor’s exact name as its subscription key.
@@ -197,9 +203,10 @@ the selected models and grants. It cannot prove continuing membership.
    claims. `AggregateVersionRepo.authorizeAggregateSession` validates the lock,
    checks access and runs any initializer before `openSession` issues
    `AggregateSessionApi`.
-2. `AggregateSessionApi.getSnapshot` checks again before opening
-   `AggregateActorVersionRepo`. This prevents a retained capability from
-   enrolling a user after removal. The addressed `AggregateVersionRepo`
+2. `AggregateSessionApi.getSnapshot` checks access again before reading.
+   Without a Node, it reads the owner selection without opening
+   `AggregateActorVersionRepo`. With a Node, the check prevents a retained
+   capability from enrolling a user after removal. The addressed `AggregateVersionRepo`
    first catches up through a fixed finalized position. The snapshot must
    reach at least that materialized index. A lagging projection reports
    `actor-initializing`. For a protected snapshot with a `nodeId`,

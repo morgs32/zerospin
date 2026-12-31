@@ -8,7 +8,11 @@ import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { type IZerospinError, type IZerospinErrorJson } from '@zerospin/error';
+import {
+  makeZerospinError,
+  type IZerospinError,
+  type IZerospinErrorJson,
+} from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
@@ -35,6 +39,7 @@ import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORe
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
+import { validateActorIdentity } from '../projection/actorProjection.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
@@ -46,7 +51,10 @@ import {
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import { makePinnedReads } from '../SystemRepo/releaseUse/makePinnedReads.js';
-import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
+import {
+  authoredReleaseRepoRuntime,
+  requireAuthoredWorkerConfig,
+} from '../workerConfiguration/workerConfiguration.js';
 
 import { aggregateActorVersionRepoMigratableDORepoConfig } from './aggregateActorVersionRepoMigratableDORepoConfig.js';
 import {
@@ -142,6 +150,32 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
+  #declaredActor() {
+    const system = requireAuthoredWorkerConfig().system;
+    const actor =
+      system.aggregates[this.key.aggregateName]?.releases[
+        this.key.aggregateVersion
+      ]?.actors[this.key.actorName];
+    return actor?.version === this.key.actorVersion ? actor : undefined;
+  }
+
+  /** The owner release requests its declared identity, without issuing a Session. */
+  async startOwnerWideActivation() {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          const actor = this.#declaredActor();
+          if (!actor?.ownerWide) {
+            return yield* makeZerospinError('actor-capability-mismatch');
+          }
+          yield* validateActorIdentity({ actor, identity: this.key.identity });
+          yield* Effect.promise(this.activate);
+          yield* this.#enrollment.start();
+        }),
+      ),
+    );
+  }
+
   #materializedIndex() {
     const table = this.schema.materializationHead;
     return this.db.select().from(table).get()?.aggregateIndex ?? 0;
@@ -152,7 +186,9 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     IZerospinError | IZerospinErrorJson
   > {
     return Effect.gen({ self: this }, function* () {
-      yield* this.#enrollment.start();
+      if (this.#declaredActor()?.session) {
+        yield* this.#enrollment.start();
+      }
       if (this.#enrollment.status().status !== 'ready') return;
       yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>

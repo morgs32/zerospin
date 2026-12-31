@@ -8,7 +8,17 @@ import {
   makeIdFromAbbreviation,
   makeShapeCodecs,
 } from '@zerospin/shapes';
-import { and, eq, gt, isNotNull, isNull, not, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  not,
+  sql,
+} from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -54,6 +64,7 @@ import type {
   INodeSubscriber,
   IServiceNodeStream,
 } from '../Node/types.ts';
+import { validateNodeStorageSchema } from '../Node/validateNodeStorageSchema.ts';
 import type {
   IServiceExposedCommand,
   IServiceSessionDefinition,
@@ -68,6 +79,7 @@ import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
 import { readServiceNodeOutcomeIndex } from './readServiceNodeOutcomeIndex.ts';
 import {
   readServiceFinalCommand,
+  readServiceExecution,
   readServiceNodeCommand,
 } from './readServiceNodeRecord.ts';
 import { retainServiceFinalTx } from './retainServiceFinalTx.ts';
@@ -75,14 +87,16 @@ import {
   ServiceNodeCommandSchema,
   type ServiceNodeCommandCoverageSchema,
 } from './ServiceNodeCommandSchema.ts';
-import { serviceNodeDatabase } from './serviceNodeDatabase.ts';
+import {
+  serviceNodeDatabase,
+  verifyServiceOutcomeUpgrade,
+} from './serviceNodeDatabase.ts';
 import {
   serviceNodeTables,
   type IServiceNodeTables,
   type serviceNodeCommands,
   type serviceNodeMetadata,
 } from './serviceNodeTables.ts';
-import { publishedServiceNodeTables } from './storage/publishedServiceNodeTables.ts';
 import type {
   IServiceNodeBaseline,
   IServiceNodeCommand,
@@ -130,9 +144,7 @@ export class ServiceNode {
   private connectionFailure: IZerospinErrorJson | null = null;
   private admissionRejection: INodeStatus['admissionRejection'] = null;
 
-  private get nodeTables(): IServiceNodeTables {
-    return this.connected ? serviceNodeTables : publishedServiceNodeTables;
-  }
+  private readonly nodeTables: IServiceNodeTables = serviceNodeTables;
 
   constructor(
     readonly db: SqliteRemoteDatabase,
@@ -211,6 +223,7 @@ export class ServiceNode {
             ) {
               throw makeZerospinError('node-storage-identity-mismatch');
             }
+            await verifyServiceOutcomeUpgrade(this.db);
           },
           initializeProducer: () => this.insertProducer(retainedSessionKey),
         });
@@ -255,10 +268,18 @@ export class ServiceNode {
           sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
         );
         const resources = this.readTableDefinitions;
+        const currentTables = [
+          serviceNodeTables.metadata,
+          serviceNodeTables.commands,
+        ].map(table => compileSqliteTableDefinition(table));
         if (tables.length > 0) {
-          if (version?.[0] !== 22) {
+          if (version?.[0] !== 24) {
             throw makeZerospinError({ code: 'node-storage-reset-required' });
           }
+          await validateNodeStorageSchema(this.db, [
+            ...currentTables,
+            ...resources,
+          ]);
           const metadata = await readServiceNodeMetadata(
             this.db,
             this.nodeTables,
@@ -274,10 +295,6 @@ export class ServiceNode {
           return false;
         }
         if (!create) throw makeZerospinError({ code: 'node-storage-missing' });
-        const currentTables = [
-          publishedServiceNodeTables.metadata,
-          publishedServiceNodeTables.commands,
-        ].map(table => compileSqliteTableDefinition(table));
         for (const physicalDefinition of [...currentTables, ...resources]) {
           for (const statement of [
             physicalDefinition.createTable,
@@ -287,7 +304,7 @@ export class ServiceNode {
           }
         }
         await this.insertProducer(await sessionKey(this.definition.identity));
-        await this.db.run(sql`PRAGMA user_version = 22`);
+        await this.db.run(sql`PRAGMA user_version = 24`);
         return true;
       }),
     );
@@ -623,6 +640,58 @@ export class ServiceNode {
         ),
       )
       .orderBy(this.nodeTables.commands.nodeIndex);
+  }
+
+  /** Local producer order survives offline reopen and selected-view replacement. */
+  readSubmissions(page: {
+    beforePushIndex?: number;
+    limit: number;
+  }): Promise<readonly (ICommandHistoryEntry & { pushIndex: number })[]> {
+    return this.gate.run(async () => {
+      if (this.suspended || this.authenticationRejected) return [];
+      if (
+        !Number.isSafeInteger(page.limit) ||
+        page.limit < 1 ||
+        page.limit > 100 ||
+        (page.beforePushIndex !== undefined &&
+          (!Number.isSafeInteger(page.beforePushIndex) ||
+            page.beforePushIndex < 1))
+      ) {
+        throw makeZerospinError('node-command-input-missing');
+      }
+      const { nodeId } = await readServiceNodeMetadata(
+        this.db,
+        this.nodeTables,
+      );
+      const journal = this.nodeTables.commands;
+      const rows = await this.db
+        .select()
+        .from(journal)
+        .where(
+          and(
+            isNotNull(journal.pushIndex),
+            page.beforePushIndex === undefined
+              ? undefined
+              : lt(journal.pushIndex, page.beforePushIndex),
+          ),
+        )
+        .orderBy(desc(journal.pushIndex))
+        .limit(page.limit);
+      return rows.map(row => {
+        const original = readServiceNodeCommand(row, nodeId, this.definition);
+        const submission = historySubmission(original, row.failure);
+        const outcome = readServiceExecution(row);
+        return {
+          ...submission,
+          pushIndex: original.pushIndex,
+          serviceVersion: this.definition.identity.serviceVersion,
+          serviceIndex: row.executedServiceIndex,
+          outcome: outcome
+            ? { phase: 'execution' as const, ...outcome }
+            : submission.outcome,
+        };
+      });
+    });
   }
 
   readHistorySubmissions(page?: {
@@ -986,7 +1055,7 @@ export class ServiceNode {
   private async readConnectedRecoveryMetadata() {
     const [version] = await this.db.values<[number]>(sql`PRAGMA user_version`);
     if (!this.connected) {
-      if (version?.[0] !== 22) {
+      if (version?.[0] !== 24) {
         throw makeZerospinError('node-storage-reset-required');
       }
     } else {

@@ -10,6 +10,7 @@ import * as Effect from 'effect/Effect';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 
+import { restorePendingResolution } from '../actorVersionHistory/resolutionStorage.js';
 import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import {
@@ -53,6 +54,7 @@ export function makeExposedCommandOutbox<R>(props: {
         aggregateProjectionDbConfig.tables.exposedCommandOutbox
           .decodeRow(row)
           .pipe(
+            Effect.flatMap(restorePendingResolution),
             Effect.flatMap(
               Schema.decodeUnknownEffect(
                 Schema.toType(AggregateExposedPublicationSchema),

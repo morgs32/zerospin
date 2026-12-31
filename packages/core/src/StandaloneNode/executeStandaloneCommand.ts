@@ -15,10 +15,8 @@ import type {
   IAggregateSessionDefinition,
 } from '../aggregateSession/types.ts';
 import { applyOperationTx } from '../contracts/applyOperationTx.ts';
-import {
-  CommandOutcomeSchema,
-  type ICommandOutcome,
-} from '../contracts/CommandOutcomeSchema.ts';
+import { encodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
+import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import { decodeAndAdaptPayload } from '../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import {
   encodeDispositionTuple,
@@ -195,7 +193,7 @@ export const executeStandaloneCommand = makeFn(
     db.insert(standaloneCommandOutcomes).values({
       aggregateIndex,
       pushIndex: command.pushIndex,
-      outcome: Schema.encodeSync(CommandOutcomeSchema)(outcome),
+      ...encodeCommandOutcomeColumns(outcome),
     }),
   );
   return {

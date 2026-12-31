@@ -16,25 +16,25 @@ import { configureOwnerReleaseRuntime } from '@zerospin/owner-release-worker/own
 import { executeCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/executeCommand/executeCommand';
 import { readEvaluatedCommand as readServiceEvaluation } from '@zerospin/owner-release-worker/ServiceVersionRepo/readEvaluatedCommand';
 import { replayCommand as replayServiceCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/replayCommands/replayCommand';
+import { prepareAggregateReplaySource } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
+import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
+import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
+import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
+import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
+import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
+import { prepareServiceReplaySource } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
+import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { assert, expect, it, vi } from 'vitest';
 
-import { prepareAggregateReplaySource } from '../../src/aggregateReplayAdapter/prepareAggregateReplaySource.ts';
-import type { IEvaluatedAggregateCommand } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
-import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
-import { checkAdmissionGrant } from '../../src/ownerOperations/admissionGrant.ts';
-import { AggregateVersionChains } from '../../src/repoServices/AggregateVersionChains.ts';
-import { ServiceChains } from '../../src/repoServices/ServiceChains.ts';
-import { ServiceVersionChains } from '../../src/repoServices/ServiceVersionChains.ts';
-import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
-import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
-import { serviceVersionRepoDbConfig } from '../../src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
-import { reserveBatch } from '../aggregate-time/reserveBatchV1.ts';
-import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
-import { reservationV1 } from '../declarations/models/reservationV1.ts';
+import { checkAdmissionGrant } from '../../../packages/system-worker/src/ownerOperations/admissionGrant.ts';
+import { reserveBatch } from '../../../packages/system-worker/tests/aggregate-time/reserveBatchV1.ts';
+import { createReservationV1 } from '../../../packages/system-worker/tests/declarations/contracts/createReservationV1.ts';
+import { reservationV1 } from '../../../packages/system-worker/tests/declarations/models/reservationV1.ts';
 
 import { accountExpiryV1 } from './executable-release-grants/accountExpiryV1.ts';
 import { accountMemberV1 } from './executable-release-grants/accountMemberV1.ts';

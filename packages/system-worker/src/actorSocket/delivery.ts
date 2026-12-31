@@ -26,7 +26,16 @@ function browserCommands<K, C>(
       ...command,
       [indexField]: ownerIndex,
       ...(owns
-        ? { failure: resolution.failure, pushIndex: resolution.pushIndex }
+        ? {
+            failure:
+              resolution.outcome._tag === 'Failure'
+                ? resolution.outcome.failure
+                : null,
+            pushIndex: resolution.pushIndex,
+            ...(indexField === 'serviceIndex' && {
+              outcome: resolution.outcome,
+            }),
+          }
         : {}),
     };
   });

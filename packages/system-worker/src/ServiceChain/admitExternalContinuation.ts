@@ -46,7 +46,9 @@ const admitExternalContinuationTx = makeTx(
       id: commands.id,
       commandName: commands.commandName,
       version: commands.serviceVersion,
-      outcome: commands.outcome,
+      disposition: commands.disposition,
+      result: commands.result,
+      finalizedAt: commands.finalizedAt,
     })
     .from(commands)
     .where(eq(commands.serviceIndex, parentServiceIndex))
@@ -68,7 +70,6 @@ const admitExternalContinuationTx = makeTx(
         ? (tx.select().from(finalizedPosition).get()?.compactedThroughIndex ??
           0)
         : 0,
-    outcomeCodec: serviceChainDbConfig.tables.commands.codec.fields.outcome,
     code: 'external-continuation-assignment-mismatch',
   });
   const admitted = yield* appendServiceCommand(tx, {

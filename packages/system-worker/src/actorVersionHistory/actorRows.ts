@@ -1,6 +1,10 @@
+import {
+  decodeCommandOutcomeColumns,
+  encodeCommandOutcomeColumns,
+} from '@zerospin/core/contracts/commandOutcomeColumns';
 import type { ICommandResolution } from '@zerospin/core/contracts/CommandResolutionSchema';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import { mapParseError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { and, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
@@ -50,10 +54,12 @@ export function appendActorRow(
       .values(yield* exposedCommands.encodeRow({ ...command, ...version }))
       .run();
     if (commandResolution) {
+      const { outcome, ...recipient } = commandResolution;
       tx.insert(resolutions)
         .values(
           yield* commandResolutions.encodeRow({
-            ...commandResolution,
+            ...recipient,
+            ...encodeCommandOutcomeColumns(outcome),
             ...version,
             ownerIndex: row.ownerIndex,
           }),
@@ -101,9 +107,18 @@ export function readActorRow(
     ownerVersion: _release,
     actorVersion: _version,
     ownerIndex: _index,
-    ...commandResolution
+    disposition,
+    result,
+    finalizedAt,
+    ...recipient
   } = Effect.runSync(commandResolutions.decodeRow(row.resolution));
-  return { ...command, commandResolution };
+  const outcome = decodeCommandOutcomeColumns({
+    disposition,
+    result,
+    finalizedAt,
+  });
+  if (outcome === null) throw makeZerospinError('exposed-command-invalid');
+  return { ...command, commandResolution: { ...recipient, outcome } };
 }
 
 /** Strip the private resolution before exposing a row, even when every model is admitted. */

@@ -111,7 +111,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         return yield* makeZerospinError('aggregate-version-unsupported');
       }
       const actor = aggregateRelease.actors[actorName];
-      if (!actor?.session) {
+      if (!actor?.session && !actor?.ownerWide) {
         return yield* makeZerospinError({
           code: 'actor-version-unsupported',
           message: `Unsupported actor ${actorName} in ${this.key.aggregateName}@${this.key.aggregateVersion}`,

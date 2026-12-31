@@ -286,7 +286,7 @@ testAggregateChain(
         return getCheckpoint.call(this, props);
       });
     const snapshot = session.getSnapshot({
-      args: [{ nodeId: null }],
+      args: [{ nodeId: 'node_retirement' }],
       traceContext: null,
     });
     try {
@@ -2237,7 +2237,18 @@ testAggregateChain(
                 aggregateId: sourceKey.aggregateId,
                 identity: sourceKey.identity,
               },
-              failure: i === 2 ? null : denied,
+              outcome:
+                i === 2
+                  ? {
+                      _tag: 'Success' as const,
+                      success: null,
+                      finalizedAt: new Date(i),
+                    }
+                  : {
+                      _tag: 'Failure' as const,
+                      failure: denied,
+                      finalizedAt: new Date(i),
+                    },
             },
     }));
     const first = { sourceKey, commands };
@@ -2485,7 +2496,11 @@ testAggregateChain(
       pushIndex: 1,
       sessionName: 'viewer',
       claims: { aggregateId: claims.aggregateId, identity: claims.identity },
-      failure: denied,
+      outcome: {
+        _tag: 'Failure' as const,
+        failure: denied,
+        finalizedAt: new Date(42),
+      },
     };
     const rows = Array.from({ length: 65 }, (_, i) => ({
       ...firstPublication,
@@ -2747,14 +2762,17 @@ it('bounds real Actor projection publications, including empty deltas, and drain
   );
   expect(pending.map(row => row.delta)).toEqual(Array(64).fill(emptyDelta));
   expect(
-    pending.flatMap(row => (row.commandResolution ? [row.aggregateIndex] : [])),
+    pending.flatMap(row => (row.recipient ? [row.aggregateIndex] : [])),
   ).toEqual([1]);
-  expect(pending[0]?.commandResolution).toEqual({
+  expect(pending[0]?.recipient).toEqual({
     nodeId: 'node_pending',
     sessionName: 'viewer',
     pushIndex: 1,
     claims: { identity: claims.identity, aggregateId: claims.aggregateId },
-    failure: null,
+  });
+  expect(pending[0]).toMatchObject({
+    disposition: fullPage[0]!.outcome._tag,
+    finalizedAt: fullPage[0]!.outcome.finalizedAt.getTime(),
   });
   const tail = commands.slice(64);
   const overflow = await subscriber.receive({ rows: tail, lastIndex: 65 });
@@ -2808,7 +2826,11 @@ testAggregateChain(
       pushIndex: 1,
       sessionName: 'viewer',
       claims: { aggregateId: claims.aggregateId, identity: claims.identity },
-      failure: null,
+      outcome: {
+        _tag: 'Success' as const,
+        success: null,
+        finalizedAt: new Date(5),
+      },
     };
     const publication = {
       ...firstPublication,

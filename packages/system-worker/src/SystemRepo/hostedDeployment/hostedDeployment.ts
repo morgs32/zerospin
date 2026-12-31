@@ -30,8 +30,10 @@ import {
   preflightAcceptedSystemSpec,
   SERVICE_BRANCH_STORAGE_KEY,
 } from '../preflightAcceptedSystemSpec.js';
+import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
+import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
 import { recordSelectionReadiness } from '../selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -376,6 +378,9 @@ export async function hostedDeployment(props: {
         ) {
           throw new Error('hosted-deployment-conflict');
         }
+        // Pending attempts and retirement markers can change while recovery is armed.
+        const { retained } = Effect.runSync(readAcceptedSystemSpecs(tx));
+        Effect.runSync(checkExecutableReleaseDependencies(spec, retained, kv));
         const attempt = { attemptId, acceptanceOrder, catalogOrder };
         if (prepared) commitHostedCatalog(tx, kv, prepared, attempt);
         requestAgentImportAttempt(kv, spec, attempt);

@@ -8,7 +8,6 @@ import type { IAnyError, IZerospinErrorJson } from '@zerospin/error';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { makeDeliveryAttempts } from '../makeRecoveryRegistry/makeDeliveryAttempts.js';
@@ -20,6 +19,7 @@ import {
   verifyCommandDeliveryOperation,
   type IPreparedContinuation,
 } from './prepareCommandContinuation.js';
+import { encodeSettlementColumns } from './settlementStorage.js';
 
 export type ICommandDelivery = {
   sourceIndex: number;
@@ -61,10 +61,12 @@ export function makeCommandDeliveryQueue<
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   outboxTable: SQLiteTable &
     Record<INDEX | 'operationIndex', AnySQLiteColumn<{ data: number }>> & {
-      destinationOutcome: AnySQLiteColumn<{ data: string | null }>;
+      admissionRefused: AnySQLiteColumn<{ data: number }>;
+      disposition: AnySQLiteColumn<{ data: string | null }>;
+      result: AnySQLiteColumn<{ data: string | null }>;
+      finalizedAt: AnySQLiteColumn<{ data: number | null }>;
     };
   indexColumnName: INDEX;
-  settlementField: Schema.Codec<ICommandSettlement | null, string | null>;
   readPending(): readonly DELIVERY[];
   verify(
     db: Pick<IDb, 'select'>,
@@ -85,7 +87,6 @@ export function makeCommandDeliveryQueue<
     source,
     outboxTable,
     indexColumnName,
-    settlementField,
     readPending,
     verify,
     admit,
@@ -108,10 +109,17 @@ export function makeCommandDeliveryQueue<
       if (!(yield* verify(tx, delivery))) return;
       const unresolved = and(
         position(delivery),
-        isNull(outboxTable.destinationOutcome),
+        eq(outboxTable.admissionRefused, 0),
+        isNull(outboxTable.disposition),
+        isNull(outboxTable.result),
+        isNull(outboxTable.finalizedAt),
       );
+      const columns = encodeSettlementColumns(outcome);
       tx.run(sql`UPDATE ${outboxTable}
-        SET ${sql.identifier(outboxTable.destinationOutcome.name)} = ${Schema.encodeSync(settlementField)(outcome)}
+        SET ${sql.identifier(outboxTable.admissionRefused.name)} = ${columns.admissionRefused},
+            ${sql.identifier(outboxTable.disposition.name)} = ${columns.disposition},
+            ${sql.identifier(outboxTable.result.name)} = ${columns.result},
+            ${sql.identifier(outboxTable.finalizedAt.name)} = ${columns.finalizedAt}
         WHERE ${unresolved}`);
     },
   );

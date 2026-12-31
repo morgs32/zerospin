@@ -63,6 +63,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['readEvaluatedCommand']
   >;
+  readAggregateStatelessActorSnapshot: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['readStatelessActorSnapshot']
+  >;
   readAggregatePage: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['readPage']
@@ -189,6 +193,10 @@ export interface IServiceOperations {
   readServiceEvaluatedCommand: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['readEvaluatedCommand']
+  >;
+  readServiceStatelessActorSnapshot: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['readStatelessActorSnapshot']
   >;
   readServicePage: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,

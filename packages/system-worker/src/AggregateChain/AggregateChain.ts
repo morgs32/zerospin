@@ -23,6 +23,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
+import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
@@ -58,6 +59,7 @@ import {
   ServiceSelectionAssignmentsSchema,
   ServiceSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
+import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
 import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import {
@@ -192,9 +194,12 @@ export class AggregateChain
       db: this.db,
       table: this.schema.actorCommandOutbox,
       recoveryRegistry: this.recoveryRegistry,
-      decodeRow: Schema.decodeUnknownSync(
-        aggregateChainDbConfig.tables.actorCommandOutbox.codec,
-      ),
+      decodeRow: input =>
+        restoreHistoryOutcomeRow(
+          Schema.decodeUnknownSync(
+            aggregateChainDbConfig.tables.actorCommandOutbox.codec,
+          )(input),
+        ),
       append: ({ identity, command }) =>
         Effect.gen({ self: this }, function* () {
           const sourceKey = {
@@ -483,9 +488,6 @@ export class AggregateChain
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
     outboxTable: this.schema.commandOperationOutbox,
     indexColumnName: 'aggregateIndex',
-    settlementField:
-      aggregateChainDbConfig.tables.commandOperationOutbox.codec.fields
-        .destinationOutcome,
     readPending: () => {
       const rows = this.db
         .select()
@@ -496,10 +498,11 @@ export class AggregateChain
         )
         .all();
       return rows.map(row => {
-        const { aggregateIndex: sourceIndex, ...delivery } =
-          Schema.decodeUnknownSync(
-            aggregateChainDbConfig.tables.commandOperationOutbox.codec,
-          )(row);
+        const { aggregateIndex: sourceIndex, ...delivery } = Effect.runSync(
+          aggregateChainDbConfig.tables.commandOperationOutbox
+            .decodeRow(row)
+            .pipe(Effect.flatMap(restoreSettlementRow)),
+        );
         return {
           ...delivery,
           sourceIndex,

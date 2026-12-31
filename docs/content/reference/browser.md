@@ -402,12 +402,12 @@ attempt's replacement. A page reload opens the same partition with a new owner.
 Explicit standalone `reset()` replaces rows on a compatible partition.
 
 On open, `StandaloneAggregateNode.initialize` calls
-`AggregateNodeStorage.initializeFixed` to check SQLite version 24 and the
+`AggregateNodeStorage.initializeFixed` to check SQLite version 25 and the
 physical schema, including [model references](/handbook/models-and-ids#choose-a-local-reference-or-a-typed-id).
 A version conflict reports `node-storage-reset-required`. A missing foreign
 key reports `node-storage-upgrade-schema-mismatch`. Both leave the stored rows
 and original commands intact, even with `discardUnrestorable: true`. There is
-no migration from version 23. Use empty affected storage with separate approval
+no migration from version 24. Use empty affected storage with separate approval
 for any reset.
 
 After an automatic replacement succeeds and its new snapshot validates, affected
@@ -505,6 +505,20 @@ Delivery resumes from saved progress when pushing is enabled. Framework
 authors edit the current Drizzle tables and append
 `{ id, name, sql }` to the family’s `aggregateNodeDatabase` or
 `serviceNodeDatabase` declaration. Existing applications use the same worker entry.
+
+ServiceNode version 24 records the addressed Service position, its
+`dispositionChainHash` and the complete execution outcome on the originating
+submission. A pending command has SQL NULL for `disposition`, `result` and
+`finalizedAt`. A completed JSON null is stored as the text `null`.
+A refusal before admission keeps its own failure and no execution time.
+Only the originating Node receives the private outcome with its push index.
+Replacing selected resources preserves these fields on the original.
+
+Version 23 can upgrade under the Node lease with pending originals, including
+admitted commands still awaiting execution. If an original already has a
+selected final, the old record lacks its complete execution evidence.
+Opening reports `node-storage-upgrade-outcome-missing` with the affected push
+index and keeps the database intact.
 
 Discovery uses the `zerospin:connected-user` IndexedDB database.
 The original SQLite file is scoped by the exact authenticated session key.

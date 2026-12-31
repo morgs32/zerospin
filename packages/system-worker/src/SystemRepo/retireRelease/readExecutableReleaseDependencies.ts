@@ -40,8 +40,6 @@ function* executableReleaseDependencies(
         sources.push({ serviceName, serviceVersion: version }),
       ),
     );
-    // An unchanged source release can gain subscribers in a later catalog.
-    // Deduplicate the resulting blockers only after visiting every snapshot.
     for (const source of sources) {
       const key = ownerReleaseKey(source);
       if (isReleaseRetired(kv, source)) continue;
@@ -64,13 +62,7 @@ export const readExecutableReleaseDependencies = Effect.fn(
   release: IOwnerRelease,
 ) {
   const { retained } = yield* readAcceptedSystemSpecs(db);
-  // Keep each accepted attempt's dependencies executable until its decision.
-  const specs = [...retained];
-  for (const [, attempt] of kv.list<{ spec: ISystemSpec }>({
-    prefix: pendingHostedAttemptPrefix,
-  })) {
-    specs.push(attempt.spec);
-  }
+  const specs = [...retained, ...pendingReleaseSpecs(kv)];
   const blockers: IExecutableReleaseDependency[] = [];
   for (const dependency of executableReleaseDependencies(specs, kv)) {
     if (isEqual(dependency.release, release)) blockers.push(dependency);
@@ -78,28 +70,94 @@ export const readExecutableReleaseDependencies = Effect.fn(
   return uniqWith(blockers, isEqual);
 });
 
+function* pendingReleaseSpecs(kv: SyncKvStorage): Generator<ISystemSpec> {
+  for (const [, attempt] of kv.list<{ spec: ISystemSpec }>({
+    prefix: pendingHostedAttemptPrefix,
+  })) {
+    yield attempt.spec;
+  }
+}
+
 function describeRelease(release: IOwnerRelease) {
   return 'aggregateName' in release
     ? `Aggregate ${release.aggregateName}@${release.aggregateVersion}`
     : `Service ${release.serviceName}@${release.serviceVersion}`;
 }
 
-/** Historical declarations on a retired caller can remain in a newly accepted snapshot. */
+/** An authored-only cycle remains valid. A subscription edge needs a return path to close a cycle. */
+function findSubscriptionCycle(edges: readonly IExecutableReleaseDependency[]) {
+  const outgoing = new Map<string, IExecutableReleaseDependency[]>();
+  for (const edge of edges) {
+    const key = ownerReleaseKey(edge.source);
+    const adjacent = outgoing.get(key);
+    if (adjacent) adjacent.push(edge);
+    else outgoing.set(key, [edge]);
+  }
+  for (const subscription of edges) {
+    if (subscription.binding !== 'subscription') continue;
+    const consumer = ownerReleaseKey(subscription.source);
+    const publisher = ownerReleaseKey(subscription.release);
+    const queue = [publisher];
+    const previous = new Map<string, IExecutableReleaseDependency | null>([
+      [publisher, null],
+    ]);
+    for (const source of queue) {
+      for (const edge of outgoing.get(source) ?? []) {
+        const release = ownerReleaseKey(edge.release);
+        if (previous.has(release)) continue;
+        previous.set(release, edge);
+        if (release === consumer) {
+          const path = [edge];
+          let step = previous.get(source);
+          while (step) {
+            path.push(step);
+            step = previous.get(ownerReleaseKey(step.source));
+          }
+          return [subscription, ...path.reverse()];
+        }
+        queue.push(release);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Recheck the graph at inspection and at catalog acceptance using exact executable releases. */
 export const checkExecutableReleaseDependencies = Effect.fn(
   'SystemRepo.checkExecutableReleaseDependencies',
-)(function* (spec: ISystemSpec, kv: SyncKvStorage) {
-  for (const dependency of executableReleaseDependencies([spec], kv)) {
-    if (isReleaseRetired(kv, dependency.release)) {
-      const caller = dependency.caller ? `.${dependency.caller}` : '';
-      const member =
-        dependency.binding === 'read'
-          ? dependency.method
-          : `${dependency.contractName}@${dependency.contractVersion}`;
-      return yield* makeZerospinError({
-        code: 'owner-release-retired',
-        message: `${describeRelease(dependency.source)}${caller} requires retired ${describeRelease(dependency.release)}.${member} (${dependency.binding}).`,
-        extra: dependency,
-      });
-    }
+)(function* (
+  spec: ISystemSpec,
+  retained: readonly ISystemSpec[],
+  kv: SyncKvStorage,
+) {
+  const incoming = [...executableReleaseDependencies([spec], kv)];
+  for (const dependency of incoming) {
+    if (!isReleaseRetired(kv, dependency.release)) continue;
+    const caller = dependency.caller ? `.${dependency.caller}` : '';
+    const member =
+      dependency.binding === 'subscription'
+        ? ''
+        : dependency.binding === 'read'
+          ? `.${dependency.method}`
+          : `.${dependency.contractName}@${dependency.contractVersion}`;
+    return yield* makeZerospinError({
+      code: 'owner-release-retired',
+      message: `${describeRelease(dependency.source)}${caller} requires retired ${describeRelease(dependency.release)}${member} (${dependency.binding}).`,
+      extra: dependency,
+    });
+  }
+  const others = [...retained, ...pendingReleaseSpecs(kv)];
+  const edges = [...incoming, ...executableReleaseDependencies(others, kv)];
+  const cycle = findSubscriptionCycle(edges);
+  if (cycle) {
+    const path = cycle.map(
+      ({ source, binding }) => `${describeRelease(source)} -[${binding}]->`,
+    );
+    const closing = cycle.at(-1)!;
+    return yield* makeZerospinError({
+      code: 'system-spec-invalid',
+      message: `Executable release dependency cycle: ${path.join(' ')} ${describeRelease(closing.release)}.`,
+      extra: { cycle },
+    });
   }
 });

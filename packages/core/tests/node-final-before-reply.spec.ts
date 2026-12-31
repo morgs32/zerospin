@@ -159,7 +159,12 @@ describe('Final resolution before the retention reply reaches a replica', () => 
         const original = (yield* Effect.promise(readNode)).commands[0]!;
         expect(original.id).toBeNull();
         yield* Effect.promise(() =>
-          node.receiveCommand({ ...final, pushIndex, serviceIndex: 1 }),
+          node.receiveCommand({
+            ...final,
+            pushIndex,
+            serviceIndex: 1,
+            outcome: { _tag: 'Success', success: 1, finalizedAt: new Date(42) },
+          }),
         );
         const captured = yield* Effect.promise(() =>
           node.snapshot({ pendingCommands: [command] }),
@@ -218,7 +223,15 @@ describe('Final resolution before the retention reply reaches a replica', () => 
         yield* Effect.promise(async () => {
           const durable = await readNode();
           expect(durable.commands).toHaveLength(2);
-          expect(durable.commands[0]).toEqual({ ...original, id: assignedA });
+          expect(durable.commands[0]).toEqual({
+            ...original,
+            id: assignedA,
+            executedServiceIndex: 1,
+            executedDispositionChainHash: finalHash,
+            disposition: 'Success',
+            result: '1',
+            finalizedAt: 42,
+          });
           await node.admitted({ pushIndex, admission });
           expect(await readNode()).toEqual(durable);
           expect(await node.accept(command)).toEqual(retained);

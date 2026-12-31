@@ -103,14 +103,13 @@ export const readReplayPage = Effect.fn('AggregateChain.readReplayPage')(
         .orderBy(asc(commands.aggregateIndex))
         .limit(1)
         .get();
-      if (
-        row === undefined ||
-        row.aggregateIndex !== afterIndex + 1 ||
-        (row.origin !== 'subscription' && row.outcome === null)
-      ) {
+      if (row === undefined || row.aggregateIndex !== afterIndex + 1) {
         return yield* makeZerospinError('aggregate-history-missing');
       }
       const admitted = readAdmittedAggregateCommand(row, key);
+      if (admitted.origin !== 'subscription' && admitted.outcome === null) {
+        return yield* makeZerospinError('aggregate-history-missing');
+      }
       const commandBytes = new TextEncoder().encode(
         JSON.stringify(admitted),
       ).byteLength;

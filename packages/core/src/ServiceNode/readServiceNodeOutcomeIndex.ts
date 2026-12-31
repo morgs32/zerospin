@@ -1,8 +1,10 @@
-import { gt } from 'drizzle-orm';
+import { makeZerospinError } from '@zerospin/error';
+import { and, eq, gt, isNotNull } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
+import { isEqual } from 'es-toolkit';
 
-import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
-
+import { readServiceExecution } from './readServiceNodeRecord.ts';
 import {
   serviceNodeTables,
   type IServiceNodeTables,
@@ -14,22 +16,54 @@ export async function readServiceNodeOutcomeIndex(
   nodeTables: IServiceNodeTables = serviceNodeTables,
   afterPushIndex = 0,
 ) {
-  const serviceNodeCommands = nodeTables.commands;
+  const original = nodeTables.commands;
+  const selected = alias(original, 'selected');
   const submissions = await db
     .select({
-      pushIndex: serviceNodeCommands.pushIndex,
-      completed: hasNodeCommandFinal({
-        journal: serviceNodeCommands,
-        finalIndex: serviceNodeCommands.serviceIndex,
-      }),
+      pushIndex: original.pushIndex,
+      id: original.id,
+      commandName: original.commandName,
+      failure: original.failure,
+      executedServiceIndex: original.executedServiceIndex,
+      executedDispositionChainHash: original.executedDispositionChainHash,
+      disposition: original.disposition,
+      result: original.result,
+      finalizedAt: original.finalizedAt,
+      final: {
+        serviceIndex: selected.serviceIndex,
+        commandName: selected.commandName,
+        dispositionChainHash: selected.dispositionChainHash,
+        failure: selected.failure,
+      },
     })
-    .from(serviceNodeCommands)
-    .where(gt(serviceNodeCommands.pushIndex, afterPushIndex))
-    .orderBy(serviceNodeCommands.pushIndex);
+    .from(original)
+    .leftJoin(
+      selected,
+      and(eq(selected.id, original.id), isNotNull(selected.serviceIndex)),
+    )
+    .where(gt(original.pushIndex, afterPushIndex))
+    .orderBy(original.pushIndex);
   let outcomeIndex = afterPushIndex;
   for (const submission of submissions) {
-    if (submission.pushIndex !== outcomeIndex + 1 || !submission.completed) {
+    const outcome = readServiceExecution(submission);
+    const { final } = submission;
+    if (
+      submission.pushIndex !== outcomeIndex + 1 ||
+      final === null ||
+      outcome === null
+    ) {
       break;
+    }
+    if (
+      final.commandName !== submission.commandName ||
+      final.serviceIndex !== submission.executedServiceIndex ||
+      final.dispositionChainHash !== submission.executedDispositionChainHash ||
+      !isEqual(
+        final.failure,
+        outcome._tag === 'Failure' ? outcome.failure : null,
+      )
+    ) {
+      throw makeZerospinError('node-outcome-conflict');
     }
     outcomeIndex = submission.pushIndex;
   }

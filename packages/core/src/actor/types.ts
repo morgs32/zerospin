@@ -31,6 +31,12 @@ import type {
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyModels } from '../models/types.ts';
 
+export type IOwnerWideActor<IDENTITY extends IIdentityShape = IIdentityShape> =
+  {
+    readonly identityShape: IDENTITY;
+    readonly identity: Readonly<Schema.JsonObject>;
+  };
+
 export type IAddress<K> = K extends 'aggregate' ? { aggregateId: string } : {};
 export type IAccessSchema = Schema.Struct<
   Readonly<Record<string, Schema.Codec<Schema.Json, unknown>>>
@@ -173,6 +179,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly __contractRequirements?: unknown;
   readonly exposedModels?: IAnyModels;
   readonly subscribable?: true;
+  readonly ownerWide?: IOwnerWideActor;
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,

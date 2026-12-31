@@ -9,50 +9,61 @@ import { encodeError, makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { describe, vi } from 'vitest';
 
-import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
-import { makeCommandDeliveryQueue } from '../../src/commandOperations/makeCommandDeliveryQueue.ts';
+import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
+import { makeCommandDeliveryQueue } from '../../../packages/system-worker/src/commandOperations/makeCommandDeliveryQueue.ts';
 import {
   prepareCommandContinuation,
   verifyCommandDeliveryOperation,
-} from '../../src/commandOperations/prepareCommandContinuation.ts';
+} from '../../../packages/system-worker/src/commandOperations/prepareCommandContinuation.ts';
+import {
+  encodeSettlementColumns,
+  restoreSettlementRow,
+} from '../../../packages/system-worker/src/commandOperations/settlementStorage.ts';
 import {
   admitCommandContinuation,
   readVerifiedCommandDelivery,
-} from '../../src/ServiceChain/admitCommandContinuation.ts';
-import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
-import { compactServiceHistory } from '../../src/ServiceChain/compactServiceHistory.ts';
-import { readServiceCommandOccurrence } from '../../src/ServiceChain/readServiceCommandOccurrence.ts';
-import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
-import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
+} from '../../../packages/system-worker/src/ServiceChain/admitCommandContinuation.ts';
+import { appendServiceCommand } from '../../../packages/system-worker/src/ServiceChain/appendServiceCommand.ts';
+import { compactServiceHistory } from '../../../packages/system-worker/src/ServiceChain/compactServiceHistory.ts';
+import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
+import { recordOriginalCommandOutcomeTx } from '../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
+import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
+import { accountV1 } from '../../../packages/system-worker/tests/chain-command-delivery/accountV1.ts';
+import { accountV2 } from '../../../packages/system-worker/tests/chain-command-delivery/accountV2.ts';
+import { dispatcherV1 } from '../../../packages/system-worker/tests/chain-command-delivery/dispatcherV1.ts';
+import { reservationsV2 } from '../../../packages/system-worker/tests/chain-command-delivery/reservationsV2.ts';
 
-import { accountV1 } from './accountV1.ts';
-import { accountV2 } from './accountV2.ts';
-import { dispatcherV1 } from './dispatcherV1.ts';
-import { reservationsV2 } from './reservationsV2.ts';
+vi.mock(
+  '../../../packages/system-worker/src/commandOperations/checkCommandSettlement.js',
+  () => ({
+    checkCommandSettlement: (release: IOwnerRelease, input: unknown) =>
+      prepareCommandSettlement(
+        'aggregateName' in release ? accountV1 : dispatcherV1,
+        input,
+      ),
+  }),
+);
 
-vi.mock('../../src/commandOperations/checkCommandSettlement.js', () => ({
-  checkCommandSettlement: (release: IOwnerRelease, input: unknown) =>
-    prepareCommandSettlement(
-      'aggregateName' in release ? accountV1 : dispatcherV1,
-      input,
-    ),
-}));
-
-vi.mock('../../src/ownerOperations/getEmittingSystemSpec.js', () => ({
-  getEmittingSystemSpec: () =>
-    Effect.succeed(
-      makeSystemSpec({
-        system: makeSystem({
-          name: 'settlement',
-          aggregates: { account: { releases: { 1: accountV1, 2: accountV2 } } },
-          services: {
-            dispatcher: { releases: { 1: dispatcherV1 } },
-            reservations: { releases: { 2: reservationsV2 } },
-          },
+vi.mock(
+  '../../../packages/system-worker/src/ownerOperations/getEmittingSystemSpec.js',
+  () => ({
+    getEmittingSystemSpec: () =>
+      Effect.succeed(
+        makeSystemSpec({
+          system: makeSystem({
+            name: 'settlement',
+            aggregates: {
+              account: { releases: { 1: accountV1, 2: accountV2 } },
+            },
+            services: {
+              dispatcher: { releases: { 1: dispatcherV1 } },
+              reservations: { releases: { 2: reservationsV2 } },
+            },
+          }),
         }),
-      }),
-    ),
-}));
+      ),
+  }),
+);
 
 describe('AggregateChain settlement after compaction', () => {
   const declaration = {
@@ -132,7 +143,7 @@ describe('AggregateChain settlement after compaction', () => {
         aggregateVersion: input.aggregateVersion ?? 1,
         parentCommandId: 'cmd_parent',
         operationIndex: 0,
-        destinationOutcome: { _tag: 'AdmissionRefused' },
+        ...encodeSettlementColumns({ _tag: 'AdmissionRefused' }),
         command: {
           type: 'service',
           command: input.destination ?? destination,
@@ -144,8 +155,9 @@ describe('AggregateChain settlement after compaction', () => {
         continuation: input.continuation ?? continuation,
       });
       db.insert(commandOperationOutbox).values(pending).run();
-      const { aggregateIndex: sourceIndex, ...delivery } =
-        yield* table.decodeRow(pending);
+      const { aggregateIndex: sourceIndex, ...delivery } = yield* table
+        .decodeRow(pending)
+        .pipe(Effect.flatMap(restoreSettlementRow));
       const preparation = {
         release: {
           aggregateName: key.aggregateName,
@@ -316,7 +328,6 @@ describe('ServiceChain settlement after compaction', () => {
           commitWithRecovery: effect => effect,
           outboxTable: commandOperationOutbox,
           indexColumnName: 'serviceIndex',
-          settlementField: table.codec.fields.destinationOutcome,
           readPending: () =>
             db
               .select()
@@ -324,7 +335,11 @@ describe('ServiceChain settlement after compaction', () => {
               .all()
               .map(row => {
                 const { serviceIndex: sourceIndex, ...delivery } =
-                  Effect.runSync(table.decodeRow(row));
+                  Effect.runSync(
+                    table
+                      .decodeRow(row)
+                      .pipe(Effect.flatMap(restoreSettlementRow)),
+                  );
                 return { ...delivery, sourceIndex };
               }),
           verify: (source, delivery) =>
@@ -356,7 +371,7 @@ describe('ServiceChain settlement after compaction', () => {
           expect(pending).toMatchObject({
             parentCommandId:
               parentCheck === 'compacted' ? parent.id : 'cmd_other',
-            destinationOutcome: null,
+            ...encodeSettlementColumns(null),
           });
           expect(attempts).toEqual([]);
           expect(admit).toHaveBeenCalledTimes(
@@ -376,11 +391,15 @@ describe('ServiceChain settlement after compaction', () => {
         expect(settled._tag).toBe('Success');
         expect(pending).toMatchObject({
           parentCommandId: parent.id,
-          destinationOutcome: JSON.stringify({ _tag: 'AdmissionRefused' }),
+          admissionRefused: 1,
+          disposition: null,
+          result: null,
+          finalizedAt: null,
         });
         if (!pending) expect.fail('Missing settled operation');
-        const { serviceIndex: sourceIndex, ...delivery } =
-          yield* table.decodeRow(pending);
+        const { serviceIndex: sourceIndex, ...delivery } = yield* table
+          .decodeRow(pending)
+          .pipe(Effect.flatMap(restoreSettlementRow));
         const continuation = yield* prepareCommandContinuation({
           release: { ...key, serviceVersion: delivery.serviceVersion },
           delivery: { ...delivery, sourceIndex },

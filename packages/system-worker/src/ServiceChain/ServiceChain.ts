@@ -24,6 +24,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
+import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
@@ -44,6 +45,7 @@ import {
   AggregateSelectionAssignmentsSchema,
   AggregateSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
+import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
 import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
@@ -293,9 +295,12 @@ export class ServiceChain
       db: this.db,
       table: this.schema.actorCommandOutbox,
       recoveryRegistry: this.recoveryRegistry,
-      decodeRow: Schema.decodeUnknownSync(
-        serviceChainDbConfig.tables.actorCommandOutbox.codec,
-      ),
+      decodeRow: input =>
+        restoreHistoryOutcomeRow(
+          Schema.decodeUnknownSync(
+            serviceChainDbConfig.tables.actorCommandOutbox.codec,
+          )(input),
+        ),
       append: ({ identity, command }) =>
         Effect.gen({ self: this }, function* () {
           const sourceKey = {
@@ -562,9 +567,6 @@ export class ServiceChain
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
     outboxTable: this.schema.commandOperationOutbox,
     indexColumnName: 'serviceIndex',
-    settlementField:
-      serviceChainDbConfig.tables.commandOperationOutbox.codec.fields
-        .destinationOutcome,
     readPending: () => {
       const rows = this.db
         .select()
@@ -575,10 +577,11 @@ export class ServiceChain
         )
         .all();
       return rows.map(row => {
-        const { serviceIndex: sourceIndex, ...delivery } =
-          Schema.decodeUnknownSync(
-            serviceChainDbConfig.tables.commandOperationOutbox.codec,
-          )(row);
+        const { serviceIndex: sourceIndex, ...delivery } = Effect.runSync(
+          serviceChainDbConfig.tables.commandOperationOutbox
+            .decodeRow(row)
+            .pipe(Effect.flatMap(restoreSettlementRow)),
+        );
         return {
           ...delivery,
           sourceIndex,

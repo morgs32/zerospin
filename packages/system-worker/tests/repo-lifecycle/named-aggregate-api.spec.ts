@@ -293,7 +293,12 @@ describe('Named Aggregate reads', () => {
         expect(
           db.select().from(aggregateChainDbConfig.schema.commands).all(),
         ).toContainEqual(
-          expect.objectContaining({ id: regrant!.id, outcome: null }),
+          expect.objectContaining({
+            id: regrant!.id,
+            disposition: null,
+            result: null,
+            finalizedAt: null,
+          }),
         );
       }),
   );

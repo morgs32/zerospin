@@ -183,7 +183,7 @@ it('sends the private resolution only to the issuing Actor projection with its o
     sessionName: command.sessionName,
     pushIndex: command.pushIndex,
     claims: { identity: { userId: 'one' } },
-    failure: null,
+    outcome,
   };
   const members = [
     { key: actorKey, expected: resolution },
@@ -342,6 +342,8 @@ it.each(wrongOwner)(
         instance.actorVersionRepoFanout.drain(),
       ),
     );
+    // The valid publication can finish independently of the rejected request.
+    await expect.poll(async () => (await projection(actor)).outbox).toEqual([]);
     const before = await subscribers(history);
     const view = await projection(actor);
     await runInDurableObject(actor, instance => {
