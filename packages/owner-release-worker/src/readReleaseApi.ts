@@ -14,14 +14,14 @@ import * as Schema from 'effect/Schema';
 export async function readReleaseApi(props: {
   name: string;
   input: unknown;
-  activate: () => Promise<void>;
+  prepare: () => Promise<void>;
   pinnedReads: ReturnType<typeof makePinnedReads>;
   catchup?: Effect.Effect<void, unknown> | undefined;
   release: IModelDeclarations & { api: IReleaseApi };
   db: Pick<IDb, 'query'>;
   storage: Pick<DurableObjectStorage, 'transactionSync'>;
 }) {
-  const { name, input, activate, release, pinnedReads, catchup, db, storage } =
+  const { name, input, prepare, release, pinnedReads, catchup, db, storage } =
     props;
   if (typeof name !== 'string' || !Object.hasOwn(release.api, name)) {
     throw new Error('Undeclared release read');
@@ -35,8 +35,9 @@ export async function readReleaseApi(props: {
       }),
     ),
   );
-  await activate();
+  await prepare();
   return pinnedReads.runNamed(name, async () => {
+    // Only a read that requests a finalized prefix waits for replay.
     if (catchup) await Effect.runPromise(catchup);
     return storage.transactionSync(() => {
       const reader = makeContractReadDb({ db, ...resolveModels(release) });

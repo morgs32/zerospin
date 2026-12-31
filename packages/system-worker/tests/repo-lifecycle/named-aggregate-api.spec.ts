@@ -190,7 +190,7 @@ const membership = Effect.gen(function* () {
     },
   });
   const props = {
-    activate: vi.fn(() => Promise.resolve()),
+    prepare: vi.fn(() => Promise.resolve()),
     pinnedReads,
     db,
     release: organization,
@@ -305,7 +305,7 @@ describe('Named Aggregate reads', () => {
   );
 
   it.effect(
-    'rejects malformed input before activating, pinning or reading the Aggregate',
+    'rejects malformed input before preparing, pinning or reading the Aggregate',
     () =>
       Effect.gen(function* () {
         const { props, isMember } = yield* membership;
@@ -318,7 +318,7 @@ describe('Named Aggregate reads', () => {
             }),
           ).rejects.toThrow(/userId/),
         );
-        expect(props.activate).not.toHaveBeenCalled();
+        expect(props.prepare).not.toHaveBeenCalled();
         expect(registerReleaseUse).not.toHaveBeenCalled();
         expect(isMember).not.toHaveBeenCalled();
       }),
