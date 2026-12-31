@@ -645,28 +645,127 @@ it('resolves an omitted Organization subscription through the pinned Users issue
   });
 });
 
-it('does not enqueue an Organization enrollment once its source Service retires', async () => {
+it('keeps Users readable and writable before the first Organization enrollment', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
     deferCatalogAlarm(storage);
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
-    expect((await repo.retireRelease(users)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release: users },
-    });
-    expect(
-      (
-        await repo.registerAggregate({
-          aggregateName: 'organization',
-          aggregateId: 'acme',
-        })
-      ).result._tag,
-    ).toBe('Success');
     expect(
       Array.from(storage.kv.list({ prefix: 'pending-selection-enrollment/' })),
     ).toEqual([]);
+    expect((await repo.retireRelease(users)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        release: users,
+        blockers: [organization, branch].map(source => ({
+          status: 'dependency',
+          source,
+          caller: 'memberProfilePublisher',
+          binding: 'subscription',
+          release: users,
+        })),
+      },
+    });
+    for (const release of [branch, organization]) {
+      expect((await repo.retireRelease(release)).result).toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', release },
+      });
+    }
+  });
+  const chain = Effect.runSync(
+    getServiceChain({ key: { systemId, ...users } }),
+  );
+  expect(
+    (
+      await chain.executeDirectCommand({
+        command: {
+          ...users,
+          kind: 'system',
+          origin: 'system',
+          commandName: 'saveProfile',
+          contractVersion: 1,
+          payload: JSON.stringify({
+            userId: 'alice',
+            organizationId: 'acme',
+            username: 'Alice',
+          }),
+        },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  const rows = await Effect.runPromise(
+    getNativeSystemApi(systemId).executeServiceQuery({
+      ...users,
+      query: makeQueryDbVersion(system.services.users.releases[1]).findMany(
+        profile,
+      ),
+    }),
+  );
+  expect(rows).toMatchObject([{ username: 'Alice' }]);
+});
+
+it('refuses a mixed subscription and authored read cycle before changing the hosted catalog', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const { organization: org } = spec.aggregates;
+  const { users: publisher } = spec.services;
+  if (!org?.releases[1] || !publisher?.releases[1])
+    expect.fail('Missing fixture releases');
+  const first = { ...org.releases[1], apiMethods: ['members'] };
+  const body = {
+    ...spec,
+    aggregates: {
+      organization: { ...org, releases: { ...org.releases, 1: first } },
+    },
+  };
+  const cyclicBody = {
+    ...body,
+    services: {
+      users: {
+        ...publisher,
+        releases: {
+          1: {
+            ...publisher.releases[1],
+            aggregateApiGrants: [{ ...organization, methods: ['members'] }],
+          },
+        },
+      },
+    },
+  };
+  const cyclic = { ...cyclicBody, hash: hashSystemSpec(cyclicBody) };
+  const serving = { ...body, aggregates: {}, hash: '' };
+  serving.hash = hashSystemSpec(serving);
+  await runInDurableObject(catalog, async (_, state) => {
+    const { repo, routing } = hostedFixture(state);
+    const deploy = (input: unknown) =>
+      withEnv(routing, () => repo.hostedDeployment(credential, input));
+    await repo.awaitStartup();
+    expect(
+      await deploy({ ...begin, spec: serving, modules: [modules[1]] }),
+    ).toMatchObject({ status: 'ready' });
+    expect(await deploy({ ...commit, pins: [pins[1]] })).toMatchObject({
+      outcome: 'activated',
+    });
+    const storage = readRepoStorage(state.storage);
+    const servingBefore = await deploy({ action: 'read' });
+    expect(
+      await deploy({ action: 'inspect', spec: cyclic, modules }),
+    ).toMatchObject({
+      status: 'incompatible',
+      reason: expect.stringMatching(/Organization@1|organization@1/),
+    });
+    expect((await repo.preflightDeployment(cyclic)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        code: 'system-spec-invalid',
+        message: expect.stringContaining('cycle'),
+      },
+    });
+    expect(readRepoStorage(state.storage)).toEqual(storage);
+    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
   });
 });
 

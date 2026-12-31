@@ -1119,31 +1119,43 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
   }
 });
 
-it('keeps Users available for Team subscriptions even when no invitation is in flight', async () => {
+it('keeps the exact Team publisher open while Users subscribes', async () => {
   const catalog = env.SYSTEM_REPO.getByName('system');
-  const release = { serviceName: 'users', serviceVersion: 1 };
+  const release = { aggregateName: 'team', aggregateVersion: 2 };
   expect((await catalog.retireRelease(release)).result).toEqual({
     _tag: 'Success',
     success: {
       status: 'blocked',
       release,
       blockers: [
-        ...[
-          'startSubscription',
-          'applySubscriptionDelta',
-          'endSubscription',
-        ].map(contractName => ({
+        {
           status: 'dependency',
-          source: { aggregateName: 'team', aggregateVersion: 2 },
+          source: { serviceName: 'users', serviceVersion: 1 },
           caller: 'invitationPublisher',
-          binding: 'command',
+          binding: 'subscription',
           release,
-          contractName,
-          contractVersion: 1,
-        })),
+        },
       ],
     },
   });
+  const aggregateId = 'protected-publisher';
+  const owner = instance.getAggregateApi(teamV2, aggregateId);
+  const userId = 'user_alice';
+  expect(
+    await Effect.runPromise(owner.addTeamMember({ userId })),
+  ).toMatchObject({
+    _tag: 'Success',
+  });
+  const rows = await Effect.runPromise(
+    api.executeAggregateQuery({
+      ...release,
+      aggregateId,
+      query: makeQueryDbVersion(teamV2).findMany(teamV2.models.membership),
+    }),
+  );
+  expect(rows).toEqual(
+    expect.arrayContaining([expect.objectContaining({ userId })]),
+  );
 });
 
 it('starts only the release with a subscriber when initializing a dormant Team', async () => {
