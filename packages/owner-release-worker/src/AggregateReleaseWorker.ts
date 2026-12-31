@@ -1,7 +1,6 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { PREPARE_AGGREGATE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
-import type { IResult } from '@zerospin/error';
 import { AggregateActorVersionRepo } from '@zerospin/system-worker/AggregateActorVersionRepo/AggregateActorVersionRepo';
 import { authenticateAggregate } from '@zerospin/system-worker/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate';
 import {
@@ -40,7 +39,7 @@ import {
   readOwnerReleaseDeclaration,
   readOwnerReleaseIdentity,
 } from './OwnerReleaseWorker.js';
-import { ownerReply } from './ownerReply.js';
+import { ownerReadResult, ownerReply } from './ownerReply.js';
 
 export type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
 
@@ -318,10 +317,7 @@ export function makeAggregateReleaseWorker(
       ...[key, ...args]: Parameters<IAggregateOperations['readAggregateApi']>
     ): ReturnType<IAggregateOperations['readAggregateApi']> {
       const repo = this.#getAggregateVersionRepo(key);
-      using result: IResult & Disposable = await repo.readReleaseApi(...args);
-      return result._tag === 'Success'
-        ? { _tag: 'Success', success: result.success }
-        : { _tag: 'Failure', failure: result.failure };
+      return ownerReadResult(repo.readReleaseApi(...args));
     }
 
     async deliverAggregateCommands(

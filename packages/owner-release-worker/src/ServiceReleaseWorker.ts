@@ -1,7 +1,6 @@
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { PREPARE_SERVICE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
-import type { IResult } from '@zerospin/error';
 import type {
   IOriginalDeliveryWorker,
   IServiceOperations,
@@ -43,7 +42,7 @@ import {
   readOwnerReleaseDeclaration,
   readOwnerReleaseIdentity,
 } from './OwnerReleaseWorker.js';
-import { ownerReply } from './ownerReply.js';
+import { ownerReadResult, ownerReply } from './ownerReply.js';
 import { ServiceVersionRepo } from './ServiceVersionRepo/ServiceVersionRepo.js';
 
 export type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
@@ -340,10 +339,7 @@ export function makeServiceReleaseWorker(
       ...[key, ...args]: Parameters<IServiceOperations['readServiceApi']>
     ): ReturnType<IServiceOperations['readServiceApi']> {
       const repo = await this.#getServiceVersionRepo(key);
-      using result: IResult & Disposable = await repo.readReleaseApi(...args);
-      return result._tag === 'Success'
-        ? { _tag: 'Success', success: result.success }
-        : { _tag: 'Failure', failure: result.failure };
+      return ownerReadResult(repo.readReleaseApi(...args));
     }
 
     async deliverServiceCommands(

@@ -159,7 +159,8 @@ describe('Service original execution', () => {
         yield* TestClock.adjust(10);
         let role = 'writer';
         const readNamedAggregateApi = vi.fn(async () => ({
-          result: { _tag: 'Success', success: role },
+          _tag: 'Success' as const,
+          success: role,
         }));
         Object.assign(env, { INSTANCE_ROUTER: { readNamedAggregateApi } });
         const command = { ...first, outcome: null };
