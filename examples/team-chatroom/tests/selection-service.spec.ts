@@ -153,23 +153,19 @@ describe('Service selection subscriptions', () => {
     }),
   );
 
-  it('pins the Aggregate grant as a dependency of the source Service', () => {
+  it('pins the exact Service publisher as a dependency of the Aggregate consumer', () => {
     expect(
       getReleaseDependencies(profileSpec, {
-        serviceName: 'users',
-        serviceVersion: 1,
+        aggregateName: 'organization',
+        aggregateVersion: 1,
       }),
-    ).toEqual(
-      ['startSubscription', 'applySubscriptionDelta', 'endSubscription'].map(
-        contractName => ({
-          caller: 'memberProfilePublisher',
-          binding: 'command',
-          release: { aggregateName: 'organization', aggregateVersion: 1 },
-          contractName,
-          contractVersion: 1,
-        }),
-      ),
-    );
+    ).toEqual([
+      {
+        caller: 'memberProfilePublisher',
+        binding: 'subscription',
+        release: { serviceName: 'users', serviceVersion: 1 },
+      },
+    ]);
   });
 
   it('opts in on Service Actor upgrade and preserves the exposed declaration through Aggregate upgrades', () => {

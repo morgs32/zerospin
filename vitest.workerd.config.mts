@@ -555,6 +555,18 @@ const fixturePlacements: Readonly<
     ],
     runner: 'system',
   },
+  'subscription-retirement': {
+    releases: [
+      ...profileReleases,
+      aggregateRelease(
+        'organization',
+        2,
+        './organizationV2.ts',
+        'organizationV2',
+      ),
+    ],
+    runner: 'system',
+  },
   'retire-release-dependencies': {
     releases: lifecycleReleases,
     runner: 'system',

@@ -97,7 +97,6 @@ import {
 } from './registerAggregate/registerAggregate.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
-import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import {
   hasPendingAgentInstallation,
@@ -386,6 +385,7 @@ const SystemRepoBase: ReturnType<
           candidate: env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
             ? undefined
             : readExecutingSystemSpec,
+          openingCatalog: true,
           hasAggregateBranchStorage:
             storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
           hasServiceBranchStorage:
@@ -683,7 +683,28 @@ export class SystemRepo extends SystemRepoBase {
         command = { action: 'fail', attemptId, acceptanceOrder, reason };
       }
     }
-    if (command.action === 'begin') await this.awaitStartup();
+    if (command.action === 'begin') {
+      const { spec } = command;
+      if (!hasHostedCatalog(this.ctx.storage)) {
+        // Reject a cold candidate before startup can provision tables or stamp markers.
+        const checked = await runWorkerPromise(
+          preflightAcceptedSystemSpec({
+            db: this.db,
+            kv: this.ctx.storage.kv,
+            candidate: () => spec,
+            hasAggregateBranchStorage: false,
+            hasServiceBranchStorage: false,
+          }).pipe(Effect.result),
+        );
+        if (checked._tag === 'Failure') {
+          return {
+            status: 'incompatible',
+            reason: checked.failure.message,
+          } as const;
+        }
+      }
+      await this.awaitStartup();
+    }
     return hostedDeployment({
       command,
       db: this.db,
@@ -1069,12 +1090,6 @@ export class SystemRepo extends SystemRepoBase {
               'The candidate SystemSpec hash does not match its content.',
           });
         }
-        if (!hasRetainedCatalogRows(db)) {
-          const nameConflict = findAuthoredNameConflict(ctx.storage.kv, spec);
-          if (nameConflict) return yield* nameConflict;
-          return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
-        }
-
         const { kv } = ctx.storage;
         return yield* preflightAcceptedSystemSpec({
           db,
@@ -1096,8 +1111,8 @@ export class SystemRepo extends SystemRepoBase {
         ),
         Effect.map(catalog => ({
           ...catalog,
-          // The retained catalog passed SystemSpecSchema, including every
-          // generated import contract, even for retired releases.
+          // The retained catalog passed SystemSpecSchema, including private
+          // contracts on every retained subscription, even for retired releases.
           verifiedSubscriptionTimestamps: true as const,
           storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
         })),

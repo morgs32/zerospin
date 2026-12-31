@@ -645,31 +645,6 @@ it('resolves an omitted Organization subscription through the pinned Users issue
   });
 });
 
-it('does not enqueue an Organization enrollment once its source Service retires', async () => {
-  const catalog = exports.SystemRepo.getByName('system');
-  await runInDurableObject(catalog, async (repo, { storage }) => {
-    deferCatalogAlarm(storage);
-    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
-      'Success',
-    );
-    expect((await repo.retireRelease(users)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release: users },
-    });
-    expect(
-      (
-        await repo.registerAggregate({
-          aggregateName: 'organization',
-          aggregateId: 'acme',
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect(
-      Array.from(storage.kv.list({ prefix: 'pending-selection-enrollment/' })),
-    ).toEqual([]);
-  });
-});
-
 it.each(['actorVersion', 'contracts', 'createdAt', 'updatedAt'] as const)(
   'refuses a retained Organization subscription missing %s before changing the serving catalog',
   async field => {
