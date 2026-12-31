@@ -1690,9 +1690,9 @@ const accountKey = {
   aggregateName: 'account',
 };
 const accountKeyV2 = { ...accountKey, aggregateVersion: 2 };
-function accountRepo(aggregateVersion: number) {
+function accountRepo(aggregateVersion: number, key = accountKey) {
   const name = Effect.runSync(
-    aggregateVersionRepoNameUtils.makeName({ ...accountKey, aggregateVersion }),
+    aggregateVersionRepoNameUtils.makeName({ ...key, aggregateVersion }),
   );
   return env.AGGREGATE_VERSION_REPO.getByName(name);
 }
@@ -1711,26 +1711,31 @@ const bookerKey = {
   projection: {},
 };
 
-async function openAggregateReservations() {
+async function openAggregateReservations(key = accountKey) {
   await Effect.runPromise(
     readRpcEnvelope(await env.SYSTEM_REPO.getByName('system').initialize()),
   );
   return {
-    source: Effect.runSync(AggregateChain.getRepo({ key: accountKey })),
-    repo: accountRepo(2),
+    source: Effect.runSync(AggregateChain.getRepo({ key })),
+    repo: accountRepo(2, key),
   };
 }
 
-async function observeBooker(nodeId: string, aggregateVersion = 2) {
-  const key = { ...bookerKey, aggregateVersion };
-  const chain = Effect.runSync(AggregateChain.getRepo({ key: accountKey }));
+async function observeBooker(
+  aggregateId: string,
+  nodeId: string,
+  aggregateVersion = 2,
+) {
+  const key = { ...bookerKey, aggregateId, aggregateVersion };
+  const claims = { ...booker.claims, aggregateId };
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
   const registration = await chain.registerNode({
     nodeId,
     aggregateVersion,
     actorName: booker.actorName,
     actorVersion: booker.actorVersion,
     sessionName: booker.sessionName,
-    claims: booker.claims,
+    claims,
     create: true,
   });
   expect(registration.result).toEqual({ _tag: 'Success', success: true });
@@ -1757,7 +1762,7 @@ async function observeBooker(nodeId: string, aggregateVersion = 2) {
           aggregateId: key.aggregateId,
           aggregateVersion,
           nodeId: null,
-          claims: booker.claims,
+          claims,
           aggregateSessionLock: lock,
         },
       }),
@@ -1778,6 +1783,23 @@ const reserveInput = {
   commandName: 'reserve',
   contractVersion: 1,
 };
+// The owner Repo, Actor projection and Actor history are separate Durable Objects.
+// A new address keeps each scenario independent of recovery from the previous test.
+async function openBookerScenario() {
+  const aggregateId = `acc_booker_${crypto.randomUUID()}`;
+  const key = { ...accountKey, aggregateId };
+  return {
+    ...(await openAggregateReservations(key)),
+    key,
+    input: {
+      ...reserveInput,
+      aggregateId,
+      claims: { ...reserveInput.claims, aggregateId },
+    },
+    observe: (nodeId: string, aggregateVersion?: number) =>
+      observeBooker(aggregateId, nodeId, aggregateVersion),
+  };
+}
 const firstSlot = JSON.stringify({ reservationId: 'rsv_a', expiresAt: 7 });
 const sameSlot = JSON.stringify({ reservationId: 'rsv_b', expiresAt: 7 });
 
@@ -1803,10 +1825,10 @@ testAccountV2.each([
 ] as const)(
   'rejects a conflicting original Aggregate %s after compaction',
   async (field, change) => {
-    const { source, repo } = await openAggregateReservations();
-    using _session = await observeBooker(booker.nodeId);
+    const { source, repo, input, observe } = await openBookerScenario();
+    using _session = await observe(booker.nodeId);
     const admission = await source.admitFromAggregateNode({
-      commands: [{ ...reserveInput, payload: firstSlot }],
+      commands: [{ ...input, payload: firstSlot }],
     });
     expect(admission.result._tag).toBe('Success');
     const position = { aggregateIndex: 1 };
@@ -1864,9 +1886,9 @@ testAccountV2.each([
 testAccountV2(
   'finalizes one Aggregate slot conflict and resolves only the losing Session with its failure',
   async () => {
-    const { source, repo } = await openAggregateReservations();
-    using first = await observeBooker(booker.nodeId);
-    using second = await observeBooker('node_peer');
+    const { source, repo, input, observe, key } = await openBookerScenario();
+    using first = await observe(booker.nodeId);
+    using second = await observe('node_peer');
     // Hold dispatch so the Chain's outbox proves exactly which work survived.
     vi.spyOn(
       AggregateVersionRepo.prototype,
@@ -1879,9 +1901,9 @@ testAccountV2(
       ),
     );
     // 1 — Neither producer sees the other's result before submitting.
-    const firstRequest = { ...reserveInput, payload: firstSlot };
+    const firstRequest = { ...input, payload: firstSlot };
     const secondRequest = {
-      ...reserveInput,
+      ...input,
       nodeId: 'node_peer',
       payload: sameSlot,
     };
@@ -1925,7 +1947,7 @@ testAccountV2(
       operations: [],
     });
     const older = await Effect.runPromise(
-      getAggregateVersionRepo({ key: { ...accountKey, aggregateVersion: 1 } }),
+      getAggregateVersionRepo({ key: { ...key, aggregateVersion: 1 } }),
     );
     expect((await older.catchupCommands(2)).result._tag).toBe('Success');
     expect(
@@ -1998,7 +2020,7 @@ testAccountV2(
     const next = await source.admitFromAggregateNode({
       commands: [
         {
-          ...reserveInput,
+          ...input,
           sessionIndex: 2,
           pushIndex: 2,
           payload: JSON.stringify({ reservationId: 'rsv_next', expiresAt: 8 }),
@@ -2044,11 +2066,11 @@ testAccountV2(
 testAccountV2(
   'keeps the V1 Aggregate success private when V2 rejects its replay',
   async () => {
-    const { source, repo } = await openAggregateReservations();
-    using origin = await observeBooker(booker.nodeId, 1);
-    using receiving = await observeBooker('node_receiving');
+    const { source, repo, input, observe } = await openBookerScenario();
+    using origin = await observe(booker.nodeId, 1);
+    using receiving = await observe('node_receiving');
     // 1 — V1 allows both reservations.
-    const command = { ...reserveInput, aggregateVersion: 1 };
+    const command = { ...input, aggregateVersion: 1 };
     const admissions = await source.admitFromAggregateNode({
       commands: [
         { ...command, payload: firstSlot },
