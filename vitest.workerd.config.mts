@@ -429,6 +429,53 @@ const fixturePlacements: Readonly<
     ],
     runner: { aggregateName: 'team', aggregateVersion: 2 },
   },
+  'selection-hosted-aggregate': {
+    releases: [
+      {
+        ...aggregateRelease(
+          'organization',
+          1,
+          '../selection/organizationV1.ts',
+          'organization',
+        ),
+        retained: true,
+      },
+      aggregateRelease(
+        'organization',
+        2,
+        './organizationV2.ts',
+        'organizationV2',
+      ),
+      {
+        ...aggregateRelease(
+          'team',
+          2,
+          '../selection-independent/teamV2.ts',
+          'teamV2',
+        ),
+        retained: true,
+      },
+      {
+        ...serviceRelease(
+          'users',
+          1,
+          '../selection-independent/usersV1.ts',
+          'usersV1',
+        ),
+        retained: true,
+      },
+      {
+        ...serviceRelease(
+          'users',
+          2,
+          '../selection-independent/usersV2.ts',
+          'usersV2',
+        ),
+        retained: true,
+      },
+    ],
+    runner: 'system',
+  },
   'selection-initialization': {
     releases: independentSelectionReleases,
     runner: 'system',
@@ -1117,10 +1164,22 @@ async function makeFixturePlacement(
   if (externalDelivery && (!externalDeliveryOlder || !externalDeliveryNewer)) {
     throw new Error('Expected two Service releases for external delivery.');
   }
+  const hostedSelectionConsumer =
+    project === 'selection-hosted-aggregate'
+      ? owners.find(
+          ({ release }) =>
+            'aggregateName' in release &&
+            release.aggregateName === 'organization' &&
+            release.aggregateVersion === 2,
+        )
+      : undefined;
   const rootOptions = {
     ...common,
     bindings: {
       ...bindings,
+      ...(hostedSelectionConsumer && {
+        ZEROSPIN_HOSTED_DEPLOYMENT_KEY: 'selection-hosted-workerd',
+      }),
       ...(fileSessions && {
         ...fileSessions.clerk,
         TEST_CLERK_SESSIONS: fileSessions.sessions,
@@ -1137,6 +1196,13 @@ async function makeFixturePlacement(
     },
     durableObjects: {
       ...rootNamespaces,
+      ...(hostedSelectionConsumer && {
+        HOSTED_SELECTION_CONSUMER: {
+          ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+          className: 'HostedSelectionAggregateRepo',
+          scriptName: hostedSelectionConsumer.name,
+        },
+      }),
       ...(aggregateRestoreOwner === undefined
         ? {}
         : {
@@ -1392,6 +1458,15 @@ async function makeFixturePlacement(
           `;
         }
         const options = ownerOptions(owner);
+        if (owner === hostedSelectionConsumer) {
+          Object.assign(options.durableObjects, {
+            AGGREGATE_VERSION_REPO: {
+              ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+              className: 'HostedSelectionAggregateRepo',
+            },
+          });
+          contents += `\nexport { HostedSelectionAggregateRepo } from ${JSON.stringify(resolve(dirname(configPath), 'hostedSelectionTestRepo.ts'))};`;
+        }
         if (owner.name === aggregateRestoreOwner) {
           Object.assign(options.durableObjects, {
             AGGREGATE_VERSION_REPO: {
