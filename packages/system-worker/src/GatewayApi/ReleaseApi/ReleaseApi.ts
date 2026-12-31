@@ -15,8 +15,9 @@ export function releaseApi(
   class ReleaseApi extends RpcTarget {}
   for (const method of methods) {
     Object.defineProperty(ReleaseApi.prototype, method, {
-      value(input: unknown) {
-        return repo.readReleaseApi(method, input);
+      async value(input: unknown) {
+        // Adopt the Worker RPC thenable before exposing the reply to callers.
+        return await repo.readReleaseApi(method, input);
       },
     });
   }
