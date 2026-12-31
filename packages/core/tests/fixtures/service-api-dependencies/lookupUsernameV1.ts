@@ -10,17 +10,15 @@ export const lookupUsernameV1 = makeExternalContract({
   definition: lookupUsernameDefinition,
   serviceApis: { directory: { release: usersV1, methods: ['findUsername'] } },
   request: ({ serviceApis }) =>
-    serviceApis.directory
-      .findUsername('MORGAN')
-      .pipe(
-        Effect.flatMap(result =>
-          result._tag === 'Failure'
-            ? ensureZerospinError({
-                code: 'service-api-read-failed',
-                error: result.failure,
-              })
-            : Effect.succeed(result.success),
-        ),
+    serviceApis.directory.findUsername('MORGAN').pipe(
+      Effect.flatMap(result =>
+        result._tag === 'Failure'
+          ? ensureZerospinError({
+              code: 'service-api-read-failed',
+              error: result.failure,
+            })
+          : Effect.succeed(result.success),
       ),
+    ),
   continuation: completeLookupV1,
 });

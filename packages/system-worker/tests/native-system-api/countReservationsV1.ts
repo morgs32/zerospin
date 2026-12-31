@@ -12,17 +12,15 @@ export const countReservationsV1 = makeExternalContract({
     reservations: { release: reservationsV1, methods: ['countReservations'] },
   },
   request: ({ serviceApis }) =>
-    serviceApis.reservations
-      .countReservations('all')
-      .pipe(
-        Effect.flatMap(result =>
-          result._tag === 'Failure'
-            ? ensureZerospinError({
-                code: 'service-api-read-failed',
-                error: result.failure,
-              })
-            : Effect.succeed(result.success.count),
-        ),
+    serviceApis.reservations.countReservations('all').pipe(
+      Effect.flatMap(result =>
+        result._tag === 'Failure'
+          ? ensureZerospinError({
+              code: 'service-api-read-failed',
+              error: result.failure,
+            })
+          : Effect.succeed(result.success.count),
       ),
+    ),
   continuation: completeCountV1,
 });
