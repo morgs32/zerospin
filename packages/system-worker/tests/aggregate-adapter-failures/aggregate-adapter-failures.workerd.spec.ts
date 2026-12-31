@@ -3423,7 +3423,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           expect(read()).toEqual(before);
           db.run(sql`DROP TRIGGER fail_assignment_deletion`);
           db.run(
-            sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.aggregateIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
+            sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF disposition ON commands WHEN OLD.aggregateIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
           );
         });
         const retried = await source.admitExternalContinuation(submission);

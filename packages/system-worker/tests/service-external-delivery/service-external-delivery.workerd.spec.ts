@@ -123,7 +123,7 @@ const readCompactedThrough = () =>
     ({ db, schema }) =>
       db.select().from(schema.finalizedPosition).get()?.compactedThroughIndex,
   );
-const holdChildOutcome = sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.serviceIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`;
+const holdChildOutcome = sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF disposition ON commands WHEN OLD.serviceIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`;
 const releaseChildOutcome = sql`DROP TRIGGER IF EXISTS hold_child_outcome`;
 const getRepoControl = () =>
   env.EXTERNAL_DELIVERY_V1_REPO.getByName(
@@ -1298,7 +1298,9 @@ it('retries the frozen input against published history after reservations@1 reti
           sourceIndex,
           operationIndex,
           serviceIndex,
-          outcome: expect.any(String),
+          disposition: 'Success',
+          result: expect.any(String),
+          finalizedAt: expect.any(Number),
         });
       const v2 = { ...fixture, serviceVersion: 2 };
       const history = await Effect.runPromise(
