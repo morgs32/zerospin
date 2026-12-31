@@ -10,7 +10,6 @@ import { reservationService } from '../declarations/services/reservationService.
 
 import { customerV1 } from './customerV1.ts';
 import { operatorV1 } from './operatorV1.ts';
-import { reservationObserverV1 } from './reservationObserverV1.ts';
 
 export const reservationsV1 = makeService({
   definition: reservationService,
@@ -40,7 +39,6 @@ export const reservationsV1 = makeService({
     performReservationWork: performReservationWorkV1,
   },
   actors: {
-    reservationObserver: reservationObserverV1,
     operator: operatorV1,
     customer: customerV1,
   },
