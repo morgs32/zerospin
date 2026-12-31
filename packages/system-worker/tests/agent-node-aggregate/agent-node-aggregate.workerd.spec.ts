@@ -379,10 +379,10 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
         .toMatchObject([{ compactedThroughIndex: 64 }]);
     }
   }
-  background.mockRestore();
   await expect.poll(ownerTip).toBe(118);
   // An interrupted page leaves no partial schedule. The next read must use the durable cursor.
   await env.BUCKET.put('agent-test/import', 'interrupt');
+  background.mockRestore();
   await expect(Promise.resolve(agentRepo().initialize())).rejects.toThrow(
     'Agent import interrupted',
   );
@@ -415,8 +415,9 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
   if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
   const dispositionChainHash = result.success.rows[0]!.dispositionChainHash;
 
-  await env.BUCKET.put('agent-test/import', 'resume');
+  // An alarm can resume the import as soon as the page fault is lifted.
   await env.BUCKET.put('agent-test/enrollment', 'before');
+  await env.BUCKET.put('agent-test/import', 'resume');
   await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
     'Enrollment interrupted',
   );
