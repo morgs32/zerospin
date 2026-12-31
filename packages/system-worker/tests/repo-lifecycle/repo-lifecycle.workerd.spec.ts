@@ -2688,6 +2688,12 @@ for (const fixture of physicalLayouts) {
       'Success',
     );
     expect(startup).not.toHaveBeenCalled();
+    if ('preflightOnly' in fixture) {
+      // Reuse a serving instance so an unrelated activation cannot race the
+      // deliberately corrupted layout while the candidate is being rejected.
+      await repo.awaitStartup();
+      startup.mockClear();
+    }
     const readCatalog = () =>
       Promise.all(
         ['acceptedSystemSpecs', 'currentSystemSpec', 'repos', 'aggregates'].map(
