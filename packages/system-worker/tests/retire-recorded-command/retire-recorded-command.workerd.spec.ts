@@ -60,7 +60,14 @@ it('holds the emitting release through frozen command delivery after parent comp
   const position = { serviceIndex: 1, operationIndex: 0 };
   expect(parents).toEqual([]);
   expect(deliveries).toMatchObject([
-    { ...position, serviceVersion: 2, destinationOutcome: null },
+    {
+      ...position,
+      serviceVersion: 2,
+      admissionRefused: 0,
+      disposition: null,
+      result: null,
+      finalizedAt: null,
+    },
   ]);
   const child = {
     ...reservations,

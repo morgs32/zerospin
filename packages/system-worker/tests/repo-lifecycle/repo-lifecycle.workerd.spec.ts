@@ -2593,6 +2593,24 @@ const physicalLayouts = [
   },
   {
     test: it,
+    layout: 'AggregateChain outcome tuple',
+    binding: 'AGGREGATE_CHAIN',
+    name: `ac_${systemId}/acc_layout/account`,
+    Repo: AggregateChain,
+    change: 'ALTER TABLE commands RENAME COLUMN disposition TO outcome',
+    conflict: /column "disposition" differs/,
+  },
+  {
+    test: it,
+    layout: 'ServiceChain outcome tuple',
+    binding: 'SERVICE_CHAIN',
+    name: `sc_${systemId}/dispatcher`,
+    Repo: ServiceChain,
+    change: 'ALTER TABLE commands RENAME COLUMN disposition TO outcome',
+    conflict: /column "disposition" differs/,
+  },
+  {
+    test: it,
     layout: 'AggregateChain assignments',
     binding: 'AGGREGATE_CHAIN',
     name: `ac_${systemId}/acc_layout/account`,
@@ -2802,7 +2820,7 @@ it.each([
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
         storage.kv.put(
           storageKey,
-          'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1',
+          'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2',
         );
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
@@ -2823,7 +2841,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2.`,
             ),
           }),
         },

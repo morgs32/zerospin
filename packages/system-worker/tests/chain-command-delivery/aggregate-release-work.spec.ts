@@ -1,12 +1,8 @@
 import { expect, it } from '@effect/vitest';
-import {
-  CommandOutcomeSchema,
-  type ICommandOutcome,
-} from '@zerospin/core/contracts/CommandOutcomeSchema';
+import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
 
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
@@ -15,6 +11,7 @@ import { compactAggregateHistory } from '../../src/AggregateChain/compactAggrega
 import { inspectAggregateReleaseWork } from '../../src/AggregateChain/inspectAggregateReleaseWork.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
 import type { IAggregateVersionRepo } from '../../src/AggregateVersionRepo/types.ts';
+import { encodeSettlementColumns } from '../../src/commandOperations/settlementStorage.ts';
 
 const inspectPendingInvocations =
   vi.fn<IAggregateVersionRepo['inspectPendingInvocations']>();
@@ -126,11 +123,7 @@ it.effect.each([1, 2])(
       );
 
       db.update(commandOperationOutbox)
-        .set({
-          destinationOutcome: Schema.encodeSync(
-            Schema.fromJsonString(CommandOutcomeSchema),
-          )(outcome),
-        })
+        .set(encodeSettlementColumns(outcome))
         .run();
       expect(yield* inspectAggregateReleaseWork(db, source, 1)).toEqual([]);
       expect(yield* inspectAggregateReleaseWork(db, source, 2)).toEqual([]);

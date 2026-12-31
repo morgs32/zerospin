@@ -1,3 +1,4 @@
+import { encodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import type { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
 import type { IAggregateSubscriptionCommand } from '@zerospin/core/contracts/subscriptionCommand';
@@ -61,7 +62,7 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
         admittedCommand.origin === 'subscription'
           ? JSON.stringify(admittedCommand.payload)
           : admittedCommand.payload,
-      outcome: null,
+      ...encodeCommandOutcomeColumns(null),
     });
     tx.insert(aggregateChainDbConfig.schema.commands).values(row).run();
     tx.update(aggregateChainDbConfig.schema.commandProgress)

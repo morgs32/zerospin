@@ -1,11 +1,14 @@
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
+import { encodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, gt, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { encodeHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { historySubmission } from '../actorCommandHistory/historySubmission.js';
+import { encodeSettlementColumns } from '../commandOperations/settlementStorage.js';
 import {
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,
@@ -131,7 +134,7 @@ export function recordOriginalCommandOutcomeTx(
     tx.update(commands)
       .set({
         actorAccess: Schema.encodeSync(fields.actorAccess)(actorAccess ?? null),
-        outcome: Schema.encodeSync(fields.outcome)(command.outcome),
+        ...encodeCommandOutcomeColumns(command.outcome),
       })
       .where(eq(commands.serviceIndex, command.serviceIndex))
       .run();
@@ -166,17 +169,19 @@ export function recordOriginalCommandOutcomeTx(
         .values(
           Schema.encodeSync(
             serviceChainDbConfig.tables.actorCommandOutbox.codec,
-          )({
-            sourceIndex: command.serviceIndex,
-            identity: Schema.decodeUnknownSync(Schema.JsonObject)(
-              command.claims.identity,
-            ),
-            command: {
-              ...historySubmission(command),
-              serviceIndex: command.serviceIndex,
-              serviceVersion: command.serviceVersion,
-            },
-          }),
+          )(
+            encodeHistoryOutcomeRow({
+              sourceIndex: command.serviceIndex,
+              identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+                command.claims.identity,
+              ),
+              command: {
+                ...historySubmission(command),
+                serviceIndex: command.serviceIndex,
+                serviceVersion: command.serviceVersion,
+              },
+            }),
+          ),
         )
         .run();
     }
@@ -193,7 +198,7 @@ export function recordOriginalCommandOutcomeTx(
               parentCommandId: command.id,
               command: operation.command,
               continuation: operation.continuation ?? null,
-              destinationOutcome: null,
+              ...encodeSettlementColumns(null),
             }),
           )
           .run();

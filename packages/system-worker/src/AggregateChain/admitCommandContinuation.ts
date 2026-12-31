@@ -6,6 +6,7 @@ import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
 import type { IPreparedContinuation } from '../commandOperations/prepareCommandContinuation.js';
+import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
 import { validateContinuationParent } from '../commandProvenance.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
@@ -13,7 +14,12 @@ import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
 
 const table = aggregateChainDbConfig.tables.commandOperationOutbox;
-type IDelivery = Omit<typeof table.codec.Type, 'aggregateIndex'> & {
+type IDelivery = Omit<
+  Effect.Success<
+    ReturnType<typeof restoreSettlementRow<typeof table.codec.Type>>
+  >,
+  'aggregateIndex'
+> & {
   sourceIndex: number;
 };
 
@@ -45,12 +51,15 @@ export const readVerifiedCommandDelivery = Effect.fn(
       id: commands.id,
       commandName: commands.commandName,
       version: commands.aggregateVersion,
-      outcome: commands.outcome,
+      disposition: commands.disposition,
+      result: commands.result,
+      finalizedAt: commands.finalizedAt,
     })
     .from(commands)
     .where(eq(commands.aggregateIndex, sourceIndex))
     .get();
   const observed = yield* table.decodeRow(pending).pipe(
+    Effect.flatMap(restoreSettlementRow),
     mapParseError({
       code: 'command-continuation-unregistered',
       prefix: 'Invalid recorded command delivery',
@@ -69,7 +78,6 @@ export const readVerifiedCommandDelivery = Effect.fn(
       parent === undefined
         ? (db.select().from(commandProgress).get()?.compactedThroughIndex ?? 0)
         : 0,
-    outcomeCodec: aggregateChainDbConfig.tables.commands.codec.fields.outcome,
     code: 'command-continuation-unregistered',
   });
   return pending;

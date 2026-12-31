@@ -3,6 +3,7 @@ import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/make
 import * as Effect from 'effect/Effect';
 import { describe, expect, vi } from 'vitest';
 
+import { encodeSettlementColumns } from '../../src/commandOperations/settlementStorage.ts';
 import { inspectWork } from '../../src/ServiceChain/inspectWork.ts';
 import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
 
@@ -108,7 +109,7 @@ describe('Service release work', () => {
                 declaration: { commandName: 'order', operationKey: 'reserve' },
               },
             },
-            destinationOutcome: null,
+            ...encodeSettlementColumns(null),
           });
         db.insert(table).values(row).run();
         expect(yield* inspectWork(db, key, 2)).toEqual(expected);
@@ -120,13 +121,13 @@ describe('Service release work', () => {
           },
         ]);
         db.update(table)
-          .set({
-            destinationOutcome: JSON.stringify({
+          .set(
+            encodeSettlementColumns({
               _tag: 'Success',
               success: null,
-              finalizedAt: '2026-12-04T00:00:00.000Z',
+              finalizedAt: new Date('2026-12-04T00:00:00.000Z'),
             }),
-          })
+          )
           .run();
         expect(yield* inspectWork(db, key, 2)).toEqual([]);
         expect(yield* inspectWork(db, key, 1)).toEqual([

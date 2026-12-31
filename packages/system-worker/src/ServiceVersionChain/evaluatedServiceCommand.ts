@@ -1,4 +1,5 @@
 import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
+import { encodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import {
   EncodedServiceCommandSchema,
@@ -13,6 +14,10 @@ import * as Struct from 'effect/Struct';
 import * as Tuple from 'effect/Tuple';
 
 import { CommandOperationSchema } from '../commandOperations/commandOperation.js';
+import {
+  commandOutcomeShape,
+  decodeFinalCommandOutcomeRow,
+} from '../commandOutcomeStorage.js';
 import {
   commandInput,
   commandProvenanceShape,
@@ -99,7 +104,7 @@ export const evaluatedServiceCommandShape = {
   contractVersion: primitives.integer(),
   serviceName: primitives.text(),
   serviceVersion: primitives.integer({ nullable: true }),
-  outcome: primitives.json({ schema: CommandOutcomeSchema }),
+  ...commandOutcomeShape,
   dispositionChainHash: primitives.text(),
   operations: primitives.json({
     schema: Schema.Array(EvaluatedServiceOperationSchema),
@@ -116,8 +121,10 @@ export type IServiceCommandCheckpoint = {
 export function encodeServiceEvaluatedCommandRow(
   command: IEvaluatedServiceCommand,
 ) {
+  const { outcome, ...admitted } = command;
   return {
-    ...command,
+    ...admitted,
+    ...encodeCommandOutcomeColumns(outcome),
     ...encodeCommandProvenance(command),
     actorAccess:
       command.origin === 'subscription' ? null : (command.actorAccess ?? null),
@@ -149,13 +156,14 @@ export function decodeServiceEvaluatedCommandRow(
       subscriptionInput(row),
       { onExcessProperty: 'error' },
     ).pipe(
-      Effect.flatMap(command =>
+      Effect.flatMap(command => Effect.map(decodeFinalCommandOutcomeRow(row), outcome => ({command, outcome}))),
+      Effect.flatMap(({command, outcome}) =>
         Schema.decodeUnknownEffect(
           Schema.toType(EvaluatedServiceCommandSchema),
         )(
           {
             ...command,
-            outcome: row.outcome,
+            outcome,
             dispositionChainHash: row.dispositionChainHash,
             operations: row.operations,
           },
@@ -166,11 +174,17 @@ export function decodeServiceEvaluatedCommandRow(
   }
   return decodeServiceCommandRow(row).pipe(
     Effect.flatMap(command =>
+      Effect.map(decodeFinalCommandOutcomeRow(row), outcome => ({
+        command,
+        outcome,
+      })),
+    ),
+    Effect.flatMap(({ command, outcome }) =>
       Schema.decodeUnknownEffect(Schema.toType(EvaluatedServiceCommandSchema))({
         ...command,
         serviceIndex: row.serviceIndex,
         ...(row.actorAccess === null ? {} : { actorAccess: row.actorAccess }),
-        outcome: row.outcome,
+        outcome,
         dispositionChainHash: row.dispositionChainHash,
         operations: row.operations,
       }),

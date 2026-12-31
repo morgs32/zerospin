@@ -46,7 +46,9 @@ const admitExternalContinuationTx = makeTx(
       id: commands.id,
       commandName: commands.commandName,
       version: commands.aggregateVersion,
-      outcome: commands.outcome,
+      disposition: commands.disposition,
+      result: commands.result,
+      finalizedAt: commands.finalizedAt,
     })
     .from(commands)
     .where(eq(commands.aggregateIndex, parentAggregateIndex))
@@ -67,7 +69,6 @@ const admitExternalContinuationTx = makeTx(
       parent === undefined
         ? (tx.select().from(commandProgress).get()?.compactedThroughIndex ?? 0)
         : 0,
-    outcomeCodec: aggregateChainDbConfig.tables.commands.codec.fields.outcome,
     code: 'external-continuation-assignment-mismatch',
   });
   const admitted = yield* appendAggregateCommand(tx, {

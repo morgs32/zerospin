@@ -49,8 +49,8 @@ import { nativeSqliteExists, openNativeSqlite } from './openNativeSqlite.ts';
 const { commandProgress, replaySubscribers } = aggregateChainDbConfig.schema;
 
 // The catalog covers every Aggregate file, including Chains provisioned after startup.
-// Version 2 uses origin as the sole command discriminator in all three stores.
-const systemStorageVersion = 2;
+// Version 3 adds independent execution outcome columns to origin-only storage.
+const systemStorageVersion = 3;
 
 const systemDbConfig = makeDbConfig({
   tables: {
