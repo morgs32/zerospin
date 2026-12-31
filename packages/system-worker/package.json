@@ -296,6 +296,18 @@
       "import": "./src/AggregateVersionChain/evaluatedAggregateCommand.ts",
       "default": "./src/AggregateVersionChain/evaluatedAggregateCommand.ts"
     },
+    "./aggregateProjection/getSnapshot/getSnapshot": {
+      "types": "./dist/aggregateProjection/getSnapshot/getSnapshot.d.ts",
+      "workerd": "./src/aggregateProjection/getSnapshot/getSnapshot.ts",
+      "import": "./src/aggregateProjection/getSnapshot/getSnapshot.ts",
+      "default": "./src/aggregateProjection/getSnapshot/getSnapshot.ts"
+    },
+    "./serviceProjection/captureServiceSnapshot": {
+      "types": "./dist/serviceProjection/captureServiceSnapshot.d.ts",
+      "workerd": "./src/serviceProjection/captureServiceSnapshot.ts",
+      "import": "./src/serviceProjection/captureServiceSnapshot.ts",
+      "default": "./src/serviceProjection/captureServiceSnapshot.ts"
+    },
     "./serviceProjection/readServiceResources": {
       "types": "./dist/serviceProjection/readServiceResources.d.ts",
       "workerd": "./src/serviceProjection/readServiceResources.ts",

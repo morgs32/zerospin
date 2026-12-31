@@ -225,6 +225,15 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.readEvaluatedCommand(...args));
     }
 
+    async readAggregateStatelessActorSnapshot(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['readAggregateStatelessActorSnapshot']
+      >
+    ): ReturnType<IAggregateOperations['readAggregateStatelessActorSnapshot']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.readStatelessActorSnapshot(...args));
+    }
+
     async readAggregatePage(
       ...[key, ...args]: Parameters<IAggregateOperations['readAggregatePage']>
     ): ReturnType<IAggregateOperations['readAggregatePage']> {

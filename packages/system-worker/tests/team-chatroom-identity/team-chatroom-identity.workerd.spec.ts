@@ -20,6 +20,7 @@ import { assert, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 
 import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
 import { getAggregateActorCommandArchive } from '../../src/AggregateActorCommandArchive/getAggregateActorCommandArchive.ts';
+import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { authenticateAggregateClaims } from '../../src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
@@ -1540,6 +1541,84 @@ it('withholds live messages from an expired idle reader until it renews and resu
     },
   ]);
 }, 30000);
+
+it('reads a Team snapshot without starting an Actor and withholds it after membership removal', async () => {
+  const aggregateId = 'stateless-team';
+  const userId = 'user_alice';
+  const added = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'addTeamMember',
+      payload: { userId },
+    }),
+  );
+  expect(added._tag).toBe('Success');
+  const sent = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'sendMessage',
+      payload: {
+        messageId: 'msg_stateless',
+        senderUserId: userId,
+        body: 'Stateless snapshot',
+        attachments: [],
+      },
+    }),
+  );
+  expect(sent._tag).toBe('Success');
+
+  const repoName = Effect.runSync(
+    aggregateActorVersionRepoNameUtils.makeName({
+      ...key,
+      aggregateId,
+      aggregateVersion: teamV2.version,
+      actorName: memberTeamSession.actorName,
+      actorVersion: memberTeamSession.actorVersion,
+      identity: { userId },
+    }),
+  );
+  const access = await new AggregateApi(memberTeamSession).authenticate({
+    aggregateId,
+    credentials: { token: 'alice-member' },
+  });
+  const session = await access.openSession({
+    sessionName: memberTeamSession.sessionName,
+    aggregateSessionLock: makeAggregateSessionLock(memberTeamSession),
+  });
+  const args: Parameters<typeof session.getSnapshot>[0] = {
+    args: [{ nodeId: null }],
+    traceContext: null,
+  };
+  expect((await session.getSnapshot(args)).result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      aggregateIndex: 2,
+      resolvedThrough: 0,
+      resources: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'msg_stateless',
+          body: 'Stateless snapshot',
+        }),
+      ]),
+    },
+  });
+  const removed = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'removeTeamMember',
+      payload: { userId },
+    }),
+  );
+  expect(removed._tag).toBe('Success');
+  expect((await session.getSnapshot(args)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'session-access-revoked' },
+  });
+  const repos = await Effect.runPromise(
+    api.getRepoRegistrations({ repoType: 'AggregateActorVersionRepo' }),
+  );
+  expect(repos.map(repo => repo.repoName)).not.toContain(repoName);
+});
 
 it('requires the verified moderator role even for a Team member', async () => {
   const moderator = new AggregateApi(moderatorTeamSession);

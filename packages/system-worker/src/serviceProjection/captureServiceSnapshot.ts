@@ -34,14 +34,23 @@ export type IServiceSnapshotRequest = Readonly<{
  */
 export const captureServiceSnapshot = Effect.fn(
   'ServiceProjection.captureSnapshot',
-)(function* (props: {
-  db: IDb;
-  key: IServiceActorVersionKey;
-  request: IServiceSnapshotRequest;
-  publishThrough: (serviceIndex: number) => Effect.Effect<void, unknown>;
-}) {
+)(function* (
+  props: {
+    db: IDb;
+    key: IServiceActorVersionKey;
+    request: IServiceSnapshotRequest;
+  } & (
+    | {
+        readOwnerHead: (db: IDb) => {
+          serviceIndex: number;
+          dispositionChainHash: string;
+        };
+      }
+    | { publishThrough: (serviceIndex: number) => Effect.Effect<void, unknown> }
+  ),
+) {
   // 1 — Check the exact Session lock independently of the Repo identity.
-  const { key, db, request, publishThrough } = props;
+  const { key, db, request } = props;
   if (
     request.serviceSessionLock.actorName !== key.actorName ||
     request.serviceSessionLock.actorVersion !== key.actorVersion ||
@@ -75,6 +84,16 @@ export const captureServiceSnapshot = Effect.fn(
   // 2 — Filter to admitted models inside the same read as the head.
   const captured = yield* makeTx('ServiceProjection.captureSnapshotTx')(
     function* (tx: ITx) {
+      const resources = (yield* readServiceResources(
+        tx,
+        admitted.serviceRelease,
+        admitted.actor,
+        key.identity,
+      )).filter(resource =>
+        Object.hasOwn(admitted.serviceSessionLock.models, resource.modelName),
+      );
+      if ('readOwnerHead' in props)
+        return { ...props.readOwnerHead(tx), resources };
       const table = serviceProjectionDbConfig.schema.materializationHead;
       const state = tx
         .select()
@@ -86,51 +105,45 @@ export const captureServiceSnapshot = Effect.fn(
         dispositionChainHash:
           state?.dispositionChainHash ?? genesisDispositionChainHash(),
       };
-      const resources = (yield* readServiceResources(
-        tx,
-        admitted.serviceRelease,
-        admitted.actor,
-        key.identity,
-      )).filter(resource =>
-        Object.hasOwn(admitted.serviceSessionLock.models, resource.modelName),
-      );
       return { ...materializationHead, resources };
     },
   )(db);
 
-  // 3 — A newer hash would describe resources that this capture does not contain.
-  yield* publishThrough(captured.serviceIndex).pipe(
-    Effect.mapError(error =>
-      makeZerospinError({
-        code: 'projection-history-publication-failed',
-        cause: String(error),
-      }),
-    ),
-  );
-  const history = yield* getServiceActorChain({ key });
-  const published = yield* Effect.promise(() =>
-    history.getCheckpoint({ sourceKey: key, index: captured.serviceIndex }),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
-  if (
-    published.ownerIndex !== captured.serviceIndex ||
-    published.dispositionChainHash !== captured.dispositionChainHash
-  ) {
-    return yield* makeZerospinError('projection-history-checkpoint-conflict');
-  }
+  // 3 — A stateless read has no Actor history or Node prefix to recover.
+  let resolvedThrough = 0;
+  if ('publishThrough' in props) {
+    yield* props.publishThrough(captured.serviceIndex).pipe(
+      Effect.mapError(error =>
+        makeZerospinError({
+          code: 'projection-history-publication-failed',
+          cause: String(error),
+        }),
+      ),
+    );
+    const history = yield* getServiceActorChain({ key });
+    const published = yield* Effect.promise(() =>
+      history.getCheckpoint({ sourceKey: key, index: captured.serviceIndex }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (
+      published.ownerIndex !== captured.serviceIndex ||
+      published.dispositionChainHash !== captured.dispositionChainHash
+    ) {
+      return yield* makeZerospinError('projection-history-checkpoint-conflict');
+    }
 
-  // 4 — Only consecutive pushes for this Session and its full verified identity count.
-  const { nodeId } = request;
-  const resolvedThrough =
-    nodeId === null
-      ? 0
-      : yield* Effect.promise(() =>
-          history.getResolvedThrough({
-            sourceKey: key,
-            nodeId,
-            sessionName: request.sessionName,
-            throughIndex: captured.serviceIndex,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
+    // 4 — Only consecutive pushes for this Session and its full verified identity count.
+    const { nodeId } = request;
+    if (nodeId !== null) {
+      resolvedThrough = yield* Effect.promise(() =>
+        history.getResolvedThrough({
+          sourceKey: key,
+          nodeId,
+          sessionName: request.sessionName,
+          throughIndex: captured.serviceIndex,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+    }
+  }
   return {
     environment: env.ZEROSPIN_ENVIRONMENT,
     ...captured,

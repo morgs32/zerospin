@@ -450,7 +450,19 @@ it('holds a Service session snapshot through its history reply and refuses anoth
         },
       }),
   );
-  const snapshot = session.getSnapshot(snapshotRequest);
+  const nodeId = 'node_retirement';
+  expect(
+    (
+      await session.registerNode({
+        args: [{ nodeId, create: true }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: 'registered' });
+  const snapshot = session.getSnapshot({
+    args: [{ nodeId }],
+    traceContext: null,
+  });
   try {
     await expect.poll(() => history.mock.calls.length).toBe(1);
     expect((await catalog.retireRelease(release)).result).toMatchObject({
