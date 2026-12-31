@@ -937,7 +937,7 @@ export function evaluatePreparedContract(
   if (
     subscription &&
     (!isSubscriptionCommand(command) ||
-      isAggregateContract(contract) !== ('aggregateId' in command))
+      isAggregateContract(contract) !== 'aggregateId' in command)
   ) {
     return Effect.fail(makeZerospinError('validate-command-payload-failed'));
   }

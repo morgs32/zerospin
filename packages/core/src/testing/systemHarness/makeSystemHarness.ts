@@ -348,6 +348,8 @@ export function makeSystemHarness(
     return {
       push,
       flush,
+      endAggregateSubscription: stores.endAggregateSubscription,
+      endServiceSubscription: stores.endServiceSubscription,
       systemApi,
       openAggregateSession: input =>
         openHarnessAggregateSession({

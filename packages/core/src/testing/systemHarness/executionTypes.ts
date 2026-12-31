@@ -61,7 +61,9 @@ export type IHarnessWork =
       readonly kind: 'selection';
       readonly store: IHarnessStore;
       readonly subscription: IHarnessSubscription;
-      readonly changes: IActorDelta;
+      readonly delivery:
+        | { readonly _tag: 'Changes'; readonly changes: IActorDelta }
+        | { readonly _tag: 'End' };
     }
   | {
       readonly kind: 'command';

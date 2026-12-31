@@ -343,7 +343,12 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   for (const { subscription, read, before } of graphs) {
     const changes = makeSelectedResourceDelta({ before, after: yield* read });
     if (changes.upserted.length || changes.deleted.length) {
-      work.push({ kind: 'selection', store, subscription, changes });
+      work.push({
+        kind: 'selection',
+        store,
+        subscription,
+        delivery: { _tag: 'Changes', changes },
+      });
     }
   }
   return {

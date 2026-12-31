@@ -55,6 +55,21 @@ import {
 import { subscribedOrganizationV3 } from './selection/subscribedOrganizationV3.ts';
 import { subscribedUsersV1 } from './selection/subscribedUsersV1.ts';
 
+const privateContracts = {
+  startSubscription: expect.objectContaining({
+    commandName: 'startSubscription',
+    version: 1,
+  }),
+  applySubscriptionDelta: expect.objectContaining({
+    commandName: 'applySubscriptionDelta',
+    version: 1,
+  }),
+  endSubscription: expect.objectContaining({
+    commandName: 'endSubscription',
+    version: 1,
+  }),
+};
+
 describe('Whole Actor subscriptions', () => {
   it.each(['copy', 'unchanged upgrade'])(
     'preserves the Users pin in an Organization %s',
@@ -69,6 +84,7 @@ describe('Whole Actor subscriptions', () => {
           serviceVersion: 1,
           actorName: 'memberProfilePublisher',
           actorVersion: 1,
+          contracts: privateContracts,
         },
       });
       const source = release.subscriptions.memberProfilePublisher;
@@ -93,6 +109,7 @@ describe('Whole Actor subscriptions', () => {
           aggregateVersion: 2,
           actorName: 'directoryPublisher',
           actorVersion: 1,
+          contracts: privateContracts,
         },
       });
       const source = release.subscriptions.directoryPublisher;
@@ -117,6 +134,7 @@ describe('Whole Actor subscriptions', () => {
         aggregateVersion: 3,
         actorName: 'directoryPublisher',
         actorVersion: 1,
+        contracts: privateContracts,
       },
     });
     expect(spec.aggregates.organization?.releases[3]?.subscriptions).toEqual({
@@ -125,6 +143,7 @@ describe('Whole Actor subscriptions', () => {
         serviceVersion: 1,
         actorName: 'memberProfilePublisher',
         actorVersion: 1,
+        contracts: privateContracts,
       },
     });
     expect(Object.keys(subscribedUsersV1.models)).toEqual(['profile']);
@@ -412,9 +431,7 @@ describe('Whole Actor subscriptions', () => {
           },
         },
       }),
-    ).toThrow(
-      'Expected a canonical exposed model for memberProfilePublisher.alias',
-    );
+    ).toThrow('Read projection key alias must match its model');
   });
 
   it('refuses the same model exposed by two Actors', () => {
