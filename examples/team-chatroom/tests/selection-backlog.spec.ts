@@ -91,10 +91,11 @@ const systemActor = {
 
 describe('Aggregate selection backlog', () => {
   it.effect(
-    'counts a Team commit once even when both subscribed Actors change',
+    'counts each of 64 Team commits once when both selected graphs change',
     () =>
       Effect.gen(function* () {
-        const { db } = yield* openInvitationTeam();
+        const recipients = Array.from({ length: 65 }, (_, i) => String(i + 1));
+        const { db } = yield* openInvitationTeam(recipients);
         for (const actorName of ['invitationPublisher', 'directoryPublisher']) {
           yield* enrollFixtureSelection(
             db,
@@ -108,12 +109,11 @@ describe('Aggregate selection backlog', () => {
           );
         }
 
-        for (const [aggregateIndex, userId] of [
-          [1, 'amy'],
-          [2, 'bob'],
-        ] as const) {
-          const committed = yield* materializeCommandTx(db, {
-            ...materialization,
+        for (const [offset, userId] of recipients.entries()) {
+          const aggregateIndex = offset + 1;
+          const commit = materializeCommandTx(db, {
+            mode: 'original',
+            commitWithRecovery: identity,
             key: { ...source, aggregateVersion: 3 },
             aggregateRelease: dualPublisherTeamV3,
             row: {
@@ -131,16 +131,38 @@ describe('Aggregate selection backlog', () => {
               outcome: null,
             },
           });
-          expect(committed?.outcome._tag).toBe('Success');
+          if (aggregateIndex === 65) {
+            const refused = yield* Effect.exit(commit);
+            expect(Exit.findErrorOption(refused)).toMatchObject({
+              value: {
+                code: 'selection-backlog-full',
+                extra: { retryable: true },
+              },
+            });
+          } else {
+            const committed = yield* commit;
+            expect(committed?.outcome._tag).toBe('Success');
+          }
         }
+        expect(
+          db.select().from(materializationHead).get()?.aggregateIndex,
+        ).toBe(64);
         expect(db.select().from(selections).all()).toMatchObject([
-          { tip: 2 },
-          { tip: 2 },
+          { tip: 64 },
+          { tip: 64 },
         ]);
-        expect(db.select().from(pendingChanges).all()).toHaveLength(4);
+        const pending = db
+          .select()
+          .from(pendingChanges)
+          .orderBy(pendingChanges.sourceIndex)
+          .all();
+        expect(pending.map(change => change.sourceIndex)).toEqual(
+          recipients.slice(0, 64).flatMap((_, i) => [i + 1, i + 1]),
+        );
       }).pipe(
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
+    25000,
   );
 
   it.effect(
