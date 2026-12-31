@@ -71,7 +71,16 @@ export const ActorSpecSchema = Schema.Struct({
   exposedModels: Schema.optionalKey(
     Schema.Record(Schema.String, ModelSpecSchema),
   ),
-  session: Schema.optionalKey(Schema.Struct({ initialize: Schema.Boolean })),
+  session: Schema.optionalKey(
+    Schema.Struct({
+      initialize: Schema.optionalKey(
+        Schema.Struct({
+          commandName: Schema.NonEmptyString,
+          contractVersion: VersionSchema,
+        }),
+      ),
+    }),
+  ),
   selections: Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -250,7 +259,29 @@ export function checkActorSpec(
       fields.add(name);
     }
   });
-  const all = { ...actor.contracts, ...actor.historicalContracts };
+  const initializer = actor.session?.initialize;
+  if (initializer) {
+    const { commandName, contractVersion } = initializer;
+    const contract = contracts[commandName]?.[contractVersion];
+    if (
+      !actor.authentication ||
+      contract?.commandName !== commandName ||
+      contract.version !== contractVersion ||
+      isPrivateSubscriptionCommandName(commandName) ||
+      contract.external ||
+      contract.continues ||
+      contract.agentResource
+    ) {
+      return 'Invalid Session initializer contract';
+    }
+  }
+  const all = {
+    ...actor.contracts,
+    ...actor.historicalContracts,
+    ...(initializer
+      ? { [initializer.commandName]: initializer.contractVersion }
+      : {}),
+  };
   if (
     !background &&
     (actor.subscribable ||
@@ -359,7 +390,11 @@ export function checkActorSpec(
     return 'Invalid Actor identity declaration';
   }
   for (const name of Object.keys(all)) {
-    if (!Object.hasOwn(actor.contracts, name) && !Object.hasOwn(grants, name)) {
+    if (
+      initializer?.commandName !== name &&
+      !Object.hasOwn(actor.contracts, name) &&
+      !Object.hasOwn(grants, name)
+    ) {
       continue;
     }
     const version = all[name];
@@ -569,7 +604,12 @@ export function getFreshOperationContractNames(
   const grants = new Set([
     ...Object.keys(release.trustedContracts),
     ...Object.keys(release.external),
-    ...actors.flatMap(actor => Object.keys(actor.contracts)),
+    ...actors.flatMap(actor => [
+      ...Object.keys(actor.contracts),
+      ...(actor.session?.initialize
+        ? [actor.session.initialize.commandName]
+        : []),
+    ]),
   ]);
   return new Set(
     Object.keys(release.contracts).filter(name => {
@@ -740,6 +780,9 @@ export const ReleaseSpecSchema = Schema.Union([
       }
       if (
         release.actors[actor.name] !== actor.version ||
+        (actor.session?.initialize !== undefined &&
+          release.contracts[actor.session.initialize.commandName] !==
+            actor.session.initialize.contractVersion) ||
         Object.keys(actor.contracts).some(
           name => release.contracts[name] !== actor.contracts[name],
         ) ||

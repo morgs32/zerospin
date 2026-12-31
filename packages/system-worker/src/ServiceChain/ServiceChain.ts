@@ -1,6 +1,7 @@
 import {
   ActorFactsSchema,
   AgentServiceSubmissionSchema,
+  ServiceInitializationInputSchema,
   DirectServiceCommandSchema,
   ServiceNodePushSchema,
   type RecordedServiceInputSchema,
@@ -1309,20 +1310,50 @@ export class ServiceChain
     );
   }
 
-  #admitDirectCommand(input: typeof DirectServiceCommandSchema.Type) {
-    return Effect.gen({ self: this }, function* () {
-      const command = yield* Schema.decodeUnknownEffect(
-        DirectServiceCommandSchema,
-      )(input, { onExcessProperty: 'error' }).pipe(
+  /** Only the owner release's authorized fresh Session open uses this path. */
+  async admitInitializationCommand(
+    input: typeof ServiceInitializationInputSchema.Type,
+  ) {
+    return runWorkerPromise(
+      Schema.decodeUnknownEffect(ServiceInitializationInputSchema)(input, {
+        onExcessProperty: 'error',
+      }).pipe(
         mapParseError({
-          code: 'system-command-input-invalid',
-          prefix: 'Invalid direct command',
+          code: 'authorization-command-invalid',
+          prefix: 'Invalid Session initializer',
         }),
-      );
+        Effect.flatMap(command => this.#admitFreshCommand(command)),
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  #admitDirectCommand(input: typeof DirectServiceCommandSchema.Type) {
+    return Schema.decodeUnknownEffect(DirectServiceCommandSchema)(input, {
+      onExcessProperty: 'error',
+    }).pipe(
+      mapParseError({
+        code: 'system-command-input-invalid',
+        prefix: 'Invalid direct command',
+      }),
+      Effect.flatMap(command => this.#admitFreshCommand(command)),
+    );
+  }
+
+  #admitFreshCommand(
+    command:
+      | typeof DirectServiceCommandSchema.Type
+      | typeof ServiceInitializationInputSchema.Type,
+  ) {
+    return Effect.gen({ self: this }, function* () {
       yield* Effect.promise(this.activate);
       const registered = yield* this.#validateFreshCommand(command);
       if ('claims' in command) {
-        yield* requireServiceAccess({ ...this.key, ...command });
+        yield* requireServiceAccess({
+          ...this.key,
+          ...command,
+          origin: 'direct',
+        });
       }
       return yield* admitDirectServiceCommandTx(
         this.db,

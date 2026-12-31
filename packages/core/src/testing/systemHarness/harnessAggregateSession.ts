@@ -13,7 +13,7 @@ import {
   authorizeActor,
   requireUnexpired,
 } from '../../actor/authorizeActor.ts';
-import { resolveInitializationCommand } from '../../actor/resolveInitializationCommand.ts';
+import { encodeInitializationFacts } from '../../actor/resolveInitializationCommand.ts';
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import { validateAggregateSessionPayload } from '../../aggregateSession/prepareAggregateSessionCommand.ts';
 import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
@@ -199,22 +199,6 @@ export const openHarnessAggregateSession = Effect.fn(
   const owner = { aggregateName, aggregateVersion, aggregateId };
   const store = yield* stores.forAggregate(owner);
   const context = yield* Effect.context<unknown>();
-  const executeCommand = Effect.fn(
-    'systemHarness.authorization.executeCommand',
-  )(function* (command: Omit<ICommand, 'id'>) {
-    const requested = yield* resolveInitializationCommand({
-      release,
-      requested: command,
-    });
-    const execution = yield* executor.execute({
-      ...requested.command,
-      ...owner,
-
-      id: executor.assignCommandId(owner),
-    });
-    return execution.outcome;
-  });
-
   if (
     !actor.identityBindings ||
     !isEqual(
@@ -245,22 +229,42 @@ export const openHarnessAggregateSession = Effect.fn(
   }
   const { initialize } = actor.session;
   if (initialize) {
-    yield* runAuthoredCallback({
+    const payload = yield* runAuthoredCallback({
       code: 'aggregate-initialization-failed',
       program: Effect.suspend(() =>
-        initialize({
+        initialize.payload({
           aggregateId,
           db: makeContractReadDb({
             db: store.db,
             models: actor.db.models,
             serviceModels: resolveModels(release).serviceModels,
           }),
-          executeCommand,
           identity: actorClaims.identity,
           claims: actorClaims.claims,
         }),
       ),
     });
+    if (payload !== undefined) {
+      yield* requireUnexpired(actorClaims);
+      const initializerClaims = yield* encodeInitializationFacts({
+        actor,
+        facts: actorClaims,
+      });
+      const execution = yield* executor.execute({
+        ...owner,
+        id: executor.assignCommandId(owner),
+        origin: 'initialization',
+        actorName,
+        actorVersion,
+        claims: initializerClaims,
+        commandName: initialize.command.commandName,
+        contractVersion: initialize.command.version,
+        payload,
+      });
+      if (execution.outcome._tag === 'Failure') {
+        return yield* makeZerospinError('aggregate-initialization-failed');
+      }
+    }
   }
   const nextId = yield* MonotonicFactory;
   const actorCommandFields = {

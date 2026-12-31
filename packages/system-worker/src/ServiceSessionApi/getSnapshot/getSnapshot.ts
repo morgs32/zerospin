@@ -80,9 +80,18 @@ export const getSnapshot = rpcMethod({
         key: { ...owner, ...actor },
       });
       return yield* Effect.promise(() =>
-        repo.getSnapshot({ ...request, nodeId }),
+        repo.getSnapshot({
+          ...request,
+          nodeId,
+          ...(session.initializedThrough === undefined
+            ? {}
+            : { initializedThrough: session.initializedThrough }),
+        }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
     });
+    if (snapshot.serviceIndex < (session.initializedThrough ?? 0)) {
+      return yield* makeZerospinError('actor-initializing');
+    }
     yield* check;
     const developmentHistory = readDevelopmentHistory(session.systemId);
     return yield* Schema.decodeUnknownEffect(

@@ -3,6 +3,7 @@ import {
   adaptActorFacts,
   prepareDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
+import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
 import { AdmittedAggregateOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
@@ -99,7 +100,9 @@ export const prepareAggregateReplayInput = Effect.fn(
     // The stable AggregateChain already validated the Agent grant at admission.
     const contract =
       'actorName' in command
-        ? actor?.contracts[command.commandName]
+        ? command.origin === 'initialization'
+          ? resolveInitializationCommand(actor, command.commandName)
+          : actor?.contracts[command.commandName]
         : usesReleaseGrant(command)
           ? findOriginalSystemContract(release, command)
           : executionContracts(release)[command.commandName];

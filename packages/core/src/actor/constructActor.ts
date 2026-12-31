@@ -46,13 +46,20 @@ class ActorRelease {
     readonly historicalContracts: IAnyContracts,
   ) {}
   declare readonly authentication?: typeof AuthenticationPolicySchema.Type;
+  declare readonly session?: typeof SessionSchema.Type;
   #bindings?: ReturnType<typeof compileIdentityBindings>;
 
   get identityBindings() {
     if (!this.authentication) return undefined;
     return (this.#bindings ??= compileIdentityBindings({
       actorName: this.name,
-      contracts: this.contracts,
+      contracts: this.session?.initialize
+        ? {
+            ...this.contracts,
+            [this.session.initialize.command.commandName]:
+              this.session.initialize.command,
+          }
+        : this.contracts,
       historicalContracts: this.historicalContracts,
       identity: this.authentication.identity,
     }));
@@ -76,7 +83,15 @@ const ExposedModelsSchema = Schema.Record(
   Schema.declare(isModel),
 );
 const SessionSchema = Schema.Struct({
-  initialize: Schema.optionalKey(FunctionSchema),
+  initialize: Schema.optionalKey(
+    Schema.Struct({
+      command: Schema.Union([
+        Schema.declare(isAggregateContract),
+        Schema.declare(isServiceContract),
+      ]),
+      payload: FunctionSchema,
+    }),
+  ),
 });
 const OwnerWide = Schema.Struct({
   identityShape: Schema.declare(
@@ -239,6 +254,20 @@ function captureActor(props: {
     Object.freeze(ownerWide);
     return Object.assign(actor, { ...decoded, guards, capturedSelections: {} });
   }
+  if (session?.initialize) {
+    const { command } = session.initialize;
+    if (
+      !(actor.kind === 'aggregate'
+        ? isAggregateContract(command)
+        : isServiceContract(command))
+    ) {
+      throw new Error('Session initializer must match its Actor owner family');
+    }
+    assertOrdinaryContracts(
+      { [command.commandName]: command },
+      `Actor ${name} Session initializer`,
+    );
+  }
   const fields = selectionFields(authentication?.identity ?? {}, address);
   const capturedSelections = captureSelections(
     db,
@@ -293,7 +322,7 @@ function captureActor(props: {
     previous?.authentication &&
     ((authorize && authorize !== allow && authorize === previous.authorize) ||
       (session?.initialize &&
-        session.initialize === previous.session?.initialize) ||
+        session.initialize.payload === previous.session?.initialize?.payload) ||
       Object.keys(guards).some(name => guards[name] === previous.guards[name]))
   ) {
     assertInheritedActorPolicy(previous.authentication, authentication);

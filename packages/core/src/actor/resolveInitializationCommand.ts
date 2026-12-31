@@ -2,70 +2,44 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IAnyAggregateRelease } from '../aggregate/types.ts';
-import { isOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
-import { getOperationLeaves } from '../contracts/operationSchema.ts';
-import type { ICommand } from '../contracts/types.ts';
-import { isTrustedCommandName } from '../declaration/trustedCommandName.ts';
-import { VersionSchema } from '../declaration/VersionSchema.ts';
-import type { IAnyServiceRelease } from '../service/types.ts';
+import { ActorFactsSchema } from '../contracts/CommandSchema.ts';
+import { directActorFacts } from '../identity/actorClaimsSchema.ts';
 
-export const resolveInitializationCommand = Effect.fn(
-  'resolveInitializationCommand',
-)(function* (props: {
-  release: IAnyAggregateRelease | IAnyServiceRelease;
-  requested: Omit<ICommand, 'id'>;
-}) {
-  const { release, requested } = props;
-  const command = yield* Schema.decodeUnknownEffect(
-    Schema.Struct({
-      commandName: Schema.String,
-      contractVersion: VersionSchema,
-      payload: Schema.Unknown,
-    }),
-  )(requested, { onExcessProperty: 'error' }).pipe(
-    mapParseError({
-      code: 'authorization-command-invalid',
-      prefix: 'Invalid authorization command',
-    }),
-  );
-  const contract = Object.hasOwn(release.contracts, command.commandName)
-    ? release.contracts[command.commandName]
-    : undefined;
-  if (
-    !contract ||
-    contract.commandName !== command.commandName ||
-    contract.version !== command.contractVersion ||
-    !isTrustedCommandName(command.commandName)
-  ) {
-    return yield* makeZerospinError({
-      code: 'authorization-command-invalid',
-      message: `Contract ${command.commandName}@${command.contractVersion} is not registered on this release`,
+import type { IAnyActorRelease } from './types.ts';
+
+/** An initializer declaration grants exactly its named command, not any Actor or trusted grant. */
+export function resolveInitializationCommand(
+  actor:
+    | IAnyActorRelease<'aggregate'>
+    | IAnyActorRelease<'service'>
+    | undefined,
+  commandName: string,
+) {
+  const command = actor?.session?.initialize?.command;
+  return command?.commandName === commandName ? command : undefined;
+}
+
+export const encodeInitializationFacts = Effect.fn('encodeInitializationFacts')(
+  function* (props: {
+    actor: IAnyActorRelease<'aggregate'> | IAnyActorRelease<'service'>;
+    facts: Readonly<Record<string, unknown>>;
+  }) {
+    const { actor, facts } = props;
+    if (!actor.authentication)
+      return yield* makeZerospinError('admission-policy-invalid');
+    const parse = mapParseError({
+      code: 'authorization-claims-invalid',
+      prefix: 'Invalid initializer Actor facts',
     });
-  }
-  if (contract.external !== undefined) {
-    return yield* makeZerospinError('authorization-command-external');
-  }
-  if (!isOrdinaryContract(contract)) {
-    return yield* makeZerospinError('authorization-command-invalid');
-  }
-  if (
-    getOperationLeaves(contract.operations).some(
-      operation =>
-        operation.operationName === 'external' &&
-        (release.external[operation.contractName]?.version !==
-          operation.contractVersion ||
-          release.external[operation.contractName]?.external?.definition
-            .externalOperation !== operation),
-    )
-  ) {
-    return yield* makeZerospinError('authorization-command-external');
-  }
-  return {
-    command: {
-      ...command,
-      origin: 'direct' as const,
-    },
-    contract,
-  };
-});
+    const encoded = yield* Schema.encodeUnknownEffect(
+      directActorFacts(actor.authentication),
+    )({
+      identity: facts.identity,
+      claims: facts.claims,
+      ...(facts.expiresAt === undefined ? {} : { expiresAt: facts.expiresAt }),
+    }).pipe(parse);
+    return yield* Schema.decodeUnknownEffect(ActorFactsSchema)(encoded, {
+      onExcessProperty: 'error',
+    }).pipe(parse);
+  },
+);

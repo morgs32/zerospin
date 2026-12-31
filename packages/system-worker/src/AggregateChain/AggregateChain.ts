@@ -1,6 +1,7 @@
 import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import {
   AgentAggregateSubmissionSchema,
+  AggregateInitializationInputSchema,
   DirectAggregateCommandSchema,
   RecordedAggregateInputSchema,
   type AggregateNodePushSchema,
@@ -1444,23 +1445,53 @@ export class AggregateChain
     );
   }
 
-  #admitDirectCommand(input: typeof DirectAggregateCommandSchema.Type) {
-    return Effect.gen({ self: this }, function* () {
-      const command = yield* Schema.decodeUnknownEffect(
-        DirectAggregateCommandSchema,
-      )(input, { onExcessProperty: 'error' }).pipe(
+  /** Only the owner release's authorized fresh Session open uses this path. */
+  async admitInitializationCommand(
+    input: typeof AggregateInitializationInputSchema.Type,
+  ) {
+    return runWorkerPromise(
+      Schema.decodeUnknownEffect(AggregateInitializationInputSchema)(input, {
+        onExcessProperty: 'error',
+      }).pipe(
         mapParseError({
-          code: 'system-command-input-invalid',
-          prefix: 'Invalid direct command',
+          code: 'authorization-command-invalid',
+          prefix: 'Invalid Session initializer',
         }),
-      );
+        Effect.flatMap(command => this.#admitFreshCommand(command)),
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  #admitDirectCommand(input: typeof DirectAggregateCommandSchema.Type) {
+    return Schema.decodeUnknownEffect(DirectAggregateCommandSchema)(input, {
+      onExcessProperty: 'error',
+    }).pipe(
+      mapParseError({
+        code: 'system-command-input-invalid',
+        prefix: 'Invalid direct command',
+      }),
+      Effect.flatMap(command => this.#admitFreshCommand(command)),
+    );
+  }
+
+  #admitFreshCommand(
+    command:
+      | typeof DirectAggregateCommandSchema.Type
+      | typeof AggregateInitializationInputSchema.Type,
+  ) {
+    return Effect.gen({ self: this }, function* () {
       if (!this.#isThisAggregate(command)) {
         return yield* makeZerospinError('aggregate-command-scope-mismatch');
       }
       yield* Effect.promise(this.activate);
       const systemSpec = yield* this.#validateFreshCommand(command);
       if ('claims' in command) {
-        yield* requireSessionAccess({ ...this.key, ...command });
+        yield* requireSessionAccess({
+          ...this.key,
+          ...command,
+          origin: 'direct',
+        });
       }
       return yield* admitDirectAggregateCommandTx(this.db, {
         command,

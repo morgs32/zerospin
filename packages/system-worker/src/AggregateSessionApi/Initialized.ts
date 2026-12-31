@@ -16,6 +16,7 @@ export class Initialized extends Context.Service<
     actorName: string;
     actorVersion: number;
 
+    readonly initializedThrough?: number;
     readonly sessionName: string;
     readonly aggregateSessionLock: IAggregateSessionLock;
     readonly systemId: ISystemId;

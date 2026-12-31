@@ -315,25 +315,117 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
     sessionName: secondLock.sessionName,
     serviceSessionLock: secondLock,
   });
-  const ticket = await session.createWebSocketTicket({
-    args: [{ serviceVersion: 2 }],
-    traceContext: null,
-  });
-  if (ticket.result._tag === 'Failure') {
-    expect.fail(
-      ticket.result.failure.code + ' ' + ticket.result.failure.message,
+  const hold = 'session-initializer/hold-execution';
+  const descendant = 'session-initializer/hold-descendant';
+  await env.BUCKET.put(hold, 'hold');
+  await env.BUCKET.put(descendant, 'hold');
+  let opened = false;
+  const pending = session
+    .createWebSocketTicket({
+      args: [{ serviceVersion: 2 }],
+      traceContext: null,
+    })
+    .then(ticket => {
+      opened = true;
+      return ticket;
+    });
+  // A pre-commit assertion can fail before the test reaches its await of the ticket.
+  void pending.catch(() => {});
+  try {
+    await expect
+      .poll(
+        async () =>
+          (await env.BUCKET.head('session-initializer/execution-entered')) !==
+          null,
+      )
+      .toBe(true);
+    expect(
+      (await source.getServiceCommand({ serviceIndex: 1 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { outcome: null },
+    });
+    expect(opened).toBe(false);
+    expect(await readTickets()).toEqual([]);
+    await env.BUCKET.put(hold, 'release');
+    const ticket = await pending;
+    if (ticket.result._tag === 'Failure') {
+      expect.fail(
+        ticket.result.failure.code + ' ' + ticket.result.failure.message,
+      );
+    }
+    const { openProof, claims: expectedClaims } = ticket.result.success;
+    if (!openProof) expect.fail('Expected the proof of the initialized open');
+    expect(openProof.initializedThrough).toBe(1);
+    const socket = observe(
+      await systemRepo.fetch(
+        new Request(
+          `https://system/ws-service-session-commands?ticket=${ticket.result.success.ticket}`,
+          { headers: { Upgrade: 'websocket' } },
+        ),
+      ),
     );
+    await expect
+      .poll(() => socket.frames.at(-1)?.type, { timeout: 5000 })
+      .toBe('ready');
+    using baseline = newSyncRpcSession<GatewayApi>(url);
+    const snapshot = await baseline
+      .service({
+        publishableKey: 'pk_dev',
+        systemName: system.name,
+        name: 'reservations',
+        version: 2,
+      })
+      .admit({
+        actorName: 'capabilityViewer',
+        actorVersion: 2,
+        credentials: { token: 'reader' },
+      })
+      .authorize({
+        sessionName: secondLock.sessionName,
+        serviceSessionLock: secondLock,
+        expectedClaims,
+        openProof,
+      })
+      .getSnapshot(snapshotRequest);
+    await expect
+      .poll(
+        async () =>
+          (await env.BUCKET.head('session-initializer/descendant-entered')) !==
+          null,
+      )
+      .toBe(true);
+    if (snapshot.result._tag === 'Failure') {
+      expect.fail(JSON.stringify(snapshot.result.failure));
+    }
+    expect(snapshot.result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        serviceIndex: 1,
+        resources: expect.arrayContaining([
+          expect.objectContaining({ id: 'rsv_selected', expiresAt: 60001 }),
+        ]),
+      },
+    });
+    expect(
+      (await source.getServiceCommand({ serviceIndex: 2 })).result,
+    ).toMatchObject({ _tag: 'Success', success: null });
+    expect(
+      (await source.getServiceCommand({ serviceIndex: 1 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: {
+        origin: 'initialization',
+        actorName: 'capabilityViewer',
+        actorVersion: 2,
+        commandName: 'performReservationWork',
+        contractVersion: 1,
+      },
+    });
+  } finally {
+    await env.BUCKET.put(hold, 'release');
+    await env.BUCKET.put(descendant, 'release');
   }
-  expect(
-    (await source.getServiceCommand({ serviceIndex: 1 })).result,
-  ).toMatchObject({
-    _tag: 'Success',
-    success: {
-      origin: 'direct',
-      commandName: 'createReservation',
-      contractVersion: 1,
-    },
-  });
 });
 
 it('refuses an ungranted command without running the provisioning initializer', async () => {
@@ -964,7 +1056,7 @@ it.each([
   },
 );
 
-it('withholds the ticket when the Service System grant returns a failure', async () => {
+it('withholds the ticket when the Service initializer commits a failure', async () => {
   const access = await serviceApi().admit({
     ...authenticatedActor,
     credentials: { token: 'failed-provision' },
@@ -987,7 +1079,9 @@ it('withholds the ticket when the Service System grant returns a failure', async
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      origin: 'direct',
+      origin: 'initialization',
+      actorName: authenticatedActor.actorName,
+      actorVersion: authenticatedActor.actorVersion,
       outcome: {
         _tag: 'Failure',
         failure: { code: 'reservation-create-refused' },
@@ -996,7 +1090,7 @@ it('withholds the ticket when the Service System grant returns a failure', async
   });
 });
 
-it('provisions a read-only Service Session through the exact System grant on fresh open', async () => {
+it('provisions a read-only Service Session as the declaring Actor on fresh open', async () => {
   const access = await serviceApi().admit({
     ...authenticatedActor,
     credentials: { token: 'provision' },
@@ -1065,7 +1159,9 @@ it('provisions a read-only Service Session through the exact System grant on fre
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      origin: 'direct',
+      origin: 'initialization',
+      actorName: authenticatedActor.actorName,
+      actorVersion: authenticatedActor.actorVersion,
       commandName: 'createReservation',
       contractVersion: 1,
     },

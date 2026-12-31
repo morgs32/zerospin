@@ -53,6 +53,9 @@ export const renewSession = rpcMethod({
       Object.keys(aggregateSessionLock.contracts),
     );
     const session = {
+      ...(openProof.initializedThrough === undefined
+        ? {}
+        : { initializedThrough: openProof.initializedThrough }),
       ...access,
       systemId: getInstanceSystemId(),
       aggregateId: claims.aggregateId,

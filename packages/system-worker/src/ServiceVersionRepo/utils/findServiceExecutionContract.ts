@@ -1,3 +1,4 @@
+import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
 import type { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import {
   isNonExternalContract,
@@ -21,12 +22,22 @@ export function findServiceExecutionContract(
   const contract =
     'actorName' in command
       ? original
-        ? release.actors[command.actorName]?.contracts[commandName]
-        : findActorReplayGrant(
-            release.actors[command.actorName],
-            executionContracts(release),
-            commandName,
-          )
+        ? command.origin === 'initialization'
+          ? resolveInitializationCommand(
+              release.actors[command.actorName],
+              commandName,
+            )
+          : release.actors[command.actorName]?.contracts[commandName]
+        : command.origin === 'initialization'
+          ? resolveInitializationCommand(
+              release.actors[command.actorName],
+              commandName,
+            )
+          : findActorReplayGrant(
+              release.actors[command.actorName],
+              executionContracts(release),
+              commandName,
+            )
       : usesReleaseGrant(command) && original
         ? findOriginalSystemContract(release, command)
         : executionContracts(release)[commandName];

@@ -79,10 +79,19 @@ export const getSnapshot = rpcMethod({
         key: { ...owner, ...actor },
       });
       return yield* Effect.promise(() =>
-        repo.getSnapshot({ ...request, nodeId }),
+        repo.getSnapshot({
+          ...request,
+          nodeId,
+          ...(authResults.initializedThrough === undefined
+            ? {}
+            : { initializedThrough: authResults.initializedThrough }),
+        }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
     });
-    if (snapshot.aggregateIndex < minimumIndex) {
+    if (
+      snapshot.aggregateIndex <
+      Math.max(minimumIndex, authResults.initializedThrough ?? 0)
+    ) {
       return yield* makeZerospinError('actor-initializing');
     }
     if (nodeId !== null) {

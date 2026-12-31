@@ -3782,14 +3782,8 @@ serviceTest.each([{ aggregateName: 'mailbox' }, { aggregateVersion: 2 }])(
     ).rejects.toThrow('Aggregate API read not granted to this owner release');
   },
 );
-aggregateTest.each([
-  'framework',
-  'forged',
-  'copied',
-  'grant missing',
-  'wrong version',
-] as const)(
-  'checks authorization command dispatch and backpressure for %s',
+aggregateTest.each(['forged', 'invalid payload'] as const)(
+  'refuses a fresh open before admission for %s',
   async mode => {
     const repo = accountRepo('acc_authorization_pressure');
     const original = system.aggregates.account.releases[1];
@@ -3804,32 +3798,18 @@ aggregateTest.each([
       contracts: {},
       exposedModels: original.actors.viewer.exposedModels,
       session: {
-        initialize: ({ executeCommand }) => {
-          if (mode === 'forged') {
-            return Effect.fail(
-              makeZerospinError('aggregate-admission-backlog-full'),
-            );
-          }
-          const execution = executeCommand({
-            commandName: 'changeAggregateReservation',
-            contractVersion: mode === 'wrong version' ? 2 : 1,
-            payload: {
-              reservationId: 'arv_authorization',
-              expiresAt: 1_000,
-              action: 'create',
-            },
-          });
-          return (
-            mode === 'copied'
-              ? execution.pipe(
-                  Effect.catch(() =>
-                    Effect.fail(
-                      makeZerospinError('aggregate-admission-backlog-full'),
-                    ),
-                  ),
+        initialize: {
+          command: original.contracts.changeAggregateReservation,
+          payload: () =>
+            mode === 'forged'
+              ? Effect.fail(
+                  makeZerospinError('aggregate-admission-backlog-full'),
                 )
-              : execution
-          ).pipe(Effect.asVoid);
+              : Effect.succeed({
+                  reservationId: 42,
+                  expiresAt: 1000,
+                  action: 'create',
+                }),
         },
       },
     });
@@ -3839,7 +3819,7 @@ aggregateTest.each([
       models: original.models,
       api: original.api,
       actors: { viewer },
-      contracts: mode === 'grant missing' ? {} : original.contracts,
+      contracts: {},
       external: original.external,
     });
     const localSystem = makeSystem({
@@ -3852,11 +3832,6 @@ aggregateTest.each([
     });
 
     await runInDurableObject(repo, async ({ db, key }) => {
-      const backpressure = makeZerospinError({
-        code: 'aggregate-admission-backlog-full',
-        extra: { retryable: true },
-      });
-      const commands: unknown[] = [];
       const failure = await config.managedRuntime.runPromise(
         decodeAggregateSession({
           ...key,
@@ -3874,31 +3849,18 @@ aggregateTest.each([
               session,
               db,
               systemId: key.systemId,
-              executeSystemAggregateCommand: ({ command }) => {
-                commands.push(command);
-                return Effect.fail(backpressure);
-              },
             }),
           ),
           Effect.provideService(System, localSystem),
           Effect.flip,
         ),
       );
-      expect(commands).toHaveLength(
-        mode === 'framework' || mode === 'copied' ? 1 : 0,
-      );
-      for (const command of commands) {
-        expect(command).toMatchObject({ origin: 'direct' });
-        expect(command).not.toHaveProperty('id');
-        expect(command).not.toHaveProperty('actorName');
-      }
-      if (mode === 'framework') {
-        expect(failure).toBe(backpressure);
-      } else {
-        expect(failure).toMatchObject({
-          code: 'aggregate-authorization-failed',
-        });
-      }
+      expect(failure).toMatchObject({
+        code:
+          mode === 'forged'
+            ? 'aggregate-authorization-failed'
+            : 'encode-command-payload-failed',
+      });
     });
   },
 );

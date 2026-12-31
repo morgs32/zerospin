@@ -25,4 +25,5 @@ export type IAggregateActorProjectionSnapshotRequest = {
   claims: Readonly<Record<string, unknown>>;
   sessionName: string;
   nodeId: string | null;
+  initializedThrough?: number;
 };

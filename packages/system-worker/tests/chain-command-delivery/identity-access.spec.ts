@@ -11,6 +11,7 @@ import {
 } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeZerospinError } from '@zerospin/error';
 import {
   authorizeAggregateSession,
@@ -34,8 +35,11 @@ import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainD
 import { registerAggregateNodeTx } from '../../src/AggregateChain/registerAggregateNodeTx.ts';
 import { genesisDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
+import { resolveAdmissionGrant } from '../../src/ownerOperations/admissionGrant.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts';
+import { changeAggregateReservationV1 } from '../declarations/contracts/aggregate/changeAggregateReservationV1.ts';
+import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
@@ -46,7 +50,12 @@ const moderator = makeActor({
   version: 1,
   db: viewerV1.db,
   exposedModels: {},
-  session: { initialize },
+  session: {
+    initialize: {
+      command: changeAggregateReservationV1,
+      payload: initialize,
+    },
+  },
   selections: {},
   contracts: {},
   authentication: {
@@ -88,6 +97,7 @@ const account = makeAggregate({
   definition: accountAggregate,
   version: 1,
   actors: { moderator },
+  models: { agentReservation: agentReservationV1 },
 });
 const system = makeSystem({
   name: 'identity-access',
@@ -102,6 +112,57 @@ const selection = {
   aggregateName: account.name,
   aggregateVersion: account.version,
 };
+
+it.effect(
+  'grants an initializer on its exact release without granting direct execution',
+  () =>
+    Effect.gen(function* () {
+      const systemSpec = makeSystemSpec({ system });
+      const { actorName, actorVersion, ...owner } = selection;
+      const command = {
+        ...owner,
+        aggregateId: 'acc_one',
+        commandName: changeAggregateReservationV1.commandName,
+        contractVersion: changeAggregateReservationV1.version,
+        payload: JSON.stringify({
+          reservationId: 'arv_test',
+          expiresAt: 1000,
+          action: 'create',
+        }),
+      };
+      const actor = {
+        actorName,
+        actorVersion,
+        claims: {
+          identity: { subject: 'alice', organization: 'red' },
+          claims: { role: 'active' },
+        },
+      };
+      const grant = yield* resolveAdmissionGrant({
+        systemSpec,
+        command: { ...command, ...actor, origin: 'initialization' },
+      });
+      expect(grant.contract).toMatchObject({
+        commandName: changeAggregateReservationV1.commandName,
+        version: changeAggregateReservationV1.version,
+      });
+      for (const denied of [
+        { ...command, origin: 'direct' },
+        { ...command, ...actor, origin: 'direct' },
+        {
+          ...command,
+          ...actor,
+          actorVersion: actorVersion + 1,
+          origin: 'initialization',
+        },
+      ] as const) {
+        const error = yield* Effect.flip(
+          resolveAdmissionGrant({ systemSpec, command: denied }),
+        );
+        expect(error.code).toBe('command-admission-grant-invalid');
+      }
+    }),
+);
 
 it.effect(
   'keeps authority separate from private identity and never extends an expired credential',
@@ -168,8 +229,6 @@ it.effect(
               session,
               db,
               systemId: 'sys_test',
-              executeSystemAggregateCommand: () =>
-                Effect.die('Unexpected provisioning command'),
             }),
           ),
         );

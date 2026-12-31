@@ -164,7 +164,7 @@ export function recordOriginalCommandOutcomeTx(
       .run();
     // The root log can compact before private delivery. Freeze the complete row
     // in this transaction, including an original failure with no operations.
-    if ('actorName' in command) {
+    if ('actorName' in command && command.origin !== 'initialization') {
       tx.insert(serviceChainDbConfig.schema.actorCommandOutbox)
         .values(
           Schema.encodeSync(

@@ -7,6 +7,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { importJWK, jwtVerify } from 'jose';
 
+import { createUserV1 } from './createUserV1';
 import { updateUsernameV1 } from './updateUsernameV1';
 import { avatarDemoAggregateId, userId } from './userId';
 import { userIdentity } from './userIdentity';
@@ -24,28 +25,16 @@ export const userActorV1 = makeActor({
       : Effect.fail(new ActorAccessDenied()),
   exposedModels: { user: userV1 },
   session: {
-    initialize: ({ db, executeCommand }) =>
-      Effect.gen(function* () {
-        const user = yield* db.findFirst(userV1, {
-          where: { id: { eq: userId } },
-        });
-        if (user !== undefined) return;
-
-        const outcome = yield* executeCommand({
-          commandName: 'createUser',
-          contractVersion: 1,
-          payload: { id: userId },
-        });
-        if (
-          outcome._tag === 'Failure' &&
-          outcome.failure.code !== 'user-already-exists'
-        ) {
-          return yield* makeZerospinError({
-            code: 'username-user-creation-failed',
-            message: outcome.failure.message,
+    initialize: {
+      command: createUserV1,
+      payload: ({ db }) =>
+        Effect.gen(function* () {
+          const user = yield* db.findFirst(userV1, {
+            where: { id: { eq: userId } },
           });
-        }
-      }),
+          return user === undefined ? { id: userId } : undefined;
+        }),
+    },
   },
   authentication: {
     identity: userIdentity,

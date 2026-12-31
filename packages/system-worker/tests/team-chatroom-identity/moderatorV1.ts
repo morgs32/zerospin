@@ -78,35 +78,28 @@ export const moderatorV1 = makeActor({
   db,
   exposedModels: models,
   session: {
-    initialize: props =>
-      Effect.gen(function* () {
-        const { aggregateId, identity, executeCommand } = props;
-        if (
-          ![
-            'renewal',
-            'failed-open',
-            'opening',
-            'opening-conflict',
-            'direct',
-          ].includes(aggregateId)
-        ) {
-          return;
-        }
-        // Every invocation issues a command, even when the welcome message already exists.
-        const outcome = yield* executeCommand({
-          commandName: 'sendMessage',
-          contractVersion: 2,
-          payload: {
+    initialize: {
+      command: sendMessageV2,
+      payload: ({ aggregateId, identity }) =>
+        Effect.sync(() => {
+          if (
+            ![
+              'renewal',
+              'failed-open',
+              'opening',
+              'opening-conflict',
+              'direct',
+            ].includes(aggregateId)
+          )
+            return;
+          return {
             messageId: 'msg_welcome',
             senderUserId: identity.userId,
             body: 'Welcome!',
             attachments: [],
-          },
-        });
-        if (outcome._tag === 'Failure') {
-          return yield* makeZerospinError('welcome-message-failed');
-        }
-      }),
+          };
+        }),
+    },
   },
   selections: {
     membership: db.findMany(membershipV1),

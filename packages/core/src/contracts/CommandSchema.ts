@@ -80,6 +80,11 @@ const DirectActorCommandSchema = Schema.Struct({
   origin: Schema.Literal('direct'),
   claims: ActorFactsSchema,
 });
+const InitializationCommandSchema = Schema.Struct({
+  ...authenticatedActor,
+  origin: Schema.Literal('initialization'),
+  claims: ActorFactsSchema,
+});
 const TrustedCommandSchema = Schema.Struct({
   ...commandFields,
   origin: Schema.Literal('direct'),
@@ -121,6 +126,7 @@ const ExternalContinuationSchema = Schema.Struct(continuationFields);
 export const CommandSchema = Schema.Union([
   ActorCommandSchema,
   DirectActorCommandSchema,
+  InitializationCommandSchema,
   TrustedCommandSchema,
   RecordedDestinationSchema,
   AgentCommandSchema,
@@ -171,6 +177,11 @@ export const AgentAggregateSubmissionSchema = Schema.Struct(
     'pushIndex',
   ]),
 );
+export const AggregateInitializationInputSchema = Schema.Struct({
+  ...Struct.omit(InitializationCommandSchema.fields, ['id']),
+  ...aggregateFields,
+  ...encoded,
+});
 export const DirectSystemAggregateCommandSchema = Schema.Struct({
   ...Struct.omit(TrustedCommandSchema.fields, ['id']),
   ...aggregateFields,
@@ -218,6 +229,11 @@ export const AgentServiceSubmissionSchema = Schema.Struct(
     'pushIndex',
   ]),
 );
+export const ServiceInitializationInputSchema = Schema.Struct({
+  ...Struct.omit(InitializationCommandSchema.fields, ['id']),
+  ...serviceFields,
+  ...encoded,
+});
 export const DirectSystemServiceCommandSchema = Schema.Struct({
   ...Struct.omit(TrustedCommandSchema.fields, ['id']),
   ...serviceFields,

@@ -2161,9 +2161,11 @@ serviceTest(
     expect((await repo.checkSessionAccess(subject)).result._tag).toBe(
       'Success',
     );
-    expect((await repo.authorizeServiceSession(valid)).result).toMatchObject({
+    // The owner RPC returns the validated lock and a commit position only if it initialized.
+    // ServiceAccessApi.authorize uses that internal result to construct the public capability.
+    expect((await repo.authorizeServiceSession(valid)).result).toEqual({
       _tag: 'Success',
-      success: serviceSessionLock,
+      success: { serviceSessionLock },
     });
     expect(
       (await runInDurableObject(repo, readColdStorage)).tables,

@@ -323,7 +323,9 @@ Both families reuse an inherited capture as long as its original database models
 
 ## Provision through an owner command during authorization
 
-Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. On a fresh Aggregate or Service open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact release `contracts` grant. Check `outcome._tag` and handle `outcome.failure` before completing open.
+Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Declare one optional `session.initialize` with a versioned `command` and a read-only `payload` callback. Return `undefined` to skip initialization. Name the command for the domain action or observation, such as `createWorkspace`, not for Session startup.
+
+After a fresh authorized open, the declaration grants that command on its exact owner release with origin `initialization` and the declaring Actor. It does not grant a direct or Session submission. The first connected snapshot includes at least the command's committed position within the authorized selection; the open need not wait for descendants. A failed initializer outcome refuses the open. Renewal does not initialize again, and reopening offline does not promise a fresh snapshot.
 
 Two concurrent opens can request the same welcome message. Give it a stable ID and check the existing content in the command transaction. An identical retry can succeed without emitting operations. Reject conflicting content and fail that open. A failed open cannot undo a command that already committed.
 

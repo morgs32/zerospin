@@ -28,7 +28,6 @@ import { aggregateVersionRepoName } from '@zerospin/system-worker/AggregateVersi
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import type { IAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/types';
-import { executeSystemAggregateCommand } from '@zerospin/system-worker/executeSystemAggregateCommand/executeSystemAggregateCommand';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
 import {
   AggregateExternalContinuationSchema,
@@ -757,10 +756,16 @@ export class AggregateVersionRepo
           Effect.andThen(
             authorizeAggregateSession({
               session,
-              executeSystemAggregateCommand,
               db: this.db,
               systemId: this.key.systemId,
             }),
+          ),
+          Effect.tap(result =>
+            'initializedThrough' in result
+              ? this.#aggregateVersionChainOutbox.drain(
+                  result.initializedThrough,
+                )
+              : Effect.void,
           ),
           Effect.provideService(AggregateVersionChains, {
             getRepo: getAggregateVersionChain,

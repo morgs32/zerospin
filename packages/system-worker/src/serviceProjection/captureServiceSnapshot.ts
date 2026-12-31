@@ -22,6 +22,7 @@ export type IServiceSnapshotRequest = Readonly<{
   claims: Readonly<Record<string, unknown>>;
   sessionName: string;
   nodeId: string | null;
+  initializedThrough?: number;
 }>;
 /*
  * ServiceActorVersionRepo serves a snapshot that the Node can resume

@@ -3,6 +3,7 @@ import {
   resolveActorAdmission,
 } from '@zerospin/core/actor/resolveActorAdmission';
 import {
+  AggregateInitializationInputSchema,
   AggregateNodePushSchema,
   DirectAggregateCommandSchema,
   DirectServiceCommandSchema,
@@ -10,6 +11,7 @@ import {
   EncodedAgentServiceCommandSchema,
   RecordedAggregateAdmissionSchema,
   RecordedServiceAdmissionSchema,
+  ServiceInitializationInputSchema,
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
@@ -45,6 +47,7 @@ import './ownerReleaseWorkerBindings.js';
 
 export const AggregateAdmissionInputSchema = Schema.Union([
   ...DirectAggregateCommandSchema.members,
+  AggregateInitializationInputSchema,
   RecordedAggregateAdmissionSchema,
   EncodedAgentAggregateCommandSchema.mapFields(
     ({ id: _id, ...fields }) => fields,
@@ -56,6 +59,7 @@ export const AggregateAdmissionInputSchema = Schema.Union([
 ]);
 export const ServiceAdmissionInputSchema = Schema.Union([
   ...DirectServiceCommandSchema.members,
+  ServiceInitializationInputSchema,
   RecordedServiceAdmissionSchema,
   EncodedAgentServiceCommandSchema.mapFields(
     ({ id: _id, ...fields }) => fields,
@@ -212,7 +216,9 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
         agentVersion: command.agentVersion,
       });
     } else if (
-      (command.origin === 'direct' || command.origin === 'session') &&
+      (command.origin === 'direct' ||
+        command.origin === 'session' ||
+        command.origin === 'initialization') &&
       (env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
         env.ZEROSPIN_HOSTED_INSTANCE_ROUTING ||
         env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)

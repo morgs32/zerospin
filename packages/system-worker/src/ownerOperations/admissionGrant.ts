@@ -65,7 +65,18 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
         actor.authentication !== undefined &&
         (command.origin !== 'session' || actor.session !== undefined)
       ) {
-        grant = actor.contracts[command.commandName];
+        if (command.origin === 'initialization') {
+          const initializer = actor.session?.initialize;
+          if (
+            initializer?.commandName === command.commandName &&
+            release.contracts[command.commandName] ===
+              initializer.contractVersion
+          ) {
+            grant = initializer.contractVersion;
+          }
+        } else {
+          grant = actor.contracts[command.commandName];
+        }
         identityBindings =
           actor.identityBindings?.[command.commandName]?.identityBindings;
       }
