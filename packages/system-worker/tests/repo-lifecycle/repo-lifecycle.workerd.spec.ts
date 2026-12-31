@@ -568,11 +568,18 @@ it('keeps omitted owners executable at their accepted addresses', async () => {
         async () => {
           // 2. Keep the first read pending until the second returns.
           const pending = Promise.withResolvers<never>();
-          const last = reads.run('executeServiceQuery', () => pending.promise);
-          const result = await reads.run('executeServiceQuery', () => ({
-            result: { _tag: 'Success' as const, success: 1 },
-          }));
-          expect(result.result).toEqual({ _tag: 'Success', success: 1 });
+          const last = reads.runNamed(
+            'countReservations',
+            () => pending.promise,
+          );
+          const result = await reads.runNamed(
+            'countReservations',
+            async () => ({
+              _tag: 'Success' as const,
+              success: 1,
+            }),
+          );
+          expect(result).toEqual({ _tag: 'Success', success: 1 });
           expect(uses()).toEqual([
             { ...hostedReadOwner, registrationId: expect.any(String) },
           ]);

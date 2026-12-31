@@ -264,12 +264,10 @@ async function observeSocket(response: Response) {
 }
 
 const emptyReservations = {
-  result: {
-    _tag: 'Success',
-    success: {
-      count: 0,
-      fields: ['findFirst', 'findFirstOrThrow', 'findMany', 'models'],
-    },
+  _tag: 'Success',
+  success: {
+    count: 0,
+    fields: ['findFirst', 'findFirstOrThrow', 'findMany', 'models'],
   },
 };
 async function initializeApi() {
@@ -605,9 +603,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     expect(
       (await organization.executeDirectCommand({ command: removal })).result,
     ).toMatchObject(allowed);
-    expect(
-      (await provider.readReleaseApi('canAccessMailbox', member)).result,
-    ).toEqual({
+    expect(await provider.readReleaseApi('canAccessMailbox', member)).toEqual({
       _tag: 'Success',
       success: true,
     });
@@ -627,9 +623,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     });
     expect(result).toMatchObject(denied);
     expect(result).not.toHaveProperty('success');
-    expect(
-      (await provider.readReleaseApi('canAccessMailbox', member)).result,
-    ).toEqual({
+    expect(await provider.readReleaseApi('canAccessMailbox', member)).toEqual({
       _tag: 'Success',
       success: false,
     });
@@ -792,9 +786,7 @@ describeSystem?.('Organization access to Mailbox', () => {
       ).toMatchObject({
         success: { id: pending.success[0].id, outcome: null },
       });
-      expect(
-        (await consumer.readReleaseApi('values', undefined)).result,
-      ).toEqual({
+      expect(await consumer.readReleaseApi('values', undefined)).toEqual({
         _tag: 'Success',
         success: ['earlier'],
       });
@@ -833,9 +825,7 @@ describeSystem?.('Organization access to Mailbox', () => {
         success: { outcome: { _tag: 'Success' } },
       });
 
-      expect(
-        (await consumer.readReleaseApi('values', undefined)).result,
-      ).toEqual({
+      expect(await consumer.readReleaseApi('values', undefined)).toEqual({
         _tag: 'Success',
         success: messages,
       });
@@ -1018,20 +1008,52 @@ describeSystem?.('Native typed SystemApi', () => {
     const fetch = routeHttp();
     const client = makeSystemApi({ url, secretKey: 'sk_dev' });
     const account = client.getAggregateApi(accountRelease, 'alice');
+    const upgraded = client.getAggregateApi(
+      system.aggregates.account.releases[2],
+      'alice',
+    );
     const reservations = client.getServiceApi(service);
+    expect(upgraded.queries).not.toHaveProperty('countReservations');
 
     const read = account.queries.countReservations('all');
     expect(fetch).not.toHaveBeenCalled();
-    expect(await Effect.runPromise(read)).toEqual(emptyReservations.result);
+    expect(await Effect.runPromise(read)).toEqual(emptyReservations);
     expect(
       await Effect.runPromise(reservations.queries.countReservations('all')),
-    ).toEqual(emptyReservations.result);
+    ).toEqual(emptyReservations);
+    for (const refused of [
+      account.queries.countReservations('refused'),
+      reservations.queries.countReservations('refused'),
+    ]) {
+      expect(await Effect.runPromise(refused)).toEqual({
+        _tag: 'Failure',
+        failure: 'reservation-read-refused',
+      });
+    }
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+  it('fails both named query Effects on a broken connection', async () => {
+    using fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('offline'));
+    const client = makeSystemApi({ url, secretKey: 'sk_dev' });
+    for (const read of [
+      client
+        .getAggregateApi(accountRelease, 'alice')
+        .queries.countReservations('all'),
+      client.getServiceApi(service).queries.countReservations('all'),
+    ]) {
+      expect(await Effect.runPromise(Effect.flip(read))).toMatchObject({
+        code: 'release-query-failed',
+        message: 'offline',
+      });
+    }
     expect(fetch).toHaveBeenCalledTimes(2);
   });
   it('fails the Effect for a malformed named query reply', async () => {
     class Queries extends RpcTarget {
       countReservations() {
-        return {};
+        return { result: { _tag: 'Success', success: { count: 0 } } };
       }
     }
     class Gateway extends RpcTarget {
@@ -1299,12 +1321,9 @@ describeSystem?.('Native typed SystemApi', () => {
       .spyOn(SystemRepo.prototype, 'registerReleaseUse')
       .mockResolvedValue(await Effect.runPromise(pendingReleaseReply));
     for (const api of [accountApi, serviceApi]) {
-      const { result } = await api.countReservations!('all');
-      expect(result).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'owner-release-not-ready' },
-      });
-      expect(result).not.toHaveProperty('success');
+      await expect(api.countReservations!('all')).rejects.toThrow(
+        'owner-release-not-ready',
+      );
     }
     pending.mockRestore();
     for (const api of [accountApi, serviceApi]) {
@@ -1691,7 +1710,7 @@ describeSystem?.('Native typed SystemApi', () => {
     });
     expect(
       await Effect.runPromise(trustedApi.queries.countReservations('all')),
-    ).toEqual(emptyReservations.result);
+    ).toEqual(emptyReservations);
   });
 
   it('binds the customer on a direct-only Service grant without authenticating credentials', async () => {

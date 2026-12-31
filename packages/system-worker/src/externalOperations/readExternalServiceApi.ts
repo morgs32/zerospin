@@ -12,7 +12,7 @@ export function readExternalServiceApi(contractName: string): IServiceApiRead {
       try: async () => {
         const serviceName = service.name;
         const serviceVersion = service.version;
-        const { result } = env.INSTANCE_ROUTER
+        return env.INSTANCE_ROUTER
           ? await env.INSTANCE_ROUTER.readExternalServiceApi(
               contractName,
               alias,
@@ -30,8 +30,6 @@ export function readExternalServiceApi(contractName: string): IServiceApiRead {
                 }),
               )
             ).readReleaseApi(method, input);
-        if (result._tag === 'Failure') throw result.failure;
-        return result.success;
       },
       catch: error =>
         ensureZerospinError({ code: 'service-api-read-failed', error }),

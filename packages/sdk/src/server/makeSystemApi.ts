@@ -26,12 +26,10 @@ import { mapValues } from 'es-toolkit';
 
 import { commandReply, commandRequest } from './directCommand.js';
 
-const QueryReply = Schema.Struct({
-  result: Schema.Union([
-    Schema.Struct({ _tag: Schema.Literal('Success'), success: Schema.Unknown }),
-    Schema.Struct({ _tag: Schema.Literal('Failure'), failure: Schema.Unknown }),
-  ]),
-});
+const QueryReply = Schema.Union([
+  Schema.Struct({ _tag: Schema.Literal('Success'), success: Schema.Unknown }),
+  Schema.Struct({ _tag: Schema.Literal('Failure'), failure: Schema.Unknown }),
+]);
 
 type IQueries<API extends IReleaseApi> = {
   readonly [K in keyof API]: (
@@ -85,7 +83,6 @@ function bindQueries(
             }),
           ),
         ),
-        Effect.map(reply => reply.result),
         Effect.withSpan('SystemApi.queries.' + name),
       ),
   );

@@ -16,8 +16,8 @@ export function releaseApi(
   for (const method of methods) {
     Object.defineProperty(ReleaseApi.prototype, method, {
       async value(input: unknown) {
-        const reply = await repo.readReleaseApi(method, input);
-        return { result: reply.result };
+        // Adopt the Worker RPC thenable before exposing the reply to callers.
+        return await repo.readReleaseApi(method, input);
       },
     });
   }

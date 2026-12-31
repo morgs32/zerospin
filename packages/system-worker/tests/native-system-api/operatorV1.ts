@@ -60,11 +60,13 @@ export const operatorV1 = makeActor({
       } = props;
       if (userId === 'refused') return yield* new ActorAccessDenied();
       if (userId === 'carol') {
-        const allowed = yield* organization('organization').canAccessMailbox({
+        const result = yield* organization('organization').canAccessMailbox({
           mailboxId: 'mailbox',
           userId,
         });
-        if (!allowed) return yield* new ActorAccessDenied();
+        if (result._tag === 'Failure')
+          return yield* Effect.fail(result.failure);
+        if (!result.success) return yield* new ActorAccessDenied();
       }
     }),
   selections: {

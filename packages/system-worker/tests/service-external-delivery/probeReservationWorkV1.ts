@@ -1,4 +1,5 @@
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
+import { ensureZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -25,10 +26,17 @@ export const probeReservationWorkV1 = makeExternalContract({
         probeReservationWorkDefinitionV1.response,
       )(response);
     }
-    return yield* serviceApis.users.findUsername({
+    const result = yield* serviceApis.users.findUsername({
       userId,
       aggregateId: reservationId,
     });
+    if (result._tag === 'Failure') {
+      return yield* ensureZerospinError({
+        code: 'service-api-read-failed',
+        error: result.failure,
+      });
+    }
+    return result.success;
   }),
   continuation: completeReservationProbe,
 });

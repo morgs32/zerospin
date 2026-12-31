@@ -581,15 +581,21 @@ the bindings.
 ## Release API reads
 
 An Aggregate or Service release declares read methods in its `api` map.
-A trusted binding exposes them under `queries`. Each Effect yields the
-authored `IResult`. Transport and input decoding failures fail the Effect.
+A trusted binding exposes them under `queries`. The two release-pinned RPCs
+return the declared `IResult<S, F>` directly: `{ _tag: 'Success', success }` or
+`{ _tag: 'Failure', failure }`. The Effect yields that result without a
+`result` wrapper or `finalizedAt`. Transport, authorization, and RPC decoding
+failures fail the Effect instead of returning a declared `Failure`.
 
 Ordinary reads use the release's current materialization, which can lag
 finalized commands. An Aggregate Actor can
 [bind an Aggregate API by name](/handbook/actors-and-authorization#read-membership-from-another-aggregate)
 on the Actor beside `authorize`. Each method Effect then reads through the provider's
 finalized position captured for that call. That declaration keeps the
-provider release in use while the caller remains executable.
+provider release in use while the caller remains executable. Named Aggregate
+reads in Actor callbacks and named Service reads in external `request`
+callbacks also yield the direct `IResult`, including in `makeSystemHarness`.
+Branch on `_tag` before using the value.
 
 ## Administrative owner reads
 

@@ -42,7 +42,7 @@ import {
   readOwnerReleaseDeclaration,
   readOwnerReleaseIdentity,
 } from './OwnerReleaseWorker.js';
-import { ownerReply } from './ownerReply.js';
+import { ownerReadResult, ownerReply } from './ownerReply.js';
 import { ServiceVersionRepo } from './ServiceVersionRepo/ServiceVersionRepo.js';
 
 export type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
@@ -339,9 +339,7 @@ export function makeServiceReleaseWorker(
       ...[key, ...args]: Parameters<IServiceOperations['readServiceApi']>
     ): ReturnType<IServiceOperations['readServiceApi']> {
       const repo = await this.#getServiceVersionRepo(key);
-      using reply: Awaited<ReturnType<IServiceOperations['readServiceApi']>> &
-        Disposable = await repo.readReleaseApi(...args);
-      return { result: reply.result };
+      return ownerReadResult(repo.readReleaseApi(...args));
     }
 
     async deliverServiceCommands(

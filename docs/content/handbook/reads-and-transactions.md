@@ -30,7 +30,8 @@ narrower server read, expose a [release API method](/reference/sdk#release-api-r
 3. `AggregateVersionRepo.readReleaseApi` or `ServiceVersionRepo.readReleaseApi`
    decodes the method input and runs the authored read against the release’s
    models in a synchronous transaction. The caller receives the authored
-   success or failure. A broken connection fails the Effect.
+   `IResult` directly, without a `result` wrapper or command `finalizedAt`.
+   A broken connection fails the Effect.
 
 Running a read does not drive replay. A caller that needs a finalized provider
 read for access control must use the [named Aggregate API binding](/handbook/actors-and-authorization#read-membership-from-another-aggregate).
