@@ -366,14 +366,15 @@ it('commits an empty import and preserves the active installation across evictio
 });
 
 it('resumes a paged import through 120 and first receives 121 after enrollment', async () => {
+  const initialize = AggregateAgentRepo.prototype.initialize;
+  const background = vi
+    .spyOn(AggregateAgentRepo.prototype, 'initialize')
+    .mockRejectedValue(new Error('hold background installation'));
   // Both retained releases must participate before the root Chain's 64-command window fills.
   const secondOwner = await Effect.runPromise(
     getAggregateVersionRepo({ key: { ...ownerKey, aggregateVersion: 2 } }),
   );
   expect((await secondOwner.awaitStartup()).result).toMatchObject(success);
-  const background = vi
-    .spyOn(AggregateAgentRepo.prototype, 'initialize')
-    .mockRejectedValue(new Error('hold background installation'));
   for (let i = 1; i <= 118; i++) {
     const payload = JSON.stringify({
       ...reservation,
@@ -396,10 +397,9 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
   await expect.poll(ownerTip).toBe(118);
   // An interrupted page leaves no partial schedule. The next read must use the durable cursor.
   await env.BUCKET.put('agent-test/import', 'interrupt');
-  background.mockRestore();
-  await expect(Promise.resolve(agentRepo().initialize())).rejects.toThrow(
-    'Agent import interrupted',
-  );
+  await expect(
+    runInDurableObject(agentRepo(), instance => initialize.call(instance)),
+  ).rejects.toThrow('Agent import interrupted');
   expect(
     await (await env.BUCKET.get('agent-test/interrupted'))?.json(),
   ).toMatchObject({ lastIndex: 64 });
@@ -474,6 +474,7 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
     AggregateAgentRepo.prototype,
     'receiveAgentProjection',
   );
+  background.mockRestore();
   expect((await agentRepo().initialize()).result).toEqual(ready);
   await history.onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(121);
