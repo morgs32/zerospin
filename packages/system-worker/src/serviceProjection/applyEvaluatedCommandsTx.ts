@@ -5,6 +5,7 @@ import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServi
 import * as Effect from 'effect/Effect';
 
 import { serviceCommandResolution } from '../actorVersionHistory/commandResolution.js';
+import { encodePendingResolution } from '../actorVersionHistory/resolutionStorage.js';
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
@@ -38,7 +39,9 @@ export const applyEvaluatedCommandsTx = makeTx(
           yield* serviceProjectionDbConfig.tables.exposedCommandOutbox
             .encodeRow({
               ...output,
-              commandResolution: serviceCommandResolution({ key, command }),
+              ...encodePendingResolution(
+                serviceCommandResolution({ key, command }),
+              ),
             })
             .pipe(Effect.orDie);
         tx.insert(serviceProjectionDbConfig.schema.exposedCommandOutbox)

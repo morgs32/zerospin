@@ -1,6 +1,8 @@
 import { it } from '@effect/vitest';
+import { sql } from 'drizzle-orm';
 import { expect, onTestFinished, vi } from 'vitest';
 
+import { makeNativeNodeDb } from '../src/makeNativeNodeDb.ts';
 import { makeNativeStandaloneSession } from '../src/makeNativeStandaloneSession.ts';
 import * as native from '../src/openNativeSqlite.ts';
 
@@ -42,7 +44,7 @@ const message = { messageId: 'msg_first', body: 'Hello', attachments: [] };
  */
 it('returns committed standalone snapshots and settles an interrupted submit once on reopen', async () => {
   const {
-    files: { replica },
+    files: { node, replica },
   } = await standaloneFiles();
   const first = await makeNativeStandaloneSession(props);
   onTestFinished(first.dispose);
@@ -75,9 +77,32 @@ it('returns committed standalone snapshots and settles an interrupted submit onc
   replica.sqlite3.exec(replica.db, 'DROP TRIGGER interrupt_install');
   await first.dispose();
 
+  const readOutcomes = () =>
+    makeNativeNodeDb(node).all(
+      sql`SELECT aggregateIndex, pushIndex, disposition, result, finalizedAt FROM standaloneCommandOutcomes ORDER BY aggregateIndex`,
+    );
+  const evidence = await readOutcomes();
+  expect(evidence).toMatchObject([
+    {
+      aggregateIndex: 1,
+      pushIndex: 1,
+      disposition: 'Success',
+      result: 'null',
+      finalizedAt: expect.any(Number),
+    },
+    {
+      aggregateIndex: 2,
+      pushIndex: 2,
+      disposition: 'Success',
+      result: 'null',
+      finalizedAt: expect.any(Number),
+    },
+  ]);
+
   // 3 — A retry must leave the next index at three.
   const second = await makeNativeStandaloneSession(props);
   onTestFinished(second.dispose);
+  expect(await readOutcomes()).toStrictEqual(evidence);
   expect(await second.snapshot()).toMatchObject({
     resources: { message: [{ id: 'msg_first', senderUserId: 'user_bob' }] },
   });
@@ -91,6 +116,41 @@ it('returns committed standalone snapshots and settles an interrupted submit onc
       },
     },
   });
+});
+
+it('rolls back the standalone result if its checkpoint cannot commit', async () => {
+  const {
+    files: { node },
+  } = await standaloneFiles();
+  const first = await makeNativeStandaloneSession(props);
+  onTestFinished(first.dispose);
+  const db = makeNativeNodeDb(node);
+  const checkpoint = sql`SELECT aggregateIndex, dispositionChainHash FROM nodeMetadata`;
+  const initial = await db.all(checkpoint);
+  node.sqlite3.exec(
+    node.db,
+    "CREATE TEMP TRIGGER interrupt_final BEFORE UPDATE OF aggregateIndex ON nodeMetadata BEGIN SELECT RAISE(ABORT,'checkpoint'); END",
+  );
+  await expect(
+    first.submit('addTeamMember', { userId: 'user_bob' }),
+  ).rejects.toMatchObject({
+    cause: { message: 'checkpoint' },
+  });
+  expect(await db.all(checkpoint)).toEqual(initial);
+  expect(await db.all(sql`SELECT * FROM standaloneCommandOutcomes`)).toEqual(
+    [],
+  );
+  node.sqlite3.exec(node.db, 'DROP TRIGGER interrupt_final');
+  await first.dispose();
+  const second = await makeNativeStandaloneSession(props);
+  onTestFinished(second.dispose);
+  expect(
+    await db.all(
+      sql`SELECT aggregateIndex, pushIndex, disposition, result FROM standaloneCommandOutcomes`,
+    ),
+  ).toEqual([
+    { aggregateIndex: 1, pushIndex: 1, disposition: 'Success', result: 'null' },
+  ]);
 });
 
 it.each([
@@ -113,6 +173,18 @@ it.each([
     configuration,
     fault:
       "UPDATE commands SET payload = replace(payload, 'user_bob', 'user_eve') WHERE commandName = 'sendMessage' AND pushIndex IS NOT NULL",
+  },
+  {
+    name: 'the previous fixed outcome layout',
+    code: 'node-storage-reset-required',
+    configuration,
+    fault: 'PRAGMA user_version = 24',
+  },
+  {
+    name: 'a missing outcome column despite a current version',
+    code: 'node-storage-upgrade-schema-mismatch',
+    configuration,
+    fault: 'ALTER TABLE standaloneCommandOutcomes DROP COLUMN result',
   },
   {
     name: 'a missing replica index',
@@ -139,7 +211,7 @@ it.each([
   await expect(
     makeNativeStandaloneSession({ ...props, configuration: row.configuration }),
   ).rejects.toMatchObject({ code: row.code });
-  if (row.replicaFault) {
+  if (row.replicaFault || row.code.startsWith('node-storage-')) {
     expect(opened.mock.calls.every(([, options]) => options?.readOnly)).toBe(
       true,
     );

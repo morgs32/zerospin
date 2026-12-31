@@ -183,7 +183,7 @@ it('sends the private resolution only to the issuing Actor projection with its o
     sessionName: command.sessionName,
     pushIndex: command.pushIndex,
     claims: { identity: { userId: 'one' } },
-    failure: null,
+    outcome,
   };
   const members = [
     { key: actorKey, expected: resolution },

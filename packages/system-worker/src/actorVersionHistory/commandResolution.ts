@@ -68,6 +68,6 @@ function originalResolution(props: {
     pushIndex,
     sessionName,
     claims,
-    failure: outcome._tag === 'Failure' ? outcome.failure : null,
+    outcome,
   };
 }

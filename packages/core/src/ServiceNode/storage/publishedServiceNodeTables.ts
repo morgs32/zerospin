@@ -10,7 +10,7 @@ import type { BrowserCommandSchema } from '../../contracts/BrowserCommandSchema.
 import type { ActorDeltaSchema } from '../../models/ActorDeltaSchema.ts';
 import type { IServiceNodeCommand } from '../types.ts';
 
-/** Shipped command tables retained for fixed-schema owners and published-source validation. */
+/** Immutable connected ServiceNode version 23. Validate the source before applying the first migration. */
 export const serviceNodeMetadata = sqliteTable('nodeMetadata', {
   nodeId: text().notNull(),
   sessionKey: text().notNull(),
@@ -44,6 +44,9 @@ export const serviceNodeCommands = sqliteTable(
   table => [
     uniqueIndex('commands_session_submission')
       .on(table.sessionId, table.sessionIndex)
+      .where(isNotNull(table.pushIndex)),
+    uniqueIndex('commands_original_id')
+      .on(table.id)
       .where(isNotNull(table.pushIndex)),
     uniqueIndex('commands_final_id')
       .on(table.id)

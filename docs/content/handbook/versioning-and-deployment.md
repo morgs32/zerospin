@@ -271,8 +271,9 @@ physical storage before committing. A refusal leaves the incumbent deployment
 and its storage usable.
 [Deployment storage preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout)
 
-Standalone Aggregate storage uses a fixed schema. Version 24 stores the flat
-command outcome in `standaloneCommandOutcomes`. Opening version 23 fails
+Standalone Aggregate storage uses a fixed schema. Version 25 stores
+`disposition`, the JSON payload in `result` and the finalization time in
+milliseconds in `standaloneCommandOutcomes`. Opening version 24 fails
 with `node-storage-reset-required` and leaves the original data intact.
 There is no migration between these versions. [Standalone storage](/reference/browser#worker-entry-and-storage)
 

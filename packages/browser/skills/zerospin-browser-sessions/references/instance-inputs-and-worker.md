@@ -84,8 +84,8 @@ requires a reset; it discards that partition's standalone data and retained
 history.
 
 A standalone definition must include both models of every `modelRef`.
-The fixed schema requires version 24 for `standaloneCommandOutcomes`.
-Opening version 23 reports `node-storage-reset-required` without changing
+The fixed schema requires version 25 for `standaloneCommandOutcomes`.
+Opening version 24 reports `node-storage-reset-required` without changing
 the stored rows or originals. There is no migration. A missing foreign key
 also blocks opening. Neither `discardUnrestorable` nor `reset()` upgrades
 the schema.

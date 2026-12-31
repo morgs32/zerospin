@@ -56,7 +56,11 @@ describe('Actor version Archives', () => {
     pushIndex: 1,
     nodeId: 'phone',
     sessionName: 'web',
-    failure: null,
+    outcome: {
+      _tag: 'Success' as const,
+      success: { order: 17 },
+      finalizedAt: new Date(123),
+    },
   };
 
   it.effect(

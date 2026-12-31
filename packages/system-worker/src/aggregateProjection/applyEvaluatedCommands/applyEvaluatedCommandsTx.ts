@@ -10,6 +10,7 @@ import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { aggregateCommandResolution } from '../../actorVersionHistory/commandResolution.js';
+import { encodePendingResolution } from '../../actorVersionHistory/resolutionStorage.js';
 import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
 import {
   advanceDispositionChainHash,
@@ -143,10 +144,12 @@ export const applyEvaluatedCommandsTx = makeTx(
         id,
         commandName,
         delta,
-        commandResolution: aggregateCommandResolution({
-          key,
-          command: evaluatedCommand,
-        }),
+        ...encodePendingResolution(
+          aggregateCommandResolution({
+            key,
+            command: evaluatedCommand,
+          }),
+        ),
       })
       .pipe(Effect.orDie);
     tx.insert(schema.exposedCommandOutbox).values(row).run();

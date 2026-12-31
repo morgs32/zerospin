@@ -6,6 +6,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
+import { encodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import { applyNodeResourceDeltaTx } from '../Node/applyNodeResourceDeltaTx.ts';
 import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
@@ -17,6 +18,7 @@ import { hasServiceNodeCheckpoint } from './hasServiceNodeCheckpoint.ts';
 import { readServiceNodeIndexes } from './readServiceNodeIndexes.ts';
 import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
 import {
+  readServiceExecution,
   readServiceFinalCommand,
   readServiceNodeCommand,
 } from './readServiceNodeRecord.ts';
@@ -52,7 +54,7 @@ export async function retainServiceFinalTx(props: {
   } = props;
   const serviceNodeMetadata = nodeTables.metadata;
   const serviceNodeCommands = nodeTables.commands;
-  const { pushIndex, ...command } = Schema.decodeUnknownSync(
+  const { pushIndex, outcome, ...command } = Schema.decodeUnknownSync(
     Schema.toType(ServiceExposedCommandSchema),
     { onExcessProperty: 'error' },
   )(inputCommand);
@@ -83,13 +85,39 @@ export async function retainServiceFinalTx(props: {
     )
     .limit(1);
   if (
-    (pushIndex !== undefined && !row) ||
+    (pushIndex === undefined) !== (outcome === undefined) ||
+    (row !== undefined) !== (pushIndex !== undefined) ||
+    !isEqual(
+      command.failure,
+      outcome?._tag === 'Failure' ? outcome.failure : null,
+    ) ||
     (row &&
       (row.failure !== null ||
         row.commandName !== command.commandName ||
         (row.id !== null && row.id !== command.id)))
   ) {
     throw makeZerospinError('node-outcome-conflict');
+  }
+  // Keep the original evidence through a selected-view repair. A late replay
+  // may restore the selected row, but cannot replace a committed result.
+  if (row && outcome) {
+    const retained = readServiceExecution(row);
+    if (retained === null) {
+      await db
+        .update(serviceNodeCommands)
+        .set({
+          executedServiceIndex: command.serviceIndex,
+          executedDispositionChainHash: command.dispositionChainHash,
+          ...encodeCommandOutcomeColumns(outcome),
+        })
+        .where(eq(serviceNodeCommands.nodeIndex, row.nodeIndex));
+    } else if (
+      row.executedServiceIndex !== command.serviceIndex ||
+      row.executedDispositionChainHash !== command.dispositionChainHash ||
+      !isEqual(retained, outcome)
+    ) {
+      throw makeZerospinError('node-outcome-conflict');
+    }
   }
   const binding = row?.id === null;
   if (binding) {

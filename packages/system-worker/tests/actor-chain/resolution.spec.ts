@@ -57,13 +57,17 @@ describe('Original Session resolution ownership', () => {
         };
         expect(
           serviceCommandResolution({ key: service, command: mail }),
-        ).toEqual({ ...recipient, claims: { identity }, failure: null });
+        ).toEqual({
+          ...recipient,
+          claims: { identity },
+          outcome: session.outcome,
+        });
         expect(
           aggregateCommandResolution({ key: aggregate, command: team }),
         ).toEqual({
           ...recipient,
           claims: { identity, aggregateId: 'red' },
-          failure: null,
+          outcome: session.outcome,
         });
         const failure = {
           _tag: 'ZerospinError',
@@ -82,7 +86,7 @@ describe('Original Session resolution ownership', () => {
             key: service,
             command: { ...mail, outcome },
           }),
-        ).toEqual({ ...recipient, claims: { identity }, failure });
+        ).toEqual({ ...recipient, claims: { identity }, outcome });
         expect(
           aggregateCommandResolution({
             key: aggregate,
@@ -91,7 +95,7 @@ describe('Original Session resolution ownership', () => {
         ).toEqual({
           ...recipient,
           claims: { identity, aggregateId: 'red' },
-          failure,
+          outcome,
         });
         expect(
           serviceCommandResolution({

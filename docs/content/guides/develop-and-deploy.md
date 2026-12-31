@@ -266,7 +266,7 @@ admitted child. Delivery checks the parent command ID against the retained
 source before appending the child with its own ID and position.
 
 The SystemWorker requires the fixed layout
-`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1`. For a
+`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2`. For a
 retained catalog on the preceding layout, `SystemRepo` reports
 `system-worker-storage-layout-incompatible` before activation. This check also
 covers a retained release that can still open its first Chain. Verify the
@@ -280,6 +280,12 @@ Keep the serving Worker and its storage intact on rejection. The cutover
 requires empty affected fixed storage. A reset requires explicit authorization.
 
 ### Check Actor and Agent storage
+
+Both Actor projection outboxes store the recipient separately from
+`disposition`, the JSON payload in `result` and the millisecond timestamp
+in `finalizedAt`. Actor Chains and their Archives retain these three columns
+in `commandResolutions`. A selected row without a private resolution has no
+recipient or outcome. Preflight checks these physical layouts before activation.
 
 Check the retained Actor declarations for publisher opt-in and each subscription
 key against the publishing Actor’s name. Check that each consuming release uses
@@ -317,9 +323,9 @@ pending deliveries and retained release history. Reject older layouts before
 an owner opens its first Chain. Native Systems check SQLite `user_version`
 on the System catalog. Version 1 identifies the current outcome format.
 
-Standalone Aggregate storage requires fixed schema version 24. The
-`standaloneCommandOutcomes` table stores the flat outcome as JSON. Opening
-version 23 reports `node-storage-reset-required` and preserves the stored
+Standalone Aggregate storage requires fixed schema version 25. The
+`standaloneCommandOutcomes` table requires `disposition`, `result` and
+`finalizedAt` together for every completed execution. Opening version 24 reports `node-storage-reset-required` and preserves the stored
 commands. There is no migration. Use empty affected Standalone storage and
 obtain separate approval for any reset. Connected Node storage follows
 the [browser upgrade policy](/reference/browser#connected-browser-storage-upgrades).

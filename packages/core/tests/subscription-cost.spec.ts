@@ -650,12 +650,22 @@ describe('Subscription cost', () => {
               ...firstFinal,
               delta: draftDelta(createdAt, createdAt, 'A'),
               serviceIndex: 2,
+              outcome: {
+                _tag: 'Success',
+                success: null,
+                finalizedAt: createdAt,
+              },
             });
             phases.push(record(await stream.next()));
             await node.receiveCommand({
               ...secondFinal,
               delta: draftDelta(createdAt, updatedAt, 'B!'),
               serviceIndex: 3,
+              outcome: {
+                _tag: 'Success',
+                success: null,
+                finalizedAt: updatedAt,
+              },
             });
             phases.push(record(await stream.next()));
           });

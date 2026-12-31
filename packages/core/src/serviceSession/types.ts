@@ -9,6 +9,7 @@ import type { INodeState } from '../aggregateSession/NodeState.ts';
 import type { ISessionId } from '../aggregateSession/types.ts';
 import type { ICommandHistorySession } from '../commandHistory/types.ts';
 import type { IBrowserCommand } from '../contracts/BrowserCommandSchema.ts';
+import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IFailure } from '../contracts/failureCodec.ts';
 import type {
   IInferContractResult,
@@ -76,6 +77,7 @@ export type IServiceSessionSqliteDb<
 > = ISqliteDrizzleDb<IDbConfig<IServiceSessionSchema<MODELS>, RELATIONS>>;
 export type IServiceExposedCommand = IBrowserCommand &
   Readonly<{
+    outcome?: ICommandOutcome;
     serviceIndex: number;
     dispositionChainHash: string;
   }>;

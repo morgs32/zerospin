@@ -6,6 +6,7 @@ import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { actorCommandHistoryDbConfig } from '../actorCommandHistory/actorCommandHistoryDbConfig.js';
+import { commandOutcomeShape } from '../commandOutcomeStorage.js';
 
 const version = {
   ownerVersion: primitives.integer(),
@@ -44,10 +45,7 @@ export const commandResolutions = makeTable({
     pushIndex: primitives.integer(),
     sessionName: primitives.text(),
     claims: primitives.json({ schema: CommandResolutionSchema.fields.claims }),
-    failure: primitives.json({
-      schema: CommandResolutionSchema.fields.failure,
-      nullable: true,
-    }),
+    ...commandOutcomeShape,
   },
   indexes: [
     {
