@@ -94,10 +94,15 @@ const chainRegistration = () => ({
   release,
   status: 'active',
 });
-const readCommand = async (serviceIndex: number) =>
-  Effect.runPromise(
+const readCommand = async (serviceIndex: number) => {
+  const command = await Effect.runPromise(
     readRpcEnvelope(await source().getServiceCommand({ serviceIndex })),
   );
+  if (command?.origin === 'subscription') {
+    expect.fail('Expected a Service original');
+  }
+  return command;
+};
 const readFrozenInput = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({ payload: Schema.Json, outcome: ExternalOutcomeSchema }),
@@ -1250,8 +1255,9 @@ it('retries the frozen input against published history after reservations@1 reti
     operationIndex,
     ...command
   } = child;
-  if (parent.result._tag !== 'Success')
+  if (parent.result._tag !== 'Success') {
     expect.fail('Missing parent assignment');
+  }
   const position = {
     parentCommandId: parent.result.success.id,
     operationIndex,
@@ -1804,8 +1810,9 @@ testPinnedReleases(
             await olderHistory.getEvaluatedCommand({ serviceIndex }),
           ),
         );
-        if (!previous || !replay)
+        if (!previous || !replay) {
           expect.fail('Expected both positions on the receiving release');
+        }
         return { previous, replay };
       }, window);
       expect(replay).toMatchObject({

@@ -68,7 +68,10 @@ export const finalizeCommand = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-command-owner-mismatch');
   }
-  if (command.aggregateVersion !== key.aggregateVersion) {
+  if (
+    command.origin === 'subscription' ||
+    command.aggregateVersion !== key.aggregateVersion
+  ) {
     return yield* makeZerospinError('aggregate-original-version-mismatch');
   }
   if (
@@ -132,8 +135,9 @@ export const finalizeCommand = Effect.fn(
     Effect.gen(function* () {
       const { aggregateIndex } = readAggregateMaterializationHead(db);
       if (command.aggregateIndex <= aggregateIndex) return;
-      if (Exit.isFailure(catchup))
+      if (Exit.isFailure(catchup)) {
         return yield* Effect.failCause(catchup.cause);
+      }
       if (command.aggregateIndex !== aggregateIndex + 1) {
         return yield* makeZerospinError('aggregate-execution-gap');
       }

@@ -5,8 +5,9 @@ import * as Schema from 'effect/Schema';
 import { mapValues, pick } from 'es-toolkit';
 
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
+import type { AdmittedServiceCommandSchema } from '../contracts/CommandSchema.ts';
 import { prepareBoundReplayAppliedOperation } from '../contracts/prepareReplayAppliedOperation.ts';
-import type { IEncodedOperation, IServiceCommand } from '../contracts/types.ts';
+import type { IEncodedOperation } from '../contracts/types.ts';
 import { makeDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IDb, ITx } from '../drizzle/types.ts';
 import type { IEncodedResourceShape, IRef } from '../models/types.ts';
@@ -37,7 +38,7 @@ type IProjectedResource = Pick<
 type IModelOutput = Omit<IEncodedOperation, 'commandId'>;
 type IAgentEvaluation = IAgentCheckpoint &
   Readonly<{
-    origin?: IServiceCommand['origin'];
+    origin?: (typeof AdmittedServiceCommandSchema.Type)['origin'];
     outcome: ICommandOutcome;
     operations: readonly (
       | IModelOutput

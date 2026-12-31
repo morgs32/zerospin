@@ -3,6 +3,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
+import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
@@ -13,7 +14,7 @@ export const validateCommandIdentity = Effect.fn(
   'ServiceVersionRepo.validateCommandIdentity',
 )(function* (
   admittedCommand: IServiceCommandOccurrence | undefined,
-  retained: IServiceCommandOccurrence,
+  retained: IServiceCommandOccurrence | IEvaluatedServiceCommand,
   key: {
     systemId: string;
     serviceName: string;
@@ -44,23 +45,21 @@ export const validateCommandIdentity = Effect.fn(
     Schema.toType(AdmittedServiceCommandSchema),
     { onExcessProperty: 'error' },
   );
-  const {
-    outcome: originalOutcome,
-    actorAccess: originalAccess,
-    ...original
-  } = yield* decode(input).pipe(
+  const originalRow = yield* decode(input).pipe(
     mapParseError({
       code: 'service-command-identity-invalid',
       prefix: 'Invalid admitted command',
     }),
   );
-  const {
-    outcome: deliveredOutcome,
-    actorAccess: deliveredAccess,
-    ...delivered
-  } = yield* decode(
+  const deliveredRow = yield* decode(
     'operations' in retained && 'dispositionChainHash' in retained
-      ? Struct.omit(retained, ['operations', 'dispositionChainHash'])
+      ? retained.origin === 'subscription'
+        ? Struct.omit(retained, [
+            'operations',
+            'dispositionChainHash',
+            'outcome',
+          ])
+        : Struct.omit(retained, ['operations', 'dispositionChainHash'])
       : retained,
   ).pipe(
     mapParseError({
@@ -68,6 +67,25 @@ export const validateCommandIdentity = Effect.fn(
       prefix: 'Invalid delivered occurrence',
     }),
   );
+  if (
+    originalRow.origin === 'subscription' ||
+    deliveredRow.origin === 'subscription'
+  ) {
+    if (!isEqual(originalRow, deliveredRow)) {
+      return yield* makeZerospinError('service-command-identity-mismatch');
+    }
+    return;
+  }
+  const {
+    outcome: originalOutcome,
+    actorAccess: originalAccess,
+    ...original
+  } = originalRow;
+  const {
+    outcome: deliveredOutcome,
+    actorAccess: deliveredAccess,
+    ...delivered
+  } = deliveredRow;
   if (!isEqual(original, delivered)) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }

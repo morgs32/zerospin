@@ -782,8 +782,9 @@ it('recovers the committed Aggregate command after eviction while its Archive is
     const catalog = await env.SYSTEM_REPO.getByName('system').getRepoTableRows({
       tableName: 'repos',
     });
-    if (catalog.result._tag === 'Failure')
+    if (catalog.result._tag === 'Failure') {
       expect.fail(catalog.result.failure.message);
+    }
     return {
       catalog: catalog.result.success,
       state: await runInDurableObject(repo, ({ db, schema }) => ({
@@ -919,7 +920,11 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   // Finalization can finish before the first attempt reaches the Archive.
   const original = (await source.getAggregateCommand({ aggregateIndex: 1 }))
     .result;
-  if (original._tag === 'Failure' || !original.success?.outcome) {
+  if (
+    original._tag === 'Failure' ||
+    original.success?.origin !== 'operation' ||
+    !original.success.outcome
+  ) {
     expect.fail('Expected the finalized Aggregate command');
   }
   expect(original.success.outcome).toEqual({

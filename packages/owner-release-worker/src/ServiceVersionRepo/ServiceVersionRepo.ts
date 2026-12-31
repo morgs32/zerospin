@@ -418,7 +418,8 @@ export class ServiceVersionRepo
         );
         if (
           request.command &&
-          (request.command.serviceIndex !== request.serviceIndex ||
+          (request.command.origin === 'subscription' ||
+            request.command.serviceIndex !== request.serviceIndex ||
             request.command.serviceVersion !== this.key.serviceVersion ||
             request.command.outcome === null)
         ) {

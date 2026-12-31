@@ -42,7 +42,7 @@ export type IPreparedAggregateReplayPayload =
 export const resolveAggregateExecution = makeFn(
   'AggregateVersionRepo.resolveAggregateExecution',
 )(function* (
-  command: IAdmittedAggregateCommand,
+  command: Exclude<IAdmittedAggregateCommand, { origin: 'subscription' }>,
   executionAggregateRelease: IAnyAggregateRelease,
   preparedReplayPayload?: IPreparedAggregateReplayPayload,
   originalActorClaims?: Readonly<Record<string, unknown>>,

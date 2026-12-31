@@ -19,8 +19,8 @@ import { organizationSession } from './selection/organizationSession.ts';
 import { organization } from './selection/organizationV1.ts';
 import { users } from './selection/profileServiceV1.ts';
 import {
-  definition as profileDefinition,
   profile as fullProfile,
+  definition as profileDefinition,
 } from './selection/profileV1.ts';
 import { uniqueProfileV1 } from './selection/uniqueProfileV1.ts';
 import { profileSpec, type profileSystem } from './selectionFixtures.ts';
@@ -159,15 +159,17 @@ describe('Service selection subscriptions', () => {
         serviceName: 'users',
         serviceVersion: 1,
       }),
-    ).toEqual([
-      {
-        caller: 'memberProfilePublisher',
-        binding: 'command',
-        release: { aggregateName: 'organization', aggregateVersion: 1 },
-        contractName: 'importSelection_memberProfilePublisher',
-        contractVersion: 1,
-      },
-    ]);
+    ).toEqual(
+      ['startSubscription', 'applySubscriptionDelta', 'endSubscription'].map(
+        contractName => ({
+          caller: 'memberProfilePublisher',
+          binding: 'command',
+          release: { aggregateName: 'organization', aggregateVersion: 1 },
+          contractName,
+          contractVersion: 1,
+        }),
+      ),
+    );
   });
 
   it('opts in on Service Actor upgrade and preserves the exposed declaration through Aggregate upgrades', () => {
@@ -189,12 +191,8 @@ describe('Service selection subscriptions', () => {
       },
     });
     const next = server.upgradeAggregate({ branchFrom: first, version: 2 });
-    expect(makeAggregateSpec(first).contracts).toEqual({
-      importSelection_memberProfilePublisher: 1,
-    });
-    expect(makeAggregateSpec(next).contracts).toEqual({
-      importSelection_memberProfilePublisher: 1,
-    });
+    expect(makeAggregateSpec(first).contracts).toEqual({});
+    expect(makeAggregateSpec(next).contracts).toEqual({});
     expect(next.contracts).toEqual({});
     expect(makeAggregateSpec(next).trustedContracts).toEqual({});
     expect(next.models).toEqual({});

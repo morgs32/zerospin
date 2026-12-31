@@ -125,7 +125,11 @@ export const awaitInvocationDelivery = Effect.fn(
 /** A concurrent admission may already have been compacted into published release history. */
 export const findPublishedExternalCommand = Effect.fn(
   'findPublishedExternalCommand',
-)(function* <C extends typeof CommandSchema.Type, E, R>(
+)(function* <
+  C extends typeof CommandSchema.Type | { origin: 'subscription' },
+  E,
+  R,
+>(
   operationIndex: number,
   parentIndex: number,
   compactedThroughIndex: number,

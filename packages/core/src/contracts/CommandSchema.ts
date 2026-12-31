@@ -6,9 +6,12 @@ import * as Tuple from 'effect/Tuple';
 
 import { ActorAccessSchema } from '../actor/ActorAccessSchema.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
-import { SelectionPositionSchema } from '../models/selectionInput.ts';
 
 import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
+import {
+  AdmittedAggregateSubscriptionCommandSchema,
+  AdmittedServiceSubscriptionCommandSchema,
+} from './subscriptionCommand.ts';
 import type {
   IAggregateCommand,
   IAggregateSessionSubmissionInput,
@@ -91,11 +94,6 @@ const RecordedDestinationSchema = Schema.Struct({
   source: Schema.NonEmptyString,
   ...operationPosition,
 });
-const SelectionCommandSchema = Schema.Struct({
-  ...commandFields,
-  origin: Schema.Literal('subscription'),
-  sourceIndex: SelectionPositionSchema,
-});
 export const AgentCommandSchema = Schema.Struct({
   ...commandFields,
   origin: Schema.Literal('scheduled'),
@@ -125,7 +123,6 @@ export const CommandSchema = Schema.Union([
   DirectActorCommandSchema,
   TrustedCommandSchema,
   RecordedDestinationSchema,
-  SelectionCommandSchema,
   AgentCommandSchema,
   CommandContinuationSchema,
   ExternalContinuationSchema,
@@ -277,18 +274,28 @@ const admittedResults = {
   outcome: Schema.NullOr(CommandOutcomeSchema),
 };
 export const serviceContinuationPosition = Schema.makeFilter(
-  (command: typeof CommandSchema.Type & { serviceIndex: number }) =>
+  (
+    command: (
+      | typeof CommandSchema.Type
+      | typeof AdmittedServiceSubscriptionCommandSchema.Type
+    ) & { serviceIndex: number },
+  ) =>
     command.origin !== 'continuation' ||
     command.sourceIndex < command.serviceIndex ||
     'A Service continuation must follow the command that emitted its operation',
 );
 export const aggregateContinuationPosition = Schema.makeFilter(
-  (command: typeof CommandSchema.Type & { aggregateIndex: number }) =>
+  (
+    command: (
+      | typeof CommandSchema.Type
+      | typeof AdmittedAggregateSubscriptionCommandSchema.Type
+    ) & { aggregateIndex: number },
+  ) =>
     command.origin !== 'continuation' ||
     command.sourceIndex < command.aggregateIndex ||
     'An Aggregate continuation must follow the command that emitted its operation',
 );
-export const AdmittedServiceCommandSchema =
+export const AdmittedServiceOriginalSchema =
   EncodedServiceCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
@@ -297,7 +304,20 @@ export const AdmittedServiceCommandSchema =
       }),
     ),
   ).check(serviceContinuationPosition);
-export const AdmittedAggregateCommandSchema =
+export const AdmittedServiceCommandSchema = Schema.Union([
+  ...AdmittedServiceOriginalSchema.members,
+  ...AdmittedServiceSubscriptionCommandSchema.members,
+]).check(
+  serviceContinuationPosition,
+  Schema.makeFilter(
+    command =>
+      command.origin !== 'subscription' ||
+      Schema.is(Schema.toType(AdmittedServiceSubscriptionCommandSchema))(
+        command,
+      ),
+  ),
+);
+export const AdmittedAggregateOriginalSchema =
   EncodedAggregateCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
@@ -306,6 +326,19 @@ export const AdmittedAggregateCommandSchema =
       }),
     ),
   ).check(aggregateContinuationPosition);
+export const AdmittedAggregateCommandSchema = Schema.Union([
+  ...AdmittedAggregateOriginalSchema.members,
+  ...AdmittedAggregateSubscriptionCommandSchema.members,
+]).check(
+  aggregateContinuationPosition,
+  Schema.makeFilter(
+    command =>
+      command.origin !== 'subscription' ||
+      Schema.is(Schema.toType(AdmittedAggregateSubscriptionCommandSchema))(
+        command,
+      ),
+  ),
+);
 const disposition = {
   dispositionChainHash: Schema.NullOr(LowercaseSha256Schema),
 };

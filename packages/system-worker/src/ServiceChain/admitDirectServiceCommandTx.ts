@@ -25,5 +25,6 @@ export const admitDirectServiceCommandTx = makeTx(
   if (command.serviceName !== key.serviceName) {
     return yield* makeZerospinError('service-command-scope-mismatch');
   }
-  return yield* appendServiceCommand(tx, command);
+  const { id, serviceIndex } = yield* appendServiceCommand(tx, command);
+  return { ...command, id, serviceIndex };
 });

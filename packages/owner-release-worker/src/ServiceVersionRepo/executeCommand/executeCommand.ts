@@ -83,7 +83,10 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     if (command.serviceName !== key.serviceName) {
       return yield* makeZerospinError('service-command-owner-mismatch');
     }
-    if (command.serviceVersion !== key.serviceVersion) {
+    if (
+      command.origin === 'subscription' ||
+      command.serviceVersion !== key.serviceVersion
+    ) {
       return yield* makeZerospinError('service-original-version-mismatch');
     }
     if (
@@ -146,8 +149,9 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
       Effect.gen(function* () {
         const { serviceIndex } = readServiceMaterializationHead(db);
         if (command.serviceIndex <= serviceIndex) return;
-        if (Exit.isFailure(catchup))
+        if (Exit.isFailure(catchup)) {
           return yield* Effect.failCause(catchup.cause);
+        }
         if (command.serviceIndex !== serviceIndex + 1) {
           return yield* makeZerospinError('service-execution-gap');
         }

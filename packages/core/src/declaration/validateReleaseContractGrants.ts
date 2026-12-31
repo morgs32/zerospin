@@ -2,7 +2,7 @@ import { mapValues } from 'es-toolkit';
 
 import { isOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
-import { isSelectionCommand } from '../models/selectionInput.ts';
+import { isPrivateSubscriptionCommandName } from '../models/selectionInput.ts';
 
 import {
   includesContractVersion,
@@ -41,7 +41,7 @@ export function validateReleaseContractGrants(
     }
   }
   for (const name of Object.keys(release.scheduled)) {
-    if (isSelectionCommand(name)) {
+    if (isPrivateSubscriptionCommandName(name)) {
       throw new Error(`Subscription reserves command ${name}`);
     }
   }

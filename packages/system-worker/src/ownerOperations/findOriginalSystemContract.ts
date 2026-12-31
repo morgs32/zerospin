@@ -7,7 +7,7 @@ import type { IExecutionDeclarations } from '@zerospin/core/declaration/executio
 type IReleaseCommand = Exclude<
   Extract<
     IAggregateCommand | IServiceCommand,
-    { origin: 'direct' | 'operation' | 'subscription' }
+    { origin: 'direct' | 'operation' }
   >,
   { actorName: string }
 >;
@@ -19,7 +19,6 @@ export function usesReleaseGrant(
 ): command is IReleaseCommand {
   return (
     command.origin === 'operation' ||
-    command.origin === 'subscription' ||
     (command.origin === 'direct' && !('actorName' in command))
   );
 }
@@ -29,10 +28,7 @@ export function findOriginalSystemContract(
   release: IExecutionDeclarations | undefined,
   command: IReleaseCommand,
 ) {
-  const { origin, commandName, contractVersion } = command;
-  const contract =
-    origin === 'subscription'
-      ? release?.selectionContracts[commandName]
-      : release?.contracts[commandName];
+  const { commandName, contractVersion } = command;
+  const contract = release?.contracts[commandName];
   return contract?.version === contractVersion ? contract : undefined;
 }

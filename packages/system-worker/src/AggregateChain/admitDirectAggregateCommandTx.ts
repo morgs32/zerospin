@@ -28,5 +28,6 @@ export const admitDirectAggregateCommandTx = makeTx(
   }
   yield* prepareAggregateAdmission(tx, command, props.systemSpec);
 
-  return yield* appendAggregateCommand(tx, command);
+  const { id, aggregateIndex } = yield* appendAggregateCommand(tx, command);
+  return { ...command, id, aggregateIndex };
 });

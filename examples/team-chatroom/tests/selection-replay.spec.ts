@@ -29,7 +29,10 @@ import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelec
 import { ServiceChains } from '../../../packages/system-worker/src/repoServices/ServiceChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
-import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
+import {
+  admitAggregateSelection,
+  admitAggregateSelectionBatch,
+} from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { readReplayCommandsPage } from '../../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import type { IServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/types.ts';
@@ -49,10 +52,8 @@ import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
-import { evaluateAggregateSelectionBatch } from './selection/evaluateAggregateSelection.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
-import { selectionExecution } from './selection/selectionExecution.ts';
 import { usersV2 } from './selection/usersV2.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -341,7 +342,7 @@ describe('Invitation selection during replay', () => {
           },
         });
 
-        // Users reaches 2, but Search still needs the failed delta and its successor.
+        // Users reaches 2. A full Search Chain still needs both deltas.
         const offered: number[][] = [];
         const queue = makeSelectionFanoutQueue({
           db,
@@ -350,7 +351,7 @@ describe('Invitation selection during replay', () => {
             if (binding.serviceName === 'search') {
               offered.push(inputs.map(input => input.sourceIndex));
               if (inputs[0]!.sourceIndex === 1) {
-                return Effect.fail({ code: 'selection-outcome-failed' });
+                return Effect.fail({ code: 'service-admission-backlog-full' });
               }
             }
             return Effect.succeed(admittedAssignments({ binding, inputs }));
@@ -358,14 +359,14 @@ describe('Invitation selection during replay', () => {
         });
         const failed = yield* Effect.exit(queue.catchup(search));
         expect(Exit.findErrorOption(failed)).toMatchObject({
-          value: { code: 'selection-outcome-failed' },
+          value: { code: 'service-admission-backlog-full' },
         });
         expect(yield* queue.catchup(binding)).toBe(2);
         const [subscriber] = queue.due();
         assert.isDefined(subscriber);
         const retry = yield* Effect.exit(queue.deliver(subscriber));
         expect(Exit.findErrorOption(retry)).toMatchObject({
-          value: { code: 'selection-outcome-failed' },
+          value: { code: 'service-admission-backlog-full' },
         });
         expect(offered).toEqual([[0], [1, 2], [1, 2]]);
         expect(
@@ -509,44 +510,45 @@ describe('Search directory replay after repinning Team', () => {
 
         // Both Search releases follow every finalized ServiceChain position.
         const rows: IServiceCommandOccurrence[] = [];
-        for (const [owner, peer, inputs, currentOffers] of [
-          [earlier, current, baseline(5, [original, kept, omitted]), []],
-          [current, earlier, baseline(9, replacement), replacement],
-          [earlier, current, delayed, replacement],
+        for (const [owner, inputs, currentOffers] of [
+          [earlier, baseline(5, [original, kept, omitted]), []],
+          [current, baseline(9, replacement), replacement],
+          [earlier, delayed, replacement],
         ] as const) {
-          const { source, binding, repo, serviceRelease } = owner;
-          const { executeCommandOutbox } = selectionExecution({
-            db,
-            key,
-            repo,
-            serviceRelease,
-            managedRuntime,
-          });
-          yield* evaluateAggregateSelectionBatch({
+          const { source, binding } = owner;
+          const assigned = yield* admitAggregateSelectionBatch({
             ...chain,
-            executeCommandOutbox,
             delivery: { binding, source, inputs },
           });
+          expect(assigned.map(row => row.destinationIndex)).toEqual(
+            inputs.map((_, index) => rows.length + index + 1),
+          );
           const page = yield* readReplayCommandsPage(db, key, {
             afterIndex: rows.length,
           });
           const admitted = page.rows.map(({ row }) => row);
           expect(admitted).toHaveLength(inputs.length);
           rows.push(...admitted);
-          yield* replayCommands({
-            ...replay,
-            db: peer.repo,
-            key: peer.key,
-            rows: admitted,
-          });
+          for (const release of [current, earlier]) {
+            yield* replayCommands({
+              ...replay,
+              db: release.repo,
+              key: release.key,
+              rows: admitted,
+            });
+          }
           expect(yield* readOffers(current.repo)).toEqual(
             currentOffers.map(resource => ({ aggregateId: 'red', resource })),
           );
         }
 
         // Each ServiceVersionChain retains its own evaluation of those inputs.
-        expect(rows.map(row => row.serviceVersion)).toEqual([1, 2, 1, 1]);
-        for (const { key, repo } of [earlier, current]) {
+        expect(
+          rows.map(
+            row => row.origin === 'subscription' && row.publisherVersion,
+          ),
+        ).toEqual([2, 3, 2, 2]);
+        for (const { key, repo, source } of [earlier, current]) {
           const history = [];
           for (const command of rows) {
             const evaluated = yield* readEvaluatedCommand({
@@ -555,15 +557,16 @@ describe('Search directory replay after repinning Team', () => {
               serviceIndex: command.serviceIndex,
               command,
             });
-            if (command.serviceVersion !== key.serviceVersion) {
-              expect(evaluated).toMatchObject({
-                operations: [],
-                outcome: {
-                  _tag: 'Failure',
-                  finalizedAt: command.outcome?.finalizedAt,
-                  failure: { code: 'service-contract-unsupported' },
-                },
-              });
+            assert(command.origin === 'subscription');
+            expect(command).not.toHaveProperty('serviceVersion');
+            expect(command).not.toHaveProperty('outcome');
+            expect(evaluated.outcome).toEqual({
+              _tag: 'Success',
+              success: null,
+              finalizedAt: command.admittedAt,
+            });
+            if (command.publisherVersion !== source.aggregateVersion) {
+              expect(evaluated.operations).toEqual([]);
             }
             history.push(evaluated);
           }

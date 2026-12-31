@@ -9,14 +9,14 @@ import type {
 } from '../declaration/subscriptions.ts';
 
 import {
-  bindAggregateSelection,
-  bindServiceSelection,
-  selectionModelProgram,
-} from './makeSelectionContract.ts';
-import {
   aggregatePublisherSubscriptionPayloadShapes,
   servicePublisherSubscriptionPayloadShapes,
 } from './selectionInput.ts';
+import {
+  bindAggregateSelection,
+  bindServiceSelection,
+  selectionModelProgram,
+} from './selectionModelProgram.ts';
 import type { IAnyModels } from './types.ts';
 
 export function makeServicePublisherSubscriptionContracts(

@@ -523,7 +523,11 @@ export class ServiceChain
     > =>
       Effect.gen({ self: this }, function* () {
         const row = rows[0];
-        if (rows.length !== 1 || row === undefined) {
+        if (
+          rows.length !== 1 ||
+          row === undefined ||
+          row.origin === 'subscription'
+        ) {
           return yield* makeZerospinError('service-original-delivery-invalid');
         }
         return yield* this.#getOriginalCommandReceiver({

@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { assert, describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import type { IDb } from '@zerospin/core/drizzle/types';
@@ -278,6 +278,7 @@ describe('Aggregate original execution', () => {
           key,
           aggregateIndex: 2,
         }))!;
+        assert(later.origin !== 'subscription');
         const direct = chain.transaction(tx =>
           Effect.runSync(
             appendAggregateCommand(tx, { ...input, origin: 'direct', claims }),
@@ -398,8 +399,9 @@ describe('Aggregate original execution', () => {
             commitWithRecovery: () => Effect.interrupt,
           }),
         );
-        if (interrupted._tag === 'Success')
+        if (interrupted._tag === 'Success') {
           expect.fail('Expected an interrupted commit');
+        }
         expect(Cause.hasInterruptsOnly(interrupted.cause)).toBe(true);
         expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(0);
         const committed = yield* finalizeCommand({ ...props, command });
@@ -422,6 +424,7 @@ describe('Aggregate original execution', () => {
             ],
           },
         ]);
+        assert(committed.origin !== 'subscription');
         expect(committed.actorAccess).toEqual({
           _tag: 'Authorized',
           access: { role: 'writer' },
@@ -435,6 +438,7 @@ describe('Aggregate original execution', () => {
           ...props,
           command: pending(),
         });
+        assert(recovered.origin !== 'subscription');
         expect(recovered).toEqual(committed);
         expect(readNamedAggregateApi).toHaveBeenCalledTimes(3);
         expect(program).toHaveBeenCalledTimes(1);
@@ -466,6 +470,7 @@ describe('Aggregate original execution', () => {
         // commit both commands before the first catch-up returns a failure.
         const catchingUp = Promise.withResolvers<number>();
         const finishCatchup = Promise.withResolvers<void>();
+        assert(direct.origin !== 'subscription');
         const racing = yield* finalizeCommand({
           ...props,
           command: { ...direct, outcome: null },
@@ -502,6 +507,7 @@ describe('Aggregate original execution', () => {
           ...props,
           command: pending(),
         });
+        assert(refused.origin !== 'subscription');
         finishCatchup.resolve();
         expect(yield* Fiber.join(racing)).toEqual(refused);
         expect(refused).toMatchObject({
@@ -525,6 +531,7 @@ describe('Aggregate original execution', () => {
 
         // 5. Replay respects the recorded decision without a fresh check.
         role = 'removed';
+        assert(denied.origin !== 'subscription');
         const { rows } = yield* history;
         expect(rows.map(({ row }) => row)).toEqual([
           {
@@ -560,6 +567,9 @@ describe('Aggregate original execution', () => {
             aggregateIndex: row.aggregateIndex,
             command: row,
           });
+          assert(
+            row.origin !== 'subscription' && evaluated.origin === row.origin,
+          );
           expect(evaluated.actorAccess).toEqual(row.actorAccess);
           outputs.push(evaluated);
         }
@@ -588,6 +598,8 @@ describe('Aggregate original execution', () => {
           [claims.identity, claims.claims, 'reader'],
         ]);
         // A second delivery cannot substitute permission for a saved denial.
+        const deniedRow = rows[1]!.row;
+        assert(deniedRow.origin === 'session');
         expect(
           yield* Effect.exit(
             replayCommand({
@@ -595,7 +607,7 @@ describe('Aggregate original execution', () => {
               db: parallel,
               key: replayKey,
               command: {
-                ...rows[1]!.row,
+                ...deniedRow,
                 actorAccess: { _tag: 'Authorized', access: { role: 'writer' } },
               },
               source: 'pull',
@@ -999,6 +1011,10 @@ describe('Aggregate replay with selected repositories', () => {
           identity: { userId: 'alice' },
           claims: {},
         });
+        assert(
+          original.origin !== 'subscription' &&
+            evaluated.origin === original.origin,
+        );
         expect(evaluated.actorAccess).toEqual(original.actorAccess);
         expect(evaluated).toMatchObject({
           outcome: {
@@ -1085,6 +1101,7 @@ describe('Aggregate replay with selected repositories', () => {
           commitWithRecovery: identity,
           replayThrough: async () => rpcSuccess(undefined),
         });
+        assert(original.origin !== 'subscription');
         expect(original.actorAccess).toEqual({
           _tag: 'Authorized',
           access: {},
@@ -1138,6 +1155,7 @@ describe('Aggregate replay with selected repositories', () => {
           aggregateIndex: 1,
         });
         expect(evaluated.outcome).toEqual(original.outcome);
+        assert(evaluated.origin === original.origin);
         expect(evaluated.actorAccess).toEqual(original.actorAccess);
         expect(
           evaluated.operations.map(({ operationName, operationIndex }) => [

@@ -236,7 +236,7 @@ export function makeHarnessExecutor(props: {
   const admitSubscription = Effect.fn('systemHarness.admitSubscription')(
     function* (work: Extract<IQueuedHarnessWork, { kind: 'selection' }>) {
       const { binding, acknowledgedIndex } = work.subscription;
-      const { store: publisher, sourceIndex, changes } = work;
+      const { store: publisher, sourceIndex, delivery } = work;
       const aggregatePublisher = publisher.kind === 'aggregate';
       const destination = aggregatePublisher
         ? yield* stores.forService(binding)
@@ -277,24 +277,28 @@ export function makeHarnessExecutor(props: {
         ...(!aggregatePublisher ? { aggregateId: binding.aggregateId } : {}),
       };
       const command =
-        acknowledgedIndex === null
-          ? {
-              ...source,
-              commandName: 'startSubscription',
-              payload: { ...payload, rows: changes.upserted },
-            }
-          : {
-              ...source,
-              commandName: 'applySubscriptionDelta',
-              payload: {
-                ...payload,
-                previousSourceIndex: acknowledgedIndex,
-                ...changes,
-              },
-            };
+        delivery._tag === 'End'
+          ? { ...source, commandName: 'endSubscription', payload }
+          : acknowledgedIndex === null
+            ? {
+                ...source,
+                commandName: 'startSubscription',
+                payload: { ...payload, rows: delivery.changes.upserted },
+              }
+            : {
+                ...source,
+                commandName: 'applySubscriptionDelta',
+                payload: {
+                  ...payload,
+                  previousSourceIndex: acknowledgedIndex,
+                  ...delivery.changes,
+                },
+              };
       if (
         !isSubscriptionCommand(command) ||
-        (acknowledgedIndex === null && changes.deleted.length > 0)
+        (acknowledgedIndex === null &&
+          (delivery._tag === 'End' || delivery.changes.deleted.length > 0)) ||
+        (acknowledgedIndex !== null && sourceIndex < acknowledgedIndex)
       )
         return yield* makeZerospinError('command-admission-grant-invalid');
 

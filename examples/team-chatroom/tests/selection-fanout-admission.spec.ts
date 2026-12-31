@@ -1,27 +1,33 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { CommandSchema } from '@zerospin/core/contracts/CommandSchema';
-import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
-import {
-  selectionCommandPayload,
-  type ISelectionInput,
-} from '@zerospin/core/models/selectionInput';
+import { type ISelectionInput } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystemSpec } from '@zerospin/sdk/server';
 import { encodeShape, primitives } from '@zerospin/shapes';
-import { Deferred, Effect, Exit, Fiber, Schema } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect';
 import { identity } from 'effect/Function';
 import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise production Chain admission and retained command reads. */
+import { materializeCommandTx as materializeService } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
+import { admitDirectAggregateCommandTx } from '../../../packages/system-worker/src/AggregateChain/admitDirectAggregateCommandTx.ts';
 import {
   admitServiceSelection,
   admitServiceSelectionBatch,
 } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
 import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
+import { compactAggregateHistory } from '../../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts';
 import { readAdmittedAggregateCommand } from '../../../packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts';
+import { readDeliverableAggregateCommand } from '../../../packages/system-worker/src/AggregateChain/readDeliverableAggregateCommand.ts';
+import { readReplayPage } from '../../../packages/system-worker/src/AggregateChain/readReplayPage.ts';
+import { recordOriginalCommandOutcomeTx as finalizeAggregate } from '../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
+import { aggregateVersionArchiveDbConfig } from '../../../packages/system-worker/src/AggregateVersionArchive/aggregateVersionArchiveDbConfig.ts';
+import { readLocalAggregateHistoryPage } from '../../../packages/system-worker/src/AggregateVersionChain/aggregateHistoryStorage.ts';
+import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
+import { materializeCommandTx as materializeAggregate } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import { AggregateSelectionBatchSchema } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import type { IRecoveryRegistry } from '../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
@@ -31,14 +37,24 @@ import {
   admitAggregateSelection,
   admitAggregateSelectionBatch,
 } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
+import { admitDirectServiceCommandTx } from '../../../packages/system-worker/src/ServiceChain/admitDirectServiceCommandTx.ts';
+import { compactServiceHistory } from '../../../packages/system-worker/src/ServiceChain/compactServiceHistory.ts';
+import { readPendingServiceCommand } from '../../../packages/system-worker/src/ServiceChain/readPendingServiceCommand.ts';
+import { readReplayCommandsPage } from '../../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts';
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
+import { recordOriginalCommandOutcomeTx as finalizeService } from '../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
+import { readServiceCommandPage } from '../../../packages/system-worker/src/ServiceVersionArchive/readServiceCommandPage.ts';
+import { serviceVersionArchiveDbConfig } from '../../../packages/system-worker/src/ServiceVersionArchive/serviceVersionArchiveDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
+import { exposed as profile } from './selection/exposedProfileV1.ts';
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
+import { organization } from './selection/organizationV1.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
 import { profileSystem } from './selectionFixtures.ts';
 
@@ -165,6 +181,10 @@ const openOrganization = Effect.gen(function* () {
     .run();
   return {
     binding,
+    key,
+    source,
+    registered,
+    store,
     publisher:
       registered.services.users?.actorVersions.memberProfilePublisher?.[1],
     resource: {
@@ -330,9 +350,21 @@ describe('ServiceChain batch admission of Team selections', () => {
         });
         const before = history();
         expect(before).toMatchObject([
-          { sourceIndex: 42, outcome: null },
-          { sourceIndex: 45, outcome: null },
-          { sourceIndex: 47, outcome: null },
+          {
+            sourceIndex: 42,
+            origin: 'subscription',
+            admittedAt: expect.any(Date),
+          },
+          {
+            sourceIndex: 45,
+            origin: 'subscription',
+            admittedAt: expect.any(Date),
+          },
+          {
+            sourceIndex: 47,
+            origin: 'subscription',
+            admittedAt: expect.any(Date),
+          },
         ]);
         yield* reopen;
         const resumed = connect();
@@ -383,8 +415,16 @@ describe('ServiceChain batch admission of Team selections', () => {
         expect(applied.map(command => command.serviceIndex)).toEqual([1, 2]);
         const before = history();
         expect(before.slice(2)).toMatchObject([
-          { sourceIndex: 47, outcome: null },
-          { sourceIndex: 55, outcome: null },
+          {
+            sourceIndex: 47,
+            origin: 'subscription',
+            admittedAt: expect.any(Date),
+          },
+          {
+            sourceIndex: 55,
+            origin: 'subscription',
+            admittedAt: expect.any(Date),
+          },
         ]);
         yield* reopen;
         const resumed = connect(Effect.void, refuseApplication);
@@ -630,6 +670,58 @@ describe.each([
     retry: initial,
   },
 ])('$name selection admission', ({ open, retry }) => {
+  it.effect(
+    'finalizes a private update once without assigning an original release',
+    () =>
+      Effect.gen(function* () {
+        const { binding, admit, history, reopen, store } = yield* open;
+        const assignment = yield* admit({ input: initial });
+        const [start] = history();
+        assert.isDefined(start);
+        const toService = 'serviceIndex' in start;
+        expect(start).toEqual({
+          id: assignment.id,
+          origin: 'subscription',
+          commandName: 'startSubscription',
+          contractVersion: 1,
+          sourceIndex: 42,
+          admittedAt: expect.any(Date),
+          ...(toService
+            ? {
+                serviceName: binding.serviceName,
+                serviceIndex: 1,
+                publisherName: binding.aggregateName,
+                publisherVersion: binding.aggregateVersion,
+              }
+            : {
+                aggregateName: binding.aggregateName,
+                aggregateId: binding.aggregateId,
+                aggregateIndex: 1,
+                publisherName: binding.serviceName,
+                publisherVersion: binding.serviceVersion,
+              }),
+          payload: {
+            subscription: binding.namespace,
+            rows: [],
+            ...(toService ? { sourceAggregateId: binding.aggregateId } : {}),
+          },
+        });
+        yield* reopen;
+        expect(yield* admit({ input: initial })).toEqual(assignment);
+        expect(history()).toEqual([start]);
+        const finalized = toService
+          ? store.db
+              .select()
+              .from(serviceChainDbConfig.schema.finalizedPosition)
+              .get()?.lastIndex
+          : store.db
+              .select()
+              .from(aggregateChainDbConfig.schema.commandProgress)
+              .get()?.finalizedThroughIndex;
+        expect(finalized).toBe(1);
+      }),
+  );
+
   it.effect('refuses an initial selection without publisher opt-in', () =>
     Effect.gen(function* () {
       const { publisher, admit, history, assignments } = yield* open;
@@ -791,19 +883,24 @@ describe.each([
           { id: zero.id, origin: 'subscription', sourceIndex: 0 },
           { id: next.id, origin: 'subscription', sourceIndex: 40 },
         ]);
+        expect(before[0]?.payload).toEqual({
+          subscription: binding.namespace,
+          rows: [],
+          ...('serviceIndex' in before[0]!
+            ? { sourceAggregateId: binding.aggregateId }
+            : {}),
+        });
         expect(
-          yield* Schema.decodeUnknownEffect(
-            makeCommandPayloadCodec(selectionCommandPayload),
-          )(before[0]?.payload),
-        ).toEqual({ binding, input: baseline });
-        expect(
-          Schema.is(CommandSchema)({
-            ...before[0],
-            origin: 'operation',
-            source: 'ordinary',
-            operationIndex: 0,
-          }),
-        ).toBe(false);
+          Schema.decodeUnknownResult(CommandSchema)(
+            {
+              ...before[0],
+              origin: 'operation',
+              source: 'ordinary',
+              operationIndex: 0,
+            },
+            { onExcessProperty: 'error' },
+          )._tag,
+        ).toBe('Failure');
         const successor = {
           ...delta,
           sourceIndex: 42,
@@ -906,6 +1003,366 @@ describe.each([
           sourceIndex: 42,
           destinationIndex: 3,
         });
+      }),
+  );
+});
+
+function reply<A>(success: A) {
+  return {
+    result: { _tag: 'Success' as const, success },
+    telemetry: { logs: [], spans: [], links: [] },
+  };
+}
+
+const { managedRuntime: organizationRuntime } = makeConfig({
+  system: profileSystem,
+});
+afterAll(() => organizationRuntime.dispose());
+
+const page = { afterIndex: 0 };
+const denied = { _tag: 'ActorAccessDenied' } as const;
+
+function historyPage<A>(rows: readonly A[]) {
+  return {
+    getEvaluatedCommandPage: async ({
+      afterIndex,
+      maxIndex,
+    }: {
+      afterIndex: number;
+      maxIndex?: number;
+    }) =>
+      reply({ rows: rows.slice(afterIndex, maxIndex), lastIndex: rows.length }),
+    getRepoTableRows: () => Promise.reject(new Error('Unexpected table read')),
+  };
+}
+
+// Copy committed VersionRepo output into its Archive before acknowledging publication.
+// Reopen both SQLite images so the Chain can only recover compacted input from history.
+const publishAggregate = Effect.fn(
+  function* (chain: Effect.Success<typeof openOrganization>) {
+    const { store, key } = chain;
+    const { db } = store;
+    const models: IAnyModels = organization.models;
+    const openRepo = openSelectionStorage(
+      makeResourceDbConfig({
+        models,
+        subscriptions: organization.subscriptions,
+        otherTables: aggregateVersionRepoDbConfig.tables,
+      }),
+    );
+    const repo = yield* openRepo;
+    const release = {
+      key: { ...key, aggregateVersion: 1 },
+      aggregateRelease: organization,
+      commitWithRecovery: identity,
+    };
+    const live = readReplayPage(db, page, key).pipe(
+      Effect.provideService(AggregateVersionChains, localHistory),
+    );
+    expect(yield* live).toEqual({ rows: [], lastIndex: 0 });
+    const [original] = chain.history();
+    assert(original?.origin === 'direct');
+    const result = yield* materializeAggregate(repo.db, {
+      ...release,
+      mode: 'original',
+      row: { ...original, actorAccess: denied },
+    });
+    assert.isDefined(result);
+    finalizeAggregate(db, [1], [result], key);
+    const next = readDeliverableAggregateCommand(db);
+    const finalized = yield* live;
+    for (const { row } of finalized.rows.slice(1)) {
+      yield* materializeAggregate(repo.db, {
+        ...release,
+        mode: 'replay',
+        row,
+        retainedCommand: null,
+      });
+    }
+
+    const outbox =
+      aggregateVersionRepoDbConfig.schema.aggregateVersionChainOutbox;
+    const archive = yield* openSelectionStorage(
+      aggregateVersionArchiveDbConfig,
+    );
+    archive.db
+      .insert(aggregateVersionArchiveDbConfig.schema.commands)
+      .values(repo.db.select().from(outbox).all())
+      .run();
+    db.transaction(tx => {
+      tx.insert(aggregateChainDbConfig.schema.replaySubscribers)
+        .values({
+          aggregateVersion: 1,
+          acknowledgedAggregateIndex: 3,
+          initializationThroughIndex: 0,
+          pendingBranchFloor: null,
+          branchFrom: null,
+          rebuildFrom: null,
+        })
+        .run();
+      compactAggregateHistory(tx, [1]);
+    });
+    yield* store.reopen;
+    yield* archive.reopen;
+    const rows = readLocalAggregateHistoryPage(
+      aggregateVersionArchiveDbConfig,
+      archive.db,
+      page,
+      3,
+    ).rows.map(({ row }) => row);
+    const versions = Effect.provideService(AggregateVersionChains, {
+      getRepo: () =>
+        Effect.succeed({
+          ...historyPage(rows),
+          getEvaluatedCommand: async ({ aggregateIndex }) =>
+            reply(rows[aggregateIndex - 1] ?? null),
+        }),
+    });
+    const recovered = yield* readReplayPage(store.db, page, key).pipe(versions);
+    expect(recovered).toStrictEqual(finalized);
+    const restored = yield* openRepo;
+    for (const { row, index } of recovered.rows) {
+      yield* materializeAggregate(restored.db, {
+        ...release,
+        mode: 'replay',
+        row,
+        retainedCommand: rows[index - 1]!,
+      });
+    }
+    const table = profile.drizzleSchema;
+    expect(repo.db.select().from(table).all()).toHaveLength(1);
+    expect(restored.db.select().from(table).all()).toEqual(
+      repo.db.select().from(table).all(),
+    );
+    return {
+      next,
+      finalized,
+      outcome: result.outcome,
+      rows,
+      retry: (input: ISelectionInput) =>
+        admitServiceSelection({
+          db: store.db,
+          key,
+          registered: chain.registered,
+          commitWithRecovery: identity,
+          delivery: { source: chain.source, binding: chain.binding, input },
+        }).pipe(versions),
+    };
+  },
+  Effect.provide(Layer.effectContext(organizationRuntime.contextEffect)),
+);
+
+const publishService = Effect.fn(
+  function* (chain: Effect.Success<typeof openUsers>) {
+    const { store, key } = chain;
+    const { db } = store;
+    const models: IAnyModels = usersV1.models;
+    const openRepo = openSelectionStorage(
+      makeResourceDbConfig({
+        models,
+        subscriptions: usersV1.subscriptions,
+        otherTables: serviceVersionRepoDbConfig.tables,
+      }),
+    );
+    const repo = yield* openRepo;
+    const release = {
+      key: { ...key, serviceVersion: 1 },
+      serviceRelease: usersV1,
+      commitWithRecovery: identity,
+    };
+    const live = readReplayCommandsPage(db, key, page).pipe(
+      Effect.provideService(ServiceVersionChains, localHistory),
+    );
+    expect(yield* live).toEqual({ rows: [], lastIndex: 0 });
+    const [original] = chain.history();
+    assert(original?.origin === 'direct');
+    const result = yield* materializeService(repo.db, {
+      ...release,
+      mode: 'original',
+      row: { ...original, actorAccess: denied },
+    });
+    assert.isDefined(result);
+    finalizeService(db, [1], [result], key);
+    const next = readPendingServiceCommand(db);
+    const finalized = yield* live;
+    for (const { row } of finalized.rows.slice(1)) {
+      yield* materializeService(repo.db, {
+        ...release,
+        mode: 'replay',
+        row,
+        retainedCommand: null,
+      });
+    }
+
+    const outbox = serviceVersionRepoDbConfig.schema.serviceVersionChainOutbox;
+    const archive = yield* openSelectionStorage(serviceVersionArchiveDbConfig);
+    archive.db
+      .insert(serviceVersionArchiveDbConfig.schema.commands)
+      .values(repo.db.select().from(outbox).all())
+      .run();
+    db.transaction(tx => {
+      tx.insert(serviceChainDbConfig.schema.replaySubscribers)
+        .values({
+          serviceVersion: 1,
+          acknowledgedServiceIndex: 3,
+          initializationThroughIndex: 0,
+          pendingBranchFloor: null,
+          listed: true,
+        })
+        .run();
+      compactServiceHistory(tx);
+    });
+    yield* store.reopen;
+    yield* archive.reopen;
+    const rows = readServiceCommandPage({
+      db: archive.db,
+      ...page,
+      maxIndex: 3,
+    });
+    const versions = Effect.provideService(ServiceVersionChains, {
+      getRepo: () =>
+        Effect.succeed({
+          ...historyPage(rows),
+          getEvaluatedCommand: async ({ serviceIndex }) =>
+            reply(rows[serviceIndex - 1] ?? null),
+        }),
+    });
+    const recovered = yield* readReplayCommandsPage(store.db, key, page).pipe(
+      versions,
+    );
+    expect(recovered).toStrictEqual(finalized);
+    const restored = yield* openRepo;
+    for (const { row, index } of recovered.rows) {
+      yield* materializeService(restored.db, {
+        ...release,
+        mode: 'replay',
+        row,
+        retainedCommand: rows[index - 1]!,
+      });
+    }
+    const table = teamInvitationV1.drizzleSchema;
+    expect(repo.db.select().from(table).all()).toHaveLength(1);
+    expect(restored.db.select().from(table).all()).toEqual(
+      repo.db.select().from(table).all(),
+    );
+    return {
+      next,
+      finalized,
+      outcome: result.outcome,
+      rows,
+      retry: (input: ISelectionInput) =>
+        admitAggregateSelection({
+          db: store.db,
+          key,
+          registered: chain.registered,
+          commitWithRecovery: identity,
+          delivery: { source: chain.source, binding: chain.binding, input },
+        }).pipe(versions),
+    };
+  },
+  Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+);
+
+function isOrganizationChain(
+  chain: Effect.Success<typeof openOrganization | typeof openUsers>,
+): chain is Effect.Success<typeof openOrganization> {
+  return 'aggregateName' in chain.key;
+}
+
+describe.each([
+  { name: 'AggregateChain', open: openOrganization },
+  { name: 'ServiceChain', open: openUsers },
+])('$name compaction', ({ open }) => {
+  it.effect(
+    'releases the private prefix after its original and recovers exact assignments after restart',
+    () =>
+      Effect.gen(function* () {
+        const chain = yield* open;
+        const { resource, history, admit, registered } = chain;
+        const claims = { identity: { userId: 'alice' }, claims: {} };
+        const { direct, publish } = isOrganizationChain(chain)
+          ? {
+              publish: publishAggregate(chain),
+              direct: admitDirectAggregateCommandTx(chain.store.db, {
+                key: chain.key,
+                systemSpec: registered,
+                command: {
+                  origin: 'direct',
+                  aggregateName: chain.key.aggregateName,
+                  aggregateVersion: 1,
+                  aggregateId: chain.key.aggregateId,
+                  actorName: 'member',
+                  actorVersion: 1,
+                  claims,
+                  commandName: 'sendMessage',
+                  contractVersion: 1,
+                  payload: JSON.stringify({
+                    messageId: 'msg_one',
+                    senderUserId: 'alice',
+                    body: 'Hello',
+                  }),
+                },
+              }),
+            }
+          : {
+              publish: publishService(chain),
+              direct: admitDirectServiceCommandTx(
+                chain.store.db,
+                {
+                  key: chain.key,
+                  command: {
+                    origin: 'direct',
+                    serviceName: chain.key.serviceName,
+                    serviceVersion: 1,
+                    actorName: 'account',
+                    actorVersion: 1,
+                    claims,
+                    commandName: 'refreshInvitations',
+                    contractVersion: 1,
+                    payload: JSON.stringify({ userId: 'alice' }),
+                  },
+                },
+                registered,
+              ),
+            };
+        const delta = {
+          ...add,
+          changes: { upserted: [resource], deleted: [] },
+        };
+        const original = yield* direct;
+        const start = yield* admit({ input: initial });
+        const change = yield* admit({ input: delta });
+        const later = yield* direct;
+        const admitted = history();
+        expect(admitted).toMatchObject([
+          { id: original.id, outcome: null },
+          { id: start.id, commandName: 'startSubscription' },
+          { id: change.id, commandName: 'applySubscriptionDelta' },
+          { id: later.id, outcome: null },
+        ]);
+
+        // The original's denial releases both updates and stops at the next
+        // authored command. Only the VersionRepo publishes their local outcomes.
+        const { next, finalized, outcome, rows, retry } = yield* publish;
+        expect(next?.id).toBe(later.id);
+        expect(finalized.lastIndex).toBe(3);
+        expect(finalized.rows.map(({ row }) => row)).toStrictEqual([
+          { ...original, outcome, actorAccess: denied },
+          ...admitted.slice(1, 3),
+        ]);
+        expect(rows[2]?.operations).toHaveLength(1);
+        const assigned = chain.assignments();
+        expect(history()).toEqual([admitted[3]]);
+        expect(yield* retry(initial)).toEqual(start);
+        expect(yield* retry(delta)).toEqual(change);
+        const conflict = yield* Effect.exit<unknown, unknown, never>(
+          retry({ ...delta, changes }),
+        );
+        expect(Exit.findErrorOption(conflict)).toMatchObject({
+          value: { code: 'selection-delta-conflict' },
+        });
+        expect(chain.assignments()).toEqual(assigned);
+        expect(history()).toEqual([admitted[3]]);
       }),
   );
 });

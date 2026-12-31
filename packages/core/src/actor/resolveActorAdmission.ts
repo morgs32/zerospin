@@ -9,7 +9,6 @@ import type {
   IServiceCommand,
 } from '../contracts/types.ts';
 import { directActorFacts } from '../identity/actorClaimsSchema.ts';
-import { isSelectionCommand } from '../models/selectionInput.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 type IAuthenticatedCommand = Extract<
@@ -62,8 +61,7 @@ export const resolveActorAdmission = Effect.fn('resolveActorAdmission')(
     if (
       contract?.commandName !== commandName ||
       contract.version !== contractVersion ||
-      !isOrdinaryContract(contract) ||
-      isSelectionCommand(commandName)
+      !isOrdinaryContract(contract)
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }

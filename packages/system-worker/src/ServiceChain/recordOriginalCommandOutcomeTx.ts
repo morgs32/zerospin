@@ -1,7 +1,7 @@
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import { eq, sql } from 'drizzle-orm';
+import { eq, gt, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -38,7 +38,8 @@ export function recordOriginalCommandOutcomeTx(
   if (
     indices.length !== 1 ||
     decodedEvaluatedCommands.length !== 1 ||
-    command === undefined
+    command === undefined ||
+    command.origin === 'subscription'
   ) {
     throw makeZerospinError('service-original-receipt-invalid');
   }
@@ -58,6 +59,9 @@ export function recordOriginalCommandOutcomeTx(
       throw makeZerospinError('service-original-receipt-identity-mismatch');
     }
     const input = readServiceCommandOccurrence(row, key);
+    if (input.origin === 'subscription') {
+      throw makeZerospinError('service-original-receipt-identity-mismatch');
+    }
     const {
       outcome: originalOutcome,
       actorAccess: originalAccess,
@@ -131,15 +135,28 @@ export function recordOriginalCommandOutcomeTx(
       })
       .where(eq(commands.serviceIndex, command.serviceIndex))
       .run();
+    // Finishing the blocking original releases contiguous subscription
+    // updates to independent replay without calling an original receiver.
+    let through = command.serviceIndex;
+    const following = tx
+      .select({ index: commands.serviceIndex, origin: commands.origin })
+      .from(commands)
+      .where(gt(commands.serviceIndex, through))
+      .orderBy(commands.serviceIndex)
+      .all();
+    for (const row of following) {
+      if (row.index !== through + 1 || row.origin !== 'subscription') break;
+      through = row.index;
+    }
     tx.insert(serviceChainDbConfig.schema.finalizedPosition)
       .values({
         singleton: 1,
-        lastIndex: command.serviceIndex,
+        lastIndex: through,
         compactedThroughIndex: 0,
       })
       .onConflictDoUpdate({
         target: serviceChainDbConfig.schema.finalizedPosition.singleton,
-        set: { lastIndex: command.serviceIndex },
+        set: { lastIndex: through },
       })
       .run();
     // The root log can compact before private delivery. Freeze the complete row

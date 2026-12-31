@@ -15,8 +15,8 @@ import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceC
 import {
   PreparedServiceReplayInputSchema,
   prepareServiceReplaySource,
-  type IPreparedServiceReplayInput,
   validateServiceReplayDecision,
+  type IPreparedServiceReplayInput,
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { findServiceExecutionContract } from '@zerospin/system-worker/ServiceVersionRepo/utils/findServiceExecutionContract';
 import type * as Context from 'effect/Context';
@@ -56,10 +56,12 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
 
     // 1 — A redelivery below the head must agree with a saved command. The
     // head alone cannot prove that the input at this position matches.
-    if (command.outcome === null) {
+    if (command.origin !== 'subscription' && command.outcome === null) {
       return yield* makeZerospinError('service-replay-command-pending');
     }
-    yield* validateServiceReplayDecision(command);
+    if (command.origin !== 'subscription') {
+      yield* validateServiceReplayDecision(command);
+    }
     if (source !== 'pull') {
       yield* validateCommandIdentity(undefined, command, key);
     }
@@ -85,6 +87,7 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     });
     if (
       retainedCommand === null &&
+      command.origin !== 'subscription' &&
       command.serviceVersion === key.serviceVersion
     ) {
       return yield* makeZerospinError('service-committed-result-missing');
@@ -105,82 +108,86 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     // release boundary when that declaration is unavailable locally.
     // A transport failure must leave the local cursor unchanged.
     let preparedReplayInput: IPreparedServiceReplayInput | undefined;
-    const sourceRelease = registry.releases[command.serviceVersion];
-    const predecessor = findExecutionPredecessor(
-      serviceRelease,
-      command.serviceVersion,
-    );
-    const localSource =
-      sourceRelease !== undefined &&
-      (!('actorName' in command) ||
-        sourceRelease.actors[command.actorName]?.version ===
-          command.actorVersion);
-    if (
-      retainedCommand === null &&
-      localSource &&
-      command.actorAccess?._tag === 'ActorAccessDenied'
-    ) {
-      preparedReplayInput = yield* prepareServiceReplaySource(sourceRelease, {
-        command,
-        receivingActorVersion: null,
-        receivingContractVersion: null,
-      });
-    } else if (
-      retainedCommand === null &&
-      // The child's original operation and codec are available in this build.
-      (command.origin !== 'continuation' || predecessor === undefined) &&
-      !localSource
-    ) {
+    if (command.origin !== 'subscription') {
+      const sourceRelease = registry.releases[command.serviceVersion];
+      const predecessor = findExecutionPredecessor(
+        serviceRelease,
+        command.serviceVersion,
+      );
+      const localSource =
+        sourceRelease !== undefined &&
+        (!('actorName' in command) ||
+          sourceRelease.actors[command.actorName]?.version ===
+            command.actorVersion);
       if (
-        sourceRelease === undefined &&
-        command.origin === 'direct' &&
-        !('actorName' in command) &&
-        Schema.is(ServiceReleaseSchema)(predecessor)
+        retainedCommand === null &&
+        localSource &&
+        command.actorAccess?._tag === 'ActorAccessDenied'
       ) {
-        preparedReplayInput = yield* prepareServiceReplaySource(predecessor, {
+        preparedReplayInput = yield* prepareServiceReplaySource(sourceRelease, {
           command,
           receivingActorVersion: null,
-          receivingContractVersion:
-            findServiceExecutionContract(serviceRelease, command)?.version ??
-            null,
+          receivingContractVersion: null,
         });
-      } else {
-        const chain = yield* (yield* ServiceChains).getRepo({ key });
-        preparedReplayInput = yield* Effect.tryPromise({
-          try: () =>
-            chain.prepareServiceReplayInput({
-              systemId: key.systemId,
-              serviceName: key.serviceName,
-              serviceIndex: command.serviceIndex,
-              commandId: command.id,
-              receivingServiceVersion: key.serviceVersion,
-            }),
-          catch: error =>
-            ensureZerospinError({
-              code: 'service-replay-adapter-failed',
-              error,
-            }),
-        }).pipe(
-          Effect.timeoutOrElse({
-            duration: '5 seconds',
-            orElse: () =>
-              Effect.fail(makeZerospinError('service-replay-adapter-timeout')),
-          }),
-          Effect.flatMap(readRpcEnvelope),
-          Effect.flatMap(reply =>
-            Schema.decodeUnknownEffect(PreparedServiceReplayInputSchema)(
-              reply,
-              {
-                onExcessProperty: 'error',
-              },
-            ).pipe(
-              mapParseError({
-                code: 'service-replay-adapter-output-invalid',
-                prefix: 'Invalid Service replay adapter output',
+      } else if (
+        retainedCommand === null &&
+        // The child's original operation and codec are available in this build.
+        (command.origin !== 'continuation' || predecessor === undefined) &&
+        !localSource
+      ) {
+        if (
+          sourceRelease === undefined &&
+          command.origin === 'direct' &&
+          !('actorName' in command) &&
+          Schema.is(ServiceReleaseSchema)(predecessor)
+        ) {
+          preparedReplayInput = yield* prepareServiceReplaySource(predecessor, {
+            command,
+            receivingActorVersion: null,
+            receivingContractVersion:
+              findServiceExecutionContract(serviceRelease, command)?.version ??
+              null,
+          });
+        } else {
+          const chain = yield* (yield* ServiceChains).getRepo({ key });
+          preparedReplayInput = yield* Effect.tryPromise({
+            try: () =>
+              chain.prepareServiceReplayInput({
+                systemId: key.systemId,
+                serviceName: key.serviceName,
+                serviceIndex: command.serviceIndex,
+                commandId: command.id,
+                receivingServiceVersion: key.serviceVersion,
               }),
+            catch: error =>
+              ensureZerospinError({
+                code: 'service-replay-adapter-failed',
+                error,
+              }),
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: '5 seconds',
+              orElse: () =>
+                Effect.fail(
+                  makeZerospinError('service-replay-adapter-timeout'),
+                ),
+            }),
+            Effect.flatMap(readRpcEnvelope),
+            Effect.flatMap(reply =>
+              Schema.decodeUnknownEffect(PreparedServiceReplayInputSchema)(
+                reply,
+                {
+                  onExcessProperty: 'error',
+                },
+              ).pipe(
+                mapParseError({
+                  code: 'service-replay-adapter-output-invalid',
+                  prefix: 'Invalid Service replay adapter output',
+                }),
+              ),
             ),
-          ),
-        );
+          );
+        }
       }
     }
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();

@@ -1,10 +1,7 @@
-import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
-import { selectionCommandPayload } from '@zerospin/core/models/selectionInput';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystem } from '@zerospin/core/system/types';
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import * as Schema from 'effect/Schema';
 import { expect, vi } from 'vitest';
 
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
@@ -69,7 +66,3 @@ export async function recordedReply(key: string) {
   if (!record) expect.fail('Missing selection admission reply for ' + key);
   return record.json();
 }
-
-export const decodeSelection = Schema.decodeUnknownSync(
-  makeCommandPayloadCodec(selectionCommandPayload),
-);

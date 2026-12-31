@@ -97,8 +97,10 @@ An owned model cannot use `modelRef` to reference a subscribed row.
 An Aggregate Session lists models from Service subscriptions
 under `serviceModels`. A Service Session lists Aggregate subscriptions under
 `aggregateModels`. Address each such row with
-`sdk.whereSource(model, { aggregateId, id })`. Only the consuming release’s
-generated System command can update subscribed rows.
+`sdk.whereSource(model, { aggregateId, id })`. Only the framework can update
+subscribed rows. It uses each subscription’s private `startSubscription`,
+`applySubscriptionDelta` and `endSubscription` contracts. Keep those names
+out of release and Actor grants.
 Use the consuming Actor for user authentication and authorization. Keep
 business decisions such as accepting an invitation in explicit contracts.
 

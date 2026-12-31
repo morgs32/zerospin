@@ -35,7 +35,6 @@ type IAggregateSpecDeclaration = Pick<
   | 'external'
   | 'extensions'
   | 'scheduled'
-  | 'selectionContracts'
 > & { readonly contracts: IAnyContracts };
 
 type IServiceSpecDeclaration = Pick<
@@ -54,7 +53,6 @@ type IServiceSpecDeclaration = Pick<
   | 'external'
   | 'extensions'
   | 'scheduled'
-  | 'selectionContracts'
 > & { readonly contracts: IAnyContracts };
 
 type IAgentSpecDeclaration = {

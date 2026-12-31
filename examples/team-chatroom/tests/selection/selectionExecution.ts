@@ -8,11 +8,10 @@ import { assert } from 'vitest';
 /* oxlint-disable eslint/no-restricted-imports -- Connect the real Chain outbox and ServiceVersionRepo transactions in one test process. */
 import { materializeCommandTx } from '../../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
 import { readEvaluatedCommand } from '../../../../packages/owner-release-worker/src/ServiceVersionRepo/readEvaluatedCommand.ts';
+import { readServiceMaterializationHead } from '../../../../packages/owner-release-worker/src/ServiceVersionRepo/readServiceMaterializationHead.ts';
 import { ServiceChains } from '../../../../packages/system-worker/src/repoServices/ServiceChains.ts';
 import { ServiceVersionChains } from '../../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
-import { readPendingServiceCommand } from '../../../../packages/system-worker/src/ServiceChain/readPendingServiceCommand.ts';
-import { readServiceCommandOccurrence } from '../../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
-import { recordOriginalCommandOutcomeTx } from '../../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
+import { readReplayCommandsPage } from '../../../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts';
 import type { serviceChainDbConfig } from '../../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import type { IEvaluatedServiceCommand } from '../../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts';
 /* oxlint-enable eslint/no-restricted-imports */
@@ -69,24 +68,23 @@ export function selectionExecution(props: {
   const executeCommandOutbox = {
     drain: (through?: number) =>
       Effect.gen(function* () {
-        const pending = readPendingServiceCommand(db, through);
-        assert.isDefined(pending);
-        const row = readServiceCommandOccurrence(pending, key);
+        const afterIndex = readServiceMaterializationHead(repo).serviceIndex;
+        const page = yield* readReplayCommandsPage(db, key, {
+          afterIndex,
+          maxIndex: through ?? afterIndex + 1,
+        }).pipe(Effect.provideService(ServiceVersionChains, noHistory));
+        const row = page.rows[0]?.row;
+        assert.isDefined(row);
         if (beforeApply) yield* beforeApply(row.serviceIndex);
         const evaluated = yield* materializeCommandTx(repo, {
           row,
           key: releaseKey,
-          mode: 'original',
+          mode: 'replay',
+          retainedCommand: null,
           commitWithRecovery: identity,
           serviceRelease,
         });
         assert.isDefined(evaluated);
-        recordOriginalCommandOutcomeTx(
-          db,
-          [row.serviceIndex],
-          [evaluated],
-          key,
-        );
         applied.push(evaluated);
         if (afterApply) yield* afterApply;
       }).pipe(

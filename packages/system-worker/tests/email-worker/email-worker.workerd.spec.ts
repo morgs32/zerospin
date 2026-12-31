@@ -5,7 +5,7 @@ import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { getTableName } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import { beforeAll, expect, it, vi } from 'vitest';
+import { assert, beforeAll, expect, it, vi } from 'vitest';
 
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
@@ -174,6 +174,7 @@ it('delivers one identity-bound reference from a Worker without an Instance secr
     claims: { mailbox: 'permitted' },
     expiresAt: Date.UTC(2100, 0, 1),
   });
+  assert(command.origin !== 'subscription');
   expect(JSON.parse(command.payload!)).toEqual({
     deliveryId: 'first',
     workerId: 'inbound',

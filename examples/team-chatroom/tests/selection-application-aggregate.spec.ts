@@ -5,7 +5,11 @@ import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
+import {
+  makeSystem,
+  makeSystemSpec,
+  upgradeAggregate,
+} from '@zerospin/sdk/server';
 import {
   admitDirectAggregateCommandTx,
   aggregateChainDbConfig,
@@ -115,13 +119,46 @@ describe('Organization profile history', () => {
         });
         const admitted = chain.select().from(commands).get();
         assert.isDefined(admitted);
+
+        // An update from a different publisher release consumes its position
+        // even when the application's own services cannot start.
+        const privateRow = readAdmittedAggregateCommand(admitted, key);
+        assert(privateRow.origin === 'subscription');
+        const independent = yield* open;
+        const ignored = yield* materializeCommandTx(independent, {
+          key: { ...key, aggregateVersion: 2 },
+          aggregateRelease: upgradeAggregate({
+            branchFrom: organization,
+            version: 2,
+            layer: Layer.effectDiscard(
+              Effect.die('Authored Layer acquired for subscription'),
+            ),
+          }),
+          mode: 'replay',
+          retainedCommand: null,
+          commitWithRecovery: identity,
+          row: { ...privateRow, publisherVersion: 2 },
+        });
+        expect(ignored).toMatchObject({
+          aggregateIndex: 1,
+          operations: [],
+          outcome: { _tag: 'Success' },
+        });
+        expect(
+          independent
+            .select()
+            .from(aggregateVersionRepoDbConfig.schema.materializationHead)
+            .get(),
+        ).toMatchObject({ aggregateIndex: 1 });
+
         const db = yield* open;
         db.run(sql`CREATE TRIGGER refuse_profile BEFORE INSERT ON profile
           BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: profile.id'); END`);
         const exit = yield* materializeCommandTx(db, {
           key: address,
           aggregateRelease: organization,
-          mode: 'original',
+          mode: 'replay',
+          retainedCommand: null,
           commitWithRecovery: identity,
           row: readAdmittedAggregateCommand(admitted, key),
         }).pipe(Effect.exit);
@@ -266,12 +303,15 @@ describe('Organization profile history', () => {
           const executed = yield* materializeCommandTx(original, {
             key: address,
             aggregateRelease: organization,
-            mode: 'original',
+            ...(row.origin === 'subscription'
+              ? { mode: 'replay' as const, retainedCommand: null }
+              : { mode: 'original' as const }),
             commitWithRecovery: identity,
             row,
           });
           assert.isDefined(executed);
           if (row.aggregateIndex === 42) {
+            assert('actorAccess' in executed);
             expect(executed.actorAccess?._tag).toBe('Authorized');
             expect(executed.outcome).toMatchObject({
               _tag: 'Failure',
@@ -281,7 +321,10 @@ describe('Organization profile history', () => {
           } else {
             expect(executed.outcome._tag).toBe('Success');
           }
-          const finalized = { ...row, outcome: executed.outcome };
+          const finalized =
+            row.origin === 'subscription'
+              ? row
+              : { ...row, outcome: executed.outcome };
           // A rebuild re-evaluates the guard at this position. Restoring
           // the original release applies its retained operations instead.
           const evaluated = yield* materializeCommandTx(replay, {

@@ -11,7 +11,6 @@ import { resolveModels } from '../models/selectionModels.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
-import { supportsAggregateInput } from './selectionCommand.ts';
 import type { IAggregateCommand, IContractRelease } from './types.ts';
 
 /** Run the Actor guard and bind the selection for the shared reads and writes. */
@@ -41,9 +40,6 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       claims,
       actorAccess,
     } = props;
-    if (!supportsAggregateInput(aggregateRelease, command, payload)) {
-      return yield* makeZerospinError('aggregate-contract-unsupported');
-    }
     const actorName = 'actorName' in command ? command.actorName : undefined;
     const { aggregateId } = command;
     if (actorName === undefined) return;

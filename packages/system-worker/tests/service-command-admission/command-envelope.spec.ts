@@ -85,7 +85,6 @@ describe.each([
     ['scheduled Agent', agent],
     ['trusted direct', trusted],
     ['operation', operation],
-    ['subscription', subscription],
     ['command continuation', continuation],
     ['external continuation', external],
     ['authenticated direct', { ...principal, origin: 'direct' }],
@@ -99,6 +98,7 @@ describe.each([
   });
 
   it.each([
+    ['subscription with an authored release', subscription],
     ['absent position', principal],
     ['credentials', { ...actor, credentials: 'secret' }],
     ['forged origin', { ...actor, origin: 'direct' }],

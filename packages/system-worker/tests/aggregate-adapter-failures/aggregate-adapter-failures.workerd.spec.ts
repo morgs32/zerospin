@@ -397,6 +397,7 @@ async function readFrozenCheckoutContinuations(
   assert(reserved?.origin === 'continuation' && reserved.payload);
   assert(authorized?.origin === 'continuation' && authorized.payload);
   const destination = await owners.readDestination(1);
+  assert(destination?.origin === 'operation');
   expect(destination).toMatchObject({
     commandName: 'createReservation',
     outcome: success,
@@ -407,7 +408,7 @@ async function readFrozenCheckoutContinuations(
     ),
   ).toEqual({
     payload: { reservationId: 'rsv_checkout', expiresAt: 60_000 },
-    outcome: destination?.outcome,
+    outcome: destination.outcome,
   });
   expect(
     Schema.decodeUnknownSync(recordCheckoutAuthorization.continuationCodec)(
@@ -820,7 +821,7 @@ testPinnedOwners(
     expect(spans).not.toContain('AggregateChain.readAggregateCommand');
     using replay = await older.replayCommandsFanoutSubscriber(owners.key);
     const finalized = await owners.readChain(3);
-    assert(finalized?.outcome);
+    assert(finalized?.origin === 'direct' && finalized.outcome);
     const pushed = await replay.receive({
       rows: [{ ...finalized, payload: '{"reason":"changed"}' }],
       lastIndex: 3,
@@ -916,7 +917,7 @@ testPinnedOwners(
       [3, 'chs_charlie'],
     ] as const) {
       const original = await readChain(aggregateIndex);
-      assert(original?.outcome);
+      assert(original?.origin === 'direct' && original.outcome);
       const refused = aggregateIndex === 2;
       await expect
         .poll(() => readHistory(olderHistory, aggregateIndex), recovery)
@@ -952,6 +953,7 @@ testPinnedOwners(
     const original = await Effect.runPromise(
       readRpcEnvelope(await chain.executeCommand({ aggregateIndex: 4 })),
     );
+    assert(original.origin === 'direct');
     expect(original).toMatchObject({
       ...command,
       actorAccess: {
@@ -1811,6 +1813,7 @@ testAccountV2.each([
     const original = await Effect.runPromise(
       readRpcEnvelope(await source.executeCommand(position)),
     );
+    assert(original.origin === 'session');
     await expect
       .poll(
         async () =>
@@ -2060,7 +2063,8 @@ testAccountV2(
     const original = await Effect.runPromise(
       readRpcEnvelope(await source.getAggregateCommand(position)),
     );
-    expect(original?.outcome?._tag).toBe('Success');
+    assert(original?.origin === 'session' && original.outcome);
+    expect(original.outcome._tag).toBe('Success');
 
     // 2 — V2 applies its own unique key when catching up.
     expect((await repo.catchupCommands(2)).result._tag).toBe('Success');
@@ -2068,10 +2072,10 @@ testAccountV2(
       readRpcEnvelope(await repo.readEvaluatedCommand(position)),
     );
     expect(evaluated).toMatchObject({
-      id: original?.id,
+      id: original.id,
       operations: [],
       outcome: {
-        finalizedAt: original?.outcome?.finalizedAt,
+        finalizedAt: original.outcome.finalizedAt,
         _tag: 'Failure',
         failure: { code: 'operation-unique-conflict' },
       },
@@ -2095,7 +2099,7 @@ testAccountV2(
     await expect.poll(() => origin.commands.length).toBe(2);
     expect(origin.commands).toMatchObject([
       { pushIndex: 1, failure: null },
-      { id: original?.id, pushIndex: 2, failure: null },
+      { id: original.id, pushIndex: 2, failure: null },
     ]);
     expect(receiving.commands.map(row => [row.pushIndex, row.failure])).toEqual(
       [
@@ -2658,7 +2662,7 @@ testAccountV2(
       },
     ]);
 
-    assert(original.payload !== null);
+    assert(original.origin === 'continuation' && original.payload !== null);
     const forged = await source.admitDirectCommand({
       command: {
         ...command,
@@ -3500,6 +3504,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
             });
           })(db),
         );
+        assert(admitted.origin === 'session');
         await storage.deleteAlarm();
         const operations = [2, 7].map(operationIndex => ({
           operationName: 'external' as const,

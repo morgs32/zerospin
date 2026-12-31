@@ -1,6 +1,9 @@
+import { AdmittedServiceSubscriptionCommandSchema } from '@zerospin/core/contracts/subscriptionCommand';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { subscriptionInput } from '../commandProvenance.js';
 import { decodeServiceCommandRow } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
@@ -14,6 +17,15 @@ export function readServiceCommandOccurrence(
   const decodedCommandRow = Schema.decodeUnknownSync(
     serviceChainDbConfig.tables.commands.codec,
   )(row);
+  if (decodedCommandRow.origin === 'subscription') {
+    if (decodedCommandRow.outcome !== null) {
+      throw makeZerospinError('service-admitted-command-invalid');
+    }
+    return Schema.decodeUnknownSync(AdmittedServiceSubscriptionCommandSchema)(
+      subscriptionInput({ ...decodedCommandRow, serviceName: key.serviceName }),
+      { onExcessProperty: 'error' },
+    );
+  }
   const command = Effect.runSync(
     decodeServiceCommandRow({
       ...decodedCommandRow,

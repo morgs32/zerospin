@@ -28,6 +28,7 @@ import { readSelectionAssignments } from '../../../packages/system-worker/src/co
 import { AggregateChains } from '../../../packages/system-worker/src/repoServices/AggregateChains.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
+import { admitAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
@@ -40,7 +41,6 @@ import { admittedAssignments } from './selection/admittedAssignments.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
-import { evaluateAggregateSelectionBatch } from './selection/evaluateAggregateSelection.ts';
 import { inviteeAccess, inviteeSession } from './selection/inviteeSession.ts';
 import { openInvitationTeam } from './selection/openInvitationTeam.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
@@ -358,7 +358,7 @@ describe('Aggregate selection backlog', () => {
   );
 
   it.effect(
-    'retains admitted Team commands at capacity until Users applies the pending selection',
+    'retains admitted Team commands at capacity until Users acknowledges the pending updates',
     () =>
       Effect.gen(function* () {
         const chain = yield* openHarnessDb(aggregateChainDbConfig);
@@ -462,24 +462,23 @@ describe('Aggregate selection backlog', () => {
           serviceRelease: usersV1,
           managedRuntime,
         });
-        let available = true;
+        let loseReply = false;
         const queue = makeSelectionFanoutQueue({
           db: team.db,
           recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
           admitAggregateSelection: delivery =>
-            evaluateAggregateSelectionBatch({
+            admitAggregateSelectionBatch({
               db,
               key,
               registered,
               commitWithRecovery: identity,
               delivery: { source, ...delivery },
-              executeCommandOutbox: available
-                ? executeCommandOutbox
-                : {
-                    drain: () =>
-                      Effect.fail(makeZerospinError('users-unavailable')),
-                  },
             }).pipe(
+              Effect.flatMap(assignments =>
+                loseReply
+                  ? Effect.fail(makeZerospinError('users-unavailable'))
+                  : Effect.succeed(assignments),
+              ),
               Effect.provideService(ServiceVersionChains, {
                 getRepo: () => Effect.die('Unexpected compacted history'),
               }),
@@ -488,16 +487,20 @@ describe('Aggregate selection backlog', () => {
         const [subscriber] = queue.due();
         assert.isDefined(subscriber);
         expect(yield* queue.deliver(subscriber)).toBe(0);
-        available = false;
+        yield* executeCommandOutbox.drain(1);
+        // Drop the reply after the Chain commits both deltas. The publisher
+        // still counts both positions until it recovers their assignments.
+        loseReply = true;
         const outage = yield* Effect.exit(queue.deliver(subscriber));
         expect(Exit.findErrorOption(outage)).toMatchObject({
           value: { code: 'users-unavailable' },
         });
-        const [, assigned] = readSelectionAssignments({
+        const [, assigned, second] = readSelectionAssignments({
           db,
           binding,
-          through: 1,
+          through: 2,
         });
+        expect(second).toMatchObject({ sourceIndex: 2, destinationIndex: 3 });
         expect(assigned).toMatchObject({ sourceIndex: 1, destinationIndex: 2 });
         expect(applied).toHaveLength(1);
         expect(pending()).toEqual(full);
@@ -544,7 +547,7 @@ describe('Aggregate selection backlog', () => {
         });
         expect(state()).toEqual(before);
 
-        available = true;
+        loseReply = false;
         expect(yield* queue.catchup(binding)).toBe(2);
         expect(pending()).toEqual([]);
         const resumed = yield* materializeCommandTx(team.db, {
@@ -564,10 +567,12 @@ describe('Aggregate selection backlog', () => {
         ]);
         expect(yield* queue.deliver(subscriber)).toBe(4);
         expect(pending()).toEqual([]);
+        expect(applied).toHaveLength(1);
+        for (const index of [2, 3, 4]) yield* executeCommandOutbox.drain(index);
         expect(applied).toMatchObject([
           { sourceIndex: 0, serviceIndex: 1 },
           { sourceIndex: 1, serviceIndex: 2, id: assigned?.id },
-          { sourceIndex: 2, serviceIndex: 3 },
+          { sourceIndex: 2, serviceIndex: 3, id: second?.id },
           { sourceIndex: 4, serviceIndex: 4 },
         ]);
         const query = makeQueryDbVersion(usersV1);

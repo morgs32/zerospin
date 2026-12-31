@@ -128,8 +128,8 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
       await withEnv(routing, () => repo.hostedDeployment(credential, begin)),
     ).toMatchObject({ status: 'ready' });
     const chain = Effect.runSync(AggregateChain.getRepo({ key: acme }));
-    // Admission arms recovery. Hold its alarm until the foreground waiter
-    // can drive execution, leaving a durable, unevaluated command.
+    // Hold background execution. The Chain can finalize the start immediately,
+    // but the exact release still has to apply it before access opens.
     await runInDurableObject(chain, (_, state) => {
       const set = state.storage.setAlarm.bind(state.storage);
       vi.spyOn(state.storage, 'setAlarm').mockImplementation(() =>
@@ -179,7 +179,7 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
         await runInDurableObject(chain, ({ db, schema }) =>
           db.select().from(schema.commandProgress).get(),
         ),
-      ).toMatchObject({ admittedThroughIndex: 1, finalizedThroughIndex: 0 });
+      ).toMatchObject({ admittedThroughIndex: 1, finalizedThroughIndex: 1 });
       expect(
         (await repo.getExecutableOwnerSpec(organization, 'acme')).result,
       ).toMatchObject(blocked);
@@ -517,7 +517,7 @@ it('replays the initial input before opening a new Organization on a branch', as
       failure: { code: 'selection-binding-mismatch' },
     });
 
-    // 3 — Both releases apply the command addressed to v1.
+    // 3 — Both releases apply the same Chain assignment.
     expect(
       (await repo.getExecutableOwnerSpec(organization, key.aggregateId)).result
         ._tag,

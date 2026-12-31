@@ -5,6 +5,7 @@ import {
   EncodedAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeOperation';
+import { AdmittedAggregateSubscriptionCommandSchema } from '@zerospin/core/contracts/subscriptionCommand';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -16,6 +17,7 @@ import {
   commandInput,
   commandProvenanceShape,
   encodeCommandProvenance,
+  subscriptionInput,
 } from '../commandProvenance.js';
 import { PreparedExternalOperationSchema } from '../externalOperations/externalOperation.js';
 
@@ -33,15 +35,20 @@ export type IEvaluatedAggregateOperation =
   typeof EvaluatedAggregateOperationSchema.Type;
 
 /** Full admitted input and its immutable release-local evaluation. */
-export const EvaluatedAggregateCommandSchema =
-  EncodedAggregateCommandSchema.mapMembers(
+export const EvaluatedAggregateCommandSchema = Schema.Union([
+  ...EncodedAggregateCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
-        aggregateIndex: Schema.Number.check(
-          Schema.isInt(),
-          Schema.isGreaterThan(0),
-        ),
+        aggregateIndex: Schema.Int.check(Schema.isGreaterThan(0)),
         actorAccess: Schema.optionalKey(ActorAccessSchema),
+      }),
+    ),
+  ).members,
+  ...AdmittedAggregateSubscriptionCommandSchema.members,
+])
+  .mapMembers(
+    Tuple.map(
+      Schema.fieldsAssign({
         outcome: CommandOutcomeSchema,
         dispositionChainHash: Schema.String.check(
           Schema.isPattern(/^[a-f0-9]{64}$/u),
@@ -49,7 +56,23 @@ export const EvaluatedAggregateCommandSchema =
         operations: Schema.Array(EvaluatedAggregateOperationSchema),
       }),
     ),
-  ).check(
+  )
+  .check(
+    Schema.makeFilter(
+      command =>
+        command.origin !== 'subscription' ||
+        (Schema.is(Schema.toType(AdmittedAggregateSubscriptionCommandSchema))(
+          command,
+        ) &&
+          command.outcome._tag === 'Success' &&
+          command.outcome.success === null &&
+          command.outcome.finalizedAt.getTime() ===
+            command.admittedAt.getTime() &&
+          command.operations.every(
+            op =>
+              op.operationName !== 'command' && op.operationName !== 'external',
+          )),
+    ),
     aggregateContinuationPosition,
     Schema.makeFilter(
       command =>
@@ -95,7 +118,7 @@ export const evaluatedAggregateCommandShape = {
   contractVersion: primitives.integer(),
   aggregateId: primitives.text(),
   aggregateName: primitives.text(),
-  aggregateVersion: primitives.integer(),
+  aggregateVersion: primitives.integer({ nullable: true }),
   outcome: primitives.json({ schema: CommandOutcomeSchema }),
   dispositionChainHash: primitives.text(),
   operations: primitives.json({
@@ -110,7 +133,14 @@ export function encodeAggregateEvaluatedCommandRow(
   return {
     ...command,
     ...encodeCommandProvenance(command),
-    actorAccess: command.actorAccess ?? null,
+    actorAccess:
+      command.origin === 'subscription' ? null : (command.actorAccess ?? null),
+    aggregateVersion:
+      command.origin === 'subscription' ? null : command.aggregateVersion,
+    payload:
+      command.origin === 'subscription'
+        ? JSON.stringify(command.payload)
+        : command.payload,
   };
 }
 
@@ -127,6 +157,25 @@ export function decodeAggregateCommandRow(
 export function decodeAggregateEvaluatedCommandRow(
   row: Readonly<Record<string, unknown>>,
 ) {
+  if (row.origin === 'subscription') {
+    return Schema.decodeUnknownEffect(
+      AdmittedAggregateSubscriptionCommandSchema,
+    )(subscriptionInput(row), { onExcessProperty: 'error' }).pipe(
+      Effect.flatMap(command =>
+        Schema.decodeUnknownEffect(
+          Schema.toType(EvaluatedAggregateCommandSchema),
+        )(
+          {
+            ...command,
+            outcome: row.outcome,
+            dispositionChainHash: row.dispositionChainHash,
+            operations: row.operations,
+          },
+          { onExcessProperty: 'error' },
+        ),
+      ),
+    );
+  }
   return decodeAggregateCommandRow(row).pipe(
     Effect.flatMap(command =>
       Schema.decodeUnknownEffect(

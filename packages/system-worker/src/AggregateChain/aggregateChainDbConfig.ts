@@ -49,7 +49,7 @@ export const aggregateChainDbConfig = makeDbConfig({
         ...commandProvenanceShape,
         payload: primitives.text(),
         contractVersion: primitives.integer(),
-        aggregateVersion: primitives.integer(),
+        aggregateVersion: primitives.integer({ nullable: true }),
         aggregateIndex: primitives.integer({ primaryKey: true }),
         outcome: primitives.json({
           schema: CommandOutcomeSchema,

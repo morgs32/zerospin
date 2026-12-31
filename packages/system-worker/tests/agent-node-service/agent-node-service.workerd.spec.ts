@@ -15,7 +15,7 @@ import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, vi } from 'vitest';
 
 import { readAgentMaterializedTables } from '../../src/agentRepo/agentMaterializedTables.ts';
 import {
@@ -802,7 +802,10 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   const rows = await Promise.all([1, 2, 3, 4, 5].map(commandAt));
 
   expect(
-    rows.map(row => [row?.serviceVersion, row?.origin, row?.commandName]),
+    rows.map(row => {
+      assert(row && row.origin !== 'subscription');
+      return [row.serviceVersion, row.origin, row.commandName];
+    }),
   ).toEqual([
     [1, 'operation', 'changeServiceReservation'],
     [2, 'session', 'createReservation'],

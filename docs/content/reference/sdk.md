@@ -143,7 +143,7 @@ Pass the release to `sdk.makeQueryDbVersion(release)` to query both owned and su
 
 An owned field can use `sdk.modelId({ model: teamInvitation })` to store an invitation ID. Keep the Team ID alongside it. A `modelRef` from an owned model to a subscribed one is invalid because the publisher can remove a row from the selection at any time.
 
-Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write subscribed rows. The consumer cannot grant mutations on them, even through a different declaration with the same name. Command names beginning with `importSelection_` are reserved.
+Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write subscribed rows. The consumer cannot grant mutations on them, even through a different declaration with the same name. The framework reserves `startSubscription`, `applySubscriptionDelta` and `endSubscription` for the private contracts on each subscription.
 
 Use `upgradeService` or `upgradeAggregate` to patch `subscriptions` by Actor name. Omit a key to keep its source, replace the entry to change its pin or set it to `null` to remove it. In either direction, use `rebuildFrom` to add, remove or change the version of a subscribed model, switch between owned and subscribed rows, or move a model to a different publishing Actor name. A Service also needs `rebuildFrom` to change the source Aggregate. A branch copies existing rows, including any that the new source cannot clear.
 
@@ -614,6 +614,14 @@ Import `makeSystemHarness` from the separate Node-only `@zerospin/sdk/testing`
 entrypoint for command execution, typed queries, deterministic providers and
 scheduled behavior in scoped disposable SQLite. Follow
 [the testing guide](/guides/test-authored-behavior) for setup and proof limits.
+
+Use `harness.endAggregateSubscription` for an Aggregate publisher and
+`harness.endServiceSubscription` for a Service publisher. Pass the exact
+publisher release, the Aggregate instance, the Service name, and the
+subscription namespace. The harness stops capturing changes for that publisher
+selection and destination Chain. `harness.flush()` delivers the end after
+already queued updates, clearing only that source's subscribed rows. These
+methods do not model hosted release retirement.
 
 ## Results and failure utilities
 

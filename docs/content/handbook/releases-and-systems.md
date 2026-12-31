@@ -44,7 +44,7 @@ both grant a command, use the same canonical contract object in both maps.
 Composition rejects conflicting objects or versions under one command name.
 
 Execution derives its inventory from those declarations, Agent-only registrations,
-external implementations, generated subscription commands, private continuations
+external implementations, private continuations
 and supported history. A named command operation or external implementation
 that declares a private continuation registers it implicitly. Only that exact
 recorded operation can issue the continuation. Each fresh command needs its
@@ -57,6 +57,12 @@ explicit trusted grants as `trustedContracts` and executable versions as
 top-level `contracts` and the `SystemSpec` owner-level `contractVersions` contain
 the command definitions and their codec metadata. An isolated owner build
 validates its native declaration against the accepted release facts.
+
+Each entry in `subscriptions` has its own `contracts` map containing
+`startSubscription`, `applySubscriptionDelta` and `endSubscription` at version 1.
+These contracts use that subscription’s exact publisher, Actor and models.
+Only the framework can issue [subscription updates](/handbook/system-runtime#deliver-an-actor-selection).
+The private contracts stay outside the release and Actor command grants.
 
 Use the vocabulary consistently:
 
@@ -82,7 +88,7 @@ A frontend session selects the same canonical ordinary contract exposed by its
 backend Actor. The owner derives that contract's inventory entry from the Actor
 grant. Declare ordinary commands for trusted SystemApi calls and recorded
 destinations in the owner release’s `contracts` map. The execution inventory
-also includes Actor grants, generated subscription inputs and replay-only
+also includes Actor grants and replay-only
 implementations. Register external implementations under
 `external`. A [scheduled command](#register-agents) needs both the owner's
 Agent-only implementation and the Agent's schedule. The destination declaration

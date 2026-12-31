@@ -8,7 +8,7 @@ import type {
   ICommandAdmissionInput,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
-import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
+import { isPrivateSubscriptionCommandName } from '@zerospin/core/models/selectionInput';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeEffectSchema } from '@zerospin/shapes';
@@ -108,7 +108,7 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
     }
     if (
       grant !== command.contractVersion ||
-      isSelectionCommand(command.commandName) ||
+      isPrivateSubscriptionCommandName(command.commandName) ||
       contract.version !== command.contractVersion ||
       !matchesAgentInvocation(command, contract.agentResource) ||
       contract.external !== undefined ||

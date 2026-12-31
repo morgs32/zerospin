@@ -439,7 +439,11 @@ export class AggregateChain
     > =>
       Effect.gen({ self: this }, function* () {
         const command = rows[0];
-        if (rows.length !== 1 || command === undefined) {
+        if (
+          rows.length !== 1 ||
+          command === undefined ||
+          command.origin === 'subscription'
+        ) {
           return yield* Effect.die(
             new Error('Original outbox delivery must contain its selected row'),
           );

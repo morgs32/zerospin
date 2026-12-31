@@ -1,12 +1,10 @@
-import { assert, describe, expect, it } from '@effect/vitest';
+import { describe, expect, it } from '@effect/vitest';
 import { makeServiceSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { prepareReadQuery } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import { ReadQuerySchema } from '@zerospin/core/models/reads/ReadQuerySchema';
-import { selectionCommandName } from '@zerospin/core/models/selectionInput';
-import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
@@ -21,8 +19,8 @@ import { system } from '../src/zerospin/system.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import {
-  definition as profileDefinition,
   profile,
+  definition as profileDefinition,
 } from './selection/profileV1.ts';
 import { saveProfile } from './selection/saveProfileV1.ts';
 
@@ -89,7 +87,7 @@ describe('Team invitation subscriptions', () => {
       },
     },
   });
-  const command = selectionCommandName('directoryPublisher');
+  const command: string = 'startSubscription';
 
   it.effect(
     'requires explicit opt-in for subscription and retained selection reads',
@@ -203,7 +201,7 @@ describe('Team invitation subscriptions', () => {
     });
   });
 
-  it('inherits the trusted grant without exposing the generated subscription command', () => {
+  it('inherits the trusted grant without exposing private subscription commands', () => {
     const first = server.makeService({
       definition: usersService,
       version: 1,
@@ -222,17 +220,16 @@ describe('Team invitation subscriptions', () => {
       expect(systemApi.getServiceApi(release)).not.toHaveProperty(command);
       const spec = makeServiceSpec(release);
       expect(spec.trustedContracts).toEqual({ saveProfile: 1 });
-      expect(spec.contracts).toEqual({ [command]: 1, saveProfile: 1 });
+      expect(spec.contracts).toEqual({ saveProfile: 1 });
     }
   });
 
-  it('inherits the exact generated command and removes it when rebuilding without the subscription', () => {
+  it('keeps private contracts only while the release subscribes', () => {
     const second = server.upgradeService({ branchFrom: users, version: 2 });
-    const one: IAnyServiceRelease = users;
-    const two: IAnyServiceRelease = second;
-    const generated = one.selectionContracts[command];
-    assert(generated);
-    expect(two.selectionContracts[command]).toBe(generated);
+    expect(makeServiceSpec(second).subscriptions).toEqual(
+      makeServiceSpec(users).subscriptions,
+    );
+    expect(makeServiceSpec(second).contracts).toEqual({});
     const rebuilt = server.upgradeService({
       rebuildFrom: second,
       version: 3,
@@ -242,6 +239,7 @@ describe('Team invitation subscriptions', () => {
     expect(rebuilt.contracts).toEqual({});
     expect(rebuilt.actors).toEqual({});
     expect(makeServiceSpec(rebuilt).contracts).toEqual({});
+    expect(makeServiceSpec(rebuilt).subscriptions).toBeUndefined();
   });
 
   it('requires the Team as well as the invitation ID for a Users lookup', () => {
@@ -408,27 +406,16 @@ describe('Team invitation subscriptions', () => {
         contracts: { [command]: collision },
       }),
     ).toThrow(`Reserved trusted command name ${command}`);
-    const extension = server.makeServiceContractExtension(collision, {
-      models: {},
-      operations: { remove: profile.operations.delete },
-      program: ({ payload, operations }) =>
-        operations.remove({ resourceId: payload.profileId }),
-    });
     expect(() =>
-      server.makeService({
-        definition: usersService,
-        version: 1,
-        models: { profile },
-        subscriptions: {
-          directoryPublisher: {
-            aggregate,
-            version: 2,
-            actor: directoryPublisherV1,
-          },
-        },
-        extensions: { [command]: extension },
+      server.makeServiceContractExtension(collision, {
+        models: {},
+        operations: { remove: profile.operations.delete },
+        program: ({ payload, operations }) =>
+          operations.remove({ resourceId: payload.profileId }),
       }),
-    ).toThrow('reserves command');
+    ).toThrow(
+      'A contract extension requires an exact ordinary Service contract',
+    );
   });
 
   it('rejects authored operations and extensions on the original model', () => {
@@ -608,6 +595,49 @@ describe('Team invitation subscriptions', () => {
             },
           });
         }
+        yield* harness.systemApi.getAggregateApi(team, 'red').save({
+          invitationId,
+          visible: true,
+          email: 'pending@example.org',
+          note: 'welcome',
+        });
+        yield* harness.endAggregateSubscription({
+          aggregateName: 'team',
+          aggregateVersion: 2,
+          aggregateId: 'red',
+          serviceName: 'users',
+          namespace: 'directoryPublisher',
+        });
+        const usersOffers = { serviceName: 'users', serviceVersion: 1, query };
+        const searchOffers = { ...usersOffers, serviceName: 'search' };
+        expect(
+          yield* harness.systemApi.executeServiceQuery(usersOffers),
+        ).toHaveLength(2);
+        yield* harness.flush();
+        expect(
+          yield* harness.systemApi.executeServiceQuery(usersOffers),
+        ).toMatchObject([blueOffer]);
+        const stillSubscribed =
+          yield* harness.systemApi.executeServiceQuery(searchOffers);
+        expect(stillSubscribed).toHaveLength(2);
+        expect(
+          stillSubscribed.find(row => row.aggregateId === blue),
+        ).toMatchObject(blueOffer);
+        expect(
+          stillSubscribed.find(row => row.aggregateId === 'red'),
+        ).toMatchObject({
+          resource: { id: invitationId, email: 'pending@example.org' },
+        });
+        yield* harness.systemApi.getAggregateApi(team, 'red').save({
+          invitationId,
+          visible: true,
+          email: 'later@example.org',
+          note: 'welcome',
+        });
+        yield* harness.flush();
+        expect(
+          yield* harness.systemApi.executeServiceQuery(usersOffers),
+        ).toMatchObject([blueOffer]);
       }),
   );
 });

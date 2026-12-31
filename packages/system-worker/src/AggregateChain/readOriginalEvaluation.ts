@@ -28,6 +28,10 @@ function admittedInput(
     dispositionChainHash: _hash,
     ...admitted
   } = evaluated;
+  if (admitted.origin === 'subscription') {
+    const { outcome: _localOutcome, ...input } = admitted;
+    return input;
+  }
   return admitted;
 }
 
@@ -53,10 +57,17 @@ export const readOriginalEvaluation = Effect.fn(
 }) {
   const { key, evidence } = props;
   const { command, publisherVersion, published } = evidence;
+  if (command.origin === 'subscription') {
+    return yield* makeZerospinError('aggregate-original-delivery-invalid');
+  }
   const { aggregateIndex, aggregateVersion } = command;
   // A published original remains readable even if activating this release
   // would fail while evaluating a later position.
-  if (published && publisherVersion === aggregateVersion) {
+  if (
+    published &&
+    published.origin !== 'subscription' &&
+    publisherVersion === aggregateVersion
+  ) {
     return published;
   }
   // The addressed VersionRepo reads its pending publication first. A lost
@@ -68,12 +79,16 @@ export const readOriginalEvaluation = Effect.fn(
     repo.readEvaluatedCommand({ aggregateIndex, command }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   const original = yield* decodeEvaluation(reply);
-  if (!validOriginalAccess(original)) {
+  if (original.origin === 'subscription' || !validOriginalAccess(original)) {
     return yield* makeZerospinError('aggregate-evaluated-command-invalid');
   }
   const { outcome: recordedOutcome, ...input } = command;
-  const { outcome: originalOutcome, ...originalInput } =
-    admittedInput(original);
+  const {
+    outcome: originalOutcome,
+    operations: _ops,
+    dispositionChainHash: _hash,
+    ...originalInput
+  } = original;
   if (
     !isEqual(originalInput, input) ||
     !isEqual(originalOutcome?.finalizedAt, recordedOutcome?.finalizedAt) ||
@@ -104,6 +119,7 @@ export const decodePublishedInput = Effect.fn(
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }
   if (
+    published.origin !== 'subscription' &&
     published.aggregateVersion === publisherVersion &&
     !validOriginalAccess(published)
   ) {
@@ -121,6 +137,7 @@ export const readOriginalInput = Effect.fn('AggregateChain.readOriginalInput')(
     const { key, evidence } = props;
     const { command, publisherVersion } = evidence;
     if (
+      command.origin === 'subscription' ||
       publisherVersion === undefined ||
       command.aggregateVersion === publisherVersion
     ) {

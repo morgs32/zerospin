@@ -20,7 +20,7 @@ import { materializeCommandTx } from '../../../packages/system-worker/src/Aggreg
 import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { ServiceChains } from '../../../packages/system-worker/src/repoServices/ServiceChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
-import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
+import { admitAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { readServiceCommand } from '../../../packages/system-worker/src/ServiceChain/readServiceCommand.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
@@ -274,7 +274,7 @@ describe('Whole Actor selection delivery', () => {
       ),
   );
   it.effect(
-    'recovers lost application replies at 42 and 43 and retains 43 until both Services apply it',
+    'recovers lost admission replies at 42 and 43 before either Service applies the updates',
     () =>
       Effect.gen(function* () {
         const db = yield* openTeam;
@@ -289,79 +289,41 @@ describe('Whole Actor selection delivery', () => {
           searchRepo.db.select().from(teamInvitationV1.drizzleSchema).all();
         const registered = makeSystemSpec({ system: fanoutSystem });
         const admitted = yield* Deferred.make<void>();
-        const applyBaseline = yield* Deferred.make<void>();
+        const releaseBaselineReply = yield* Deferred.make<void>();
         const searchOffers: ISelectionInput[] = [];
         const usersOffers: ISelectionInput[] = [];
         const queue = makeSelectionFanoutQueue({
           db,
           recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
           admitAggregateSelection: ({ binding, inputs }) =>
-            Effect.forEach(inputs, input =>
-              Effect.gen(function* () {
-                const isSearch = binding.serviceName === 'search';
-                const chain = isSearch ? searchChain.db : usersChain;
-                const repo = isSearch ? searchRepo.db : usersRepo.db;
-                const key = {
+            Effect.gen(function* () {
+              const isSearch = binding.serviceName === 'search';
+              (isSearch ? searchOffers : usersOffers).push(...inputs);
+              const assignments = yield* admitAggregateSelectionBatch({
+                db: isSearch ? searchChain.db : usersChain,
+                key: {
                   systemId: source.systemId,
                   serviceName: binding.serviceName,
-                };
-                (isSearch ? searchOffers : usersOffers).push(input);
-                const assignment = yield* admitAggregateSelection({
-                  db: chain,
-                  key,
-                  registered,
-                  delivery: { source, binding, input },
-                  commitWithRecovery: identity,
-                });
-                if (isSearch && searchOffers.length === 1) {
-                  yield* Deferred.succeed(admitted, undefined);
-                  yield* Deferred.await(applyBaseline);
-                }
-                const serviceIndex = assignment.destinationIndex;
-                const command = yield* readServiceCommand({
-                  db: chain,
-                  key,
-                  serviceIndex,
-                });
-                assert.isNotNull(command);
-                const releaseKey = {
-                  ...key,
-                  serviceVersion: binding.serviceVersion,
-                };
-                const committed = yield* materializeServiceCommandTx(repo, {
-                  key: releaseKey,
-                  serviceRelease: isSearch ? invitationSearchV1 : usersV1,
-                  mode: 'original',
-                  commitWithRecovery: identity,
-                  row: command,
-                });
-                const evaluated =
-                  committed ??
-                  (yield* readEvaluatedCommand({
-                    db: repo,
-                    key: releaseKey,
-                    command,
-                    serviceIndex,
-                  }));
-                expect(evaluated).toMatchObject({
-                  id: assignment.id,
-                  serviceIndex,
-                  sourceIndex: input.sourceIndex,
-                  outcome: { _tag: 'Success' },
-                });
-                if (isSearch && committed) {
-                  return yield* Effect.fail('lost application reply');
-                }
-                return assignment;
-              }),
-            ).pipe(
+                },
+                registered,
+                delivery: { source, binding, inputs },
+                commitWithRecovery: identity,
+              });
+              if (isSearch && searchOffers.length === 1) {
+                yield* Deferred.succeed(admitted, undefined);
+                yield* Deferred.await(releaseBaselineReply);
+              }
+              if (
+                isSearch &&
+                (searchOffers.length === 1 || searchOffers.length === 3)
+              ) {
+                return yield* Effect.fail('lost admission reply');
+              }
+              return assignments;
+            }).pipe(
               Effect.provideService(ServiceVersionChains, {
                 getRepo: () => Effect.die('Unexpected compacted history'),
               }),
-              Effect.provideService(ServiceChains, {
-                getRepo: () => Effect.die('Unexpected Chain lookup'),
-              }),
-              Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
             ),
         });
         const pending = () =>
@@ -452,13 +414,13 @@ describe('Whole Actor selection delivery', () => {
         expect(yield* queue.deliver(usersId!)).toBe(43);
         expect(progress()).toEqual([43, null]);
         expect(pending()).toEqual([43]);
-        yield* Deferred.succeed(applyBaseline, undefined);
+        yield* Deferred.succeed(releaseBaselineReply, undefined);
         expect(Exit.findErrorOption(yield* Fiber.await(first))).toMatchObject({
-          value: 'lost application reply',
+          value: 'lost admission reply',
         });
         yield* searchChain.reopen;
         yield* searchRepo.reopen;
-        expect(searchRows()).toMatchObject([{ status: 'pending' }]);
+        expect(searchRows()).toEqual([]);
         expect(progress()).toEqual([43, null]);
         expect(pending()).toEqual([43]);
         yield* queue.deliver(searchId);
@@ -466,11 +428,11 @@ describe('Whole Actor selection delivery', () => {
         expect(pending()).toEqual([43]);
         const lost = yield* Effect.exit(queue.deliver(searchId));
         expect(Exit.findErrorOption(lost)).toMatchObject({
-          value: 'lost application reply',
+          value: 'lost admission reply',
         });
         yield* searchChain.reopen;
         yield* searchRepo.reopen;
-        expect(searchRows()).toMatchObject([{ status: 'accepted' }]);
+        expect(searchRows()).toEqual([]);
         expect(progress()).toEqual([43, 42]);
         expect(pending()).toEqual([43]);
         yield* queue.deliver(searchId);
@@ -503,7 +465,66 @@ describe('Whole Actor selection delivery', () => {
           { sourceIndex: 42, destinationIndex: 1 },
           { sourceIndex: 43, destinationIndex: 2 },
         ]);
+
+        // After source cleanup the Chains still supply every input in order.
+        for (const [chain, repo, serviceRelease, positions] of [
+          [searchChain.db, searchRepo, invitationSearchV1, [42, 43]],
+          [usersChain, usersRepo, usersV1, [41, 42, 43]],
+        ] as const) {
+          const key = {
+            systemId: source.systemId,
+            serviceName: serviceRelease.name,
+            serviceVersion: serviceRelease.version,
+          };
+          for (const [index, sourceIndex] of positions.entries()) {
+            const serviceIndex = index + 1;
+            const row = yield* readServiceCommand({
+              db: chain,
+              key,
+              serviceIndex,
+            });
+            assert(row?.origin === 'subscription');
+            const committed = yield* materializeServiceCommandTx(repo.db, {
+              key,
+              serviceRelease,
+              mode: 'replay',
+              retainedCommand: null,
+              commitWithRecovery: identity,
+              row,
+            });
+            expect(committed).toMatchObject({
+              id: row.id,
+              serviceIndex,
+              sourceIndex,
+              outcome: {
+                _tag: 'Success',
+                success: null,
+                finalizedAt: row.admittedAt,
+              },
+            });
+            yield* repo.reopen;
+            expect(
+              yield* readEvaluatedCommand({
+                db: repo.db,
+                key,
+                command: row,
+                serviceIndex,
+              }),
+            ).toEqual(committed);
+            expect(
+              repo.db.select().from(teamInvitationV1.drizzleSchema).all(),
+            ).toMatchObject([
+              { status: sourceIndex === 43 ? 'accepted' : 'pending' },
+            ]);
+          }
+        }
       }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: () => Effect.die('Unexpected compacted history'),
+        }),
+        Effect.provideService(ServiceChains, {
+          getRepo: () => Effect.die('Unexpected Chain lookup'),
+        }),
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
   );
@@ -560,7 +581,7 @@ describe('Whole Actor selection delivery', () => {
       invalid,
     ],
     [
-      'application on another Service release',
+      'an assignment for another Service release',
       null,
       [{ ...baseline, binding: { ...users, serviceVersion: 2 } }],
       mismatch,

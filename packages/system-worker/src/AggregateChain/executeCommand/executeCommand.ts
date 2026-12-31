@@ -22,7 +22,11 @@ export const executeCommand = Effect.fn('AggregateChain.executeCommand')(
       key,
       aggregateIndex,
     });
-    if (!evidence || evidence.command.outcome === null) {
+    if (
+      !evidence ||
+      evidence.command.origin === 'subscription' ||
+      evidence.command.outcome === null
+    ) {
       return yield* makeZerospinError('aggregate-history-missing');
     }
     return yield* readOriginalEvaluation({ key, evidence });

@@ -22,7 +22,11 @@ export const executeCommand = Effect.fn('ServiceChain.executeCommand')(
       key,
       serviceIndex,
     });
-    if (!evidence || evidence.command.outcome === null) {
+    if (
+      !evidence ||
+      evidence.command.origin === 'subscription' ||
+      evidence.command.outcome === null
+    ) {
       return yield* makeZerospinError('service-finalized-history-missing');
     }
     return yield* readOriginalEvaluation({ key, evidence });

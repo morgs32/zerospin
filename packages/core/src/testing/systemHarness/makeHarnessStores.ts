@@ -5,6 +5,7 @@ import { isEqual } from 'es-toolkit';
 
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
+import type { ISelectionBinding } from '../../models/selectionBinding.ts';
 import { resolveModels } from '../../models/selectionModels.ts';
 import { makeSystemSpec } from '../../system/make/makeSystemSpec.ts';
 import {
@@ -19,7 +20,7 @@ import type {
   IQueuedHarnessWork,
 } from './executionTypes.ts';
 import { openHarnessDb } from './openHarnessDb.ts';
-import type { ISystemHarnessCommand } from './types.ts';
+import type { ISystemHarness, ISystemHarnessCommand } from './types.ts';
 
 /** Own one scoped resource database for each exact registered owner/release. */
 export const makeHarnessStores = Effect.fn('makeHarnessStores')(
@@ -31,6 +32,19 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
     const { system, queue, indexByChain } = props;
     const spec = makeSystemSpec({ system });
     const stores = new Map<string, IHarnessOwnerStore>();
+    // Enrollment belongs to the publisher selection and destination Chain.
+    // Remember it after end so another release cannot enqueue a second start.
+    const enrolledServiceSelections = new Set<string>();
+    const serviceSelectionKey = (binding: ISelectionBinding) =>
+      JSON.stringify([
+        binding.serviceName,
+        binding.serviceVersion,
+        binding.actorName,
+        binding.actorVersion,
+        binding.namespace,
+        binding.aggregateName,
+        binding.aggregateId,
+      ]);
     const executionByChain = new Map<string, Semaphore.Semaphore>();
     const acquisition = yield* Semaphore.make(1);
 
@@ -139,9 +153,7 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
               if (!inherited.delete(binding.namespace)) continue;
               const source = yield* openService(binding);
               if (
-                !source.subscriptions.some(entry =>
-                  isEqual(entry.binding, binding),
-                )
+                !enrolledServiceSelections.has(serviceSelectionKey(binding))
               ) {
                 sources.push({ source, binding });
               }
@@ -172,13 +184,19 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
             );
             for (const { source, binding, upserted, sourceIndex } of initial) {
               const subscription = { binding, acknowledgedIndex: null };
+              if (source.kind === 'service') {
+                enrolledServiceSelections.add(serviceSelectionKey(binding));
+              }
               source.subscriptions.push(subscription);
               queue.push({
                 kind: 'selection',
                 store: source,
                 subscription,
                 sourceIndex,
-                changes: { upserted, deleted: [] },
+                delivery: {
+                  _tag: 'Changes',
+                  changes: { upserted, deleted: [] },
+                },
               });
             }
           });
@@ -199,10 +217,74 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
     const forCommand = (command: ISystemHarnessCommand) =>
       'aggregateName' in command ? forAggregate(command) : forService(command);
 
+    const queueSubscriptionEnd = (
+      publisherKey: string,
+      matches: (binding: ISelectionBinding) => boolean,
+    ) =>
+      acquisition.withPermits(1)(
+        Effect.gen(function* () {
+          const store = stores.get(publisherKey);
+          if (!store)
+            return yield* makeZerospinError('selection-binding-mismatch');
+          yield* store.publication.withPermits(1)(
+            Effect.gen(function* () {
+              const covered = store.subscriptions.filter(entry =>
+                matches(entry.binding),
+              );
+              const [subscription] = covered;
+              if (!subscription)
+                return yield* makeZerospinError('selection-binding-mismatch');
+
+              // Freeze the stop behind queued publisher changes and remove every
+              // enrollment for this selection and destination Chain together.
+              for (const entry of covered) {
+                store.subscriptions.splice(
+                  store.subscriptions.indexOf(entry),
+                  1,
+                );
+              }
+              queue.push({
+                kind: 'selection',
+                store,
+                subscription,
+                sourceIndex: indexByChain.get(store.chainAddress) ?? 0,
+                delivery: { _tag: 'End' },
+              });
+            }),
+          );
+        }),
+      );
+
+    const endAggregateSubscription = (
+      input: Parameters<ISystemHarness<ISystem>['endAggregateSubscription']>[0],
+    ) =>
+      queueSubscriptionEnd(
+        JSON.stringify([
+          input.aggregateName,
+          input.aggregateId,
+          input.aggregateVersion,
+        ]),
+        binding =>
+          binding.serviceName === input.serviceName &&
+          binding.namespace === input.namespace,
+      );
+    const endServiceSubscription = (
+      input: Parameters<ISystemHarness<ISystem>['endServiceSubscription']>[0],
+    ) =>
+      queueSubscriptionEnd(
+        JSON.stringify([input.serviceName, input.serviceVersion]),
+        binding =>
+          binding.aggregateName === input.aggregateName &&
+          binding.aggregateId === input.aggregateId &&
+          binding.namespace === input.namespace,
+      );
+
     return {
       forAggregate,
       forService,
       forCommand,
+      endAggregateSubscription,
+      endServiceSubscription,
       list: () => Array.from(stores.values()),
     };
   },

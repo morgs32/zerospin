@@ -66,6 +66,7 @@ export const prepareServiceReplayInput = Effect.fn(
   });
   if (
     command === null ||
+    command.origin === 'subscription' ||
     command.outcome === null ||
     command.serviceIndex !== request.serviceIndex ||
     command.id !== request.commandId ||

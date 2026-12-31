@@ -15,9 +15,8 @@ import {
 } from '../commandOperations/selectionAssignments.js';
 import {
   checkSelectionRetry,
-  encodeSelectionPayload,
   matchesPublisherSelection,
-  resolveSelectionCommand,
+  serviceSubscriptionUpdate,
   type AggregateSelectionAssignmentsSchema,
   type AggregateSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
@@ -78,31 +77,25 @@ export const requireAggregateSelection = Effect.fn(
   return binding;
 });
 
-// Racing offers serialize here after recovery is armed.
+/*
+ * Commit the command and source assignment together. A lost reply must
+ * recover the original position and logical time even if no VersionRepo
+ * has applied it yet. Recording either row alone would make a retry skip
+ * the update or append it twice.
+ */
 const admitAggregateSelectionTx = makeTx(
   'ServiceChain.admitAggregateSelectionTx',
 )(function* (tx: ITx<typeof serviceChainDbConfig>, props: IAdmission) {
-  const { delivery, registered } = props;
+  const { delivery } = props;
   const { input } = delivery;
   const binding = yield* requireAggregateSelection(props);
   const prior = yield* readSelectionPosition({ tx, binding, input });
   if (prior) return { assignment: { binding, ...prior }, retry: true };
 
-  const { serviceName, serviceVersion } = binding;
-  const selectionCommand = yield* resolveSelectionCommand({
-    consumer: registered.services[serviceName],
-    version: serviceVersion,
-    namespace: binding.namespace,
-  });
-  const payload = yield* encodeSelectionPayload(binding, input);
-  const admitted = yield* appendServiceCommand(tx, {
-    serviceName,
-    serviceVersion,
-    origin: 'subscription',
-    ...selectionCommand,
-    sourceIndex: input.sourceIndex,
-    payload,
-  });
+  const admitted = yield* appendServiceCommand(
+    tx,
+    serviceSubscriptionUpdate(binding, input),
+  );
   const position = {
     id: admitted.id,
     destinationIndex: admitted.serviceIndex,

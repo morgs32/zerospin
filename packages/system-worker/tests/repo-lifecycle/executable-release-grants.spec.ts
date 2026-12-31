@@ -20,7 +20,7 @@ import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
-import { expect, it, vi } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 
 import { prepareAggregateReplaySource } from '../../src/aggregateReplayAdapter/prepareAggregateReplaySource.ts';
 import type { IEvaluatedAggregateCommand } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
@@ -174,11 +174,12 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
       await managedRuntime.dispose();
     }
   }
+  assert(original && original.origin !== 'subscription');
   const {
     operations: _operations,
     dispositionChainHash: _hash,
     ...command
-  } = original ?? expect.fail('Expected the dual-granted V1 command');
+  } = original;
   expect(accountV2.contracts).toEqual({});
   expect(accountV2.actors.member.contracts.reserveBatch).toBe(reserveBatch);
   expect(accountV2.scheduled.expireReservation).toBe(
@@ -388,11 +389,12 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
       await managedRuntime.dispose();
     }
   }
+  assert(original && original.origin !== 'subscription');
   const {
     operations: _operations,
     dispositionChainHash: _hash,
     ...command
-  } = original ?? expect.fail('Expected the dual-granted V1 command');
+  } = original;
   expect(reservationsV2.contracts).toEqual({});
   expect(reservationsV2.actors.member.contracts.createReservation).toBe(
     createReservationV1,

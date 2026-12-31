@@ -5,7 +5,7 @@ import {
 } from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
-import { AdmittedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedAggregateOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -39,7 +39,7 @@ import {
 } from '../ownerOperations/findOriginalSystemContract.js';
 
 export const AggregateReplaySourceRequestSchema = Schema.Struct({
-  command: Schema.toType(AdmittedAggregateCommandSchema),
+  command: Schema.toType(AdmittedAggregateOriginalSchema),
   receivingActorVersion: Schema.NullOr(VersionSchema),
   receivingContractVersion: Schema.NullOr(VersionSchema),
 });
@@ -64,6 +64,9 @@ export function findRetainedAggregateReplaySource(
 export const validateAggregateReplayDecision = Effect.fn(
   'validateAggregateReplayDecision',
 )(function* (command: IAdmittedAggregateCommand) {
+  if (command.origin === 'subscription') {
+    return yield* makeZerospinError('aggregate-admitted-input-invalid');
+  }
   const { outcome } = command;
   if (outcome === null) {
     return yield* makeZerospinError('aggregate-replay-command-pending');

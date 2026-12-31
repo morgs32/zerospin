@@ -185,17 +185,53 @@ describe('Whole Actor subscriptions', () => {
     expect(Schema.is(ReleaseSpecSchema)(isolatedOrganization)).toBe(true);
   });
 
-  it('refuses an explicit trusted grant for generated subscription delivery', () => {
+  it('refuses an explicit trusted grant for a private subscription command', () => {
     const isolated = makeReleaseSpec(subscribedUsersV1);
     assert('service' in isolated);
-    const binding = { importSelection_directoryPublisher: 1 };
-    expect(isolated.service.contracts).toEqual(binding);
+    const binding = { startSubscription: 1 };
+    expect(isolated.service.contracts).toEqual({});
     expect(isolated.service.trustedContracts).toEqual({});
     const decode = Schema.decodeUnknownSync(ReleaseSpecSchema);
     expect(() => decode(isolated)).not.toThrow();
     Object.assign(isolated.service.trustedContracts, binding);
     expect(() => decode(isolated)).toThrow(
-      'Subscription directoryPublisher requires its generated internal command',
+      'Trusted contract grant must match its exact release binding',
+    );
+  });
+
+  it('rejects a private contract that diverges from its siblings', () => {
+    const isolated = structuredClone(makeReleaseSpec(subscribedUsersV1));
+    assert('service' in isolated);
+    const { contracts } = isolated.service.subscriptions!.directoryPublisher!;
+    Object.assign(contracts.endSubscription, { operations: [] });
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(isolated)).toThrow(
+      'Subscription directoryPublisher private contracts must use its exact models and operations',
+    );
+  });
+
+  it('checks the operations even when all private contracts agree', () => {
+    const isolated = structuredClone(makeReleaseSpec(subscribedOrganizationV3));
+    assert('aggregate' in isolated);
+    const { contracts } =
+      isolated.aggregate.subscriptions!.memberProfilePublisher!;
+    for (const contract of Object.values(contracts)) {
+      Object.assign(contract, { operations: [] });
+    }
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(isolated)).toThrow(
+      'Subscription memberProfilePublisher requires its exact model operations',
+    );
+  });
+
+  it('checks the exposed fields even when all private contracts agree', () => {
+    const isolated = structuredClone(makeReleaseSpec(subscribedOrganizationV3));
+    assert('aggregate' in isolated);
+    const { contracts } =
+      isolated.aggregate.subscriptions!.memberProfilePublisher!;
+    for (const contract of Object.values(contracts)) {
+      Reflect.deleteProperty(contract.models.profile!.fields, 'username');
+    }
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(isolated)).toThrow(
+      'Subscription memberProfilePublisher requires profile.username',
     );
   });
 

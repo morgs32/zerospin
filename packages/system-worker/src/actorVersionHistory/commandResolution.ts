@@ -16,6 +16,7 @@ export function aggregateCommandResolution(props: {
 }): ICommandResolution | null {
   const { key, command } = props;
   if (
+    command.origin === 'subscription' ||
     command.aggregateVersion !== key.aggregateVersion ||
     command.aggregateName !== key.aggregateName ||
     command.aggregateId !== key.aggregateId
@@ -31,6 +32,7 @@ export function serviceCommandResolution(props: {
 }): ICommandResolution | null {
   const { key, command } = props;
   if (
+    command.origin === 'subscription' ||
     command.serviceVersion !== key.serviceVersion ||
     command.serviceName !== key.serviceName
   ) {
