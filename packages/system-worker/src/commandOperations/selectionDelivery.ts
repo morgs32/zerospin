@@ -1,7 +1,7 @@
 import { Validator, type Schema as JsonSchema } from '@cfworker/json-schema';
 import { isSubscriptionActor } from '@zerospin/core/actor/isSubscriptionActor';
+import type { CommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
-import type { ICommand } from '@zerospin/core/contracts/types';
 import type { IActorSpec } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import {
   SelectionBindingSchema,
@@ -178,10 +178,8 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
   function* (props: {
     binding: ISelectionBinding;
     input: ISelectionInput;
-    id: ICommand['id'];
-    retained:
-      | (ICommand & { kind: string; origin?: string; sourceIndex?: number })
-      | null;
+    id: typeof CommandSchema.Type.id;
+    retained: typeof CommandSchema.Type | null;
   }) {
     const { retained, id, binding, input } = props;
     const code =
@@ -189,8 +187,7 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
         ? 'selection-initial-conflict'
         : 'selection-delta-conflict';
     if (
-      retained?.kind !== 'system' ||
-      retained.origin !== 'selection' ||
+      retained?.origin !== 'subscription' ||
       retained.sourceIndex !== input.sourceIndex ||
       retained.id !== id
     ) {

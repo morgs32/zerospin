@@ -1281,7 +1281,8 @@ async function makeFixturePlacement(
                 if (
                   this.key.aggregateId === 'acc_actor_trace' &&
                   reply.result._tag === 'Success' &&
-                  reply.result.success[0]?.kind === 'actor' &&
+                  reply.result.success[0]?.origin === 'direct' &&
+                  'actorName' in reply.result.success[0] &&
                   reply.result.success[0]?.commandName === 'reserveBatch' &&
                   !this.ctx.storage.kv.get('trace-lost-original-reply')
                 ) {
@@ -2415,7 +2416,7 @@ async function bundleTestWorker(
                       export default class extends OwnerReleaseWorker {
                         async validate${options.agentOwner}Admission(systemId, command) {
                           const pause = 'agent-test/validate-v1';
-                          if (command.kind === 'agent' && command.agentVersion === 1 && await env.BUCKET.head(pause)) {
+                          if (command.origin === 'scheduled' && command.agentVersion === 1 && await env.BUCKET.head(pause)) {
                             await env.BUCKET.put('agent-test/validating', JSON.stringify(command));
                             while (await env.BUCKET.head(pause)) {
                               await new Promise(resolve => setTimeout(resolve, 20));

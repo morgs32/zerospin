@@ -252,8 +252,7 @@ export function makeInvocationRunner<
         command: {
           ...destination,
           ...continuation,
-          kind: 'continuation',
-          origin: 'external',
+          origin: 'continuation',
         },
       });
       db.update(invocationDbConfig.schema.externalInvocations)

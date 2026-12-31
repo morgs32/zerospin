@@ -137,7 +137,6 @@ const original = {
   pushIndex: null,
   sessionId: 'sesn_writer',
   sessionIndex: 1,
-  kind: 'actor',
   commandName: 'queue',
   payload: '{}',
   contractVersion: 1,

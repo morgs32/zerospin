@@ -33,8 +33,7 @@ it('holds the emitting release through frozen command delivery after parent comp
     .mockRejectedValue(new Error('Reservations admission is unavailable'));
   const command = {
     ...dispatcher,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'dispatchReservation',
     contractVersion: 1,
     payload,

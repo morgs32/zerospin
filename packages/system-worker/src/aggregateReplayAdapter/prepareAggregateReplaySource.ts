@@ -33,7 +33,10 @@ import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import { decodeAndValidateActorClaims } from '../AggregateVersionRepo/utils/decodeAndValidateActorClaims.js';
 import type { IPreparedAggregateReplayPayload } from '../AggregateVersionRepo/utils/resolveAggregateExecution.js';
 import { validateContinuationGrant } from '../commandOperations/validateContinuationGrant.js';
-import { findOriginalSystemContract } from '../ownerOperations/findOriginalSystemContract.js';
+import {
+  findOriginalSystemContract,
+  usesReleaseGrant,
+} from '../ownerOperations/findOriginalSystemContract.js';
 
 export const AggregateReplaySourceRequestSchema = Schema.Struct({
   command: Schema.toType(AdmittedAggregateCommandSchema),
@@ -49,8 +52,8 @@ export function findRetainedAggregateReplaySource(
   command: IAdmittedAggregateCommand,
 ) {
   if (
-    command.kind === 'continuation' ||
-    (command.kind === 'system' && command.origin === 'system')
+    command.origin === 'continuation' ||
+    (command.origin === 'direct' && !('actorName' in command))
   ) {
     return findExecutionPredecessor(release, command.aggregateVersion);
   }
@@ -65,7 +68,7 @@ export const validateAggregateReplayDecision = Effect.fn(
   if (outcome === null) {
     return yield* makeZerospinError('aggregate-replay-command-pending');
   }
-  if (command.kind === 'actor' && command.actorAccess === undefined) {
+  if ('actorName' in command && command.actorAccess === undefined) {
     return yield* makeZerospinError('session-access-unavailable');
   }
   if (!validOriginalAccess({ ...command, outcome, operations: [] })) {
@@ -87,14 +90,14 @@ export const prepareAggregateReplayInput = Effect.fn(
     const { command, receivingContractVersion, receivingActorVersion } =
       request;
     yield* validateContinuationGrant({ release, command });
-    if (command.kind === 'actor' && actor?.version !== command.actorVersion) {
+    if ('actorName' in command && actor?.version !== command.actorVersion) {
       return yield* makeZerospinError('actor-version-unsupported');
     }
     // The stable AggregateChain already validated the Agent grant at admission.
     const contract =
-      command.kind === 'actor'
+      'actorName' in command
         ? actor?.contracts[command.commandName]
-        : command.kind === 'system'
+        : usesReleaseGrant(command)
           ? findOriginalSystemContract(release, command)
           : executionContracts(release)[command.commandName];
     if (
@@ -113,8 +116,7 @@ export const prepareAggregateReplayInput = Effect.fn(
         contract,
         claims: actorClaims,
         payload: sourcePayload,
-        requireBindings:
-          command.kind === 'actor' && command.origin === 'session',
+        requireBindings: command.origin === 'session',
       });
     }
     if (command.actorAccess?._tag === 'ActorAccessDenied') {
@@ -200,7 +202,7 @@ export function prepareAggregateReplaySource(
         release,
         request,
         actor:
-          command.kind === 'actor'
+          'actorName' in command
             ? release.actors[command.actorName]
             : undefined,
       }),

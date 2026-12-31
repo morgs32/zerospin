@@ -261,16 +261,20 @@ The VersionRepo's `externalInvocations` stores `assignment.payload` and
 nullable `externalOutcome` separately. When a continuation submission exists,
 `submission.command.payload` encodes the frozen `{ payload, outcome }` pair.
 Check that format in pending submissions and retained continuation commands.
-Both continuation origins retain `sourceIndex` and `operationIndex` in the
+Both forms of continuation use `origin: 'continuation'` and retain `sourceIndex` and `operationIndex` in the
 admitted child. Delivery checks the parent command ID against the retained
 source before appending the child with its own ID and position.
 
 The SystemWorker requires the fixed layout
-`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1`. For a
+`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1`. For a
 retained catalog on the preceding layout, `SystemRepo` reports
 `system-worker-storage-layout-incompatible` before activation. This check also
 covers a retained release that can still open its first Chain. Verify the
-physical layouts as part of preflight.
+physical layouts as part of preflight. A command row with a separate
+`kind` column belongs to the previous layout. Standalone Native Systems
+require catalog version 2 even before the first Aggregate is registered.
+Connected Nodes keep pending submissions in their existing normalized rows.
+The Chain assigns the origin on admission.
 
 Keep the serving Worker and its storage intact on rejection. The cutover
 requires empty affected fixed storage. A reset requires explicit authorization.

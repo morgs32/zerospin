@@ -37,7 +37,7 @@ export const validateServiceReplayActor = Effect.fn(
   'validateServiceReplayActor',
 )(function* (
   release: IAnyServiceRelease,
-  command: Extract<IServiceCommandOccurrence, { kind: 'actor' }>,
+  command: Extract<IServiceCommandOccurrence, { actorName: string }>,
 ) {
   const { actor, contract, claimsSchema } = yield* resolveActorAdmission({
     release,

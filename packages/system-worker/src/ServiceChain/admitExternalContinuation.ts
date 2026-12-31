@@ -233,8 +233,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
     .from(commands)
     .where(
       and(
-        eq(commands.kind, 'continuation'),
-        eq(commands.origin, 'external'),
+        eq(commands.origin, 'continuation'),
         eq(commands.sourceIndex, parentServiceIndex),
         eq(commands.operationIndex, position.operationIndex),
       ),
@@ -252,8 +251,8 @@ export const readAdmittedExternalContinuation = Effect.fn(
   const { serviceIndex, outcome: _outcome, id, ...retainedCommand } = retained;
   if (
     serviceIndex <= parentServiceIndex ||
-    retainedCommand.kind !== 'continuation' ||
-    retainedCommand.origin !== 'external' ||
+    retainedCommand.origin !== 'continuation' ||
+    'declaration' in retainedCommand ||
     position.parentCommandId === id ||
     retainedCommand.serviceVersion !== parent.serviceVersion ||
     retainedCommand.sourceIndex !== parentServiceIndex ||

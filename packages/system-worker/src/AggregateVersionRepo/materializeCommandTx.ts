@@ -114,7 +114,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           request: {
             command: admitted,
             receivingActorVersion:
-              admitted.kind === 'actor'
+              'actorName' in admitted
                 ? (aggregateRelease.actors[admitted.actorName]?.version ?? null)
                 : null,
             receivingContractVersion:
@@ -122,7 +122,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
               null,
           },
           actor:
-            admitted.kind === 'actor'
+            'actorName' in admitted
               ? listedSource?.actors[admitted.actorName]
               : undefined,
         }),

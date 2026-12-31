@@ -207,8 +207,7 @@ const usersProps = {
 };
 const admitted = {
   id: 'cmd_profile',
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   commandName: 'saveProfile',
   contractVersion: 1,
   outcome: null,

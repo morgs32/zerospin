@@ -98,8 +98,7 @@ const admitAggregateSelectionTx = makeTx(
   const admitted = yield* appendServiceCommand(tx, {
     serviceName,
     serviceVersion,
-    kind: 'system',
-    origin: 'selection',
+    origin: 'subscription',
     ...selectionCommand,
     sourceIndex: input.sourceIndex,
     payload,

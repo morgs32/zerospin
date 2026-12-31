@@ -95,9 +95,7 @@ test('a direct-only system command allocates no Actor projection or subscription
   const created = await source.executeDirectCommand({
     command: {
       ...createReservation,
-      kind: 'system',
-
-      origin: 'system',
+      origin: 'direct',
       payload: JSON.stringify({ reservationId: 'rsv_direct', expiresAt: -1 }),
     },
   });
@@ -108,15 +106,19 @@ test('a direct-only system command allocates no Actor projection or subscription
   const history = await Effect.runPromise(
     getLocalServiceVersionChain({ key: release }),
   );
-  await expect
-    .poll(
-      async () =>
-        (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
-    )
-    .toMatchObject({
-      _tag: 'Success',
-      success: { kind: 'system', origin: 'system' },
-    });
+  const evaluated = await vi.waitUntil(async () => {
+    const { result } = await history.getEvaluatedCommand({ serviceIndex: 1 });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    return result.success;
+  });
+  expect(evaluated).toMatchObject({
+    ...createReservation,
+    origin: 'direct',
+    serviceIndex: 1,
+  });
+  expect(evaluated).not.toHaveProperty('actorName');
+  expect(evaluated).not.toHaveProperty('actorVersion');
+  expect(evaluated).not.toHaveProperty('claims');
   const subscribers = await runInDurableObject(history, (_, state) =>
     state.storage.sql
       .exec('select * from actorVersionRepoFanoutSubscribers')

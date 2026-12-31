@@ -47,12 +47,10 @@ const binding = {
 };
 const operator = {
   ...binding,
-  kind: 'actor',
   sessionId: 'sesn_operator',
   sessionIndex: 1,
 } as const;
 const directOperator = {
-  kind: 'actor',
   origin: 'direct',
   actorName: binding.actorName,
   actorVersion: binding.actorVersion,
@@ -180,7 +178,7 @@ describe('ServiceChain admission', () => {
     },
   );
 
-  it('retains direct Service Actor facts without allocating a producer', async () => {
+  it('keeps Actor and trusted direct Service grants distinct with fresh IDs and no producer', async () => {
     const chain = reservations();
     const command = { ...work, ...directOperator };
     const { result } = await chain.admitDirectCommand({ command });
@@ -191,6 +189,39 @@ describe('ServiceChain admission', () => {
       _tag: 'Success',
       success: { ...command, id: result.success.id, serviceIndex: 1 },
     });
+    const trusted = { ...work, origin: 'direct' } as const;
+    const before = await runInDurableObject(chain, readAdmission);
+    for (const evidence of [
+      { actorName: command.actorName, actorVersion: command.actorVersion },
+      { claims: command.claims },
+      { kind: 'system' },
+    ]) {
+      const refused = await chain.admitDirectCommand({
+        command: { ...trusted, ...evidence },
+      });
+      expect(refused.result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'system-command-input-invalid' },
+      });
+    }
+    expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+
+    const admission = await chain.admitDirectCommand({ command: trusted });
+    if (admission.result._tag === 'Failure')
+      expect.fail(admission.result.failure.message);
+    const trustedId = admission.result.success.id;
+    expect(trustedId).not.toBe(result.success.id);
+    const retained = await chain.getServiceCommand({ serviceIndex: 2 });
+    if (retained.result._tag === 'Failure')
+      expect.fail(retained.result.failure.message);
+    expect(retained.result.success).toMatchObject({
+      ...trusted,
+      id: trustedId,
+      serviceIndex: 2,
+    });
+    for (const field of ['kind', 'actorName', 'actorVersion', 'claims']) {
+      expect(retained.result.success).not.toHaveProperty(field);
+    }
     expect((await runInDurableObject(chain, readAdmission)).producers).toEqual(
       [],
     );
@@ -223,7 +254,6 @@ describe('ServiceChain admission', () => {
       ] as const) {
         const command = {
           ...actor,
-          kind: 'actor',
           serviceName: 'audit',
           commandName: 'recordAuthor',
           contractVersion: 1,
@@ -378,12 +408,13 @@ describe('ServiceChain admission', () => {
     ['invalid session ID', { sessionId: 'node_other' }, invalid],
     ['missing session index', { sessionIndex: undefined }, invalid],
     ['missing position', { pushIndex: null }, invalid],
-    ['System with Actor fields', { kind: 'system', origin: 'system' }, invalid],
+    ['direct origin supplied by Node', { origin: 'direct' }, invalid],
     [
       'forged external outcome',
       {
-        kind: 'external',
-        originCommandId: 'cmd_parent',
+        origin: 'continuation',
+        sourceIndex: 1,
+        operationIndex: 0,
         externalOutcome: {
           _tag: 'Success',
           success: null,
@@ -523,8 +554,8 @@ describe('ServiceChain admission', () => {
     const admitted = result.success;
     const before = await runInDurableObject(chain, readAdmission);
     expect(before.commands).toMatchObject(
-      commands.map(({ kind, actorName, nodeId, pushIndex }, index) => ({
-        kind,
+      commands.map(({ actorName, nodeId, pushIndex }, index) => ({
+        origin: 'session',
         actorName,
         nodeId,
         pushIndex,
@@ -792,8 +823,7 @@ describe('ServiceChain admission', () => {
             commandName: 'placeOrder',
             contractVersion: 1,
             payload: command.payload,
-            kind: 'system',
-            origin: 'recorded',
+            origin: 'operation',
             claims: null,
             sessionName: null,
             nodeId: null,
@@ -1100,8 +1130,7 @@ describe('admission against a release with omitted contract versions', () => {
     services: { history: { releases: { 2: historyV2 } } },
   });
   const original = {
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'recordValue',
     contractVersion: 1,
     payload: '{"value":7}',

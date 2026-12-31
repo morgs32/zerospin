@@ -12,10 +12,16 @@ import { pickBy } from 'es-toolkit';
 
 /** Root Chains and VersionChains retain the same authority and source evidence. */
 export const commandProvenanceShape = {
-  kind: primitives.enum({
-    values: ['actor', 'system', 'agent', 'continuation'],
+  origin: primitives.enum({
+    values: [
+      'direct',
+      'session',
+      'scheduled',
+      'operation',
+      'continuation',
+      'subscription',
+    ],
   }),
-  origin: primitives.text({ nullable: true }),
   actorName: primitives.text({ nullable: true }),
   actorAccess: primitives.json({ schema: ActorAccessSchema, nullable: true }),
   actorVersion: primitives.integer({ nullable: true }),
@@ -41,14 +47,13 @@ export const commandProvenanceShape = {
 
 export function encodeCommandProvenance(command: typeof CommandSchema.Type) {
   return {
-    kind: command.kind,
     actorAccess: null,
-    origin: 'origin' in command ? command.origin : null,
-    actorName: command.kind === 'actor' ? command.actorName : null,
-    actorVersion: command.kind === 'actor' ? command.actorVersion : null,
+    origin: command.origin,
+    actorName: 'actorName' in command ? command.actorName : null,
+    actorVersion: 'actorName' in command ? command.actorVersion : null,
     claims: 'claims' in command ? command.claims : null,
-    agentName: command.kind === 'agent' ? command.agentName : null,
-    agentVersion: command.kind === 'agent' ? command.agentVersion : null,
+    agentName: command.origin === 'scheduled' ? command.agentName : null,
+    agentVersion: command.origin === 'scheduled' ? command.agentVersion : null,
     nodeId: 'nodeId' in command ? command.nodeId : null,
     sessionName: 'sessionName' in command ? command.sessionName : null,
     sessionId: 'sessionId' in command ? command.sessionId : null,

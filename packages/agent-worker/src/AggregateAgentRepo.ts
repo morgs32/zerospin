@@ -176,7 +176,6 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
             ...Struct.omit(delivery, ['pushIndex']),
             aggregateId: this.key.aggregateId,
             aggregateName: this.key.aggregateName,
-            kind: 'agent' as const,
             agentName: this.key.agentName,
           };
           const chain = yield* getChain({

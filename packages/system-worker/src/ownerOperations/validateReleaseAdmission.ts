@@ -124,7 +124,7 @@ export const validateNativeAggregateAdmission = Effect.fn(
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   if (
-    command.kind === 'system' &&
+    (command.origin === 'direct' || command.origin === 'operation') &&
     release?.contracts[command.commandName] !== contract
   ) {
     return yield* makeZerospinError('command-admission-grant-invalid');
@@ -178,7 +178,7 @@ export const validateNativeServiceAdmission = Effect.fn(
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   if (
-    command.kind === 'system' &&
+    (command.origin === 'direct' || command.origin === 'operation') &&
     release?.contracts[command.commandName] !== contract
   ) {
     return yield* makeZerospinError('command-admission-grant-invalid');
@@ -204,7 +204,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           serviceVersion: command.serviceVersion,
         };
     let registered: ISystemSpec;
-    if (command.kind === 'agent') {
+    if (command.origin === 'scheduled') {
       // The Chain rechecks this Agent's active producer inside the append transaction.
       registered = yield* getAcceptedAgentSpec({
         ...release,
@@ -212,14 +212,11 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
         agentVersion: command.agentVersion,
       });
     } else if (
-      (command.origin === 'system' ||
-        command.origin === 'direct' ||
-        command.origin === 'session') &&
+      (command.origin === 'direct' || command.origin === 'session') &&
       (env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
         env.ZEROSPIN_HOSTED_INSTANCE_ROUTING ||
         env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
     ) {
-      // System commands carry no claims and therefore never reach the Session check.
       const spec = yield* findExecutableOwnerSpec({
         release,
         aggregateId: aggregate ? command.aggregateId : undefined,

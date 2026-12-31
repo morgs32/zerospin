@@ -70,7 +70,7 @@ import {
 import { resolveContractVersion } from '../resolveContractVersion.ts';
 import { ServiceContractRelease } from '../ServiceContractRelease.ts';
 import {
-  hasSubscriptionOrigin,
+  usesPrivateSubscriptionEnvelope,
   isSubscriptionCommand,
   subscriptionInvocationError,
 } from '../subscriptionCommand.ts';
@@ -300,19 +300,24 @@ function invocationError(
   command: IContractEvaluationRequest['command'],
 ) {
   const invalidSubscription = subscriptionInvocationError(contract, command);
-  if (invalidSubscription !== undefined || hasSubscriptionOrigin(command)) {
+  if (
+    invalidSubscription !== undefined ||
+    usesPrivateSubscriptionEnvelope(command)
+  ) {
     return invalidSubscription;
   }
   if (
-    (command.kind === 'continuation') !== (contract.continues !== undefined) ||
-    (command.kind === 'continuation' &&
+    ('origin' in command && command.origin === 'continuation') !==
+      (contract.continues !== undefined) ||
+    ('origin' in command &&
+      command.origin === 'continuation' &&
       contract.continues !== undefined &&
-      (command.origin === 'external') !== 'response' in contract.continues)
+      !('declaration' in command) !== 'response' in contract.continues)
   ) {
     return makeZerospinError('command-continuation-unregistered');
   }
   if (contract.agentResource === undefined) return;
-  if (command.kind === 'agent' && !('claims' in command)) {
+  if ('agentName' in command && !('claims' in command)) {
     return;
   }
   return makeZerospinError({
@@ -323,7 +328,7 @@ function invocationError(
 
 function makeKnownCommandSchema(contract: IContractRelease) {
   return Schema.declare<IKnownCommand>((value): value is IKnownCommand => {
-    if (hasSubscriptionOrigin(value)) {
+    if (usesPrivateSubscriptionEnvelope(value)) {
       return (
         isSubscriptionCommand(value) &&
         invocationError(contract, value) === undefined &&
@@ -814,7 +819,7 @@ function validateEvaluationArguments(
   return Effect.gen(function* () {
     const { command } = input;
     if (
-      !(hasSubscriptionOrigin(command)
+      !(usesPrivateSubscriptionEnvelope(command)
         ? isSubscriptionCommand(command)
         : Schema.is(evaluationCommandSchema)(command))
     ) {
@@ -833,7 +838,7 @@ function validateEvaluationArguments(
     if (contract.external !== undefined) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
-    const payload = hasSubscriptionOrigin(command)
+    const payload = usesPrivateSubscriptionEnvelope(command)
       ? command.payload
       : yield* adaptPayload(adapter, {
           fromVersion: source.version,
@@ -879,7 +884,7 @@ function aggregateEvaluator(
         contract,
         callbacks,
         commandId:
-          'kind' in input.command && input.command.kind === 'continuation'
+          'origin' in input.command && input.command.origin === 'continuation'
             ? input.command.id
             : undefined,
         input: {
@@ -906,7 +911,7 @@ function serviceEvaluator(
         contract,
         callbacks,
         commandId:
-          'kind' in input.command && input.command.kind === 'continuation'
+          'origin' in input.command && input.command.origin === 'continuation'
             ? input.command.id
             : undefined,
         input: {
@@ -931,13 +936,13 @@ export function evaluatePreparedContract(
   }
   // Private version-1 input is complete on the checked command. Keep the
   // source binding coupled to it on the prepared execution path.
-  const subscription = hasSubscriptionOrigin(command);
+  const subscription = usesPrivateSubscriptionEnvelope(command);
   // Preparation retains the command by reference. Check the private envelope
   // again before recording operations from the current payload.
   if (
     subscription &&
     (!isSubscriptionCommand(command) ||
-      isAggregateContract(contract) !== ('aggregateId' in command))
+      isAggregateContract(contract) !== 'aggregateId' in command)
   ) {
     return Effect.fail(makeZerospinError('validate-command-payload-failed'));
   }
@@ -950,7 +955,7 @@ export function evaluatePreparedContract(
     contract,
     callbacks,
     commandId:
-      'kind' in command && command.kind === 'continuation'
+      'origin' in command && command.origin === 'continuation'
         ? command.id
         : undefined,
     input: {

@@ -112,7 +112,6 @@ describe('Aggregate Session source bindings', () => {
               ...binding,
               aggregateId,
               sessionId,
-              kind: 'actor',
               claims,
               commandName: 'saveAttachmentCount',
               contractVersion: 1,

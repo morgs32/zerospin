@@ -151,7 +151,6 @@ const memberMessage = {
   actorVersion: 2,
   commandName: 'sendMessage',
   contractVersion: 2,
-  kind: 'actor',
 } as const;
 const invalidGrant = 'command-admission-grant-invalid';
 const grantCases = [
@@ -393,7 +392,6 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
     ...binding,
     aggregateName: key.aggregateName,
     aggregateId,
-    kind: 'actor' as const,
     commandName: 'sendMessage',
     contractVersion: 2,
     sessionId: 'sesn_writer' as const,
@@ -559,8 +557,7 @@ it('refuses an open under backpressure and creates one welcome across concurrent
   const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
   if (result._tag === 'Failure') expect.fail(result.failure.message);
   const welcome = {
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     commandName: 'sendMessage',
     outcome: { _tag: 'Success' },
   };
@@ -620,8 +617,7 @@ it('refuses to open when the welcome conflicts with an existing message', async 
   }, 5000);
   expect(command).toMatchObject({
     commandName: 'sendMessage',
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     operations: [],
     outcome: {
       _tag: 'Failure',
@@ -752,7 +748,6 @@ it('binds Session and direct Team senders and copies only from the verified owne
         sessionId: 'sesn_writer',
         sessionIndex: 1,
         pushIndex: 1,
-        kind: 'actor',
         commandName: 'sendMessage',
         contractVersion: 2,
         payload: stagedPayloads[identity.userId],
@@ -765,7 +760,6 @@ it('binds Session and direct Team senders and copies only from the verified owne
         command: {
           ...owner,
           aggregateId,
-          kind: 'actor',
           origin: 'direct',
           commandName: 'sendMessage',
           contractVersion: 2,
@@ -1057,12 +1051,12 @@ it('binds Session and direct Team senders and copies only from the verified owne
         },
       });
   }
-  for (const [messageId, senderUserId, actorName, origin] of [
-    ['msg_alice', 'user_alice', 'member', 'session'],
-    ['msg_bob', 'user_bob', 'moderator', 'session'],
-    ['msg_trusted', 'user_alice', 'member', 'direct'],
-    ['msg_credential', 'user_bob', 'moderator', 'direct'],
-    ['msg_system', 'user_alice', undefined, 'system'],
+  for (const [messageId, senderUserId, actorName, actorVersion, origin] of [
+    ['msg_alice', 'user_alice', 'member', 2, 'session'],
+    ['msg_bob', 'user_bob', 'moderator', 1, 'session'],
+    ['msg_trusted', 'user_alice', 'member', 2, 'direct'],
+    ['msg_credential', 'user_bob', 'moderator', 1, 'direct'],
+    ['msg_system', 'user_alice', undefined, undefined, 'direct'],
   ] as const) {
     const attachmentId = `mat_${messageId}-0`;
     const expected = JSON.parse(stagedPayloads[senderUserId]);
@@ -1072,8 +1066,13 @@ it('binds Session and direct Team senders and copies only from the verified owne
     if (!send) expect.fail(`Missing evaluation for ${messageId}`);
     const provenance =
       actorName === undefined
-        ? { kind: 'system', origin }
-        : { kind: 'actor', actorName, origin };
+        ? { origin }
+        : {
+            actorName,
+            actorVersion,
+            origin,
+            claims: { identity: { userId: senderUserId } },
+          };
     expect(send).toMatchObject({
       ...provenance,
       contractVersion: 2,
@@ -1095,16 +1094,12 @@ it('binds Session and direct Team senders and copies only from the verified owne
     });
     expect(JSON.parse(send.payload!)).toEqual({ ...expected, messageId });
     if (origin !== 'session') expect(send).not.toHaveProperty('nodeId');
-    if (origin === 'system') {
+    if (actorName === undefined) {
       for (const command of [send, admission.success]) {
         expect(command).not.toHaveProperty('actorName');
         expect(command).not.toHaveProperty('actorVersion');
         expect(command).not.toHaveProperty('claims');
       }
-    } else {
-      expect(send).toMatchObject({
-        claims: { identity: { userId: senderUserId } },
-      });
     }
     expect(JSON.stringify(send)).not.toContain('bob-moderator');
     for (const snapshot of snapshots) {
@@ -1233,8 +1228,7 @@ it('renews moderator access without provisioning again or moving the expired pus
   const welcome = await sends();
   expect(welcome).toMatchObject([
     {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       outcome: { _tag: 'Success' },
     },
   ]);
@@ -1255,7 +1249,6 @@ it('renews moderator access without provisioning again or moving the expired pus
     sessionId: 'sesn_writer',
     sessionIndex: 1,
     pushIndex: 1,
-    kind: 'actor',
     claims,
     commandName: 'sendMessage',
     contractVersion: 2,
@@ -1414,7 +1407,7 @@ it('renews moderator access without provisioning again or moving the expired pus
   ]);
   // Duplicate welcomes leave one message row. Count the System commands themselves.
   const provisioning = afterRenewal.filter(
-    row => row.kind === 'system' && row.origin === 'system',
+    row => row.origin === 'direct' && !('actorName' in row),
   );
   expect(
     provisioning,
@@ -1995,7 +1988,6 @@ it.each([false, true])(
             ...writer.producer,
             pushIndex,
             sessionIndex: pushIndex,
-            kind: 'actor',
             commandName: 'post',
             contractVersion: 1,
             payload: JSON.stringify({

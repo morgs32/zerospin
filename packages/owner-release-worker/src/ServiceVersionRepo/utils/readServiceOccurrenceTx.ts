@@ -48,7 +48,7 @@ export const readServiceOccurrenceTx = makeFn(
   }
   const decodedSourceCommand = yield* Schema.decodeUnknownEffect(
     Schema.toType(ServiceChainedCommandSchema),
-  )({ ...row, dispositionChainHash: null }).pipe(
+  )({ ...row, dispositionChainHash: null }, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'service-input-invalid',
       prefix: 'Invalid admitted occurrence',

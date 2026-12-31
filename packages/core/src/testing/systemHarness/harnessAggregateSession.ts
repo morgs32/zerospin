@@ -317,7 +317,6 @@ export function executeAggregateSessionCommand<
     const execution = yield* binding.executor.execute({
       ...binding.actorCommandFields,
       id: binding.executor.assignCommandId(binding.actorCommandFields),
-      kind: 'actor',
       origin: 'session',
       commandName: contractName,
       contractVersion: contract.version,

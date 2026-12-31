@@ -381,8 +381,7 @@ describe('Repo names and integer revisions', () => {
     aggregateId: aggregate.aggregateId,
     aggregateName: aggregate.aggregateName,
     aggregateVersion: 12,
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
   };
   it('preserves integer versions on the wire', () => {
     expect(
@@ -1617,8 +1616,7 @@ describe('SDK command preparation', () => {
         command: {
           serviceName: 'receipts',
           serviceVersion: 1,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           commandName: 'requestReceipt',
           contractVersion: 1,
           payload: JSON.stringify(receipt),
@@ -1639,8 +1637,7 @@ describe('SDK command preparation', () => {
           aggregateName: 'agent-account',
           aggregateVersion: 1,
           aggregateId: 'acc_one',
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           commandName: 'changeAggregateReservation',
           contractVersion: 1,
           payload: JSON.stringify(aggregate.payload),

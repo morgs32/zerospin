@@ -326,8 +326,7 @@ it('recovers a lost admission reply and routes equal invitation IDs by Team', as
       payload,
       serviceName,
       serviceVersion,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
     },
   });
   expect(direct.result).toMatchObject({
@@ -733,8 +732,7 @@ it('continues a committed Team copy after the foreground caller disconnects', as
   const { checking, release } = holdOwnershipRead(userId);
   // 1 — A pending attachment proves a committed send before loss of the caller.
   const command = {
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     aggregateName: teamV2.name,
     aggregateVersion: teamV2.version,
     aggregateId,
@@ -1033,7 +1031,6 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
       sessionId: 'sesn_writer',
       sessionIndex: 1,
       pushIndex: 1,
-      kind: 'actor',
       commandName: 'sendMessage',
       contractVersion: 2,
       payload: Effect.runSync(

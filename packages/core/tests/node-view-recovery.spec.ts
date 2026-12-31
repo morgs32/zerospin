@@ -219,7 +219,6 @@ const serviceDefinition = makeServiceSessionDefinition({
 const original = {
   ...actor,
   sessionId,
-  kind: 'actor',
   commandName: 'increment',
   contractVersion: 1,
   payload: '{}',

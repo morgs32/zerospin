@@ -53,7 +53,7 @@ export const EvaluatedServiceCommandSchema =
     serviceContinuationPosition,
     Schema.makeFilter(
       command =>
-        command.kind !== 'continuation' ||
+        command.origin !== 'continuation' ||
         command.operations.every(
           operation =>
             operation.operationName !== 'command' &&

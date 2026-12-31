@@ -74,8 +74,7 @@ afterAll(() => profiles.dispose());
 const runtime = Layer.effectContext(profiles.contextEffect);
 const timestamp = { createdAt: new Date(0), updatedAt: new Date(0) };
 const initial = {
-  kind: 'system',
-  origin: 'selection',
+  origin: 'subscription',
   sourceIndex: 0,
   outcome: null,
 } as const;

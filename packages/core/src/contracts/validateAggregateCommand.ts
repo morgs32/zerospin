@@ -44,7 +44,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
     if (!supportsAggregateInput(aggregateRelease, command, payload)) {
       return yield* makeZerospinError('aggregate-contract-unsupported');
     }
-    const actorName = command.kind === 'actor' ? command.actorName : undefined;
+    const actorName = 'actorName' in command ? command.actorName : undefined;
     const { aggregateId } = command;
     if (actorName === undefined) return;
     const { serviceModels } = resolveModels(aggregateRelease);

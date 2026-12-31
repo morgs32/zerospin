@@ -68,12 +68,12 @@ apply its model-data invariant throughout this task.
    execution before navigation, cleanup or account changes. Use existing checks
    for authored behavior and state any runtime verification gap.
 
-Canonical commands have scalar `kind` and applicable fields at the command
+Admitted commands have a single `origin` and applicable fields at the command
 root. Session submissions require their complete Node tuple. Direct calls and
 automatic Agent commands omit that tuple. The emitting Chain admits a private
-`kind: 'continuation'` command only for the exact recorded operation. It has
+`origin: 'continuation'` command only for the exact recorded operation. It has
 its own `id` and position and carries `sourceIndex` and `operationIndex`.
-The `command` origin also retains its issuing `declaration`. The continuation
+A command operation also retains its issuing `declaration`. The continuation
 program receives the child's `commandId`, frozen `payload` and typed `outcome`.
 A Session guard failure before recording work creates no continuation.
 

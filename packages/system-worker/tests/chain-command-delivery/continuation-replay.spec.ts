@@ -17,8 +17,7 @@ describe('Service replay provenance', () => {
       receivingContractVersion: 1,
       command: {
         id: 'cmd_child',
-        kind: 'continuation',
-        origin: 'command',
+        origin: 'continuation',
         commandName: 'completeExtendedReservation',
         contractVersion: 1,
         serviceName: 'dispatcher',
@@ -43,31 +42,34 @@ describe('Service replay provenance', () => {
       _tag: 'Success',
       value: { _tag: 'Prepared', adaptedPayload: payload, actorClaims: null },
     });
-    const wrongKey = prepareServiceReplaySource(dispatcherV1, {
-      ...request,
-      command: {
-        ...request.command,
-        declaration: {
-          ...request.command.declaration,
-          operationKey: 'reserve',
+    const { declaration, ...withoutDeclaration } = request.command;
+    for (const [reason, command] of [
+      ['missing declaration', withoutDeclaration],
+      [
+        'wrong operation key',
+        {
+          ...withoutDeclaration,
+          declaration: { ...declaration, operationKey: 'reserve' },
         },
-      },
-    });
-    expect(Exit.findError(wrongKey)).toMatchObject({
-      success: { code: 'command-continuation-unregistered' },
-    });
-    const wrongBinding = prepareServiceReplaySource(dispatcherV1, {
-      ...request,
-      command: {
-        ...request.command,
-        declaration: {
-          commandName: 'dispatchWithContinuation',
-          operationKey: 'reserve',
+      ],
+      [
+        'different operation outside the extension',
+        {
+          ...withoutDeclaration,
+          declaration: {
+            commandName: 'dispatchWithContinuation',
+            operationKey: 'reserve',
+          },
         },
-      },
-    });
-    expect(Exit.findError(wrongBinding)).toMatchObject({
-      success: { code: 'command-continuation-unregistered' },
-    });
+      ],
+    ] as const) {
+      const refused = prepareServiceReplaySource(dispatcherV1, {
+        ...request,
+        command,
+      });
+      expect(Exit.findError(refused), reason).toMatchObject({
+        success: { code: 'command-continuation-unregistered' },
+      });
+    }
   });
 });

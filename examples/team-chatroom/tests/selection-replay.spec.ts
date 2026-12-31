@@ -301,8 +301,7 @@ describe('Invitation selection during replay', () => {
           ...replay,
           row: {
             ...team,
-            kind: 'system',
-            origin: 'system',
+            origin: 'direct',
             id: 'cmd_remove',
             aggregateIndex: 2,
             commandName: 'removeTeamMember',

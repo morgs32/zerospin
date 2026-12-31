@@ -181,7 +181,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
       id: empty[0]!.id,
       serviceIndex: 1,
       outcome: succeeded,
-      origin: 'selection',
+      origin: 'subscription',
       payload: {
         binding: users.binding,
         input: {
@@ -196,8 +196,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   const teamChain = Effect.runSync(AggregateChain.getRepo({ key }));
   const owner = {
     ...team,
-    origin: 'system',
-    kind: 'system',
+    origin: 'direct',
     contractVersion: 1,
   } as const;
   const userId = 'user_alice';
@@ -225,7 +224,6 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   const admin = {
     ...team,
     origin: 'direct',
-    kind: 'actor',
     actorName: 'admin',
     actorVersion: 1,
     contractVersion: 1,

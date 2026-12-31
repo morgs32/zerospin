@@ -497,13 +497,19 @@ export type IAggregateEvaluationCommand =
   | IAggregateSubscriptionCommand
   | IDecodedAggregateCommand
   | IAggregateSessionSubmissionInput
-  | Omit<Extract<IAggregateCommand, { kind: 'agent' }>, 'id' | 'pushIndex'>;
+  | Omit<
+      Extract<IAggregateCommand, { origin: 'scheduled' }>,
+      'id' | 'origin' | 'pushIndex'
+    >;
 export type IDecodedServiceCommand = IServiceCommand;
 export type IServiceEvaluationCommand =
   | IServiceSubscriptionCommand
   | IDecodedServiceCommand
   | IServiceSessionSubmissionInput
-  | Omit<Extract<IServiceCommand, { kind: 'agent' }>, 'id' | 'pushIndex'>;
+  | Omit<
+      Extract<IServiceCommand, { origin: 'scheduled' }>,
+      'id' | 'origin' | 'pushIndex'
+    >;
 export type IAggregateSessionSubmissionInput<
   COMMAND extends Pick<
     ICommand,
@@ -514,7 +520,6 @@ export type IAggregateSessionSubmissionInput<
     aggregateId: string;
     aggregateName: string;
     aggregateVersion: number;
-    kind: 'actor';
     actorName: string;
     actorVersion: number;
     claims: Readonly<Record<string, unknown>>;

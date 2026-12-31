@@ -223,8 +223,7 @@ describe('ServiceChain settlement after compaction', () => {
               commandName: 'dispatchWithContinuation',
               contractVersion: 1,
               payload: JSON.stringify(payload),
-              kind: 'system',
-              origin: 'system',
+              origin: 'direct',
             }),
           ),
         );
@@ -411,8 +410,7 @@ describe('ServiceChain settlement after compaction', () => {
         expect(rows).toHaveLength(1);
         const child = readServiceCommandOccurrence(rows[0]!, key);
         expect(child).toMatchObject({
-          kind: 'continuation',
-          origin: 'command',
+          origin: 'continuation',
           sourceIndex: 1,
           operationIndex: 0,
           serviceIndex: 2,

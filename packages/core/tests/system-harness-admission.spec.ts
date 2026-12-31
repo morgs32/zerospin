@@ -93,7 +93,6 @@ describe('Service harness admission', () => {
       const command = {
         ...origin,
         id: 'cmd_read',
-        kind: 'actor',
         serviceName: 'orders',
         serviceVersion: 1,
         actorName: 'reader',
@@ -171,7 +170,6 @@ describe('Service harness admission', () => {
         const command = {
           ...origin,
           id: 'cmd_author',
-          kind: 'actor',
           serviceName: 'orders',
           serviceVersion: 1,
           actorName: 'author',
@@ -257,7 +255,6 @@ describe('Aggregate harness admission', () => {
     ...binding,
     aggregateId: claims.aggregateId,
     claims,
-    kind: 'actor',
     origin: 'session',
     commandName: 'append',
     contractVersion: 1,
@@ -276,7 +273,6 @@ describe('Aggregate harness admission', () => {
         const harness = yield* makeSystemHarness({ system });
         const command = {
           id: 'cmd_append',
-          kind: 'actor',
           origin: 'direct',
           aggregateName: 'mailbox',
           aggregateVersion: 1,
@@ -476,7 +472,7 @@ describe('Scheduled Agent harness admission', () => {
   const push = {
     ...producer,
     ...original,
-    kind: 'agent',
+    origin: 'scheduled',
     pushIndex: 1,
   } as const;
   const forbidden = 'system-harness-command-forbidden';
@@ -703,15 +699,13 @@ describe('Scheduled Agent harness admission', () => {
         harness.push({
           ...original,
           ...delivery,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
         }),
       );
       const actor = yield* Effect.exit(
         harness.push({
           ...original,
           ...binding,
-          kind: 'actor',
           origin: 'session',
           nodeId: 'node_first',
           sessionId: 'sesn_first',

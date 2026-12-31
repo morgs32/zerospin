@@ -171,7 +171,6 @@ const receive = {
 const push = {
   ...receive,
   ...binding,
-  kind: 'actor',
   sessionId: 'sesn_writer',
   sessionIndex: 1,
   pushIndex: 1,
@@ -266,11 +265,10 @@ it('rejects a registered operation without the exact trusted release grant', () 
   );
 });
 
-it('retains direct Actor facts with a fresh ID for each invocation and no producer', async () => {
+it('keeps Actor and trusted direct Aggregate grants distinct with fresh IDs and no producer', async () => {
   const chain = await openAccount(receive.aggregateId);
   const command = {
     ...receive,
-    kind: 'actor',
     origin: 'direct',
     actorName: 'viewer',
     actorVersion: 1,
@@ -290,6 +288,39 @@ it('retains direct Actor facts with a fresh ID for each invocation and no produc
     });
   }
   expect(ids.size).toBe(2);
+  const trusted = { ...receive, origin: 'direct' } as const;
+  const before = await runInDurableObject(chain, readAdmission);
+  for (const evidence of [
+    { actorName: command.actorName, actorVersion: command.actorVersion },
+    { claims: command.claims },
+    { kind: 'system' },
+  ]) {
+    const refused = await chain.admitDirectCommand({
+      command: { ...trusted, ...evidence },
+    });
+    expect(refused.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-command-input-invalid' },
+    });
+  }
+  expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+
+  const admission = await chain.admitDirectCommand({ command: trusted });
+  if (admission.result._tag === 'Failure')
+    expect.fail(admission.result.failure.message);
+  const trustedId = admission.result.success.id;
+  expect(ids.has(trustedId)).toBe(false);
+  const retained = await chain.getAggregateCommand({ aggregateIndex: 3 });
+  if (retained.result._tag === 'Failure')
+    expect.fail(retained.result.failure.message);
+  expect(retained.result.success).toMatchObject({
+    ...trusted,
+    id: trustedId,
+    aggregateIndex: 3,
+  });
+  for (const field of ['kind', 'actorName', 'actorVersion', 'claims']) {
+    expect(retained.result.success).not.toHaveProperty(field);
+  }
   expect((await runInDurableObject(chain, readAdmission)).nodes).toEqual([]);
 });
 
@@ -344,7 +375,6 @@ it('retries a private position after eviction while another identity advances', 
         const admission = await source.admitDirectCommand({
           command: {
             ...receive,
-            kind: 'actor',
             origin: 'direct',
             actorName: 'viewer',
             actorVersion: 1,
@@ -428,7 +458,7 @@ it('retries a private position after eviction while another identity advances', 
 it('refuses origin supplied by a recorded destination caller before advancing the source', async () => {
   const chain = await openAccount(receive.aggregateId);
   const before = await runInDurableObject(chain, readAdmission);
-  const command = { ...receive, origin: 'system' };
+  const command = { ...receive, origin: 'direct' };
   const response = await chain.admitFromServiceChain({
     source: { systemId: getInstanceSystemId(), serviceName: 'dispatcher' },
     position: { sourceIndex: 1, operationIndex: 0 },
@@ -592,9 +622,7 @@ it('checks the addressed Aggregate result even without a continuation', async ()
         expiresAt: 60000,
         aggregateId: 'acc_self',
       }),
-      kind: 'system',
-      origin: 'system',
-
+      origin: 'direct',
       ...accountV1Address,
       aggregateId: 'acc_self',
     },
@@ -682,9 +710,7 @@ it.each([
         commandName: 'dispatchWithContinuation',
         contractVersion: 1,
         payload: JSON.stringify({ reservationId, expiresAt }),
-        kind: 'system',
-        origin: 'system',
-
+        origin: 'direct',
         ...dispatcherV1Address,
       },
     });
@@ -747,10 +773,7 @@ it.each([
         _tag: 'Success',
         success: {
           outcome: recorded,
-          kind: 'system',
-
-          origin: 'recorded',
-
+          origin: 'operation',
           serviceIndex: 1,
         },
       });
@@ -781,8 +804,7 @@ it.each([
       _tag: 'Success',
       success: {
         id: expect.stringMatching(/^cmd_dispatcher_/u),
-        kind: 'continuation',
-        origin: 'command',
+        origin: 'continuation',
         sourceIndex: 1,
         serviceIndex: 2,
         operationIndex: 0,
@@ -951,8 +973,7 @@ it('settles a hosted receiver admission refusal with one private Aggregate conti
   const command = {
     ...address,
     contractVersion: 1,
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
   } as const;
   const hold = await source.admitDirectCommand({
     command: {
@@ -1000,8 +1021,7 @@ it('settles a hosted receiver admission refusal with one private Aggregate conti
   if (child._tag !== 'Success') expect.fail(child.failure.message);
   expect(child.success).toMatchObject({
     aggregateIndex: 3,
-    kind: 'continuation',
-    origin: 'command',
+    origin: 'continuation',
     ...position,
     declaration: {
       commandName: 'dispatchWithContinuation',
@@ -1068,8 +1088,7 @@ it('settles a hosted receiver admission refusal with one private Service continu
       ...dispatcherV1Address,
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       payload: JSON.stringify(payload),
     },
   });
@@ -1107,8 +1126,7 @@ it('settles a hosted receiver admission refusal with one private Service continu
   const confirmationId = `cnf_${reservationId}`;
   expect(child.success).toMatchObject({
     serviceIndex: 2,
-    kind: 'continuation',
-    origin: 'command',
+    origin: 'continuation',
     ...position,
     declaration: {
       commandName: 'dispatchWithContinuation',
@@ -1171,9 +1189,7 @@ it.each(['completeReservation', 'completeExtendedReservation'])(
       command: {
         commandName,
         contractVersion: 1,
-        kind: 'system',
-        origin: 'system',
-
+        origin: 'direct',
         ...dispatcherV1Address,
         payload: JSON.stringify({
           payload: { reservationId: 'rsv_forbidden', expiresAt: 10 },
@@ -1424,9 +1440,7 @@ it.each([
         commandName: 'dispatchWithContinuation',
         contractVersion: 1,
         payload: JSON.stringify(payload),
-        kind: 'system',
-        origin: 'system',
-
+        origin: 'direct',
         ...dispatcherV1Address,
       },
     });
@@ -1515,9 +1529,7 @@ it('recovers an Aggregate assignment after an undeclared failure and retains the
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId }),
-      kind: 'system',
-      origin: 'system',
-
+      origin: 'direct',
       ...accountV1Address,
       aggregateId: 'acc_failure',
     },
@@ -1582,8 +1594,7 @@ it('recovers an Aggregate assignment after an undeclared failure and retains the
   expect(child).toMatchObject({
     _tag: 'Success',
     success: {
-      kind: 'continuation',
-      origin: 'command',
+      origin: 'continuation',
       declaration: {
         commandName: 'dispatchWithContinuation',
         operationKey: 'reserve',
@@ -1735,7 +1746,6 @@ async function openShoppingShopper() {
   const session = {
     ...user,
     ...shopper,
-    kind: 'actor',
     contractVersion: 1,
     sessionId: 'sesn_shopper',
   } as const;
@@ -1962,8 +1972,7 @@ it('recovers the original Shopping reservation before placing one order', async 
     _tag: 'Success',
     success: {
       commandName: 'finishCartSubmission',
-      origin: 'command',
-      kind: 'continuation',
+      origin: 'continuation',
       sourceIndex: 4,
       operationIndex: 2,
       outcome: { _tag: 'Success' },
@@ -2404,8 +2413,7 @@ it('retains a retryable Shopping batch after a definitive placement admission re
     _tag: 'Success',
     success: {
       commandName: 'finishCartSubmission',
-      kind: 'continuation',
-      origin: 'command',
+      origin: 'continuation',
       sourceIndex: 2,
       operationIndex: 2,
       outcome: { _tag: 'Success' },
@@ -2505,7 +2513,6 @@ it('resolves concurrent retries across compaction and finalizes an authored prog
     payload: JSON.stringify({ note: '' }),
     ...accountV1Address,
     aggregateId: 'acc_actor_failure',
-    kind: 'actor' as const,
     actorName: 'failure',
     actorVersion: 1,
     claims: { ...binding.claims, aggregateId: 'acc_actor_failure' },
@@ -2711,9 +2718,7 @@ it('settles an Aggregate operation after an exact refusal and retries a rolled b
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_admission_handler' }),
-      kind: 'system',
-      origin: 'system',
-
+      origin: 'direct',
       ...accountV1Address,
       aggregateId: 'acc_admission_handler',
     },
@@ -2827,9 +2832,7 @@ it('admits one Service continuation after an exact pre-admission refusal and app
         reservationId: 'rsv_refused',
         expiresAt: 60000,
       }),
-      kind: 'system',
-      origin: 'system',
-
+      origin: 'direct',
       ...dispatcherV1Address,
     },
   });
@@ -2877,8 +2880,7 @@ it('admits one Service continuation after an exact pre-admission refusal and app
     serviceIndex: 2,
     sourceIndex: 1,
     operationIndex: 0,
-    kind: 'continuation',
-    origin: 'command',
+    origin: 'continuation',
     declaration: {
       commandName: 'dispatchWithContinuation',
       extension: true,
@@ -2951,9 +2953,7 @@ it('logs independent admission refusals from an Aggregate source', async () => {
         expiresAt: 60000,
         aggregateId: 'acc_destination',
       }),
-      kind: 'system',
-      origin: 'system',
-
+      origin: 'direct',
       ...accountV1Address,
       aggregateId: 'acc_source',
     },
@@ -3051,9 +3051,7 @@ it.each([
     ] as const) {
       const result = await source.admitDirectCommand({
         command: {
-          kind: 'system',
-          origin: 'system',
-
+          origin: 'direct',
           ...dispatcherV1Address,
           contractVersion: 1,
           commandName,
@@ -3255,8 +3253,7 @@ it.each(dispatchers)(
         expiresAt: -2,
         aggregateId: 'acc_destination',
       }),
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
     };
 
     const { dispatcher, origin, read, producer } = await open();
@@ -3411,9 +3408,7 @@ it.each(dispatchers)(
     const parent = {
       commandName: 'dispatchWork',
       contractVersion: 1,
-      kind: 'system',
-      origin: 'system',
-
+      origin: 'direct',
       payload: JSON.stringify({
         reservationId: 'rsv_refusal',
         expiresAt: -1,
@@ -3478,13 +3473,13 @@ it.each([
   { field: 'missing Session ID', changed: { sessionId: undefined } },
   { field: 'zero Session index', changed: { sessionIndex: 0 } },
   { field: 'Agent fields', changed: { agentName: 'background' } },
-  { field: 'forged origin', changed: { origin: 'system' } },
+  { field: 'forged origin', changed: { origin: 'direct' } },
   {
-    field: 'external origin',
+    field: 'continuation origin',
     changed: {
-      kind: 'external',
-      originCommandId: 'cmd_forged',
-      externalOutcome: observation,
+      origin: 'continuation',
+      sourceIndex: 1,
+      operationIndex: 0,
     },
   },
   { field: 'external outcome', changed: { externalOutcome: observation } },
@@ -3610,7 +3605,7 @@ it.each([
         ...source,
       },
       pushIndex: 1,
-      command: { ...receive, kind: 'agent', ...agent, ...command },
+      command: { ...receive, ...agent, ...command },
     });
     expect(rejected.result).toMatchObject({
       _tag: 'Failure',
@@ -3986,8 +3981,7 @@ it('rejects a changed Service continuation operation before writing the confirma
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_one', expiresAt: 10 }),
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
     },
   });
   expect(submission.result._tag).toBe('Success');
@@ -3997,8 +3991,8 @@ it('rejects a changed Service continuation operation before writing the confirma
   const pending = (await source.getServiceCommand({ serviceIndex: 2 })).result;
   if (
     pending._tag !== 'Success' ||
-    pending.success?.kind !== 'continuation' ||
-    pending.success.origin !== 'command'
+    pending.success?.origin !== 'continuation' ||
+    !('declaration' in pending.success)
   ) {
     expect.fail('Missing continuation');
   }
@@ -4071,8 +4065,7 @@ it('rejects a changed Aggregate continuation parent before advancing the materia
     ...accountV1Address,
     aggregateId: 'acc_probe',
     contractVersion: 1,
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
   } as const;
   expect(
     (
@@ -4100,8 +4093,8 @@ it('rejects a changed Aggregate continuation parent before advancing the materia
     .result;
   if (
     pending._tag !== 'Success' ||
-    pending.success?.kind !== 'continuation' ||
-    pending.success.origin !== 'command'
+    pending.success?.origin !== 'continuation' ||
+    !('declaration' in pending.success)
   ) {
     expect.fail('Missing continuation');
   }

@@ -238,7 +238,6 @@ const createReservation = {
   contractVersion: 1,
   serviceName: key.serviceName,
   serviceVersion: 1,
-  kind: 'actor' as const,
   actorName: key.actorName,
   actorVersion: 1,
   claims,
@@ -713,9 +712,7 @@ it('bounds pending Actor publications before resource changes and drains them be
         reservationId: 'rsv_selected',
         expiresAt: serviceIndex,
       }),
-      kind: 'system',
-
-      origin: 'system',
+      origin: 'direct',
       outcome,
       dispositionChainHash,
       operations: [

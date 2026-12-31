@@ -12,7 +12,7 @@ import {
 import type { IPayloadHistory } from '../payloadHistory.ts';
 import { resolveContractVersion } from '../resolveContractVersion.ts';
 import {
-  hasSubscriptionOrigin,
+  usesPrivateSubscriptionEnvelope,
   isSubscriptionCommand,
   subscriptionInvocationError,
 } from '../subscriptionCommand.ts';
@@ -54,7 +54,10 @@ export function prepareAggregateInvocation<
     if (command.commandName !== contract.commandName) {
       return yield* makeZerospinError('contract-command-name-mismatch');
     }
-    if (hasSubscriptionOrigin(command) && !isSubscriptionCommand(command)) {
+    if (
+      usesPrivateSubscriptionEnvelope(command) &&
+      !isSubscriptionCommand(command)
+    ) {
       return yield* makeZerospinError('validate-command-payload-failed');
     }
     const invalidSubscription = subscriptionInvocationError(contract, command);
@@ -64,7 +67,7 @@ export function prepareAggregateInvocation<
       return yield* makeZerospinError('contract-payload-version-unsupported');
     }
     const adapter = source.version > contract.version ? source : contract;
-    const payload = hasSubscriptionOrigin(command)
+    const payload = usesPrivateSubscriptionEnvelope(command)
       ? command.payload
       : yield* adaptPayload(adapter, {
           fromVersion: source.version,

@@ -40,7 +40,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     if (!supportsServiceInput(serviceRelease, command, payload)) {
       return yield* makeZerospinError('service-contract-unsupported');
     }
-    const actorName = command.kind === 'actor' ? command.actorName : undefined;
+    const actorName = 'actorName' in command ? command.actorName : undefined;
     if (actorName === undefined) {
       return;
     }

@@ -90,7 +90,6 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
           db.select().from(finalizedPosition).get()?.compactedThroughIndex ?? 0,
         readPage: page => readReplayCommandsPage(db, key, page),
         matches: row =>
-          row.kind === 'actor' &&
           row.origin === 'session' &&
           row.nodeId === nodeId &&
           row.pushIndex === pushIndex,

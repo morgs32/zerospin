@@ -212,7 +212,6 @@ const owner = {
 const claims = { instanceId: 'gam_one' } as const;
 const human = {
   ...owner,
-  kind: 'actor',
   origin: 'session',
   actorName: 'human',
   actorVersion: 1,
@@ -507,9 +506,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
       // 2. Change the game before the provider runs.
       yield* harness.push({
         ...owner,
-        kind: 'system',
-        origin: 'system',
-
+        origin: 'direct',
         id: 'cmd_change',
         commandName: 'changeGame',
         contractVersion: 1,
@@ -562,8 +559,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
   const continuation = {
     ...owner,
     id: 'cmd_o',
-    kind: 'continuation',
-    origin: 'external',
+    origin: 'continuation',
     sourceIndex: 1,
     operationIndex: 1,
     commandName: 'applyComputerMove',
@@ -765,7 +761,7 @@ describe('Game ownership', () => {
 
   const denied = 'system-harness-command-forbidden';
   const agent = {
-    kind: 'agent',
+    origin: 'scheduled',
     agentName: 'missing',
     agentVersion: 1,
     pushIndex: 1,
@@ -773,7 +769,7 @@ describe('Game ownership', () => {
   it.effect.each([
     {
       name: 'System',
-      principal: { kind: 'system' as const, origin: 'system' as const },
+      principal: { origin: 'direct' as const },
       code: denied,
     },
     { name: 'Agent', principal: agent, code: denied },

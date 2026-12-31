@@ -290,8 +290,7 @@ describeSystem?.('Organization access to Mailbox', () => {
   const member = { mailboxId: 'mailbox', userId: 'carol' };
   const access = {
     ...organizationKey,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'setAccess',
     contractVersion: 1,
   };
@@ -355,8 +354,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     });
   const append = {
     ...mailboxKey,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'append',
     contractVersion: 1,
   };
@@ -375,8 +373,7 @@ describeSystem?.('Organization access to Mailbox', () => {
   const initialize = {
     command: {
       ...mailboxKey,
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
       commandName: 'initialize',
       contractVersion: 1,
       payload: JSON.stringify({ organizationId: organizationKey.aggregateId }),
@@ -458,8 +455,6 @@ describeSystem?.('Organization access to Mailbox', () => {
           command: {
             ...append,
             ...webAddress,
-            kind: 'actor',
-            origin: 'direct',
             claims: { identity: { userId: 'outsider' }, claims: {} },
             payload: JSON.stringify({ value: 'forbidden' }),
           },
@@ -715,7 +710,6 @@ describeSystem?.('Organization access to Mailbox', () => {
         contractVersion: append.contractVersion,
         aggregateId: subject.aggregateId,
         ...webAddress,
-        kind: 'actor' as const,
         claims: {
           aggregateId: subject.aggregateId,
           identity: { userId: subject.userId },
@@ -1424,8 +1418,7 @@ describeSystem?.('Native typed SystemApi', () => {
     const before = await aggregateProgress(chain);
     const denied = await chain.admitDirectCommand({
       command: {
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         aggregateId,
         aggregateName: agentAccount.name,
         aggregateVersion: 1,
@@ -1578,16 +1571,18 @@ describeSystem?.('Native typed SystemApi', () => {
       expect(command?.id).toMatch(
         new RegExp(`^cmd_reservations_${uuidV7}$`, 'u'),
       );
-      expect(command).toMatchObject(
-        serviceIndex <= 2
-          ? {
-              kind: 'actor',
-              actorName: 'operator',
-              origin: 'direct',
-              claims: facts,
-            }
-          : { kind: 'system', origin: 'system' },
-      );
+      expect(command?.origin).toBe('direct');
+      if (serviceIndex <= 2) {
+        expect(command).toMatchObject({
+          actorName: 'operator',
+          actorVersion: 1,
+          claims: facts,
+        });
+      } else {
+        expect(command).not.toHaveProperty('actorName');
+        expect(command).not.toHaveProperty('actorVersion');
+        expect(command).not.toHaveProperty('claims');
+      }
       expect(command).not.toHaveProperty('nodeId');
       ids.push(command?.id);
     }
@@ -1659,7 +1654,6 @@ describeSystem?.('Native typed SystemApi', () => {
             contractVersion: 1,
             actorName: 'operator',
             actorVersion: 1,
-            kind: 'actor',
             origin: 'direct',
             claims: {
               ...operatorFacts,
@@ -1844,8 +1838,7 @@ describeSystem?.('Native typed SystemApi', () => {
           commandName,
           contractVersion: 1,
           payload,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
         },
       });
       expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
@@ -1872,8 +1865,7 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = aggregateChain('acc_restart');
     const command = {
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
       contractVersion: 1,
       ...account,
       aggregateId: 'acc_restart',
@@ -1919,8 +1911,7 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = serviceChain();
     const command = {
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
       contractVersion: 1,
       ...reservations,
       commandName: 'performReservationWork',
@@ -1978,8 +1969,7 @@ describeSystem?.('Native typed SystemApi', () => {
           command: {
             ...account,
             aggregateId: 'acc_empty',
-            origin: 'system',
-            kind: 'system',
+            origin: 'direct',
             commandName: 'requestCount',
             contractVersion: 1,
             payload: '{"unexpected":true}',
@@ -1996,16 +1986,15 @@ describeSystem?.('Native typed SystemApi', () => {
 
   const invalidProvenance = [
     {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       id: 'cmd_admin_rejection',
     },
-    { kind: 'actor' },
-    { kind: 'agent' },
-    { kind: 'external' },
+    { origin: 'direct', actorName: 'viewer', actorVersion: 1 },
+    { origin: 'direct', claims: { identity: { userId: 'one' }, claims: {} } },
+    { origin: 'scheduled', agentName: 'expiry', agentVersion: 1, pushIndex: 1 },
+    { origin: 'continuation', sourceIndex: 1, operationIndex: 0 },
     {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       sourceIndex: 1,
       operationIndex: 0,
     },
@@ -2185,8 +2174,7 @@ describeHolder?.('Account holder access', () => {
   const change = {
     ...account,
     aggregateId,
-    kind: 'system' as const,
-    origin: 'system' as const,
+    origin: 'direct' as const,
     commandName: 'changeAggregateReservation',
     contractVersion: 1,
   };
@@ -2698,8 +2686,7 @@ aggregateTest(
     const change = {
       ...account,
       aggregateId: key.aggregateId,
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
       commandName: 'changeAggregateReservation',
       contractVersion: 1,
     };
@@ -3540,7 +3527,6 @@ systemTest.each([
     const command = {
       ...viewerAddress,
       aggregateId: viewerClaims.aggregateId,
-      kind: 'actor',
       claims: viewerClaims,
       nodeId,
       sessionName: 'reader',
@@ -3583,8 +3569,7 @@ aggregateTest(
     try {
       const result = await chain.executeDirectCommand({
         command: {
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           aggregateName: 'account',
           aggregateId: 'acc_count',
           aggregateVersion: 1,
@@ -3601,11 +3586,11 @@ aggregateTest(
         .result;
       if (
         child._tag !== 'Success' ||
-        child.success?.kind !== 'continuation' ||
-        child.success.origin !== 'external'
+        child.success?.origin !== 'continuation' ||
+        'declaration' in child.success
       ) {
         throw new Error(
-          'Expected the admitted completeCount command with its external origin',
+          'Expected the admitted completeCount command from the external operation',
         );
       }
       expect(child.success).toMatchObject({
@@ -3848,7 +3833,7 @@ aggregateTest.each([
         mode === 'framework' || mode === 'copied' ? 1 : 0,
       );
       for (const command of commands) {
-        expect(command).toMatchObject({ kind: 'system', origin: 'system' });
+        expect(command).toMatchObject({ origin: 'direct' });
         expect(command).not.toHaveProperty('id');
         expect(command).not.toHaveProperty('actorName');
       }

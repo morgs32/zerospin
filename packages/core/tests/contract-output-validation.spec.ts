@@ -15,7 +15,6 @@ import { openTestDb } from '../../../tests/support/openTestDb.ts';
 import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
 
 const submission = {
-  kind: 'actor',
   serviceName: 'receipts',
   actorName: 'member',
   actorVersion: 1,

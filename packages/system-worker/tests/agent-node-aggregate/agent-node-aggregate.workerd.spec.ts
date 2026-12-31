@@ -85,9 +85,7 @@ const reservation = {
 const change = {
   ...address,
   aggregateVersion: 1,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
   commandName: 'changeAggregateReservation',
   contractVersion: 1,
 } as const;
@@ -95,7 +93,6 @@ const createPayload = JSON.stringify(reservation);
 const expiry = {
   ...address,
   aggregateVersion: 1,
-  kind: 'agent',
   agentName: 'aggregate-expiry',
   agentVersion: 1,
   commandName: 'expireScheduledReservation',
@@ -253,7 +250,6 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   const original = {
     ...address,
     ...binding,
-    kind: 'actor' as const,
     commandName: 'receiveCommand',
     contractVersion: 1,
     payload: '{}',
@@ -268,7 +264,14 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
 
   vi.mocked(Date.now).mockReturnValue(now + 1_000);
   await agentRepo().onAlarm();
-  await expect.poll(() => commandAt(3)).toMatchObject({ kind: 'agent' });
+  await expect
+    .poll(() => commandAt(3))
+    .toMatchObject({
+      origin: 'scheduled',
+      agentName: expiry.agentName,
+      agentVersion: 1,
+      pushIndex: 1,
+    });
   const direct = await chain.executeDirectCommand({
     command: {
       ...change,
@@ -286,22 +289,22 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   const rows = await Promise.all([1, 2, 3, 4, 5].map(commandAt));
 
   expect(
-    rows.map(row => [row?.aggregateVersion, row?.kind, row?.commandName]),
+    rows.map(row => [row?.aggregateVersion, row?.origin, row?.commandName]),
   ).toEqual([
-    [1, 'system', 'changeAggregateReservation'],
-    [2, 'actor', 'receiveCommand'],
-    [1, 'agent', 'expireScheduledReservation'],
-    [2, 'system', 'requestProbe'],
+    [1, 'operation', 'changeAggregateReservation'],
+    [2, 'session', 'receiveCommand'],
+    [1, 'scheduled', 'expireScheduledReservation'],
+    [2, 'direct', 'requestProbe'],
     [2, 'continuation', 'recordAggregateProbe'],
   ]);
   const ids = rows.map(row => row?.id);
   for (const id of ids) expect(id).toMatch(commandId);
   expect(ids).toEqual([...new Set(ids)].sort());
   expect(first.success.id).toBe(ids[0]);
-  expect(rows[1]).toMatchObject({
-    sessionId: 'sesn_ordering',
-    sessionIndex: 7,
-  });
+  expect(rows[0]).toMatchObject(recorded.position);
+  expect(rows[1]).toMatchObject(original);
+  expect(rows[3]).not.toHaveProperty('actorName');
+  expect(rows[4]).not.toHaveProperty('declaration');
   expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
   expect(rows[4]).toMatchObject({
     sourceIndex: 4,

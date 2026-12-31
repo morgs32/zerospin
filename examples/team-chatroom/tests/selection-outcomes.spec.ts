@@ -128,8 +128,7 @@ const serviceEvidence = Effect.gen(function* () {
     serviceIndex: destinationIndex,
     serviceName: 'users',
     serviceVersion: 1,
-    kind: 'system',
-    origin: 'selection',
+    origin: 'subscription',
     contractVersion: 1,
     commandName: 'importSelection_invitationPublisher',
     dispositionChainHash: '0'.repeat(64),
@@ -176,8 +175,7 @@ const aggregateEvidence = Effect.gen(function* () {
   const request = { binding, through: 43 };
   const assignment = { ...initial, sourceIndex: 43 };
   const evaluated = {
-    kind: 'system',
-    origin: 'selection',
+    origin: 'subscription',
     id: initial.id,
     aggregateIndex: 2,
     aggregateName: 'organization',
@@ -494,10 +492,9 @@ describe('SystemRepo selection outcomes', () => {
     { name: 'release', patch: { serviceVersion: 2 } },
     { name: 'destination index', patch: { serviceIndex: 3 } },
     { name: 'command ID', patch: { id: 'cmd_other' } },
-    { name: 'command kind', patch: { kind: 'agent' } },
     { name: 'source position', patch: { sourceIndex: 1 } },
     { name: 'namespace', patch: { commandName: 'importSelection_other' } },
-    { name: 'origin', patch: { origin: 'recorded' } },
+    { name: 'origin', patch: { origin: 'operation' } },
     { name: 'contract', patch: { contractVersion: 2 } },
   ])('refuses a Users evaluation with a different $name', ({ patch }) =>
     Effect.gen(function* () {

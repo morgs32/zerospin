@@ -25,7 +25,6 @@ export const user = {
 } as const;
 export const shopper = {
   ...user,
-  kind: 'actor',
   origin: 'session',
   actorName: 'user',
   actorVersion: 1,
@@ -46,7 +45,6 @@ export const marketplace = {
 } as const;
 export const catalog = {
   ...marketplace,
-  kind: 'actor',
   origin: 'session',
   actorName: 'catalog',
   actorVersion: 1,
@@ -68,8 +66,7 @@ export const removePromotion = {
 export const checkout = { ...userContract, commandName: 'checkout' } as const;
 export const createProduct = {
   ...marketplace,
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   contractVersion: 1,
   commandName: 'createProduct',
 } as const;
@@ -96,8 +93,7 @@ export const marketplaceDb = sdk.makeQueryDbVersion({
 
 export const releasePromotion = {
   ...marketplace,
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   commandName: 'releasePromotion',
   contractVersion: 1,
 } as const;

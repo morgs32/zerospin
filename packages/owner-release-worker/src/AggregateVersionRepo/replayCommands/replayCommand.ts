@@ -133,14 +133,14 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     const sourceRelease = registry.releases[command.aggregateVersion];
     const retainedSource =
       retainedCommand === null &&
-      (sourceRelease === undefined || command.kind === 'continuation')
+      (sourceRelease === undefined || command.origin === 'continuation')
         ? findRetainedAggregateReplaySource(aggregateRelease, command)
         : undefined;
     if (
       prepareReplayPayload !== undefined &&
       retainedCommand === null &&
       // The child's original operation and codec are available in this build.
-      (command.kind !== 'continuation' || retainedSource === undefined)
+      (command.origin !== 'continuation' || retainedSource === undefined)
     ) {
       const receivingContract = findExecutionContract(
         aggregateRelease,
@@ -152,7 +152,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
         receivingContract.version < command.contractVersion;
       const needsSourceProvenance =
         (sourceRelease === undefined && retainedSource === undefined) ||
-        (command.kind === 'actor' &&
+        ('actorName' in command &&
           sourceRelease?.actors[command.actorName]?.version !==
             command.actorVersion);
       if (needsDownAdapter || needsSourceProvenance) {

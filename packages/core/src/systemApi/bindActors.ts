@@ -67,7 +67,7 @@ type ISubmitCredentials = (
 ) => Effect.Effect<ICommandOutcome, IApiFailure | IAnyError>;
 type ISubmit = (
   command: Omit<
-    Extract<typeof DirectServiceCommandSchema.Encoded, { origin: 'direct' }>,
+    Extract<typeof DirectServiceCommandSchema.Encoded, { actorName: string }>,
     'serviceName' | 'serviceVersion'
   >,
 ) => Effect.Effect<ICommandOutcome, IApiFailure | IAnyError>;
@@ -199,7 +199,6 @@ function bindCommands<A>(
         );
         return {
           ...actorInput,
-          kind: 'actor' as const,
           actorVersion: actor.version,
           commandName: contract.commandName,
           contractVersion: contract.version,

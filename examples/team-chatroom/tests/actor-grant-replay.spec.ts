@@ -33,7 +33,6 @@ describe('Team member grants', () => {
           }),
         });
         const send = {
-          kind: 'actor',
           origin: 'direct',
           aggregateName: 'team',
           aggregateId: 'red',

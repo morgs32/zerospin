@@ -48,7 +48,6 @@ export function replayLocalServiceCommandsTx(
           contractVersion: contract.version,
           payload: command.payload,
           serviceName: definition.serviceName,
-          kind: 'actor',
           actorName: definition.actorName,
           actorVersion: definition.actorVersion,
           claims: encodedClaims,

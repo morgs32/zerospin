@@ -61,7 +61,6 @@ const command = Schema.decodeUnknownSync(
     reservationId: 'rsv_actor_binding',
     expiresAt: 60_000,
   }),
-  kind: 'actor',
   origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
@@ -176,7 +175,7 @@ it('sends the private resolution only to the issuing Actor projection with its o
     (await history.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
-  if (command.kind !== 'actor' || command.origin !== 'session') {
+  if (command.origin !== 'session') {
     expect.fail('Expected the Actor command');
   }
   const resolution = {

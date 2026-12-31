@@ -28,13 +28,11 @@ const team = {
 const users = { serviceName: 'users', serviceVersion: 1 } as const;
 const provision = {
   ...team,
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   contractVersion: 1,
 } as const;
 const admin = {
   ...team,
-  kind: 'actor',
   origin: 'session',
   actorName: 'admin',
   actorVersion: 1,
@@ -52,7 +50,6 @@ const admin = {
 } as const;
 const account = {
   ...users,
-  kind: 'actor',
   origin: 'session',
   actorName: 'account',
   actorVersion: 1,

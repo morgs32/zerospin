@@ -96,7 +96,7 @@ export const prepareServiceReplayInput = Effect.fn(
   const sourceRequest = {
     command,
     receivingActorVersion:
-      command.kind === 'actor'
+      'actorName' in command
         ? (receivingRelease.actors[command.actorName] ?? null)
         : null,
     receivingContractVersion: findReplayContractVersion(

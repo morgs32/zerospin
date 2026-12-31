@@ -611,7 +611,6 @@ const expectedOriginal = {
   nodeId: null,
   nodeIndex: null,
   pushIndex: null,
-  kind: 'actor',
   commandName: 'moveThenDelete',
   contractVersion: 1,
   ...member,
@@ -2048,8 +2047,7 @@ describe('Fresh harness commands', () => {
       });
       expect(acquisitions).toBe(0);
       const input = {
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         serviceName: 'greeting',
         commandName: 'greet',
         contractVersion: 1,
@@ -2158,8 +2156,7 @@ describe('Fresh harness commands', () => {
   const base = {
     commandName: 'create',
     contractVersion: 1,
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     payload,
   } as const;
   const origin = { ...base, ...aggregate };

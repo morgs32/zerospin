@@ -1,4 +1,5 @@
 import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
+import { AdmittedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
@@ -15,6 +16,7 @@ import * as Cause from 'effect/Cause';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
 
 import { materializeCommandTx } from '../materializeCommandTx.js';
@@ -84,14 +86,22 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     if (command.serviceVersion !== key.serviceVersion) {
       return yield* makeZerospinError('service-original-version-mismatch');
     }
-    if (command.outcome !== null || command.actorAccess !== undefined) {
-      return yield* makeZerospinError('service-original-delivery-invalid');
-    }
     if (
       !Number.isSafeInteger(command.serviceIndex) ||
       command.serviceIndex < 1
     ) {
       return yield* makeZerospinError('service-execution-gap');
+    }
+
+    if (
+      command.outcome !== null ||
+      command.actorAccess !== undefined ||
+      Schema.decodeUnknownResult(Schema.toType(AdmittedServiceCommandSchema))(
+        command,
+        { onExcessProperty: 'error' },
+      )._tag === 'Failure'
+    ) {
+      return yield* makeZerospinError('service-original-delivery-invalid');
     }
 
     // 2 — Look up the exact output before resolving any current declarations.
@@ -109,7 +119,7 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
 
     // 3 — The declaration identifies the program. Only the admitted child
     // proves which operation supplied its frozen input.
-    if (command.kind === 'continuation') {
+    if (command.origin === 'continuation') {
       const chain = yield* (yield* ServiceChains).getRepo({ key });
       const admitted = yield* Effect.promise(() =>
         chain.getServiceCommand({ serviceIndex: command.serviceIndex }),

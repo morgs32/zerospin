@@ -26,7 +26,6 @@ export const checkNodeRetry = Effect.fn('checkNodeRetry')(function* (props: {
 }) {
   const { retained, command, producer } = props;
   if (
-    retained.kind !== 'actor' ||
     retained.origin !== 'session' ||
     retained.nodeId !== command.nodeId ||
     retained.pushIndex !== command.pushIndex ||
