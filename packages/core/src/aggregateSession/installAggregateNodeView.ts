@@ -116,6 +116,9 @@ export function installAggregateNodeView(
         sessionId,
         installed,
         checkpoint: checkpoint.aggregateIndex,
+        // A net Actor range advances one local installation regardless of its length.
+        minimumInstalls: advance =>
+          standalone ? advance : Math.min(1, advance),
         before: before && { ...before, position: before.aggregateIndex },
         discardPending,
         replaceCheckpoint,

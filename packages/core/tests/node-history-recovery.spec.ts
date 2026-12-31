@@ -20,6 +20,7 @@ import {
   readAggregateFinalCommand,
   readAggregateNodeCommand,
 } from '@zerospin/core/AggregateNode/readAggregateNodeRecord';
+import type { IAggregateResourceRequest } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
@@ -3235,6 +3236,679 @@ describe('Standalone authoritative execution controls', () => {
         expect(
           yield* Effect.promise(() => db.select().from(aggregateNodeCommands)),
         ).toEqual([]);
+      }),
+  );
+});
+
+describe('Paged AggregateNode recovery', () => {
+  it.effect(
+    'upgrades the producer offline and keeps a single pending prediction',
+    () =>
+      Effect.gen(function* () {
+        const { db, node } = yield* aggregateHistory;
+        const input = { ...aggregateInput, sessionIndex: 1 };
+        const retained = yield* Effect.promise(() => node.accept(input));
+        yield* Effect.promise(() => node.close());
+        const reopened = yield* openAggregate(db);
+        yield* Effect.promise(async () => {
+          await reopened.initializePagedStorage(false);
+          expect(await reopened.nextPush()).toMatchObject({
+            ...retained,
+            stagingOutcome: input.stagingOutcome,
+          });
+          expect(await reopened.snapshot()).toMatchObject({
+            metadata: { nodeId: retained.nodeId, aggregateIndex: 0 },
+            resources: [{ amount: 1 }],
+            pushIndex: 1,
+            outcomeIndex: 0,
+          });
+          expect(
+            await db.values(
+              sql`SELECT name FROM sqlite_master WHERE name = 'nodeReadTableBaseline'`,
+            ),
+          ).toEqual([]);
+          expect(await db.values(sql`PRAGMA user_version`)).toEqual([[26]]);
+        });
+      }),
+  );
+
+  it.effect(
+    'installs the last value through H with a lost admission reply and rebases the next edit once',
+    () =>
+      Effect.gen(function* () {
+        const { db, node } = yield* aggregateHistory;
+        const first = { ...aggregateInput, sessionIndex: 1 };
+        const second = { ...aggregateInput, ...secondInput };
+        const retained = yield* Effect.promise(() => node.accept(first));
+        yield* Effect.promise(() => node.accept(second));
+        yield* Effect.promise(() => node.close());
+        const reopened = yield* openAggregate(db);
+        yield* Effect.promise(async () => {
+          await reopened.initializePagedStorage(false);
+          await reopened.authenticated(aggregateIdentity);
+          const before = await reopened.snapshot();
+          const {
+            claims,
+            stagingOutcome,
+            nodeIndex: _index,
+            ...command
+          } = { ...first, ...retained };
+          const finalizedAt = new Date('2026-12-30T21:12:01.321Z');
+          const resolution = {
+            ...command,
+            id: assignedA,
+            identity: claims.identity,
+            aggregateIndex: 101,
+            dispositionChainHash: 'a'.repeat(64),
+            outcome: { _tag: 'Success', success: 'returned A', finalizedAt },
+          } as const;
+          const row = {
+            modelName: 'counter',
+            resourceId: baselineResource.id,
+            lastIndex: 100,
+            deleted: false,
+            resource: JSON.stringify({ ...baselineResource, amount: 4 }),
+          } as const;
+          const cursor = {
+            modelName: row.modelName,
+            resourceId: row.resourceId,
+            lastIndex: 100,
+            startedAtIndex: 100,
+            binding: 'c'.repeat(64),
+          };
+          const checkpoint = {
+            aggregateIndex: 101,
+            dispositionChainHash: resolution.dispositionChainHash,
+          };
+          let interrupted = true;
+          const attachment = {
+            ...reopened.definition,
+            nodeId: retained.nodeId,
+            assertCurrent: vi.fn(),
+            async readResourceChanges(request: IAggregateResourceRequest) {
+              if ('afterIndex' in request) {
+                expect(request).toEqual({ afterIndex: null });
+                return { rows: [row], cursor, checkpoint: null, view: null };
+              }
+              expect(request.cursor).toEqual(cursor);
+              if (interrupted) throw new Error('interrupted before install');
+              return {
+                rows: [
+                  {
+                    ...row,
+                    lastIndex: 101,
+                    resource: JSON.stringify({
+                      ...baselineResource,
+                      amount: 5,
+                    }),
+                  },
+                ],
+                checkpoint,
+                cursor: null,
+                view: 'd'.repeat(64),
+              };
+            },
+            async readPushResolutions(request: {
+              afterPushIndex: number;
+              through: number;
+            }) {
+              expect(request).toEqual({ afterPushIndex: 0, through: 101 });
+              return {
+                through: 101,
+                resolutions: [resolution],
+                hasMore: false,
+              };
+            },
+          };
+          await expect(reopened.reconcile(attachment)).rejects.toThrow(
+            'interrupted before install',
+          );
+          expect(await reopened.snapshot()).toEqual(before);
+          interrupted = false;
+          for (const changed of [
+            { nodeId: 'node_other' },
+            { sessionId: 'sesn_other' as const },
+            { actorVersion: 2 },
+            { identity: { memberId: 'other' } },
+            { aggregateVersion: 2 },
+            { payload: second.payload },
+            { commandName: 'other' },
+            { pushIndex: 2 },
+          ]) {
+            await expect(
+              reopened.reconcile({
+                ...attachment,
+                async readPushResolutions() {
+                  return {
+                    through: 101,
+                    resolutions: [{ ...resolution, ...changed }],
+                    hasMore: false,
+                  };
+                },
+              }),
+            ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
+            expect(await reopened.snapshot()).toEqual(before);
+          }
+          await expect(
+            reopened.reconcile({
+              ...attachment,
+              async readPushResolutions() {
+                await reopened.clearAuthentication();
+                return {
+                  through: 101,
+                  resolutions: [resolution],
+                  hasMore: false,
+                };
+              },
+            }),
+          ).rejects.toMatchObject({
+            code: 'node-authentication-identity-mismatch',
+          });
+          await reopened.authenticated(aggregateIdentity);
+          expect(await reopened.snapshot()).toEqual(before);
+          await expect(
+            reopened.reconcile({
+              ...attachment,
+              async readResourceChanges(request: IAggregateResourceRequest) {
+                const page = await attachment.readResourceChanges(request);
+                if (page.cursor) return page;
+                return {
+                  ...page,
+                  rows: [
+                    {
+                      ...row,
+                      lastIndex: 101,
+                      resource: JSON.stringify({
+                        ...baselineResource,
+                        amount: 'invalid',
+                      }),
+                    },
+                  ],
+                };
+              },
+            }),
+          ).rejects.toMatchObject({ code: 'node-resource-invalid' });
+          expect(await reopened.snapshot()).toEqual(before);
+          expect(
+            (await reopened.readSubmissions({ limit: 2 }))[1],
+          ).toMatchObject({ id: null, outcome: null });
+          await reopened.reconcile(attachment);
+          expect(
+            await reopened.snapshot({ pendingCommands: [first, second] }),
+          ).toMatchObject({
+            metadata: { ...checkpoint, admittedThroughPushIndex: 1 },
+            pushIndex: 2,
+            outcomeIndex: 1,
+            resources: [{ amount: 6 }],
+            commandCoverage: [
+              {
+                resolution: {
+                  id: assignedA,
+                  aggregateIndex: 101,
+                  failure: null,
+                },
+              },
+              { resolution: null },
+            ],
+          });
+          const installed = await reopened.snapshot();
+          const range = {
+            from: { aggregateIndex: 100, dispositionChainHash: 'f'.repeat(64) },
+            through: checkpoint,
+            delta: { upserted: [], deleted: [] },
+          };
+          for (const conflict of [
+            { ...resolution, id: assignedB },
+            {
+              ...resolution,
+              outcome: { ...resolution.outcome, success: 'different' },
+            },
+            {
+              ...resolution,
+              outcome: { ...resolution.outcome, finalizedAt: new Date(0) },
+            },
+          ]) {
+            await expect(
+              reopened.receiveRange(attachment, {
+                range,
+                view: 'd'.repeat(64),
+                resolutions: [conflict],
+              }),
+            ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
+            expect(await reopened.snapshot()).toEqual(installed);
+          }
+          expect(await reopened.readSubmissions({ limit: 10 })).toMatchObject([
+            { pushIndex: 2, outcome: null },
+            {
+              pushIndex: 1,
+              outcome: resolution.outcome,
+              stagingOutcome: {
+                ...stagingOutcome,
+                completedAt: new Date(stagingOutcome.completedAt),
+              },
+            },
+          ]);
+        });
+      }),
+  );
+
+  it.effect(
+    'discards a net range across a gap or overlap and rejects conflicting checkpoint hashes',
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb({});
+        const node = yield* openAggregate(nodeDb(db.$client));
+        const { nodeId } = yield* Effect.promise(() =>
+          node.initializePagedStorage(),
+        );
+        const start = {
+          aggregateIndex: 100,
+          dispositionChainHash: '1'.repeat(64),
+        };
+        const middle = {
+          aggregateIndex: 130,
+          dispositionChainHash: '2'.repeat(64),
+        };
+        const end = {
+          aggregateIndex: 150,
+          dispositionChainHash: '3'.repeat(64),
+        };
+        const read = vi
+          .fn()
+          .mockResolvedValueOnce({
+            checkpoint: start,
+            view: 'a'.repeat(64),
+            cursor: null,
+            rows: [
+              {
+                modelName: 'counter',
+                resourceId: baselineResource.id,
+                lastIndex: 100,
+                deleted: false,
+                resource: JSON.stringify(baselineResource),
+              },
+            ],
+          })
+          .mockResolvedValueOnce({
+            checkpoint: middle,
+            view: 'b'.repeat(64),
+            cursor: null,
+            rows: [
+              {
+                modelName: 'counter',
+                resourceId: baselineResource.id,
+                lastIndex: 120,
+                deleted: false,
+                resource: JSON.stringify({ ...baselineResource, amount: 2 }),
+              },
+            ],
+          })
+          .mockResolvedValueOnce({
+            checkpoint: end,
+            view: 'c'.repeat(64),
+            cursor: null,
+            rows: [
+              {
+                modelName: 'counter',
+                resourceId: baselineResource.id,
+                lastIndex: 145,
+                deleted: false,
+                resource: JSON.stringify(baselineResource),
+              },
+            ],
+          });
+        const attachment = {
+          ...node.definition,
+          nodeId,
+          assertCurrent: vi.fn(),
+          readResourceChanges: read,
+          async readPushResolutions({ through }: { through: number }) {
+            return { through, resolutions: [], hasMore: false };
+          },
+        };
+        const range = {
+          from: start,
+          through: end,
+          delta: { upserted: [], deleted: [] },
+        };
+        const patch = { range, view: 'c'.repeat(64), resolutions: [] };
+        yield* Effect.promise(async () => {
+          await node.authenticated(attachment.identity);
+          await node.reconcile(attachment);
+          const before = await node.snapshot();
+          await expect(
+            node.receiveRange(attachment, {
+              ...patch,
+              range: {
+                ...range,
+                from: { ...start, dispositionChainHash: '0'.repeat(64) },
+              },
+            }),
+          ).rejects.toMatchObject({
+            code: 'node-execution-checkpoint-invalid',
+          });
+          expect(await node.snapshot()).toEqual(before);
+          await node.receiveRange(attachment, {
+            ...patch,
+            range: { ...range, from: { ...start, aggregateIndex: 120 } },
+          });
+          expect(read).toHaveBeenLastCalledWith({
+            afterIndex: 100,
+            dispositionChainHash: start.dispositionChainHash,
+            view: 'a'.repeat(64),
+          });
+          expect((await node.snapshot()).resources).toMatchObject([
+            { amount: 2 },
+          ]);
+          await node.receiveRange(attachment, patch);
+          expect(read).toHaveBeenLastCalledWith({
+            afterIndex: 130,
+            dispositionChainHash: middle.dispositionChainHash,
+            view: 'b'.repeat(64),
+          });
+          const installed = await node.snapshot();
+          expect(installed).toMatchObject({
+            metadata: end,
+            resources: [{ amount: 0 }],
+          });
+          await expect(
+            node.receiveRange(attachment, {
+              ...patch,
+              range: {
+                ...range,
+                through: { ...end, dispositionChainHash: '0'.repeat(64) },
+              },
+            }),
+          ).rejects.toMatchObject({
+            code: 'node-execution-checkpoint-invalid',
+          });
+          expect(await node.snapshot()).toEqual(installed);
+          expect(read).toHaveBeenCalledTimes(3);
+          const newer = {
+            aggregateIndex: 151,
+            dispositionChainHash: '4'.repeat(64),
+          };
+          await expect(
+            node.reconcile({
+              ...attachment,
+              async readResourceChanges() {
+                await node.receiveRange(attachment, {
+                  ...patch,
+                  view: 'd'.repeat(64),
+                  range: { ...range, from: end, through: newer },
+                });
+                return {
+                  checkpoint: end,
+                  view: 'c'.repeat(64),
+                  cursor: null,
+                  rows: [],
+                };
+              },
+            }),
+          ).rejects.toMatchObject({
+            code: 'node-execution-checkpoint-invalid',
+          });
+          expect((await node.snapshot()).metadata).toMatchObject(newer);
+        });
+      }),
+  );
+
+  it.effect(
+    'rolls back an interrupted v25 upgrade and refuses a matched final without execution time',
+    () =>
+      Effect.gen(function* () {
+        const { node, db, client } = yield* aggregateHistory;
+        const command = { ...aggregateInput, sessionIndex: 1 };
+        const retained = yield* Effect.promise(() => node.accept(command));
+        yield* Effect.promise(() => node.close());
+        const before = yield* Effect.promise(() => readUpgradeState(db));
+        const interrupted = yield* openAggregate(
+          nodeDb(client, query => {
+            if (query.includes('PRAGMA user_version = 26')) {
+              throw new Error('interrupted before commit');
+            }
+          }),
+        );
+        yield* Effect.promise(async () => {
+          await expect(
+            interrupted.initializePagedStorage(false),
+          ).rejects.toMatchObject({ code: 'node-storage-upgrade-invalid' });
+          await interrupted.close();
+          expect(await readUpgradeState(db)).toEqual(before);
+        });
+        const previous = yield* openAggregate(db);
+        yield* Effect.promise(async () => {
+          await previous.initializeConnectedStorage(false);
+          expect(await previous.accept(command)).toEqual(retained);
+          await previous.receiveCommand({
+            ...success,
+            aggregateIndex: 1,
+            pushIndex: 1,
+          });
+          await previous.close();
+        });
+        const candidate = yield* openAggregate(db);
+        yield* Effect.promise(async () => {
+          const withFinal = await readUpgradeState(db);
+          await expect(
+            candidate.initializePagedStorage(false),
+          ).rejects.toMatchObject({
+            code: 'node-storage-upgrade-original-outcome-required',
+          });
+          expect(await readUpgradeState(db)).toEqual(withFinal);
+        });
+      }),
+  );
+
+  it.effect(
+    'pages back past 100 submissions offline, retries a fresh refresh and never discards a refusal',
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* openTestDb({});
+        const db = nodeDb(storage.db.$client);
+        const node = yield* openAggregate(db);
+        const { nodeId } = yield* Effect.promise(() =>
+          node.initializePagedStorage(),
+        );
+        const checkpoint = {
+          aggregateIndex: 0,
+          dispositionChainHash: baseline.dispositionChainHash,
+        };
+        const first = { ...aggregateInput, sessionIndex: 1 };
+        const finalizedAt = new Date('2026-12-31T01:02:03.004Z');
+        const firstResult = {
+          _tag: 'Success',
+          success: 'published A',
+          finalizedAt,
+        } as const;
+        const empty = { upserted: [], deleted: [] };
+        const fresh = {
+          ...node.definition,
+          nodeId,
+          assertCurrent: vi.fn(),
+          async readResourceChanges(request: unknown) {
+            expect(request).toEqual({ afterIndex: null });
+            return {
+              checkpoint,
+              cursor: null,
+              view: 'e'.repeat(64),
+              rows: [
+                {
+                  modelName: 'counter',
+                  resourceId: baselineResource.id,
+                  lastIndex: 0,
+                  deleted: false as const,
+                  resource: JSON.stringify(baselineResource),
+                },
+              ],
+            };
+          },
+          async readPushResolutions({
+            afterPushIndex,
+            through,
+          }: {
+            afterPushIndex: number;
+            through: number;
+          }) {
+            expect(afterPushIndex).toBe(through);
+            return { resolutions: [], through, hasMore: false };
+          },
+        };
+        const resolved = yield* Effect.promise(async () => {
+          await node.authenticated(node.definition.identity);
+          await node.reconcile(fresh);
+          const proofs = [];
+          for (let sessionIndex = 1; sessionIndex <= 103; sessionIndex++) {
+            const input = { ...first, sessionIndex };
+            const allocation = await node.accept(input);
+            if (sessionIndex > 101) continue;
+            const {
+              claims,
+              nodeIndex: _index,
+              stagingOutcome: _staged,
+              ...command
+            } = { ...input, ...allocation };
+            proofs.push({
+              ...command,
+              id: `cmd_${sessionIndex}` as const,
+              identity: claims.identity,
+              aggregateIndex: sessionIndex,
+              dispositionChainHash: 'b'.repeat(64),
+              outcome: firstResult,
+            });
+          }
+          const through = {
+            aggregateIndex: 101,
+            dispositionChainHash: 'b'.repeat(64),
+          };
+          const patch = {
+            view: 'c'.repeat(64),
+            range: { from: checkpoint, through, delta: empty },
+            resolutions: proofs,
+          };
+          await node.receiveRange(fresh, patch);
+          await node.admissionRejected({
+            sessionId: first.sessionId,
+            sessionIndex: 102,
+            commandName: first.commandName,
+            failure: privateFailure,
+          });
+          await node.close();
+          return through;
+        });
+        const offline = yield* openAggregate(db);
+        const pending = yield* Effect.promise(async () => {
+          await offline.initializePagedStorage(false);
+          expect(
+            await offline.readSubmissions({ beforePushIndex: 2, limit: 1 }),
+          ).toMatchObject([
+            {
+              pushIndex: 1,
+              id: 'cmd_1',
+              aggregateIndex: 1,
+              outcome: firstResult,
+            },
+          ]);
+          const latest = await offline.readSubmissions({ limit: 2 });
+          expect(latest).toMatchObject([
+            { pushIndex: 103, id: null, outcome: null },
+            {
+              pushIndex: 102,
+              id: null,
+              outcome: { phase: 'admission', failure: privateFailure },
+            },
+          ]);
+          expect(latest[1]?.outcome).not.toHaveProperty('finalizedAt');
+          expect(await offline.snapshot()).toMatchObject({
+            metadata: { nodeId, admittedThroughPushIndex: 101 },
+            outcomeIndex: 101,
+            resources: [{ amount: 1 }],
+          });
+          await offline.close();
+          await db.run(sql`ALTER TABLE counter ADD COLUMN incompatible text`);
+          return latest;
+        });
+        const repair = yield* openAggregate(db);
+        yield* Effect.promise(async () => {
+          expect(await repair.initializePagedStorage(false)).toMatchObject({
+            needsSnapshot: true,
+            nodeId,
+          });
+          await expect(repair.snapshot()).rejects.toMatchObject({
+            code: 'node-read-tables-snapshot-required',
+          });
+          const attachment = {
+            ...fresh,
+            async readResourceChanges(request: unknown) {
+              const page = await fresh.readResourceChanges(request);
+              return { ...page, checkpoint: resolved, view: 'c'.repeat(64) };
+            },
+          };
+          await repair.authenticated(attachment.identity);
+          await expect(
+            repair.reconcile({
+              ...attachment,
+              async readPushResolutions() {
+                return { through: 100, hasMore: false, resolutions: [] };
+              },
+            }),
+          ).rejects.toMatchObject({ code: 'node-push-publication-pending' });
+          expect(await repair.readSubmissions({ limit: 2 })).toEqual(pending);
+          await expect(repair.snapshot()).rejects.toMatchObject({
+            code: 'node-read-tables-snapshot-required',
+          });
+          await repair.reconcile(attachment);
+          expect(await repair.snapshot()).toMatchObject({
+            metadata: { nodeId, ...resolved, admittedThroughPushIndex: 101 },
+            pushIndex: 103,
+            outcomeIndex: 101,
+            resources: [{ amount: 1 }],
+          });
+          expect(await repair.readSubmissions({ limit: 2 })).toEqual(pending);
+          expect(
+            await repair.readSubmissions({ beforePushIndex: 2, limit: 1 }),
+          ).toMatchObject([{ outcome: firstResult }]);
+        });
+      }),
+  );
+
+  it.effect(
+    'cannot repair a missing command prerequisite with an authenticated resource snapshot',
+    () =>
+      Effect.gen(function* () {
+        const { db, node } = yield* aggregateHistory;
+        const { nodeId } = yield* Effect.promise(() =>
+          node.accept({ ...aggregateInput, sessionIndex: 1 }),
+        );
+        yield* Effect.promise(() => node.close());
+        const paged = yield* openAggregate(db);
+        yield* Effect.promise(async () => {
+          await paged.initializePagedStorage(false);
+          await paged.close();
+          await db.run(
+            sql`UPDATE commands SET disposition='Success',result='null' WHERE pushIndex=1`,
+          );
+        });
+        const blocked = yield* openAggregate(db);
+        yield* Effect.promise(async () => {
+          const before = await readUpgradeState(db);
+          await expect(
+            blocked.initializePagedStorage(false),
+          ).rejects.toMatchObject({ code: 'node-storage-upgrade-invalid' });
+          await blocked.authenticated(blocked.definition.identity);
+          const readResourceChanges = vi.fn();
+          await expect(
+            blocked.reconcile({
+              ...blocked.definition,
+              nodeId,
+              assertCurrent: vi.fn(),
+              readResourceChanges,
+              readPushResolutions: vi.fn(),
+            }),
+          ).rejects.toMatchObject({ code: 'node-storage-upgrade-invalid' });
+          expect(readResourceChanges).not.toHaveBeenCalled();
+          expect(await readUpgradeState(db)).toEqual(before);
+        });
       }),
   );
 });

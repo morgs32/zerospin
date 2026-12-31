@@ -1,4 +1,4 @@
-import { gt } from 'drizzle-orm';
+import { gt, isNotNull, max } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
@@ -17,6 +17,14 @@ export async function readAggregateNodeOutcomeIndex(
   afterPushIndex = 0,
 ) {
   const aggregateNodeCommands = nodeTables.commands;
+  if ('view' in nodeTables) {
+    // Open and installation both verify a contiguous prefix of original pushes.
+    const [last] = await db
+      .select({ pushIndex: max(aggregateNodeCommands.pushIndex) })
+      .from(aggregateNodeCommands)
+      .where(isNotNull(aggregateNodeCommands.aggregateIndex));
+    return last?.pushIndex ?? 0;
+  }
   const submissions = await db
     .select({
       pushIndex: aggregateNodeCommands.pushIndex,

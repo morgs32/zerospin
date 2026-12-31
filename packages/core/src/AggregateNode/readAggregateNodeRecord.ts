@@ -10,6 +10,7 @@ import { assertNodePayloadBinding } from '../Node/assertNodeCommandPayload.ts';
 
 import type { IAggregateNodeCommandRow } from './AggregateNode.ts';
 import { AggregateNodeCommandSchema } from './AggregateNodeCommandSchema.ts';
+import type { aggregateNodeCommands } from './aggregateNodeTables.ts';
 import type {
   IAggregateNodeCommand,
   IAggregateNodeDefinition,
@@ -35,9 +36,10 @@ export function readAggregateNodeCommand(
     row.payload === null ||
     row.claims === null ||
     row.stagingOutcome === null ||
-    row.aggregateIndex !== null ||
-    row.dispositionChainHash !== null ||
-    row.exposedDelta !== null ||
+    ('exposedDelta' in row &&
+      (row.aggregateIndex !== null ||
+        row.dispositionChainHash !== null ||
+        row.exposedDelta !== null)) ||
     (row.failure !== null &&
       (standalone ||
         row.id !== null ||
@@ -82,7 +84,7 @@ export function readAggregateNodeCommand(
 }
 
 export function readAggregateFinalCommand(
-  row: IAggregateNodeCommandRow,
+  row: typeof aggregateNodeCommands.$inferSelect,
   nodeId: string,
 ): IAggregateExposedCommand & Readonly<{ nodeId: string; nodeIndex: number }> {
   if (

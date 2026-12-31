@@ -44,6 +44,7 @@ import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { rebuildConnectedReadTablesTx } from '@zerospin/core/Node/rebuildConnectedReadTables';
+import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
@@ -2060,6 +2061,145 @@ describe('Aggregate Session view installation', () => {
 });
 
 describe('AggregateNode read tables', () => {
+  it.effect(
+    'installs an empty live range once and resolves a missing private failure through an attached Session',
+    () =>
+      Effect.gen(function* () {
+        const { node: previous, create } = yield* openAggregate();
+        yield* Effect.promise(() => previous.close());
+        const { node } = yield* create();
+        const from = { aggregateIndex: 100, dispositionChainHash: genesisHash };
+        const through = {
+          aggregateIndex: 150,
+          dispositionChainHash: finalHash,
+        };
+        const { nodeId } = yield* Effect.promise(() =>
+          node.initializePagedStorage(false),
+        );
+        const attachment = {
+          ...node.definition,
+          nodeId,
+          assertCurrent: vi.fn(),
+          async readResourceChanges() {
+            return {
+              cursor: null,
+              checkpoint: from,
+              view: 'a'.repeat(64),
+              rows: [
+                {
+                  modelName: 'counter',
+                  resourceId: baselineResource.id,
+                  lastIndex: 100,
+                  deleted: false as const,
+                  resource: JSON.stringify(baselineResource),
+                },
+              ],
+            };
+          },
+          async readPushResolutions() {
+            return { through: 100, hasMore: false, resolutions: [] };
+          },
+        };
+        yield* Effect.promise(() => node.authenticated(attachment.identity));
+        yield* Effect.promise(() => node.reconcile(attachment));
+        const first = { ...aggregateInput, sessionIndex: 1 };
+        const retained = yield* Effect.promise(() => node.accept(first));
+        const deliveries: IAggregateNodeDelivery[] = [];
+        const lease = yield* Effect.promise(() =>
+          node.subscribe({
+            sessionId: 'sesn_observer',
+            requests: () => [],
+            async view(delivery) {
+              deliveries.push(delivery);
+            },
+          }),
+        );
+        const db = yield* openReplica(
+          models,
+          aggregateSessionRepoDbConfig.tables,
+        );
+        const replica = {
+          db,
+          sessionId: 'sesn_observer' as const,
+          definition: aggregateDefinition,
+        };
+        const installed = yield* installAggregateNodeView({
+          ...replica,
+          delivery: deliveries[0]!,
+        });
+        if (installed === 'gap') throw new Error('Missing initial snapshot');
+        const patch = {
+          range: { from, through, delta: { upserted: [], deleted: [] } },
+          view: 'b'.repeat(64),
+          resolutions: [],
+        };
+        yield* Effect.promise(() => node.receiveRange(attachment, patch));
+        expect(deliveries[1]).toMatchObject({
+          _tag: 'Delta',
+          metadata: through,
+          commandCoverage: [],
+          outcomeIndex: 0,
+        });
+        const advanced = yield* installAggregateNodeView({
+          ...replica,
+          installed,
+          delivery: deliveries[1]!,
+        });
+        expect(advanced).toMatchObject({
+          aggregateIndex: 150,
+          afterNodeIndex: installed.afterNodeIndex + 1,
+        });
+        if (advanced === 'gap') throw new Error('Unexpected reset');
+        const {
+          claims,
+          stagingOutcome: _staged,
+          nodeIndex: _index,
+          ...original
+        } = { ...first, ...retained };
+        const proof = {
+          ...original,
+          id: assignedA,
+          identity: claims.identity,
+          ...through,
+          outcome: {
+            _tag: 'Failure' as const,
+            failure: rejectedIncrement,
+            finalizedAt: new Date('2026-12-31T01:00:00.123Z'),
+          },
+        };
+        const covered = { ...patch, resolutions: [proof] };
+        yield* Effect.promise(async () => {
+          await node.receiveRange(attachment, covered);
+          await node.receiveRange(attachment, covered);
+          expect(deliveries).toHaveLength(3);
+          expect(
+            await node.snapshot({ pendingCommands: [first] }),
+          ).toMatchObject({
+            metadata: through,
+            outcomeIndex: 1,
+            resources: [{ amount: 0 }],
+            commandCoverage: [
+              { resolution: { id: assignedA, failure: rejectedIncrement } },
+            ],
+          });
+          expect(
+            await node.db.values(
+              sql`SELECT pushIndex,aggregateIndex,disposition,finalizedAt FROM commands`,
+            ),
+          ).toEqual([[1, 150, 'Failure', proof.outcome.finalizedAt.getTime()]]);
+        });
+        const final = yield* installAggregateNodeView({
+          ...replica,
+          installed: advanced,
+          delivery: deliveries[2]!,
+        });
+        expect(final).toMatchObject({ aggregateIndex: 150, outcomeIndex: 1 });
+        expect(readAggregateReplica(db).resources).toMatchObject([
+          { amount: 0 },
+        ]);
+        lease.detach();
+      }),
+  );
   it.effect(
     'requires a new snapshot if a new unique index rejects cached rows',
     () =>

@@ -57,6 +57,8 @@ export function makeMigratableNodeDatabase(props: {
         readTables?: readonly { name: string }[];
         verifyBinding(): Promise<void>;
         initializeProducer(): Promise<void>;
+        /** Verify producer facts before DDL and carry them into the same migration transaction. */
+        prepareMigration?(version: number): Promise<() => Promise<void>>;
       },
     ) {
       // 1 — A later cache rebuild can drop and recreate every read table.
@@ -131,6 +133,9 @@ export function makeMigratableNodeDatabase(props: {
       // These SQL changes must preserve pending inputs and producer progress.
       for (const migration of state?.pending ?? []) {
         await options.transaction(async () => {
+          const retain = await options.prepareMigration?.(
+            migration.fromVersion,
+          );
           for (const statement of migration.sql) {
             try {
               await db.run(sql.raw(statement));
@@ -141,6 +146,7 @@ export function makeMigratableNodeDatabase(props: {
               });
             }
           }
+          await retain?.();
           if (migration === migrations.at(-1)) await verifyCurrentTables(db);
           await db.insert(nodeMigrationLedger).values({
             migrationId: migration.id,

@@ -35,6 +35,7 @@ import {
   readAggregateFinalCommand,
   readAggregateNodeCommand,
 } from './readAggregateNodeRecord.ts';
+import { readAggregateSubmission } from './readAggregateSubmission.ts';
 import { publishedAggregateNodeTables } from './storage/publishedAggregateNodeTables.ts';
 import type {
   IAggregateNodeBaseline,
@@ -341,6 +342,26 @@ export class AggregateNodeStorage {
       )
       .limit(1);
     if (!row) return null;
+    if (!('exposedDelta' in row)) {
+      const { outcome, aggregateIndex, commandName, id } =
+        readAggregateSubmission(this, row, metadata.nodeId);
+      if (
+        !id ||
+        !outcome ||
+        !aggregateIndex ||
+        aggregateIndex > (metadata.aggregateIndex ?? 0) ||
+        row.pushIndex !== original.pushIndex ||
+        (capturedNodeIndex !== undefined && row.nodeIndex > capturedNodeIndex)
+      ) {
+        throw makeZerospinError('session-snapshot-receipt-invalid');
+      }
+      return {
+        id,
+        commandName,
+        aggregateIndex,
+        failure: outcome._tag === 'Failure' ? outcome.failure : null,
+      };
+    }
     const exposed = readAggregateFinalCommand(row, metadata.nodeId);
     if (
       exposed.commandName !== original.commandName ||
