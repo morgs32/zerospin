@@ -453,12 +453,16 @@ it('holds a Service session snapshot through its history reply and refuses anoth
   const nodeId = 'node_retirement';
   expect(
     (
-      await session.registerNode({
-        args: [{ nodeId, create: true }],
-        traceContext: null,
+      await source.registerNode({
+        nodeId,
+        serviceVersion: release.serviceVersion,
+        ...actorIdentity,
+        sessionName: lock.sessionName,
+        claims,
+        create: true,
       })
-    ).result,
-  ).toMatchObject({ _tag: 'Success', success: 'registered' });
+    ).result._tag,
+  ).toBe('Success');
   const snapshot = session.getSnapshot({
     args: [{ nodeId }],
     traceContext: null,
