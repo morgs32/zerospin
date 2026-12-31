@@ -39,6 +39,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   db: IDb<typeof systemRepoDbConfig>;
   kv: SyncKvStorage;
   candidate: (() => ISystemSpec) | undefined;
+  openingCatalog?: boolean;
   hasAggregateBranchStorage: boolean;
   hasServiceBranchStorage: boolean;
 }) {
@@ -50,6 +51,8 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     sql`PRAGMA table_info(acceptedSystemSpecs)`,
   );
   if (columns.length === 0) {
+    if (candidate)
+      yield* checkExecutableReleaseDependencies(candidate(), [], props.kv);
     return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
   }
   if (!columns.some(column => column.name === 'ownerReleases')) {
@@ -111,7 +114,11 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     if (!incoming) return yield* makeZerospinError('system-spec-not-accepted');
     const nameConflict = findAuthoredNameConflict(props.kv, incoming);
     if (nameConflict) return yield* nameConflict;
-    yield* checkExecutableReleaseDependencies(incoming, props.kv);
+    // Reopening the incumbent is not a deployment. Keep its access available
+    // even if the new dependency policy refuses a candidate with the same graph.
+    if (candidate && (!props.openingCatalog || incoming.hash !== currentHash)) {
+      yield* checkExecutableReleaseDependencies(incoming, retained, props.kv);
+    }
     yield* checkSystemSpecCompatibility(incoming, retained);
     const incumbent = yield* checkAgentSelections(
       incoming,
@@ -140,12 +147,11 @@ export const preflightAcceptedSystemSpec = Effect.fn(
 
   // 4 — Even with no snapshots to compare, an earlier owner can still hold a name
   // reservation.
-  if (
-    candidate &&
-    Array.from(props.kv.list({ prefix: 'authoredName/', limit: 1 })).length > 0
-  ) {
-    const nameConflict = findAuthoredNameConflict(props.kv, candidate());
+  if (candidate) {
+    const incoming = candidate();
+    const nameConflict = findAuthoredNameConflict(props.kv, incoming);
     if (nameConflict) return yield* nameConflict;
+    yield* checkExecutableReleaseDependencies(incoming, retained, props.kv);
   }
   return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
 });

@@ -4,13 +4,14 @@ import type { IContractSpec } from '../contracts/types.ts';
 import { getFreshOperationContractNames } from '../declaration/ReleaseSpecSchemas.ts';
 
 import type { IOwnerRelease } from './ownerReleaseDeployment.ts';
-import {
-  getAggregateSelectionConsumers,
-  getServiceSelectionConsumers,
-} from './selectionSubscriptions.ts';
 import type { ISystemSpec } from './types.ts';
 
 export type IReleaseDependency =
+  | {
+      readonly caller: string;
+      readonly binding: 'subscription';
+      readonly release: IOwnerRelease;
+    }
   | {
       readonly caller: string;
       readonly binding: 'command' | 'extension';
@@ -62,37 +63,20 @@ export function getReleaseDependencies(
       });
     }
   }
-  // Retain every declared delivery dependency, including an inactive subscription.
-  const subscribers =
-    'aggregateName' in source
-      ? getAggregateSelectionConsumers(spec, source).map(
-          ({ actorName, serviceName, serviceVersion }) => ({
-            actorName,
-            release: { serviceName, serviceVersion },
-          }),
-        )
-      : getServiceSelectionConsumers(spec, source).map(
-          ({ actorName, aggregateName, aggregateVersion }) => ({
-            actorName,
-            release: { aggregateName, aggregateVersion },
-          }),
-        );
-  for (const { actorName, release } of subscribers) {
-    const { declared: consumer } = getDeclaredOwnerRelease(spec, release);
-    const subscription = consumer.subscriptions?.[actorName];
-    if (!subscription) {
-      throw new Error('Unregistered subscription in SystemSpec');
-    }
-    for (const contract of Object.values(subscription.contracts)) {
-      dependencies.push({
-        caller: actorName,
-        binding: 'command',
-        release,
-        contractName: contract.commandName,
-        contractVersion: contract.version,
-      });
-    }
-  }
+  // The retained consumer declaration pins its publisher even without an instance.
+  mapValues(declared.subscriptions ?? {}, (subscription, caller) => {
+    const release =
+      'aggregateName' in subscription
+        ? {
+            aggregateName: subscription.aggregateName,
+            aggregateVersion: subscription.aggregateVersion,
+          }
+        : {
+            serviceName: subscription.serviceName,
+            serviceVersion: subscription.serviceVersion,
+          };
+    dependencies.push({ caller, binding: 'subscription', release });
+  });
   const actors = Object.values(
     mapValues(
       declared.actors,
