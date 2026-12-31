@@ -1,15 +1,18 @@
-import { ServiceHistoryCommandSchema } from '@zerospin/core/commandHistory/CommandHistorySchema';
-import { CommandSettlementSchema } from '@zerospin/core/contracts/buildCommandContinuation';
-import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { ContinuationReferenceSchema } from '@zerospin/core/contracts/ContractOperationsSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
+import { serviceHistoryCommandFields } from '../actorCommandHistory/historyOutcomeRow.js';
 import { agentNodeProducerDbConfig } from '../agentNodeProducer/agentNodeProducerDbConfig.js';
 import { recordedCommandProducerDbConfig } from '../commandOperations/recordedCommandProducer.js';
 import { selectionAssignmentDbConfig } from '../commandOperations/selectionAssignments.js';
+import { settlementOutcomeShape } from '../commandOperations/settlementStorage.js';
+import {
+  commandOutcomeShape,
+  pendingCommandOutcomeShape,
+} from '../commandOutcomeStorage.js';
 import { commandProvenanceShape } from '../commandProvenance.js';
 
 export const serviceChainDbConfig = makeDbConfig({
@@ -56,10 +59,7 @@ export const serviceChainDbConfig = makeDbConfig({
         contractVersion: primitives.integer(),
         serviceVersion: primitives.integer({ nullable: true }),
         serviceIndex: primitives.integer({ primaryKey: true }),
-        outcome: primitives.json({
-          schema: CommandOutcomeSchema,
-          nullable: true,
-        }),
+        ...pendingCommandOutcomeShape,
       },
       indexes: [
         {
@@ -80,7 +80,8 @@ export const serviceChainDbConfig = makeDbConfig({
       shape: {
         sourceIndex: primitives.integer({ primaryKey: true }),
         identity: primitives.json({ schema: Schema.JsonObject }),
-        command: primitives.json({ schema: ServiceHistoryCommandSchema }),
+        command: primitives.json({ schema: serviceHistoryCommandFields }),
+        ...commandOutcomeShape,
       },
     }),
     commandOperationOutbox: makeTable({
@@ -95,10 +96,7 @@ export const serviceChainDbConfig = makeDbConfig({
           schema: ContinuationReferenceSchema,
           nullable: true,
         }),
-        destinationOutcome: primitives.json({
-          schema: CommandSettlementSchema,
-          nullable: true,
-        }),
+        ...settlementOutcomeShape,
       },
       indexes: [
         {

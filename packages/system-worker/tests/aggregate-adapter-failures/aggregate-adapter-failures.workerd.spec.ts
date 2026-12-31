@@ -1,4 +1,5 @@
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { decodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
@@ -2716,8 +2717,8 @@ testAccountV2.each(['guard', 'program'] as const)(
     expect(result?.operations).toEqual([]);
     const state = await runInDurableObject(repo, readMaterialization);
     expect(state.head).toMatchObject([{ aggregateIndex: 1 }]);
-    expect(state.outbox.map(row => JSON.parse(row.outcome))).toEqual([
-      JSON.parse(JSON.stringify(result?.outcome)),
+    expect(state.outbox.map(decodeCommandOutcomeColumns)).toEqual([
+      result?.outcome,
     ]);
   },
 );
@@ -3422,7 +3423,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           expect(read()).toEqual(before);
           db.run(sql`DROP TRIGGER fail_assignment_deletion`);
           db.run(
-            sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.aggregateIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
+            sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF disposition ON commands WHEN OLD.aggregateIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
           );
         });
         const retried = await source.admitExternalContinuation(submission);

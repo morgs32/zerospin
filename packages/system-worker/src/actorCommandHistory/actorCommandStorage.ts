@@ -11,6 +11,10 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { actorCommandHistoryDbConfig } from './actorCommandHistoryDbConfig.js';
+import {
+  encodeHistoryOutcomeRow,
+  restoreHistoryOutcomeRow,
+} from './historyOutcomeRow.js';
 
 export type IHistoryCommand = IAggregateHistoryCommand | IServiceHistoryCommand;
 export type IHistoryRow<COMMAND> = {
@@ -24,9 +28,11 @@ export const recentCommands = 100;
 export const archiveSize = 256;
 export const pageBytes = 1024 * 1024;
 export const { commands } = actorCommandHistoryDbConfig.schema;
-export const encodeRow = Schema.encodeSync(
+const encodeStoredRow = Schema.encodeUnknownSync(
   actorCommandHistoryDbConfig.tables.commands.codec,
 );
+export const encodeRow = (row: IHistoryRow<IHistoryCommand>) =>
+  encodeStoredRow(encodeHistoryOutcomeRow(row));
 const decodeRow = Schema.decodeUnknownSync(
   actorCommandHistoryDbConfig.tables.commands.codec,
 );
@@ -51,7 +57,7 @@ export function readRow<COMMAND extends IHistoryCommand>(
     .where(eq(commands.actorCommandIndex, index))
     .get();
   if (!stored) throw makeZerospinError('actor-command-history-gap');
-  const row = decodeRow(stored);
+  const row = restoreHistoryOutcomeRow(decodeRow(stored));
   return {
     actorCommandIndex: row.actorCommandIndex,
     command: Schema.decodeUnknownSync(Schema.toType(commandSchema))(

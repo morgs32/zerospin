@@ -3,8 +3,8 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { and, eq, isNull } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
+import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
@@ -30,7 +30,7 @@ function readChainWork(
     .where(
       and(
         eq(commands.serviceVersion, serviceVersion),
-        isNull(commands.outcome),
+        isNull(commands.disposition),
       ),
     )
     .orderBy(commands.serviceIndex)
@@ -91,9 +91,11 @@ function readChainWork(
       command,
       operationIndex,
       destinationOutcome,
-    } = Schema.decodeUnknownSync(
-      serviceChainDbConfig.tables.commandOperationOutbox.codec,
-    )(row);
+    } = Effect.runSync(
+      serviceChainDbConfig.tables.commandOperationOutbox
+        .decodeRow(row)
+        .pipe(Effect.flatMap(restoreSettlementRow)),
+    );
     const addressedRelease =
       command.type === 'service' &&
       command.command.serviceName === key.serviceName &&

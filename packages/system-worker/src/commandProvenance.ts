@@ -1,5 +1,5 @@
 import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
-import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
+import type { ICommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import {
   OperationDeclarationSchema,
   type CommandSchema,
@@ -14,6 +14,8 @@ import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import { pickBy } from 'es-toolkit';
+
+import { decodePendingCommandOutcomeRow } from './commandOutcomeStorage.js';
 
 /** Root Chains and VersionChains retain the same authority and source evidence. */
 export const commandProvenanceShape = {
@@ -93,19 +95,17 @@ export const validateContinuationParent = Effect.fn(
   'validateContinuationParent',
 )(function* (props: {
   parent:
-    | {
+    | ({
         id: string;
         version: number | null;
         commandName: string;
-        outcome: string | null;
-      }
+      } & ICommandOutcomeColumns)
     | undefined;
   parentCommandId: string;
   sourceIndex: number;
   version: number;
   declaration?: typeof OperationDeclarationSchema.Type | undefined;
   compactedThroughIndex: number;
-  outcomeCodec: Schema.Codec<ICommandOutcome | null, string | null>;
   code:
     | 'command-continuation-unregistered'
     | 'external-continuation-assignment-mismatch';
@@ -117,14 +117,13 @@ export const validateContinuationParent = Effect.fn(
     version,
     declaration,
     compactedThroughIndex,
-    outcomeCodec,
     code,
   } = props;
   if (parent === undefined) {
     if (sourceIndex <= compactedThroughIndex) return;
     return yield* makeZerospinError(code);
   }
-  const outcome = yield* Schema.decodeEffect(outcomeCodec)(parent.outcome).pipe(
+  const outcome = yield* decodePendingCommandOutcomeRow(parent).pipe(
     mapParseError({ code, prefix: 'Invalid continuation parent outcome' }),
   );
   if (
@@ -142,7 +141,9 @@ export const validateContinuationParent = Effect.fn(
 export function commandInput(row: Readonly<Record<string, unknown>>) {
   const {
     actorAccess: _actorAccess,
-    outcome: _outcome,
+    disposition: _disposition,
+    result: _result,
+    finalizedAt: _finalizedAt,
     operations: _operations,
     dispositionChainHash: _hash,
     aggregateIndex: _aggregateIndex,

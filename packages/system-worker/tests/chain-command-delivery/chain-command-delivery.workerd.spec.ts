@@ -1,8 +1,5 @@
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import {
-  buildCommandContinuation,
-  CommandSettlementSchema,
-} from '@zerospin/core/contracts/buildCommandContinuation';
+import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
@@ -43,6 +40,10 @@ import {
   aggregateCommandProducer,
   serviceCommandProducer,
 } from '../../src/commandOperations/recordedCommandProducer.ts';
+import {
+  encodeSettlementColumns,
+  restoreSettlementRow,
+} from '../../src/commandOperations/settlementStorage.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import * as emittingSystemSpec from '../../src/ownerOperations/getEmittingSystemSpec.ts';
 import type { IOriginalDeliveryWorker } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
@@ -638,7 +639,7 @@ it('checks the addressed Aggregate result even without a continuation', async ()
     expect.objectContaining({
       aggregateIndex: 1,
       operationIndex: 1,
-      destinationOutcome: null,
+      ...encodeSettlementColumns(null),
     }),
   );
   invalid = false;
@@ -744,14 +745,19 @@ it.each([
     );
     await expect
       .poll(() => runInDurableObject(source, readOperations), { timeout: 3000 })
-      .toMatchObject([{ destinationOutcome: expect.any(String) }]);
+      .toMatchObject([
+        {
+          admissionRefused: 0,
+          disposition: expected,
+          result: expect.any(String),
+          finalizedAt: expect.any(Number),
+        },
+      ]);
     const [retained] = await runInDurableObject(source, readOperations);
-    if (retained?.destinationOutcome == null) {
-      expect.fail('Pending operation has no destination outcome');
-    }
-    const recorded = Schema.decodeUnknownSync(
-      Schema.fromJsonString(CommandSettlementSchema),
-    )(retained.destinationOutcome);
+    if (!retained) expect.fail('Missing operation');
+    const { destinationOutcome: recorded } = Effect.runSync(
+      restoreSettlementRow(retained),
+    );
     const destinationHistory = await Effect.runPromise(
       getServiceVersionChain({
         key: {
@@ -1457,7 +1463,7 @@ it.each([
     await expect.poll(() => assignment).toBeDefined();
     await evictDurableObject(source);
     expect(await runInDurableObject(source, readOperations)).toMatchObject([
-      { serviceIndex: 1, operationIndex: 0, destinationOutcome: null },
+      { serviceIndex: 1, operationIndex: 0, ...encodeSettlementColumns(null) },
     ]);
     expect(await runInDurableObject(source, serviceIndex)).toBe(1);
     await runInDurableObject(source, ({ db }) => {
@@ -1552,7 +1558,7 @@ it('recovers an Aggregate assignment after an undeclared failure and retains the
   await expect.poll(() => assignment).toBeDefined();
   await evictDurableObject(source);
   expect(await runInDurableObject(source, readOperations)).toMatchObject([
-    { aggregateIndex: 1, operationIndex: 0, destinationOutcome: null },
+    { aggregateIndex: 1, operationIndex: 0, ...encodeSettlementColumns(null) },
   ]);
   expect(await runInDurableObject(source, aggregateIndex)).toBe(1);
   invalid = false;
@@ -1912,8 +1918,8 @@ it('recovers the original Shopping reservation before placing one order', async 
   );
   expect(await Effect.runPromise(readCheckouts)).toEqual([]);
   expect(await runInDurableObject(source, readOperations)).toMatchObject([
-    { aggregateIndex: 3, operationIndex: 1, destinationOutcome: null },
-    { aggregateIndex: 4, operationIndex: 2, destinationOutcome: null },
+    { aggregateIndex: 3, operationIndex: 1, ...encodeSettlementColumns(null) },
+    { aggregateIndex: 4, operationIndex: 2, ...encodeSettlementColumns(null) },
   ]);
   expect(await Effect.runPromise(readReservations)).toMatchObject([
     { id: promotion.reservationId, status: 'reserved' },
@@ -2261,8 +2267,16 @@ it('resolves a definitive Shopping reservation admission refusal before placemen
     });
     await expect.poll(() => deliveries.length).toBeGreaterThan(0);
     expect(await runInDurableObject(source, readOperations)).toMatchObject([
-      { aggregateIndex: 2, operationIndex: 1, destinationOutcome: null },
-      { aggregateIndex: 3, operationIndex: 2, destinationOutcome: null },
+      {
+        aggregateIndex: 2,
+        operationIndex: 1,
+        ...encodeSettlementColumns(null),
+      },
+      {
+        aggregateIndex: 3,
+        operationIndex: 2,
+        ...encodeSettlementColumns(null),
+      },
     ]);
     expect(await Effect.runPromise(readCheckouts)).toEqual([]);
 
@@ -2284,13 +2298,18 @@ it('resolves a definitive Shopping reservation admission refusal before placemen
     const reservation = operations.find(
       ({ operationIndex }) => operationIndex === 1,
     );
-    expect([undefined, JSON.stringify({ _tag: 'AdmissionRefused' })]).toContain(
-      reservation?.destinationOutcome,
-    );
+    if (reservation) {
+      expect(reservation).toMatchObject({
+        admissionRefused: 1,
+        disposition: null,
+        result: null,
+        finalizedAt: null,
+      });
+    }
     expect(operations.at(-1)).toMatchObject({
       aggregateIndex: 3,
       operationIndex: 2,
-      destinationOutcome: null,
+      ...encodeSettlementColumns(null),
     });
   } finally {
     await runInDurableObject(destination, () => {
@@ -2738,7 +2757,7 @@ it('settles an Aggregate operation after an exact refusal and retries a rolled b
   await runDurableObjectAlarm(source);
   expect(refusals).toEqual([]);
   expect(await runInDurableObject(source, readOperations)).toMatchObject([
-    { aggregateIndex: 1, operationIndex: 0, destinationOutcome: null },
+    { aggregateIndex: 1, operationIndex: 0, ...encodeSettlementColumns(null) },
   ]);
   expect(await runInDurableObject(source, aggregateIndex)).toBe(1);
   expect(
@@ -2765,7 +2784,12 @@ it('settles an Aggregate operation after an exact refusal and retries a rolled b
   await expect
     .poll(() => runInDurableObject(source, readOperations))
     .toMatchObject([
-      { destinationOutcome: JSON.stringify({ _tag: 'AdmissionRefused' }) },
+      {
+        admissionRefused: 1,
+        disposition: null,
+        result: null,
+        finalizedAt: null,
+      },
     ]);
   expect(await runInDurableObject(source, aggregateIndex)).toBe(1);
   await runInDurableObject(source, ({ db }) => {
@@ -2873,7 +2897,10 @@ it('admits one Service continuation after an exact pre-admission refusal and app
       {
         serviceIndex: 1,
         operationIndex: 0,
-        destinationOutcome: JSON.stringify({ _tag: 'AdmissionRefused' }),
+        admissionRefused: 1,
+        disposition: null,
+        result: null,
+        finalizedAt: null,
       },
     ]);
   expect(await runInDurableObject(source, serviceIndex)).toBe(1);
@@ -3091,8 +3118,16 @@ it.each([
     await expect
       .poll(() => runInDurableObject(source, readOperations))
       .toMatchObject([
-        { serviceIndex: 1, operationIndex: 0, destinationOutcome: null },
-        { serviceIndex: 2, operationIndex: 0, destinationOutcome: null },
+        {
+          serviceIndex: 1,
+          operationIndex: 0,
+          ...encodeSettlementColumns(null),
+        },
+        {
+          serviceIndex: 2,
+          operationIndex: 0,
+          ...encodeSettlementColumns(null),
+        },
       ]);
     const assignment = (
       await destination.getServiceCommand({ serviceIndex: 1 })
@@ -3120,8 +3155,18 @@ it.each([
     await expect
       .poll(() => runInDurableObject(source, readOperations))
       .toMatchObject([
-        { serviceIndex: 1, destinationOutcome: expect.any(String) },
+        {
+          serviceIndex: 1,
+          admissionRefused: 0,
+          disposition: 'Failure',
+          finalizedAt: expect.any(Number),
+        },
       ]);
+    const [settlement] = await runInDurableObject(source, readOperations);
+    if (!settlement) expect.fail('Missing retained Service settlement');
+    const { destinationOutcome: retainedOutcome } = Effect.runSync(
+      restoreSettlementRow(settlement),
+    );
     // Startup may retry the frozen first position before the fault is lifted.
     expect([...new Set(uncertainAttempts)]).toEqual([1]);
     expect(recoveredAttempts).toEqual([1, 2]);
@@ -3159,6 +3204,7 @@ it.each([
       .result;
     if (original._tag !== 'Success') expect.fail('Missing original evaluation');
     expect(original.success.id).toBe(assignment.success.id);
+    expect(retainedOutcome).toEqual(original.success.outcome);
     expect(child.success.id).not.toBe(original.success.id);
     assert(child.success.origin === 'continuation');
     expect(JSON.parse(child.success.payload!)).toEqual({

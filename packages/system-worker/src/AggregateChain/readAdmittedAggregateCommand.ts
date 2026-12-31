@@ -1,3 +1,4 @@
+import { decodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { AdmittedAggregateSubscriptionCommandSchema } from '@zerospin/core/contracts/subscriptionCommand';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -17,8 +18,9 @@ export function readAdmittedAggregateCommand(
   const decodedCommandRow = Schema.decodeUnknownSync(
     aggregateChainDbConfig.tables.commands.codec,
   )(row);
+  const outcome = decodeCommandOutcomeColumns(decodedCommandRow);
   if (decodedCommandRow.origin === 'subscription') {
-    if (decodedCommandRow.outcome !== null) {
+    if (outcome !== null) {
       throw makeZerospinError('aggregate-admitted-command-invalid');
     }
     return Schema.decodeUnknownSync(AdmittedAggregateSubscriptionCommandSchema)(
@@ -43,6 +45,6 @@ export function readAdmittedAggregateCommand(
     ...(decodedCommandRow.actorAccess === null
       ? {}
       : { actorAccess: decodedCommandRow.actorAccess }),
-    outcome: decodedCommandRow.outcome,
+    outcome,
   };
 }

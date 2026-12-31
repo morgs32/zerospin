@@ -342,6 +342,8 @@ it.each(wrongOwner)(
         instance.actorVersionRepoFanout.drain(),
       ),
     );
+    // The valid publication can finish independently of the rejected request.
+    await expect.poll(async () => (await projection(actor)).outbox).toEqual([]);
     const before = await subscribers(history);
     const view = await projection(actor);
     await runInDurableObject(actor, instance => {

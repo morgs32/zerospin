@@ -9,8 +9,10 @@ import { system } from './system.ts';
 it.each([
   { version: 0, when: 'before preflight', opens: [true] },
   { version: 1, when: 'before preflight', opens: [true] },
+  { version: 2, when: 'before preflight', opens: [true] },
   { version: 0, when: 'before writable open', opens: [true, false] },
   { version: 1, when: 'before writable open', opens: [true, false] },
+  { version: 2, when: 'before writable open', opens: [true, false] },
 ])(
   'rejects Native System history version $version $when with no registered Chains',
   async ({ version, when, opens }) => {

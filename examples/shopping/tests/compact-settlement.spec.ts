@@ -16,6 +16,10 @@ import {
   verifyCommandDeliveryOperation,
 } from '../../../packages/system-worker/src/commandOperations/prepareCommandContinuation.ts';
 import {
+  encodeSettlementColumns,
+  restoreSettlementRow,
+} from '../../src/commandOperations/settlementStorage.ts';
+import {
   admitCommandContinuation,
   readVerifiedCommandDelivery,
 } from '../../../packages/system-worker/src/ServiceChain/admitCommandContinuation.ts';
@@ -139,7 +143,7 @@ describe('AggregateChain settlement after compaction', () => {
         aggregateVersion: input.aggregateVersion ?? 1,
         parentCommandId: 'cmd_parent',
         operationIndex: 0,
-        destinationOutcome: { _tag: 'AdmissionRefused' },
+        ...encodeSettlementColumns({ _tag: 'AdmissionRefused' }),
         command: {
           type: 'service',
           command: input.destination ?? destination,
@@ -151,8 +155,9 @@ describe('AggregateChain settlement after compaction', () => {
         continuation: input.continuation ?? continuation,
       });
       db.insert(commandOperationOutbox).values(pending).run();
-      const { aggregateIndex: sourceIndex, ...delivery } =
-        yield* table.decodeRow(pending);
+      const { aggregateIndex: sourceIndex, ...delivery } = yield* table
+        .decodeRow(pending)
+        .pipe(Effect.flatMap(restoreSettlementRow));
       const preparation = {
         release: {
           aggregateName: key.aggregateName,
@@ -323,7 +328,6 @@ describe('ServiceChain settlement after compaction', () => {
           commitWithRecovery: effect => effect,
           outboxTable: commandOperationOutbox,
           indexColumnName: 'serviceIndex',
-          settlementField: table.codec.fields.destinationOutcome,
           readPending: () =>
             db
               .select()
@@ -331,7 +335,11 @@ describe('ServiceChain settlement after compaction', () => {
               .all()
               .map(row => {
                 const { serviceIndex: sourceIndex, ...delivery } =
-                  Effect.runSync(table.decodeRow(row));
+                  Effect.runSync(
+                    table
+                      .decodeRow(row)
+                      .pipe(Effect.flatMap(restoreSettlementRow)),
+                  );
                 return { ...delivery, sourceIndex };
               }),
           verify: (source, delivery) =>
@@ -363,7 +371,7 @@ describe('ServiceChain settlement after compaction', () => {
           expect(pending).toMatchObject({
             parentCommandId:
               parentCheck === 'compacted' ? parent.id : 'cmd_other',
-            destinationOutcome: null,
+            ...encodeSettlementColumns(null),
           });
           expect(attempts).toEqual([]);
           expect(admit).toHaveBeenCalledTimes(
@@ -383,11 +391,15 @@ describe('ServiceChain settlement after compaction', () => {
         expect(settled._tag).toBe('Success');
         expect(pending).toMatchObject({
           parentCommandId: parent.id,
-          destinationOutcome: JSON.stringify({ _tag: 'AdmissionRefused' }),
+          admissionRefused: 1,
+          disposition: null,
+          result: null,
+          finalizedAt: null,
         });
         if (!pending) expect.fail('Missing settled operation');
-        const { serviceIndex: sourceIndex, ...delivery } =
-          yield* table.decodeRow(pending);
+        const { serviceIndex: sourceIndex, ...delivery } = yield* table
+          .decodeRow(pending)
+          .pipe(Effect.flatMap(restoreSettlementRow));
         const continuation = yield* prepareCommandContinuation({
           release: { ...key, serviceVersion: delivery.serviceVersion },
           delivery: { ...delivery, sourceIndex },

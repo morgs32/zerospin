@@ -1,3 +1,4 @@
+import { encodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import type { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
 import type { IServiceSubscriptionCommand } from '@zerospin/core/contracts/subscriptionCommand';
@@ -53,7 +54,7 @@ export const appendServiceCommand = Effect.fn(function* (
       admittedCommand.origin === 'subscription'
         ? JSON.stringify(admittedCommand.payload)
         : admittedCommand.payload,
-    outcome: null,
+    ...encodeCommandOutcomeColumns(null),
   });
   tx.insert(serviceChainDbConfig.schema.commands).values(row).run();
   tx.insert(admissionPosition)

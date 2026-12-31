@@ -266,13 +266,13 @@ admitted child. Delivery checks the parent command ID against the retained
 source before appending the child with its own ID and position.
 
 The SystemWorker requires the fixed layout
-`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2`. For a
+`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2-outcome-columns-v1`. For a
 retained catalog on the preceding layout, `SystemRepo` reports
 `system-worker-storage-layout-incompatible` before activation. This check also
 covers a retained release that can still open its first Chain. Verify the
 physical layouts as part of preflight. A command row with a separate
 `kind` column belongs to the previous layout. Standalone Native Systems
-require catalog version 2 even before the first Aggregate is registered.
+require catalog version 3 even before the first Aggregate is registered.
 Connected Nodes keep pending submissions in their existing normalized rows.
 The Chain assigns the origin on admission.
 
@@ -318,10 +318,17 @@ Check for `AggregateActorChain`, `ServiceActorChain` and their Archives.
 Each owner Chain needs durable pending deliveries for private command history.
 Earlier split Actor Chains lack the combined history tables.
 
-The layout marker also covers the flat command outcomes in both Chains,
-pending deliveries and retained release history. Reject older layouts before
-an owner opens its first Chain. Native Systems check SQLite `user_version`
-on the System catalog. Version 1 identifies the current outcome format.
+The layout marker covers the execution tuples in both Chains, publication and
+settlement outboxes, and retained Archives. A pending execution stores three
+SQL NULLs; a finalized JSON null stores the text `null` in `result`. An admission
+refusal in a settlement outbox is separate from the execution tuple and carries
+no `finalizedAt`. A hosted private subscription update has no original consumer release or
+original execution outcome on the destination Chain. Each consumer release
+retains its own evaluation.
+
+Reject older layouts before an owner opens its first Chain. Native Systems
+check SQLite `user_version` on the System catalog, even when it lists no Chains.
+Version 3 identifies the outcome columns.
 
 Standalone Aggregate storage requires fixed schema version 25. The
 `standaloneCommandOutcomes` table requires `disposition`, `result` and
