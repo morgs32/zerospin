@@ -3,6 +3,25 @@ import { env } from 'cloudflare:workers';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 
+export async function waitForInitializerTestRelease(
+  phase: 'execution' | 'descendant',
+): Promise<void> {
+  const control = `session-initializer/hold-${phase}`;
+  const read = async () => (await env.BUCKET.get(control))?.text();
+  if ((await read()) !== 'hold') return;
+
+  await env.BUCKET.put(`session-initializer/${phase}-entered`, '');
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const state = await read();
+    if (state === 'release') return;
+    if (state !== 'hold' || Date.now() >= deadline) {
+      throw new Error(`Service initializer test did not release ${phase}`);
+    }
+    await scheduler.wait(10);
+  }
+}
+
 export class ActorConnectionTestSystemRepo extends SystemRepo {
   async clearAcceptedDevelopmentSpec(): Promise<void> {
     this.db.transaction(tx => {
@@ -13,26 +32,10 @@ export class ActorConnectionTestSystemRepo extends SystemRepo {
 }
 
 export class ActorConnectionTestServiceChain extends ServiceChain {
-  override async executeCommand(
-    input: Parameters<ServiceChain['executeCommand']>[0],
-  ) {
-    const hold = 'session-initializer/hold-execution';
-    if (await env.BUCKET.head(hold)) {
-      await env.BUCKET.put('session-initializer/execution-entered', '');
-      while (await env.BUCKET.head(hold)) await scheduler.wait(10);
-    }
-    return super.executeCommand(input);
-  }
-
   override async admitExternalContinuation(
     input: Parameters<ServiceChain['admitExternalContinuation']>[0],
   ) {
-    if (await env.BUCKET.head('session-initializer/hold-descendant')) {
-      await env.BUCKET.put('session-initializer/descendant-entered', '');
-      while (await env.BUCKET.head('session-initializer/hold-descendant')) {
-        await scheduler.wait(10);
-      }
-    }
+    await waitForInitializerTestRelease('descendant');
     return super.admitExternalContinuation(input);
   }
 

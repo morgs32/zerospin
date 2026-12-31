@@ -1381,6 +1381,16 @@ async function makeFixturePlacement(
                     pauseServiceOriginals: true,
                   }
                 : {}),
+              ...(project === 'service-actor-connections' &&
+              'serviceVersion' in owner.release &&
+              owner.release.serviceVersion === 2
+                ? {
+                    serviceInitializerBarrier: resolve(
+                      dirname(configPath),
+                      'actorConnectionTestWorkers.ts',
+                    ),
+                  }
+                : {}),
               ...(project === 'service-replay'
                 ? { observeServiceReplayFrom: owner.sourcePath }
                 : {}),
@@ -2280,12 +2290,14 @@ async function bundleTestWorker(
     agentOwner?: 'Aggregate' | 'Service';
     evaluateConfig?: boolean;
     pauseServiceOriginals?: boolean;
+    serviceInitializerBarrier?: string;
     observeServiceReplayFrom?: string;
   },
 ): Promise<string> {
   const wrapOwner =
     options?.withOwnerFaults ||
     options?.agentOwner ||
+    options?.serviceInitializerBarrier !== undefined ||
     options?.observeServiceReplayFrom !== undefined;
   const { outputFiles } = await build({
     ...(wrapOwner
@@ -2371,6 +2383,22 @@ async function bundleTestWorker(
                       throw new Error('Lost retirement reply');
                     }
                     return reply;
+                  }
+                }
+              `
+                  : ''
+              }
+              ${
+                options?.serviceInitializerBarrier
+                  ? `
+                import { ServiceVersionRepo as ReleaseRepo } from 'pinned-owner';
+                import { waitForInitializerTestRelease } from ${JSON.stringify(options.serviceInitializerBarrier)};
+                export class ServiceVersionRepo extends ReleaseRepo {
+                  async deliverCommands(commands) {
+                    if (commands.some(command => command.origin === 'initialization')) {
+                      await waitForInitializerTestRelease('execution');
+                    }
+                    return super.deliverCommands(commands);
                   }
                 }
               `
