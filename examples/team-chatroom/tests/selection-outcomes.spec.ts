@@ -265,9 +265,14 @@ describe('SystemRepo selection outcomes', () => {
     'requires the exact Users v%s evaluation even when the Chain acknowledged delivery',
     serviceVersion =>
       Effect.gen(function* () {
-        const { binding, readEvaluatedCommand, serviceRepo } =
-          yield* serviceEvidence;
-        readEvaluatedCommand.mockResolvedValueOnce(
+        const {
+          binding,
+          readEvaluatedCommand,
+          serviceRepo,
+          executeCommandsThrough,
+          catchupCommands,
+        } = yield* serviceEvidence;
+        readEvaluatedCommand.mockResolvedValue(
           reply(undefined, 'service-committed-result-missing'),
         );
         const result = yield* Effect.exit(
@@ -279,6 +284,9 @@ describe('SystemRepo selection outcomes', () => {
         expect(serviceRepo).toHaveBeenCalledWith(
           `svr_chatroom/users/${serviceVersion}`,
         );
+        expect(executeCommandsThrough).toHaveBeenCalledExactlyOnceWith(2);
+        expect(catchupCommands).toHaveBeenCalledExactlyOnceWith(2);
+        expect(readEvaluatedCommand).toHaveBeenCalledTimes(2);
       }),
   );
 
@@ -307,8 +315,8 @@ describe('SystemRepo selection outcomes', () => {
         expect(serviceRepo).toHaveBeenCalledWith(
           `svr_chatroom/users/${serviceVersion}`,
         );
-        expect(executeCommandsThrough).toHaveBeenCalledWith(indices.at(-1));
-        expect(catchupCommands).toHaveBeenCalledWith(indices.at(-1));
+        expect(executeCommandsThrough).not.toHaveBeenCalled();
+        expect(catchupCommands).not.toHaveBeenCalled();
         expect(
           readEvaluatedCommand.mock.calls.map(
             ([{ serviceIndex }]) => serviceIndex,
@@ -461,8 +469,8 @@ describe('SystemRepo selection outcomes', () => {
         expect(getByName).toHaveBeenCalledWith(
           'avr_chatroom/acme/organization/1',
         );
-        expect(executeCommandsThrough).toHaveBeenCalledWith(2);
-        expect(catchupCommands).toHaveBeenCalledWith(2);
+        expect(executeCommandsThrough).not.toHaveBeenCalled();
+        expect(catchupCommands).not.toHaveBeenCalled();
         expect(readEvaluatedCommand).toHaveBeenCalledWith(
           expect.objectContaining({ aggregateIndex: 2 }),
         );
@@ -519,7 +527,7 @@ describe('SystemRepo selection outcomes', () => {
   ])('reports $code when the Organization returns $error', ({ error, code }) =>
     Effect.gen(function* () {
       const { request, readEvaluatedCommand } = yield* aggregateEvidence;
-      readEvaluatedCommand.mockResolvedValueOnce(reply(undefined, error));
+      readEvaluatedCommand.mockResolvedValue(reply(undefined, error));
       const result = yield* Effect.exit(verifyServiceSelection(request));
       expect(Exit.findErrorOption(result)).toMatchObject({ value: { code } });
     }),

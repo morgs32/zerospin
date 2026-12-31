@@ -3,10 +3,10 @@ import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepo
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
+import { evictDurableObject, reset } from 'cloudflare:test';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import { afterEach, assert, expect, it } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Read the same exact-release evidence as SystemRepo. */
 import { getAggregateVersionRepo } from '../../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts';
@@ -19,10 +19,11 @@ import {
 } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { releaseStorage } from './releaseStorage.ts';
+import { holdMaterialization, releaseStorage } from './releaseStorage.ts';
 import { system } from './system.ts';
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await reset();
 });
 
@@ -235,15 +236,10 @@ it('Users → Organization: a cold consumer replays only the fixed readiness pre
   expect(await Effect.runPromise(catchup)).toBe(0);
   await verify(0);
 
-  // A failed transaction holds application itself, not the admission reply.
-  // The triggers survive eviction and let the two positions resume separately.
-  await runInDurableObject(local, (_, { storage: { sql } }) => {
-    for (const index of [2, 3]) {
-      sql.exec(`CREATE TRIGGER hold_selection_${index}
-        BEFORE INSERT ON materializationHead WHEN NEW.aggregateIndex = ${index}
-        BEGIN SELECT RAISE(ABORT, 'test selection application held'); END`);
-    }
-  });
+  // Fail at commit, not at admission. Reinstall the fault after eviction
+  // without changing the database schema that cold startup validates.
+  const held = new Set([2, 3]);
+  await holdMaterialization(local, index => held.has(index));
   const initializationId = 'cold-consumer';
   for (const suffix of ['first', 'later']) {
     expect(
@@ -282,22 +278,19 @@ it('Users → Organization: a cold consumer replays only the fixed readiness pre
   });
 
   await evictDurableObject(local);
+  await holdMaterialization(local, index => held.has(index));
   const retry = await Effect.runPromise(
     subscribeServiceSelection(binding, initializationId),
   );
   expect(await Effect.runPromise(retry.catchup)).toBe(1);
-  await runInDurableObject(local, (_, { storage: { sql } }) => {
-    sql.exec('DROP TRIGGER hold_selection_2');
-  });
+  held.delete(2);
   await verify(1);
   expect((await evaluated(2)).result).toMatchObject({ _tag: 'Success' });
   expect((await evaluated(3)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'aggregate-committed-result-missing' },
   });
-  await runInDurableObject(local, (_, { storage: { sql } }) => {
-    sql.exec('DROP TRIGGER hold_selection_3');
-  });
+  held.delete(3);
   // The normal replay capability still applies the finalized suffix.
   expect((await repo.catchupCommands()).result._tag).toBe('Success');
   await verify(2);

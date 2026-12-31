@@ -4,6 +4,7 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { readPage as readAggregatePage } from '@zerospin/owner-release-worker/AggregateVersionRepo/readPage';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import { replayRepoStartup } from '@zerospin/system-worker/makeDORepo/makeDORepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, type DurableObject } from 'cloudflare:workers';
@@ -600,6 +601,9 @@ testV2(
     using activation = vi
       .spyOn(AggregateVersionRepo.prototype, 'onRepoStartup')
       .mockReturnValueOnce(Effect.void);
+    using replayStartup = vi
+      .spyOn(AggregateVersionRepo.prototype, replayRepoStartup)
+      .mockReturnValueOnce(Effect.void);
     expect((await child.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(child, ({ db, schema }) =>
       importBranchPage(
@@ -611,6 +615,7 @@ testV2(
       ),
     );
     activation.mockRestore();
+    replayStartup.mockRestore();
     // V1 publishes the admitted suffix while V2 still holds the compaction floor.
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
@@ -1255,6 +1260,9 @@ testV2(
     using startup = vi
       .spyOn(AggregateVersionRepo.prototype, 'onRepoStartup')
       .mockReturnValueOnce(Effect.void);
+    using replayStartup = vi
+      .spyOn(AggregateVersionRepo.prototype, replayRepoStartup)
+      .mockReturnValueOnce(Effect.void);
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
@@ -1296,6 +1304,7 @@ testV2(
       'Success',
     );
     startup.mockRestore();
+    replayStartup.mockRestore();
     await evictDurableObject(child);
     expect((await child.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(child, ({ db }) => {

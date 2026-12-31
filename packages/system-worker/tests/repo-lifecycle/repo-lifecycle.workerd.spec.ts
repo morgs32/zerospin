@@ -4588,8 +4588,10 @@ it('retains owner initialization and retries the current hash after eviction wit
   await evictDurableObject(systemRepo);
   await runInDurableObject(systemRepo, async (instance, { storage }) => {
     const { db, schema } = instance;
-    expect(storage.kv.get(PENDING_OWNER_INITIALIZATION)).toEqual({
+    const pending = storage.kv.get(PENDING_OWNER_INITIALIZATION);
+    expect(pending).toEqual({
       hash: spec.hash,
+      localAttemptId: expect.any(String),
     });
     expect(await storage.getAlarm()).not.toBeNull();
     const rows = db.select().from(schema.acceptedSystemSpecs).all();
@@ -4614,6 +4616,7 @@ it('retains owner initialization and retries the current hash after eviction wit
       ),
     ).toEqual([]);
     queries.mockRestore();
+    expect(storage.kv.get(PENDING_OWNER_INITIALIZATION)).toEqual(pending);
     expect(db.select().from(schema.acceptedSystemSpecs).all()).toEqual(rows);
   });
 });

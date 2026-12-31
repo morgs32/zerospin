@@ -84,8 +84,7 @@ const initializeAggregateReleases = Effect.fn(
   const { db, systemId, system, hosted, kv, pending } = props;
   const initializationId = ownerInitializationId(pending);
   const checkpointPrefix = ownerStartupCheckpointPrefix(pending);
-  const checkCurrent = () =>
-    isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending);
+
   const initialized = new Set<string>();
   yield* Effect.all(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
@@ -117,7 +116,13 @@ const initializeAggregateReleases = Effect.fn(
               }
               const commitCheckpoint = (grants: string[] | null) =>
                 db.transaction(() => {
-                  if (!checkCurrent()) {
+                  const current = kv.get<IOwnerInitialization>(
+                    PENDING_OWNER_INITIALIZATION,
+                  );
+                  // Another local initializer may finish while this RPC is in flight.
+                  // It is safe to return, but never recreate its cleared checkpoint.
+                  if (current === undefined && !hosted) return Effect.void;
+                  if (!isEqual(current, pending)) {
                     return Effect.fail(
                       makeZerospinError('system-spec-not-accepted'),
                     );
@@ -255,7 +260,11 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
         });
         // A cold retry must not start another full replay for this release.
         yield* db.transaction(() => {
-          if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+          const current = kv.get<IOwnerInitialization>(
+            PENDING_OWNER_INITIALIZATION,
+          );
+          if (current === undefined && !hosted) return Effect.void;
+          if (!isEqual(current, pending)) {
             return Effect.fail(makeZerospinError('system-spec-not-accepted'));
           }
           kv.put(checkpoint, true);
