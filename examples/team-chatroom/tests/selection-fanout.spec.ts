@@ -151,6 +151,235 @@ describe('Whole Actor selection delivery', () => {
       }),
   );
   it.effect(
+    'captures Team position 12 once and delivers from the two durable predecessors',
+    () =>
+      Effect.gen(function* () {
+        const team = yield* openSelectionStorage(teamDb);
+        for (const userId of ['bob', 'cyd']) {
+          team.db
+            .insert(teamInvitationV1.drizzleSchema)
+            .values(
+              yield* teamInvitationV1.table.encodeRow({
+                ...offer,
+                id: `inv_${userId}`,
+                targetUserId: userId,
+              }),
+            )
+            .run();
+        }
+        const search = { ...users, serviceName: 'search' };
+        const usersChain = yield* openSelectionStorage(serviceChainDbConfig);
+        const searchChain = yield* openSelectionStorage(serviceChainDbConfig);
+        const registered = makeSystemSpec({ system: fanoutSystem });
+        const held = yield* Deferred.make<void>();
+        const releaseReply = yield* Deferred.make<void>();
+        const seen: { serviceName: string; input: ISelectionInput }[] = [];
+        let holdSearch = true;
+        const registry = (yield* openSelectionAlarms).recoveryRegistry;
+        const connect = (recoveryRegistry: typeof registry) =>
+          makeSelectionFanoutQueue({
+            db: team.db,
+            recoveryRegistry,
+            admitAggregateSelection: ({ binding, inputs }) =>
+              Effect.gen(function* () {
+                const isSearch = binding.serviceName === search.serviceName;
+                const store = isSearch ? searchChain : usersChain;
+                for (const input of inputs) {
+                  seen.push({ serviceName: binding.serviceName, input });
+                }
+                const admitted = yield* admitAggregateSelectionBatch({
+                  db: store.db,
+                  key: {
+                    systemId: source.systemId,
+                    serviceName: binding.serviceName,
+                  },
+                  registered,
+                  delivery: { source, binding, inputs },
+                  commitWithRecovery: identity,
+                });
+                if (isSearch && holdSearch && inputs[0]?._tag === 'Delta') {
+                  yield* Deferred.succeed(held, undefined);
+                  yield* Deferred.await(releaseReply);
+                  return yield* Effect.fail('lost Search delta reply');
+                }
+                return admitted;
+              }).pipe(
+                Effect.provideService(ServiceVersionChains, {
+                  getRepo: () => Effect.die('Unexpected compacted history'),
+                }),
+              ),
+          });
+        const { materializationHead } = aggregateVersionRepoDbConfig.schema;
+        const readIndex = (
+          tx: Parameters<
+            NonNullable<Parameters<typeof enrollFixtureSelection>[3]>
+          >[0],
+        ) => tx.select().from(materializationHead).get()?.aggregateIndex ?? 0;
+        yield* enrollFixtureSelection(team.db, users, teamV2, readIndex);
+        let queue = connect(registry);
+        const [usersId] = queue.due();
+        yield* queue.deliver(usersId!);
+        for (let aggregateIndex = 1; aggregateIndex <= 12; aggregateIndex++) {
+          const invitee =
+            aggregateIndex === 5 ? 'bob' : aggregateIndex === 12 ? 'cyd' : null;
+          const command =
+            invitee === null
+              ? {
+                  origin: 'direct' as const,
+                  commandName: 'addTeamMember',
+                  payload: { userId: `unrelated_${aggregateIndex}` },
+                }
+              : {
+                  ...inviteeSession(source.aggregateId, invitee),
+                  commandName: 'acceptInvitation',
+                  payload: { invitationId: `inv_${invitee}`, userId: invitee },
+                };
+          const committed = yield* materializeCommandTx(team.db, {
+            key: source,
+            aggregateRelease: teamV2,
+            mode: 'original',
+            commitWithRecovery: identity,
+            row: {
+              aggregateName: source.aggregateName,
+              aggregateId: source.aggregateId,
+              aggregateVersion: source.aggregateVersion,
+              ...command,
+              id: `cmd_${aggregateIndex}`,
+              aggregateIndex,
+              contractVersion: 1,
+              payload: JSON.stringify(command.payload),
+              outcome: null,
+            },
+          });
+          expect(committed?.outcome._tag).toBe('Success');
+          if (aggregateIndex === 5) {
+            expect(yield* queue.deliver(usersId!)).toBe(5);
+          }
+          if (aggregateIndex === 9) {
+            expect(
+              team.db.select().from(materializationHead).get()?.aggregateIndex,
+            ).toBe(9);
+            expect(team.db.select().from(selections).all()).toMatchObject([
+              { tip: 5 },
+            ]);
+            yield* enrollFixtureSelection(team.db, search, teamV2, readIndex);
+          }
+        }
+        const state = () =>
+          team.db
+            .select()
+            .from(subscriptions)
+            .orderBy(subscriptions.subscriberId)
+            .all();
+        expect(state()).toMatchObject([
+          { acknowledgedIndex: 5 },
+          { enrolledAt: 9, acknowledgedIndex: null },
+        ]);
+        const searchId = state()[1]!.subscriberId;
+        const pending = () => team.db.select().from(pendingChanges).all();
+        const captured = pending();
+        expect(captured).toHaveLength(1);
+        expect(captured).toMatchObject([
+          { sourceIndex: 12, previousSourceIndex: 5 },
+        ]);
+        expect(yield* queue.deliver(searchId)).toBe(9);
+        expect(seen.at(-1)).toMatchObject({
+          serviceName: 'search',
+          input: {
+            _tag: 'Initial',
+            sourceIndex: 9,
+            changes: {
+              upserted: expect.arrayContaining([
+                expect.objectContaining({ id: 'inv_bob', status: 'accepted' }),
+                expect.objectContaining({ id: 'inv_cyd', status: 'pending' }),
+              ]),
+            },
+          },
+        });
+        const delivering = yield* queue
+          .deliver(searchId)
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(held);
+        expect(yield* queue.deliver(usersId!)).toBe(12);
+        expect(state()).toMatchObject([
+          { acknowledgedIndex: 12 },
+          { acknowledgedIndex: 9 },
+        ]);
+        expect(pending()).toEqual(captured);
+        const [searchDelta, usersDelta] = seen.slice(-2).map(row => row.input);
+        expect(usersDelta).toMatchObject({
+          sourceIndex: 12,
+          previousSourceIndex: 5,
+        });
+        expect(searchDelta).toEqual({ ...usersDelta, previousSourceIndex: 9 });
+        const key = {
+          systemId: source.systemId,
+          serviceName: search.serviceName,
+        };
+        const retained = yield* readServiceCommand({
+          db: searchChain.db,
+          key,
+          serviceIndex: 2,
+        });
+        const usersRetained = yield* readServiceCommand({
+          db: usersChain.db,
+          key: { ...key, serviceName: users.serviceName },
+          serviceIndex: 3,
+        });
+        expect(retained).toMatchObject({
+          serviceIndex: 2,
+          publisherName: 'team',
+          publisherVersion: 2,
+          payload: {
+            sourceAggregateId: source.aggregateId,
+            previousSourceIndex: 9,
+          },
+        });
+        expect(usersRetained).toMatchObject({
+          serviceIndex: 3,
+          publisherName: 'team',
+          publisherVersion: 2,
+          payload: {
+            sourceAggregateId: source.aggregateId,
+            previousSourceIndex: 5,
+          },
+        });
+        expect(retained?.id).not.toBe(usersRetained?.id);
+        yield* Deferred.succeed(releaseReply, undefined);
+        expect(
+          Exit.findErrorOption(yield* Fiber.await(delivering)),
+        ).toMatchObject({ value: 'lost Search delta reply' });
+        yield* team.reopen;
+        yield* searchChain.reopen;
+        expect(pending()).toEqual(captured);
+        expect(state()).toMatchObject([
+          { acknowledgedIndex: 12 },
+          { acknowledgedIndex: 9 },
+        ]);
+        holdSearch = false;
+        queue = connect((yield* openSelectionAlarms).recoveryRegistry);
+        expect(yield* queue.deliver(searchId)).toBe(12);
+        expect(seen.at(-1)?.input).toEqual(searchDelta);
+        expect(
+          yield* readServiceCommand({
+            db: searchChain.db,
+            key,
+            serviceIndex: 2,
+          }),
+        ).toEqual(retained);
+        expect(
+          searchChain.db
+            .select()
+            .from(serviceChainDbConfig.schema.commands)
+            .all(),
+        ).toHaveLength(2);
+        expect(pending()).toEqual([]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
+  it.effect(
     'reopens with the original baseline, then delivers an add and a filter exit across an unrelated write',
     () =>
       Effect.gen(function* () {

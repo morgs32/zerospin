@@ -1,12 +1,14 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { CommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import { type ISelectionInput } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystemSpec } from '@zerospin/sdk/server';
 import { encodeShape, primitives } from '@zerospin/shapes';
+import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect';
 import { identity } from 'effect/Function';
 import { afterAll, vi } from 'vitest';
@@ -31,6 +33,7 @@ import { materializeCommandTx as materializeAggregate } from '../../../packages/
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import { AggregateSelectionBatchSchema } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import type { IRecoveryRegistry } from '../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
+import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import {
@@ -49,12 +52,16 @@ import { serviceVersionArchiveDbConfig } from '../../../packages/system-worker/s
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
+import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 
+import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { exposed as profile } from './selection/exposedProfileV1.ts';
+import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { organization } from './selection/organizationV1.ts';
+import { profileService } from './selection/profileServiceV1.ts';
 import { selectionExecution } from './selection/selectionExecution.ts';
 import { profileSystem } from './selectionFixtures.ts';
 
@@ -137,6 +144,15 @@ const openUsers = Effect.gen(function* () {
         },
       }).pipe(Effect.provideService(ServiceVersionChains, localHistory));
     },
+    admitBatch(inputs: readonly ISelectionInput[]) {
+      return admitAggregateSelectionBatch({
+        db: store.db,
+        key,
+        registered,
+        commitWithRecovery: identity,
+        delivery: { source, binding, inputs },
+      }).pipe(Effect.provideService(ServiceVersionChains, localHistory));
+    },
     history: () =>
       store.db
         .select()
@@ -146,7 +162,7 @@ const openUsers = Effect.gen(function* () {
   };
 });
 
-const openOrganization = Effect.gen(function* () {
+const openOrganizationAt = Effect.fnUntraced(function* (aggregateId: string) {
   const source = {
     systemId: 'chatroom',
     serviceName: 'users',
@@ -155,7 +171,7 @@ const openOrganization = Effect.gen(function* () {
   const key = {
     systemId: source.systemId,
     aggregateName: 'organization',
-    aggregateId: 'acme',
+    aggregateId,
   };
   const binding = {
     ...source,
@@ -239,6 +255,8 @@ const openOrganization = Effect.gen(function* () {
         .map(row => readAdmittedAggregateCommand(row, key)),
   };
 });
+
+const openOrganization = openOrganizationAt('acme');
 
 const changes = { upserted: [], deleted: [] };
 const initial = { _tag: 'Initial', sourceIndex: 42, changes } as const;
@@ -1006,6 +1024,408 @@ describe.each([
       }),
   );
 });
+
+describe.each([
+  { name: 'AggregateChain', open: openOrganization, publisher: profileService },
+  { name: 'ServiceChain', open: openUsers, publisher: teamV2 },
+])('$name publisher delivery at capacity', ({ open, publisher }) => {
+  it.effect(
+    'acknowledges only the durable 16-delta offer prefix and reuses lost assignments',
+    () =>
+      Effect.gen(function* () {
+        const chain = yield* open;
+        const { binding, resource, history, assignments, admit } = chain;
+        const models: IAnyModels = publisher.models;
+        const storage = yield* openSelectionStorage(
+          makeResourceDbConfig({
+            models,
+            otherTables: selectionDbConfig.tables,
+          }),
+        );
+        const { selections, subscriptions, pendingChanges } =
+          selectionDbConfig.schema;
+        yield* enrollFixtureSelection(storage.db, binding, publisher);
+        const { subscriberId, selectionId } = storage.db
+          .select()
+          .from(subscriptions)
+          .get()!;
+        const cursor = () =>
+          storage.db.select().from(subscriptions).get()?.acknowledgedIndex;
+        const pending = () =>
+          storage.db
+            .select()
+            .from(pendingChanges)
+            .orderBy(pendingChanges.sourceIndex)
+            .all();
+        let loseReply = false;
+        const offers: (readonly ISelectionInput[])[] = [];
+        const replies: (readonly unknown[])[] = [];
+        const send = ({
+          inputs,
+          binding: offered,
+        }: {
+          inputs: readonly ISelectionInput[];
+          binding: ISelectionBinding;
+        }) =>
+          Effect.gen(function* () {
+            expect(offered).toEqual(binding);
+            offers.push(inputs);
+            const prefix = yield* chain.admitBatch(inputs);
+            replies.push(prefix);
+            if (loseReply) return yield* Effect.fail('lost committed prefix');
+            return prefix;
+          });
+        const registry = (yield* openSelectionAlarms).recoveryRegistry;
+        const connect = (recoveryRegistry: IRecoveryRegistry) =>
+          makeSelectionFanoutQueue({
+            db: storage.db,
+            recoveryRegistry,
+            ...(isOrganizationChain(chain)
+              ? { admitServiceSelection: send }
+              : { admitAggregateSelection: send }),
+          });
+        let queue = connect(registry);
+        expect(yield* queue.deliver(subscriberId)).toBe(0);
+        expect(offers[0]).toEqual([
+          { _tag: 'Initial', sourceIndex: 0, changes },
+        ]);
+
+        // Seed linked publisher payload at the queue seam. Every destination
+        // command is allocated and retained by the real Chain admission code.
+        const deltas = Array.from({ length: 72 }, (_, i) => ({
+          _tag: 'Delta' as const,
+          sourceIndex: i + 1,
+          previousSourceIndex: i,
+          changes: {
+            upserted: [{ ...resource, updatedAt: new Date(i + 1) }],
+            deleted: [],
+          },
+        }));
+        for (const [from, to] of [
+          [0, 55],
+          [55, 72],
+        ] as const) {
+          for (const {
+            sourceIndex,
+            previousSourceIndex,
+            changes,
+          } of deltas.slice(from, to)) {
+            storage.db
+              .insert(pendingChanges)
+              .values(
+                yield* selectionDbConfig.tables.pendingChanges.encodeRow({
+                  selectionId,
+                  sourceIndex,
+                  previousSourceIndex,
+                  changes,
+                }),
+              )
+              .run();
+          }
+          storage.db.update(selections).set({ tip: to }).run();
+          if (to === 55) {
+            while (queue.due().length) yield* queue.deliver(subscriberId);
+          }
+        }
+        expect(cursor()).toBe(55);
+        expect(history()).toHaveLength(56);
+        expect(yield* queue.deliver(subscriberId)).toBe(63);
+        expect(offers.at(-1)).toEqual(deltas.slice(55, 71));
+        const full = history();
+        const assigned = assignments();
+        expect(full).toHaveLength(64);
+        expect(replies.at(-1)).toMatchObject(
+          full.slice(56).map((row, i) => ({
+            binding,
+            id: row.id,
+            sourceIndex: 56 + i,
+            destinationIndex: 57 + i,
+          })),
+        );
+        expect(new Set(full.map(row => row.id)).size).toBe(64);
+        const outstanding = pending();
+        expect(outstanding.map(row => row.sourceIndex)).toEqual(
+          deltas.slice(63).map(row => row.sourceIndex),
+        );
+        const refused = yield* Effect.exit(queue.deliver(subscriberId));
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: {
+            code: isOrganizationChain(chain)
+              ? 'aggregate-admission-backlog-full'
+              : 'service-admission-backlog-full',
+            extra: { retryable: true },
+          },
+        });
+        expect(offers.at(-1)).toEqual(deltas.slice(63));
+        expect(yield* admit({ input: deltas[62]! })).toMatchObject({
+          id: full[63]?.id,
+          destinationIndex: 64,
+        });
+        expect(history()).toEqual(full);
+        expect(assignments()).toEqual(assigned);
+        expect(cursor()).toBe(63);
+        expect(pending()).toEqual(outstanding);
+
+        loseReply = true;
+        yield* acknowledgeCapacityPublication(chain, 4);
+        const lost = yield* Effect.exit(queue.deliver(subscriberId));
+        expect(Exit.findErrorOption(lost)).toMatchObject({
+          value: 'lost committed prefix',
+        });
+        const lostAssignments = replies.at(-1);
+        expect(lostAssignments).toHaveLength(4);
+        const beforeReopen = history();
+        const assignmentsBeforeReopen = assignments();
+        yield* chain.reopen;
+        yield* storage.reopen;
+        queue = connect((yield* openSelectionAlarms).recoveryRegistry);
+        expect(history()).toEqual(beforeReopen);
+        expect(assignments()).toEqual(assignmentsBeforeReopen);
+        expect(cursor()).toBe(63);
+        expect(pending()).toEqual(outstanding);
+
+        loseReply = false;
+        yield* acknowledgeCapacityPublication(chain, 9);
+        expect(yield* queue.deliver(subscriberId)).toBe(72);
+        expect(offers.at(-1)).toEqual(deltas.slice(63));
+        expect(replies.at(-1)?.slice(0, 4)).toEqual(lostAssignments);
+        expect(history().slice(0, -5)).toEqual(beforeReopen.slice(5));
+        expect(history().slice(-9)).toMatchObject(
+          deltas.slice(63).map((input, i) => ({
+            sourceIndex: input.sourceIndex,
+            [isOrganizationChain(chain) ? 'aggregateIndex' : 'serviceIndex']:
+              65 + i,
+            admittedAt: expect.any(Date),
+            payload: { previousSourceIndex: input.previousSourceIndex },
+          })),
+        );
+        expect(assignments()).toHaveLength(73);
+        expect(cursor()).toBe(72);
+        expect(pending()).toEqual([]);
+        expect(queue.due()).toEqual([]);
+      }),
+  );
+});
+
+// Simulate the VersionChain's publication acknowledgement only. Use each
+// Chain's normal compaction policy; retries here reference uncompacted input.
+function acknowledgeCapacityPublication(
+  chain: Effect.Success<typeof openOrganization | typeof openUsers>,
+  through: number,
+) {
+  return Effect.sync(() => {
+    if (isOrganizationChain(chain)) {
+      const table = aggregateChainDbConfig.schema.replaySubscribers;
+      chain.store.db.transaction(tx => {
+        tx.insert(table)
+          .values({
+            aggregateVersion: 1,
+            acknowledgedAggregateIndex: through,
+            initializationThroughIndex: 0,
+            pendingBranchFloor: null,
+            branchFrom: null,
+            rebuildFrom: null,
+          })
+          .onConflictDoUpdate({
+            target: table.aggregateVersion,
+            set: { acknowledgedAggregateIndex: through },
+          })
+          .run();
+        compactAggregateHistory(tx, [1]);
+      });
+    } else {
+      const table = serviceChainDbConfig.schema.replaySubscribers;
+      chain.store.db.transaction(tx => {
+        tx.insert(table)
+          .values({
+            serviceVersion: 1,
+            acknowledgedServiceIndex: through,
+            initializationThroughIndex: 0,
+            pendingBranchFloor: null,
+            listed: true,
+          })
+          .onConflictDoUpdate({
+            target: table.serviceVersion,
+            set: { acknowledgedServiceIndex: through },
+          })
+          .run();
+        compactServiceHistory(tx);
+      });
+    }
+  });
+}
+
+it.effect(
+  'keeps more than 64 selected Users commits pending without blocking Acme',
+  () =>
+    Effect.gen(function* () {
+      const acme = yield* openOrganization;
+      const beacon = yield* openOrganizationAt('beacon');
+      const models: IAnyModels = profileService.models;
+      const publisher = yield* openSelectionStorage(
+        makeResourceDbConfig({
+          models,
+          otherTables: serviceVersionRepoDbConfig.tables,
+        }),
+      );
+      const { materializationHead } = serviceVersionRepoDbConfig.schema;
+      const { selections, subscriptions, pendingChanges } =
+        selectionDbConfig.schema;
+      const readIndex = (tx: ITx) =>
+        tx.select().from(materializationHead).get()?.serviceIndex ?? 0;
+      const state = () =>
+        publisher.db
+          .select()
+          .from(subscriptions)
+          .orderBy(subscriptions.subscriberId)
+          .all();
+      const pending = () =>
+        publisher.db
+          .select()
+          .from(pendingChanges)
+          .orderBy(pendingChanges.sourceIndex)
+          .all();
+      const registry = (yield* openSelectionAlarms).recoveryRegistry;
+      let beaconOffline = true;
+      const connect = (recoveryRegistry: IRecoveryRegistry) =>
+        makeSelectionFanoutQueue({
+          db: publisher.db,
+          recoveryRegistry,
+          admitServiceSelection: ({ binding, inputs }) => {
+            if (binding.aggregateId === beacon.binding.aggregateId) {
+              expect(binding).toEqual(beacon.binding);
+              return beaconOffline
+                ? Effect.fail('Beacon transport offline')
+                : beacon.admitBatch(inputs);
+            }
+            expect(binding).toEqual(acme.binding);
+            return acme.admitBatch(inputs);
+          },
+        });
+      let queue = connect(registry);
+      yield* enrollFixtureSelection(
+        publisher.db,
+        acme.binding,
+        profileService,
+        readIndex,
+      );
+      const acmeId = state()[0]!.subscriberId;
+      expect(yield* queue.deliver(acmeId)).toBe(0);
+      // Exercise the publisher VersionRepo in isolation. These positions stand
+      // in for commands from its own Chain, whose capacity is a separate policy.
+      for (let serviceIndex = 1; serviceIndex <= 78; serviceIndex++) {
+        const organizationId = [5, 13, 78].includes(serviceIndex)
+          ? 'acme'
+          : serviceIndex === 8 || serviceIndex === 12 || serviceIndex >= 14
+            ? 'beacon'
+            : 'unrelated';
+        const result = yield* materializeService(publisher.db, {
+          key: acme.source,
+          serviceRelease: profileService,
+          mode: 'original',
+          commitWithRecovery: identity,
+          row: {
+            serviceName: acme.source.serviceName,
+            serviceVersion: acme.source.serviceVersion,
+            origin: 'direct',
+            commandName: 'saveProfile',
+            contractVersion: 1,
+            serviceIndex,
+            id: `cmd_${serviceIndex}`,
+            payload: JSON.stringify({
+              organizationId,
+              userId: organizationId,
+              username: `name_${serviceIndex}`,
+            }),
+            outcome: null,
+          },
+        });
+        expect(result?.outcome._tag).toBe('Success');
+        if (serviceIndex === 5 || serviceIndex === 13) {
+          expect(yield* queue.deliver(acmeId)).toBe(serviceIndex);
+        }
+        if (serviceIndex === 9) {
+          yield* enrollFixtureSelection(
+            publisher.db,
+            beacon.binding,
+            profileService,
+            readIndex,
+          );
+          expect(state()[1]).toMatchObject({
+            enrolledAt: 9,
+            acknowledgedIndex: null,
+          });
+          expect(
+            publisher.db
+              .select()
+              .from(selections)
+              .orderBy(selections.aggregateId)
+              .all(),
+          ).toMatchObject([
+            { aggregateId: 'acme', tip: 5 },
+            { aggregateId: 'beacon', tip: 0 },
+          ]);
+        }
+      }
+      const beaconId = state()[1]!.subscriberId;
+      const off = yield* Effect.exit(queue.deliver(beaconId));
+      expect(Exit.findErrorOption(off)).toMatchObject({
+        value: 'Beacon transport offline',
+      });
+      expect(yield* queue.deliver(acmeId)).toBe(78);
+      expect(acme.history()).toMatchObject([
+        { sourceIndex: 0 },
+        { sourceIndex: 5, payload: { previousSourceIndex: 0 } },
+        { sourceIndex: 13, payload: { previousSourceIndex: 5 } },
+        { sourceIndex: 78, payload: { previousSourceIndex: 13 } },
+      ]);
+      expect(beacon.history()).toEqual([]);
+      const retained = pending();
+      expect(retained).toHaveLength(65);
+      expect(new Set(retained.map(row => row.sourceIndex)).size).toBe(65);
+      expect(retained[0]).toMatchObject({
+        sourceIndex: 12,
+        previousSourceIndex: 0,
+      });
+      expect(retained.at(-1)).toMatchObject({ sourceIndex: 77 });
+      yield* publisher.reopen;
+      expect(pending()).toEqual(retained);
+      expect(state()).toMatchObject([
+        { acknowledgedIndex: 78 },
+        { enrolledAt: 9, acknowledgedIndex: null },
+      ]);
+      beaconOffline = false;
+      queue = connect((yield* openSelectionAlarms).recoveryRegistry);
+      expect(yield* queue.deliver(beaconId)).toBe(9);
+      expect(yield* queue.deliver(beaconId)).toBe(28);
+      expect(beacon.history().slice(0, 2)).toMatchObject([
+        {
+          sourceIndex: 9,
+          payload: {
+            rows: [
+              expect.objectContaining({ id: 'pro_beacon', username: 'name_8' }),
+            ],
+          },
+        },
+        {
+          sourceIndex: 12,
+          payload: {
+            previousSourceIndex: 9,
+            upserted: [
+              expect.objectContaining({
+                id: 'pro_beacon',
+                username: 'name_12',
+              }),
+            ],
+          },
+        },
+      ]);
+      expect(pending()).toEqual(retained.slice(16));
+      expect(queue.due()).toEqual([beaconId]);
+    }).pipe(
+      Effect.provide(Layer.effectContext(organizationRuntime.contextEffect)),
+    ),
+);
 
 function reply<A>(success: A) {
   return {
