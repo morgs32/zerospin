@@ -31,8 +31,4 @@ export class HostedSelectionAggregateRepo extends AggregateVersionRepo {
   materializationFaultState() {
     return { incarnation: this.#incarnation, refused: [...this.#refused] };
   }
-
-  evictForHostedTest() {
-    this.ctx.abort('test consumer eviction');
-  }
 }

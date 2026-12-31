@@ -317,7 +317,7 @@ it('Users → Organization retains the hosted obligation across both evictions a
       ]);
     expect((await chain.executeCommandsThrough(3)).result._tag).toBe('Success');
     await expect.poll(() => rows(publisher, 'pendingChanges')).toEqual([]);
-    await expect(local().evictForHostedTest()).rejects.toThrow();
+    await evictDurableObject(local());
     expect((await local().materializationFaultState()).incarnation).not.toBe(
       fault.incarnation,
     );
@@ -357,14 +357,20 @@ it('Users → Organization retains the hosted obligation across both evictions a
       _tag: 'Failure',
       failure: { code: 'aggregate-committed-result-missing' },
     });
+    expect(Exit.isFailure(await authored)).toBe(true);
+
+    // The admitted command cannot complete until the consumer has committed its
+    // preceding subscription update. Resume that prefix before driving position 4.
     await local().holdMaterialization([]);
-    await authored;
-    expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
-    expect((await consumer.catchupCommands()).result._tag).toBe('Success');
+    expect((await consumer.catchupCommands(3)).result._tag).toBe('Success');
     expect((await evaluated(3)).result).toMatchObject({
       _tag: 'Success',
       success: { sourceIndex: 2 },
     });
+    // AggregateChain caches the failed delivery until its one-second retry deadline.
+    const wallTime = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => wallTime() + 1_001);
+    expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
     expect((await evaluated(4)).result).toMatchObject({
       _tag: 'Success',
       success: { commandName: 'addTeamMember', outcome: { _tag: 'Success' } },
