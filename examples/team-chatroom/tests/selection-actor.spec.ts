@@ -271,20 +271,16 @@ describe('Team invitation subscription', () => {
     expect(spec.services.users?.releases[1]?.contracts).toEqual({});
     expect(
       getReleaseDependencies(spec, {
-        aggregateName: 'team',
-        aggregateVersion: 2,
+        serviceName: 'users',
+        serviceVersion: 1,
       }),
-    ).toEqual(
-      ['startSubscription', 'applySubscriptionDelta', 'endSubscription'].map(
-        contractName => ({
-          caller: 'directoryPublisher',
-          binding: 'command',
-          release: { serviceName: 'users', serviceVersion: 1 },
-          contractName,
-          contractVersion: 1,
-        }),
-      ),
-    );
+    ).toEqual([
+      {
+        caller: 'directoryPublisher',
+        binding: 'subscription',
+        release: { aggregateName: 'team', aggregateVersion: 2 },
+      },
+    ]);
     const models = spec.services.users?.releases[1]?.models;
     assert(models);
     Reflect.deleteProperty(models, 'membership');

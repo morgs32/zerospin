@@ -669,12 +669,6 @@ it('keeps Users readable and writable before the first Organization enrollment',
         })),
       },
     });
-    for (const release of [branch, organization]) {
-      expect((await repo.retireRelease(release)).result).toEqual({
-        _tag: 'Success',
-        success: { status: 'retired', release },
-      });
-    }
   });
   const chain = Effect.runSync(
     getServiceChain({ key: { systemId, ...users } }),
@@ -701,11 +695,17 @@ it('keeps Users readable and writable before the first Organization enrollment',
     getNativeSystemApi(systemId).executeServiceQuery({
       ...users,
       query: makeQueryDbVersion(system.services.users.releases[1]).findMany(
-        profile,
+        system.services.users.releases[1].models.profile,
       ),
     }),
   );
   expect(rows).toMatchObject([{ username: 'Alice' }]);
+  for (const release of [branch, organization]) {
+    expect((await catalog.retireRelease(release)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
+  }
 });
 
 it('refuses a mixed subscription and authored read cycle before changing the hosted catalog', async () => {
@@ -729,15 +729,64 @@ it('refuses a mixed subscription and authored read cycle before changing the hos
         releases: {
           1: {
             ...publisher.releases[1],
-            aggregateApiGrants: [{ ...organization, methods: ['members'] }],
+            aggregateApiGrants: [
+              { ...organization, methods: ['members'] as const },
+            ],
           },
         },
       },
     },
   };
   const cyclic = { ...cyclicBody, hash: hashSystemSpec(cyclicBody) };
-  const serving = { ...body, aggregates: {}, hash: '' };
-  serving.hash = hashSystemSpec(serving);
+  const servingBody = { ...body, aggregates: {} };
+  const serving = { ...servingBody, hash: hashSystemSpec(servingBody) };
+  const pendingSpec = { ...body, hash: hashSystemSpec(body) };
+  const plainOrganization = {
+    ...org,
+    releases: {
+      1: {
+        name: organization.aggregateName,
+        version: organization.aggregateVersion,
+        apiMethods: ['members'],
+        actors: {},
+        contracts: {},
+        models: {},
+        trustedContracts: {},
+        external: {},
+      },
+    },
+    modelVersions: {},
+    actorVersions: {},
+    contractVersions: {},
+  };
+  const readOnlyBody = {
+    ...cyclicBody,
+    aggregates: { organization: plainOrganization },
+  };
+  const readOnly = { ...readOnlyBody, hash: hashSystemSpec(readOnlyBody) };
+  const readFromV2Body = {
+    ...readOnlyBody,
+    services: {
+      users: {
+        ...publisher,
+        releases: {
+          1: publisher.releases[1],
+          2: {
+            ...cyclicBody.services.users.releases[1],
+            version: 2,
+            rebuildFrom: 1,
+          },
+        },
+      },
+    },
+  };
+  const readFromV2 = {
+    ...readFromV2Body,
+    hash: hashSystemSpec(readFromV2Body),
+  };
+  const v2Module = { ...modules[1], release: { ...users, serviceVersion: 2 } };
+  const cycle =
+    'Executable release dependency cycle: Aggregate organization@1 -[subscription]-> Service users@1 -[read]-> Aggregate organization@1.';
   await runInDurableObject(catalog, async (_, state) => {
     const { repo, routing } = hostedFixture(state);
     const deploy = (input: unknown) =>
@@ -755,7 +804,7 @@ it('refuses a mixed subscription and authored read cycle before changing the hos
       await deploy({ action: 'inspect', spec: cyclic, modules }),
     ).toMatchObject({
       status: 'incompatible',
-      reason: expect.stringMatching(/Organization@1|organization@1/),
+      reason: cycle,
     });
     expect((await repo.preflightDeployment(cyclic)).result).toMatchObject({
       _tag: 'Failure',
@@ -766,6 +815,39 @@ it('refuses a mixed subscription and authored read cycle before changing the hos
     });
     expect(readRepoStorage(state.storage)).toEqual(storage);
     expect(await deploy({ action: 'read' })).toEqual(servingBefore);
+    // Neither declaration forms a cycle alone. The pending attempt supplies the
+    // subscription edge; the next candidate supplies the authored return edge.
+    expect(
+      await deploy({
+        ...begin,
+        attemptId: crypto.randomUUID(),
+        acceptanceOrder: 2,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+        spec: pendingSpec,
+      }),
+    ).toMatchObject({ status: 'ready' });
+    const withPending = readRepoStorage(state.storage);
+    expect(
+      await deploy({
+        action: 'inspect',
+        spec: readFromV2,
+        modules: [modules[1], modules[2], v2Module],
+      }),
+    ).toMatchObject({ status: 'inspected' });
+    expect(
+      await deploy({
+        action: 'inspect',
+        spec: readOnly,
+        modules: [modules[1], modules[2]],
+      }),
+    ).toMatchObject({ status: 'incompatible', reason: cycle });
+    expect(readRepoStorage(state.storage)).toEqual(withPending);
+    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
+    expect((await repo.getExecutableOwnerSpec(users)).result).toMatchObject({
+      _tag: 'Success',
+      success: { hash: serving.hash },
+    });
   });
 });
 

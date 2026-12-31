@@ -148,7 +148,7 @@ it('allows Search to retire while its exact Team publisher remains executable', 
     _tag: 'Success',
     success: { status: 'retired', release: search },
   });
-  expect((await catalog.getAcceptedSystemSpec(team)).result).toMatchObject({
+  expect((await catalog.getExecutableOwnerSpec(team)).result).toMatchObject({
     _tag: 'Success',
     success: { hash: expect.any(String) },
   });
