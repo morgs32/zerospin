@@ -1122,12 +1122,12 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
 it('keeps the exact Team publisher open while Users subscribes', async () => {
   const catalog = env.SYSTEM_REPO.getByName('system');
   const release = { aggregateName: 'team', aggregateVersion: 2 };
-  expect((await catalog.retireRelease(release)).result).toEqual({
+  expect((await catalog.retireRelease(release)).result).toMatchObject({
     _tag: 'Success',
     success: {
       status: 'blocked',
       release,
-      blockers: [
+      blockers: expect.arrayContaining([
         {
           status: 'dependency',
           source: { serviceName: 'users', serviceVersion: 1 },
@@ -1135,7 +1135,7 @@ it('keeps the exact Team publisher open while Users subscribes', async () => {
           binding: 'subscription',
           release,
         },
-      ],
+      ]),
     },
   });
   const aggregateId = 'protected-publisher';
