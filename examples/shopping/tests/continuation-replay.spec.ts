@@ -1,10 +1,9 @@
 import { expect, it } from '@effect/vitest';
+import { prepareServiceReplaySource } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import * as Exit from 'effect/Exit';
 import { describe } from 'vitest';
 
-import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
-
-import { dispatcherV1 } from './dispatcherV1.ts';
+import { dispatcherV1 } from '../../../packages/system-worker/tests/chain-command-delivery/dispatcherV1.ts';
 
 describe('Service replay provenance', () => {
   it('requires the original operation key even when the destination and frozen input match', () => {
