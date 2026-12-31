@@ -3,10 +3,10 @@ import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepo
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
+import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import { assert, expect, it } from 'vitest';
+import { afterEach, assert, expect, it } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Read the same exact-release evidence as SystemRepo. */
 import { getAggregateVersionRepo } from '../../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts';
@@ -21,6 +21,10 @@ import {
 
 import { releaseStorage } from './releaseStorage.ts';
 import { system } from './system.ts';
+
+afterEach(async () => {
+  await reset();
+});
 
 it('Users → Acme: replays the same admitted update on both releases despite a partial-write failure', async () => {
   const spec = await initializeSelectionSystem(system);

@@ -454,8 +454,7 @@ export class AggregateVersionRepo
           }),
         );
       }
-      yield* this.#armOwnerWideActivation;
-    }).pipe(Effect.scoped);
+    }).pipe(Effect.andThen(this.#armOwnerWideActivation), Effect.scoped);
   }
 
   override [replayRepoStartup]() {
