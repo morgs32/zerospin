@@ -4,6 +4,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { actorCommandIdentity } from '../actorCommandHistory/actorCommandIdentity.js';
 
@@ -11,7 +12,11 @@ export const ProjectionValues = Schema.Record(Schema.String, Schema.String);
 
 export type IProjectionActor = Pick<
   IAnyAggregateActorRelease | IAnyServiceActorRelease,
-  'capturedSelections' | 'exposedModels' | 'session' | 'authentication'
+  | 'capturedSelections'
+  | 'exposedModels'
+  | 'session'
+  | 'authentication'
+  | 'ownerWide'
 >;
 
 /** Only exposed queries need identity bindings. The Aggregate address already binds aggregateId. */
@@ -55,6 +60,12 @@ export const validateActorIdentity = Effect.fn('validateActorIdentity')(
     actor: IProjectionActor;
     identity: typeof actorCommandIdentity.Type;
   }) {
+    if (actor.ownerWide) {
+      if (!isEqual(actor.ownerWide.identity, identity)) {
+        return yield* makeZerospinError('actor-capability-mismatch');
+      }
+      return;
+    }
     if (
       !actor.session ||
       !actor.authentication ||

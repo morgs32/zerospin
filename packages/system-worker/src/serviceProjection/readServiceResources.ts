@@ -7,7 +7,10 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { pick } from 'es-toolkit';
 
-import { bindProjection } from '../projection/actorProjection.js';
+import {
+  bindProjection,
+  validateActorIdentity,
+} from '../projection/actorProjection.js';
 
 export const readServiceResources = Effect.fn('readServiceResources')(
   function* (
@@ -16,6 +19,10 @@ export const readServiceResources = Effect.fn('readServiceResources')(
     actor: IAnyServiceActorRelease,
     identity: Readonly<Record<string, unknown>>,
   ) {
+    if (actor.ownerWide) {
+      yield* validateActorIdentity({ actor, identity });
+      return [];
+    }
     if (!actor.session || !actor.exposedModels) {
       return yield* makeZerospinError('actor-capability-mismatch');
     }

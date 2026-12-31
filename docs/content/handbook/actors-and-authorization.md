@@ -22,6 +22,12 @@ Using `chatIdentity.userId` for the contract’s `senderUserId` binds that paylo
 
 Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-only Actor. For a browser Session, declare `exposedModels` on the authenticated Actor alongside `session: {}` or `session: { initialize }`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
 
+## Activate an owner-wide Actor
+
+Declare `ownerWide` with an `identityShape` from `makeIdentity` and its exact `identity`. The Aggregate or Service release can start this Actor when its VersionRepo opens, before anyone signs in. An Aggregate instance’s address is separate from the identity. Every instance gets its own Actor and checkpoint, even when the declared identity values match.
+
+An owner-wide Actor needs no Session or selection model. Its activation does not grant credentials, a Session, command execution, or consumer subscription access. This activation follows the owner’s ordered evaluation feed; it does not schedule commands or run authored activity hooks.
+
 ## Publish to other releases
 
 We recommend the `*Publisher` suffix for Aggregate and Service Actors that publish selections. The suffix is optional. The subscribing release must use the Actor’s exact name as its subscription key.

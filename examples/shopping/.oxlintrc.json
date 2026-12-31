@@ -74,6 +74,7 @@
                   "!../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts",
                   "!../../../packages/system-worker/src/commandOperations/makeCommandDeliveryQueue.ts",
                   "!../../../packages/system-worker/src/commandOperations/prepareCommandContinuation.ts",
+                  "!../../../packages/system-worker/src/commandOperations/settlementStorage.ts",
                   "!../../../packages/system-worker/src/ServiceChain/admitCommandContinuation.ts",
                   "!../../../packages/system-worker/src/ServiceChain/appendServiceCommand.ts",
                   "!../../../packages/system-worker/src/ServiceChain/compactServiceHistory.ts",

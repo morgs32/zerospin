@@ -48,6 +48,7 @@ import {
 import {
   getLocalServiceVersionChain,
   getServiceVersionChain,
+  getLocalServiceActorVersionRepo,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
@@ -83,6 +84,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
+import { makeOwnerWideActivation } from '../makeOwnerWideActivation.js';
 import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
 import { runSessionRead } from '../runSessionRead.js';
@@ -151,6 +153,19 @@ export class ServiceVersionRepo
     | undefined;
 
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #armOwnerWideActivation = makeOwnerWideActivation({
+    storage: this.ctx.storage,
+    recovery: this.recoveryRegistry,
+    actors: () => this.#getRelease().actors,
+    start: actor =>
+      getLocalServiceActorVersionRepo({ key: { ...this.key, ...actor } }).pipe(
+        Effect.flatMap(repo =>
+          Effect.promise(() => repo.startOwnerWideActivation()),
+        ),
+        Effect.flatMap(readRpcEnvelope),
+      ),
+  });
 
   readonly #pinnedReads = makePinnedReads({
     durableObjectId: this.ctx.id.toString(),
@@ -234,6 +249,7 @@ export class ServiceVersionRepo
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
       Effect.provideService(ServiceChains, { getRepo: getServiceChain }),
       Effect.andThen(catchupMaterialization({ repo: this, key: this.key })),
+      Effect.andThen(this.#armOwnerWideActivation),
     );
   }
   readonly #serviceVersionChainOutbox: IWorkerOutboxQueue<

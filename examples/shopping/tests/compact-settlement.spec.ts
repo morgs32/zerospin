@@ -18,7 +18,7 @@ import {
 import {
   encodeSettlementColumns,
   restoreSettlementRow,
-} from '../../src/commandOperations/settlementStorage.ts';
+} from '../../../packages/system-worker/src/commandOperations/settlementStorage.ts';
 import {
   admitCommandContinuation,
   readVerifiedCommandDelivery,

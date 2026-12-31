@@ -1,3 +1,4 @@
+import type { IInferPortableRow } from '@zerospin/shapes';
 import type * as Schema from 'effect/Schema';
 
 import { AggregateActorDefinition } from '../aggregateActor/defineAggregateActor.ts';
@@ -29,6 +30,7 @@ import type {
   IAddress,
   IAuthorization,
   IInitialization,
+  IOwnerWideActor,
   IValidAuthorizationOutput,
 } from './types.ts';
 
@@ -58,6 +60,43 @@ export type IValidActorContracts<
         : never
       : never;
 };
+
+export function makeActor<
+  const DEFINITION extends IDefinition,
+  const VERSION extends number,
+  const DB extends IAnyQueryDbVersion,
+  const IDENTITY extends IIdentityShape,
+  const K extends 'aggregate' | 'service' =
+    DEFINITION extends AggregateActorDefinition ? 'aggregate' : 'service',
+>(props: {
+  definition: DEFINITION &
+    (DEFINITION['name'] extends 'system' ? never : unknown);
+  version: VERSION;
+  db: DB;
+  selections: Record<string, never>;
+  ownerWide: {
+    identityShape: IDENTITY & (keyof IDENTITY extends never ? never : unknown);
+    identity: IInferPortableRow<NoInfer<IDENTITY>> & Schema.JsonObject;
+  };
+}): IActorRelease<
+  K,
+  DEFINITION['name'],
+  VERSION,
+  DB,
+  undefined,
+  {},
+  {},
+  {},
+  {},
+  never,
+  IDENTITY,
+  Schema.Struct<{}>,
+  undefined,
+  never,
+  {},
+  never,
+  undefined
+> & { readonly ownerWide: IOwnerWideActor<IDENTITY> };
 
 export function makeActor<
   const DEFINITION extends IDefinition,
