@@ -366,6 +366,13 @@ const profileReleases = [
 const selectionFaults = JSON.stringify(
   join(teamHttp, 'selectionReplyFaults.ts'),
 );
+const independentSelectionReleases = [
+  aggregateRelease('organization', 1, './system.ts', 'organization'),
+  aggregateRelease('organization', 2, './system.ts', 'organizationV2'),
+  aggregateRelease('team', 2, './system.ts', 'teamV2'),
+  serviceRelease('users', 1, './system.ts', 'usersV1'),
+  serviceRelease('users', 2, './system.ts', 'usersV2'),
+];
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
@@ -391,6 +398,14 @@ const fixturePlacements: Readonly<
       serviceRelease('search', 1, './searchV1.ts', 'searchV1'),
     ],
     runner: { aggregateName: 'team', aggregateVersion: 2 },
+  },
+  'selection-independent-aggregate': {
+    releases: independentSelectionReleases,
+    runner: { aggregateName: 'organization', aggregateVersion: 2 },
+  },
+  'selection-independent-service': {
+    releases: independentSelectionReleases,
+    runner: { serviceName: 'users', serviceVersion: 2 },
   },
   'profile-recovery': {
     releases: profileReleases,
@@ -1489,7 +1504,10 @@ async function makeFixturePlacement(
     };
   }
   const selectionRecovery =
-    project === 'directory-recovery' || project === 'profile-recovery';
+    project === 'directory-recovery' ||
+    project === 'profile-recovery' ||
+    project === 'selection-independent-aggregate' ||
+    project === 'selection-independent-service';
   const actorConnectionWorkers = resolve(
     dirname(configPath),
     'actorConnectionTestWorkers.ts',
