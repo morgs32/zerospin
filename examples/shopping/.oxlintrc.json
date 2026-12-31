@@ -55,6 +55,39 @@
           }
         ]
       }
+    },
+    {
+      "files": [
+        "tests/compact-settlement.spec.ts",
+        "tests/executable-release-grants.spec.ts"
+      ],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/src/**",
+                  "!../src/**",
+                  "!../../src/**",
+                  "!../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts",
+                  "!../../../packages/system-worker/src/commandOperations/makeCommandDeliveryQueue.ts",
+                  "!../../../packages/system-worker/src/commandOperations/prepareCommandContinuation.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/admitCommandContinuation.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/appendServiceCommand.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/compactServiceHistory.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts",
+                  "!../../../packages/system-worker/src/ownerOperations/admissionGrant.ts"
+                ],
+                "message": "Runtime suites may reach the listed internal test seams; use package entrypoints for other packages."
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "globals": {

@@ -9,50 +9,57 @@ import { encodeError, makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { describe, vi } from 'vitest';
 
-import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
-import { makeCommandDeliveryQueue } from '../../src/commandOperations/makeCommandDeliveryQueue.ts';
+import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
+import { makeCommandDeliveryQueue } from '../../../packages/system-worker/src/commandOperations/makeCommandDeliveryQueue.ts';
 import {
   prepareCommandContinuation,
   verifyCommandDeliveryOperation,
-} from '../../src/commandOperations/prepareCommandContinuation.ts';
+} from '../../../packages/system-worker/src/commandOperations/prepareCommandContinuation.ts';
 import {
   admitCommandContinuation,
   readVerifiedCommandDelivery,
-} from '../../src/ServiceChain/admitCommandContinuation.ts';
-import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
-import { compactServiceHistory } from '../../src/ServiceChain/compactServiceHistory.ts';
-import { readServiceCommandOccurrence } from '../../src/ServiceChain/readServiceCommandOccurrence.ts';
-import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
-import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
+} from '../../../packages/system-worker/src/ServiceChain/admitCommandContinuation.ts';
+import { appendServiceCommand } from '../../../packages/system-worker/src/ServiceChain/appendServiceCommand.ts';
+import { compactServiceHistory } from '../../../packages/system-worker/src/ServiceChain/compactServiceHistory.ts';
+import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
+import { recordOriginalCommandOutcomeTx } from '../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
+import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
+import { accountV1 } from '../../../packages/system-worker/tests/chain-command-delivery/accountV1.ts';
+import { accountV2 } from '../../../packages/system-worker/tests/chain-command-delivery/accountV2.ts';
+import { dispatcherV1 } from '../../../packages/system-worker/tests/chain-command-delivery/dispatcherV1.ts';
+import { reservationsV2 } from '../../../packages/system-worker/tests/chain-command-delivery/reservationsV2.ts';
 
-import { accountV1 } from './accountV1.ts';
-import { accountV2 } from './accountV2.ts';
-import { dispatcherV1 } from './dispatcherV1.ts';
-import { reservationsV2 } from './reservationsV2.ts';
+vi.mock(
+  '../../../packages/system-worker/src/commandOperations/checkCommandSettlement.js',
+  () => ({
+    checkCommandSettlement: (release: IOwnerRelease, input: unknown) =>
+      prepareCommandSettlement(
+        'aggregateName' in release ? accountV1 : dispatcherV1,
+        input,
+      ),
+  }),
+);
 
-vi.mock('../../src/commandOperations/checkCommandSettlement.js', () => ({
-  checkCommandSettlement: (release: IOwnerRelease, input: unknown) =>
-    prepareCommandSettlement(
-      'aggregateName' in release ? accountV1 : dispatcherV1,
-      input,
-    ),
-}));
-
-vi.mock('../../src/ownerOperations/getEmittingSystemSpec.js', () => ({
-  getEmittingSystemSpec: () =>
-    Effect.succeed(
-      makeSystemSpec({
-        system: makeSystem({
-          name: 'settlement',
-          aggregates: { account: { releases: { 1: accountV1, 2: accountV2 } } },
-          services: {
-            dispatcher: { releases: { 1: dispatcherV1 } },
-            reservations: { releases: { 2: reservationsV2 } },
-          },
+vi.mock(
+  '../../../packages/system-worker/src/ownerOperations/getEmittingSystemSpec.js',
+  () => ({
+    getEmittingSystemSpec: () =>
+      Effect.succeed(
+        makeSystemSpec({
+          system: makeSystem({
+            name: 'settlement',
+            aggregates: {
+              account: { releases: { 1: accountV1, 2: accountV2 } },
+            },
+            services: {
+              dispatcher: { releases: { 1: dispatcherV1 } },
+              reservations: { releases: { 2: reservationsV2 } },
+            },
+          }),
         }),
-      }),
-    ),
-}));
+      ),
+  }),
+);
 
 describe('AggregateChain settlement after compaction', () => {
   const declaration = {

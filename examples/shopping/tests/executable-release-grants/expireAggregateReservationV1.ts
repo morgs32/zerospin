@@ -1,13 +1,13 @@
-import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
+import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 
 import {
   reservation,
   reservationV1,
-} from '../../declarations/models/reservationV1.ts';
+} from '../../../../packages/system-worker/tests/declarations/models/reservationV1.ts';
 
-export const expireServiceReservationV1 = makeContract({
-  definition: defineServiceContract('expireReservation'),
+export const expireAggregateReservationV1 = makeContract({
+  definition: defineAggregateContract('expireReservation'),
   version: 1,
   resource: reservation,
   operations: { remove: reservationV1.operations.delete },
