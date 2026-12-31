@@ -2,9 +2,12 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
+import * as Effect from 'effect/Effect';
 
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
+import { readHostedServing } from '../hostedDeployment/hostedDeployment.js';
 import { initializeAggregateSubscriptions } from '../initialize/initializeSelections.js';
+import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { isReleaseRetired } from '../retireRelease/retiredRelease.js';
 import { selectionReadinessKey } from '../selectionReadiness.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
@@ -40,14 +43,46 @@ export const getExecutableOwnerSpec = makeFn(
   // Initialize only that instance, without reopening any existing grant.
   const key = selectionReadinessKey(release, aggregateId);
   if (kv.get(key) === 'ready') return spec;
-  yield* initializeAggregateSubscriptions(spec, {
-    systemId,
-    ...release,
-    aggregateId,
+  const initializationId = () => {
+    const {
+      catalogOrder,
+      servingOrder,
+      activatingAttemptId,
+      servingAttemptId,
+    } = readHostedServing(kv);
+    return JSON.stringify([
+      'first-use',
+      key,
+      readCurrentSystemSpecHash(db),
+      catalogOrder,
+      servingOrder,
+      activatingAttemptId ?? servingAttemptId,
+    ]);
+  };
+  const captured = initializationId();
+  yield* initializeAggregateSubscriptions(
+    spec,
+    {
+      systemId,
+      ...release,
+      aggregateId,
+    },
+    captured,
+  );
+  // Recheck the catalog generation, not only its hash: a replacement can
+  // carry the same declaration while the original owner RPC is outstanding.
+  yield* db.transaction(() => {
+    if (isReleaseRetired(kv, release)) {
+      return Effect.fail(makeZerospinError('owner-release-retired'));
+    }
+    if (
+      initializationId() !== captured ||
+      kv.get(selectionReadinessKey(release)) !== 'ready'
+    ) {
+      return Effect.fail(makeZerospinError('owner-release-not-ready'));
+    }
+    kv.put(key, 'ready');
+    return Effect.void;
   });
-  if (isReleaseRetired(kv, release)) {
-    return yield* makeZerospinError('owner-release-retired');
-  }
-  kv.put(key, 'ready');
   return spec;
 });

@@ -55,6 +55,7 @@ import {
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import {
+  catchupSelectionReadiness,
   resolveAggregateSubscription,
   subscribeAggregateSelection,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
@@ -629,6 +630,7 @@ export class AggregateVersionRepo
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       subscribeAggregateSelection({
         subscription: props,
+        kv: this.ctx.storage.kv,
         getRelease: () => this.#getRelease(),
         readSourceIndex: tx =>
           readAggregateMaterializationHead(tx).aggregateIndex,
@@ -653,7 +655,18 @@ export class AggregateVersionRepo
         getSystemSpec,
       }).pipe(
         Effect.flatMap(declared =>
-          this.#selectionFanout.catchup(declared, callerLifetime),
+          Effect.gen({ self: this }, function* () {
+            const selectedThrough = yield* catchupSelectionReadiness({
+              kv: this.ctx.storage.kv,
+              subscription: props,
+              binding: declared,
+            });
+            return yield* this.#selectionFanout.catchup(
+              declared,
+              callerLifetime,
+              selectedThrough,
+            );
+          }),
         ),
         makeWorkerRpcEnvelope,
       ),

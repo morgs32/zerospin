@@ -116,7 +116,7 @@ export function readPendingHostedSpec(kv: IKv, attemptId: string) {
   return kv.get<IBegin>(pendingHostedAttemptPrefix + attemptId)?.spec;
 }
 
-function readHostedServing(kv: IKv) {
+export function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
 }
 
@@ -405,6 +405,7 @@ export async function hostedDeployment(props: {
     const { activatingAttemptId, ...installed } = readHostedServing(kv);
     if (
       activatingAttemptId !== attemptId ||
+      installed.catalogOrder !== catalogOrder ||
       readCurrentSystemSpecHash(db) !== spec.hash
     ) {
       throw new Error('hosted-deployment-conflict');

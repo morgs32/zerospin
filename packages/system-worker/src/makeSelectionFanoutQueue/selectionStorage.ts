@@ -15,6 +15,7 @@ import * as Schema from 'effect/Schema';
 import {
   selectionBindingColumns,
   selectionBindingShape,
+  subscriptionWhere,
 } from './selectionBindingColumns.js';
 
 export const selectionDbConfig = makeDbConfig({
@@ -83,6 +84,35 @@ export const selectionDbConfig = makeDbConfig({
 });
 
 const { selections, subscriptions, pendingChanges } = selectionDbConfig.schema;
+
+type IReadinessCapture = { kv: SyncKvStorage; initializationId: string };
+
+function readinessBoundKey(
+  binding: ISelectionBinding,
+  initializationId: string,
+) {
+  return (
+    'selection-readiness-bound/' +
+    JSON.stringify([
+      initializationId,
+      ...selectionBindingColumns.map(column => binding[column]),
+    ])
+  );
+}
+
+type IReadinessBound = {
+  materializedThrough: number;
+  selectedThrough: number;
+};
+
+export function readSelectionReadinessBound(
+  binding: ISelectionBinding,
+  capture: IReadinessCapture,
+) {
+  return capture.kv.get<IReadinessBound>(
+    readinessBoundKey(binding, capture.initializationId),
+  );
+}
 
 export const aggregateSelectionBacklogLimit = 64;
 
@@ -153,21 +183,46 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
   binding: ISelectionBinding,
   release: IAnyAggregateRelease | IAnyServiceRelease,
   readSourceIndex: (tx: ITx) => number,
+  capture?: IReadinessCapture,
 ) {
   const subscription = yield* enrollSelection(tx, binding, readSourceIndex);
-  if (!subscription) return;
-  const resources = yield* readEnrolledSelection({
-    db: tx,
-    release,
-    selection: binding,
-  });
-  const baseline = yield* selectionDbConfig.tables.pendingBaselines
-    .encodeRow({ ...subscription, resources })
-    .pipe(
-      mapParseError({
-        code: 'selection-change-encode-failed',
-        prefix: 'Invalid initial selection',
-      }),
-    );
-  tx.insert(selectionDbConfig.schema.pendingBaselines).values(baseline).run();
+  if (subscription) {
+    const resources = yield* readEnrolledSelection({
+      db: tx,
+      release,
+      selection: binding,
+    });
+    const baseline = yield* selectionDbConfig.tables.pendingBaselines
+      .encodeRow({ ...subscription, resources })
+      .pipe(
+        mapParseError({
+          code: 'selection-change-encode-failed',
+          prefix: 'Invalid initial selection',
+        }),
+      );
+    tx.insert(selectionDbConfig.schema.pendingBaselines).values(baseline).run();
+  }
+  if (!capture || readSelectionReadinessBound(binding, capture)) return;
+
+  // Sync KV and SQL share this storage transaction. A lost RPC reply can
+  // neither move the captured bound nor create another enrollment baseline.
+  const row = tx
+    .select({ enrolledAt: subscriptions.enrolledAt, tip: selections.tip })
+    .from(subscriptions)
+    .innerJoin(
+      selections,
+      eq(subscriptions.selectionId, selections.selectionId),
+    )
+    .where(subscriptionWhere(subscriptions, binding))
+    .get();
+  if (!row) return yield* makeZerospinError('selection-binding-mismatch');
+  const materializedThrough = readSourceIndex(tx);
+  const selectedThrough = Math.max(row.enrolledAt, row.tip);
+  if (selectedThrough > materializedThrough) {
+    return yield* makeZerospinError('selection-predecessor-mismatch');
+  }
+  capture.kv.put<IReadinessBound>(
+    readinessBoundKey(binding, capture.initializationId),
+    { materializedThrough, selectedThrough },
+  );
 });
