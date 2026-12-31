@@ -19,7 +19,13 @@ export function findReplayContractVersion(
     const actorVersion = release.actors[command.actorName];
     if (actorVersion === undefined) return null;
     const actor = owner.actorVersions[command.actorName]?.[actorVersion];
-    version = findActorReplayGrant(actor, release.contracts, commandName);
+    if (command.origin === 'initialization') {
+      const initializer = actor?.session?.initialize;
+      if (initializer?.commandName === commandName)
+        version = initializer.contractVersion;
+    } else {
+      version = findActorReplayGrant(actor, release.contracts, commandName);
+    }
   } else {
     version = release.contracts[commandName];
   }

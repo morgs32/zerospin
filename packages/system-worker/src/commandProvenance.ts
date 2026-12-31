@@ -20,6 +20,7 @@ export const commandProvenanceShape = {
   origin: primitives.enum({
     values: [
       'direct',
+      'initialization',
       'session',
       'scheduled',
       'operation',

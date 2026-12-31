@@ -88,6 +88,8 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       code: 'aggregate-guard-failed',
       validateBusinessFailure: failure => validateFailure(contract, failure),
     });
+    // Initialization runs the owner command declared by this Actor, not a browser-selected submission.
+    if (command.origin === 'initialization') return;
     return { actor, identity: { ...identity, aggregateId }, serviceModels };
   },
 );

@@ -183,6 +183,14 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     return this.#pinnedReads.run('getSnapshot', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         this.#enrollment.requireReady().pipe(
+          Effect.andThen(() => {
+            const through = request.initializedThrough;
+            if (through === undefined || through <= this.#materializedIndex())
+              return Effect.void;
+            return Effect.promise(() =>
+              this.actorVersionRepoFanoutSubscriber(this.key).catchup(through),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }),
           Effect.andThen(
             captureServiceSnapshot({
               db: this.db,

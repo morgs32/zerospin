@@ -36,10 +36,6 @@ reach guards or the recorded decision. A fresh original
 rechecks permission outside the write transaction. An interrupted attempt
 must recheck. Recovery after commit uses the saved evaluation.
 
-In `session.initialize` use `executeCommand({ commandName, contractVersion, payload })`
-with an exact owner release `contracts` grant. Check `outcome._tag` and handle
-`outcome.failure` before completing open. Enforce uniqueness inside the creation
-command so concurrent opens can safely provision the same row. Renewal and direct
-commands skip initialization.
+In `session.initialize` declare one versioned `command` and a read-only `payload` callback. Return `undefined` to skip. The declaration grants only fresh authorized initialization; it does not grant a direct call. The connected baseline includes the initializer's own committed position without waiting for descendants.
 
 See the Handbook on [Actors and authorization](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/actors-and-authorization.md).

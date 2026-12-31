@@ -7,13 +7,12 @@ import type {
   IAggregateApiDependencies,
   IBoundAggregateApis,
 } from '../contracts/aggregateApiDependencies.ts';
-import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IContractReadDb } from '../contracts/make/makeContractReadDb.ts';
 import type { IAnyOwnerGuard } from '../contracts/ownerGuards.ts';
 import type {
   IAggregateContracts,
   IAnyContracts,
-  ICommand,
+  IContractRelease,
   IInferContractExecutionRequirements,
   IServiceContracts,
 } from '../contracts/types.ts';
@@ -80,13 +79,12 @@ export type IInitialization<
   MODELS extends IAnyModels,
   IDENTITY extends IIdentityShape,
   CLAIMS,
-> = (
-  props: IPolicyInputs<K, MODELS, IDENTITY, CLAIMS> & {
-    executeCommand(
-      command: Omit<ICommand, 'id'>,
-    ): Effect.Effect<ICommandOutcome, IAnyError>;
-  },
-) => Effect.Effect<void, IAnyError>;
+> = {
+  readonly command: IActorContracts<K>[string];
+  readonly payload: (
+    props: IPolicyInputs<K, MODELS, IDENTITY, CLAIMS>,
+  ) => Effect.Effect<unknown, IAnyError>;
+};
 
 export type IActorRelease<
   K extends 'aggregate' | 'service',
@@ -186,8 +184,11 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly session?:
     | {
         readonly initialize?: {
-          bivarianceHack(props: unknown): Effect.Effect<void, IAnyError>;
-        }['bivarianceHack'];
+          readonly command: IContractRelease;
+          readonly payload: {
+            bivarianceHack(props: unknown): Effect.Effect<unknown, IAnyError>;
+          }['bivarianceHack'];
+        };
       }
     | undefined;
   readonly aggregateApis?: IAggregateApiDependencies;

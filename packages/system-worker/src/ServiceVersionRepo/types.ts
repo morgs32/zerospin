@@ -125,7 +125,15 @@ export interface IServiceVersionRepo {
     serviceSessionLock: IServiceSessionLock;
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;
-  }): Promise<IRpcEnvelope<IServiceSessionLock, IZerospinErrorJson>>;
+  }): Promise<
+    IRpcEnvelope<
+      {
+        serviceSessionLock: IServiceSessionLock;
+        initializedThrough?: number;
+      },
+      IZerospinErrorJson
+    >
+  >;
   readEvaluatedCommand(props: {
     serviceIndex: number;
     command?: IServiceCommandOccurrence;

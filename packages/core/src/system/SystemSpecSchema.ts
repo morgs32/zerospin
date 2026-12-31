@@ -476,6 +476,16 @@ function validateOwner(
         }
       });
       validateGrants(actor.contracts, 'Actor grant', false, actor);
+      const initializer = actor.session?.initialize;
+      if (
+        initializer &&
+        release.contracts[initializer.commandName] !==
+          initializer.contractVersion
+      ) {
+        reject(
+          'Session initializer must match its exact owner release binding',
+        );
+      }
     });
     const validOperations = checkReleaseOperations(
       release,

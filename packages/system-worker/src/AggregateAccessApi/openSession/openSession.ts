@@ -116,6 +116,9 @@ export const openSession = rpcMethod({
       claims: { ...claims, identityBindings: sessionSpec.identityBindings },
       actorVersion,
       aggregateSessionLock: sessionSpec.aggregateSessionLock,
+      ...(sessionSpec.initializedThrough === undefined
+        ? {}
+        : { initializedThrough: sessionSpec.initializedThrough }),
       sessionName,
     };
     return session;

@@ -53,7 +53,17 @@ export function makeActorSpec(
       ? { exposedModels: projectSortedRecord(exposedModels, projectModelSpec) }
       : {}),
     ...(session
-      ? { session: { initialize: session.initialize !== undefined } }
+      ? {
+          session:
+            session.initialize === undefined
+              ? {}
+              : {
+                  initialize: {
+                    commandName: session.initialize.command.commandName,
+                    contractVersion: session.initialize.command.version,
+                  },
+                },
+        }
       : {}),
     ...(authentication && actor.claimsSchema
       ? {

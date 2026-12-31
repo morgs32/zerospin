@@ -55,9 +55,12 @@ export const resolveActorAdmission = Effect.fn('resolveActorAdmission')(
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }
-    const contract = Object.hasOwn(actor.contracts, commandName)
-      ? actor.contracts[commandName]
-      : undefined;
+    const contract =
+      origin === 'initialization'
+        ? actor.session?.initialize?.command
+        : Object.hasOwn(actor.contracts, commandName)
+          ? actor.contracts[commandName]
+          : undefined;
     if (
       contract?.commandName !== commandName ||
       contract.version !== contractVersion ||
@@ -69,7 +72,7 @@ export const resolveActorAdmission = Effect.fn('resolveActorAdmission')(
       actor,
       contract,
       claimsSchema:
-        origin === 'direct'
+        origin !== 'session'
           ? directActorFacts(actor.authentication)
           : actor.claimsSchema,
     };

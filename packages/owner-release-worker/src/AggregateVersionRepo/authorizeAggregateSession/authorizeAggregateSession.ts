@@ -2,25 +2,21 @@ import {
   authorizeActor,
   requireUnexpired,
 } from '@zerospin/core/actor/authorizeActor';
-import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
+import { encodeInitializationFacts } from '@zerospin/core/actor/resolveInitializationCommand';
 import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
-import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import type { ICommand } from '@zerospin/core/contracts/types';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
 import { resolveModels } from '@zerospin/core/models/selectionModels';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { validateAggregateSessionLock } from '@zerospin/system-worker/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock';
 import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateApi';
-import type { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
-import type { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
-import * as Cause from 'effect/Cause';
+import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { pick } from 'es-toolkit';
@@ -110,18 +106,8 @@ export const authorizeAggregateSession = Effect.fn(
   session: Effect.Success<ReturnType<typeof decodeAggregateSession>>;
   systemId: string;
   db: IDb;
-  // Only actual admission backpressure from this framework callback escapes
-  // authored-refusal normalization; an authored error code grants no exemption.
-  executeSystemAggregateCommand(props: {
-    systemId: string;
-    command: typeof DirectSystemAggregateCommandSchema.Type;
-  }): Effect.Effect<
-    ICommandOutcome,
-    unknown,
-    AggregateChains | AggregateVersionRepos
-  >;
 }) {
-  const { session, systemId, db, executeSystemAggregateCommand } = props;
+  const { session, systemId, db } = props;
   const { aggregateId, aggregateRelease, actor, claims, checked } = session;
   const { name: aggregateName, version: aggregateVersion } = aggregateRelease;
   yield* requireUnexpired(claims);
@@ -143,75 +129,65 @@ export const authorizeAggregateSession = Effect.fn(
   yield* requireUnexpired(claims);
   const initialize = actor.session?.initialize;
   if (!initialize) return checked;
-  // Initialization can reenter the same Chain. Never hold an execution permit here.
-  const admissionBackpressure = new Set<unknown>();
-  const executeCommand = Effect.fn('authorization.executeCommand')(function* (
-    requested: Omit<ICommand, 'id'>,
-  ) {
-    const { command, contract } = yield* resolveInitializationCommand({
-      release: aggregateRelease,
-      requested,
-    });
-    const payload = yield* encodePayload(contract, {
-      version: command.contractVersion,
-      payload: command.payload,
-    });
-    return yield* executeSystemAggregateCommand({
-      systemId,
-      command: {
-        ...command,
-        payload,
-        aggregateId,
-        aggregateName,
-        aggregateVersion,
-      },
-    }).pipe(
-      Effect.tapError(error =>
-        Effect.sync(() => {
-          if (
-            typeof error === 'object' &&
-            error !== null &&
-            'code' in error &&
-            error.code === 'aggregate-admission-backlog-full'
-          ) {
-            admissionBackpressure.add(error);
-          }
+  const payload = yield* runAuthoredCallback({
+    code: 'aggregate-authorization-failed',
+    program: provideReleaseLayer(
+      aggregateRelease,
+      Effect.suspend(() =>
+        initialize.payload({
+          aggregateId,
+          identity: claims.identity,
+          claims: claims.claims,
+          db: makeContractReadDb({
+            db,
+            models: actor.db.models,
+            serviceModels: resolveModels(aggregateRelease).serviceModels,
+          }),
         }),
       ),
-    );
+    ),
   });
-  const access = {
-    aggregateId,
-    db: makeContractReadDb({
-      db,
-      models: actor.db.models,
-      serviceModels: resolveModels(aggregateRelease).serviceModels,
+  yield* requireUnexpired(claims);
+  if (payload === undefined) return checked;
+  const encodedClaims = yield* encodeInitializationFacts({
+    actor,
+    facts: claims,
+  });
+  const contract = initialize.command;
+  const encodedPayload = yield* encodePayload(contract, {
+    version: contract.version,
+    payload,
+  });
+  // Chain execution reenters this Repo. The access permit has already been released.
+  const chain = yield* (yield* AggregateChains).getRepo({
+    key: { systemId, aggregateId, aggregateName },
+  });
+  const admitted = yield* Effect.promise(() =>
+    chain.admitInitializationCommand({
+      aggregateId,
+      aggregateName,
+      aggregateVersion,
+      origin: 'initialization',
+      actorName: actor.name,
+      actorVersion: actor.version,
+      claims: encodedClaims,
+      commandName: contract.commandName,
+      contractVersion: contract.version,
+      payload: encodedPayload,
     }),
-    executeCommand,
-  };
-  yield* Effect.suspend(() =>
-    initialize({
-      ...access,
-      identity: claims.identity,
-      claims: claims.claims,
-    }),
-  ).pipe(
-    program => provideReleaseLayer(aggregateRelease, program),
-    Effect.catchCause(cause => {
-      const reason = cause.reasons[0];
-      if (
-        cause.reasons.length === 1 &&
-        reason !== undefined &&
-        Cause.isFailReason(reason) &&
-        admissionBackpressure.has(reason.error)
-      ) {
-        return Effect.failCause(cause);
-      }
-      return runAuthoredCallback({
-        program: Effect.failCause(cause),
-        code: 'aggregate-authorization-failed',
-      });
-    }),
-  );
-  return checked;
+  ).pipe(Effect.flatMap(readRpcEnvelope));
+  const evaluated = yield* Effect.promise(() =>
+    chain.executeCommand({ aggregateIndex: admitted.aggregateIndex }),
+  ).pipe(Effect.flatMap(readRpcEnvelope));
+  if (
+    evaluated.id !== admitted.id ||
+    evaluated.aggregateIndex !== admitted.aggregateIndex ||
+    evaluated.aggregateVersion !== aggregateVersion
+  ) {
+    return yield* makeZerospinError('aggregate-command-identity-mismatch');
+  }
+  if (evaluated.outcome._tag === 'Failure') {
+    return yield* makeZerospinError('aggregate-authorization-failed');
+  }
+  return { ...checked, initializedThrough: evaluated.aggregateIndex };
 }, Effect.scoped);

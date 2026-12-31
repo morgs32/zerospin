@@ -1,4 +1,7 @@
-import type { DirectAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type {
+  DirectAggregateCommandSchema,
+  AggregateInitializationInputSchema,
+} from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -14,7 +17,9 @@ export const admitDirectAggregateCommandTx = makeTx(
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   props: {
-    command: typeof DirectAggregateCommandSchema.Type;
+    command:
+      | typeof DirectAggregateCommandSchema.Type
+      | typeof AggregateInitializationInputSchema.Type;
     key: { systemId: string; aggregateName: string; aggregateId: string };
     systemSpec: ISystemSpec;
   },

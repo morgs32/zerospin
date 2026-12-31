@@ -47,7 +47,11 @@ async function sessionOpenBinding(session: ISession, expiresAt: number | null) {
     ['sign', 'verify'],
   );
   const data = encoder.encode(
-    canonicalSessionIdentity([...binding, expiresAt]),
+    canonicalSessionIdentity([
+      ...binding,
+      expiresAt,
+      session.initializedThrough ?? null,
+    ]),
   );
   return { key, data };
 }
@@ -61,6 +65,9 @@ export async function signSessionOpen(session: ISession) {
   const signature = await crypto.subtle.sign('HMAC', key, data);
   return {
     expiresAt,
+    ...(session.initializedThrough === undefined
+      ? {}
+      : { initializedThrough: session.initializedThrough }),
     signature: btoa(String.fromCharCode(...new Uint8Array(signature))),
   };
 }

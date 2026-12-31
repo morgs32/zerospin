@@ -70,9 +70,15 @@ export const getSnapshot = rpcMethod({
         claims: authResults.claims,
         sessionName: authResults.sessionName,
         nodeId,
+        ...(authResults.initializedThrough === undefined
+          ? {}
+          : { initializedThrough: authResults.initializedThrough }),
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    if (snapshot.aggregateIndex < minimumIndex) {
+    if (
+      snapshot.aggregateIndex <
+      Math.max(minimumIndex, authResults.initializedThrough ?? 0)
+    ) {
       return yield* makeZerospinError('actor-initializing');
     }
     if (nodeId !== null) {

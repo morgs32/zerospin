@@ -116,6 +116,7 @@ export interface IAggregateVersionRepo {
       {
         aggregateSessionLock: IAggregateSessionLock;
         identityBindings: IIdentityBindings;
+        initializedThrough?: number;
       },
       IZerospinErrorJson
     >

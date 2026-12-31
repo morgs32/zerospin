@@ -17,7 +17,7 @@ export const decodeAndValidateActorClaims = makeFn(
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   const schema =
-    command.origin === 'direct'
+    command.origin !== 'session'
       ? actorIdentityClaims(
           actor.authentication.identity,
           actor.authentication.claimsSchema ?? Schema.Struct({}),
@@ -31,7 +31,7 @@ export const decodeAndValidateActorClaims = makeFn(
       prefix: 'Invalid retained actor identity',
     }),
   );
-  if (command.origin === 'direct') {
+  if (command.origin !== 'session') {
     return { ...claims, aggregateId: command.aggregateId };
   }
   if (

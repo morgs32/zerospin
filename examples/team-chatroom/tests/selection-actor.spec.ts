@@ -225,7 +225,7 @@ describe('Team invitation subscription', () => {
       },
     });
     for (const invalid of [
-      { session: { initialize: false } },
+      { session: {} },
       { contracts: { inviteMember: 1 } },
       { selections: {} },
       { exposedModels: {} },

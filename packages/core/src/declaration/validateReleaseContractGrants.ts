@@ -66,6 +66,17 @@ export function validateReleaseContractGrants(
   );
   mapValues(release.actors, (actor, name) => {
     validate(actor.contracts, `Actor ${name}`, 'ordinary', isOrdinaryContract);
+    const initializer = actor.session?.initialize?.command;
+    if (initializer) {
+      validate(
+        { [initializer.commandName]: initializer },
+        `Actor ${name} Session initializer`,
+        'ordinary',
+        contract =>
+          isOrdinaryContract(contract) &&
+          !isSelectionCommand(contract.commandName),
+      );
+    }
     mapValues(actor.historicalContracts, (contract, commandName) => {
       const canonical = inventory[commandName];
       if (canonical && !includesContractVersion(canonical, contract)) {

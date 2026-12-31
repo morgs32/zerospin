@@ -1,4 +1,7 @@
-import type { DirectServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type {
+  DirectServiceCommandSchema,
+  ServiceInitializationInputSchema,
+} from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -15,7 +18,9 @@ export const admitDirectServiceCommandTx = makeTx(
 )(function* (
   tx: ITx<typeof serviceChainDbConfig>,
   props: {
-    command: typeof DirectServiceCommandSchema.Type;
+    command:
+      | typeof DirectServiceCommandSchema.Type
+      | typeof ServiceInitializationInputSchema.Type;
     key: { systemId: string; serviceName: string };
   },
   registered: ISystemSpec,

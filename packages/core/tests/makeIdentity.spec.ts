@@ -8,7 +8,6 @@ import {
   receivingActorFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
 import { makeActor } from '@zerospin/core/actor/makeActor';
-import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
 import { Unrecorded, UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
@@ -208,14 +207,15 @@ describe('makeIdentity', () => {
     contracts: { send },
     authorize: policy,
     exposedModels: {},
-    session: { initialize: policy },
+    session: { initialize: { command: send, payload: policy } },
     guards: { send: policy },
   });
 
   it('inherits authorization, initialization and guards with a model ID identity', () => {
     const next = upgradeActor({ from: protectedMember });
     expect(next.authorize).toBe(policy);
-    expect(next.session.initialize).toBe(policy);
+    expect(next.session.initialize?.command).toBe(send);
+    expect(next.session.initialize?.payload).toBe(policy);
     expect(next.guards.send).toBe(policy);
     const accepts = Schema.is(next.claimsSchema.fields.identity);
     expect(accepts({ chatUserId: 'alice', userId: 'usr_alice' })).toBe(true);
@@ -242,7 +242,7 @@ describe('makeIdentity', () => {
     down: { identity: unknownUserId },
   };
   const authorize = () => Effect.void;
-  const session = { initialize: () => Effect.void };
+  const session = { initialize: { command: send, payload: () => Effect.void } };
   const guards = { send: () => Effect.void };
   it.each([
     {
@@ -600,41 +600,6 @@ describe('makeIdentity', () => {
       }),
     ).toThrow('Reserved Actor name system');
   });
-
-  it.effect('requires an explicit trusted grant for initialization', () =>
-    Effect.gen(function* () {
-      const actorOnly = makeAggregate({
-        definition: { name: 'team' },
-        version: 1,
-        models: messageModels,
-        actors: { member },
-      });
-      const trusted = upgradeAggregate({
-        branchFrom: actorOnly,
-        version: 2,
-        contracts: { send },
-      });
-      const unchanged = upgradeAggregate({ branchFrom: trusted, version: 3 });
-      const requested = {
-        commandName: 'send',
-        contractVersion: 2,
-        payload: { sender: 'initializer', body: 'hello' },
-      };
-      const denied = yield* Effect.flip(
-        resolveInitializationCommand({ release: actorOnly, requested }),
-      );
-      expect(denied.code).toBe('authorization-command-invalid');
-      const resolved = yield* resolveInitializationCommand({
-        release: unchanged,
-        requested,
-      });
-      expect(resolved.command).toEqual({
-        ...requested,
-        origin: 'direct',
-      });
-      expect(resolved.contract).toBe(send);
-    }),
-  );
 
   it('keeps canonical queries when narrowing exposure and accepts literal lists starting with identity', () => {
     const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
@@ -1071,10 +1036,13 @@ describe('makeIdentity', () => {
       db: messageDb,
       exposedModels: messageModels,
       session: {
-        initialize: () =>
-          Effect.sync(() => {
-            initialized = true;
-          }),
+        initialize: {
+          command: post,
+          payload: () =>
+            Effect.sync(() => {
+              initialized = true;
+            }),
+        },
       },
       selections: messageSelections,
       accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),

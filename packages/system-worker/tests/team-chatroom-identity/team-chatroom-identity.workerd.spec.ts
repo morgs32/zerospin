@@ -491,8 +491,11 @@ it('refuses an open under backpressure and creates one welcome across concurrent
   });
 
   // 1 — Backpressure prevents the open from issuing a ticket.
-  const execute = AggregateChain.prototype.executeDirectCommand;
-  using admission = vi.spyOn(AggregateChain.prototype, 'executeDirectCommand');
+  const execute = AggregateChain.prototype.admitInitializationCommand;
+  using admission = vi.spyOn(
+    AggregateChain.prototype,
+    'admitInitializationCommand',
+  );
   admission.mockResolvedValueOnce(
     await Effect.runPromise(
       makeWorkerRpcEnvelope(
@@ -558,7 +561,9 @@ it('refuses an open under backpressure and creates one welcome across concurrent
   const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
   if (result._tag === 'Failure') expect.fail(result.failure.message);
   const welcome = {
-    origin: 'direct',
+    origin: 'initialization',
+    actorName: 'moderator',
+    actorVersion: 1,
     commandName: 'sendMessage',
     outcome: { _tag: 'Success' },
   };
@@ -618,7 +623,9 @@ it('refuses to open when the welcome conflicts with an existing message', async 
   }, 5000);
   expect(command).toMatchObject({
     commandName: 'sendMessage',
-    origin: 'direct',
+    origin: 'initialization',
+    actorName: 'moderator',
+    actorVersion: 1,
     operations: [],
     outcome: {
       _tag: 'Failure',
@@ -1411,13 +1418,13 @@ it('renews moderator access without provisioning again or moving the expired pus
       outcome: { _tag: 'Success' },
     },
   ]);
-  // Duplicate welcomes leave one message row. Count the System commands themselves.
+  // Duplicate welcomes leave one row, so count the initializer commands themselves.
   const provisioning = afterRenewal.filter(
-    row => row.origin === 'direct' && !('actorName' in row),
+    row => row.origin === 'initialization',
   );
   expect(
     provisioning,
-    'System welcome commands after ticket renewal',
+    'Initializer commands after ticket renewal',
   ).toHaveLength(1);
   expect(afterRenewal).toEqual(welcome);
 }, 30000);
@@ -1684,7 +1691,7 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
         return undefined;
       }),
     );
-    using initialize = vi.spyOn(actor.session, 'initialize');
+    using initialize = vi.spyOn(actor.session.initialize!, 'payload');
     const failure = await config.managedRuntime.runPromise(
       decodeAggregateSession({
         aggregateName,
@@ -1697,8 +1704,6 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
             session,
             db,
             systemId,
-            executeSystemAggregateCommand: () =>
-              Effect.die('Unexpected welcome'),
           }),
         ),
         Effect.provideService(System, system),

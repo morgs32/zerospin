@@ -2,11 +2,10 @@ import {
   authorizeActor,
   requireUnexpired,
 } from '@zerospin/core/actor/authorizeActor';
-import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
+import { encodeInitializationFacts } from '@zerospin/core/actor/resolveInitializationCommand';
 import { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import type { ICommand } from '@zerospin/core/contracts/types';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
@@ -15,9 +14,10 @@ import { resolveModels } from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
 import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateApi';
-import { executeDirectServiceCommand } from '@zerospin/system-worker/executeDirectServiceCommand/executeDirectServiceCommand';
+import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { validateServiceSessionLock } from '@zerospin/system-worker/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -184,29 +184,13 @@ export const authorizeServiceSession = Effect.fn(
   const { name: serviceName, version: serviceVersion } = release;
   yield* checkServiceAccess({ subject, db, execution, materialization });
   const initialize = actor.session?.initialize;
-  if (!initialize) return serviceSessionLock;
-  const executeCommand = Effect.fn(
-    'ServiceVersionRepo.initialize.executeCommand',
-  )(function* (requested: Omit<ICommand, 'id'>) {
-    const { command, contract } = yield* resolveInitializationCommand({
-      release,
-      requested,
-    });
-    const payload = yield* encodePayload(contract, {
-      version: command.contractVersion,
-      payload: command.payload,
-    });
-    return yield* executeDirectServiceCommand({
-      systemId,
-      command: { ...command, serviceName, serviceVersion, payload },
-    });
-  });
-  yield* runAuthoredCallback({
+  if (!initialize) return { serviceSessionLock };
+  const payload = yield* runAuthoredCallback({
     code: 'service-initialization-failed',
     program: provideReleaseLayer(
       release,
       Effect.suspend(() =>
-        initialize({
+        initialize.payload({
           identity: facts.identity,
           claims: facts.claims,
           db: makeContractReadDb({
@@ -215,10 +199,50 @@ export const authorizeServiceSession = Effect.fn(
             aggregateModels: resolveModels(release).aggregateModels,
             queryDb: actor.db,
           }),
-          executeCommand,
         }),
       ),
     ),
   });
-  return serviceSessionLock;
+  yield* requireUnexpired(facts);
+  if (payload === undefined) return { serviceSessionLock };
+  const encodedClaims = yield* encodeInitializationFacts({
+    actor,
+    facts: facts,
+  });
+  const contract = initialize.command;
+  const encodedPayload = yield* encodePayload(contract, {
+    version: contract.version,
+    payload,
+  });
+  // Chain execution reenters this Repo. The access permit has already been released.
+  const chain = yield* (yield* ServiceChains).getRepo({
+    key: { systemId, serviceName },
+  });
+  const admitted = yield* Effect.promise(() =>
+    chain.admitInitializationCommand({
+      serviceName,
+      serviceVersion,
+      origin: 'initialization',
+      actorName: actor.name,
+      actorVersion: actor.version,
+      claims: encodedClaims,
+      commandName: contract.commandName,
+      contractVersion: contract.version,
+      payload: encodedPayload,
+    }),
+  ).pipe(Effect.flatMap(readRpcEnvelope));
+  const evaluated = yield* Effect.promise(() =>
+    chain.executeCommand({ serviceIndex: admitted.serviceIndex }),
+  ).pipe(Effect.flatMap(readRpcEnvelope));
+  if (
+    evaluated.id !== admitted.id ||
+    evaluated.serviceIndex !== admitted.serviceIndex ||
+    evaluated.serviceVersion !== serviceVersion
+  ) {
+    return yield* makeZerospinError('service-command-identity-mismatch');
+  }
+  if (evaluated.outcome._tag === 'Failure') {
+    return yield* makeZerospinError('service-initialization-failed');
+  }
+  return { serviceSessionLock, initializedThrough: evaluated.serviceIndex };
 }, Effect.scoped);

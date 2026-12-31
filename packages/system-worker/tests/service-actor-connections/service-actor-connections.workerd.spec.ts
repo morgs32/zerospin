@@ -37,6 +37,7 @@ import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/Servi
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
+import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { genesisDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
@@ -315,22 +316,70 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
     sessionName: secondLock.sessionName,
     serviceSessionLock: secondLock,
   });
-  const ticket = await session.createWebSocketTicket({
-    args: [{ serviceVersion: 2 }],
-    traceContext: null,
-  });
+  const started = Promise.withResolvers<void>();
+  const releaseExecution = Promise.withResolvers<void>();
+  const execute = ServiceChain.prototype.executeCommand;
+  using execution = vi
+    .spyOn(ServiceChain.prototype, 'executeCommand')
+    .mockImplementationOnce(async function (this: ServiceChain, request) {
+      started.resolve();
+      await releaseExecution.promise;
+      return execute.call(this, request);
+    });
+  using descendant = vi
+    .spyOn(ServiceVersionRepo.prototype, 'enqueueInvocation')
+    .mockResolvedValue(
+      await Effect.runPromise(
+        makeWorkerRpcEnvelope(
+          Effect.fail(makeZerospinError('fixture-descendant-paused')),
+        ),
+      ),
+    );
+  let opened = false;
+  const pending = session
+    .createWebSocketTicket({
+      args: [{ serviceVersion: 2 }],
+      traceContext: null,
+    })
+    .then(ticket => {
+      opened = true;
+      return ticket;
+    });
+  try {
+    await runInDurableObject(source, () => started.promise);
+    expect(opened).toBe(false);
+    expect(await readTickets()).toEqual([]);
+  } finally {
+    releaseExecution.resolve();
+  }
+  const ticket = await pending;
   if (ticket.result._tag === 'Failure') {
     expect.fail(
       ticket.result.failure.code + ' ' + ticket.result.failure.message,
     );
   }
+  const snapshot = await session.getSnapshot(snapshotRequest);
+  expect(snapshot.result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      serviceIndex: 1,
+      resources: expect.arrayContaining([
+        expect.objectContaining({ id: 'rsv_selected', expiresAt: 60001 }),
+      ]),
+    },
+  });
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 2 })).result,
+  ).toMatchObject({ _tag: 'Success', success: null });
   expect(
     (await source.getServiceCommand({ serviceIndex: 1 })).result,
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      origin: 'direct',
-      commandName: 'createReservation',
+      origin: 'initialization',
+      actorName: 'capabilityViewer',
+      actorVersion: 2,
+      commandName: 'performReservationWork',
       contractVersion: 1,
     },
   });

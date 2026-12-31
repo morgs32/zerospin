@@ -79,6 +79,8 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       validateBusinessFailure: failure =>
         validateFailure(contract, failure, 'actor'),
     });
+    // The open's snapshot is selected separately from the initializer's owner command.
+    if (command.origin === 'initialization') return;
     return { actor, identity, aggregateModels };
   },
 );

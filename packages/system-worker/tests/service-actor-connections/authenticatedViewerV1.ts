@@ -8,6 +8,7 @@ import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
 import { reservationNoteV1 as reservationNote } from '../service-queries/reservationNoteV1.ts';
 
 const noteQueries = makeQueryDbVersion({ models: { reservationNote } });
@@ -18,24 +19,18 @@ export const authenticatedViewerV1 = makeActor({
   db: noteQueries,
   exposedModels: { reservationNote },
   session: {
-    initialize: props =>
-      Effect.gen(function* () {
-        const { identity, claims, executeCommand } = props;
-        if (claims.role !== 'provision' && claims.role !== 'failed-provision') {
-          return;
-        }
-        const outcome = yield* executeCommand({
-          commandName: 'createReservation',
-          contractVersion: 1,
-          payload: {
+    initialize: {
+      command: createReservationV1,
+      payload: ({ identity, claims }) =>
+        Effect.sync(() => {
+          if (claims.role !== 'provision' && claims.role !== 'failed-provision')
+            return;
+          return {
             reservationId: identity.userId,
             expiresAt: claims.role === 'failed-provision' ? -2 : 60000,
-          },
-        });
-        if (outcome._tag === 'Failure') {
-          return yield* makeZerospinError('reservation-initialization-failed');
-        }
-      }),
+          };
+        }),
+    },
   },
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),

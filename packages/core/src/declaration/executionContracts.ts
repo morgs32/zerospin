@@ -223,6 +223,11 @@ export type IExecutionDeclarations = {
       {
         readonly contracts: IAnyContracts;
         readonly historicalContracts: IAnyContracts;
+        readonly session?:
+          | {
+              readonly initialize?: { readonly command: IContractRelease };
+            }
+          | undefined;
       }
     >
   >;
@@ -265,7 +270,11 @@ export function declaredExecutionContracts(
       throw new Error('A continuation cannot have an external grant');
     }
   });
-  mapValues(actors, actor => Object.assign(current, actor.contracts));
+  mapValues(actors, actor => {
+    Object.assign(current, actor.contracts);
+    const command = actor.session?.initialize?.command;
+    if (command) current[command.commandName] = command;
+  });
   return Object.assign(current, scheduled, contracts);
 }
 

@@ -238,6 +238,14 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     return this.#pinnedReads.run('getSnapshot', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         this.#enrollment.requireReady().pipe(
+          Effect.andThen(() => {
+            const through = requested.initializedThrough;
+            if (through === undefined || through <= this.#materializedIndex())
+              return Effect.void;
+            return Effect.promise(() =>
+              this.actorVersionRepoFanoutSubscriber(this.key).catchup(through),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }),
           Effect.andThen(
             getSnapshot({
               db: this.db,

@@ -83,6 +83,9 @@ export const authorize = rpcMethod({
     }
     yield* requireDevelopmentSystemReady();
     const session = {
+      ...(openProof?.initializedThrough === undefined
+        ? {}
+        : { initializedThrough: openProof.initializedThrough }),
       systemId: getInstanceSystemId(),
       serviceName: access.serviceName,
       serviceVersion: access.serviceVersion,
@@ -116,10 +119,10 @@ export const authorize = rpcMethod({
       yield* requireServiceAccess({ ...access, systemId: session.systemId });
       return session;
     }
-    const admittedLock = yield* authorizeServiceSession(session).pipe(
+    const admission = yield* authorizeServiceSession(session).pipe(
       Effect.mapError(identifyDeniedSession(claims)),
     );
-    return { ...session, serviceSessionLock: admittedLock };
+    return { ...session, ...admission };
   },
   {
     onSuccess: state => new ServiceSessionApi(state),
