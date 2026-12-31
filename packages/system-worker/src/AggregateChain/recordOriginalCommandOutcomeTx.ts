@@ -1,7 +1,7 @@
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import { eq, sql } from 'drizzle-orm';
+import { eq, gt, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -38,7 +38,8 @@ export function recordOriginalCommandOutcomeTx(
   if (
     indices.length !== 1 ||
     decodedEvaluatedCommands.length !== 1 ||
-    command === undefined
+    command === undefined ||
+    command.origin === 'subscription'
   ) {
     throw makeZerospinError('aggregate-original-receipt-invalid');
   }
@@ -66,6 +67,9 @@ export function recordOriginalCommandOutcomeTx(
       throw makeZerospinError('aggregate-original-receipt-identity-mismatch');
     }
     const input = readAdmittedAggregateCommand(row, key);
+    if (input.origin === 'subscription') {
+      throw makeZerospinError('aggregate-original-receipt-identity-mismatch');
+    }
     const {
       outcome: originalOutcome,
       actorAccess: originalAccess,
@@ -136,8 +140,21 @@ export function recordOriginalCommandOutcomeTx(
       })
       .where(eq(commands.aggregateIndex, command.aggregateIndex))
       .run();
+    // Finishing the blocking original releases contiguous subscription
+    // updates to independent replay without calling an original receiver.
+    let through = command.aggregateIndex;
+    const following = tx
+      .select({ index: commands.aggregateIndex, origin: commands.origin })
+      .from(commands)
+      .where(gt(commands.aggregateIndex, through))
+      .orderBy(commands.aggregateIndex)
+      .all();
+    for (const row of following) {
+      if (row.index !== through + 1 || row.origin !== 'subscription') break;
+      through = row.index;
+    }
     tx.update(aggregateChainDbConfig.schema.commandProgress)
-      .set({ finalizedThroughIndex: command.aggregateIndex })
+      .set({ finalizedThroughIndex: through })
       .where(eq(aggregateChainDbConfig.schema.commandProgress.singleton, 1))
       .run();
     // The root log can compact before private delivery. Freeze the complete row

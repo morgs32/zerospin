@@ -54,7 +54,7 @@ export const serviceChainDbConfig = makeDbConfig({
         ...commandProvenanceShape,
         payload: primitives.text(),
         contractVersion: primitives.integer(),
-        serviceVersion: primitives.integer(),
+        serviceVersion: primitives.integer({ nullable: true }),
         serviceIndex: primitives.integer({ primaryKey: true }),
         outcome: primitives.json({
           schema: CommandOutcomeSchema,

@@ -213,7 +213,11 @@ export const readAdmittedExternalContinuation = Effect.fn(
       afterIndex: parentServiceIndex - 1,
       maxIndex: parentServiceIndex,
     })).rows[0]?.row;
-  if (parent?.id !== position.parentCommandId) {
+  if (
+    parent?.id !== position.parentCommandId ||
+    !('serviceVersion' in parent) ||
+    parent.serviceVersion === null
+  ) {
     return yield* makeZerospinError(
       'external-continuation-assignment-mismatch',
     );
@@ -248,10 +252,14 @@ export const readAdmittedExternalContinuation = Effect.fn(
           readPage,
         )
       : readServiceCommandOccurrence(row, key);
+  if (retained.origin !== 'continuation') {
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
+  }
   const { serviceIndex, outcome: _outcome, id, ...retainedCommand } = retained;
   if (
     serviceIndex <= parentServiceIndex ||
-    retainedCommand.origin !== 'continuation' ||
     'declaration' in retainedCommand ||
     position.parentCommandId === id ||
     retainedCommand.serviceVersion !== parent.serviceVersion ||

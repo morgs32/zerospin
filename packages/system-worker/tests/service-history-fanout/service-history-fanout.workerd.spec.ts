@@ -466,7 +466,8 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     ),
   );
   expect((await agent.initialize()).result._tag).toBe('Success');
-  const commands: IEvaluatedServiceCommand[] = [];
+  const commands: Extract<IEvaluatedServiceCommand, { origin: 'direct' }>[] =
+    [];
   let previousDispositionChainHash = genesisDispositionChainHash();
   for (let serviceIndex = 1; serviceIndex <= 129; serviceIndex++) {
     const id = `cmd_history_${String(serviceIndex).padStart(3, '0')}` as const;

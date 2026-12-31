@@ -1,7 +1,10 @@
+import { AdmittedAggregateSubscriptionCommandSchema } from '@zerospin/core/contracts/subscriptionCommand';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { decodeAggregateCommandRow } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { subscriptionInput } from '../commandProvenance.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import type { IAdmittedAggregateCommand } from './types.js';
@@ -14,6 +17,19 @@ export function readAdmittedAggregateCommand(
   const decodedCommandRow = Schema.decodeUnknownSync(
     aggregateChainDbConfig.tables.commands.codec,
   )(row);
+  if (decodedCommandRow.origin === 'subscription') {
+    if (decodedCommandRow.outcome !== null) {
+      throw makeZerospinError('aggregate-admitted-command-invalid');
+    }
+    return Schema.decodeUnknownSync(AdmittedAggregateSubscriptionCommandSchema)(
+      subscriptionInput({
+        ...decodedCommandRow,
+        aggregateName: key.aggregateName,
+        aggregateId: key.aggregateId,
+      }),
+      { onExcessProperty: 'error' },
+    );
+  }
   const command = Effect.runSync(
     decodeAggregateCommandRow({
       ...decodedCommandRow,

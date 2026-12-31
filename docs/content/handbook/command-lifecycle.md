@@ -8,7 +8,7 @@ order: 13
 
 Suppose a player submits a move from a [connected session](/handbook/sessions-and-synchronization). Two players can read the same board and both stage a move. The game’s `AggregateChain` assigns each admitted command a position. The addressed release checks the board in that order. Both players can receive `Admitted` even if the second move fails a guard.
 
-One `AggregateChain` orders commands across releases of **one instance**. One `ServiceChain` orders commands across releases of **one Service**. Each release owns its own resources and evaluations.
+One `AggregateChain` orders commands across releases of **one instance**. One `ServiceChain` orders commands across releases of **one Service**. Each release owns its own resources and evaluations. A command from a Node follows these steps.
 
 | Boundary                 | Aggregate                                               | Service                                               | Durable evidence                                                         |
 | ------------------------ | ------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -50,10 +50,12 @@ position and the Node’s producer checkpoint unchanged.
 | `session`      | Verified Actor facts, Session and Node coordinates, and `pushIndex`                                                                                                |
 | `scheduled`    | The installed Agent’s `agentName`, `agentVersion`, `pushIndex` and scheduled payload                                                                               |
 | `operation`    | The destination command carries the source address, `sourceIndex` and `operationIndex`. The destination release must grant the contract.                           |
-| `subscription` | Verified subscription delivery carries the subscription binding and `sourceIndex`.                                                                                 |
+| `subscription` | A private update carries the publisher name and version, `sourceIndex`, a scoped payload and `admittedAt`.                                                         |
 | `continuation` | The emitting Chain retains `sourceIndex`, `operationIndex` and the frozen input for the private command.                                                           |
 
 Every direct invocation receives a fresh ID. A trusted call requires the exact contract version in the addressed release’s `contracts`. Omitting Actor fields grants no authority. Only verified subscription delivery can admit subscription updates.
+
+For a [subscription update](/handbook/system-runtime#deliver-an-actor-selection), the Chain acknowledges the assignment as soon as it commits. The admitted row has no original release or outcome. Each release evaluates the update in order and publishes its own result, including an empty set of operations for an unrelated subscription.
 
 The emitting Chain assigns each continuation its own `id` and a new `aggregateIndex` or `serviceIndex`. It checks the parent ID during delivery. The child encodes the frozen operation `payload` and `outcome`.
 
@@ -139,7 +141,7 @@ the owner position is 5.
 
 ## Follow a result or a recorded command
 
-An admitted command has `outcome: null` until its Chain records the original
+An admitted command with an original release has `outcome: null` until its Chain records the original
 evaluation. A finalized `outcome` has one of two shapes.
 
 - `{ _tag: 'Success', success, finalizedAt }` includes a successful JSON value, even when that value is `null`.

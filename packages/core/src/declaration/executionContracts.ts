@@ -9,7 +9,6 @@ import {
 import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
 import type { CommandOperationDeclarationSchema } from '../contracts/RecordedCommandSchema.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
-import { isSelectionCommand } from '../models/selectionInput.ts';
 
 import {
   isTrustedCommandName,
@@ -216,7 +215,6 @@ export type IExecutionDeclarations = {
   readonly rebuildFrom?: IExecutionPredecessor | undefined;
   readonly contracts: IAnyContracts;
   readonly scheduled: IAnyContracts;
-  readonly selectionContracts: IAnyContracts;
   readonly endSupport: readonly string[];
   readonly deprecatedContracts: readonly string[];
   readonly actors: Readonly<
@@ -257,8 +255,7 @@ export function findExecutionPredecessor(
 export function declaredExecutionContracts(
   release: IExecutionDeclarations,
 ): IAnyContracts {
-  const { actors, contracts, scheduled, selectionContracts, external } =
-    release;
+  const { actors, contracts, scheduled, external } = release;
   const current: Record<string, IContractRelease> = Object.assign(
     Object.create(null),
     external,
@@ -269,7 +266,7 @@ export function declaredExecutionContracts(
     }
   });
   mapValues(actors, actor => Object.assign(current, actor.contracts));
-  return Object.assign(current, scheduled, contracts, selectionContracts);
+  return Object.assign(current, scheduled, contracts);
 }
 
 /** Resolve operations from an emitting release's current declarations. */
@@ -299,11 +296,8 @@ export function includesContractVersion(
   return false;
 }
 
-function supportsRetirement(name: string, contract: IContractRelease): boolean {
-  return (
-    !isSelectionCommand(name) &&
-    (isOrdinaryContract(contract) || contract.continues !== undefined)
-  );
+function supportsRetirement(contract: IContractRelease): boolean {
+  return isOrdinaryContract(contract) || contract.continues !== undefined;
 }
 
 function endedSupport(release: IExecutionDeclarations, name: string): boolean {
@@ -340,7 +334,7 @@ export function executionContracts(
   }
   for (const name of ended) {
     const contract = previousInventory[name];
-    if (!contract || !supportsRetirement(name, contract)) {
+    if (!contract || !supportsRetirement(contract)) {
       throw new Error(`Cannot end support for unknown replay contract ${name}`);
     }
     if (Object.hasOwn(current, name)) {
@@ -348,7 +342,7 @@ export function executionContracts(
     }
   }
   mapValues(previousInventory, (contract, name) => {
-    if (ended.has(name) || !supportsRetirement(name, contract)) return;
+    if (ended.has(name) || !supportsRetirement(contract)) return;
     const declared = current[name];
     if (declared !== undefined) {
       if (contract.continues !== undefined) {
@@ -432,7 +426,7 @@ export function executionContracts(
   });
   for (const name of deprecated) {
     const contract = inventory[name];
-    if (!contract || !supportsRetirement(name, contract)) {
+    if (!contract || !supportsRetirement(contract)) {
       throw new Error(`Cannot deprecate unsupported replay contract ${name}`);
     }
   }

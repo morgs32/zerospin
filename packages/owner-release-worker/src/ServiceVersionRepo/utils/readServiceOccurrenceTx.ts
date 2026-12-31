@@ -1,4 +1,4 @@
-import { ServiceChainedCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -28,10 +28,17 @@ export const readServiceOccurrenceTx = makeFn(
   if (row.serviceName !== key.serviceName) {
     return yield* makeZerospinError('service-command-owner-mismatch');
   }
-  if (mode === 'original' && row.serviceVersion !== key.serviceVersion) {
+  if (
+    mode === 'original' &&
+    (row.origin === 'subscription' || row.serviceVersion !== key.serviceVersion)
+  ) {
     return yield* makeZerospinError('service-original-version-mismatch');
   }
-  if (mode === 'replay' && row.outcome === null) {
+  if (
+    mode === 'replay' &&
+    row.origin !== 'subscription' &&
+    row.outcome === null
+  ) {
     return yield* makeZerospinError('service-replay-command-pending');
   }
   const materializationHead = readServiceMaterializationHead(tx);
@@ -47,22 +54,27 @@ export const readServiceOccurrenceTx = makeFn(
     });
   }
   const decodedSourceCommand = yield* Schema.decodeUnknownEffect(
-    Schema.toType(ServiceChainedCommandSchema),
-  )({ ...row, dispositionChainHash: null }, { onExcessProperty: 'error' }).pipe(
+    Schema.toType(AdmittedServiceCommandSchema),
+  )(row, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'service-input-invalid',
       prefix: 'Invalid admitted occurrence',
     }),
   );
   const finalizedAt =
-    mode === 'original'
-      ? new Date(yield* Clock.currentTimeMillis)
-      : decodedSourceCommand.outcome?.finalizedAt;
+    decodedSourceCommand.origin === 'subscription'
+      ? decodedSourceCommand.admittedAt
+      : mode === 'original'
+        ? new Date(yield* Clock.currentTimeMillis)
+        : decodedSourceCommand.outcome?.finalizedAt;
   if (finalizedAt === undefined) {
     return yield* makeZerospinError('service-replay-command-pending');
   }
   return {
-    command: { ...decodedSourceCommand, outcome: null },
+    command:
+      decodedSourceCommand.origin === 'subscription'
+        ? decodedSourceCommand
+        : { ...decodedSourceCommand, outcome: null },
     materializationHead,
     finalizedAt,
   };

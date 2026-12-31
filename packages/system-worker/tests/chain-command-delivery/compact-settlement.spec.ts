@@ -1,4 +1,4 @@
-import { expect, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { prepareCommandSettlement } from '@zerospin/core/contracts/buildCommandContinuation';
 import { prepareCommandOperation } from '@zerospin/core/contracts/prepareCommandOperation';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
@@ -423,6 +423,7 @@ describe('ServiceChain settlement after compaction', () => {
         });
         expect(child).not.toHaveProperty('parentCommandId');
         expect(child.id).not.toBe(parent.id);
+        assert(child.origin === 'continuation');
         expect(JSON.parse(child.payload!)).toEqual({
           payload,
           outcome: { _tag: 'AdmissionRefused' },

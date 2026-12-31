@@ -2,7 +2,6 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
-import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import {
   resolveModels,
   visibleModels,
@@ -33,9 +32,9 @@ import { materializeCommandTx as materializeService } from '../../../packages/ow
 import { readPage as readServicePage } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readPage.ts';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx as materializeAggregate } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
-import { encodeSelectionPayload } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
+import { admitAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
@@ -45,7 +44,6 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
 import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
-import { evaluateAggregateSelectionBatch } from './selection/evaluateAggregateSelection.ts';
 import { exposed as profile } from './selection/exposedProfileV1.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
@@ -73,31 +71,26 @@ const { managedRuntime: profiles } = makeConfig({ system });
 afterAll(() => profiles.dispose());
 const runtime = Layer.effectContext(profiles.contextEffect);
 const timestamp = { createdAt: new Date(0), updatedAt: new Date(0) };
-const initial = {
-  origin: 'subscription',
-  sourceIndex: 0,
-  outcome: null,
-} as const;
-
 const replay = {
   mode: 'replay',
   retainedCommand: null,
   commitWithRecovery: identity,
 } as const;
 const initialCommand = {
-  ...initial,
+  origin: 'subscription',
   id: 'cmd_initial',
   contractVersion: 1,
-  outcome: { _tag: 'Success', success: null, finalizedAt: new Date(1) },
+  sourceIndex: 0,
+  commandName: 'startSubscription',
+  admittedAt: new Date(1),
 } as const;
 
 describe('Initial selection replacement across source versions', () => {
-  const isolatedOrganization = { ...organization };
-  const organizationModels: IAnyModels = isolatedOrganization.models;
+  const organizationModels: IAnyModels = organization.models;
   const openOrganization = openHarnessDb(
     makeResourceDbConfig({
       models: organizationModels,
-      subscriptions: isolatedOrganization.subscriptions,
+      subscriptions: organization.subscriptions,
       otherTables: aggregateVersionRepoDbConfig.tables,
     }),
   );
@@ -125,28 +118,21 @@ describe('Initial selection replacement across source versions', () => {
         const result = yield* materializeAggregate(db, {
           ...replay,
           key,
-          aggregateRelease: isolatedOrganization,
+          aggregateRelease: organization,
           row: {
             ...initialCommand,
             aggregateName: key.aggregateName,
             aggregateId: key.aggregateId,
-            aggregateVersion: key.aggregateVersion,
             aggregateIndex: 1,
-            commandName: selectionCommandName(binding.namespace),
-            payload: yield* encodeSelectionPayload(
-              { ...binding, serviceVersion },
-              {
-                _tag: 'Initial',
-                sourceIndex: 0,
-                changes: { upserted: [aliceProfile], deleted: [] },
-              },
-            ),
+            publisherName: binding.serviceName,
+            publisherVersion: serviceVersion,
+            payload: { subscription: binding.actorName, rows: [aliceProfile] },
           },
         });
         const rows = yield* executeQuerySelection({
           db,
-          ...isolatedOrganization,
-          selection: makeQueryDbVersion(isolatedOrganization).findMany(profile),
+          ...organization,
+          selection: makeQueryDbVersion(organization).findMany(profile),
         });
         if (serviceVersion === 1) {
           expect(result?.outcome._tag).toBe('Success');
@@ -154,8 +140,10 @@ describe('Initial selection replacement across source versions', () => {
             { id: 'pro_alice', username: 'alice', ...timestamp },
           ]);
         } else {
-          expect(result?.outcome).toMatchObject({
-            failure: { code: 'aggregate-contract-unsupported' },
+          expect(result?.outcome).toEqual({
+            _tag: 'Success',
+            success: null,
+            finalizedAt: initialCommand.admittedAt,
           });
           expect(result?.operations).toEqual([]);
           expect(rows).toEqual([]);
@@ -164,7 +152,7 @@ describe('Initial selection replacement across source versions', () => {
         Effect.provideService(System, {
           name: system.name,
           aggregates: {
-            organization: { releases: { 1: isolatedOrganization } },
+            organization: { releases: { 1: organization } },
           },
           services: {},
         }),
@@ -189,32 +177,22 @@ describe('Initial selection replacement across source versions', () => {
           const [binding] = getServiceSelectionSubscriptions(spec, key);
           assert.isDefined(binding);
           const previous = release === organization;
+          const row = {
+            ...initialCommand,
+            aggregateName: key.aggregateName,
+            aggregateId: key.aggregateId,
+            id: previous ? 'cmd_first' : 'cmd_second',
+            aggregateIndex: release.version,
+            publisherName: binding.serviceName,
+            publisherVersion: binding.serviceVersion,
+            payload: {
+              subscription: binding.actorName,
+              rows: previous ? [aliceProfile] : [],
+            },
+          } as const;
           const result = yield* materializeAggregate(
             previous ? original : successor,
-            {
-              key,
-              aggregateRelease: release,
-              mode: 'original',
-              commitWithRecovery: identity,
-              row: {
-                ...initial,
-                aggregateName: key.aggregateName,
-                aggregateId: key.aggregateId,
-                aggregateVersion: key.aggregateVersion,
-                id: previous ? 'cmd_first' : 'cmd_second',
-                aggregateIndex: release.version,
-                contractVersion: binding.aggregateVersion,
-                commandName: selectionCommandName(binding.namespace),
-                payload: yield* encodeSelectionPayload(binding, {
-                  _tag: 'Initial',
-                  sourceIndex: 0,
-                  changes: {
-                    upserted: previous ? [aliceProfile] : [],
-                    deleted: [],
-                  },
-                }),
-              },
-            },
+            { ...replay, key, aggregateRelease: release, row },
           );
           assert.isDefined(result);
           expect(result.outcome._tag).toBe('Success');
@@ -233,21 +211,16 @@ describe('Initial selection replacement across source versions', () => {
             ).toMatchObject([{ id: 'pro_alice' }]);
           } else {
             // Organization V1 shares the command history but still reads Users V1.
-            const {
-              dispositionChainHash: _hash,
-              operations: _ops,
-              ...admitted
-            } = result;
             const replayed = yield* materializeAggregate(original, {
               key: { ...key, aggregateVersion: 1 },
               aggregateRelease: organization,
               ...replay,
-              row: admitted,
+              row,
             });
             expect(replayed?.outcome).toMatchObject({
-              _tag: 'Failure',
-              finalizedAt: result.outcome.finalizedAt,
-              failure: { code: 'aggregate-contract-unsupported' },
+              _tag: 'Success',
+              success: null,
+              finalizedAt: row.admittedAt,
             });
             expect(replayed?.operations).toEqual([]);
             expect(
@@ -300,24 +273,23 @@ describe('Initial selection replacement across source versions', () => {
   const blueId = 'inv_3:red:inv_bob';
   const bea = { ...bob, id: blueId, targetUserId: 'bea' } as const;
 
-  const isolatedUsers = { ...usersV1 };
-  const usersModels: IAnyModels = isolatedUsers.models;
+  const usersModels: IAnyModels = usersV1.models;
   const openUsers = openHarnessDb(
     makeResourceDbConfig({
       models: usersModels,
-      subscriptions: isolatedUsers.subscriptions,
+      subscriptions: usersV1.subscriptions,
       otherTables: serviceVersionRepoDbConfig.tables,
     }),
   );
 
-  it.effect.each([1, 2])(
-    'replays an invitation on Users V1 only from its pinned Team Actor (Actor V%i)',
-    actorVersion =>
+  it.effect.each([2, 3])(
+    'replays an invitation on Users V1 only from its pinned Team release (Team V%i)',
+    aggregateVersion =>
       Effect.gen(function* () {
         const source = {
           systemId: repinned.name,
           aggregateName: 'team',
-          aggregateVersion: 2,
+          aggregateVersion,
           aggregateId: 'red',
         };
         const [binding] = getAggregateSelectionSubscriptions(
@@ -334,36 +306,33 @@ describe('Initial selection replacement across source versions', () => {
         const result = yield* materializeService(db, {
           ...replay,
           key,
-          serviceRelease: isolatedUsers,
+          serviceRelease: usersV1,
           row: {
             ...initialCommand,
             serviceName: key.serviceName,
-            serviceVersion: key.serviceVersion,
             serviceIndex: 1,
-            commandName: selectionCommandName(binding.namespace),
-            payload: yield* encodeSelectionPayload(
-              { ...binding, actorVersion },
-              {
-                _tag: 'Initial',
-                sourceIndex: 0,
-                changes: { upserted: [bob], deleted: [] },
-              },
-            ),
+            publisherName: binding.aggregateName,
+            publisherVersion: binding.aggregateVersion,
+            payload: {
+              subscription: binding.actorName,
+              sourceAggregateId: binding.aggregateId,
+              rows: [bob],
+            },
           },
         });
-        const directory = makeQueryDbVersion(isolatedUsers);
+        const directory = makeQueryDbVersion(usersV1);
         const rows = yield* executeQuerySelection({
           db,
-          ...isolatedUsers,
+          ...usersV1,
           selection: directory.findMany(teamInvitationV1),
         });
-        if (actorVersion === 1) {
+        if (aggregateVersion === 2) {
           expect(result?.outcome._tag).toBe('Success');
           expect(rows).toEqual([{ aggregateId: 'red', resource: bob }]);
           expect(
             yield* executeQuerySelection({
               db,
-              ...isolatedUsers,
+              ...usersV1,
               selection: directory.findFirst(teamInvitationV1, {
                 where: whereSource(teamInvitationV1, {
                   aggregateId: 'red',
@@ -373,8 +342,10 @@ describe('Initial selection replacement across source versions', () => {
             }),
           ).toEqual({ aggregateId: 'red', resource: bob });
         } else {
-          expect(result?.outcome).toMatchObject({
-            failure: { code: 'service-contract-unsupported' },
+          expect(result?.outcome).toEqual({
+            _tag: 'Success',
+            success: null,
+            finalizedAt: initialCommand.admittedAt,
           });
           expect(result?.operations).toEqual([]);
           expect(rows).toEqual([]);
@@ -383,7 +354,7 @@ describe('Initial selection replacement across source versions', () => {
         Effect.provideService(System, {
           name: repinned.name,
           aggregates: {},
-          services: { users: { releases: { 1: isolatedUsers } } },
+          services: { users: { releases: { 1: usersV1 } } },
         }),
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
@@ -405,9 +376,8 @@ describe('Initial selection replacement across source versions', () => {
           release: typeof teamV2 | typeof pendingTeamV3;
           aggregateId: string;
           offers: readonly (typeof teamInvitationV1.table.codec.Type)[];
-          execution: ReturnType<typeof selectionExecution>;
         }) {
-          const { release, aggregateId, offers, execution } = props;
+          const { release, aggregateId, offers } = props;
           const source = {
             systemId: key.systemId,
             aggregateName: 'team',
@@ -437,9 +407,8 @@ describe('Initial selection replacement across source versions', () => {
             db: repo,
             recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
             admitAggregateSelection: delivery =>
-              evaluateAggregateSelectionBatch({
+              admitAggregateSelectionBatch({
                 ...chain,
-                executeCommandOutbox: execution.executeCommandOutbox,
                 delivery: { source, ...delivery },
               }).pipe(Effect.provideService(ServiceVersionChains, noHistory)),
           });
@@ -461,9 +430,9 @@ describe('Initial selection replacement across source versions', () => {
             aggregateId,
             release: teamV2,
             offers: [alice, bob],
-            execution: previous,
           });
           yield* queue.deliver(subscriber);
+          yield* previous.executeCommandOutbox.drain();
         }
         const users = yield* openUsers;
         importBranchPage(
@@ -510,15 +479,14 @@ describe('Initial selection replacement across source versions', () => {
           aggregateId: 'red',
           release: pendingTeamV3,
           offers: [alice, bob, cyd],
-          execution,
         });
         const blue = yield* openPublisher({
           aggregateId: 'blue',
           release: pendingTeamV3,
           offers: [alice, bob, bea],
-          execution,
         });
         expect(yield* blue.queue.deliver(blue.subscriber)).toBe(0);
+        yield* execution.executeCommandOutbox.drain();
         const mixed = { red: [alice, bob], blue: [bea, bob] };
         expect(yield* invitations).toEqual(mixed);
         const ambiguous = yield* Effect.exit(
@@ -575,8 +543,9 @@ describe('Initial selection replacement across source versions', () => {
         // 3 — Publication is inside the same transaction as the insert and removal.
         users.run(sql`CREATE TRIGGER interrupt_replacement BEFORE INSERT ON serviceVersionChainOutbox
           BEGIN SELECT RAISE(ABORT, 'interrupt replacement'); END`);
+        expect(yield* red.queue.deliver(red.subscriber)).toBe(0);
         const interrupted = yield* Effect.exit(
-          red.queue.deliver(red.subscriber),
+          execution.executeCommandOutbox.drain(4),
         );
         expect(Exit.findDefect(interrupted)).toMatchObject({
           success: {
@@ -588,8 +557,12 @@ describe('Initial selection replacement across source versions', () => {
         expect(yield* invitations).toEqual(mixed);
         users.run(sql`DROP TRIGGER interrupt_replacement`);
 
-        expect(yield* red.queue.deliver(red.subscriber)).toBe(0);
+        // The publisher can finish delivery while this release is still behind.
         expect(yield* red.queue.deliver(red.subscriber)).toBe(2);
+        expect(yield* invitations).toEqual(mixed);
+        for (const index of [4, 5, 6]) {
+          yield* execution.executeCommandOutbox.drain(index);
+        }
         expect(visible).toEqual([
           mixed,
           { ...mixed, red: [bob, cyd] },

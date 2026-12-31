@@ -10,7 +10,6 @@ import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
-  decodeSelection,
   deferAlarms,
   deferredAlarm,
   evictArmedSource,
@@ -61,9 +60,11 @@ it('recovers each Organization’s own profiles without advancing the other subs
           expect.fail(JSON.stringify(result.failure));
         }
         const command = result.success;
-        return (
-          command && { ...command, payload: decodeSelection(command.payload) }
-        );
+        if (command) {
+          expect(command).not.toHaveProperty('outcome');
+          expect(command).not.toHaveProperty('aggregateVersion');
+        }
+        return command;
       },
     };
   };
@@ -163,30 +164,32 @@ it('recovers each Organization’s own profiles without advancing the other subs
     .toMatchObject({
       id: beaconAssignments[0]!.id,
       aggregateIndex: 1,
-      outcome: succeeded,
-      payload: {
-        binding: beacon.binding,
-        input: {
-          _tag: 'Initial',
-          sourceIndex: 0,
-          changes: { upserted: [], deleted: [] },
-        },
-      },
+      origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: beacon.binding.serviceName,
+      publisherVersion: beacon.binding.serviceVersion,
+      commandName: 'startSubscription',
+      sourceIndex: 0,
+      payload: { subscription: beacon.binding.namespace, rows: [] },
     });
   await expect
     .poll(() => beacon.command(2))
     .toMatchObject({
       id: beaconAssignments[1]!.id,
       aggregateIndex: 2,
-      outcome: succeeded,
+      origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: beacon.binding.serviceName,
+      publisherVersion: beacon.binding.serviceVersion,
+      commandName: 'applySubscriptionDelta',
+      sourceIndex: 41,
       payload: {
-        binding: beacon.binding,
-        input: {
-          _tag: 'Delta',
-          sourceIndex: 41,
-          previousSourceIndex: 0,
-          changes: { upserted: [blair], deleted: [] },
-        },
+        subscription: beacon.binding.namespace,
+        previousSourceIndex: 0,
+        upserted: [blair],
+        deleted: [],
       },
     });
   await expect
@@ -194,30 +197,32 @@ it('recovers each Organization’s own profiles without advancing the other subs
     .toMatchObject({
       id: acmeAssignments[0]!.id,
       aggregateIndex: 1,
-      outcome: succeeded,
-      payload: {
-        binding: acme.binding,
-        input: {
-          _tag: 'Initial',
-          sourceIndex: 0,
-          changes: { upserted: [], deleted: [] },
-        },
-      },
+      origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: acme.binding.serviceName,
+      publisherVersion: acme.binding.serviceVersion,
+      commandName: 'startSubscription',
+      sourceIndex: 0,
+      payload: { subscription: acme.binding.namespace, rows: [] },
     });
   await expect
     .poll(() => acme.command(2))
     .toMatchObject({
       id: acmeAssignments[1]!.id,
       aggregateIndex: 2,
-      outcome: succeeded,
+      origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: acme.binding.serviceName,
+      publisherVersion: acme.binding.serviceVersion,
+      commandName: 'applySubscriptionDelta',
+      sourceIndex: 42,
       payload: {
-        binding: acme.binding,
-        input: {
-          _tag: 'Delta',
-          previousSourceIndex: 0,
-          sourceIndex: 42,
-          changes: { upserted: [alice], deleted: [] },
-        },
+        subscription: acme.binding.namespace,
+        previousSourceIndex: 0,
+        upserted: [alice],
+        deleted: [],
       },
     });
   const first = await acme.command(1);
@@ -271,15 +276,18 @@ it('recovers each Organization’s own profiles without advancing the other subs
     .toMatchObject({
       id: assignments[2]!.id,
       aggregateIndex: 3,
-      outcome: succeeded,
+      origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: acme.binding.serviceName,
+      publisherVersion: acme.binding.serviceVersion,
+      commandName: 'applySubscriptionDelta',
+      sourceIndex: 43,
       payload: {
-        binding: acme.binding,
-        input: {
-          _tag: 'Delta',
-          sourceIndex: 43,
-          previousSourceIndex: 42,
-          changes: { upserted: [amber], deleted: [] },
-        },
+        subscription: acme.binding.namespace,
+        previousSourceIndex: 42,
+        upserted: [amber],
+        deleted: [],
       },
     });
   expect(await acme.profiles()).toMatchObject([amber]);

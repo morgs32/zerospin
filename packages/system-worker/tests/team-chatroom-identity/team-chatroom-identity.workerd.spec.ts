@@ -16,7 +16,7 @@ import { env } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
+import { assert, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 
 import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
 import { getAggregateActorCommandArchive } from '../../src/AggregateActorCommandArchive/getAggregateActorCommandArchive.ts';
@@ -427,6 +427,7 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
     outcome,
     operations: [{ modelName: 'message', resourceId: directInput.messageId }],
   });
+  assert(originals[0] && originals[0].origin === 'direct');
   expect(JSON.parse(originals[0]!.payload!)).toMatchObject({
     senderUserId: 'user_bob',
   });
@@ -1003,7 +1004,9 @@ it('binds Session and direct Team senders and copies only from the verified owne
       return rows;
     }
   }, 5000);
-  const sends = rows.filter(row => row.commandName === 'sendMessage');
+  const sends = rows
+    .filter(row => row.origin !== 'subscription')
+    .filter(row => row.commandName === 'sendMessage');
   expect(sends).toHaveLength(5);
   expect(
     rows.filter(row => row.commandName === 'finishAttachment'),

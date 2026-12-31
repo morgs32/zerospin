@@ -18,7 +18,7 @@ import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
 import type { IServiceCommandOccurrence } from '../types.js';
 
 type ICommandPosition = Pick<
-  IServiceCommandOccurrence,
+  Exclude<IServiceCommandOccurrence, { origin: 'subscription' }>,
   'id' | 'serviceIndex' | 'serviceVersion'
 >;
 

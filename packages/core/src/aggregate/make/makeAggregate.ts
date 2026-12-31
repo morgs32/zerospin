@@ -4,7 +4,6 @@ import { mapValues } from 'es-toolkit';
 
 import { AggregateActorReleaseSchema } from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
-import { defineAggregateContract } from '../../contracts/defineAggregateContract.ts';
 import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
 import {
   isAggregateContractExtension,
@@ -40,7 +39,6 @@ import {
 } from '../../declaration/releaseApi.ts';
 import {
   bindSubscriptions,
-  compileSubscriptionContracts,
   ServiceSubscriptionSchema,
   validateSubscriptionModels,
   type IServiceSubscriptions,
@@ -71,10 +69,6 @@ import {
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
-import {
-  bindServiceSelection,
-  makeSelectionContract,
-} from '../../models/makeSelectionContract.ts';
 import { makeServicePublisherSubscriptionContracts } from '../../models/makeSubscriptionContracts.ts';
 import {
   subscriptionModels,
@@ -442,7 +436,6 @@ function constructAggregate(
     rebuildFrom,
     contracts,
     scheduled,
-    selectionContracts: {},
     endSupport,
     deprecatedContracts,
     actors: declaredActors,
@@ -460,19 +453,6 @@ function constructAggregate(
     models: visible,
     serviceModels: selected,
     context: `Aggregate ${name}@${version}`,
-  });
-  const selectionContracts = compileSubscriptionContracts({
-    sources,
-    modelsByPublisher,
-    previous: branchFrom ?? rebuildFrom,
-    publisher: source => source.service,
-    makeContract: (name, selection): IAggregateContracts[string] =>
-      makeSelectionContract({
-        version,
-        definition: defineAggregateContract(name),
-        selection,
-        bind: bindServiceSelection,
-      }),
   });
   validateContractExtensions(extensions, inventory, visible);
   const externalGrants: IAggregateContracts = Object.assign(
@@ -492,7 +472,6 @@ function constructAggregate(
     models: Object.freeze(models),
     contracts,
     scheduled,
-    selectionContracts,
     endSupport: Object.freeze([...endSupport]),
     deprecatedContracts: Object.freeze([...deprecatedContracts]),
     external: externalGrants,

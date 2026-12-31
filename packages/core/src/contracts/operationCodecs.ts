@@ -231,7 +231,7 @@ function makeCompleteOperationCodec(
     operationName: Schema.Literal(operationName),
     resourceId: makeIdSchema(model),
     body: Schema.toType(body),
-    // Only generated selection writes carry the source columns through batch
+    // Only subscription writes carry the source columns through batch
     // validation. They are consumed by applyOperationTx, never added to history.
     ...(selection
       ? { encodedAttributes: Schema.Record(Schema.String, Schema.Unknown) }
@@ -308,7 +308,7 @@ function validateMoveValues(
   return true;
 }
 
-// The generated command supplies both the decoded attributes and the verified
+// The subscription update supplies both the decoded attributes and the verified
 // publisher columns. Publication and replay only see the portable body.
 export function selectionOperationSchemas<MODEL extends IModel>(
   model: MODEL,

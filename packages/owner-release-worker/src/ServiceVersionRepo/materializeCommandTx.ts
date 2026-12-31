@@ -64,7 +64,9 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
       });
     }
 
-    const denied = row.actorAccess?._tag === 'ActorAccessDenied';
+    const denied =
+      row.origin !== 'subscription' &&
+      row.actorAccess?._tag === 'ActorAccessDenied';
     if (
       mode === 'replay' &&
       denied !== (props.preparedReplayInput?._tag === 'Denied')
@@ -121,7 +123,9 @@ export function materializeCommandTx(
     return Effect.fail(makeZerospinError('session-access-unavailable'));
   }
   const program = props.commitWithRecovery(materialize(db, props));
+  // Private updates use only the retained projection and release-local tables.
   if (
+    props.row.origin === 'subscription' ||
     props.row.actorAccess?._tag === 'ActorAccessDenied' ||
     props.row.payload === null ||
     (props.mode === 'replay' && props.retainedCommand !== null)

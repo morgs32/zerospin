@@ -2,7 +2,7 @@ import {
   DownFactsSchema,
   prepareDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
-import { AdmittedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedServiceOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -36,7 +36,7 @@ export {
 } from './validateServiceReplayOriginal.js';
 
 export const ServiceReplaySourceRequestSchema = Schema.Struct({
-  command: Schema.toType(AdmittedServiceCommandSchema),
+  command: Schema.toType(AdmittedServiceOriginalSchema),
   receivingActorVersion: Schema.NullOr(VersionSchema),
   receivingContractVersion: Schema.NullOr(VersionSchema),
 });

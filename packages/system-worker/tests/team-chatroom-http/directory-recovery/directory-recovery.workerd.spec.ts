@@ -15,7 +15,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Read the same model in Team and its subscribers.
 import { teamInvitationV1 } from '../../../../../examples/team-chatroom/src/zerospin/models/teamInvitationV1.ts';
 import {
-  decodeSelection,
   deferAlarms,
   deferredAlarm,
   evictArmedSource,
@@ -129,9 +128,11 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
           expect.fail(JSON.stringify(result.failure));
         }
         const command = result.success;
-        return (
-          command && { ...command, payload: decodeSelection(command.payload) }
-        );
+        if (command) {
+          expect(command).not.toHaveProperty('outcome');
+          expect(command).not.toHaveProperty('serviceVersion');
+        }
+        return command;
       },
     };
   };
@@ -180,15 +181,17 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     .toMatchObject({
       id: empty[0]!.id,
       serviceIndex: 1,
-      outcome: succeeded,
       origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: users.binding.aggregateName,
+      publisherVersion: users.binding.aggregateVersion,
+      commandName: 'startSubscription',
+      sourceIndex: 0,
       payload: {
-        binding: users.binding,
-        input: {
-          _tag: 'Initial',
-          sourceIndex: 0,
-          changes: { upserted: [], deleted: [] },
-        },
+        subscription: users.binding.namespace,
+        sourceAggregateId: users.binding.aggregateId,
+        rows: [],
       },
     });
 
@@ -272,18 +275,19 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     .poll(() => users.command(2))
     .toMatchObject({
       serviceIndex: 2,
-      outcome: succeeded,
+      origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: users.binding.aggregateName,
+      publisherVersion: users.binding.aggregateVersion,
+      commandName: 'applySubscriptionDelta',
+      sourceIndex: 42,
       payload: {
-        binding: users.binding,
-        input: {
-          _tag: 'Delta',
-          sourceIndex: 42,
-          previousSourceIndex: 0,
-          changes: {
-            upserted: [{ id: 'inv_acme', status: 'pending' }],
-            deleted: [],
-          },
-        },
+        subscription: users.binding.namespace,
+        sourceAggregateId: users.binding.aggregateId,
+        previousSourceIndex: 0,
+        upserted: [{ id: 'inv_acme', status: 'pending' }],
+        deleted: [],
       },
     });
 
@@ -332,19 +336,17 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     .toMatchObject({
       id: firstAssignment[0]!.id,
       serviceIndex: 1,
-      outcome: succeeded,
+      origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: search.binding.aggregateName,
+      publisherVersion: search.binding.aggregateVersion,
+      commandName: 'startSubscription',
+      sourceIndex: 42,
       payload: {
-        binding: search.binding,
-        input: {
-          _tag: 'Initial',
-          sourceIndex: 42,
-          changes: {
-            upserted: [
-              { id: 'inv_acme', status: 'pending', targetUserId: 'user_bob' },
-            ],
-            deleted: [],
-          },
-        },
+        subscription: search.binding.namespace,
+        sourceAggregateId: search.binding.aggregateId,
+        rows: [{ id: 'inv_acme', status: 'pending', targetUserId: 'user_bob' }],
       },
     });
   const first = await search.command(1);
@@ -382,18 +384,19 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     .poll(() => users.command(3))
     .toMatchObject({
       serviceIndex: 3,
-      outcome: succeeded,
+      origin: 'subscription',
+      contractVersion: 1,
+      admittedAt: expect.any(Date),
+      publisherName: users.binding.aggregateName,
+      publisherVersion: users.binding.aggregateVersion,
+      commandName: 'applySubscriptionDelta',
+      sourceIndex: 43,
       payload: {
-        binding: users.binding,
-        input: {
-          _tag: 'Delta',
-          sourceIndex: 43,
-          previousSourceIndex: 42,
-          changes: {
-            upserted: [{ id: 'inv_acme', status: 'revoked' }],
-            deleted: [],
-          },
-        },
+        subscription: users.binding.namespace,
+        sourceAggregateId: users.binding.aggregateId,
+        previousSourceIndex: 42,
+        upserted: [{ id: 'inv_acme', status: 'revoked' }],
+        deleted: [],
       },
     });
   const usersDelta = await users.command(3);
@@ -412,11 +415,13 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     .toMatchObject({
       id: assignments[1]!.id,
       serviceIndex: 2,
-      outcome: succeeded,
-      payload: { binding: search.binding, input: usersDelta!.payload.input },
+      origin: 'subscription',
+      commandName: 'applySubscriptionDelta',
+      sourceIndex: 43,
+      payload: usersDelta!.payload,
     });
   const second = await search.command(2);
-  expect(second!.payload.input).toEqual(usersDelta!.payload.input);
+  expect(second!.payload).toEqual(usersDelta!.payload);
 
   // 5 — Only Search still needs to acknowledge 43. Neither ServiceChain appends again.
   expect(await evictArmedSource(source)).toEqual(armed);

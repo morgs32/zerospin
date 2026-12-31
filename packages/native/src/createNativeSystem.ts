@@ -410,6 +410,10 @@ export function createNativeSystem(system: ISystem) {
       .all();
     for (const stored of admittedRows) {
       const admittedCommand = readAdmittedAggregateCommand(stored, key);
+      // Native Systems have no Service publisher to verify a subscription against.
+      if (admittedCommand.origin === 'subscription') {
+        throw new Error('Native System cannot apply a subscription update');
+      }
       let pending = repo.db
         .select()
         .from(aggregateVersionRepoDbConfig.schema.aggregateVersionChainOutbox)

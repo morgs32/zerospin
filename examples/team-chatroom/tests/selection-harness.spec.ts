@@ -293,41 +293,40 @@ describe('Actor inputs in the System harness', () => {
   );
 
   it.effect.each([
-    { origin: 'subscription', sourceIndex: 0 },
-    { origin: 'direct' },
-  ] as const)(
-    'refuses a caller-supplied $origin import without changing profiles',
-    origin =>
-      Effect.gen(function* () {
-        const { push, systemApi, flush } = yield* makeSystemHarness({
-          system: profileSystem,
-        });
-        const address = {
-          aggregateName: 'organization',
-          aggregateVersion: 1,
-          aggregateId: 'acme',
-        };
-        const db = makeQueryDbVersion(organization);
-        const query = {
+    'startSubscription',
+    'applySubscriptionDelta',
+    'endSubscription',
+  ] as const)('refuses a direct %s without changing profiles', commandName =>
+    Effect.gen(function* () {
+      const { push, systemApi, flush } = yield* makeSystemHarness({
+        system: profileSystem,
+      });
+      const address = {
+        aggregateName: 'organization',
+        aggregateVersion: 1,
+        aggregateId: 'acme',
+      };
+      const db = makeQueryDbVersion(organization);
+      const query = {
+        ...address,
+        query: db.findMany(profile),
+      };
+      yield* systemApi.executeAggregateQuery(query);
+      yield* flush();
+      const refused = yield* Effect.exit(
+        push({
           ...address,
-          query: db.findMany(profile),
-        };
-        yield* systemApi.executeAggregateQuery(query);
-        yield* flush();
-        const refused = yield* Effect.exit(
-          push({
-            ...address,
-            ...origin,
-            id: 'cmd_forged',
-            commandName: 'importSelection_memberProfilePublisher',
-            contractVersion: 1,
-            payload: {},
-          }),
-        );
-        expect(Exit.findErrorOption(refused)).toMatchObject({
-          value: { code: 'system-harness-command-forbidden' },
-        });
-        expect(yield* systemApi.executeAggregateQuery(query)).toEqual([]);
-      }),
+          origin: 'direct',
+          id: 'cmd_forged',
+          commandName,
+          contractVersion: 1,
+          payload: {},
+        }),
+      );
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'system-harness-contract-unregistered' },
+      });
+      expect(yield* systemApi.executeAggregateQuery(query)).toEqual([]);
+    }),
   );
 });

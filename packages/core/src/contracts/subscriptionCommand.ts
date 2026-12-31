@@ -8,7 +8,6 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import {
   AggregatePublisherSubscriptionPayloads,
   hasDistinctSelectionRows,
-  isSelectionCommand,
   SelectionPositionSchema,
   ServicePublisherSubscriptionPayloads,
 } from '../models/selectionInput.ts';
@@ -159,8 +158,9 @@ export function bindSubscriptionCommand<C extends IContractRelease>(
   contract: C,
   scope: ISubscriptionScope,
 ): C {
-  if (scopes.has(contract))
+  if (scopes.has(contract)) {
     throw new Error('Subscription contract already bound');
+  }
   scopes.set(contract, Object.freeze({ ...scope }));
   return contract;
 }
@@ -172,13 +172,7 @@ export function usesPrivateSubscriptionEnvelope(
     typeof command === 'object' &&
     command !== null &&
     'origin' in command &&
-    command.origin === 'subscription' &&
-    // Hosted Chains still execute generated selection contracts via their payload codecs.
-    !(
-      'commandName' in command &&
-      typeof command.commandName === 'string' &&
-      isSelectionCommand(command.commandName)
-    )
+    command.origin === 'subscription'
   );
 }
 

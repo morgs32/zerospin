@@ -248,8 +248,7 @@ export function makeSystemHarness(
         );
         if (
           command.origin === 'continuation' ||
-          command.origin === 'operation' ||
-          command.origin === 'subscription'
+          command.origin === 'operation'
         ) {
           return yield* makeZerospinError('system-harness-command-forbidden');
         }

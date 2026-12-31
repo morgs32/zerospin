@@ -1,5 +1,5 @@
 import { receivingActorFacts } from '@zerospin/core/actor/adaptActorFacts';
-import type { ServiceChainedCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { AdmittedServiceOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import {
   isNonExternalContract,
@@ -20,8 +20,8 @@ import {
   usesReleaseGrant,
 } from '@zerospin/system-worker/ownerOperations/findOriginalSystemContract';
 import {
-  type IPreparedServiceReplayInput,
   validateServiceReplayActor,
+  type IPreparedServiceReplayInput,
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { decodeAndValidateActorClaims } from '@zerospin/system-worker/ServiceVersionRepo/utils/decodeAndValidateActorClaims';
 import { findServiceExecutionContract } from '@zerospin/system-worker/ServiceVersionRepo/utils/findServiceExecutionContract';
@@ -32,7 +32,7 @@ import { resolveSupportedServiceContract } from './resolveSupportedServiceContra
 export const resolveServiceExecution = makeFn(
   'ServiceVersionRepo.resolveServiceExecution',
 )(function* (
-  command: typeof ServiceChainedCommandSchema.Type,
+  command: typeof AdmittedServiceOriginalSchema.Type,
   executionRelease: IAnyServiceRelease,
   preparedReplayInput?: IPreparedServiceReplayInput,
   originalActorClaims?: Readonly<Record<string, unknown>>,
@@ -154,7 +154,7 @@ export const resolveServiceExecution = makeFn(
 
 /** Resolve a pinned original using the receiving release's declarations. */
 function* resolvePreparedServiceReplay(props: {
-  command: typeof ServiceChainedCommandSchema.Type;
+  command: typeof AdmittedServiceOriginalSchema.Type;
   executionContract: ReturnType<typeof findServiceExecutionContract>;
   receivingActor: IAnyServiceRelease['actors'][string] | undefined;
   originalAccess: Readonly<Record<string, unknown>> | undefined;

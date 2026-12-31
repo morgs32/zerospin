@@ -32,7 +32,9 @@ export const validateCommandIdentity = Effect.fn(
     }));
   if (
     input === null ||
-    (admittedCommand === undefined && input.outcome === null) ||
+    (admittedCommand === undefined &&
+      input.origin !== 'subscription' &&
+      input.outcome === null) ||
     input.aggregateIndex !== retained.aggregateIndex ||
     input.aggregateName !== key.aggregateName ||
     input.aggregateId !== key.aggregateId
@@ -45,23 +47,21 @@ export const validateCommandIdentity = Effect.fn(
     Schema.toType(AdmittedAggregateCommandSchema),
     { onExcessProperty: 'error' },
   );
-  const {
-    outcome: originalOutcome,
-    actorAccess: originalAccess,
-    ...original
-  } = yield* decode(input).pipe(
+  const originalRow = yield* decode(input).pipe(
     mapParseError({
       code: 'aggregate-command-identity-invalid',
       prefix: 'Invalid admitted command',
     }),
   );
-  const {
-    outcome: deliveredOutcome,
-    actorAccess: deliveredAccess,
-    ...delivered
-  } = yield* decode(
+  const deliveredRow = yield* decode(
     'operations' in retained && 'dispositionChainHash' in retained
-      ? Struct.omit(retained, ['operations', 'dispositionChainHash'])
+      ? retained.origin === 'subscription'
+        ? Struct.omit(retained, [
+            'operations',
+            'dispositionChainHash',
+            'outcome',
+          ])
+        : Struct.omit(retained, ['operations', 'dispositionChainHash'])
       : retained,
   ).pipe(
     mapParseError({
@@ -69,6 +69,25 @@ export const validateCommandIdentity = Effect.fn(
       prefix: 'Invalid delivered command',
     }),
   );
+  if (
+    originalRow.origin === 'subscription' ||
+    deliveredRow.origin === 'subscription'
+  ) {
+    if (!isEqual(originalRow, deliveredRow)) {
+      return yield* makeZerospinError('aggregate-command-identity-mismatch');
+    }
+    return input;
+  }
+  const {
+    outcome: originalOutcome,
+    actorAccess: originalAccess,
+    ...original
+  } = originalRow;
+  const {
+    outcome: deliveredOutcome,
+    actorAccess: deliveredAccess,
+    ...delivered
+  } = deliveredRow;
   if (!isEqual(original, delivered)) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }

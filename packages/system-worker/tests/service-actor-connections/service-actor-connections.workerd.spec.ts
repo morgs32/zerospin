@@ -1614,7 +1614,11 @@ it('retains original Service submissions after compaction across sparse owner po
     [1, 1, 1, success, 'Success'],
   ] as const) {
     const { result } = await source.getServiceCommand({ serviceIndex });
-    if (result._tag === 'Failure' || !result.success?.outcome) {
+    if (
+      result._tag === 'Failure' ||
+      result.success?.origin === 'subscription' ||
+      !result.success?.outcome
+    ) {
       expect.fail('Missing original outcome');
     }
     const { id, outcome } = result.success;

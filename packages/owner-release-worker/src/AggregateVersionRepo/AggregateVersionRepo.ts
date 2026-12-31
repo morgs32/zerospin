@@ -484,7 +484,8 @@ export class AggregateVersionRepo
         );
         if (
           request.command &&
-          (request.command.aggregateIndex !== request.aggregateIndex ||
+          (request.command.origin === 'subscription' ||
+            request.command.aggregateIndex !== request.aggregateIndex ||
             request.command.aggregateVersion !== this.key.aggregateVersion ||
             request.command.outcome === null)
         ) {

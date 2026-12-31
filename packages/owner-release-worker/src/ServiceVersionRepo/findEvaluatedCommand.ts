@@ -69,11 +69,13 @@ export const findEvaluatedCommand = Effect.fn(
   if (evaluatedCommand.serviceIndex !== serviceIndex) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }
-  yield* validateServiceReplayDecision(evaluatedCommand).pipe(
-    Effect.mapError(() =>
-      makeZerospinError('service-evaluated-command-invalid'),
-    ),
-  );
+  if (evaluatedCommand.origin !== 'subscription') {
+    yield* validateServiceReplayDecision(evaluatedCommand).pipe(
+      Effect.mapError(() =>
+        makeZerospinError('service-evaluated-command-invalid'),
+      ),
+    );
+  }
   if (
     evaluatedCommand.outcome._tag === 'Failure' &&
     evaluatedCommand.operations.length !== 0

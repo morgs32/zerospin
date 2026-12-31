@@ -29,7 +29,7 @@ import { asc, getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
 
 import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
@@ -307,13 +307,15 @@ it('keeps Actor and trusted direct Aggregate grants distinct with fresh IDs and 
   expect(ids.size).toBe(2);
 
   const admission = await chain.admitDirectCommand({ command: trusted });
-  if (admission.result._tag === 'Failure')
+  if (admission.result._tag === 'Failure') {
     expect.fail(admission.result.failure.message);
+  }
   const trustedId = admission.result.success.id;
   expect(ids.has(trustedId)).toBe(false);
   const retained = await chain.getAggregateCommand({ aggregateIndex: 3 });
-  if (retained.result._tag === 'Failure')
+  if (retained.result._tag === 'Failure') {
     expect.fail(retained.result.failure.message);
+  }
   expect(retained.result.success).toMatchObject({
     ...trusted,
     id: trustedId,
@@ -838,6 +840,7 @@ it.each([
     const commandId = continuation.success.id;
     expect(commandId).not.toBe(retained.parentCommandId);
     expect(continuation.success).not.toHaveProperty('parentCommandId');
+    assert(continuation.success.origin === 'continuation');
     expect(JSON.parse(continuation.success.payload!)).toEqual({
       payload: { reservationId, expiresAt },
       outcome: JSON.parse(JSON.stringify(recorded)),
@@ -1039,6 +1042,7 @@ it('settles a hosted receiver admission refusal with one private Aggregate conti
       },
     ],
   });
+  assert(child.success.origin === 'continuation');
   expect(JSON.parse(child.success.payload!)).toEqual({
     payload,
     outcome: { _tag: 'AdmissionRefused' },
@@ -1144,6 +1148,7 @@ it('settles a hosted receiver admission refusal with one private Service continu
       },
     ],
   });
+  assert(child.success.origin === 'continuation');
   expect(JSON.parse(child.success.payload!)).toEqual({
     payload,
     outcome: { _tag: 'AdmissionRefused' },
@@ -1472,6 +1477,7 @@ it.each([
     }
     expect(original.success.id).toBe(assignment);
     expect(child.success.id).not.toBe(assignment);
+    assert(child.success.origin === 'continuation');
     expect(JSON.parse(child.success.payload!)).toEqual({
       payload,
       outcome: Schema.encodeSync(CommandOutcomeSchema)(
@@ -1587,6 +1593,7 @@ it('recovers an Aggregate assignment after an undeclared failure and retains the
     id: assignment,
     outcome: { _tag: 'Success', success: null },
   });
+  assert(child.success.origin === 'continuation');
   expect(JSON.parse(child.success.payload!)).toEqual({
     payload: { reservationId, expiresAt: 60_000 },
     outcome: Schema.encodeSync(CommandOutcomeSchema)(original.success.outcome),
@@ -2425,6 +2432,7 @@ it('retains a retryable Shopping batch after a definitive placement admission re
   }
   const failureId = continuation.success.id;
   expect(failureId).not.toBe(checkout.success.id);
+  assert(continuation.success.origin === 'continuation');
   expect(JSON.parse(continuation.success.payload!)).toEqual({
     payload: {
       userId: session.aggregateId,
@@ -2779,6 +2787,7 @@ it('settles an Aggregate operation after an exact refusal and retries a rolled b
       operationKey: 'reserve',
     },
   });
+  assert(child.success.origin === 'continuation');
   expect(JSON.parse(child.success.payload!)).toEqual({
     payload: { reservationId: 'rsv_admission_handler', expiresAt: 60_000 },
     outcome: { _tag: 'AdmissionRefused' },
@@ -2890,6 +2899,7 @@ it('admits one Service continuation after an exact pre-admission refusal and app
     commandName: 'completeExtendedReservation',
     outcome: { _tag: 'Success', success: null },
   });
+  assert(child.success.origin === 'continuation');
   expect(JSON.parse(child.success.payload!)).toEqual({
     payload: { reservationId: 'rsv_refused', expiresAt: 60_000 },
     outcome: { _tag: 'AdmissionRefused' },
@@ -3143,6 +3153,7 @@ it.each([
     if (original._tag !== 'Success') expect.fail('Missing original evaluation');
     expect(original.success.id).toBe(assignment.success.id);
     expect(child.success.id).not.toBe(original.success.id);
+    assert(child.success.origin === 'continuation');
     expect(JSON.parse(child.success.payload!)).toEqual({
       payload: { reservationId: 'rsv_first', expiresAt: -2 },
       outcome: Schema.encodeSync(CommandOutcomeSchema)(
@@ -3348,6 +3359,8 @@ it.each(dispatchers)(
     ) {
       expect.fail('Expected both admitted commands in published history');
     }
+    assert(serviceCommand.success.origin !== 'subscription');
+    assert(aggregateCommand.success.origin !== 'subscription');
     expect(serviceCommand.success.outcome).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'reservation-create-refused' },

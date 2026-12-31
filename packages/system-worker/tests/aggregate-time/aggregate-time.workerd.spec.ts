@@ -252,7 +252,7 @@ testSystem(
     const [committed] = await Effect.runPromise(
       readRpcEnvelope(await originalRepo.deliverCommands([admitted])),
     );
-    assert(committed);
+    assert(committed?.origin === 'direct');
     expect(head).toMatchObject([
       { aggregateIndex, dispositionChainHash: committed.dispositionChainHash },
     ]);
@@ -294,6 +294,7 @@ testSystem(
     const replayed = await Effect.runPromise(
       readRpcEnvelope(await receivingRepo.readEvaluatedCommand(position)),
     );
+    assert(replayed.origin === 'direct');
     expect(replayed).toMatchObject({
       ...pending,
       outcome: {
@@ -328,6 +329,7 @@ testSystem(
     const rebuilt = await Effect.runPromise(
       readRpcEnvelope(await rebuiltRepo.readEvaluatedCommand(position)),
     );
+    assert(rebuilt.origin === 'direct');
     expect(rebuilt).toMatchObject({
       ...pending,
       outcome: {

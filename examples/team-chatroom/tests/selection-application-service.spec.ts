@@ -23,6 +23,7 @@ import {
   makeServiceAgentRelease,
   makeSystem,
   makeSystemSpec,
+  upgradeService,
 } from '@zerospin/sdk/server';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -36,7 +37,10 @@ import { materializeCommandTx } from '../../../packages/owner-release-worker/src
 import { readPage } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readPage.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
-import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
+import {
+  admitAggregateSelection,
+  admitAggregateSelectionBatch,
+} from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { admitDirectServiceCommandTx } from '../../../packages/system-worker/src/ServiceChain/admitDirectServiceCommandTx.ts';
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
@@ -208,7 +212,9 @@ describe('Users directory history', () => {
           const result = yield* materializeCommandTx(original, {
             row,
             key: current,
-            mode: 'original',
+            ...(row.origin === 'subscription'
+              ? { mode: 'replay' as const, retainedCommand: null }
+              : { mode: 'original' as const }),
             commitWithRecovery: identity,
             serviceRelease: directoryUsers,
           });
@@ -251,12 +257,11 @@ describe('Users directory history', () => {
               }),
             ).toEqual({ id: 'inv_bob' });
           } else {
-            const {
-              operations: _operations,
-              dispositionChainHash: _hash,
-              ...admittedCommand
-            } = result;
-            executed.push(admittedCommand);
+            executed.push(
+              row.origin === 'subscription'
+                ? row
+                : { ...row, outcome: result.outcome },
+            );
           }
         }
         expect(
@@ -276,6 +281,7 @@ describe('Users directory history', () => {
           });
           assert.isDefined(replayed);
           if (row.serviceIndex === 2) {
+            assert(row.origin !== 'subscription');
             expect(row.outcome).toEqual({
               _tag: 'Success',
               success: 'pending',
@@ -407,7 +413,7 @@ describe('Users directory history', () => {
 
         // The sender can lose the entire reply after both applications commit.
         expect(
-          yield* evaluateAggregateSelectionBatch({ ...request, delivery }),
+          yield* admitAggregateSelectionBatch({ ...request, delivery }),
         ).toEqual(assignments);
         expect(visible).toEqual([
           [],
@@ -565,6 +571,38 @@ describe('Users directory history', () => {
         .from(serviceChainDbConfig.schema.commands)
         .get();
       assert.isDefined(admitted);
+
+      // An update from a different publisher release consumes its position
+      // even when the application's own services cannot start.
+      const privateRow = readServiceCommandOccurrence(admitted, key);
+      assert(privateRow.origin === 'subscription');
+      const independent = yield* openUsers;
+      const ignored = yield* materializeCommandTx(independent, {
+        key: { ...key, serviceVersion: 2 },
+        serviceRelease: upgradeService({
+          branchFrom: directoryUsers,
+          version: 2,
+          layer: Layer.effectDiscard(
+            Effect.die('Authored Layer acquired for subscription'),
+          ),
+        }),
+        mode: 'replay',
+        retainedCommand: null,
+        commitWithRecovery: identity,
+        row: { ...privateRow, publisherVersion: 1 },
+      });
+      expect(ignored).toMatchObject({
+        serviceIndex: 1,
+        operations: [],
+        outcome: { _tag: 'Success' },
+      });
+      expect(
+        independent
+          .select()
+          .from(serviceVersionRepoDbConfig.schema.materializationHead)
+          .get(),
+      ).toMatchObject({ serviceIndex: 1 });
+
       const users = yield* openUsers;
       users.run(sql`CREATE TRIGGER refuse_membership_after_invitation BEFORE INSERT ON membership
         WHEN EXISTS (SELECT 1 FROM teamInvitation)
@@ -572,7 +610,8 @@ describe('Users directory history', () => {
       const result = yield* materializeCommandTx(users, {
         key: current,
         serviceRelease: directoryUsers,
-        mode: 'original',
+        mode: 'replay',
+        retainedCommand: null,
         commitWithRecovery: identity,
         row: readServiceCommandOccurrence(admitted, key),
       }).pipe(Effect.exit);

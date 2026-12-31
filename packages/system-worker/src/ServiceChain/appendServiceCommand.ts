@@ -1,5 +1,6 @@
 import type { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
+import type { IServiceSubscriptionCommand } from '@zerospin/core/contracts/subscriptionCommand';
 import type { ICommandAdmissionInput } from '@zerospin/core/contracts/types';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -12,7 +13,9 @@ import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 /** Allocate and insert the next immutable source position in the admission transaction. */
 export const appendServiceCommand = Effect.fn(function* (
   tx: ITx<typeof serviceChainDbConfig>,
-  command: ICommandAdmissionInput<typeof EncodedServiceCommandSchema.Type>,
+  command:
+    | ICommandAdmissionInput<typeof EncodedServiceCommandSchema.Type>
+    | (IServiceSubscriptionCommand & { serviceName: string }),
 ) {
   const { admissionPosition, finalizedPosition } = serviceChainDbConfig.schema;
   const progress = tx.select().from(admissionPosition).get();
@@ -29,12 +32,12 @@ export const appendServiceCommand = Effect.fn(function* (
   if (!Number.isSafeInteger(serviceIndex)) {
     return yield* makeZerospinError('service-input-index-exhausted');
   }
-  const lastUuidV7 = nextCommandUuidV7(
-    progress?.lastUuidV7 ?? null,
-    Date.now(),
-  );
+  const now = Date.now();
+  const lastUuidV7 = nextCommandUuidV7(progress?.lastUuidV7 ?? null, now);
   const admittedCommand = {
-    ...command,
+    ...(command.origin === 'subscription'
+      ? { ...command, admittedAt: new Date(now) }
+      : command),
     id: `cmd_${command.serviceName}_${lastUuidV7}` as const,
     serviceIndex,
   };
@@ -42,6 +45,14 @@ export const appendServiceCommand = Effect.fn(function* (
   const row = yield* serviceChainDbConfig.tables.commands.encodeRow({
     ...input,
     ...encodeCommandProvenance(admittedCommand),
+    serviceVersion:
+      admittedCommand.origin === 'subscription'
+        ? null
+        : admittedCommand.serviceVersion,
+    payload:
+      admittedCommand.origin === 'subscription'
+        ? JSON.stringify(admittedCommand.payload)
+        : admittedCommand.payload,
     outcome: null,
   });
   tx.insert(serviceChainDbConfig.schema.commands).values(row).run();
@@ -52,5 +63,22 @@ export const appendServiceCommand = Effect.fn(function* (
       set: { lastIndex: serviceIndex, lastUuidV7 },
     })
     .run();
+  if (
+    command.origin === 'subscription' &&
+    (tx.select().from(finalizedPosition).get()?.lastIndex ?? 0) + 1 ===
+      serviceIndex
+  ) {
+    tx.insert(finalizedPosition)
+      .values({
+        singleton: 1,
+        lastIndex: serviceIndex,
+        compactedThroughIndex: 0,
+      })
+      .onConflictDoUpdate({
+        target: finalizedPosition.singleton,
+        set: { lastIndex: serviceIndex },
+      })
+      .run();
+  }
   return admittedCommand;
 });

@@ -1,4 +1,4 @@
-import { it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
@@ -1718,7 +1718,8 @@ describeSystem?.('Native typed SystemApi', () => {
       claims: facts,
       outcome,
     });
-    expect(JSON.parse(admitted!.payload!)).toEqual({
+    assert(admitted && admitted.origin === 'direct');
+    expect(JSON.parse(admitted.payload!)).toEqual({
       ...payload,
       bookedBy: 'alice',
     });
@@ -1809,6 +1810,8 @@ describeSystem?.('Native typed SystemApi', () => {
     const second = await Effect.runPromise(
       readRpcEnvelope(await chain.getServiceCommand({ serviceIndex: 2 })),
     );
+    assert(first && first.origin !== 'subscription');
+    assert(second && second.origin !== 'subscription');
     expect(first?.outcome?._tag).toBe('Success');
     expect(second?.outcome).toEqual(result);
     expect(second!.id > first!.id).toBe(true);
@@ -3627,8 +3630,9 @@ aggregateTest(
       const parent = await chain.executeCommand({
         aggregateIndex: child.success.sourceIndex,
       });
-      if (parent.result._tag !== 'Success')
+      if (parent.result._tag !== 'Success') {
         expect.fail('Missing original parent');
+      }
       const position = {
         parentCommandId: parent.result.success.id,
         operationIndex: child.success.operationIndex,

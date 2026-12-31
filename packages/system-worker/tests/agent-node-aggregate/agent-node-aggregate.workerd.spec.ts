@@ -14,7 +14,15 @@ import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { aggregateAgentRepoMigratableDORepoConfig as repoConfig } from '../../src/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.ts';
@@ -289,7 +297,10 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   const rows = await Promise.all([1, 2, 3, 4, 5].map(commandAt));
 
   expect(
-    rows.map(row => [row?.aggregateVersion, row?.origin, row?.commandName]),
+    rows.map(row => {
+      assert(row && row.origin !== 'subscription');
+      return [row.aggregateVersion, row.origin, row.commandName];
+    }),
   ).toEqual([
     [1, 'operation', 'changeAggregateReservation'],
     [2, 'session', 'receiveCommand'],

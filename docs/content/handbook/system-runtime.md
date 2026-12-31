@@ -103,7 +103,13 @@ and clears only the pending request it covered. See
 
 [Users subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). In the [other direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), each Organization subscribes to the profiles Users selects for its ID. The source VersionRepo tracks each selection by Actor name, Actor version and Aggregate ID. In both directions the source VersionRepo and the consuming Chain check the binding against their addresses and the accepted declaration. The binding identifies the System, both releases, the Aggregate instance and the publishing Actor by name and version. The subscription key is the Actor name.
 
-Both directions keep the publisher’s `createdAt` and `updatedAt` on each selected row. A change to a timestamp alone is enough to update that row. The generated System command records these values in its model operations so replay and Actor and Agent projections use the same times.
+Each subscription declares three private version-1 contracts. Only framework delivery can issue them. Each payload identifies the subscription by Actor name. When an Aggregate publishes, the payload also identifies the source instance with `sourceAggregateId`.
+
+- `startSubscription` replaces the selected rows for this source with the snapshot in `rows`.
+- `applySubscriptionDelta` links to `previousSourceIndex` and applies `upserted` and `deleted` together.
+- `endSubscription` removes the rows for this source.
+
+Both directions keep the publisher’s `createdAt` and `updatedAt` on each selected row. A timestamp change alone updates that row. Replay and Actor and Agent projections use the same times.
 
 SystemRepo opens the required owners and enrolls existing instances during initialization. When AggregateChain registers a new instance, `SystemRepo.registerAggregate` records pending enrollments for both directions in the registration transaction. Its alarm calls the source VersionRepos once AggregateChain can accept callbacks. Each source arms its own alarm before committing enrollment. Repeating enrollment preserves the original position and any acknowledgement.
 
@@ -112,7 +118,7 @@ SystemRepo opens the required owners and enrolls existing instances during initi
 1. **Capture the baseline.** `AggregateVersionRepo.subscribeSelection` saves all resources selected by `invitationPublisher@1` and the materialization position (`enrolledAt`) in one transaction per new subscription. Even a dormant Team supplies its existing rows, including inherited branch resources. The first send contains only this baseline. Retries use the same rows and position, even if Team has since committed more invitations.
 2. **Record each change.** During execution or first evaluation on replay, `captureSelectionChanges` compares each enrolled selection before and after all writes, including extensions. A related model can change which rows match. The transaction commits the model writes, materialization progress, new selection tip and one immutable delta per changed selection. Each delta contains every selected upsert and removal across models. Deleting a row and filtering it out have the same effect. Restoring an already evaluated command produces no new delta.
 3. **Send linked changes.** After acknowledging the baseline, AggregateVersionRepo sends available deltas to `ServiceChain.admitAggregateSelection` in batches of up to 16 per binding. Each delta links its `sourceIndex` to the previous selected position (`previousSourceIndex`). If invitation changes occur at 40 and 42, the second names 40 even though Team also committed an unrelated change at 41. An add and its removal in separate commits remain two entries even when sent together.
-4. **Admit in order.** ServiceChain checks the binding and exposed fields before recording each generated command. One transaction records the command and its assignment, which maps the binding and source position to the command ID and `serviceIndex`.
+4. **Admit in order.** ServiceChain checks the binding and exposed fields before admitting each subscription update. One transaction records the private command and its assignment, which maps the binding and source position to the command ID and `serviceIndex`.
 5. **Acknowledge the admitted prefix.** If ServiceChain commits 40 and refuses 42, it can return the assignment for 40. AggregateVersionRepo advances through 40 and retries from 42. A lost reply leaves the unacknowledged input available. ServiceChain verifies the retained input on retry, and an exact retry recovers the original assignment.
 
 AggregateVersionRepo deletes a saved baseline after ServiceChain confirms durable admission, including an empty selection at position zero. ServiceVersionRepo applies the admitted command atomically. SystemRepo checks application on the exact required release before granting readiness.
@@ -123,7 +129,7 @@ Startup replay can reach this limit before the Repo alarm can run. AggregateVers
 
 ### From Users to an Organization
 
-`ServiceVersionRepo.subscribeSelection` freezes the selected rows and materialization position in the enrollment transaction. It sends the baseline by itself and then offers up to 16 linked deltas to `AggregateChain.admitServiceSelection`. It advances through the prefix that the Chain durably admits. The addressed AggregateVersionRepo applies each generated command atomically and records its own outcome. The initial input replaces that Organization’s rows, removing inherited profiles absent from the frozen snapshot.
+`ServiceVersionRepo.subscribeSelection` freezes the selected rows and materialization position in the enrollment transaction. It sends the baseline by itself and then offers up to 16 linked deltas to `AggregateChain.admitServiceSelection`. It advances through the prefix that the Chain durably admits. Each AggregateVersionRepo evaluates the update at its assigned Chain position. The initial input replaces that Organization’s rows, removing inherited profiles absent from the frozen snapshot.
 
 If the reply for 42 is lost, Users retries the same snapshot at 42. AggregateChain recovers that assignment only for the exact input. Users then sends any subsequent linked deltas.
 
@@ -133,13 +139,15 @@ Each source VersionRepo runs one `makeSelectionFanoutQueue` for all its subscrib
 
 The source advances the subscriber’s acknowledgement and deletes covered deltas in one transaction. For each selection it retains everything above the lowest subscriber acknowledgement, using `enrolledAt` for a subscriber still waiting for its first reply. This keeps changes made during baseline delivery available for retry.
 
-On replay, the consuming VersionRepo reads the retained input so an intervening application command sees the selection at its original position. The generated contract takes the version of the consuming release that first declares the binding. A successor with an unchanged subscription replays the same commands without starting another stream.
+The Chain records `origin: 'subscription'`, `publisherName`, `publisherVersion`, `sourceIndex` and the private command with its payload. It assigns the ID, destination position and `admittedAt` once. The admitted update has no consuming release or original outcome.
+
+Each VersionRepo evaluates the retained input in order so an intervening application command sees the selection at its original position. A release with a matching subscription applies the changes atomically. If the subscription is absent or pinned to another publisher release, that position advances with no operations. Each successful evaluation records `success: null` and the admission time as `finalizedAt`. An error applying a required update rolls back the transaction and blocks progress at that position. A successor with an unchanged subscription replays the same commands without starting another stream.
 
 ### Change a release pin
 
 Adding Team release 3 leaves Users pinned to Team release 2. A new Users release must explicitly change the subscription to receive Team 3’s selection. Changing the source or restoring a removed subscription starts a new binding at the new consumer version.
 
-Each Team captures a fresh baseline for that binding. Users keeps the inherited rows for that Team until ServiceVersionRepo can replace them in one transaction, removing rows absent from the new selection. If replacement fails, the previous rows remain intact. Other Teams keep their own rows until their replacements apply. Delivery continues from each baseline’s captured position. During replay, each consuming VersionRepo refuses delayed inputs from a superseded binding, even if both pins expose identical models.
+Each Team captures a fresh baseline for that binding. Users keeps the inherited rows for that Team until ServiceVersionRepo can replace them in one transaction, removing rows absent from the new selection. If replacement fails, the previous rows remain intact. Other Teams keep their own rows until their replacements apply. Delivery continues from each baseline’s captured position. During replay, each consuming VersionRepo skips writes from a superseded binding, even if both pins expose identical models.
 
 ### When the application can use a selection
 

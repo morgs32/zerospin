@@ -449,6 +449,7 @@ it('replays private Actor access and a recorded denial from the pinned older Ser
     const original = await Effect.runPromise(
       readRpcEnvelope(await source.executeCommand(position)),
     );
+    assert(original.origin === 'direct');
     expect(original).toMatchObject(
       denied
         ? {
@@ -637,6 +638,7 @@ historical.each([
     const original = await runtime.runPromise(
       readRpcEnvelope(await source.executeCommand(position)),
     );
+    assert(original.origin === 'session');
     await expect
       .poll(
         async () =>
@@ -914,7 +916,8 @@ historical(
     const original = await runtime.runPromise(
       readRpcEnvelope(await source.getServiceCommand(position)),
     );
-    expect(original?.outcome?._tag).toBe('Success');
+    assert(original?.origin === 'session');
+    expect(original.outcome?._tag).toBe('Success');
 
     // 2 — V2 applies its own unique key when catching up.
     expect((await repo.catchupCommands(2)).result._tag).toBe('Success');
@@ -922,10 +925,10 @@ historical(
       readRpcEnvelope(await repo.readEvaluatedCommand(position)),
     );
     expect(evaluated).toMatchObject({
-      id: original?.id,
+      id: original.id,
       operations: [],
       outcome: {
-        finalizedAt: original?.outcome?.finalizedAt,
+        finalizedAt: original.outcome?.finalizedAt,
         _tag: 'Failure',
         failure: { code: 'operation-unique-conflict' },
       },

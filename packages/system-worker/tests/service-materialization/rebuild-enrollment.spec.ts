@@ -2,7 +2,7 @@ import { expect, it } from '@effect/vitest';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import { vi } from 'vitest';
+import { assert, vi } from 'vitest';
 
 import { ServiceVersionChains } from '../../src/repoServices/ServiceVersionChains.ts';
 import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
@@ -47,6 +47,7 @@ it.effect(
         Effect.runSync(appendServiceCommand(tx, input)),
       );
       for (const command of [prefix, suffix]) {
+        assert(command.origin === 'direct');
         recordOriginalCommandOutcomeTx(
           db,
           [command.serviceIndex],

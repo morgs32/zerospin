@@ -118,7 +118,10 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
         prefix: 'Invalid destination evaluation',
       }),
     );
-    if (!validOriginalAccess(evaluated)) {
+    if (
+      evaluated.origin === 'subscription' ||
+      !validOriginalAccess(evaluated)
+    ) {
       return yield* makeZerospinError('command-delivery-outcome-invalid');
     }
     const matches =

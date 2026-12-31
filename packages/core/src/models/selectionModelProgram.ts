@@ -4,8 +4,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
-import type { IContractDefinition } from '../contracts/definition.ts';
-import { makeContract } from '../contracts/make/makeContract.ts';
 import { modelOperationDefinitions } from '../contracts/modelOperationDefinitions.ts';
 import type { IProjectedReadModels } from '../contracts/readProjection.ts';
 import type {
@@ -15,7 +13,6 @@ import type {
 
 import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
 import { restoreEncodedFields } from './restoreEncodedFields.ts';
-import { selectionCommandPayload } from './selectionInput.ts';
 import { aggregateSelectionRange, whereSource } from './selectionModels.ts';
 import type {
   IAnyModels,
@@ -58,8 +55,9 @@ export function bindAggregateSelection(model: IModel<IShape>) {
 }
 
 function requireSourceAggregateId(aggregateId: string | undefined) {
-  if (!aggregateId)
+  if (!aggregateId) {
     throw new Error('Aggregate selection requires a source Aggregate ID');
+  }
   return aggregateId;
 }
 
@@ -71,35 +69,6 @@ export function bindServiceSelection() {
     },
     whereBinding: () => ({}),
   };
-}
-
-/** Each subscription owns one internal command. All recorded model operations
- * therefore share the VersionRepo evaluation savepoint and outcome. */
-export function makeSelectionContract<
-  DEFINITION extends IContractDefinition,
->(props: {
-  definition: DEFINITION;
-  version: number;
-  selection: IAnyModels;
-  bind: typeof bindServiceSelection | typeof bindAggregateSelection;
-}) {
-  const { definition, version, selection: sources, bind } = props;
-  const { models, operations, record } = selectionModelProgram(sources, bind);
-  return makeContract({
-    definition,
-    version,
-    payload: selectionCommandPayload,
-    models,
-    operations,
-    program: Effect.fn(definition.name)(function* (input) {
-      const { payload } = input;
-      yield* record(input, {
-        aggregateId: payload.binding.aggregateId,
-        replace: payload.input._tag === 'Initial',
-        ...payload.input.changes,
-      });
-    }),
-  });
 }
 
 export function selectionModelProgram(

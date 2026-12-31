@@ -37,7 +37,6 @@ import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
 import { makeSelectedResourceDelta } from '../../models/reads/makeSelectedResourceDelta.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
-import { isSelectionCommand } from '../../models/selectionInput.ts';
 import { resolveModels } from '../../models/selectionModels.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import type { ISystem } from '../../system/types.ts';
@@ -112,12 +111,6 @@ export const resolveHarnessPrincipal = Effect.fn(
   );
   if (contract.version !== command.contractVersion) {
     return yield* makeZerospinError('contract-payload-version-unsupported');
-  }
-  if (
-    isSelectionCommand(command.commandName) ||
-    command.origin === 'subscription'
-  ) {
-    return yield* forbidden();
   }
   if (command.origin === 'scheduled') {
     const agent =
