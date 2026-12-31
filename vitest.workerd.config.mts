@@ -417,6 +417,22 @@ const fixturePlacements: Readonly<
     releases: independentSelectionReleases,
     runner: { serviceName: 'users', serviceVersion: 2 },
   },
+  'selection-readiness-paired': {
+    releases: [
+      ...teamHttpReleases,
+      serviceRelease(
+        'search',
+        1,
+        join(teamHttp, 'directory-recovery/searchV1.ts'),
+        'searchV1',
+      ),
+    ],
+    runner: { aggregateName: 'team', aggregateVersion: 2 },
+  },
+  'selection-initialization': {
+    releases: independentSelectionReleases,
+    runner: 'system',
+  },
   'selection-readiness-publisher': {
     releases: independentSelectionReleases,
     runner: { serviceName: 'users', serviceVersion: 1 },
@@ -1522,7 +1538,8 @@ async function makeFixturePlacement(
     project === 'profile-recovery' ||
     project === 'selection-independent-aggregate' ||
     project === 'selection-independent-service' ||
-    project === 'selection-readiness-publisher';
+    project === 'selection-readiness-publisher' ||
+    project === 'selection-readiness-paired';
   const actorConnectionWorkers = resolve(
     dirname(configPath),
     'actorConnectionTestWorkers.ts',

@@ -4,18 +4,45 @@ import {
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
+import { makeZerospinError } from '@zerospin/error';
+import * as Schema from 'effect/Schema';
 
 import { getHostedReleases } from '../hostedBundleManifest.js';
 
-import type { IOwnerInitialization } from './systemRepoDbConfig.js';
+import {
+  OwnerInitializationSchema,
+  PENDING_OWNER_INITIALIZATION,
+  type IOwnerInitialization,
+} from './systemRepoDbConfig.js';
+
+/** Reject ambiguous retained work without changing the serving catalog. */
+export function pendingOwnerInitializationConflict(
+  kv: SyncKvStorage,
+  currentHash: string | undefined,
+) {
+  const pending = kv.get(PENDING_OWNER_INITIALIZATION);
+  if (
+    pending !== undefined &&
+    (!Schema.is(OwnerInitializationSchema)(pending) ||
+      pending.hash !== currentHash)
+  ) {
+    return makeZerospinError({
+      code: 'system-spec-invalid',
+      message:
+        'Pending owner initialization does not identify exactly one valid attempt for the current SystemSpec. Finish initialization on the serving deployment first.',
+    });
+  }
+  return undefined;
+}
 
 export function ownerInitializationId(pending: IOwnerInitialization) {
-  return JSON.stringify([
-    'startup',
-    pending.hash,
-    pending.hosted?.catalogOrder ?? pending.localAttemptId,
-    pending.hosted?.attemptId,
-  ]);
+  const { hash, hosted } = pending;
+  // Keep the existing keys for every valid retained attempt, including the local null slot.
+  return JSON.stringify(
+    hosted
+      ? ['startup', hash, hosted.catalogOrder, hosted.attemptId]
+      : ['startup', hash, pending.localAttemptId, null],
+  );
 }
 
 export function ownerStartupCheckpointPrefix(pending: IOwnerInitialization) {
