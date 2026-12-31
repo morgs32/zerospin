@@ -291,8 +291,7 @@ testPinnedOwners(
     const parent = await chain.admitDirectCommand({
       command: {
         ...checkout,
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         commandName: 'requestPayment',
         contractVersion: 1,
         payload: JSON.stringify({ paymentId }),
@@ -303,8 +302,7 @@ testPinnedOwners(
     await expect
       .poll(() => owners.readChain(2), recovery)
       .toMatchObject({
-        kind: 'continuation',
-        origin: 'external',
+        origin: 'continuation',
         commandName: 'recordPayment',
         contractVersion: 1,
         aggregateVersion: 2,
@@ -366,7 +364,7 @@ testPinnedOwners(
 
 type ICheckoutContinuation = Extract<
   IAdmittedAggregateCommand,
-  { readonly kind: 'continuation' }
+  { readonly origin: 'continuation' }
 >;
 
 async function readFrozenCheckoutContinuations(
@@ -383,7 +381,7 @@ async function readFrozenCheckoutContinuations(
   await expect
     .poll(() => owners.readChain(3), recovery)
     .toMatchObject({
-      kind: 'continuation',
+      origin: 'continuation',
       outcome: success,
     });
   const children = await Promise.all([
@@ -391,14 +389,15 @@ async function readFrozenCheckoutContinuations(
     owners.readChain(3),
   ]);
   const reserved = children.find(
-    child => child?.kind === 'continuation' && child.origin === 'command',
+    child => child?.origin === 'continuation' && 'declaration' in child,
   );
   const authorized = children.find(
-    child => child?.kind === 'continuation' && child.origin === 'external',
+    child => child?.origin === 'continuation' && !('declaration' in child),
   );
-  assert(reserved?.kind === 'continuation' && reserved.payload);
-  assert(authorized?.kind === 'continuation' && authorized.payload);
+  assert(reserved?.origin === 'continuation' && reserved.payload);
+  assert(authorized?.origin === 'continuation' && authorized.payload);
   const destination = await owners.readDestination(1);
+  assert(destination?.origin === 'operation');
   expect(destination).toMatchObject({
     commandName: 'createReservation',
     outcome: success,
@@ -409,7 +408,7 @@ async function readFrozenCheckoutContinuations(
     ),
   ).toEqual({
     payload: { reservationId: 'rsv_checkout', expiresAt: 60_000 },
-    outcome: destination?.outcome,
+    outcome: destination.outcome,
   });
   expect(
     Schema.decodeUnknownSync(recordCheckoutAuthorization.continuationCodec)(
@@ -524,8 +523,7 @@ testPinnedOwners(
     const input = {
       ...checkout,
       aggregateVersion: 1,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'settleCheckout',
       contractVersion: 1,
       payload: '{"paymentId":"pay_authorization","expiresAt":60000}',
@@ -625,8 +623,7 @@ testPinnedRebuild(
     const command = {
       ...checkout,
       aggregateVersion: 1,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'settleCheckout',
       contractVersion: 1,
       payload: '{"paymentId":"pay_authorization","expiresAt":60000}',
@@ -723,8 +720,7 @@ testPinnedOwners(
     const { chain, older, newer } = owners;
     const address = {
       ...checkout,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
     } as const;
     const request = await chain.admitDirectCommand({
       command: {
@@ -747,8 +743,7 @@ testPinnedOwners(
       .poll(() => owners.readChain(2), recovery)
       .toMatchObject({
         ...checkout,
-        kind: 'continuation',
-        origin: 'external',
+        origin: 'continuation',
         sourceIndex: parent.aggregateIndex,
         operationIndex: operation.operationIndex,
         commandName: 'recordPayment',
@@ -826,7 +821,7 @@ testPinnedOwners(
     expect(spans).not.toContain('AggregateChain.readAggregateCommand');
     using replay = await older.replayCommandsFanoutSubscriber(owners.key);
     const finalized = await owners.readChain(3);
-    assert(finalized?.outcome);
+    assert(finalized?.origin === 'direct' && finalized.outcome);
     const pushed = await replay.receive({
       rows: [{ ...finalized, payload: '{"reason":"changed"}' }],
       lastIndex: 3,
@@ -882,7 +877,6 @@ testPinnedOwners(
     ] as const) {
       const command = {
         ...checkout,
-        kind: 'actor',
         origin: 'direct',
         actorName: 'recorder',
         actorVersion: 2,
@@ -923,7 +917,7 @@ testPinnedOwners(
       [3, 'chs_charlie'],
     ] as const) {
       const original = await readChain(aggregateIndex);
-      assert(original?.outcome);
+      assert(original?.origin === 'direct' && original.outcome);
       const refused = aggregateIndex === 2;
       await expect
         .poll(() => readHistory(olderHistory, aggregateIndex), recovery)
@@ -945,7 +939,6 @@ testPinnedOwners(
     const command = {
       ...checkout,
       aggregateVersion: 1,
-      kind: 'actor',
       origin: 'direct',
       actorName: 'recorder',
       actorVersion: 1,
@@ -960,6 +953,7 @@ testPinnedOwners(
     const original = await Effect.runPromise(
       readRpcEnvelope(await chain.executeCommand({ aggregateIndex: 4 })),
     );
+    assert(original.origin === 'direct');
     expect(original).toMatchObject({
       ...command,
       actorAccess: {
@@ -1005,8 +999,7 @@ testPinnedOwners(
     const finish = await chain.admitDirectCommand({
       command: {
         ...checkout,
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         commandName: 'finishCheckout',
         contractVersion: 2,
         payload: '{"reason":"completed"}',
@@ -1016,7 +1009,6 @@ testPinnedOwners(
     const admitted = await chain.admitDirectCommand({
       command: {
         ...checkout,
-        kind: 'actor',
         origin: 'direct',
         actorName: 'recorder',
         actorVersion: 2,
@@ -1075,7 +1067,6 @@ testPinnedOwners(
         ._tag,
     ).toBe('Success');
     const command = {
-      kind: 'agent',
       agentName,
       agentVersion,
       ...checkout,
@@ -1095,6 +1086,7 @@ testPinnedOwners(
         .poll(() => readHistory(history, 1), recovery)
         .toMatchObject({
           ...command,
+          origin: 'scheduled',
           id: expect.stringMatching(/^cmd_checkout_[0-9a-f]{8}-[0-9a-f]{4}-7/),
           pushIndex: 1,
           outcome: success,
@@ -1144,7 +1136,6 @@ testGameReplay(
             aggregateVersion: 2,
             aggregateId: key.aggregateId,
             aggregateIndex: 1,
-            kind: 'actor',
             origin: 'session',
             actorName: 'human',
             actorAccess: { _tag: 'Authorized', access: {} },
@@ -1302,8 +1293,7 @@ testGameReplay(
               aggregateId: key.aggregateId,
               aggregateVersion: 2,
               aggregateIndex: 4,
-              kind: 'continuation',
-              origin: 'external',
+              origin: 'continuation',
               outcome: null,
             },
           });
@@ -1508,7 +1498,6 @@ testFinishedGame(
             aggregateVersion: 3,
             aggregateId: key.aggregateId,
             aggregateIndex,
-            kind: 'actor',
             origin: 'session',
             actorName: 'human',
             actorAccess: { _tag: 'Authorized', access: {} },
@@ -1588,8 +1577,7 @@ testFinishedGame(
                 aggregateVersion: 3,
                 aggregateId: key.aggregateId,
                 aggregateIndex: ++aggregateIndex,
-                kind: 'continuation',
-                origin: 'external',
+                origin: 'continuation',
                 outcome: null,
               },
             });
@@ -1679,7 +1667,6 @@ const replayInput = {
   outcome: replayOutcome,
 } as const;
 const viewer = {
-  kind: 'actor',
   origin: 'session',
   actorName: 'viewer',
   actorVersion: 1,
@@ -1826,6 +1813,7 @@ testAccountV2.each([
     const original = await Effect.runPromise(
       readRpcEnvelope(await source.executeCommand(position)),
     );
+    assert(original.origin === 'session');
     await expect
       .poll(
         async () =>
@@ -1918,12 +1906,7 @@ testAccountV2(
       readRpcEnvelope(await repo.readEvaluatedCommand({ aggregateIndex: 2 })),
     );
     expect(winner.outcome._tag).toBe('Success');
-    assert(
-      winner.kind === 'actor' &&
-        winner.origin === 'session' &&
-        loser.kind === 'actor' &&
-        loser.origin === 'session',
-    );
+    assert(winner.origin === 'session' && loser.origin === 'session');
     const loserSlot =
       loser.nodeId === booker.nodeId ? 'slt_rsv_a' : 'slt_rsv_b';
     const conflict = {
@@ -2080,7 +2063,8 @@ testAccountV2(
     const original = await Effect.runPromise(
       readRpcEnvelope(await source.getAggregateCommand(position)),
     );
-    expect(original?.outcome?._tag).toBe('Success');
+    assert(original?.origin === 'session' && original.outcome);
+    expect(original.outcome._tag).toBe('Success');
 
     // 2 — V2 applies its own unique key when catching up.
     expect((await repo.catchupCommands(2)).result._tag).toBe('Success');
@@ -2088,10 +2072,10 @@ testAccountV2(
       readRpcEnvelope(await repo.readEvaluatedCommand(position)),
     );
     expect(evaluated).toMatchObject({
-      id: original?.id,
+      id: original.id,
       operations: [],
       outcome: {
-        finalizedAt: original?.outcome?.finalizedAt,
+        finalizedAt: original.outcome.finalizedAt,
         _tag: 'Failure',
         failure: { code: 'operation-unique-conflict' },
       },
@@ -2115,7 +2099,7 @@ testAccountV2(
     await expect.poll(() => origin.commands.length).toBe(2);
     expect(origin.commands).toMatchObject([
       { pushIndex: 1, failure: null },
-      { id: original?.id, pushIndex: 2, failure: null },
+      { id: original.id, pushIndex: 2, failure: null },
     ]);
     expect(receiving.commands.map(row => [row.pushIndex, row.failure])).toEqual(
       [
@@ -2237,8 +2221,7 @@ testAccountV2.each([
   {
     name: 'missing local contract',
     source: {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
     },
   },
   {
@@ -2252,8 +2235,7 @@ testAccountV2.each([
   {
     name: 'unsupported lineage',
     source: {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'lineage',
       contractVersion: 2,
     },
@@ -2303,8 +2285,7 @@ testAccountV2.each([
           ...replay,
           row: {
             ...replayInput,
-            kind: 'system',
-            origin: 'system',
+            origin: 'direct',
             id: 'cmd_next',
             aggregateIndex: 2,
             commandName: 'adaptPayload',
@@ -2326,8 +2307,7 @@ testAccountV2.each([
 );
 
 const systemInput = {
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
 } as const;
 const viewerWithAccess = {
   ...viewer,
@@ -2447,8 +2427,7 @@ testAccountV1(
     try {
       const admitted = await chain.admitDirectCommand({
         command: {
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           ...release,
           aggregateId,
           commandName: 'requestProbe',
@@ -2622,8 +2601,7 @@ testAccountV2(
       readRpcEnvelope(await source.executeCommand({ aggregateIndex: 2 })),
     );
     expect(original).toMatchObject({
-      kind: 'continuation',
-      origin: 'external',
+      origin: 'continuation',
       commandName: 'recordAggregateProbe',
       aggregateIndex: 2,
       outcome: success,
@@ -2684,7 +2662,7 @@ testAccountV2(
       },
     ]);
 
-    assert(original.payload !== null);
+    assert(original.origin === 'continuation' && original.payload !== null);
     const forged = await source.admitDirectCommand({
       command: {
         ...command,
@@ -2711,8 +2689,7 @@ testAccountV2.each(['guard', 'program'] as const)(
     const repo = await openAccountRepo(2);
     const command = {
       ...replayInput,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'refuseReplay',
       payload: JSON.stringify({ phase }),
     } as const;
@@ -2793,8 +2770,7 @@ for (const [name, adapter, code] of [
         commandName: name === 'missing' ? 'refuseReplay' : 'adaptPayload',
         contractVersion: 2,
         payload: name === 'missing' ? '{"phase":"program"}' : '{"value":0}',
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         aggregateVersion,
         outcome,
       } as const;
@@ -2933,8 +2909,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
       const call = await chain.executeDirectCommand({
         command: {
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           aggregateName: 'account',
           aggregateVersion: 1,
           aggregateId,
@@ -3039,8 +3014,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         (
           await source.admitDirectCommand({
             command: {
-              kind: 'system',
-              origin: 'system',
+              origin: 'direct',
               ...destination,
               commandName: 'requestProbe',
               contractVersion: 1,
@@ -3086,8 +3060,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
 
   describe('private external continuation delivery', () => {
     const parent = {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       ...release,
       aggregateId: 'acc_external',
       commandName: 'requestProbe',
@@ -3207,8 +3180,8 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         ),
       );
       assert(
-        child?.kind === 'continuation' &&
-          child.origin === 'external' &&
+        child?.origin === 'continuation' &&
+          !('declaration' in child) &&
           child.payload !== null,
       );
       const {
@@ -3531,6 +3504,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
             });
           })(db),
         );
+        assert(admitted.origin === 'session');
         await storage.deleteAlarm();
         const operations = [2, 7].map(operationIndex => ({
           operationName: 'external' as const,
@@ -3648,7 +3622,6 @@ const message = {
   ...replayInput,
   aggregateName: 'team',
   commandName: 'sendMessage',
-  kind: 'actor',
   origin: 'direct',
   actorName: 'member',
   actorVersion: 1,
@@ -3718,7 +3691,6 @@ testAccountV2.each([
       ...replayInput,
       aggregateName: 'team',
       commandName: message.commandName,
-      kind: message.kind,
       origin: message.origin,
       actorName: message.actorName,
       actorVersion: message.actorVersion,

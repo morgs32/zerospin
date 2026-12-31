@@ -1,5 +1,6 @@
 import type { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
+import type { IAggregateSubscriptionCommand } from '@zerospin/core/contracts/subscriptionCommand';
 import type { ICommandAdmissionInput } from '@zerospin/core/contracts/types';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -13,7 +14,9 @@ import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 export const appendAggregateCommand = makeFn('appendAggregateCommand')(
   function* (
     tx: ITx<typeof aggregateChainDbConfig>,
-    command: ICommandAdmissionInput<typeof EncodedAggregateCommandSchema.Type>,
+    command:
+      | ICommandAdmissionInput<typeof EncodedAggregateCommandSchema.Type>
+      | (IAggregateSubscriptionCommand & { aggregateName: string }),
   ) {
     const progress = tx
       .select()
@@ -33,9 +36,12 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
     if (!Number.isSafeInteger(aggregateIndex)) {
       return yield* makeZerospinError('aggregate-input-index-exhausted');
     }
-    const lastUuidV7 = nextCommandUuidV7(progress.lastUuidV7, Date.now());
+    const now = Date.now();
+    const lastUuidV7 = nextCommandUuidV7(progress.lastUuidV7, now);
     const admittedCommand = {
-      ...command,
+      ...(command.origin === 'subscription'
+        ? { ...command, admittedAt: new Date(now) }
+        : command),
       id: `cmd_${command.aggregateName}_${lastUuidV7}` as const,
       aggregateIndex,
     };
@@ -47,11 +53,26 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
     const row = yield* aggregateChainDbConfig.tables.commands.encodeRow({
       ...stored,
       ...encodeCommandProvenance(admittedCommand),
+      aggregateVersion:
+        admittedCommand.origin === 'subscription'
+          ? null
+          : admittedCommand.aggregateVersion,
+      payload:
+        admittedCommand.origin === 'subscription'
+          ? JSON.stringify(admittedCommand.payload)
+          : admittedCommand.payload,
       outcome: null,
     });
     tx.insert(aggregateChainDbConfig.schema.commands).values(row).run();
     tx.update(aggregateChainDbConfig.schema.commandProgress)
-      .set({ admittedThroughIndex: aggregateIndex, lastUuidV7 })
+      .set({
+        admittedThroughIndex: aggregateIndex,
+        lastUuidV7,
+        ...(command.origin === 'subscription' &&
+        progress.finalizedThroughIndex + 1 === aggregateIndex
+          ? { finalizedThroughIndex: aggregateIndex }
+          : {}),
+      })
       .where(eq(aggregateChainDbConfig.schema.commandProgress.singleton, 1))
       .run();
     return admittedCommand;

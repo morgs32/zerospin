@@ -362,7 +362,7 @@ export function makeHarnessExecutor(props: {
 
     // The store pins one owner instance and release. Each Agent name has
     // one installed version there, verified by resolveHarnessPrincipal.
-    if (previous === undefined && command.kind === 'agent') {
+    if (previous === undefined && command.origin === 'scheduled') {
       const progress = store.agentProgress.get(command.agentName);
       // An interrupted flush still owns each position it enqueued.
       const reserved = command.pushIndex <= (progress?.enqueued ?? 0);
@@ -475,7 +475,7 @@ export function makeHarnessExecutor(props: {
         }
         // A refusal also consumes the position. A later projection
         // failure must not allow another command to reuse that position.
-        if (command.kind === 'agent') {
+        if (command.origin === 'scheduled') {
           store.agentProgress.set(command.agentName, {
             admitted: command.pushIndex,
             enqueued: store.agentProgress.get(command.agentName)?.enqueued ?? 0,
@@ -544,9 +544,7 @@ export function makeHarnessExecutor(props: {
           claims,
           payload: command.payload,
           requireBindings:
-            command.kind === 'actor' &&
-            command.origin === 'session' &&
-            actor.kind === 'aggregate',
+            command.origin === 'session' && actor.kind === 'aggregate',
         });
         const policy = {
           readAggregateApi,
@@ -602,7 +600,7 @@ export function makeHarnessExecutor(props: {
   const executeEncoded = Effect.fn('systemHarness.executeEncoded')(function* (
     encoded: Extract<
       IEncodedHarnessCommand,
-      { origin: 'system' | 'direct' | 'recorded' }
+      { origin: 'direct' | 'operation' }
     >,
   ) {
     const store = yield* stores.forCommand(encoded);
@@ -708,8 +706,7 @@ export function makeHarnessExecutor(props: {
         if (continuation === null) return;
         settlement.continuation = {
           ...continuation,
-          kind: 'continuation',
-          origin: 'external',
+          origin: 'continuation',
           sourceIndex: work.sourceIndex,
           operationIndex: work.externalOrigin.operationIndex,
           id: assignCommandId(harnessAddress(work.store)),
@@ -765,8 +762,7 @@ export function makeHarnessExecutor(props: {
         settlement.destinationId ??= assignCommandId(recordedCommand);
         const destination = yield* executeEncoded({
           ...recordedCommand,
-          kind: 'system',
-          origin: 'recorded',
+          origin: 'operation',
           source: work.store.chainAddress,
           sourceIndex: work.sourceIndex,
           operationIndex: work.operationIndex,
@@ -782,8 +778,7 @@ export function makeHarnessExecutor(props: {
       if (continuation !== null && work.command.continuation) {
         settlement.continuation = {
           ...continuation,
-          kind: 'continuation',
-          origin: 'command',
+          origin: 'continuation',
           sourceIndex: work.sourceIndex,
           operationIndex: work.operationIndex,
           declaration: structuredClone(work.command.continuation.declaration),

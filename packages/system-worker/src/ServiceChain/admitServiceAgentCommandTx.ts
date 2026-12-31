@@ -76,7 +76,7 @@ export const admitServiceAgentCommandTx = makeTx(
       return yield* Effect.fail({ _tag: 'ReadPublishedAgentPush' as const });
     }
     if (
-      retained.kind !== 'agent' ||
+      retained.origin !== 'scheduled' ||
       retained.agentVersion !== agentVersion ||
       retained.agentName !== command.agentName ||
       retained.pushIndex !== pushIndex ||
@@ -95,11 +95,12 @@ export const admitServiceAgentCommandTx = makeTx(
   if (registered === undefined) {
     return yield* makeZerospinError('command-admission-contract-unavailable');
   }
+  const scheduled = { ...command, origin: 'scheduled' as const, pushIndex };
   yield* checkAdmissionGrant({
-    command: { ...command, pushIndex },
+    command: scheduled,
     systemSpec: registered,
   });
-  yield* appendServiceCommand(tx, { ...command, pushIndex });
+  yield* appendServiceCommand(tx, scheduled);
   acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };
 });

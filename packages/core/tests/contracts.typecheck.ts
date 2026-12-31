@@ -1205,20 +1205,25 @@ export function flatCommandVariantExamples(
   command: IAggregateCommand,
   serviceCommand: IServiceCommand,
 ) {
-  if (command.kind === 'actor' && command.origin === 'session') {
+  if (command.origin === 'session') {
     assert<Equals<typeof command.nodeId, string>>();
     assert<Equals<typeof command.sessionName, string>>();
     assert<Equals<typeof command.sessionId, `sesn_${string}`>>();
     assert<Equals<typeof command.sessionIndex, number>>();
     assert<Equals<typeof command.pushIndex, number>>();
   }
-  if (serviceCommand.kind === 'system' && serviceCommand.origin === 'system') {
-    // @ts-expect-error A System command does not carry Actor claims.
-    void serviceCommand.claims;
-    // @ts-expect-error A System command carries no synthetic Actor.
-    void serviceCommand.actorName;
-    // @ts-expect-error A System command does not have an originating Node submission.
+  if (serviceCommand.origin === 'direct') {
+    // @ts-expect-error Direct commands do not have an originating Node submission.
     void serviceCommand.nodeId;
+    if ('actorName' in serviceCommand) {
+      assert<Equals<typeof serviceCommand.actorVersion, number>>();
+      void serviceCommand.claims.identity;
+    } else {
+      // @ts-expect-error Trusted direct commands carry no Actor claims.
+      void serviceCommand.claims;
+      // @ts-expect-error Trusted direct commands carry no synthetic Actor.
+      void serviceCommand.actorName;
+    }
   }
   const actorInput = {
     id: 'cmd_actor' as const,
@@ -1228,14 +1233,13 @@ export function flatCommandVariantExamples(
     aggregateId: 'account_one',
     aggregateName: 'account',
     aggregateVersion: 1,
-    kind: 'actor' as const,
     origin: 'session' as const,
     actorName: 'web',
     actorVersion: 1,
     claims: {},
   };
   // @ts-expect-error External requests cannot be invoked as ordinary commands.
-  'external' satisfies IAggregateCommand['kind'];
+  'external' satisfies IAggregateCommand['origin'];
   // @ts-expect-error Session commands require the complete Node tuple.
   actorInput satisfies IAggregateCommand;
   const partial = { ...actorInput, nodeId: 'node_partial' };

@@ -75,7 +75,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
 
     // 1 — A redelivery below the head must agree with a saved command. The
     // head alone cannot prove that the input at this position matches.
-    if (delivered.outcome === null) {
+    if (delivered.origin !== 'subscription' && delivered.outcome === null) {
       return yield* makeZerospinError('aggregate-replay-command-pending');
     }
     // A predecessor page carries its own outcome. Only the Chain supplies
@@ -110,6 +110,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     });
     if (
       retainedCommand === null &&
+      command.origin !== 'subscription' &&
       command.aggregateVersion === key.aggregateVersion
     ) {
       return yield* makeZerospinError('aggregate-committed-result-missing');
@@ -130,70 +131,72 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     // A pinned source still validates a denial before any authored evaluation
     // can be skipped.
     let preparedReplayPayload: IPreparedAggregateReplayPayload | undefined;
-    const sourceRelease = registry.releases[command.aggregateVersion];
-    const retainedSource =
-      retainedCommand === null &&
-      (sourceRelease === undefined || command.kind === 'continuation')
-        ? findRetainedAggregateReplaySource(aggregateRelease, command)
-        : undefined;
-    if (
-      prepareReplayPayload !== undefined &&
-      retainedCommand === null &&
-      // The child's original operation and codec are available in this build.
-      (command.kind !== 'continuation' || retainedSource === undefined)
-    ) {
-      const receivingContract = findExecutionContract(
-        aggregateRelease,
-        command,
-      );
-      const needsDownAdapter =
-        command.actorAccess?._tag !== 'ActorAccessDenied' &&
-        receivingContract !== undefined &&
-        receivingContract.version < command.contractVersion;
-      const needsSourceProvenance =
-        (sourceRelease === undefined && retainedSource === undefined) ||
-        (command.kind === 'actor' &&
-          sourceRelease?.actors[command.actorName]?.version !==
-            command.actorVersion);
-      if (needsDownAdapter || needsSourceProvenance) {
-        preparedReplayPayload = yield* Effect.tryPromise({
-          try: signal =>
-            prepareReplayPayload(
-              {
-                systemId: key.systemId,
-                aggregateId: key.aggregateId,
-                aggregateName: key.aggregateName,
-                aggregateIndex: command.aggregateIndex,
-                commandId: command.id,
-                receivingAggregateVersion: key.aggregateVersion,
-              },
-              signal,
-            ),
-          catch: error =>
-            ensureZerospinError({
-              code: 'aggregate-replay-adapter-failed',
-              error,
-            }),
-        }).pipe(
-          Effect.timeoutOrElse({
-            duration: '1 second',
-            orElse: () =>
-              Effect.fail(
-                makeZerospinError('aggregate-replay-adapter-timeout'),
-              ),
-          }),
-          Effect.flatMap(reply =>
-            Schema.decodeUnknownEffect(PreparedAggregateReplayPayloadSchema)(
-              reply,
-              { onExcessProperty: 'error' },
-            ).pipe(
-              mapParseError({
-                code: 'aggregate-replay-adapter-output-invalid',
-                prefix: 'Invalid Aggregate replay adapter output',
-              }),
-            ),
-          ),
+    if (command.origin !== 'subscription') {
+      const sourceRelease = registry.releases[command.aggregateVersion];
+      const retainedSource =
+        retainedCommand === null &&
+        (sourceRelease === undefined || command.origin === 'continuation')
+          ? findRetainedAggregateReplaySource(aggregateRelease, command)
+          : undefined;
+      if (
+        prepareReplayPayload !== undefined &&
+        retainedCommand === null &&
+        // The child's original operation and codec are available in this build.
+        (command.origin !== 'continuation' || retainedSource === undefined)
+      ) {
+        const receivingContract = findExecutionContract(
+          aggregateRelease,
+          command,
         );
+        const needsDownAdapter =
+          command.actorAccess?._tag !== 'ActorAccessDenied' &&
+          receivingContract !== undefined &&
+          receivingContract.version < command.contractVersion;
+        const needsSourceProvenance =
+          (sourceRelease === undefined && retainedSource === undefined) ||
+          ('actorName' in command &&
+            sourceRelease?.actors[command.actorName]?.version !==
+              command.actorVersion);
+        if (needsDownAdapter || needsSourceProvenance) {
+          preparedReplayPayload = yield* Effect.tryPromise({
+            try: signal =>
+              prepareReplayPayload(
+                {
+                  systemId: key.systemId,
+                  aggregateId: key.aggregateId,
+                  aggregateName: key.aggregateName,
+                  aggregateIndex: command.aggregateIndex,
+                  commandId: command.id,
+                  receivingAggregateVersion: key.aggregateVersion,
+                },
+                signal,
+              ),
+            catch: error =>
+              ensureZerospinError({
+                code: 'aggregate-replay-adapter-failed',
+                error,
+              }),
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: '1 second',
+              orElse: () =>
+                Effect.fail(
+                  makeZerospinError('aggregate-replay-adapter-timeout'),
+                ),
+            }),
+            Effect.flatMap(reply =>
+              Schema.decodeUnknownEffect(PreparedAggregateReplayPayloadSchema)(
+                reply,
+                { onExcessProperty: 'error' },
+              ).pipe(
+                mapParseError({
+                  code: 'aggregate-replay-adapter-output-invalid',
+                  prefix: 'Invalid Aggregate replay adapter output',
+                }),
+              ),
+            ),
+          );
+        }
       }
     }
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();

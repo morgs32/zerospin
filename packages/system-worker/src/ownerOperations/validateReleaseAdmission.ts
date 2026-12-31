@@ -14,7 +14,7 @@ import {
 } from '@zerospin/core/contracts/CommandSchema';
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
-import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
+import { isPrivateSubscriptionCommandName } from '@zerospin/core/models/selectionInput';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -117,14 +117,14 @@ export const validateNativeAggregateAdmission = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-chain-command-invalid');
   }
-  if (release && isSelectionCommand(command.commandName)) {
+  if (release && isPrivateSubscriptionCommandName(command.commandName)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   if (!matchesAgentInvocation(command, contract.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   if (
-    command.kind === 'system' &&
+    (command.origin === 'direct' || command.origin === 'operation') &&
     release?.contracts[command.commandName] !== contract
   ) {
     return yield* makeZerospinError('command-admission-grant-invalid');
@@ -174,11 +174,11 @@ export const validateNativeServiceAdmission = Effect.fn(
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   // Selection commands can only originate from a verified subscription.
-  if (release && isSelectionCommand(command.commandName)) {
+  if (release && isPrivateSubscriptionCommandName(command.commandName)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   if (
-    command.kind === 'system' &&
+    (command.origin === 'direct' || command.origin === 'operation') &&
     release?.contracts[command.commandName] !== contract
   ) {
     return yield* makeZerospinError('command-admission-grant-invalid');
@@ -204,7 +204,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           serviceVersion: command.serviceVersion,
         };
     let registered: ISystemSpec;
-    if (command.kind === 'agent') {
+    if (command.origin === 'scheduled') {
       // The Chain rechecks this Agent's active producer inside the append transaction.
       registered = yield* getAcceptedAgentSpec({
         ...release,
@@ -212,14 +212,11 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
         agentVersion: command.agentVersion,
       });
     } else if (
-      (command.origin === 'system' ||
-        command.origin === 'direct' ||
-        command.origin === 'session') &&
+      (command.origin === 'direct' || command.origin === 'session') &&
       (env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
         env.ZEROSPIN_HOSTED_INSTANCE_ROUTING ||
         env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
     ) {
-      // System commands carry no claims and therefore never reach the Session check.
       const spec = yield* findExecutableOwnerSpec({
         release,
         aggregateId: aggregate ? command.aggregateId : undefined,

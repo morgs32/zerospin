@@ -6,7 +6,7 @@ order: 14
 
 ## One order, several evaluations
 
-An [admitted command](/handbook/command-lifecycle) keeps its original release and identity. Each receiving release can evaluate it differently. For example, a new release can accept a move that an older release lacks the contract to interpret. A replay refusal in the older release cannot change the original result.
+An [admitted application command](/handbook/command-lifecycle) keeps its original release and identity. Each receiving release can evaluate it differently. For example, a new release can accept a move that an older release lacks the contract to interpret. A replay refusal in the older release cannot change the original result.
 
 | Owner                                                | What it keeps                                                                      | What moves forward                                       |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -47,6 +47,8 @@ For a Service, `ServiceChain` reserves the initialization prefix when it enrolls
 - **Reconstructing this release.** Validate the predecessor hash and restore the saved model operations at `outcome.finalizedAt`. Republish the identical complete evaluated command. If an operation conflicts with stored rows, `restoreEvaluatedCommandTx` stops without advancing the checkpoint or changing retained history. Missing output for the original release is an error.
 - **First evaluation on a parallel release.** Resolve source provenance and adapt the input to the receiving release. Run the receiving Actor guard, selected shared reads, contract guard, program and write checks at the recorded logical time. Omit outgoing command and external operations before preparation, retaining the model operations’ original indexes. Stricter uniqueness on V2 can produce [`operation-unique-conflict`](/handbook/command-lifecycle#execute-the-oldest-pending-original) for a V1 success. V1 keeps its original `outcome` and the Session receives no second resolution. A valid but unsupported command can produce a [local refusal](/handbook/releases-and-systems#contract-support-refusals). Broken provenance or an unavailable adapter stops progress.
 
+For a [subscription update](/handbook/system-runtime#recovery-and-replay), the Chain records the publisher pin and admission time. Each receiving release applies the update against its own subscription at `admittedAt`. A release with a different pin records a successful evaluation with no writes. If a matching subscription cannot apply the update, the transaction rolls back and replay stops at the previous checkpoint.
+
 A receiving release can validate a direct trusted System command against the
 grant and payload codec of the exact predecessor it retains. It evaluates the
 command at the recorded logical time.
@@ -55,9 +57,9 @@ For an Actor command, `AggregateVersionRepo` and `ServiceVersionRepo` use the or
 
 Even identical guards can produce different outcomes when they read different local rows. Suppose Acme V1 and V3 are releases of the same Organization Aggregate and [subscribe to different Users releases](/handbook/system-runtime#change-a-release-pin). A member chooses their first username after both subscriptions are active.
 
-1. At `aggregateIndex` 81, Acme V1 imports the member’s profile from Users V1.
+1. At `aggregateIndex` 81, Acme V1 applies the member’s profile from Users V1. Acme V3 advances without writing it.
 2. At 82, the member calls `sendMessage` on Acme V1. The guard finds the username, so V1 creates the message. Acme V3 replays the same command at 82, finds no username yet and records `username-required`.
-3. At 83, Acme V3 imports the profile from Users V2. The username is now available for future sends. Both releases keep their own `outcome` for 82.
+3. At 83, Acme V3 applies the profile from Users V2. The username is now available for future sends. Both releases keep their own `outcome` for 82.
 
 A private continuation is itself an admitted command. At its own position,
 the receiving release reads the frozen `{ payload, outcome }` and evaluates
@@ -110,7 +112,7 @@ Replay acknowledgement is evidence of published coverage. `AggregateVersionRepo`
 
 The Chain deletes only a finalized prefix covered by all outstanding replay obligations **and** a durable publication. A rebuild’s reserved prefix can satisfy its replay obligation without proving publication. `compactServiceHistory` requires publication by a listed release. A pending branch can hold the boundary even after ordinary delivery stops.
 
-In `AggregateChain`, the `commandProgress` row tracks the admitted, finalized and compacted positions. `ServiceChain` uses `admissionPosition` and `finalizedPosition`. Each compaction transaction advances `compactedThroughIndex` with deletion. At or below that boundary, a covering VersionChain identifies the admitted release. If another release published the row, the Chain reads the original evaluation from the admitted release’s VersionChain or pending publication outbox and checks the input and finalization time. Missing original evidence stops the read. Replay pages omit release-specific operations and the disposition hash. Later input remains in the Chain. At 64 uncompacted positions, new admissions encounter retryable backpressure. Producer checkpoints and outstanding deliveries survive compaction.
+In `AggregateChain`, the `commandProgress` row tracks the admitted, finalized and compacted positions. `ServiceChain` uses `admissionPosition` and `finalizedPosition`. Each compaction transaction advances `compactedThroughIndex` with deletion. At or below that boundary, a covering VersionChain supplies the admitted input. For a subscription update, the Chain drops the publishing release’s evaluation and retains the private input with its original position and admission time. For a command addressed to one release, the covering history identifies that release. If another release published the row, the Chain reads the original evaluation from the admitted release’s VersionChain or pending publication outbox and checks the input and finalization time. Missing original evidence stops the read. Replay pages omit release-specific operations and the disposition hash. Later input remains in the Chain. At 64 uncompacted positions, new admissions encounter retryable backpressure. Producer checkpoints and outstanding deliveries survive compaction.
 
 ## Recover delivery
 

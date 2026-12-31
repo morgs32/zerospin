@@ -1,9 +1,8 @@
 import { primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
-import { ActorDeltaSchema, actorDeltaFields } from './ActorDeltaSchema.ts';
+import { actorDeltaFields, ActorDeltaSchema } from './ActorDeltaSchema.ts';
 import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
-import { SelectionBindingSchema } from './selectionBinding.ts';
 import type { IRef } from './types.ts';
 
 // A never-changed selection still needs an explicit initial admission at zero.
@@ -127,21 +126,3 @@ export const SelectionInputSchema = Schema.Union([
   ),
 ]);
 export type ISelectionInput = typeof SelectionInputSchema.Type;
-
-// Use the same model codecs when the Chain freezes an input and the release replays it.
-export const selectionCommandPayload = {
-  binding: primitives.json({ schema: SelectionBindingSchema }),
-  input: primitives.json({ schema: SelectionInputSchema }),
-};
-
-const selectionPrefix = 'importSelection_';
-
-export type ISelectionCommandName = `${typeof selectionPrefix}${string}`;
-
-export function selectionCommandName(actorName: string) {
-  return `${selectionPrefix}${actorName}`;
-}
-
-export function isSelectionCommand(commandName: string) {
-  return commandName.startsWith(selectionPrefix);
-}

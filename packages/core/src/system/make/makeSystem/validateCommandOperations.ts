@@ -4,7 +4,7 @@ import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import { isOrdinaryContract } from '../../../contracts/make/constructContractRelease.ts';
 import { getReleaseCommandOperations } from '../../../contracts/operationSchema.ts';
 import { declaredExecutionContracts } from '../../../declaration/executionContracts.ts';
-import { isSelectionCommand } from '../../../models/selectionInput.ts';
+import { isPrivateSubscriptionCommandName } from '../../../models/selectionInput.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
 
@@ -27,7 +27,10 @@ export function validateCommandOperations(system: ISystem): void {
           ? system.aggregates
           : system.services
       )[owner.name]?.releases[destination.version];
-      if (registered && isSelectionCommand(contract.commandName)) {
+      if (
+        registered &&
+        isPrivateSubscriptionCommandName(contract.commandName)
+      ) {
         throw new Error('Command operations cannot invoke a subscription');
       }
       const destinationContract = registered?.contracts[contract.commandName];

@@ -4,18 +4,32 @@ import {
   OperationDeclarationSchema,
   type CommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
+import type {
+  IAdmittedAggregateSubscriptionCommand,
+  IAdmittedServiceSubscriptionCommand,
+} from '@zerospin/core/contracts/subscriptionCommand';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
+import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import { pickBy } from 'es-toolkit';
 
 /** Root Chains and VersionChains retain the same authority and source evidence. */
 export const commandProvenanceShape = {
-  kind: primitives.enum({
-    values: ['actor', 'system', 'agent', 'continuation'],
+  origin: primitives.enum({
+    values: [
+      'direct',
+      'session',
+      'scheduled',
+      'operation',
+      'continuation',
+      'subscription',
+    ],
   }),
-  origin: primitives.text({ nullable: true }),
+  publisherName: primitives.text({ nullable: true }),
+  publisherVersion: primitives.integer({ nullable: true }),
+  admittedAt: primitives.text({ nullable: true }),
   actorName: primitives.text({ nullable: true }),
   actorAccess: primitives.json({ schema: ActorAccessSchema, nullable: true }),
   actorVersion: primitives.integer({ nullable: true }),
@@ -39,16 +53,29 @@ export const commandProvenanceShape = {
   }),
 };
 
-export function encodeCommandProvenance(command: typeof CommandSchema.Type) {
+type IAdmittedSubscription =
+  | IAdmittedAggregateSubscriptionCommand
+  | IAdmittedServiceSubscriptionCommand;
+
+export function encodeCommandProvenance(
+  command: typeof CommandSchema.Type | IAdmittedSubscription,
+) {
   return {
-    kind: command.kind,
     actorAccess: null,
-    origin: 'origin' in command ? command.origin : null,
-    actorName: command.kind === 'actor' ? command.actorName : null,
-    actorVersion: command.kind === 'actor' ? command.actorVersion : null,
+    origin: command.origin,
+    publisherName:
+      command.origin === 'subscription' ? command.publisherName : null,
+    publisherVersion:
+      command.origin === 'subscription' ? command.publisherVersion : null,
+    admittedAt:
+      command.origin === 'subscription'
+        ? command.admittedAt.toISOString()
+        : null,
+    actorName: 'actorName' in command ? command.actorName : null,
+    actorVersion: 'actorName' in command ? command.actorVersion : null,
     claims: 'claims' in command ? command.claims : null,
-    agentName: command.kind === 'agent' ? command.agentName : null,
-    agentVersion: command.kind === 'agent' ? command.agentVersion : null,
+    agentName: command.origin === 'scheduled' ? command.agentName : null,
+    agentVersion: command.origin === 'scheduled' ? command.agentVersion : null,
     nodeId: 'nodeId' in command ? command.nodeId : null,
     sessionName: 'sessionName' in command ? command.sessionName : null,
     sessionId: 'sessionId' in command ? command.sessionId : null,
@@ -68,7 +95,7 @@ export const validateContinuationParent = Effect.fn(
   parent:
     | {
         id: string;
-        version: number;
+        version: number | null;
         commandName: string;
         outcome: string | null;
       }
@@ -123,4 +150,20 @@ export function commandInput(row: Readonly<Record<string, unknown>>) {
     ...fields
   } = row;
   return pickBy(fields, value => value !== null);
+}
+
+const decodeSubscriptionPayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.JsonObject),
+);
+
+/** Retain every populated provenance column for strict family-specific validation. */
+export function subscriptionInput(row: Readonly<Record<string, unknown>>) {
+  return {
+    ...commandInput(row),
+    ...(row.aggregateIndex === undefined
+      ? { serviceIndex: row.serviceIndex }
+      : { aggregateIndex: row.aggregateIndex }),
+    ...(row.actorAccess === null ? {} : { actorAccess: row.actorAccess }),
+    payload: Option.getOrNull(decodeSubscriptionPayload(row.payload)),
+  };
 }

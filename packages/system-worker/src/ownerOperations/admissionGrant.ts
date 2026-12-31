@@ -8,7 +8,7 @@ import type {
   ICommandAdmissionInput,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
-import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
+import { isPrivateSubscriptionCommandName } from '@zerospin/core/models/selectionInput';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeEffectSchema } from '@zerospin/shapes';
@@ -22,7 +22,7 @@ export function matchesAgentInvocation(
   command: IAdmission,
   resource: IAgentResource | undefined,
 ) {
-  if (command.kind === 'agent') {
+  if (command.origin === 'scheduled') {
     return resource !== undefined && !('claims' in command);
   }
   return resource === undefined;
@@ -52,7 +52,7 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
     const authenticated = isAuthenticatedActorCommand(command);
     let grant;
     let identityBindings;
-    if (command.kind === 'actor') {
+    if (authenticated) {
       const actorVersion = release.actors[command.actorName];
       const actor =
         actorVersion === undefined
@@ -69,9 +69,9 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
         identityBindings =
           actor.identityBindings?.[command.commandName]?.identityBindings;
       }
-    } else if (command.kind === 'system' && command.origin !== 'selection') {
+    } else if (command.origin === 'direct' || command.origin === 'operation') {
       grant = release.trustedContracts[command.commandName];
-    } else if (command.kind === 'agent') {
+    } else if (command.origin === 'scheduled') {
       const agent =
         owner.agentVersions[command.agentName]?.[command.agentVersion];
       const installed = aggregate
@@ -108,7 +108,7 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
     }
     if (
       grant !== command.contractVersion ||
-      isSelectionCommand(command.commandName) ||
+      isPrivateSubscriptionCommandName(command.commandName) ||
       contract.version !== command.contractVersion ||
       !matchesAgentInvocation(command, contract.agentResource) ||
       contract.external !== undefined ||

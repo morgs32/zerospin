@@ -57,7 +57,6 @@ export function readServiceNodeCommand(
     payload: row.payload,
     contractVersion: contract.version,
     serviceName: identity.serviceName,
-    kind: 'actor',
     actorName: identity.actorName,
     actorVersion: identity.actorVersion,
     sessionName: identity.sessionName,

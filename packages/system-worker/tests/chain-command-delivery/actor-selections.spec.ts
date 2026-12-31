@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { assert, describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
@@ -99,7 +99,6 @@ const serviceExecution = {
   commitWithRecovery: identity,
 } as const;
 const original = {
-  kind: 'actor',
   actorVersion: 1,
   actorName: 'editor',
   origin: 'direct',
@@ -329,7 +328,6 @@ describe('Actor selections during command execution', () => {
   );
 
   const direct = {
-    kind: 'actor',
     origin: 'direct',
     actorName: 'member',
     actorVersion: 1,
@@ -970,6 +968,7 @@ describe('Actor selections during command execution', () => {
           ),
         );
         yield* TestClock.adjust('5 seconds');
+        assert(admitted.origin === 'direct');
         const original = yield* materializeService(originalDb, {
           ...serviceExecution,
           row: {
@@ -980,8 +979,10 @@ describe('Actor selections during command execution', () => {
           serviceRelease: source,
           key: sourceKey,
         });
-        if (!original)
+        if (!original) {
           return expect.fail('Missing original Service evaluation');
+        }
+        assert(original.origin === 'direct');
         expect(original.outcome).toMatchObject({
           _tag: 'Success',
           success: allowed.result,

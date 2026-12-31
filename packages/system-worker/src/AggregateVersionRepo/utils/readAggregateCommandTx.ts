@@ -32,10 +32,18 @@ export const readAggregateCommandTx = makeFn(
   ) {
     return yield* makeZerospinError('aggregate-command-owner-mismatch');
   }
-  if (mode === 'original' && row.aggregateVersion !== key.aggregateVersion) {
+  if (
+    mode === 'original' &&
+    (row.origin === 'subscription' ||
+      row.aggregateVersion !== key.aggregateVersion)
+  ) {
     return yield* makeZerospinError('aggregate-original-version-mismatch');
   }
-  if (mode === 'replay' && row.outcome === null) {
+  if (
+    mode === 'replay' &&
+    row.origin !== 'subscription' &&
+    row.outcome === null
+  ) {
     return yield* makeZerospinError('aggregate-replay-command-pending');
   }
   const materializationHead = readAggregateMaterializationHead(tx);
@@ -59,9 +67,11 @@ export const readAggregateCommandTx = makeFn(
     }),
   );
   const finalizedAt =
-    mode === 'original'
-      ? new Date(yield* Clock.currentTimeMillis)
-      : decodedSourceCommand.outcome?.finalizedAt;
+    decodedSourceCommand.origin === 'subscription'
+      ? decodedSourceCommand.admittedAt
+      : mode === 'original'
+        ? new Date(yield* Clock.currentTimeMillis)
+        : decodedSourceCommand.outcome?.finalizedAt;
   if (finalizedAt === undefined) {
     return yield* makeZerospinError('aggregate-replay-command-pending');
   }

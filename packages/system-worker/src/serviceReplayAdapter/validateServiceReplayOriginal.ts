@@ -13,6 +13,9 @@ import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
 export const validateServiceReplayDecision = Effect.fn(
   'validateServiceReplayDecision',
 )(function* (command: IServiceCommandOccurrence) {
+  if (command.origin === 'subscription') {
+    return yield* makeZerospinError('service-replay-original-decision-invalid');
+  }
   const { actorAccess, outcome } = command;
   const deniedOutcome =
     outcome?._tag === 'Failure' &&
@@ -37,7 +40,7 @@ export const validateServiceReplayActor = Effect.fn(
   'validateServiceReplayActor',
 )(function* (
   release: IAnyServiceRelease,
-  command: Extract<IServiceCommandOccurrence, { kind: 'actor' }>,
+  command: Extract<IServiceCommandOccurrence, { actorName: string }>,
 ) {
   const { actor, contract, claimsSchema } = yield* resolveActorAdmission({
     release,

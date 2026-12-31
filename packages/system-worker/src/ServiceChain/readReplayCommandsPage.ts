@@ -102,7 +102,7 @@ export const readReplayCommandsPage = Effect.fn(
     if (
       stored === undefined ||
       stored.serviceIndex !== afterIndex + 1 ||
-      stored.outcome === null
+      (stored.origin !== 'subscription' && stored.outcome === null)
     ) {
       return yield* makeZerospinError('service-finalized-history-missing');
     }

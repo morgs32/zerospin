@@ -19,12 +19,19 @@ import type { IAggregateActorProjectionSnapshotRequest } from '../types.js';
 
 import { readSelectedResourcesAndCheckpoint } from './readSelectedResourcesAndCheckpoint.js';
 
-type ISnapshotProps = {
-  db: IDb;
-  publishExposedCommandsThrough: (
-    aggregateIndex: number,
-  ) => Effect.Effect<void, unknown>;
+type IAggregateSnapshotCheckpoint = {
+  aggregateIndex: number;
+  dispositionChainHash: string;
 };
+
+type ISnapshotProps = { db: IDb } & (
+  | { readOwnerHead: (db: IDb) => IAggregateSnapshotCheckpoint }
+  | {
+      publishExposedCommandsThrough: (
+        aggregateIndex: number,
+      ) => Effect.Effect<void, unknown>;
+    }
+);
 
 /*
  * An Aggregate Actor snapshot joins selected rows and private Node progress
@@ -43,7 +50,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     },
   ) {
     // 1 — The same verified identity owns selected rows and private results.
-    const { db, key, requested, publishExposedCommandsThrough } = props;
+    const { db, key, requested } = props;
     if (
       requested.aggregateId !== key.aggregateId ||
       requested.aggregateName !== key.aggregateName ||
@@ -83,6 +90,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     const { materializationHead } = aggregateProjectionDbConfig.schema;
     const { checkpoint, resources } = yield* readSelectedResourcesAndCheckpoint(
       Effect.sync(() => {
+        if ('readOwnerHead' in props) return props.readOwnerHead(db);
         const head = db
           .select()
           .from(materializationHead)
@@ -97,45 +105,51 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       () => readResources(db),
     );
 
-    // 3 — History can advance while draining. Verify the captured position exactly.
-    yield* publishExposedCommandsThrough(checkpoint.aggregateIndex).pipe(
-      Effect.mapError(error =>
-        makeZerospinError({
-          code: 'projection-history-publication-failed',
-          cause: String(error),
-        }),
-      ),
-    );
-    const history = yield* getAggregateActorChain({
-      key,
-    });
-    const publishedCheckpoint = yield* Effect.promise(() =>
-      history.getCheckpoint({
-        sourceKey: key,
-        index: checkpoint.aggregateIndex,
-      }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-    if (
-      publishedCheckpoint.ownerIndex !== checkpoint.aggregateIndex ||
-      publishedCheckpoint.dispositionChainHash !==
-        checkpoint.dispositionChainHash
-    ) {
-      return yield* makeZerospinError('projection-history-checkpoint-conflict');
-    }
-
-    // 4 — Without a Node there is no producer prefix to recover.
-    const nodeId = requested.nodeId;
-    const resolvedThrough =
-      nodeId === null
-        ? 0
-        : yield* Effect.promise(() =>
-            history.getResolvedThrough({
-              nodeId,
-              sessionName: requested.sessionName,
-              sourceKey: key,
-              throughIndex: checkpoint.aggregateIndex,
+    // 3 — A stateless read has no Actor history or Node prefix to recover.
+    let resolvedThrough = 0;
+    if ('publishExposedCommandsThrough' in props) {
+      yield* props
+        .publishExposedCommandsThrough(checkpoint.aggregateIndex)
+        .pipe(
+          Effect.mapError(error =>
+            makeZerospinError({
+              code: 'projection-history-publication-failed',
+              cause: String(error),
             }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
+          ),
+        );
+      const history = yield* getAggregateActorChain({
+        key,
+      });
+      const publishedCheckpoint = yield* Effect.promise(() =>
+        history.getCheckpoint({
+          sourceKey: key,
+          index: checkpoint.aggregateIndex,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      if (
+        publishedCheckpoint.ownerIndex !== checkpoint.aggregateIndex ||
+        publishedCheckpoint.dispositionChainHash !==
+          checkpoint.dispositionChainHash
+      ) {
+        return yield* makeZerospinError(
+          'projection-history-checkpoint-conflict',
+        );
+      }
+
+      // 4 — Without a Node there is no producer prefix to recover.
+      const nodeId = requested.nodeId;
+      if (nodeId !== null) {
+        resolvedThrough = yield* Effect.promise(() =>
+          history.getResolvedThrough({
+            nodeId,
+            sessionName: requested.sessionName,
+            sourceKey: key,
+            throughIndex: checkpoint.aggregateIndex,
+          }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }
+    }
     return yield* Schema.decodeUnknownEffect(
       Schema.toType(AggregateSessionSnapshotSchema),
     )({

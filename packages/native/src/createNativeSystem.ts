@@ -49,8 +49,8 @@ import { nativeSqliteExists, openNativeSqlite } from './openNativeSqlite.ts';
 const { commandProgress, replaySubscribers } = aggregateChainDbConfig.schema;
 
 // The catalog covers every Aggregate file, including Chains provisioned after startup.
-// Version 1 stores flat command outcomes in the Chain, publication outbox and Archive.
-const systemStorageVersion = 1;
+// Version 2 uses origin as the sole command discriminator in all three stores.
+const systemStorageVersion = 2;
 
 const systemDbConfig = makeDbConfig({
   tables: {
@@ -270,7 +270,7 @@ export function createNativeSystem(system: ISystem) {
   ) {
     const version = db.values<[number]>(sql`PRAGMA user_version`)[0]?.[0];
     if (version !== systemStorageVersion) {
-      throw new Error('Native System command outcome storage is incompatible');
+      throw new Error('Native System command storage is incompatible');
     }
     const rows = db.select().from(systemDbConfig.schema.systemMetadata).all();
     const retained = rows[0];
@@ -410,6 +410,10 @@ export function createNativeSystem(system: ISystem) {
       .all();
     for (const stored of admittedRows) {
       const admittedCommand = readAdmittedAggregateCommand(stored, key);
+      // Native Systems have no Service publisher to verify a subscription against.
+      if (admittedCommand.origin === 'subscription') {
+        throw new Error('Native System cannot apply a subscription update');
+      }
       let pending = repo.db
         .select()
         .from(aggregateVersionRepoDbConfig.schema.aggregateVersionChainOutbox)
@@ -664,8 +668,7 @@ export function createNativeSystem(system: ISystem) {
           key,
           systemSpec,
           command: {
-            kind: 'system',
-            origin: 'system',
+            origin: 'direct',
             aggregateName,
             aggregateId: props.aggregateId,
             aggregateVersion,

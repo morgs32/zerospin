@@ -210,9 +210,7 @@ describe('Aggregate operation inventory', () => {
         const payload = { label };
         yield* harness.push({
           ...address,
-          kind: 'system',
-          origin: 'system',
-
+          origin: 'direct',
           id: 'cmd_send',
           commandName: 'send',
           contractVersion: 1,
@@ -274,9 +272,7 @@ describe('Aggregate operation inventory', () => {
         // 1 — The destination finalized, but the continuation has no position yet.
         yield* executor.execute({
           ...address,
-          kind: 'system',
-          origin: 'system',
-
+          origin: 'direct',
           id: 'cmd_send',
           commandName: 'send',
           contractVersion: 1,
@@ -291,7 +287,7 @@ describe('Aggregate operation inventory', () => {
           value: { code: 'system-harness-work-limit' },
         });
         const held = executor.pendingContinuation(work);
-        if (held?.origin !== 'command') {
+        if (held?.origin !== 'continuation' || !('declaration' in held)) {
           expect.fail('Expected the settled command');
         }
         expect(held).toMatchObject({
@@ -404,7 +400,6 @@ describe('Aggregate operation inventory', () => {
         const failure = yield* Effect.flip(
           harness.push({
             ...address,
-            kind: 'actor',
             origin: 'session',
             actorName: 'member',
             actorVersion: 1,

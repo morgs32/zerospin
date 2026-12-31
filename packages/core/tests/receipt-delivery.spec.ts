@@ -81,8 +81,7 @@ const system = makeSystem({
 });
 const systemCall = {
   ...address,
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   contractVersion: 1,
 } as const;
 const receiptQuery = {
@@ -181,8 +180,7 @@ describe('Receipt delivery', () => {
             id: 'cmd_direct',
             commandName: 'recordReceiptDelivery',
             contractVersion: 1,
-            kind: 'continuation',
-            origin: 'external',
+            origin: 'continuation',
             sourceIndex: 1,
             operationIndex: 1,
             payload: {
@@ -213,7 +211,7 @@ describe('Receipt delivery', () => {
             id: 'cmd_forged',
             commandName: 'requestReceipt',
             payload,
-            origin: 'recorded',
+            origin: 'operation',
             source: 'dispatcher',
             sourceIndex: 1,
             operationIndex: 0,
@@ -354,7 +352,7 @@ describe('Receipt delivery', () => {
         id = 'cmd_direct',
         expected = {
           code: 'system-harness-command-forbidden',
-          message: `No system grant for ${commandName}@1`,
+          message: `No direct grant for ${commandName}@1`,
         },
       } = row;
       const command = {
@@ -639,7 +637,6 @@ describe('Optimistic receipt operations', () => {
         ...aggregate,
         aggregateId,
         claims,
-        kind: 'actor',
         sessionName: 'receipt',
         sessionId: 'sesn_receipt',
         commandName: 'mixedReceipt',
@@ -1003,8 +1000,7 @@ describe('Frozen external inputs', () => {
             serviceVersion: 1,
             id: 'cmd_count',
             ...command,
-            kind: 'continuation',
-            origin: 'external',
+            origin: 'continuation',
             sourceIndex: 1,
             operationIndex: 0,
             payload: input,
@@ -1078,8 +1074,7 @@ describe('Receipt continuations', () => {
         .run();
       const command = {
         ...address,
-        kind: 'continuation',
-        origin: 'external',
+        origin: 'continuation',
         sourceIndex: 1,
         operationIndex: 1,
         id: 'cmd_late',
@@ -1179,8 +1174,7 @@ describe('Receipt continuations', () => {
           command: {
             ...address,
             id: 'cmd_private',
-            kind: 'continuation',
-            origin: 'external',
+            origin: 'continuation',
             sourceIndex: 1,
             operationIndex: 1,
             commandName: 'recordReceiptDelivery',
@@ -1247,8 +1241,7 @@ describe('Receipt continuations', () => {
         });
         const before = store.db.select().from(receiptV1.drizzleSchema).all();
         const continuation = {
-          kind: 'continuation',
-          origin: 'external',
+          origin: 'continuation',
           id: 'cmd_forged',
           ...position,
           commandName: 'recordReceiptDelivery',

@@ -82,7 +82,6 @@ const command = {
   nodeId: null,
   nodeIndex: null,
   pushIndex: null,
-  kind: 'actor',
   contractVersion: 1,
   ...actor,
   payload: '{}',

@@ -523,7 +523,11 @@ export class ServiceChain
     > =>
       Effect.gen({ self: this }, function* () {
         const row = rows[0];
-        if (rows.length !== 1 || row === undefined) {
+        if (
+          rows.length !== 1 ||
+          row === undefined ||
+          row.origin === 'subscription'
+        ) {
           return yield* makeZerospinError('service-original-delivery-invalid');
         }
         return yield* this.#getOriginalCommandReceiver({
@@ -854,8 +858,7 @@ export class ServiceChain
     readRecordedAdmissionEvidence({
       validate: this.#validateFreshCommand({
         ...command,
-        kind: 'system',
-        origin: 'recorded',
+        origin: 'operation',
         source,
         ...position,
       }),
@@ -1085,6 +1088,7 @@ export class ServiceChain
           props.pushIndex === lastPushIndex + 1
             ? yield* this.#validateFreshCommand({
                 ...props.command,
+                origin: 'scheduled',
                 pushIndex: props.pushIndex,
               }).pipe(
                 Effect.catch(error =>
@@ -1119,7 +1123,7 @@ export class ServiceChain
               ?.compactedThroughIndex ?? 0,
           readPage: page => this.#readReplayPage(page),
           matches: row =>
-            row.kind === 'agent' &&
+            row.origin === 'scheduled' &&
             row.agentName === command.agentName &&
             row.agentVersion === command.agentVersion &&
             row.pushIndex === submission.pushIndex,
@@ -1225,7 +1229,7 @@ export class ServiceChain
     );
   }
 
-  /** Arm recovery before appending the direct Actor command. */
+  /** Arm recovery before appending the direct command. */
   async admitDirectCommand(props: {
     command: typeof DirectServiceCommandSchema.Type;
   }) {
@@ -1309,7 +1313,7 @@ export class ServiceChain
       )(input, { onExcessProperty: 'error' }).pipe(
         mapParseError({
           code: 'system-command-input-invalid',
-          prefix: 'Invalid direct Actor input',
+          prefix: 'Invalid direct command',
         }),
       );
       yield* Effect.promise(this.activate);

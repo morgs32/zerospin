@@ -62,10 +62,10 @@ state only for a domain need, such as reconciling an uncertain payment.
    release and the exact completed claims-free ordinary contract. System
    construction and original preparation resolve and check both objects.
    Matching portable names confer no execution authority. Application code never
-   supplies destination command IDs, kind or transport. The source Chain
+   supplies destination command IDs, origin or transport. The source Chain
    retries the frozen input at the same source position until the destination
-   settles that exact operation. The destination Chain assigns `kind: 'system'`
-   and `origin: 'recorded'`. It recovers a prior
+   settles that exact operation. The destination Chain assigns
+   `origin: 'operation'`. It recovers a prior
    assignment before checking fresh grants. Match the ID, index, producer,
    operation and payload against the destination's original evaluation.
 4. Treat a refusal as definitive only when the destination proves it for

@@ -13,7 +13,6 @@ const common = {
   payload: '{}',
 };
 const principal = {
-  kind: 'actor',
   actorName: 'operator',
   actorVersion: 1,
   claims: {
@@ -32,33 +31,27 @@ const actor = {
   pushIndex: 1,
 };
 const agent = {
-  kind: 'agent',
+  origin: 'scheduled',
   agentName: 'expiry',
   agentVersion: 1,
   pushIndex: 1,
 };
-const system = {
-  kind: 'system',
-  origin: 'system',
-};
-const recorded = {
-  ...system,
-  origin: 'recorded',
+const trusted = { origin: 'direct' };
+const operation = {
+  origin: 'operation',
   source: 'dispatcher',
   sourceIndex: 3,
   operationIndex: 0,
 };
-const selection = { ...system, origin: 'selection', sourceIndex: 0 };
+const subscription = { origin: 'subscription', sourceIndex: 0 };
 const continuation = {
-  kind: 'continuation',
-  origin: 'command',
+  origin: 'continuation',
   sourceIndex: 1,
   operationIndex: 0,
   declaration: { commandName: 'reserve', operationKey: 'post' },
 };
 const external = {
-  kind: 'continuation',
-  origin: 'external',
+  origin: 'continuation',
   sourceIndex: 1,
   operationIndex: 0,
 };
@@ -88,28 +81,42 @@ describe.each([
     onExcessProperty: 'error',
   });
   it.each([
-    actor,
-    agent,
-    system,
-    recorded,
-    selection,
-    continuation,
-    external,
-    { ...principal, origin: 'direct' },
-  ])('round-trips $kind $origin', variant => {
-    const command = decode({ ...common, ...owner, ...variant });
+    ['Session', actor],
+    ['scheduled Agent', agent],
+    ['trusted direct', trusted],
+    ['operation', operation],
+    ['command continuation', continuation],
+    ['external continuation', external],
+    ['authenticated direct', { ...principal, origin: 'direct' }],
+  ] as const)('round-trips %s evidence', (_, variant) => {
+    const input = { ...common, ...owner, ...variant };
+    const command = decode(input);
+    expect(command).toEqual(input);
     expect(
       Schema.decodeUnknownSync(schema)(Schema.encodeSync(schema)(command)),
     ).toEqual(command);
   });
 
   it.each([
+    ['subscription with an authored release', subscription],
     ['absent position', principal],
     ['credentials', { ...actor, credentials: 'secret' }],
     ['forged origin', { ...actor, origin: 'direct' }],
     ['impersonated System', { ...actor, actorName: 'system' }],
-    ['asserted System facts', { ...system, claims: {} }],
-    ['asserted System Actor version', { ...system, actorVersion: 1 }],
+    ['direct facts without an Actor', { ...trusted, claims: principal.claims }],
+    ['direct Actor version without a name', { ...trusted, actorVersion: 1 }],
+    [
+      'direct Actor without facts',
+      { ...trusted, actorName: 'operator', actorVersion: 1 },
+    ],
+    [
+      'direct Actor without identity',
+      { ...principal, origin: 'direct', claims: { claims: {} } },
+    ],
+    [
+      'partial continuation declaration',
+      { ...external, declaration: { operationKey: 'post' } },
+    ],
     ['continuation branch', { ...external, branch: 'onFailure' }],
     ['continuation parent ID', { ...external, parentCommandId: 'cmd_parent' }],
     ['invalid continuation source', { ...external, sourceIndex: 0 }],
@@ -143,8 +150,7 @@ describe.each([
     [
       'external command',
       {
-        kind: 'external',
-        originCommandId: 'cmd_parent',
+        ...external,
         externalOutcome: observation,
       },
     ],

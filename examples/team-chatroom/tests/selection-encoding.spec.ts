@@ -16,7 +16,6 @@ import { vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the receiving ServiceVersionRepo with the published Team row. */
 import { materializeCommandTx } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
-import { encodeSelectionPayload } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
@@ -102,13 +101,6 @@ it.effect(
         serviceVersion: 1,
         systemId: 'chatroom',
       };
-      const binding = {
-        ...selection,
-        ...key,
-        aggregateName: 'team',
-        aggregateVersion: 1,
-        namespace: 'publisher',
-      };
       const storageModels: IAnyModels = users.models;
       const replica = yield* openHarnessDb(
         makeResourceDbConfig({
@@ -117,11 +109,6 @@ it.effect(
           otherTables: serviceVersionRepoDbConfig.tables,
         }),
       );
-      const payload = yield* encodeSelectionPayload(binding, {
-        _tag: 'Initial',
-        sourceIndex: 1,
-        changes: { upserted: published, deleted: [] },
-      });
       const { managedRuntime } = makeConfig({ system });
       yield* Effect.addFinalizer(() =>
         Effect.promise(() => managedRuntime.dispose()),
@@ -129,20 +116,25 @@ it.effect(
       const evaluated = yield* materializeCommandTx(replica, {
         serviceRelease: users,
         key,
-        mode: 'original',
+        mode: 'replay',
+        retainedCommand: null,
         commitWithRecovery: identity,
         row: {
           serviceName: 'users',
-          serviceVersion: 1,
           serviceIndex: 1,
           id: 'cmd_invite',
-          kind: 'system',
-          origin: 'selection',
+          origin: 'subscription',
           sourceIndex: 1,
-          commandName: 'importSelection_publisher',
+          commandName: 'startSubscription',
           contractVersion: 1,
-          payload,
-          outcome: null,
+          publisherName: team.name,
+          publisherVersion: team.version,
+          admittedAt: new Date(10),
+          payload: {
+            subscription: publisher.name,
+            sourceAggregateId: selection.aggregateId,
+            rows: published,
+          },
         },
       }).pipe(
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),

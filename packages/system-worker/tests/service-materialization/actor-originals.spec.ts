@@ -21,7 +21,7 @@ import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import * as Semaphore from 'effect/Semaphore';
 import * as TestClock from 'effect/testing/TestClock';
-import { afterAll, afterEach, vi } from 'vitest';
+import { afterAll, afterEach, assert, vi } from 'vitest';
 
 import { ServiceProjectionReposLive } from '../../src/repoServices/ServiceProjectionReposLive.ts';
 import { importBranchPage } from '../../src/resourceBranch/importBranchPage.ts';
@@ -105,7 +105,6 @@ describe('Service original execution', () => {
         const input = {
           serviceName: key.serviceName,
           serviceVersion: 1,
-          kind: 'actor',
           actorName: reader.name,
           actorVersion: 1,
           commandName: 'reserve',
@@ -221,6 +220,7 @@ describe('Service original execution', () => {
             .all(),
         ).toEqual([]);
         const denied = yield* executeCommand({ ...props, command });
+        assert(denied.origin === 'direct');
         expect(denied).toMatchObject({
           actorAccess: { _tag: 'ActorAccessDenied' },
           operations: [],
@@ -258,6 +258,7 @@ describe('Service original execution', () => {
 
         role = 'reader';
         const refused = yield* executeCommand({ ...props, command: next });
+        assert(refused.origin === 'session');
         expect(guardCalls).toEqual([
           {
             role: 'reader',
@@ -290,6 +291,7 @@ describe('Service original execution', () => {
         });
         role = 'writer';
         const committed = yield* executeCommand({ ...props, command: last });
+        assert(committed.origin === 'direct');
         expect(committed).toMatchObject({
           ...third,
           actorAccess: {
@@ -309,6 +311,7 @@ describe('Service original execution', () => {
         expect(yield* Fiber.join(racing)).toEqual(committed);
         // Lose the successful reply. Re-delivery after revocation must not read or create twice.
         const recovered = yield* executeCommand({ ...props, command: last });
+        assert(recovered.origin === 'direct');
         expect(recovered).toEqual(committed);
         expect(readNamedAggregateApi).toHaveBeenCalledTimes(5);
         expect(db.select().from(reservation.drizzleSchema).all()).toHaveLength(
@@ -347,14 +350,14 @@ describe('Service original execution', () => {
             appendServiceCommand(tx, {
               serviceName: key.serviceName,
               serviceVersion: 1,
-              kind: 'system',
-              origin: 'system',
+              origin: 'direct',
               commandName: 'createReservation',
               contractVersion: 1,
               payload: '{"reservationId":"rsv_next","expiresAt":750}',
             }),
           ),
         );
+        assert(admittedNext.origin === 'direct');
         const created = yield* executeCommand({
           ...props,
           command: { ...admittedNext, outcome: null },
@@ -364,7 +367,11 @@ describe('Service original execution', () => {
         const { rows } = yield* readReplayCommandsPage(chain, key, {
           afterIndex: 0,
         });
-        expect(rows.map(({ row }) => row.actorAccess)).toEqual([
+        const originals = rows.map(({ row }) => {
+          assert(row.origin === 'direct' || row.origin === 'session');
+          return row;
+        });
+        expect(originals.map(row => row.actorAccess)).toEqual([
           denied.actorAccess,
           refused.actorAccess,
           committed.actorAccess,
@@ -396,7 +403,7 @@ describe('Service original execution', () => {
         expect(reservationsV2.actors.reader.contracts).not.toHaveProperty(
           'reserve',
         );
-        const denial = rows[0]!.row;
+        const denial = originals[0]!;
         const { actorAccess: _decision, ...missingReplayDecision } = denial;
         const denialReplay = yield* provisionRelease;
         for (const { reason, command, code } of [
@@ -482,7 +489,7 @@ describe('Service original execution', () => {
             source: 'pull' as const,
           };
           const evaluated = [];
-          for (const { row } of rows) {
+          for (const row of originals) {
             yield* replayCommand({ ...replay, command: row });
             const output = yield* readEvaluatedCommand({
               db: parallel,
@@ -490,6 +497,7 @@ describe('Service original execution', () => {
               command: row,
               serviceIndex: row.serviceIndex,
             });
+            assert(output.origin === row.origin);
             expect(output.actorAccess).toEqual(row.actorAccess);
             expect(output.outcome.finalizedAt).toEqual(
               row.outcome?.finalizedAt,
@@ -515,7 +523,7 @@ describe('Service original execution', () => {
               replayCommand({
                 ...replay,
                 command: {
-                  ...rows[1]!.row,
+                  ...originals[1]!,
                   actorAccess: {
                     _tag: 'Authorized',
                     access: { role: 'writer', permissions: ['writer'] },
@@ -535,7 +543,7 @@ describe('Service original execution', () => {
               db: parallel,
               key: replayKey,
               serviceIndex: 1,
-              command: rows[0]!.row,
+              command: originals[0]!,
             }),
           ).toEqual(evaluated[0]);
           const materialized = readServiceMaterializationHead(parallel);
@@ -562,7 +570,7 @@ describe('Service original execution', () => {
           });
           expect(readServiceMaterializationHead(restored).serviceIndex).toBe(0);
           history = evaluated;
-          for (const { row } of rows) {
+          for (const row of originals) {
             yield* replayCommand({ ...replay, db: restored, command: row });
             expect(
               yield* readEvaluatedCommand({
@@ -596,7 +604,7 @@ describe('Service original execution', () => {
           dispositionChainHash: refused.dispositionChainHash,
         });
         const branchKey = { ...key, serviceVersion: reservationsV4.version };
-        const suffix = rows[2]!.row;
+        const suffix = originals[2]!;
         yield* replayCommand({
           ...props,
           db: branch,

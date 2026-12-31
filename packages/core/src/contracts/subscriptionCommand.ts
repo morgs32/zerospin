@@ -158,13 +158,14 @@ export function bindSubscriptionCommand<C extends IContractRelease>(
   contract: C,
   scope: ISubscriptionScope,
 ): C {
-  if (scopes.has(contract))
+  if (scopes.has(contract)) {
     throw new Error('Subscription contract already bound');
+  }
   scopes.set(contract, Object.freeze({ ...scope }));
   return contract;
 }
 
-export function hasSubscriptionOrigin(
+export function usesPrivateSubscriptionEnvelope(
   command: unknown,
 ): command is { origin: 'subscription' } {
   return (
@@ -177,7 +178,7 @@ export function hasSubscriptionOrigin(
 
 function checkSubscriptionCommand(command: unknown) {
   const schema =
-    hasSubscriptionOrigin(command) && 'aggregateId' in command
+    usesPrivateSubscriptionEnvelope(command) && 'aggregateId' in command
       ? AggregateSubscriptionCommandSchema
       : ServiceSubscriptionCommandSchema;
   return Schema.decodeUnknownOption(Schema.toType(schema), strict)(command);
@@ -187,7 +188,7 @@ export function isSubscriptionCommand(
   command: unknown,
 ): command is IAggregateSubscriptionCommand | IServiceSubscriptionCommand {
   return (
-    hasSubscriptionOrigin(command) &&
+    usesPrivateSubscriptionEnvelope(command) &&
     Option.isSome(checkSubscriptionCommand(command))
   );
 }
@@ -198,12 +199,13 @@ export function subscriptionInvocationError(
   command: IContractEvaluationRequest['command'],
 ) {
   const scope = scopes.get(contract);
-  if (!scope && !hasSubscriptionOrigin(command)) return;
+  if (!scope && !usesPrivateSubscriptionEnvelope(command)) return;
   if (
     !scope ||
-    !hasSubscriptionOrigin(command) ||
+    !usesPrivateSubscriptionEnvelope(command) ||
     command.commandName !== contract.commandName ||
     command.contractVersion !== contract.version ||
+    !('publisherName' in command) ||
     command.publisherName !== scope.publisherName ||
     command.publisherVersion !== scope.publisherVersion ||
     command.payload.subscription !== scope.subscription

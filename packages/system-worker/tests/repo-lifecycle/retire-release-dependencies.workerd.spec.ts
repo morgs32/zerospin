@@ -134,15 +134,19 @@ it('keeps Search pinned when a later catalog adds it to an unchanged Team select
       status: 'blocked',
       release: search,
       blockers: [
-        {
+        ...[
+          'startSubscription',
+          'applySubscriptionDelta',
+          'endSubscription',
+        ].map(contractName => ({
           status: 'dependency',
           source: team,
           caller: 'invitationPublisher',
           binding: 'command',
           release: search,
-          contractName: 'importSelection_invitationPublisher',
+          contractName,
           contractVersion: 1,
-        },
+        })),
       ],
     },
   });

@@ -1,6 +1,6 @@
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 
-import { reservationV1 } from '../../declarations/models/reservationV1.ts';
+import { reservationV1 } from '../../../../packages/system-worker/tests/declarations/models/reservationV1.ts';
 
 import { expireServiceReservationV1 } from './expireServiceReservationV1.ts';
 

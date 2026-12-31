@@ -14,10 +14,9 @@ import {
   readSelectionPosition,
 } from '../commandOperations/selectionAssignments.js';
 import {
+  aggregateSubscriptionUpdate,
   checkSelectionRetry,
-  encodeSelectionPayload,
   matchesPublisherSelection,
-  resolveSelectionCommand,
   type ServiceSelectionAssignmentsSchema,
   type ServiceSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
@@ -81,7 +80,12 @@ export const requireServiceSelection = Effect.fn(
   return binding;
 });
 
-// Racing offers serialize here after recovery is armed.
+/*
+ * Commit the command and source assignment together. A lost reply must
+ * recover the original position and logical time even if no VersionRepo
+ * has applied it yet. Recording either row alone would make a retry skip
+ * the update or append it twice.
+ */
 const admitServiceSelectionTx = makeTx(
   'AggregateChain.admitServiceSelectionTx',
 )(function* (tx: ITx<typeof aggregateChainDbConfig>, props: IAdmission) {
@@ -91,29 +95,17 @@ const admitServiceSelectionTx = makeTx(
   const prior = yield* readSelectionPosition({ tx, binding, input });
   if (prior) return { assignment: { binding, ...prior }, retry: true };
 
-  const { aggregateName, aggregateVersion, aggregateId } = binding;
-  const selectionCommand = yield* resolveSelectionCommand({
-    consumer: registered.aggregates[aggregateName],
-    version: aggregateVersion,
-    namespace: binding.namespace,
-  });
-  const payload = yield* encodeSelectionPayload(binding, input);
+  const { aggregateName, aggregateVersion } = binding;
   enrollPinnedAggregatePredecessors(
     tx,
     registered,
     aggregateName,
     aggregateVersion,
   );
-  const admitted = yield* appendAggregateCommand(tx, {
-    aggregateName,
-    aggregateVersion,
-    aggregateId,
-    kind: 'system',
-    origin: 'selection',
-    ...selectionCommand,
-    sourceIndex: input.sourceIndex,
-    payload,
-  });
+  const admitted = yield* appendAggregateCommand(
+    tx,
+    aggregateSubscriptionUpdate(binding, input),
+  );
   const position = {
     id: admitted.id,
     destinationIndex: admitted.aggregateIndex,

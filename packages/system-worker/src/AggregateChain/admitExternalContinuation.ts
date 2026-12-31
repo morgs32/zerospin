@@ -209,7 +209,11 @@ export const readAdmittedExternalContinuation = Effect.fn(
       afterIndex: parentAggregateIndex - 1,
       maxIndex: parentAggregateIndex,
     })).rows[0]?.row;
-  if (parent?.id !== position.parentCommandId) {
+  if (
+    parent?.id !== position.parentCommandId ||
+    !('aggregateVersion' in parent) ||
+    parent.aggregateVersion === null
+  ) {
     return yield* makeZerospinError(
       'external-continuation-assignment-mismatch',
     );
@@ -229,8 +233,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
     .from(commands)
     .where(
       and(
-        eq(commands.kind, 'continuation'),
-        eq(commands.origin, 'external'),
+        eq(commands.origin, 'continuation'),
         eq(commands.sourceIndex, parentAggregateIndex),
         eq(commands.operationIndex, position.operationIndex),
       ),
@@ -245,6 +248,11 @@ export const readAdmittedExternalContinuation = Effect.fn(
           readPage,
         )
       : readAdmittedAggregateCommand(row, key);
+  if (retained.origin !== 'continuation') {
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
+  }
   const {
     aggregateIndex,
     outcome: _outcome,
@@ -253,8 +261,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
   } = retained;
   if (
     aggregateIndex <= parentAggregateIndex ||
-    retainedCommand.kind !== 'continuation' ||
-    retainedCommand.origin !== 'external' ||
+    'declaration' in retainedCommand ||
     position.parentCommandId === id ||
     retainedCommand.aggregateVersion !== parent.aggregateVersion ||
     retainedCommand.sourceIndex !== parentAggregateIndex ||

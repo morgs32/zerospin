@@ -43,7 +43,7 @@ const resource = defineModel({ name: 'reservation', abbreviation: 'rsv' });
 
 const admitted = {
   id: 'cmd_release',
-  kind: 'agent',
+  origin: 'scheduled',
   agentName: 'reservations',
   agentVersion: 1,
   pushIndex: 1,
@@ -132,12 +132,8 @@ describe('Agent-only contracts', () => {
 
   it.effect.each([
     {
-      reason: 'System command',
-      command: {
-        ...serviceCommand,
-        kind: 'system',
-        origin: 'system',
-      },
+      reason: 'direct command with Agent coordinates',
+      command: { ...serviceCommand, origin: 'direct' },
     },
     {
       reason: 'claims-bearing Agent command',
@@ -199,13 +195,7 @@ describe('Agent-only contracts', () => {
     const release = makeContract({ definition: releaseService, ...initial });
     const known = Schema.is(release.knownCommandSchema);
     expect(known(serviceCommand)).toBe(true);
-    expect(
-      known({
-        ...serviceCommand,
-        kind: 'system',
-        origin: 'system',
-      }),
-    ).toBe(false);
+    expect(known({ ...serviceCommand, origin: 'direct' })).toBe(false);
     expect(known({ ...serviceCommand, claims: {} })).toBe(false);
   });
 

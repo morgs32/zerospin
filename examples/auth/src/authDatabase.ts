@@ -84,7 +84,6 @@ function equality(where: CleanedWhere[] | undefined, field: string) {
 }
 
 export function authDatabase(api: ISystemHarnessApplicationApi) {
-  const actor = api.getServiceApi(authV1).actors.system();
   const verifierSecret = randomBytes(32).toString('hex');
 
   // The stock endpoints split lookup and mutation. Bind each write to the
@@ -219,7 +218,7 @@ export function authDatabase(api: ISystemHarnessApplicationApi) {
             throw new Error('Incomplete registration');
           }
           const outcome = await Effect.runPromise(
-            actor.registerUser({
+            api.getServiceApi(authV1).registerUser({
               userId: proposed.id,
               accountId: credential.id,
               email: proposed.email,
@@ -254,7 +253,9 @@ export function authDatabase(api: ISystemHarnessApplicationApi) {
           }
           const email = equality(where, 'email');
           const outcome = await Effect.runPromise(
-            actor.verifyEmail({ userId: state.user.id, email }),
+            api
+              .getServiceApi(authV1)
+              .verifyEmail({ userId: state.user.id, email }),
           );
           if (outcome._tag === 'Failure') throw new Error(outcome.failure.code);
           return { ...state.user, ...update };
@@ -269,7 +270,7 @@ export function authDatabase(api: ISystemHarnessApplicationApi) {
             return unsupported();
           }
           const outcome = await Effect.runPromise(
-            actor.createSession({
+            api.getServiceApi(authV1).createSession({
               userId: data.userId,
               accountId: credentialRowId,
               sessionId: data.id,
@@ -283,7 +284,7 @@ export function authDatabase(api: ISystemHarnessApplicationApi) {
         async delete({ model, where }) {
           if (model !== 'session') return unsupported();
           const outcome = await Effect.runPromise(
-            actor.revokeSession({
+            api.getServiceApi(authV1).revokeSession({
               tokenDigest: digest(equality(where, 'token')),
             }),
           );

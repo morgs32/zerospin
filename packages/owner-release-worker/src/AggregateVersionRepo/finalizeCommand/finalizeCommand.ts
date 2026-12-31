@@ -1,5 +1,5 @@
 import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
-import { AggregateChainedCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -68,7 +68,10 @@ export const finalizeCommand = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-command-owner-mismatch');
   }
-  if (command.aggregateVersion !== key.aggregateVersion) {
+  if (
+    command.origin === 'subscription' ||
+    command.aggregateVersion !== key.aggregateVersion
+  ) {
     return yield* makeZerospinError('aggregate-original-version-mismatch');
   }
   if (
@@ -80,10 +83,10 @@ export const finalizeCommand = Effect.fn(
   if (
     command.outcome !== null ||
     command.actorAccess !== undefined ||
-    !Schema.is(Schema.toType(AggregateChainedCommandSchema))({
-      ...command,
-      dispositionChainHash: null,
-    })
+    Schema.decodeUnknownResult(Schema.toType(AdmittedAggregateCommandSchema))(
+      command,
+      { onExcessProperty: 'error' },
+    )._tag === 'Failure'
   ) {
     return yield* makeZerospinError('aggregate-original-delivery-invalid');
   }
@@ -104,7 +107,7 @@ export const finalizeCommand = Effect.fn(
 
   // 3 — The declaration identifies the program. Only the admitted child
   // proves which operation supplied its frozen input.
-  if (command.kind === 'continuation') {
+  if (command.origin === 'continuation') {
     const chain = yield* (yield* AggregateChains).getRepo({ key });
     const admitted = yield* Effect.promise(() =>
       chain.getAggregateCommand({ aggregateIndex: command.aggregateIndex }),
@@ -132,8 +135,9 @@ export const finalizeCommand = Effect.fn(
     Effect.gen(function* () {
       const { aggregateIndex } = readAggregateMaterializationHead(db);
       if (command.aggregateIndex <= aggregateIndex) return;
-      if (Exit.isFailure(catchup))
+      if (Exit.isFailure(catchup)) {
         return yield* Effect.failCause(catchup.cause);
+      }
       if (command.aggregateIndex !== aggregateIndex + 1) {
         return yield* makeZerospinError('aggregate-execution-gap');
       }

@@ -301,38 +301,44 @@ it('recovers a lost admission reply and routes equal invitation IDs by Team', as
       success: {
         id,
         serviceIndex: destinationIndex,
-        serviceVersion: 1,
-        outcome: { _tag: 'Success' },
+        origin: 'subscription',
+        commandName: 'applySubscriptionDelta',
+        publisherName: binding.aggregateName,
+        publisherVersion: binding.aggregateVersion,
+        sourceIndex: 3,
+        payload: {
+          subscription: binding.namespace,
+          sourceAggregateId: binding.aggregateId,
+        },
+        admittedAt: expect.any(Date),
       },
     });
 
-  // 3 — A forged import must leave both offers and the next serviceIndex intact.
+  // 3 — A forged subscription update must leave both offers and the next serviceIndex intact.
   const { result: command } = await chain.getServiceCommand({
     serviceIndex: destinationIndex,
   });
   if (
     command._tag !== 'Success' ||
     !command.success ||
-    command.success.payload === null
+    command.success.origin !== 'subscription'
   ) {
-    throw new Error('Missing selection input');
+    throw new Error('Missing subscription update');
   }
-  const { commandName, contractVersion, payload, serviceName, serviceVersion } =
-    command.success;
+  const { commandName, contractVersion, payload } = command.success;
   const direct = await chain.admitDirectCommand({
     command: {
       commandName,
       contractVersion,
-      payload,
-      serviceName,
-      serviceVersion,
-      kind: 'system',
-      origin: 'system',
+      payload: JSON.stringify(payload),
+      ...release,
+      origin: 'direct',
     },
   });
+  // Private contracts live on subscriptions, outside the direct command registry.
   expect(direct.result).toMatchObject({
     _tag: 'Failure',
-    failure: { code: 'command-admission-grant-invalid' },
+    failure: { code: 'command-admission-contract-unavailable' },
   });
   const forged = await chain.admitAggregateSelection({
     ...first,
@@ -733,8 +739,7 @@ it('continues a committed Team copy after the foreground caller disconnects', as
   const { checking, release } = holdOwnershipRead(userId);
   // 1 — A pending attachment proves a committed send before loss of the caller.
   const command = {
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     aggregateName: teamV2.name,
     aggregateVersion: teamV2.version,
     aggregateId,
@@ -1033,7 +1038,6 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
       sessionId: 'sesn_writer',
       sessionIndex: 1,
       pushIndex: 1,
-      kind: 'actor',
       commandName: 'sendMessage',
       contractVersion: 2,
       payload: Effect.runSync(
@@ -1124,15 +1128,19 @@ it('keeps Users available for Team subscriptions even when no invitation is in f
       status: 'blocked',
       release,
       blockers: [
-        {
+        ...[
+          'startSubscription',
+          'applySubscriptionDelta',
+          'endSubscription',
+        ].map(contractName => ({
           status: 'dependency',
           source: { aggregateName: 'team', aggregateVersion: 2 },
           caller: 'invitationPublisher',
           binding: 'command',
           release,
-          contractName: 'importSelection_invitationPublisher',
+          contractName,
           contractVersion: 1,
-        },
+        })),
       ],
     },
   });

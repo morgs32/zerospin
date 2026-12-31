@@ -15,7 +15,7 @@ import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, vi } from 'vitest';
 
 import { readAgentMaterializedTables } from '../../src/agentRepo/agentMaterializedTables.ts';
 import {
@@ -100,9 +100,7 @@ const reservation = {
 const change = {
   ...address,
   serviceVersion: 1,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
   commandName: 'changeServiceReservation',
   contractVersion: 1,
 } as const;
@@ -110,7 +108,6 @@ const createPayload = JSON.stringify(reservation);
 const expiry = {
   ...address,
   serviceVersion: 1,
-  kind: 'agent',
   agentName: 'service-expiry',
   agentVersion: 1,
   commandName: 'expireServiceReservation',
@@ -763,7 +760,6 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   const original = {
     ...address,
     ...binding,
-    kind: 'actor' as const,
     commandName: 'createReservation',
     contractVersion: 1,
     payload: JSON.stringify({ reservationId: 'rsv_tab', expiresAt: 60_000 }),
@@ -777,7 +773,14 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
 
   vi.mocked(Date.now).mockReturnValue(now + 1_000);
   await agentRepo().onAlarm();
-  await expect.poll(() => commandAt(3)).toMatchObject({ kind: 'agent' });
+  await expect
+    .poll(() => commandAt(3))
+    .toMatchObject({
+      origin: 'scheduled',
+      agentName: expiry.agentName,
+      agentVersion: 1,
+      pushIndex: 1,
+    });
   const direct = await chain.executeDirectCommand({
     command: {
       ...change,
@@ -799,22 +802,25 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   const rows = await Promise.all([1, 2, 3, 4, 5].map(commandAt));
 
   expect(
-    rows.map(row => [row?.serviceVersion, row?.kind, row?.commandName]),
+    rows.map(row => {
+      assert(row && row.origin !== 'subscription');
+      return [row.serviceVersion, row.origin, row.commandName];
+    }),
   ).toEqual([
-    [1, 'system', 'changeServiceReservation'],
-    [2, 'actor', 'createReservation'],
-    [1, 'agent', 'expireServiceReservation'],
-    [2, 'system', 'performReservationWork'],
+    [1, 'operation', 'changeServiceReservation'],
+    [2, 'session', 'createReservation'],
+    [1, 'scheduled', 'expireServiceReservation'],
+    [2, 'direct', 'performReservationWork'],
     [2, 'continuation', 'recordReservationObservation'],
   ]);
   const ids = rows.map(row => row?.id);
   for (const id of ids) expect(id).toMatch(commandId);
   expect(ids).toEqual([...new Set(ids)].sort());
   expect(first.success.id).toBe(ids[0]);
-  expect(rows[1]).toMatchObject({
-    sessionId: 'sesn_ordering',
-    sessionIndex: 7,
-  });
+  expect(rows[0]).toMatchObject(recorded.position);
+  expect(rows[1]).toMatchObject(original);
+  expect(rows[3]).not.toHaveProperty('actorName');
+  expect(rows[4]).not.toHaveProperty('declaration');
   expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
   expect(rows[4]).toMatchObject({
     sourceIndex: 4,
@@ -1540,6 +1546,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   // 4 — V1 and V2 both used pushIndex 1. Only the V2 admission reply can clear this delivery.
   const command = decodeEvaluated({
     ...expiry,
+    origin: 'scheduled',
     id,
     pushIndex: 1,
     serviceIndex,
@@ -1884,7 +1891,7 @@ describeDelivery?.('Agent delivery through 43', () => {
 
 it('resumes a bounded owner delivery after eviction and applies unrelated commands', async () => {
   expect((await agentRepo().initialize()).result).toEqual(ready);
-  const origins = [
+  const producers = [
     expiry,
     { ...expiry, agentName: 'other-expiry' },
     { ...expiry, agentVersion: 2 },
@@ -1901,10 +1908,10 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
       outcome,
     });
     previousDispositionChainHash = dispositionChainHash;
-    const origin = origins[offset];
+    const producer = producers[offset];
     return decodeEvaluated({
-      ...(origin
-        ? { ...origin, pushIndex: 1 }
+      ...(producer
+        ? { ...producer, origin: 'scheduled', pushIndex: 1 }
         : { ...change, payload: createPayload }),
       id,
       serviceIndex,
@@ -2847,18 +2854,18 @@ it.each([
     fault: 'before',
     tip: 2,
     binding: { serviceVersion: 2, agentVersion: 2 },
-    secondCommandKind: 'system',
+    secondCommandOrigin: 'direct',
   },
   {
     transition: 'remove',
     fault: 'after',
     tip: 3,
     binding: null,
-    secondCommandKind: 'agent',
+    secondCommandOrigin: 'scheduled',
   },
 ] as const)(
   '$transition abandons the old installation and fences delayed admissions',
-  async ({ fault, tip, binding, secondCommandKind }) => {
+  async ({ fault, tip, binding, secondCommandOrigin }) => {
     const removed = binding === null;
     await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
     await source().executeDirectCommand({
@@ -3022,7 +3029,7 @@ it.each([
           .result,
       ).toMatchObject(staleProducer);
     }
-    expect((await commandAt(2))?.kind).toBe(secondCommandKind);
+    expect((await commandAt(2))?.origin).toBe(secondCommandOrigin);
     await clearRootInputs('admission');
     vi.mocked(Date.now).mockReturnValue(now + 10000);
     await agentRepo().onAlarm();

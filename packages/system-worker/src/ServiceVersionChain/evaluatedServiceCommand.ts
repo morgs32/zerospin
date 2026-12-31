@@ -5,6 +5,7 @@ import {
   serviceContinuationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
 import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeOperation';
+import { AdmittedServiceSubscriptionCommandSchema } from '@zerospin/core/contracts/subscriptionCommand';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -16,6 +17,7 @@ import {
   commandInput,
   commandProvenanceShape,
   encodeCommandProvenance,
+  subscriptionInput,
 } from '../commandProvenance.js';
 import { PreparedExternalOperationSchema } from '../externalOperations/externalOperation.js';
 
@@ -33,15 +35,20 @@ export type IEvaluatedServiceOperation =
   typeof EvaluatedServiceOperationSchema.Type;
 
 /** Full admitted input and its immutable release-local evaluation. */
-export const EvaluatedServiceCommandSchema =
-  EncodedServiceCommandSchema.mapMembers(
+export const EvaluatedServiceCommandSchema = Schema.Union([
+  ...EncodedServiceCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
-        serviceIndex: Schema.Number.check(
-          Schema.isInt(),
-          Schema.isGreaterThan(0),
-        ),
+        serviceIndex: Schema.Int.check(Schema.isGreaterThan(0)),
         actorAccess: Schema.optionalKey(ActorAccessSchema),
+      }),
+    ),
+  ).members,
+  ...AdmittedServiceSubscriptionCommandSchema.members,
+])
+  .mapMembers(
+    Tuple.map(
+      Schema.fieldsAssign({
         outcome: CommandOutcomeSchema,
         dispositionChainHash: Schema.String.check(
           Schema.isPattern(/^[a-f0-9]{64}$/u),
@@ -49,11 +56,27 @@ export const EvaluatedServiceCommandSchema =
         operations: Schema.Array(EvaluatedServiceOperationSchema),
       }),
     ),
-  ).check(
+  )
+  .check(
+    Schema.makeFilter(
+      command =>
+        command.origin !== 'subscription' ||
+        (Schema.is(Schema.toType(AdmittedServiceSubscriptionCommandSchema))(
+          command,
+        ) &&
+          command.outcome._tag === 'Success' &&
+          command.outcome.success === null &&
+          command.outcome.finalizedAt.getTime() ===
+            command.admittedAt.getTime() &&
+          command.operations.every(
+            op =>
+              op.operationName !== 'command' && op.operationName !== 'external',
+          )),
+    ),
     serviceContinuationPosition,
     Schema.makeFilter(
       command =>
-        command.kind !== 'continuation' ||
+        command.origin !== 'continuation' ||
         command.operations.every(
           operation =>
             operation.operationName !== 'command' &&
@@ -75,7 +98,7 @@ export const evaluatedServiceCommandShape = {
   payload: primitives.text(),
   contractVersion: primitives.integer(),
   serviceName: primitives.text(),
-  serviceVersion: primitives.integer(),
+  serviceVersion: primitives.integer({ nullable: true }),
   outcome: primitives.json({ schema: CommandOutcomeSchema }),
   dispositionChainHash: primitives.text(),
   operations: primitives.json({
@@ -96,7 +119,14 @@ export function encodeServiceEvaluatedCommandRow(
   return {
     ...command,
     ...encodeCommandProvenance(command),
-    actorAccess: command.actorAccess ?? null,
+    actorAccess:
+      command.origin === 'subscription' ? null : (command.actorAccess ?? null),
+    serviceVersion:
+      command.origin === 'subscription' ? null : command.serviceVersion,
+    payload:
+      command.origin === 'subscription'
+        ? JSON.stringify(command.payload)
+        : command.payload,
   };
 }
 
@@ -114,6 +144,26 @@ export function decodeServiceCommandRow(
 export function decodeServiceEvaluatedCommandRow(
   row: Readonly<Record<string, unknown>>,
 ) {
+  if (row.origin === 'subscription') {
+    return Schema.decodeUnknownEffect(AdmittedServiceSubscriptionCommandSchema)(
+      subscriptionInput(row),
+      { onExcessProperty: 'error' },
+    ).pipe(
+      Effect.flatMap(command =>
+        Schema.decodeUnknownEffect(
+          Schema.toType(EvaluatedServiceCommandSchema),
+        )(
+          {
+            ...command,
+            outcome: row.outcome,
+            dispositionChainHash: row.dispositionChainHash,
+            operations: row.operations,
+          },
+          { onExcessProperty: 'error' },
+        ),
+      ),
+    );
+  }
   return decodeServiceCommandRow(row).pipe(
     Effect.flatMap(command =>
       Schema.decodeUnknownEffect(Schema.toType(EvaluatedServiceCommandSchema))({

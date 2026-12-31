@@ -54,7 +54,7 @@ export const serviceChainDbConfig = makeDbConfig({
         ...commandProvenanceShape,
         payload: primitives.text(),
         contractVersion: primitives.integer(),
-        serviceVersion: primitives.integer(),
+        serviceVersion: primitives.integer({ nullable: true }),
         serviceIndex: primitives.integer({ primaryKey: true }),
         outcome: primitives.json({
           schema: CommandOutcomeSchema,
@@ -64,7 +64,7 @@ export const serviceChainDbConfig = makeDbConfig({
       indexes: [
         {
           name: 'commands_continuation_position',
-          columns: ['kind', 'origin', 'sourceIndex', 'operationIndex'],
+          columns: ['origin', 'sourceIndex', 'operationIndex'],
         },
         {
           name: 'commands_node',

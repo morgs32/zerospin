@@ -55,7 +55,11 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }
   const command = yield* readFinalizedCommand(request.aggregateIndex);
-  if (command === null || command.outcome === null) {
+  if (
+    command === null ||
+    command.origin === 'subscription' ||
+    command.outcome === null
+  ) {
     return yield* makeZerospinError(
       'aggregate-replay-finalized-command-unavailable',
     );
@@ -96,7 +100,7 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
   const sourceRequest: IAggregateReplaySourceRequest = {
     command,
     receivingActorVersion:
-      command.kind === 'actor'
+      'actorName' in command
         ? (receivingRelease.actors[command.actorName] ?? null)
         : null,
     receivingContractVersion: findReplayContractVersion(

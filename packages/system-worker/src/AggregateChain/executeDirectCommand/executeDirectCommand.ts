@@ -18,7 +18,7 @@ import { executeCommand } from '../executeCommand/executeCommand.js';
 import type { IAdmittedAggregateCommand } from '../types.js';
 
 type ICommandPosition = Pick<
-  IAdmittedAggregateCommand,
+  Exclude<IAdmittedAggregateCommand, { origin: 'subscription' }>,
   'id' | 'aggregateIndex' | 'aggregateVersion'
 >;
 

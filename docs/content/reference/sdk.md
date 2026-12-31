@@ -71,7 +71,7 @@ Aggregate policies also receive `aggregateId`. Succeed with `void` or declare
 matching private facts. An Actor guard reads each declared field as an Effect,
 for example `yield* access.role`. See [historical adapters](#historical-adapters)
 for unavailable historical values. Shared contracts and extensions receive
-neither `kind` nor `claims`. Extensions retain `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk/server` for a definitive
+neither `origin` nor `claims`. Extensions retain `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk/server` for a definitive
 denial. Other failures withhold the operation for retry. Declare named Aggregate
 releases in `aggregateApis` beside the policy to infer their read methods, inputs
 and results. `upgradeActor` inherits the access schema, policy and pins together. When
@@ -143,7 +143,7 @@ Pass the release to `sdk.makeQueryDbVersion(release)` to query both owned and su
 
 An owned field can use `sdk.modelId({ model: teamInvitation })` to store an invitation ID. Keep the Team ID alongside it. A `modelRef` from an owned model to a subscribed one is invalid because the publisher can remove a row from the selection at any time.
 
-Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write subscribed rows. The consumer cannot grant mutations on them, even through a different declaration with the same name. Command names beginning with `importSelection_` are reserved.
+Only [framework delivery](/handbook/system-runtime#deliver-an-actor-selection) can write subscribed rows. The consumer cannot grant mutations on them, even through a different declaration with the same name. The framework reserves `startSubscription`, `applySubscriptionDelta` and `endSubscription` for the private contracts on each subscription.
 
 Use `upgradeService` or `upgradeAggregate` to patch `subscriptions` by Actor name. Omit a key to keep its source, replace the entry to change its pin or set it to `null` to remove it. In either direction, use `rebuildFrom` to add, remove or change the version of a subscribed model, switch between owned and subscribed rows, or move a model to a different publishing Actor name. A Service also needs `rebuildFrom` to change the source Aggregate. A branch copies existing rows, including any that the new source cannot clear.
 

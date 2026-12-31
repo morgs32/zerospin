@@ -77,7 +77,7 @@ export const invitationPublisherV1 = server.makeActor({
 
 [Users release 1](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersV1.ts) pins `subscriptions.invitationPublisher` to `{ aggregate: team, version: 2, actor: invitationPublisherV1 }`. Zerospin automatically [enrolls existing and newly registered Teams](/handbook/system-runtime#deliver-an-actor-selection).
 
-The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/accountV1.ts) and its [browser Session](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersSession.ts) import the same [model declaration](/reference/sdk#read-an-aggregate-subscription) as Team and list `teamInvitation: teamInvitationV1`. Team owns the model. Users can read the selected rows, and only its generated System command can apply changes to them.
+The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/accountV1.ts) and its [browser Session](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersSession.ts) import the same [model declaration](/reference/sdk#read-an-aggregate-subscription) as Team and list `teamInvitation: teamInvitationV1`. Team owns the model. Users can read the selected rows. Only the subscription’s private contracts can change them.
 
 ### Route a response to the right Team
 
@@ -168,9 +168,9 @@ const sender = yield* db.findFirst(profile, {
 });
 ```
 
-Membership controls access to Acme. Only sending requires a username. [Hosted initialization](/handbook/system-runtime#when-the-application-can-use-a-selection) checks the admitted commands’ outcomes for each Organization. Applying an empty initial selection succeeds.
+Membership controls access to Acme. Only sending requires a username. [Hosted initialization](/handbook/system-runtime#when-the-application-can-use-a-selection) checks that each Organization’s selected release applied its required updates. Applying an empty initial selection succeeds.
 
-If Acme evaluates Jo’s send at `aggregateIndex` 42 before Jo has a username, the guard refuses it. At 43 the generated System command applies Jo’s profile. A fresh send at 44 succeeds. The message stores no username.
+If Acme evaluates Jo’s send at `aggregateIndex` 42 before Jo has a username, the guard refuses it. At 43 a subscription update adds Jo’s profile. A fresh send at 44 succeeds. The message stores no username.
 
 During [replay](/handbook/system-runtime#recovery-and-replay), the guard sees the rows available at that command’s position. When restoring an already evaluated command, AggregateVersionRepo applies its recorded operations without rerunning the guard.
 

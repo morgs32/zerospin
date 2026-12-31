@@ -71,6 +71,7 @@ export const findEvaluatedCommand = Effect.fn(
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }
   if (
+    evaluatedCommand.origin !== 'subscription' &&
     evaluatedCommand.aggregateVersion === key.aggregateVersion &&
     !validOriginalAccess(evaluatedCommand)
   ) {

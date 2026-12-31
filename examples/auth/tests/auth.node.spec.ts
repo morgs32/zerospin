@@ -233,7 +233,7 @@ describe('Better Auth on the Auth Service', () => {
           Effect.fail(sdk.makeZerospinError('reply-unavailable')),
         );
         vi.spyOn(api, 'getServiceApi').mockReturnValue({
-          actors: { system: () => ({ registerUser }) },
+          registerUser,
         });
         const disconnected = betterAuth({
           ...auth.options,
@@ -272,13 +272,10 @@ describe('Better Auth on the Auth Service', () => {
       const { api, auth, rows } = yield* setup();
       yield* Effect.promise(() => auth.api.signUpEmail({ body }));
       const userId = (yield* rows).users[0]!.id;
-      const wrongAddress = yield* api
-        .getServiceApi(authV1)
-        .actors.system()
-        .verifyEmail({
-          userId,
-          email: 'other@example.test',
-        });
+      const wrongAddress = yield* api.getServiceApi(authV1).verifyEmail({
+        userId,
+        email: 'other@example.test',
+      });
       expect(wrongAddress).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'verification-user-mismatch' },
@@ -292,7 +289,6 @@ describe('Better Auth on the Auth Service', () => {
     () =>
       Effect.gen(function* () {
         const { api, auth, rows, links } = yield* setup();
-        const actor = api.getServiceApi(authV1).actors.system();
         yield* Effect.promise(() => auth.api.signUpEmail({ body }));
         const { users, accounts } = yield* rows;
         const userId = users[0]!.id;
@@ -302,7 +298,7 @@ describe('Better Auth on the Auth Service', () => {
           expiresAt: yield* DateTime.nowAsDate,
           tokenDigest: '0'.repeat(64),
         };
-        const unverified = yield* actor.createSession({
+        const unverified = yield* api.getServiceApi(authV1).createSession({
           ...sessionData,
           accountId: accounts[0]!.id,
         });
@@ -320,7 +316,7 @@ describe('Better Auth on the Auth Service', () => {
         const other = (yield* rows).accounts.find(
           row => row.userId !== userId,
         )!;
-        const mismatch = yield* actor.createSession({
+        const mismatch = yield* api.getServiceApi(authV1).createSession({
           ...sessionData,
           accountId: other.id,
         });

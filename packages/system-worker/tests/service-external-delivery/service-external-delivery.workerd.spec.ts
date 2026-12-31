@@ -78,9 +78,7 @@ const window = { timeout: 5_000 };
 const release = { serviceName: 'reservations', serviceVersion: 1 } as const;
 const reservationWork = {
   ...release,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
   commandName: 'performReservationWork',
   contractVersion: 1,
 } as const;
@@ -96,10 +94,15 @@ const chainRegistration = () => ({
   release,
   status: 'active',
 });
-const readCommand = async (serviceIndex: number) =>
-  Effect.runPromise(
+const readCommand = async (serviceIndex: number) => {
+  const command = await Effect.runPromise(
     readRpcEnvelope(await source().getServiceCommand({ serviceIndex })),
   );
+  if (command?.origin === 'subscription') {
+    expect.fail('Expected a Service original');
+  }
+  return command;
+};
 const readFrozenInput = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({ payload: Schema.Json, outcome: ExternalOutcomeSchema }),
@@ -226,9 +229,7 @@ it('keeps an interrupted grant until ServiceChain confirms admission never commi
   const caller = runInDurableObject(source(), chain =>
     chain.admitDirectCommand({
       command: {
-        kind: 'system',
-
-        origin: 'system',
+        origin: 'direct',
         ...release,
         commandName: 'createReservation',
         contractVersion: 1,
@@ -279,9 +280,7 @@ it('preserves a fresh ServiceChain grant when an older idle inspection replies',
   const chain = source();
   const completed = await chain.executeDirectCommand({
     command: {
-      kind: 'system',
-
-      origin: 'system',
+      origin: 'direct',
       ...release,
       commandName: 'createReservation',
       contractVersion: 1,
@@ -512,9 +511,7 @@ testDisconnect(
     const second = { reservationId: 'rsv_43', userId: 'usr_43' };
     const lookup = {
       ...release,
-      kind: 'system',
-
-      origin: 'system',
+      origin: 'direct',
       commandName: 'requestReservationUsername',
       contractVersion: 1,
     } as const;
@@ -535,9 +532,7 @@ testDisconnect(
     ]) {
       const created = await users.executeDirectCommand({
         command: {
-          kind: 'system',
-
-          origin: 'system',
+          origin: 'direct',
           serviceName: 'users',
           serviceVersion: 1,
           commandName: 'createUser',
@@ -809,9 +804,7 @@ it('admits the callback before its enqueue reply and cools down only the failed 
     expect(next.result).toMatchObject({ success: { serviceIndex: 3 } });
     const { result } = await source().executeDirectCommand({
       command: {
-        kind: 'system',
-
-        origin: 'system',
+        origin: 'direct',
         serviceName: 'reservations',
         serviceVersion: 2,
         commandName: 'performReservationWork',
@@ -1102,8 +1095,7 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
     });
     // 1. Admit different content before the provider can submit.
     const competingCommand = {
-      kind: 'continuation',
-      origin: 'external',
+      origin: 'continuation',
       ...release,
       commandName: 'completeReservationProbe',
       contractVersion: 1,
@@ -1249,8 +1241,8 @@ it('retries the frozen input against published history after reservations@1 reti
     });
   const child = await readCommand(2);
   if (
-    child?.kind !== 'continuation' ||
-    child.origin !== 'external' ||
+    child?.origin !== 'continuation' ||
+    'declaration' in child ||
     child.payload === null
   ) {
     expect.fail('Expected an external continuation');
@@ -1263,8 +1255,9 @@ it('retries the frozen input against published history after reservations@1 reti
     operationIndex,
     ...command
   } = child;
-  if (parent.result._tag !== 'Success')
+  if (parent.result._tag !== 'Success') {
     expect.fail('Missing parent assignment');
+  }
   const position = {
     parentCommandId: parent.result.success.id,
     operationIndex,
@@ -1512,8 +1505,7 @@ it('waits through published children and returns the parent outcome when one con
   expect(await control.getInspectionCount(recorded)).toBeGreaterThan(0);
   expect(await control.getInspectionCount(probe)).toBeGreaterThan(0);
   expect(child).toMatchObject({
-    kind: 'continuation',
-    origin: 'external',
+    origin: 'continuation',
     sourceIndex: parent.serviceIndex,
     operationIndex: probe.operationIndex,
     commandName: 'finishFailingProbe',
@@ -1581,7 +1573,6 @@ it('records a provider failure in the private continuation and replays its local
       expiresAt: 60_000,
       mode: 'externalExtension',
     }),
-    kind: 'actor',
     actorName: 'operator',
     actorVersion: 1,
     claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
@@ -1608,8 +1599,7 @@ it('records a provider failure in the private continuation and replays its local
   const child = await readCommand(2);
   expect(child).toMatchObject({
     ...release,
-    kind: 'continuation',
-    origin: 'external',
+    origin: 'continuation',
     commandName: 'recordReservationObservation',
     serviceIndex: 2,
     id: expect.stringMatching(/^cmd_reservations_/),
@@ -1710,9 +1700,7 @@ testPinnedReleases(
     const admitted = await chain.admitDirectCommand({
       command: {
         ...v2,
-        kind: 'system',
-
-        origin: 'system',
+        origin: 'direct',
         commandName: 'createReservation',
         contractVersion: 1,
         payload: JSON.stringify({
@@ -1822,8 +1810,9 @@ testPinnedReleases(
             await olderHistory.getEvaluatedCommand({ serviceIndex }),
           ),
         );
-        if (!previous || !replay)
+        if (!previous || !replay) {
           expect.fail('Expected both positions on the receiving release');
+        }
         return { previous, replay };
       }, window);
       expect(replay).toMatchObject({
@@ -1853,9 +1842,7 @@ testPinnedReleases(
     ] as const) {
       const command = {
         ...v2,
-        kind: 'system',
-
-        origin: 'system',
+        origin: 'direct',
         commandName,
         contractVersion: 2,
         payload: '{}',
@@ -1886,9 +1873,7 @@ testPinnedReleases(
     const next = await chain.admitDirectCommand({
       command: {
         ...v2,
-        kind: 'system',
-
-        origin: 'system',
+        origin: 'direct',
         commandName: 'createReservation',
         contractVersion: 1,
         payload: JSON.stringify({
@@ -1994,10 +1979,10 @@ testPinnedReleases(
         });
       const children = await Promise.all([readCommand(2), readCommand(3)]);
       const commandChild = children.find(
-        child => child?.kind === 'continuation' && child.origin === 'command',
+        child => child?.origin === 'continuation' && 'declaration' in child,
       );
       const externalChild = children.find(
-        child => child?.kind === 'continuation' && child.origin === 'external',
+        child => child?.origin === 'continuation' && !('declaration' in child),
       );
       if (!commandChild || !externalChild) {
         expect.fail('Expected both admitted V1 continuations');
@@ -2010,7 +1995,7 @@ testPinnedReleases(
           ...release,
           commandName,
           contractVersion: 1,
-          kind: 'continuation',
+          origin: 'continuation',
           sourceIndex: 1,
           operationIndex,
           outcome: success,
@@ -2279,7 +2264,7 @@ testPinnedBranch(
       await expect
         .poll(() => readCommand(3), window)
         .toMatchObject({
-          kind: 'continuation',
+          origin: 'continuation',
           outcome: success,
         });
       const children = await Promise.all([readCommand(2), readCommand(3)]);
@@ -2292,28 +2277,24 @@ testPinnedBranch(
         .toMatchObject({ result: { success: { serviceIndex: 3 } } });
 
       const expectedRows = [];
-      for (const [origin, operationIndex, commandName, id, value] of [
+      for (const [operationIndex, commandName, id, value] of [
         [
-          'command',
           0,
           'finishReservedUser',
           `rst_command_${reservationId}`,
           'juniper:JUNIPER',
         ],
-        [
-          'external',
-          1,
-          'finishReservedProbe',
-          `rst_external_${reservationId}`,
-          '42',
-        ],
+        [1, 'finishReservedProbe', `rst_external_${reservationId}`, '42'],
       ] as const) {
         const child = children.find(
           command =>
-            command?.kind === 'continuation' && command.origin === origin,
+            command?.origin === 'continuation' &&
+            command.operationIndex === operationIndex,
         );
         if (!child || child.payload == null) {
-          expect.fail(`Expected the ${origin} continuation and its payload`);
+          expect.fail(
+            `Expected the ${commandName} continuation and its payload`,
+          );
         }
         expect(child).toMatchObject({
           ...release,
@@ -2323,6 +2304,15 @@ testPinnedBranch(
           operationIndex,
           outcome: success,
         });
+        if (operationIndex === 0) {
+          expect(child).toHaveProperty('declaration', {
+            commandName: 'dispatchReservationProbe',
+            extension: true,
+            operationKey: 'register',
+          });
+        } else {
+          expect(child).not.toHaveProperty('declaration');
+        }
         expect(child).not.toHaveProperty('parentCommandId');
         expect(
           (

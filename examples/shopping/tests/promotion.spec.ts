@@ -197,7 +197,7 @@ describe('Shopping promotion reservations', () => {
 
   const expireReservation = {
     ...marketplace,
-    kind: 'agent',
+    origin: 'scheduled',
     agentName: 'reservations',
     agentVersion: 1,
     pushIndex: 1,
@@ -595,7 +595,6 @@ describe('Shopping promotion reservations', () => {
             ...marketplace,
             ...input,
             id: 'cmd_shopper',
-            kind: 'actor',
             origin: 'direct',
             actorName: 'shopper',
             actorVersion: 1,

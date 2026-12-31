@@ -4,7 +4,6 @@ import { mapValues } from 'es-toolkit';
 
 import { ServiceActorReleaseSchema } from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
-import { defineServiceContract } from '../../contracts/defineServiceContract.ts';
 import { isServiceContract } from '../../contracts/make/constructContractRelease.ts';
 import {
   isServiceContractExtension,
@@ -39,7 +38,6 @@ import {
 import {
   AggregateSubscriptionSchema,
   bindSubscriptions,
-  compileSubscriptionContracts,
   validateSubscriptionModels,
   type IAggregateSubscriptions,
 } from '../../declaration/subscriptions.ts';
@@ -71,10 +69,6 @@ import {
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
-import {
-  bindAggregateSelection,
-  makeSelectionContract,
-} from '../../models/makeSelectionContract.ts';
 import { makeAggregatePublisherSubscriptionContracts } from '../../models/makeSubscriptionContracts.ts';
 import {
   subscriptionModels,
@@ -422,7 +416,6 @@ function constructService(
     source => source.actor.exposedModels,
   );
   const selected = subscriptionModels(modelsByPublisher);
-  const previous = branchFrom ?? rebuildFrom;
   if (branchFrom) {
     mapValues(sources, ({ aggregate }, actorName) => {
       if (branchFrom.subscriptions[actorName]?.aggregate !== aggregate) {
@@ -441,7 +434,6 @@ function constructService(
     rebuildFrom,
     contracts,
     scheduled,
-    selectionContracts: {},
     endSupport,
     deprecatedContracts,
     actors: declaredActors,
@@ -461,19 +453,6 @@ function constructService(
       ),
     );
   }
-  const selectionContracts = compileSubscriptionContracts({
-    sources,
-    modelsByPublisher,
-    previous,
-    publisher: source => source.aggregate,
-    makeContract: (name, selection): IServiceContracts[string] =>
-      makeSelectionContract({
-        version,
-        definition: defineServiceContract(name),
-        selection,
-        bind: bindAggregateSelection,
-      }),
-  });
   const visible = { ...models, ...selected };
   assertValidModels({
     models: visible,
@@ -500,7 +479,6 @@ function constructService(
     models: Object.freeze(models),
     contracts,
     scheduled,
-    selectionContracts,
     endSupport: Object.freeze([...endSupport]),
     deprecatedContracts: Object.freeze([...deprecatedContracts]),
     external: externalGrants,

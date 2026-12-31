@@ -439,7 +439,11 @@ export class AggregateChain
     > =>
       Effect.gen({ self: this }, function* () {
         const command = rows[0];
-        if (rows.length !== 1 || command === undefined) {
+        if (
+          rows.length !== 1 ||
+          command === undefined ||
+          command.origin === 'subscription'
+        ) {
           return yield* Effect.die(
             new Error('Original outbox delivery must contain its selected row'),
           );
@@ -1029,8 +1033,7 @@ export class AggregateChain
       return yield* readRecordedAdmissionEvidence({
         validate: this.#validateFreshCommand({
           ...command,
-          kind: 'system',
-          origin: 'recorded',
+          origin: 'operation',
           source,
           ...position,
         }),
@@ -1307,6 +1310,7 @@ export class AggregateChain
           decoded.pushIndex > lastPushIndex
             ? yield* this.#validateFreshCommand({
                 ...command,
+                origin: 'scheduled',
                 pushIndex: decoded.pushIndex,
               }).pipe(
                 Effect.catch(error =>
@@ -1341,7 +1345,7 @@ export class AggregateChain
               ?.compactedThroughIndex ?? 0,
           readPage: page => this.#readReplayPage(page),
           matches: row =>
-            row.kind === 'agent' &&
+            row.origin === 'scheduled' &&
             row.agentName === command.agentName &&
             row.agentVersion === command.agentVersion &&
             row.pushIndex === submission.pushIndex,
@@ -1360,7 +1364,7 @@ export class AggregateChain
     );
   }
 
-  /** Arm recovery before appending the direct Actor command. */
+  /** Arm recovery before appending the direct command. */
   async admitDirectCommand(props: {
     command: typeof DirectAggregateCommandSchema.Type;
   }) {
@@ -1444,7 +1448,7 @@ export class AggregateChain
       )(input, { onExcessProperty: 'error' }).pipe(
         mapParseError({
           code: 'system-command-input-invalid',
-          prefix: 'Invalid direct Actor input',
+          prefix: 'Invalid direct command',
         }),
       );
       if (!this.#isThisAggregate(command)) {

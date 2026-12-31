@@ -92,11 +92,15 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     // 2 — Validate original evidence before an access denial can bypass evaluation.
     const { command: admitted } = commandContext;
     const originalOutcome =
-      mode === 'replay'
+      mode === 'replay' && admitted.origin !== 'subscription'
         ? yield* validateAggregateReplayDecision(admitted)
         : undefined;
     let preparedReplayPayload = pinnedInput;
-    if (originalOutcome !== undefined && preparedReplayPayload === undefined) {
+    if (
+      admitted.origin !== 'subscription' &&
+      originalOutcome !== undefined &&
+      preparedReplayPayload === undefined
+    ) {
       const system = yield* System;
       const listedSource =
         system.aggregates[admitted.aggregateName]?.releases[
@@ -114,7 +118,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           request: {
             command: admitted,
             receivingActorVersion:
-              admitted.kind === 'actor'
+              'actorName' in admitted
                 ? (aggregateRelease.actors[admitted.actorName]?.version ?? null)
                 : null,
             receivingContractVersion:
@@ -122,7 +126,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
               null,
           },
           actor:
-            admitted.kind === 'actor'
+            'actorName' in admitted
               ? listedSource?.actors[admitted.actorName]
               : undefined,
         }),
@@ -184,9 +188,13 @@ export function materializeCommandTx(
   if (mode === 'original' && 'claims' in row && !row.actorAccess) {
     return Effect.fail(makeZerospinError('session-access-unavailable'));
   }
-  const denied = row.actorAccess?._tag === 'ActorAccessDenied';
+  const denied =
+    row.origin !== 'subscription' &&
+    row.actorAccess?._tag === 'ActorAccessDenied';
   const program = commitWithRecovery(materialize(db, materialization, denied));
+  // Private updates use only the retained projection and release-local tables.
   if (
+    row.origin === 'subscription' ||
     denied ||
     row.payload === null ||
     (mode === 'replay' && materialization.retainedCommand !== null)

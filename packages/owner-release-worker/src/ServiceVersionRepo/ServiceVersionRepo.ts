@@ -58,8 +58,9 @@ import {
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
-import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
+import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
+import { captureServiceSnapshot } from '@zerospin/system-worker/serviceProjection/captureServiceSnapshot';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
 import {
   decodeServiceEvaluatedCommandRow,
@@ -418,7 +419,8 @@ export class ServiceVersionRepo
         );
         if (
           request.command &&
-          (request.command.serviceIndex !== request.serviceIndex ||
+          (request.command.origin === 'subscription' ||
+            request.command.serviceIndex !== request.serviceIndex ||
             request.command.serviceVersion !== this.key.serviceVersion ||
             request.command.outcome === null)
         ) {
@@ -437,6 +439,31 @@ export class ServiceVersionRepo
           getRepo: getServiceVersionChain,
         }),
         effect => makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  async readStatelessActorSnapshot(
+    ...[actor, request]: Parameters<
+      IServiceVersionRepo['readStatelessActorSnapshot']
+    >
+  ): ReturnType<IServiceVersionRepo['readStatelessActorSnapshot']> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          yield* Effect.promise(this.activate);
+          return yield* captureServiceSnapshot({
+            db: this.db,
+            key: {
+              ...this.key,
+              actorName: actor.actorName,
+              actorVersion: actor.actorVersion,
+              identity: actor.identity,
+            },
+            request: { ...request, nodeId: null },
+            readOwnerHead: readServiceMaterializationHead,
+          });
+        }),
       ),
     );
   }

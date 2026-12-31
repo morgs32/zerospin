@@ -66,7 +66,6 @@ export type IServiceRelease<
   readonly scheduled: Readonly<SCHEDULED>;
   readonly endSupport: readonly string[];
   readonly deprecatedContracts: readonly string[];
-  readonly selectionContracts: IServiceContracts;
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
 export type IAnyServiceRelease = {
@@ -84,7 +83,6 @@ export type IAnyServiceRelease = {
   readonly scheduled: IServiceContracts;
   readonly endSupport: readonly string[];
   readonly deprecatedContracts: readonly string[];
-  readonly selectionContracts: IServiceContracts;
   readonly external: IServiceContracts;
 } & IServiceReleaseHistory<IServiceReleaseIdentity & IExecutionDeclarations>;
 
