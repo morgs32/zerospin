@@ -317,7 +317,11 @@ function invocationError(
     return makeZerospinError('command-continuation-unregistered');
   }
   if (contract.agentResource === undefined) return;
-  if ('agentName' in command && !('claims' in command)) {
+  if (
+    'agentName' in command &&
+    !('claims' in command) &&
+    (!('origin' in command) || command.origin === 'scheduled')
+  ) {
     return;
   }
   return makeZerospinError({

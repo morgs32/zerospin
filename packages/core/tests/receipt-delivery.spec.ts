@@ -350,7 +350,7 @@ describe('Receipt delivery', () => {
         id = 'cmd_direct',
         expected = {
           code: 'system-harness-command-forbidden',
-          message: `No system grant for ${commandName}@1`,
+          message: `No direct grant for ${commandName}@1`,
         },
       } = row;
       const command = {

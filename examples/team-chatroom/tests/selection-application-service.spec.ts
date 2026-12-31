@@ -251,7 +251,12 @@ describe('Users directory history', () => {
               }),
             ).toEqual({ id: 'inv_bob' });
           } else {
-            executed.push(result);
+            const {
+              operations: _operations,
+              dispositionChainHash: _hash,
+              ...admittedCommand
+            } = result;
+            executed.push(admittedCommand);
           }
         }
         expect(
