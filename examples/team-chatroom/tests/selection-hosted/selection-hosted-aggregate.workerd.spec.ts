@@ -79,7 +79,11 @@ afterEach(async () => {
   await reset();
 });
 
-it('Users → Organization retains the hosted obligation across both evictions and activates with an unapplied suffix', async () => {
+async function verifyHostedRecovery({
+  waitForAlarm,
+}: {
+  waitForAlarm: boolean;
+}) {
   await manualCatalogAlarm();
   const systemId = getInstanceSystemId();
   const initial = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
@@ -180,17 +184,16 @@ it('Users → Organization retains the hosted obligation across both evictions a
       );
       return {
         pending,
-        checkpoints: pending
-          ? Array.from(
-              kv.list({ prefix: ownerStartupCheckpointPrefix(pending) }),
-            )
-          : [],
         releaseGrant: kv.get(selectionReadinessKey(successor)),
         instanceGrant: kv.get(
           selectionReadinessKey(successor, key.aggregateId),
         ),
       };
     });
+  const checkpoints = (prefix: string) =>
+    runInDurableObject(catalog(), (_, { storage: { kv } }) =>
+      Array.from(kv.list({ prefix })),
+    );
   const routing = new Proxy(owner, {
     get(binding, name) {
       if (name === 'subscribeServiceSelection') {
@@ -268,7 +271,16 @@ it('Users → Organization retains the hosted obligation across both evictions a
     expect(fault.refused).toContain(2);
     const before = await readinessState();
     assert(before.pending?.hosted);
-    expect(before.pending.hosted).toMatchObject(attempt);
+    expect(before.pending.hosted).toMatchObject({
+      ...attempt,
+      catalogOrder: 2,
+    });
+    const checkpointPrefix = ownerStartupCheckpointPrefix(before.pending);
+    const originalCheckpoints = await checkpoints(checkpointPrefix);
+    expect(originalCheckpoints).toContainEqual([
+      checkpointPrefix + JSON.stringify([key.aggregateName, key.aggregateId]),
+      null,
+    ]);
     expect(captured).toEqual([
       { id: ownerInitializationId(before.pending), through: 1 },
     ]);
@@ -324,21 +336,61 @@ it('Users → Organization retains the hosted obligation across both evictions a
     await evictDurableObject(catalog());
     await manualCatalogAlarm();
     expect(await readinessState()).toEqual(before);
+    expect(await checkpoints(checkpointPrefix)).toEqual(originalCheckpoints);
 
     expect(await runDurableObjectAlarm(catalog())).toBe(true);
     await expect.poll(() => recoveryStarted).toBe(true);
     expect(captured).toEqual([captured[0], captured[0]]);
     expect(await readinessState()).toEqual(before);
-    const retried = deploy(commit);
+    expect(await checkpoints(checkpointPrefix)).toEqual(originalCheckpoints);
+    const retried = waitForAlarm ? undefined : deploy(commit);
     await local().holdMaterialization([3]);
     recovery.resolve();
-    expect(await retried).toMatchObject({ outcome: 'activated' });
+    if (waitForAlarm) {
+      // Alarm dispatch only launches the background drain. Wait for its
+      // durable completion before issuing any competing commit RPC.
+      await expect.poll(readinessState).toEqual({
+        pending: undefined,
+        releaseGrant: 'pending',
+        instanceGrant: 'ready',
+      });
+      expect(await checkpoints(checkpointPrefix)).toEqual([]);
+      expect(await deploy({ action: 'read' })).toMatchObject({
+        servingOrder: 1,
+        catalogOrder: 2,
+        servingAttemptId: initial.attemptId,
+      });
+      expect(await deploy({ action: 'receipt', ...attempt })).toEqual({
+        status: 'pending',
+      });
+      expect((await evaluated(2)).result).toMatchObject({
+        _tag: 'Success',
+        success: { sourceIndex: 1 },
+      });
+      expect((await evaluated(3)).result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'aggregate-committed-result-missing' },
+      });
+      expect(
+        Exit.findErrorOption(await Effect.runPromiseExit(read)),
+      ).toMatchObject(refused);
+      expect(
+        Exit.findErrorOption(await Effect.runPromiseExit(write)),
+      ).toMatchObject(refused);
+      expect(await progress()).toMatchObject({ admittedThroughIndex: 3 });
+    }
+    expect(await (retried ?? deploy(commit))).toMatchObject({
+      status: 'complete',
+      outcome: 'activated',
+      servingOrder: 2,
+      servingAttemptId: attempt.attemptId,
+    });
     expect(await readinessState()).toEqual({
       pending: undefined,
-      checkpoints: [],
       releaseGrant: 'ready',
       instanceGrant: 'ready',
     });
+    expect(await checkpoints(checkpointPrefix)).toEqual([]);
     expect((await evaluated(2)).result).toMatchObject({
       _tag: 'Success',
       success: { sourceIndex: 1 },
@@ -380,4 +432,13 @@ it('Users → Organization retains the hosted obligation across both evictions a
     recovery.resolve();
     Reflect.set(env, subscriber, owner);
   }
-}, 30_000);
+}
+
+it.each([
+  { schedule: 'overlapping alarm and commit', waitForAlarm: false },
+  { schedule: 'alarm completes before commit retry', waitForAlarm: true },
+])(
+  'Users → Organization retains the hosted obligation across both evictions and activates with an unapplied suffix ($schedule)',
+  verifyHostedRecovery,
+  30_000,
+);

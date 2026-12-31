@@ -5,6 +5,7 @@ import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Inspect durable catalog state without activating it. */
@@ -14,6 +15,7 @@ import {
   ownerStartupCheckpointPrefix,
 } from '../../../../packages/system-worker/src/SystemRepo/selectionReadiness.ts';
 import {
+  OwnerInitializationSchema,
   PENDING_OWNER_INITIALIZATION,
   type IOwnerInitialization,
 } from '../../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts';
@@ -39,6 +41,8 @@ afterEach(async () => {
   await reset();
 });
 
+const local = { localAttemptId: 'a72aa343-5438-4a02-9d64-965005ef7051' };
+const isOwnerInitialization = Schema.is(OwnerInitializationSchema);
 const hosted = {
   attemptId: 'd3f706c7-23a1-5069-8925-d234cd48ec08',
   acceptanceOrder: 1,
@@ -68,8 +72,11 @@ it('rejects orphaned owner initialization in a provisioned empty catalog without
 
       storage.kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
         hash: spec.hash,
-        localAttemptId: hosted.attemptId,
+        ...local,
       });
+      expect(
+        isOwnerInitialization(storage.kv.get(PENDING_OWNER_INITIALIZATION)),
+      ).toBe(true);
       const before = readCatalog();
       const refusal = {
         _tag: 'Failure',
@@ -95,7 +102,7 @@ it.each([
   { name: 'missing', identity: {} },
   {
     name: 'conflicting',
-    identity: { hosted, localAttemptId: hosted.attemptId },
+    identity: { ...local, hosted },
   },
   { name: 'malformed local', identity: { localAttemptId: 'not-a-uuid' } },
   {
@@ -104,7 +111,7 @@ it.each([
   },
 ])(
   'rejects a $name retained identity before any catalog write',
-  async ({ identity }) => {
+  async ({ name, identity }) => {
     await runInDurableObject(
       exports.SystemRepo.getByName('system'),
       async (repo, { storage }) => {
@@ -112,10 +119,14 @@ it.each([
         expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
           'Success',
         );
-        storage.kv.put(PENDING_OWNER_INITIALIZATION, {
-          hash: spec.hash,
-          ...identity,
-        });
+        const hash = spec.hash;
+        if (name === 'conflicting') {
+          expect(isOwnerInitialization({ hash, ...local })).toBe(true);
+          expect(isOwnerInitialization({ hash, hosted })).toBe(true);
+        }
+        const pending = { hash, ...identity };
+        expect(isOwnerInitialization(pending)).toBe(false);
+        storage.kv.put(PENDING_OWNER_INITIALIZATION, pending);
         const before = readRepoStorage(storage);
         const refusal = {
           _tag: 'Failure',
@@ -127,6 +138,7 @@ it.each([
         expect(
           (await repo.preflightDeployment(replacement)).result,
         ).toMatchObject(refusal);
+        expect(readRepoStorage(storage)).toEqual(before);
         expect(
           (await repo.registerSystemSpec({ spec: replacement })).result,
         ).toMatchObject(refusal);
