@@ -124,8 +124,7 @@ testIn('shopping-owner-wide-activation')(
         command: {
           serviceName: owner.serviceName,
           serviceVersion: owner.serviceVersion,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           commandName: 'createProduct',
           contractVersion: 1,
           payload: JSON.stringify({
