@@ -506,6 +506,20 @@ authors edit the current Drizzle tables and append
 `{ id, name, sql }` to the family’s `aggregateNodeDatabase` or
 `serviceNodeDatabase` declaration. Existing applications use the same worker entry.
 
+ServiceNode version 24 records the addressed Service position, its
+`dispositionChainHash` and the complete execution outcome on the originating
+submission. A pending command has SQL NULL for `disposition`, `result` and
+`finalizedAt`. A completed JSON null is stored as the text `null`.
+A refusal before admission keeps its own failure and no execution time.
+Only the originating Node receives the private outcome with its push index.
+Replacing selected resources preserves these fields on the original.
+
+Version 23 can upgrade under the Node lease with pending originals, including
+admitted commands still awaiting execution. If an original already has a
+selected final, the old record lacks its complete execution evidence.
+Opening reports `node-storage-upgrade-outcome-missing` with the affected push
+index and keeps the database intact.
+
 Discovery uses the `zerospin:connected-user` IndexedDB database.
 The original SQLite file is scoped by the exact authenticated session key.
 On local development endpoints, the authenticated ticket identifies the

@@ -3,6 +3,7 @@ import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
 
+import { readServiceExecution } from './readServiceNodeRecord.ts';
 import {
   serviceNodeTables,
   type IServiceNodeTables,
@@ -18,6 +19,14 @@ export async function readServiceNodeOutcomeIndex(
   const submissions = await db
     .select({
       pushIndex: serviceNodeCommands.pushIndex,
+      id: serviceNodeCommands.id,
+      failure: serviceNodeCommands.failure,
+      executedServiceIndex: serviceNodeCommands.executedServiceIndex,
+      executedDispositionChainHash:
+        serviceNodeCommands.executedDispositionChainHash,
+      disposition: serviceNodeCommands.disposition,
+      result: serviceNodeCommands.result,
+      finalizedAt: serviceNodeCommands.finalizedAt,
       completed: hasNodeCommandFinal({
         journal: serviceNodeCommands,
         finalIndex: serviceNodeCommands.serviceIndex,
@@ -28,7 +37,12 @@ export async function readServiceNodeOutcomeIndex(
     .orderBy(serviceNodeCommands.pushIndex);
   let outcomeIndex = afterPushIndex;
   for (const submission of submissions) {
-    if (submission.pushIndex !== outcomeIndex + 1 || !submission.completed) {
+    const outcome = readServiceExecution(submission);
+    if (
+      submission.pushIndex !== outcomeIndex + 1 ||
+      !submission.completed ||
+      outcome === null
+    ) {
       break;
     }
     outcomeIndex = submission.pushIndex;

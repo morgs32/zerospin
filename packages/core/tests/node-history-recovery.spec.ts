@@ -48,7 +48,10 @@ import {
   readServiceNodeCommand,
 } from '@zerospin/core/ServiceNode/readServiceNodeRecord';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
-import { serviceNodeDatabase } from '@zerospin/core/ServiceNode/serviceNodeDatabase';
+import {
+  serviceOutcomeMigration,
+  serviceNodeDatabase,
+} from '@zerospin/core/ServiceNode/serviceNodeDatabase';
 import {
   serviceNodeCommands,
   serviceNodeMetadata,
@@ -371,6 +374,13 @@ const foreign = {
 
 describe('Retained command readers', () => {
   const unsafe = Number.MAX_SAFE_INTEGER + 1;
+  const noExecution = {
+    disposition: null,
+    result: null,
+    finalizedAt: null,
+    executedServiceIndex: null,
+    executedDispositionChainHash: null,
+  };
   const inputRow = {
     id: null,
     nodeIndex: 1,
@@ -459,7 +469,12 @@ describe('Retained command readers', () => {
   it.each([...invalidInputs, { serviceIndex: 1 }])(
     'Service refuses an original with %j',
     change => {
-      const row = { ...inputRow, serviceIndex: null, ...change };
+      const row = {
+        ...inputRow,
+        ...noExecution,
+        serviceIndex: null,
+        ...change,
+      };
       expect(() =>
         readServiceNodeCommand(row, 'node_history', {
           identity: serviceIdentity,
@@ -476,7 +491,7 @@ describe('Retained command readers', () => {
     { serviceIndex: 0 },
     { serviceIndex: unsafe },
   ])('Service refuses a final with %j', change => {
-    const row = { ...finalRow, serviceIndex: 1, ...change };
+    const row = { ...finalRow, ...noExecution, serviceIndex: 1, ...change };
     expect(() => readServiceFinalCommand(row, 'node_history')).toThrow(
       expect.objectContaining({ code: 'node-command-final-missing' }),
     );
@@ -507,6 +522,141 @@ describe('Service journal renewal', () => {
       }),
   );
 });
+
+it.effect.each([
+  { name: 'upgrades admitted and pending originals', resolved: false },
+  {
+    name: 'preserves originals missing private execution evidence',
+    resolved: true,
+  },
+])('Service version 23 $name', ({ resolved }) =>
+  Effect.gen(function* () {
+    const { node, db, client } = yield* serviceHistory;
+    const before = yield* Effect.promise(async () => {
+      await node.accept({ ...serviceInput, sessionIndex: 1 });
+      await node.accept({ ...serviceInput, ...secondInput });
+      await node.admitted({
+        pushIndex: 1,
+        admission: { _tag: 'Admitted', id: assignedA },
+      });
+      if (resolved)
+        await node.receiveCommand({
+          ...success,
+          pushIndex: 1,
+          serviceIndex: 1,
+          outcome: {
+            _tag: 'Success',
+            success: null,
+            finalizedAt: new Date(42),
+          },
+        });
+      await node.setPushPaused(true);
+      await node.close();
+      // Reproduce the previous SQLite image with the original producer and read checkpoint.
+      for (const column of [
+        'executedServiceIndex',
+        'executedDispositionChainHash',
+        'disposition',
+        'result',
+        'finalizedAt',
+      ]) {
+        await db.run(
+          sql`ALTER TABLE commands DROP COLUMN ${sql.identifier(column)}`,
+        );
+      }
+      await db.run(sql`DELETE FROM applied_migrations WHERE migrationId = 1`);
+      await db.run(sql`PRAGMA user_version = 23`);
+      return readUpgradeState(db);
+    });
+    const interrupted = yield* openService(
+      nodeDb(client, query => {
+        if (query.includes('PRAGMA user_version = 24'))
+          throw new Error('Interrupted migration');
+      }),
+    );
+    yield* Effect.promise(async () => {
+      await expect(
+        interrupted.initializeConnectedStorage(false),
+      ).rejects.toMatchObject({
+        code: resolved
+          ? 'node-storage-upgrade-outcome-missing'
+          : 'node-storage-upgrade-invalid',
+      });
+      await interrupted.close();
+      expect(await readUpgradeState(db)).toEqual(before);
+    });
+    if (resolved) return;
+    const reopened = yield* openService(db);
+    yield* Effect.promise(async () => {
+      await reopened.initializeConnectedStorage(false);
+      const after = await readUpgradeState(db);
+      expect(after.version).toEqual([[24]]);
+      expect(after.ledger.map(step => step.migrationId)).toEqual([0, 1]);
+      expect(after.storage[0]).toEqual(
+        before.storage[0].map(original => [
+          ...original,
+          null,
+          null,
+          null,
+          null,
+          null,
+        ]),
+      );
+      expect(after.storage.slice(1)).toEqual(before.storage.slice(1));
+      expect(await reopened.nextPush()).toBeNull();
+      expect(await reopened.nextPush(true)).toMatchObject({
+        pushIndex: 2,
+        sessionIndex: 2,
+      });
+    });
+  }),
+);
+
+it.effect(
+  'retains a Service submission across reopen and rejects a changed outcome before updating progress',
+  () =>
+    Effect.gen(function* () {
+      const { db, node } = yield* serviceHistory;
+      const final = {
+        ...success,
+        pushIndex: 1,
+        serviceIndex: 1,
+        outcome: {
+          _tag: 'Success' as const,
+          success: { number: 7 },
+          finalizedAt: new Date(42),
+        },
+      };
+      yield* Effect.promise(async () => {
+        await node.accept({ ...serviceInput, sessionIndex: 1 });
+        await node.accept({ ...serviceInput, ...secondInput });
+        await node.receiveCommand(final);
+        await node.close();
+      });
+      const reopened = yield* openService(db);
+      yield* Effect.promise(async () => {
+        await reopened.initializeConnectedStorage(false);
+        expect(await reopened.readSubmissions({ limit: 2 })).toMatchObject([
+          { pushIndex: 2, id: null, serviceIndex: null, outcome: null },
+          {
+            pushIndex: 1,
+            id: assignedA,
+            serviceIndex: 1,
+            outcome: { phase: 'execution', ...final.outcome },
+          },
+        ]);
+        const before = await readStorage(db);
+        await reopened.receiveCommand(final);
+        await expect(
+          reopened.receiveCommand({
+            ...final,
+            outcome: { ...final.outcome, finalizedAt: new Date(43) },
+          }),
+        ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
+        expect(await readStorage(db)).toEqual(before);
+      });
+    }),
+);
 
 describe('Aggregate history repair', () => {
   it.effect(
@@ -674,6 +824,9 @@ describe.each(histories)('$name immutable history', setup => {
       Effect.gen(function* () {
         const { db, node, client } = yield* initialized;
         const { baselineVersion, database } = setup;
+        const released =
+          setup.name === 'ServiceNode' ? [serviceOutcomeMigration] : [];
+        const nextVersion = baselineVersion + released.length + 1;
         const before = yield* Effect.promise(async () => {
           await node.accept({ ...input, sessionIndex: 1 });
           await node.accept({ ...input, ...secondInput });
@@ -700,8 +853,9 @@ describe.each(histories)('$name immutable history', setup => {
             sqliteTable('migration_marker', { value: integer().notNull() }),
           ],
           migrations: [
+            ...released,
             {
-              id: 1,
+              id: released.length + 1,
               name: 'marker',
               sql: [
                 'CREATE TABLE "migration_marker" ("value" integer NOT NULL)',
@@ -716,9 +870,7 @@ describe.each(histories)('$name immutable history', setup => {
         try {
           const interrupted = yield* reopen(
             nodeDb(client, query => {
-              if (
-                query.includes(`PRAGMA user_version = ${baselineVersion + 1}`)
-              ) {
+              if (query.includes(`PRAGMA user_version = ${nextVersion}`)) {
                 throw new Error('Interrupted before commit');
               }
             }),
@@ -736,8 +888,12 @@ describe.each(histories)('$name immutable history', setup => {
               created: false,
             });
             const state = await readUpgradeState(db);
-            expect(state.version).toEqual([[baselineVersion + 1]]);
-            expect(state.ledger.map(row => row.migrationId)).toEqual([0, 1]);
+            expect(state.version).toEqual([[nextVersion]]);
+            expect(state.ledger.map(row => row.migrationId)).toEqual([
+              0,
+              ...released.map(row => row.id),
+              released.length + 1,
+            ]);
             expect(state.storage).toEqual(before.state.storage);
             expect(await resumed.nextPush()).toBeNull();
             expect(await resumed.nextPush(true)).toEqual(before.pending);
@@ -773,8 +929,30 @@ describe.each(histories)('$name immutable history', setup => {
       }),
   );
 
-  const finalB = { ...rejection, pushIndex: 2, ...position1 };
-  const finalA = { ...success, pushIndex: 1, ...position2 };
+  const finalB = {
+    ...rejection,
+    pushIndex: 2,
+    ...position1,
+    ...(index === 'serviceIndex' && {
+      outcome: {
+        _tag: 'Failure' as const,
+        failure: privateFailure,
+        finalizedAt: new Date(12),
+      },
+    }),
+  };
+  const finalA = {
+    ...success,
+    pushIndex: 1,
+    ...position2,
+    ...(index === 'serviceIndex' && {
+      outcome: {
+        _tag: 'Success' as const,
+        success: null,
+        finalizedAt: new Date(13),
+      },
+    }),
+  };
 
   it.effect(
     'keeps one private submission through retry, admission and terminal refusal after reload',
@@ -821,7 +999,7 @@ describe.each(histories)('$name immutable history', setup => {
           await expect(
             node.admissionRejected({ ...refused, sessionIndex: 1 }),
           ).rejects.toMatchObject({ code: 'node-admission-conflict' });
-          await node.receiveCommand({ ...success, pushIndex: 1, ...position1 });
+          await node.receiveCommand({ ...finalA, ...position1 });
           expect(await node.readHistorySubmissions()).toEqual([]);
           await node.accept({ ...input, ...secondInput });
           await node.admissionRejected(refused);
@@ -984,8 +1162,28 @@ describe.each(histories)('$name immutable history', setup => {
             limit: 10,
           });
           expect(history.slice(0, 2)).toEqual([
-            { ...originals[0], id: assignedA },
-            { ...originals[1], id: assignedB },
+            {
+              ...originals[0],
+              id: assignedA,
+              ...(index === 'serviceIndex' && {
+                executedServiceIndex: 2,
+                executedDispositionChainHash: finalA.dispositionChainHash,
+                disposition: 'Success',
+                result: 'null',
+                finalizedAt: 13,
+              }),
+            },
+            {
+              ...originals[1],
+              id: assignedB,
+              ...(index === 'serviceIndex' && {
+                executedServiceIndex: 1,
+                executedDispositionChainHash: finalB.dispositionChainHash,
+                disposition: 'Failure',
+                result: JSON.stringify(privateFailure),
+                finalizedAt: 12,
+              }),
+            },
           ]);
           expect(history).toMatchObject([
             { nodeIndex: 1, pushIndex: 1, [index]: null },
@@ -1013,7 +1211,7 @@ describe.each(histories)('$name immutable history', setup => {
     () =>
       Effect.gen(function* () {
         const { node, db } = yield* initialized;
-        const first = { ...success, pushIndex: 1, ...position1 };
+        const first = { ...finalA, ...position1 };
         yield* Effect.promise(async () => {
           await node.accept({ ...input, sessionIndex: 1 });
           await node.accept({ ...input, ...secondInput });
@@ -1158,10 +1356,7 @@ describe.each(histories)('$name immutable history', setup => {
         const retained = await node.accept(commandA);
         expect(await node.nextPush()).toEqual({ ...commandA, ...retained });
         const foreignFinal = { ...foreign, ...position2 };
-        await node.receiveCommand(
-          { ...success, pushIndex: 1, ...position1 },
-          foreignFinal,
-        );
+        await node.receiveCommand({ ...finalA, ...position1 }, foreignFinal);
         const before = await readStorage(db);
         // Redelivery compares every decoded field of the stored foreign final.
         await node.receiveCommand(foreignFinal);

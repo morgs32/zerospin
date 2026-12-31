@@ -3413,12 +3413,16 @@ systemTest(
         aggregateId: sourceKey.aggregateId,
         identity: sourceKey.identity,
       },
-      failure: {
-        _tag: 'ZerospinError' as const,
-        code: 'fixture-private-completion',
-        message: 'Private completion',
-        status: null,
-        extra: null,
+      outcome: {
+        _tag: 'Failure' as const,
+        finalizedAt: new Date(1),
+        failure: {
+          _tag: 'ZerospinError' as const,
+          code: 'fixture-private-completion',
+          message: 'Private completion',
+          status: null,
+          extra: null,
+        },
       },
     };
     const result = await history.appendExposedCommands({

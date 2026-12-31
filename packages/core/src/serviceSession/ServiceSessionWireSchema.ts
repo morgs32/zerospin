@@ -2,6 +2,7 @@
 import * as Schema from 'effect/Schema';
 
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
+import { CommandOutcomeSchema } from '../contracts/CommandOutcomeSchema.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ResourceEnvelopeJsonCodec } from '../models/ResourceEnvelopeJsonCodec.ts';
 import { DevelopmentHistorySchema } from '../Node/DevelopmentHistorySchema.ts';
@@ -22,6 +23,7 @@ const DispositionChainHashSchema = Schema.String.check(
   Schema.isPattern(/^[a-f0-9]{64}$/u),
 );
 export const ServiceExposedCommandSchema = Schema.fieldsAssign({
+  outcome: Schema.optionalKey(CommandOutcomeSchema),
   serviceIndex: positiveIndexSchema,
   dispositionChainHash: DispositionChainHashSchema,
 })(BrowserCommandSchema) satisfies Schema.Codec<IServiceExposedCommand, any>;

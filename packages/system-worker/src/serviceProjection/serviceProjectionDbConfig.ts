@@ -1,10 +1,11 @@
-import { CommandResolutionSchema } from '@zerospin/core/contracts/CommandResolutionSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
+import { resolutionOutboxShape } from '../actorVersionHistory/resolutionStorage.js';
 import { actorEnrollmentDbConfig } from '../projection/actorEnrollmentDbConfig.js';
 
 import { serviceExposedCommandsTable } from './serviceExposedCommandsTable.js';
+import type { ServiceExposedPublicationSchema } from './serviceExposedPublication.js';
 
 /** Resource progress and complete pending selected publication commit together. */
 export const serviceProjectionDbConfig = makeDbConfig({
@@ -22,14 +23,11 @@ export const serviceProjectionDbConfig = makeDbConfig({
       name: 'exposedCommandOutbox',
       shape: {
         ...serviceExposedCommandsTable.shape,
-        commandResolution: primitives.json({
-          schema: CommandResolutionSchema,
-          nullable: true,
-        }),
+        ...resolutionOutboxShape,
       },
     }),
   },
 });
 
 export type IServiceExposedPublication =
-  typeof serviceProjectionDbConfig.tables.exposedCommandOutbox.codec.Type;
+  typeof ServiceExposedPublicationSchema.Type;

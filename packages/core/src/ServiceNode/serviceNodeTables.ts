@@ -9,7 +9,6 @@ import {
 import type { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import type { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 
-import type { publishedServiceNodeTables } from './storage/publishedServiceNodeTables.ts';
 import type { IServiceNodeCommand } from './types.ts';
 
 /** Current durable tables for the connected Node. */
@@ -42,6 +41,12 @@ export const serviceNodeCommands = sqliteTable(
     exposedDelta: text({ mode: 'json' }).$type<
       typeof ActorDeltaSchema.Encoded
     >(),
+    // The original survives replacement of the selected resource view and its finals.
+    executedServiceIndex: integer(),
+    executedDispositionChainHash: text(),
+    disposition: text(),
+    result: text(),
+    finalizedAt: integer(),
   },
   table => [
     uniqueIndex('commands_session_submission')
@@ -60,6 +65,4 @@ export const serviceNodeTables = {
   metadata: serviceNodeMetadata,
   commands: serviceNodeCommands,
 };
-export type IServiceNodeTables =
-  | typeof serviceNodeTables
-  | typeof publishedServiceNodeTables;
+export type IServiceNodeTables = typeof serviceNodeTables;

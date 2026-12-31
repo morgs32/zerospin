@@ -313,7 +313,11 @@ it.effect(
               ...producer,
               pushIndex: 1,
               claims: sessionIdentity(active),
-              failure: null,
+              outcome: {
+                _tag: 'Success' as const,
+                success: { order: 17 },
+                finalizedAt: new Date(123),
+              },
             },
           },
         ],

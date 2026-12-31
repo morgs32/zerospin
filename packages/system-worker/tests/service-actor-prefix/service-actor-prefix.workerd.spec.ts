@@ -551,7 +551,14 @@ it('replays archived pages and missing private results, and rejects an impossibl
               sessionName: 'viewer',
               claims: { identity: claims.identity },
               pushIndex: offset === 64 ? 2 : 1,
-              failure: offset === 64 ? null : failure,
+              outcome:
+                offset === 64
+                  ? {
+                      _tag: 'Success',
+                      success: { renewed: true },
+                      finalizedAt: new Date(65),
+                    }
+                  : { _tag: 'Failure', failure, finalizedAt: new Date(1) },
             }
           : null,
     }),
@@ -653,7 +660,24 @@ it('replays archived pages and missing private results, and rejects an impossibl
       [1, 1, failure],
       [65, 2, null],
     ]);
+    expect(commands.filter(row => 'pushIndex' in row)).toMatchObject([
+      {
+        outcome: {
+          _tag: 'Failure',
+          failure,
+          finalizedAt: new Date(1).toISOString(),
+        },
+      },
+      {
+        outcome: {
+          _tag: 'Success',
+          success: { renewed: true },
+          finalizedAt: new Date(65).toISOString(),
+        },
+      },
+    ]);
     for (const command of commands.filter(row => !('pushIndex' in row))) {
+      expect(command).not.toHaveProperty('outcome');
       expect(command.failure).toBeNull();
     }
   }

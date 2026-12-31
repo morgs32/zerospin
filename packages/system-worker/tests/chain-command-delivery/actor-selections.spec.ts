@@ -1184,7 +1184,7 @@ describe('Actor selections during command execution', () => {
             .select()
             .from(aggregateProjectionDbConfig.schema.exposedCommandOutbox)
             .get();
-          const { commandResolution, delta } =
+          const { recipient, delta } =
             yield* aggregateProjectionDbConfig.tables.exposedCommandOutbox.decodeRow(
               row!,
             );
@@ -1192,19 +1192,17 @@ describe('Actor selections during command execution', () => {
             /admin|employee|claims|pushIndex/,
           );
           if (reader === alice) {
-            expect(commandResolution).toMatchObject({
+            expect(recipient).toMatchObject({
               nodeId: 'node_alice',
               pushIndex: 1,
             });
-            expect(commandResolution?.claims).toEqual({
+            expect(recipient?.claims).toEqual({
               aggregateId: aggregateAddress.aggregateId,
               identity: alice.identity,
             });
-            expect(commandResolution?.claims.identity).not.toEqual(
-              bob.identity,
-            );
+            expect(recipient?.claims.identity).not.toEqual(bob.identity);
           } else {
-            expect(commandResolution).toBeNull();
+            expect(recipient).toBeNull();
           }
         }
       }).pipe(Effect.provide(runtime)),

@@ -2,6 +2,7 @@ import { makeZerospinError, PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
+import { decodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import { assertNodePayloadBinding } from '../Node/assertNodeCommandPayload.ts';
 import type { IServiceExposedCommand } from '../serviceSession/types.ts';
@@ -9,6 +10,38 @@ import type { IServiceExposedCommand } from '../serviceSession/types.ts';
 import type { IServiceNodeCommandRow } from './ServiceNode.ts';
 import { ServiceNodeCommandSchema } from './ServiceNodeCommandSchema.ts';
 import type { IServiceNodeCommand, IServiceNodeDefinition } from './types.ts';
+
+/** A refusal has no assigned command. Only an execution has a position, hash and outcome. */
+export function readServiceExecution(
+  row: Pick<
+    IServiceNodeCommandRow,
+    | 'id'
+    | 'failure'
+    | 'executedServiceIndex'
+    | 'executedDispositionChainHash'
+    | 'disposition'
+    | 'result'
+    | 'finalizedAt'
+  >,
+) {
+  const outcome = decodeCommandOutcomeColumns(row);
+  const { executedServiceIndex: index, executedDispositionChainHash: hash } =
+    row;
+  if (
+    outcome === null
+      ? index !== null || hash !== null
+      : row.id === null ||
+        row.failure !== null ||
+        index === null ||
+        !Number.isSafeInteger(index) ||
+        index < 1 ||
+        hash === null ||
+        !/^[a-f0-9]{64}$/u.test(hash)
+  ) {
+    throw makeZerospinError('node-outcome-conflict');
+  }
+  return outcome;
+}
 
 export function readServiceNodeCommand(
   row: IServiceNodeCommandRow,
@@ -35,6 +68,7 @@ export function readServiceNodeCommand(
   ) {
     throw makeZerospinError({ code: 'node-command-input-missing' });
   }
+  readServiceExecution(row);
   const contract = definition.lock.contracts[row.commandName];
   if (
     !Object.hasOwn(definition.lock.contracts, row.commandName) ||
@@ -85,7 +119,8 @@ export function readServiceFinalCommand(
     row.exposedDelta === null ||
     row.pushIndex !== null ||
     row.payload !== null ||
-    row.stagingOutcome !== null
+    row.stagingOutcome !== null ||
+    readServiceExecution(row) !== null
   ) {
     throw makeZerospinError({ code: 'node-command-final-missing' });
   }
