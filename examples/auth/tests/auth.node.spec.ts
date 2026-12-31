@@ -233,7 +233,6 @@ describe('Better Auth on the Auth Service', () => {
           Effect.fail(sdk.makeZerospinError('reply-unavailable')),
         );
         vi.spyOn(api, 'getServiceApi').mockReturnValue({
-          ...api.getServiceApi(authV1),
           registerUser,
         });
         const disconnected = betterAuth({
