@@ -2594,6 +2594,7 @@ const physicalLayouts = [
   {
     test: it,
     layout: 'AggregateChain outcome tuple',
+    preflightOnly: true,
     binding: 'AGGREGATE_CHAIN',
     name: `ac_${systemId}/acc_layout/account`,
     Repo: AggregateChain,
@@ -2603,6 +2604,7 @@ const physicalLayouts = [
   {
     test: it,
     layout: 'ServiceChain outcome tuple',
+    preflightOnly: true,
     binding: 'SERVICE_CHAIN',
     name: `sc_${systemId}/dispatcher`,
     Repo: ServiceChain,
@@ -2720,6 +2722,17 @@ for (const fixture of physicalLayouts) {
       _tag: 'Success',
       success: catalogSpec,
     });
+    if ('preflightOnly' in fixture) {
+      // Inspect the physical mismatch without starting the incompatible fixture:
+      // a failed Durable Object startup closes its input gate in Workerd.
+      expect(
+        await runInDurableObject(repo, (_, { storage }) =>
+          readRepoStorage(storage),
+        ),
+      ).toEqual(before);
+      expect(startup).not.toHaveBeenCalled();
+      return;
+    }
     await runInDurableObject(repo, async (instance, state) => {
       if (!(instance instanceof Repo)) {
         expect.fail(`Unexpected Repo for ${name}`);
