@@ -1201,12 +1201,22 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
     success: { rows: [] },
   });
 
+  // The first membership command advanced the publisher even though the
+  // selected invitations are empty. Freeze that position during enrollment.
+  expect(
+    (await source.getRepoTableRows({ tableName: 'materializationHead' }))
+      .result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ aggregateIndex: 1 }] },
+  });
+
   // 2 — No new command drives initialization.
   await evictDurableObject(catalog);
   expect(await runDurableObjectAlarm(catalog)).toBe(true);
   await expect.poll(subscriptions, { timeout: 8_000 }).toMatchObject({
     _tag: 'Success',
-    success: { rows: [{ ...binding, enrolledAt: 0, acknowledgedIndex: 0 }] },
+    success: { rows: [{ ...binding, enrolledAt: 1, acknowledgedIndex: 1 }] },
   });
 
   // 3 — The same subscription delivers subsequent changes.
