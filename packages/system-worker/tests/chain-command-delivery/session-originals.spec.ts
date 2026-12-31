@@ -318,17 +318,18 @@ describe('Aggregate original execution', () => {
             _address: unknown,
             _query: string,
             identity: { userId: string },
-          ) =>
-            rpcSuccess(
+          ) => ({
+            _tag: 'Success' as const,
+            success:
               identity.userId === 'bob' &&
-                db
-                  .select()
-                  .from(received)
-                  .where(eq(received.id, aliceWriteId))
-                  .get()
+              db
+                .select()
+                .from(received)
+                .where(eq(received.id, aliceWriteId))
+                .get()
                 ? 'removed'
                 : role,
-            ),
+          }),
         );
         Object.assign(env, {
           INSTANCE_ROUTER: { readNamedAggregateApi },

@@ -21,10 +21,8 @@ export class HeldUsernameReplyRepo extends ServiceVersionRepo {
   override async readReleaseApi(method: string, input: unknown) {
     const reply = await super.readReleaseApi(method, input);
     if (method !== 'findUsername') return reply;
-    if (reply.result._tag === 'Failure' || !isLookup42(input)) return reply;
-    const username = Schema.decodeUnknownSync(Schema.String)(
-      reply.result.success,
-    );
+    if (reply._tag === 'Failure' || !isLookup42(input)) return reply;
+    const username = Schema.decodeUnknownSync(Schema.String)(reply.success);
     const key = 'held-findUsername/usr_42/' + crypto.randomUUID();
     await env.PINNED_PROVIDER.put(key, '', {
       customMetadata: { username },

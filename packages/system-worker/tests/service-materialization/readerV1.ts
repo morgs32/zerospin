@@ -36,9 +36,11 @@ export const reader = makeActor({
   }),
   authorize: ({ identity, claims, aggregateApis }) =>
     Effect.gen(function* () {
-      const role = yield* aggregateApis
+      const result = yield* aggregateApis
         .directory(claims.organization)
         .role({ userId: identity.userId });
+      if (result._tag === 'Failure') return yield* Effect.fail(result.failure);
+      const role = result.success;
       if (role === 'removed') return yield* new ActorAccessDenied();
       return { role, permissions: [role], ignored: claims.organization };
     }),

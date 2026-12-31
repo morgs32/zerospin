@@ -6,7 +6,6 @@ import {
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { NamedAggregateApiAddress } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
 import {
-  ensureZerospinError,
   makeZerospinError,
   mapParseError,
   prettyUnknownFailure,
@@ -82,8 +81,7 @@ export async function readGrantedNamedAggregateApi(
       key: { ...provider, systemId: getInstanceSystemId(), aggregateId },
     }),
   );
-  const { result } = await repo.readReleaseApi(method, input, 'finalized');
-  return { result };
+  return repo.readReleaseApi(method, input, 'finalized');
 }
 
 export function readAggregateApi(
@@ -111,16 +109,5 @@ export function readAggregateApi(
           code: 'aggregate-api-read-failed',
           cause: prettyUnknownFailure(cause),
         }),
-    }).pipe(
-      Effect.flatMap(({ result }) =>
-        result._tag === 'Failure'
-          ? Effect.fail(
-              ensureZerospinError({
-                code: 'aggregate-api-read-failed',
-                error: result.failure,
-              }),
-            )
-          : Effect.succeed(result.success),
-      ),
-    );
+    });
 }

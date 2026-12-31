@@ -1,4 +1,4 @@
-import type { IAnyError } from '@zerospin/error';
+import type { IAnyError, IResult } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
 
@@ -13,7 +13,10 @@ export type IBoundAggregateApis<D extends IAggregateApiDependencies> = {
     readonly [M in keyof D[K]['api']]: (
       input: D[K]['api'][M]['input']['Encoded'],
     ) => Effect.Effect<
-      Effect.Success<ReturnType<D[K]['api'][M]['execute']>>,
+      IResult<
+        Effect.Success<ReturnType<D[K]['api'][M]['execute']>>,
+        Effect.Error<ReturnType<D[K]['api'][M]['execute']>>
+      >,
       IAnyError
     >;
   };
@@ -26,7 +29,7 @@ export interface IAggregateApiRead {
     aggregateId: string,
     method: string,
     input: unknown,
-  ): Effect.Effect<unknown, IAnyError>;
+  ): Effect.Effect<IResult, IAnyError>;
 }
 
 /** Addressing a provider and constructing a method Effect are both local. */

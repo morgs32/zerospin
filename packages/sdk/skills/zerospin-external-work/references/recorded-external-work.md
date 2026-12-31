@@ -292,7 +292,9 @@ For a release API read inside an external `request`, declare the exact Service
 release and methods on the implementation. For example,
 `serviceApis: { users: { release: usersV1, methods: ['findUsername'] } }`
 provides `serviceApis.users.findUsername(name)` in the request callback.
-The declaration records the pinned dependency in the SystemSpec.
+Branch on the yielded `IResult`'s `_tag` to read `success` or `failure`. An
+RPC rejection still fails the Effect. The declaration records the pinned
+dependency in the SystemSpec.
 
 In a trusted backend, select the exact release and call a named method.
 

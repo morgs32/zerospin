@@ -1,4 +1,4 @@
-import type { IAnyError } from '@zerospin/error';
+import type { IAnyError, IResult } from '@zerospin/error';
 import type * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
 
@@ -25,7 +25,10 @@ export type ISelectedServiceApis<D extends IServiceApiDependencies> = {
     readonly [M in D[K]['methods'][number] & keyof D[K]['release']['api']]: (
       input: D[K]['release']['api'][M]['input']['Encoded'],
     ) => Effect.Effect<
-      Effect.Success<ReturnType<D[K]['release']['api'][M]['execute']>>,
+      IResult<
+        Effect.Success<ReturnType<D[K]['release']['api'][M]['execute']>>,
+        Effect.Error<ReturnType<D[K]['release']['api'][M]['execute']>>
+      >,
       IAnyError
     >;
   };
@@ -37,7 +40,7 @@ export interface IServiceApiRead {
     release: IServiceApiDependencies[string]['release'],
     method: string,
     input: unknown,
-  ): Effect.Effect<unknown, IAnyError>;
+  ): Effect.Effect<IResult, IAnyError>;
 }
 
 export function bindServiceApiReads(

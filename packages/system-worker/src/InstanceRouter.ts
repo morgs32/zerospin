@@ -68,8 +68,7 @@ export async function readGrantedAggregateApi(
       key: { systemId: getInstanceSystemId(), ...address },
     }),
   );
-  const { result } = await repo.readReleaseApi(method, input);
-  return { result };
+  return repo.readReleaseApi(method, input);
 }
 
 const ExternalServiceApiRead = Schema.Struct({
@@ -113,8 +112,7 @@ export async function readGrantedServiceApi(
       key: { systemId: getInstanceSystemId(), serviceName, serviceVersion },
     }),
   );
-  const { result } = await repo.readReleaseApi(method, input);
-  return { result };
+  return repo.readReleaseApi(method, input);
 }
 
 const AggregateProjection = Schema.Struct({

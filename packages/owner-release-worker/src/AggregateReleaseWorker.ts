@@ -39,7 +39,7 @@ import {
   readOwnerReleaseDeclaration,
   readOwnerReleaseIdentity,
 } from './OwnerReleaseWorker.js';
-import { ownerReply } from './ownerReply.js';
+import { ownerReadResult, ownerReply } from './ownerReply.js';
 
 export type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
 
@@ -317,11 +317,7 @@ export function makeAggregateReleaseWorker(
       ...[key, ...args]: Parameters<IAggregateOperations['readAggregateApi']>
     ): ReturnType<IAggregateOperations['readAggregateApi']> {
       const repo = this.#getAggregateVersionRepo(key);
-      using reply: Awaited<
-        ReturnType<IAggregateOperations['readAggregateApi']>
-      > &
-        Disposable = await repo.readReleaseApi(...args);
-      return { result: reply.result };
+      return ownerReadResult(repo.readReleaseApi(...args));
     }
 
     async deliverAggregateCommands(

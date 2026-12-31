@@ -20,7 +20,7 @@ export const copyAttachmentV1 = makeExternalContract({
     const { env } = yield* Effect.promise(() => import('cloudflare:workers'));
     return yield* attachments
       .copyToTeam(payload, payload, async () => {
-        const { result } = await env.INSTANCE_ROUTER.readAggregateApi(
+        const result = await env.INSTANCE_ROUTER.readAggregateApi(
           {
             aggregateName: userV1.name,
             aggregateVersion: userV1.version,

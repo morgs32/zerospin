@@ -36,13 +36,14 @@ export const webV1 = makeActor({
       } = props;
       const mailbox = yield* db.findFirst(mailboxModelV1);
       if (!mailbox) return yield* new ActorAccessDenied();
-      const allowed = yield* organization(
+      const result = yield* organization(
         mailbox.organizationId,
       ).canAccessMailbox({
         mailboxId: aggregateId,
         userId,
       });
-      if (!allowed) return yield* new ActorAccessDenied();
+      if (result._tag === 'Failure') return yield* Effect.fail(result.failure);
+      if (!result.success) return yield* new ActorAccessDenied();
     }),
   selections: { mailbox: queries.findMany(mailboxModelV1) },
   contracts: { append: appendV1 },

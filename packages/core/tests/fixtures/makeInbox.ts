@@ -8,6 +8,7 @@ import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { ensureZerospinError, type IResult } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import { Effect, Schema } from 'effect';
 import { assert, type Equals } from 'tsafe';
@@ -129,7 +130,15 @@ export function makeInbox() {
         >();
         const read = api.canAccessMailbox({ mailboxId: aggregateId, userId });
         if (userId === 'local') return;
-        const allowed = yield* read;
+        const result = yield* read;
+        assert<Equals<typeof result, IResult<boolean, { code: string }>>>();
+        if (result._tag === 'Failure') {
+          return yield* ensureZerospinError({
+            code: 'aggregate-api-read-failed',
+            error: result.failure,
+          });
+        }
+        const allowed = result.success;
         assert<Equals<typeof allowed, boolean>>();
         // Only the Actor policy can suspend. The directory API reads synchronously.
         if (!allowed || !(yield* state.access)) {

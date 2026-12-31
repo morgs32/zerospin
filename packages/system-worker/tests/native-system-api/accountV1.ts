@@ -26,14 +26,16 @@ export const accountV1 = makeAggregate({
       execute: () => Effect.succeed('account'),
     },
     countReservations: {
-      input: Schema.Literal('all'),
-      execute: db =>
-        db.findMany(agentReservationV1).pipe(
-          Effect.map(rows => ({
-            count: rows.length,
-            fields: Object.keys(db).sort(),
-          })),
-        ),
+      input: Schema.Literals(['all', 'refused']),
+      execute: (db, input) =>
+        input === 'refused'
+          ? Effect.fail('reservation-read-refused' as const)
+          : db.findMany(agentReservationV1).pipe(
+              Effect.map(rows => ({
+                count: rows.length,
+                fields: Object.keys(db).sort(),
+              })),
+            ),
     },
   },
   actors: {

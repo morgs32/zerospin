@@ -1,5 +1,9 @@
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import type { IZerospinErrorJson, IZerospinOutcome } from '@zerospin/error';
+import {
+  makeZerospinError,
+  type IResult,
+  type IZerospinErrorJson,
+} from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -42,12 +46,31 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
   function run<A, E>(
     method: string,
     read: () => Promise<IRpcEnvelope<A, E>>,
-  ): Promise<IRpcEnvelope<A, E | IZerospinErrorJson>>;
-  function run<A, E>(
+  ): Promise<IRpcEnvelope<A, E | IZerospinErrorJson>> {
+    return withPin<IRpcEnvelope<A, E | IZerospinErrorJson>>(
+      method,
+      read,
+      (result, telemetry) => ({ result, telemetry }),
+    );
+  }
+
+  function runNamed<A, E>(
     method: string,
-    read: () => IZerospinOutcome<A, E> | Promise<IZerospinOutcome<A, E>>,
-  ): Promise<IZerospinOutcome<A, E | IZerospinErrorJson>>;
-  async function run<A>(method: string, read: () => A | Promise<A>) {
+    read: () => Promise<IResult<A, E>>,
+  ): Promise<IResult<A, E>> {
+    return withPin(method, read, ({ failure }) => {
+      throw makeZerospinError(failure);
+    });
+  }
+
+  async function withPin<A>(
+    method: string,
+    read: () => Promise<A>,
+    onRefusal: (
+      result: Extract<IResult<never, IZerospinErrorJson>, { _tag: 'Failure' }>,
+      telemetry: IRpcEnvelope<void, IZerospinErrorJson>['telemetry'],
+    ) => A,
+  ): Promise<A> {
     if (!active) {
       const registration = { ...owner, registrationId: crypto.randomUUID() };
       active = {
@@ -64,7 +87,7 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       const { result, telemetry } = grant;
       if (result._tag === 'Failure') {
         refused = true;
-        return { result, telemetry };
+        return onRefusal(result, telemetry);
       }
       await Effect.runPromise(readRpcEnvelope(grant));
       return await read();
@@ -87,6 +110,7 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
 
   return {
     run,
+    runNamed,
     inspect(registrationId: string) {
       const reads: IPinnedReadCount[] =
         active?.registration.registrationId === registrationId

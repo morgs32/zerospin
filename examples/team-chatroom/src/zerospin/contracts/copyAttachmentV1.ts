@@ -24,7 +24,7 @@ export const copyAttachmentV1 = makeExternalContract({
         { userId: payload.userId, assetId: payload.assetId },
         { teamId: aggregateId, attachmentId: payload.attachmentId },
         async () => {
-          const { result } = await env.INSTANCE_ROUTER.readAggregateApi(
+          const result = await env.INSTANCE_ROUTER.readAggregateApi(
             {
               aggregateName: userV1.name,
               aggregateVersion: userV1.version,

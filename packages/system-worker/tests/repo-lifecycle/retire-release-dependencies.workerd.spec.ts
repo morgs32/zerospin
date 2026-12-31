@@ -10,6 +10,7 @@ import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
+import { ensureZerospinError } from '@zerospin/error';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
@@ -472,8 +473,14 @@ it('keeps an idle authorize provider pinned until the older caller retires', asy
           identity: { userId },
           aggregateApis: { membership },
         } = props;
-        const { count } = yield* membership(userId).countReservations('all');
-        if (!count) return yield* new ActorAccessDenied();
+        const result = yield* membership(userId).countReservations('all');
+        if (result._tag === 'Failure') {
+          return yield* ensureZerospinError({
+            code: 'aggregate-api-read-failed',
+            error: result.failure,
+          });
+        }
+        if (!result.success.count) return yield* new ActorAccessDenied();
       }),
   });
   const inboxV1 = makeAggregate({

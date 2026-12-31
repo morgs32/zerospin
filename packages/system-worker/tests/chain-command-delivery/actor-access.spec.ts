@@ -73,8 +73,12 @@ const holder = makeActor({
         where: { id: { eq: userId } },
       });
       yield* checked(userId);
-      if (!row || (row.expiresAt === 0 && !(yield* remote))) {
-        return yield* new ActorAccessDenied();
+      if (!row) return yield* new ActorAccessDenied();
+      if (row.expiresAt === 0) {
+        const result = yield* remote;
+        if (result._tag === 'Failure')
+          return yield* Effect.fail(result.failure);
+        if (!result.success) return yield* new ActorAccessDenied();
       }
     }),
 });
@@ -259,7 +263,8 @@ it.effect(
     Effect.gen(function* () {
       const { replay, check } = yield* activate;
       const readNamedAggregateApi = vi.fn(async () => ({
-        result: { _tag: 'Success', success: true },
+        _tag: 'Success' as const,
+        success: true,
       }));
       Object.assign(env, { INSTANCE_ROUTER: { readNamedAggregateApi } });
       // 1. Constructing the provider read does not contact the provider.
