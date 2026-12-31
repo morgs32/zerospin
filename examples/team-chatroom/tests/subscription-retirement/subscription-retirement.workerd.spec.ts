@@ -123,8 +123,7 @@ it('keeps Users readable and writable before the first Organization enrollment',
       await chain.executeDirectCommand({
         command: {
           ...users,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           commandName: 'saveProfile',
           contractVersion: 1,
           payload: JSON.stringify({
