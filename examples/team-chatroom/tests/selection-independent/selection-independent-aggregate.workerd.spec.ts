@@ -1,5 +1,5 @@
-import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
-import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
+import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -8,57 +8,62 @@ import * as Exit from 'effect/Exit';
 import { assert, expect, it } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Read the same exact-release evidence as SystemRepo. */
-import { getAggregateVersionRepo } from '../../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
-import { getServiceVersionRepo } from '../../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
-import { subscribeAggregateSelection } from '../../../src/SystemRepo/initialize/initializeSelections.ts';
-import { verifyAggregateSelection } from '../../../src/SystemRepo/initialize/verifySelectionOutcomes.ts';
+import { getAggregateVersionRepo } from '../../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts';
+import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
+import { subscribeServiceSelection } from '../../../../packages/system-worker/src/SystemRepo/initialize/initializeSelections.ts';
+import { verifyServiceSelection } from '../../../../packages/system-worker/src/SystemRepo/initialize/verifySelectionOutcomes.ts';
+import {
+  initializeSelectionSystem,
+  rows,
+} from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
 /* oxlint-enable eslint/no-restricted-imports */
-import { initializeSelectionSystem, rows } from '../selectionRecovery.ts';
 
 import { releaseStorage } from './releaseStorage.ts';
 import { system } from './system.ts';
 
-it('Team → Users: replays the same admitted update on both releases despite a partial-write failure', async () => {
+it('Users → Acme: replays the same admitted update on both releases despite a partial-write failure', async () => {
   const spec = await initializeSelectionSystem(system);
   const systemId = getInstanceSystemId();
   const aggregate = {
     systemId,
-    aggregateName: 'team',
-    aggregateVersion: 2,
+    aggregateName: 'organization',
+    aggregateVersion: 1,
     aggregateId: 'acme',
   };
   const service = { systemId, serviceName: 'users', serviceVersion: 1 };
-  const [binding] = getAggregateSelectionSubscriptions(spec, aggregate);
+  const [binding] = getServiceSelectionSubscriptions(spec, aggregate);
   assert(binding);
   const aggregateChain = Effect.runSync(
     AggregateChain.getRepo({ key: aggregate }),
   );
   const serviceChain = Effect.runSync(getServiceChain({ key: service }));
   const publisher = await Effect.runPromise(
-    getAggregateVersionRepo({ key: aggregate }),
-  );
-  const healthy = await Effect.runPromise(
     getServiceVersionRepo({ key: service }),
   );
-  const stalledKey = { ...service, serviceVersion: 2 };
-  const stalled = await Effect.runPromise(
-    getServiceVersionRepo({ key: stalledKey }),
+  const healthy = await Effect.runPromise(
+    getAggregateVersionRepo({ key: aggregate }),
   );
-  const local = Effect.runSync(ServiceVersionRepo.getRepo({ key: stalledKey }));
+  const stalledKey = { ...aggregate, aggregateVersion: 2 };
+  const stalled = await Effect.runPromise(
+    getAggregateVersionRepo({ key: stalledKey }),
+  );
+  const local = Effect.runSync(
+    AggregateVersionRepo.getRepo({ key: stalledKey }),
+  );
   const storage = releaseStorage(
     local,
-    'membership',
-    'serviceVersionChainOutbox',
+    'profile',
+    'aggregateVersionChainOutbox',
   );
   const subscriptions = () => rows(publisher, 'subscriptions');
-  const assignments = () => rows(serviceChain, 'selectionAssignments');
-  const evaluated = () => healthy.readEvaluatedCommand({ serviceIndex: 2 });
-  const verify = (through: number, serviceVersion: number) =>
-    verifyAggregateSelection({ binding, through, serviceVersion });
+  const assignments = () => rows(aggregateChain, 'selectionAssignments');
+  const evaluated = () => healthy.readEvaluatedCommand({ aggregateIndex: 2 });
+  const verify = (through: number, aggregateVersion: number) =>
+    verifyServiceSelection({ binding, through, aggregateVersion });
 
   // Start both releases at the same empty selection before injecting the fault.
   const { catchup } = await Effect.runPromise(
-    subscribeAggregateSelection(binding),
+    subscribeServiceSelection(binding),
   );
   expect(await Effect.runPromise(catchup)).toBe(0);
   await Effect.runPromise(verify(0, 1));
@@ -68,18 +73,17 @@ it('Team → Users: replays the same admitted update on both releases despite a 
   await expect.poll(async () => (await storage.capture()).pending).toEqual([]);
   const before = await storage.capture();
   expect(before.rows).toEqual([]);
-  expect(before.head).toMatchObject([{ serviceIndex: 1 }]);
+  expect(before.head).toMatchObject([{ aggregateIndex: 1 }]);
   await storage.stall();
 
-  const authored = await aggregateChain.executeDirectCommand({
+  const authored = await serviceChain.executeDirectCommand({
     command: {
-      aggregateName: aggregate.aggregateName,
-      aggregateVersion: aggregate.aggregateVersion,
-      aggregateId: aggregate.aggregateId,
+      serviceName: service.serviceName,
+      serviceVersion: service.serviceVersion,
       origin: 'direct',
-      commandName: 'addMembers',
+      commandName: 'saveProfiles',
       contractVersion: 1,
-      payload: '{}',
+      payload: '{"organizationId":"acme"}',
     },
   });
   expect(authored.result).toMatchObject({
@@ -97,28 +101,29 @@ it('Team → Users: replays the same admitted update on both releases despite a 
     baseline[0],
     { sourceIndex: 1, destinationIndex: 2, id: expect.stringMatching(/^cmd_/) },
   ]);
-  const { result } = await serviceChain.getServiceCommand({ serviceIndex: 2 });
+  const { result } = await aggregateChain.getAggregateCommand({
+    aggregateIndex: 2,
+  });
   assert(
     result._tag === 'Success' && result.success?.origin === 'subscription',
   );
   const command = result.success;
   expect(command).toMatchObject({
     id: admitted[1]!.id,
-    serviceIndex: 2,
+    aggregateIndex: 2,
     admittedAt: expect.any(Date),
     origin: 'subscription',
     contractVersion: 1,
     commandName: 'applySubscriptionDelta',
-    publisherName: aggregate.aggregateName,
-    publisherVersion: aggregate.aggregateVersion,
+    publisherName: service.serviceName,
+    publisherVersion: service.serviceVersion,
     sourceIndex: 1,
     payload: {
       subscription: binding.namespace,
       previousSourceIndex: 0,
-      sourceAggregateId: 'acme',
       upserted: [
-        { id: 'mem_alice', userId: 'alice' },
-        { id: 'mem_bob', userId: 'bob' },
+        { id: 'pro_alice', username: 'Alice' },
+        { id: 'pro_bob', username: 'Bob' },
       ],
       deleted: [],
     },
@@ -139,17 +144,16 @@ it('Team → Users: replays the same admitted update on both releases despite a 
     },
   });
   const healthyEvaluation = (await evaluated()).result;
-  const selectedMembers = [
-    { id: 'mem_4:acme:mem_alice', userId: 'alice' },
-    { id: 'mem_4:acme:mem_bob', userId: 'bob' },
-  ];
   const healthyResources = await healthy.getRepoTableRows({
-    tableName: 'membership',
+    tableName: 'profile',
   });
   expect(healthyResources.result).toMatchObject({
     _tag: 'Success',
     success: {
-      rows: selectedMembers,
+      rows: [
+        { id: 'pro_alice', username: 'Alice' },
+        { id: 'pro_bob', username: 'Bob' },
+      ],
     },
   });
   expect(
@@ -157,7 +161,7 @@ it('Team → Users: replays the same admitted update on both releases despite a 
       .result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { rows: [{ serviceIndex: 2 }] },
+    success: { rows: [{ aggregateIndex: 2 }] },
   });
   await Effect.runPromise(verify(1, 1));
   expect(
@@ -165,21 +169,24 @@ it('Team → Users: replays the same admitted update on both releases despite a 
   ).toMatchObject({ value: { code: 'operation-unique-conflict' } });
   expect(await storage.capture()).toEqual(before);
   expect(
-    (await stalled.readEvaluatedCommand({ serviceIndex: 2 })).result,
+    (await stalled.readEvaluatedCommand({ aggregateIndex: 2 })).result,
   ).toMatchObject({
     _tag: 'Failure',
-    failure: { code: 'service-committed-result-missing' },
+    failure: { code: 'aggregate-committed-result-missing' },
   });
 
   // Retry from Chain history, not the publisher. V1 keeps its original evaluation.
   await storage.resume();
   await Effect.runPromise(verify(1, 2));
   expect(await storage.capture()).toMatchObject({
-    rows: selectedMembers,
-    head: [{ serviceIndex: 2 }],
+    rows: [
+      { id: 'pro_alice', username: 'Alice' },
+      { id: 'pro_bob', username: 'Bob' },
+    ],
+    head: [{ aggregateIndex: 2 }],
   });
   expect(
-    (await stalled.readEvaluatedCommand({ serviceIndex: 2 })).result,
+    (await stalled.readEvaluatedCommand({ aggregateIndex: 2 })).result,
   ).toMatchObject(healthyEvaluation);
   expect((await evaluated()).result).toEqual(healthyEvaluation);
   expect(await assignments()).toEqual(admitted);

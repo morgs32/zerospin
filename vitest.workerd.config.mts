@@ -367,11 +367,21 @@ const selectionFaults = JSON.stringify(
   join(teamHttp, 'selectionReplyFaults.ts'),
 );
 const independentSelectionReleases = [
-  aggregateRelease('organization', 1, './system.ts', 'organization'),
-  aggregateRelease('organization', 2, './system.ts', 'organizationV2'),
-  aggregateRelease('team', 2, './system.ts', 'teamV2'),
-  serviceRelease('users', 1, './system.ts', 'usersV1'),
-  serviceRelease('users', 2, './system.ts', 'usersV2'),
+  aggregateRelease(
+    'organization',
+    1,
+    '../selection/organizationV1.ts',
+    'organization',
+  ),
+  aggregateRelease(
+    'organization',
+    2,
+    '../subscription-retirement/organizationV2.ts',
+    'organizationV2',
+  ),
+  aggregateRelease('team', 2, './teamV2.ts', 'teamV2'),
+  serviceRelease('users', 1, './usersV1.ts', 'usersV1'),
+  serviceRelease('users', 2, './usersV2.ts', 'usersV2'),
 ];
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
