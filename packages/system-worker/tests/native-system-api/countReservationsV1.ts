@@ -13,6 +13,12 @@ export const countReservationsV1 = makeExternalContract({
   request: ({ serviceApis }) =>
     serviceApis.reservations
       .countReservations('all')
-      .pipe(Effect.map(result => result.count)),
+      .pipe(
+        Effect.flatMap(result =>
+          result._tag === 'Failure'
+            ? Effect.fail(result.failure)
+            : Effect.succeed(result.success.count),
+        ),
+      ),
   continuation: completeCountV1,
 });

@@ -24,14 +24,16 @@ export const reservationsV1 = makeService({
   models: { reservation: reservationV1 },
   api: {
     countReservations: {
-      input: Schema.Literal('all'),
-      execute: db =>
-        db.findMany(reservationV1).pipe(
-          Effect.map(rows => ({
-            count: rows.length,
-            fields: Object.keys(db).sort(),
-          })),
-        ),
+      input: Schema.Literals(['all', 'refused']),
+      execute: (db, input) =>
+        input === 'refused'
+          ? Effect.fail('reservation-read-refused' as const)
+          : db.findMany(reservationV1).pipe(
+              Effect.map(rows => ({
+                count: rows.length,
+                fields: Object.keys(db).sort(),
+              })),
+            ),
     },
   },
   contracts: {

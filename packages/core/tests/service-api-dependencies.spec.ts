@@ -4,6 +4,8 @@ import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependen
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
+import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
+import { readHarnessReleaseApi } from '@zerospin/core/testing/systemHarness/readHarnessReleaseApi';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
@@ -52,10 +54,17 @@ describe('Service API dependencies', () => {
             'findUsername',
             'MORGAN',
           ]);
-          return findUsername.execute(
-            undefined,
-            Schema.decodeUnknownSync(findUsername.input)(input),
-          );
+          return findUsername
+            .execute(
+              undefined,
+              Schema.decodeUnknownSync(findUsername.input)(input),
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: success => ({ _tag: 'Success' as const, success }),
+                onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+              }),
+            );
         },
       });
       expect(observation).toMatchObject({ _tag: 'Success', success: 'morgan' });
@@ -64,6 +73,36 @@ describe('Service API dependencies', () => {
         serviceApis: { directory: { findUsername: expect.any(Function) } },
       });
     }),
+  );
+
+  it.effect(
+    'returns direct results from the exact harness Service release',
+    () =>
+      Effect.gen(function* () {
+        const stores = yield* makeHarnessStores({
+          system,
+          queue: [],
+          indexByChain: new Map(),
+        });
+        for (const [release, input, expected] of [
+          [usersV1, 'MORGAN', { _tag: 'Success', success: 'morgan' }],
+          [usersV1, '', { _tag: 'Failure', failure: 'username-required' }],
+          [usersV2, 'MORGAN', { _tag: 'Success', success: 'MORGAN' }],
+        ] as const) {
+          const store = yield* stores.forService({
+            serviceName: release.name,
+            serviceVersion: release.version,
+          });
+          expect(store.release).toBe(release);
+          expect(
+            yield* readHarnessReleaseApi({
+              store,
+              method: store.release.api.findUsername!,
+              input,
+            }),
+          ).toEqual(expected);
+        }
+      }),
   );
 
   const required =

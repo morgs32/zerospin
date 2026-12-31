@@ -24,9 +24,11 @@ export const member = makeActor({
   accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),
   authorize: ({ aggregateId, identity, aggregateApis }) =>
     Effect.gen(function* () {
-      const role = yield* aggregateApis
+      const result = yield* aggregateApis
         .directory(aggregateId)
         .role({ userId: identity.userId });
+      if (result._tag === 'Failure') return yield* Effect.fail(result.failure);
+      const role = result.success;
       if (role === 'removed') return yield* new ActorAccessDenied();
       return { role, ignored: identity.userId };
     }),

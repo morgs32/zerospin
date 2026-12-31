@@ -223,7 +223,7 @@ describe('Named Aggregate reads', () => {
         const { replay, db, key, props, readProvider, api } = yield* membership;
         const read = api.directory!('team').isMember!({ userId: 'bob' });
         expect(router).not.toHaveBeenCalled();
-        expect(yield* read).toBe(true);
+        expect(yield* read).toEqual({ _tag: 'Success', success: true });
         expect(getByName).toHaveBeenCalledWith(
           'avr_sys_instance/team/organization/1',
         );
@@ -277,13 +277,14 @@ describe('Named Aggregate reads', () => {
             }),
           ),
         ).toEqual({
-          result: { _tag: 'Success', success: true },
+          _tag: 'Success',
+          success: true,
         });
         // The colocated lookup must enforce the same declaration and freshness.
         const instanceRouter = env.INSTANCE_ROUTER;
         Object.assign(env, { INSTANCE_ROUTER: undefined });
         try {
-          expect(yield* read).toBe(false);
+          expect(yield* read).toEqual({ _tag: 'Success', success: false });
         } finally {
           Object.assign(env, { INSTANCE_ROUTER: instanceRouter });
         }
@@ -327,7 +328,7 @@ describe('Named Aggregate reads', () => {
     Effect.gen(function* () {
       const { api, refusal } = yield* membership;
       const read = api.directory!('team').isMember!({ userId: 'refused' });
-      expect(yield* Effect.flip(read)).toMatchObject({ code: refusal.code });
+      expect(yield* read).toEqual({ _tag: 'Failure', failure: refusal });
       expect(releaseReleaseUse).toHaveBeenCalledTimes(1);
     }),
   );

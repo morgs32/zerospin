@@ -36,18 +36,16 @@ export async function readReleaseApi(props: {
     ),
   );
   await activate();
-  const { result } = await pinnedReads.run(name, async () => {
+  return pinnedReads.runNamed(name, async () => {
     if (catchup) await Effect.runPromise(catchup);
     return storage.transactionSync(() => {
       const reader = makeContractReadDb({ db, ...resolveModels(release) });
-      const result = Effect.runSync(
+      return Effect.runSync(
         Effect.match(method.execute(reader, args), {
           onSuccess: success => ({ _tag: 'Success' as const, success }),
           onFailure: failure => ({ _tag: 'Failure' as const, failure }),
         }),
       );
-      return { result };
     });
   });
-  return { result };
 }

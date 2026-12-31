@@ -472,8 +472,10 @@ it('keeps an idle authorize provider pinned until the older caller retires', asy
           identity: { userId },
           aggregateApis: { membership },
         } = props;
-        const { count } = yield* membership(userId).countReservations('all');
-        if (!count) return yield* new ActorAccessDenied();
+        const result = yield* membership(userId).countReservations('all');
+        if (result._tag === 'Failure')
+          return yield* Effect.fail(result.failure);
+        if (!result.success.count) return yield* new ActorAccessDenied();
       }),
   });
   const inboxV1 = makeAggregate({

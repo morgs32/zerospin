@@ -6,7 +6,10 @@ import * as Schema from 'effect/Schema';
 export const users = defineService({ name: 'users' });
 export const findUsername = {
   input: Schema.String,
-  execute: (_db: unknown, id: string) => Effect.succeed(id.toLowerCase()),
+  execute: (_db: unknown, id: string) =>
+    id
+      ? Effect.succeed(id.toLowerCase())
+      : Effect.fail('username-required' as const),
 };
 export const usersV1 = makeService({
   definition: users,

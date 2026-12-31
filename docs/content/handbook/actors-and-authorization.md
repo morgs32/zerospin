@@ -173,17 +173,25 @@ authorize: props => Effect.gen(function* () {
   const { db, aggregateId, identity, aggregateApis: { organization } } = props;
   const mailbox = yield* db.findFirst(mailboxModelV1);
   if (!mailbox) return yield* new ActorAccessDenied();
-  const allowed = yield* organization(mailbox.organizationId).canAccessMailbox({
+  const result = yield* organization(mailbox.organizationId).canAccessMailbox({
     mailboxId: aggregateId,
     userId: identity.userId,
   });
-  if (!allowed) return yield* new ActorAccessDenied();
+  if (result._tag === 'Failure') {
+    return yield* ensureZerospinError({
+      code: 'aggregate-api-read-failed',
+      error: result.failure,
+    });
+  }
+  if (!result.success) return yield* new ActorAccessDenied();
 }),
 ```
 
 The alias exposes the release's full typed read-only API in the same
 Instance. Calling `organization(id)` and constructing the method Effect
-are local. Only yielding the Effect contacts the Organization. Pass the
+are local. Only yielding the Effect contacts the Organization. The Effect
+yields `IResult`, so an unavailable read and an explicit policy denial are
+not the same thing. Pass the
 verified `userId` explicitly. Each call reads through the Organization's
 latest finalized command captured for that read. Pending commands can
 still be awaiting execution.

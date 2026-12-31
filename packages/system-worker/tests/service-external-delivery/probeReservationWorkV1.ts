@@ -25,10 +25,12 @@ export const probeReservationWorkV1 = makeExternalContract({
         probeReservationWorkDefinitionV1.response,
       )(response);
     }
-    return yield* serviceApis.users.findUsername({
+    const result = yield* serviceApis.users.findUsername({
       userId,
       aggregateId: reservationId,
     });
+    if (result._tag === 'Failure') return yield* Effect.fail(result.failure);
+    return result.success;
   }),
   continuation: completeReservationProbe,
 });
