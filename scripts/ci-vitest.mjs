@@ -35,17 +35,34 @@ export function vitestGroups() {
   return filters;
 }
 
-if (import.meta.main) {
-  const [group, ...extra] = process.argv.slice(2);
-  const groups = vitestGroups();
-  if (extra.length || !Object.hasOwn(groups, group) || !groups[group].length) {
+export function selectVitestGroups(args, groups) {
+  const names = args.length ? args : Object.keys(groups);
+  const invalid = names.filter(
+    name => !Object.hasOwn(groups, name) || !groups[name].length,
+  );
+  if (invalid.length) {
     throw new Error(
-      'Expected one populated Vitest group: ' + Object.keys(groups).join(', '),
+      `Unknown or empty Vitest group(s): ${invalid.join(', ')}. Choose from: ${Object.keys(groups).join(', ')}`,
     );
   }
-  const result = spawnSync('vitest', ['run', ...groups[group]], {
-    stdio: 'inherit',
-  });
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  if (new Set(names).size !== names.length) {
+    throw new Error('Specify each Vitest group only once');
+  }
+  return names;
 }
+
+export function runVitestGroups(args) {
+  const groups = vitestGroups();
+  let exitCode = 0;
+  for (const name of selectVitestGroups(args, groups)) {
+    console.log(`\nVitest · ${name}`);
+    const result = spawnSync('vitest', ['run', ...groups[name]], {
+      stdio: 'inherit',
+    });
+    if (result.error) throw result.error;
+    if (exitCode === 0) exitCode = result.status ?? 1;
+  }
+  return exitCode;
+}
+
+if (import.meta.main) process.exitCode = runVitestGroups(process.argv.slice(2));

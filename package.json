@@ -11,6 +11,7 @@
     "types": "nx run-many -t types --all",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
+    "check:pr": "node scripts/check-pr.mjs",
     "lint": "nx run-many -t lint --all --exclude=zerospin",
     "ts": "nx run-many -t ts --all --nxBail",
     "knip": "knip --reporter compact",
