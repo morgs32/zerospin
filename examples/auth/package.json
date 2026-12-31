@@ -1,0 +1,21 @@
+{
+  "name": "@zerospin/auth-example",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#auth/*": "./src/*"
+  },
+  "scripts": {
+    "ts": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@better-auth/core": "1.7.32",
+    "@zerospin/sdk": "workspace:*",
+    "better-auth": "1.7.32",
+    "effect": "4.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.4"
+  }
+}
