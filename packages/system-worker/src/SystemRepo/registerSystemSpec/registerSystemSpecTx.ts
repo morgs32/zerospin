@@ -14,6 +14,10 @@ import { isEqual } from 'es-toolkit';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
 import {
+  clearOwnerStartupCheckpoints,
+  pendingOwnerInitializationConflict,
+} from '../selectionReadiness.js';
+import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
   type IOwnerInitialization,
@@ -51,6 +55,8 @@ export const prepareSystemSpecRegistration = Effect.fn(
     ? yield* readAcceptedSystemSpecs(db)
     : { retained: [], acceptedPins: new Map<string, IOwnerReleaseIdentity>() };
   const currentHash = db ? readCurrentSystemSpecHash(db) : undefined;
+  const pendingConflict = pendingOwnerInitializationConflict(kv, currentHash);
+  if (pendingConflict) return yield* pendingConflict;
   if (
     reviewed &&
     !matchesReviewedCatalog({
@@ -165,7 +171,16 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
   ) {
     const { retained } = yield* readAcceptedSystemSpecs(tx);
     yield* checkExecutableReleaseDependencies(registration.spec, retained, kv);
+    const pendingConflict = pendingOwnerInitializationConflict(
+      kv,
+      readCurrentSystemSpecHash(tx),
+    );
+    if (pendingConflict) return yield* pendingConflict;
+    const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
     yield* writeSystemSpecRegistration(tx, kv, registration);
+    // Only SystemRepo's superseded startup checkpoints belong to this transaction.
+    // Publishers retain their bounds so a delayed request cannot recapture them.
+    if (pending) clearOwnerStartupCheckpoints(kv, pending);
     kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
       hash: registration.spec.hash,
       localAttemptId: crypto.randomUUID(),

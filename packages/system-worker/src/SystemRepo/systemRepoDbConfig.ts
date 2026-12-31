@@ -11,11 +11,16 @@ import { SessionAdmissionSchema } from './sessionWebSocketTickets/SessionAdmissi
 
 export const PENDING_OWNER_INITIALIZATION = 'pending-owner-initialization';
 
-export const OwnerInitializationSchema = Schema.Struct({
-  hash: Schema.NonEmptyString,
-  localAttemptId: Schema.optionalKey(Schema.NonEmptyString),
-  hosted: Schema.optionalKey(
-    Schema.Struct({
+export const OwnerInitializationSchema = Schema.Union([
+  Schema.Struct({
+    hash: Schema.NonEmptyString,
+    localAttemptId: Schema.String.check(Schema.isUUID(4)),
+    hosted: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    hash: Schema.NonEmptyString,
+    localAttemptId: Schema.optionalKey(Schema.Never),
+    hosted: Schema.Struct({
       ...HostedCatalogCommitSchema.fields,
       // A pending owner phase includes every registered Aggregate, even with no Services.
       owners: Schema.NullOr(
@@ -29,8 +34,8 @@ export const OwnerInitializationSchema = Schema.Struct({
         }),
       ),
     }),
-  ),
-});
+  }),
+]);
 export type IOwnerInitialization = typeof OwnerInitializationSchema.Type;
 
 export const systemRepoDbConfig = makeDbConfig({

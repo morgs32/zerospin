@@ -3,7 +3,6 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
@@ -11,11 +10,8 @@ import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSp
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from './retireRelease/readExecutableReleaseDependencies.js';
-import {
-  OwnerInitializationSchema,
-  PENDING_OWNER_INITIALIZATION,
-  type systemRepoDbConfig,
-} from './systemRepoDbConfig.js';
+import { pendingOwnerInitializationConflict } from './selectionReadiness.js';
+import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
 
 export const AGGREGATE_BRANCH_STORAGE_KEY =
   'aggregate-branch-final-page-checkpoint';
@@ -51,8 +47,9 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     sql`PRAGMA table_info(acceptedSystemSpecs)`,
   );
   if (columns.length === 0) {
-    if (candidate)
+    if (candidate) {
       yield* checkExecutableReleaseDependencies(candidate(), [], props.kv);
+    }
     return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
   }
   if (!columns.some(column => column.name === 'ownerReleases')) {
@@ -125,19 +122,11 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       retained,
       currentHash,
     );
-    // An unfinished Agent promotion needs the exact work set frozen by its catalog transaction.
-    const pending = props.kv.get(PENDING_OWNER_INITIALIZATION);
-    if (
-      pending !== undefined &&
-      (!Schema.is(OwnerInitializationSchema)(pending) ||
-        pending.hash !== currentHash)
-    ) {
-      return yield* makeZerospinError({
-        code: 'system-spec-invalid',
-        message:
-          'Pending owner initialization does not identify the current SystemSpec. Finish initialization on the serving deployment first.',
-      });
-    }
+    const pendingConflict = pendingOwnerInitializationConflict(
+      props.kv,
+      currentHash,
+    );
+    if (pendingConflict) return yield* pendingConflict;
     return {
       acceptedOwnerReleases: [...acceptedPins.values()],
       incumbentSystemSpec: incumbent ?? null,
