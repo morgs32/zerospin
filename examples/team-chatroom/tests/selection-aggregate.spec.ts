@@ -608,6 +608,49 @@ describe('Team invitation subscriptions', () => {
             },
           });
         }
+        yield* harness.systemApi.getAggregateApi(team, 'red').save({
+          invitationId,
+          visible: true,
+          email: 'pending@example.org',
+          note: 'welcome',
+        });
+        yield* harness.endAggregateSubscription({
+          aggregateName: 'team',
+          aggregateVersion: 2,
+          aggregateId: 'red',
+          serviceName: 'users',
+          namespace: 'directoryPublisher',
+        });
+        const usersOffers = { serviceName: 'users', serviceVersion: 1, query };
+        const searchOffers = { ...usersOffers, serviceName: 'search' };
+        expect(
+          yield* harness.systemApi.executeServiceQuery(usersOffers),
+        ).toHaveLength(2);
+        yield* harness.flush();
+        expect(
+          yield* harness.systemApi.executeServiceQuery(usersOffers),
+        ).toMatchObject([blueOffer]);
+        const stillSubscribed =
+          yield* harness.systemApi.executeServiceQuery(searchOffers);
+        expect(stillSubscribed).toHaveLength(2);
+        expect(
+          stillSubscribed.find(row => row.aggregateId === blue),
+        ).toMatchObject(blueOffer);
+        expect(
+          stillSubscribed.find(row => row.aggregateId === 'red'),
+        ).toMatchObject({
+          resource: { id: invitationId, email: 'pending@example.org' },
+        });
+        yield* harness.systemApi.getAggregateApi(team, 'red').save({
+          invitationId,
+          visible: true,
+          email: 'later@example.org',
+          note: 'welcome',
+        });
+        yield* harness.flush();
+        expect(
+          yield* harness.systemApi.executeServiceQuery(usersOffers),
+        ).toMatchObject([blueOffer]);
       }),
   );
 });

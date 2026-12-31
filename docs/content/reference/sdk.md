@@ -615,6 +615,14 @@ entrypoint for command execution, typed queries, deterministic providers and
 scheduled behavior in scoped disposable SQLite. Follow
 [the testing guide](/guides/test-authored-behavior) for setup and proof limits.
 
+Use `harness.endAggregateSubscription` for an Aggregate publisher and
+`harness.endServiceSubscription` for a Service publisher. Pass the exact
+publisher release, the Aggregate instance, the Service name, and the
+subscription namespace. The harness stops capturing changes for that publisher
+selection and destination Chain. `harness.flush()` delivers the end after
+already queued updates, clearing only that source's subscribed rows. These
+methods do not model hosted release retirement.
+
 ## Results and failure utilities
 
 | Export                                          | Inputs                                                            | Result and use                                                                         |

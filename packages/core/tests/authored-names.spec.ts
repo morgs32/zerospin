@@ -2,6 +2,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { describe, expect, it } from 'vitest';
 
+import { makeActor } from '../src/actor/makeActor.ts';
 import { makeAggregateAgentRelease } from '../src/agent/makeAggregateAgentRelease.ts';
 import { makeServiceAgentRelease } from '../src/agent/makeServiceAgentRelease.ts';
 import { defineAggregate } from '../src/aggregate/defineAggregate.ts';
@@ -13,8 +14,11 @@ import { makeAggregateContractExtension } from '../src/contracts/makeAggregateCo
 import { ReleaseSpecSchema } from '../src/declaration/ReleaseSpecSchemas.ts';
 import { defineModel } from '../src/models/defineModel.ts';
 import { makeModel } from '../src/models/make/makeModel.ts';
+import { makeQueryDbVersion } from '../src/models/make/makeQueryDbVersion.ts';
+import { makeServicePublisherSubscriptionContracts } from '../src/models/makeSubscriptionContracts.ts';
 import { defineService } from '../src/service/defineService.ts';
 import { makeService } from '../src/service/make/makeService.ts';
+import { defineServiceActor } from '../src/serviceActor/defineServiceActor.ts';
 import { makeSystem } from '../src/system/make/makeSystem/makeSystem.ts';
 import { makeSystemSpec } from '../src/system/make/makeSystemSpec.ts';
 import { SystemSpecBodySchema } from '../src/system/SystemSpecSchema.ts';
@@ -125,15 +129,28 @@ describe('authored names', () => {
 });
 
 describe('reserved subscription names', () => {
-  it.each(['startSubscription', 'applySubscriptionDelta', 'endSubscription'])(
+  const models = { order };
+  const db = makeQueryDbVersion({ models });
+  const subscriptions = makeServicePublisherSubscriptionContracts('orders', {
+    service: defineService({ name: 'publisher' }),
+    version: 1,
+    actor: makeActor({
+      definition: defineServiceActor({ name: 'orders' }),
+      version: 1,
+      db,
+      exposedModels: models,
+      selections: { order: db.findMany(order) },
+      subscribable: true,
+    }),
+  });
+  it.each([
+    'startSubscription',
+    'applySubscriptionDelta',
+    'endSubscription',
+  ] as const)(
     'rejects %s as an authored command in both declaration formats',
     commandName => {
-      const contract = makeContract({
-        definition: defineAggregateContract(commandName),
-        version: 1,
-        payload: {},
-        program: () => Effect.void,
-      });
+      const contract = subscriptions[commandName];
       expect(() =>
         makeAggregate({
           definition: user.definition,

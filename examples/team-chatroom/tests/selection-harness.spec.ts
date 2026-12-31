@@ -97,6 +97,54 @@ describe('Actor inputs in the System harness', () => {
       }),
   );
   it.effect(
+    'queues the Users end behind pending changes for one Organization',
+    () =>
+      Effect.gen(function* () {
+        const { endServiceSubscription, flush, systemApi } =
+          yield* makeSystemHarness({ system: profileSystem });
+        const usersApi = systemApi.getServiceApi(profileService);
+        const acme = {
+          aggregateName: 'organization',
+          aggregateVersion: 1,
+          aggregateId: 'acme',
+          query: makeQueryDbVersion(organization).findMany(profile),
+        };
+        const beacon = { ...acme, aggregateId: 'beacon' };
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
+        const jo = { organizationId: 'acme', userId: 'jo' };
+        yield* usersApi.saveProfile({ ...jo, username: 'initial' });
+        yield* usersApi.saveProfile({
+          organizationId: 'beacon',
+          userId: 'ben',
+          username: 'ben',
+        });
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toMatchObject([
+          { id: 'pro_jo', username: 'initial' },
+        ]);
+        yield* usersApi.saveProfile({ ...jo, username: 'pending' });
+        yield* endServiceSubscription({
+          aggregateName: 'organization',
+          aggregateId: 'acme',
+          serviceName: 'users',
+          serviceVersion: 1,
+          namespace: 'memberProfilePublisher',
+        });
+        expect(yield* systemApi.executeAggregateQuery(acme)).toMatchObject([
+          { id: 'pro_jo', username: 'initial' },
+        ]);
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(beacon)).toMatchObject([
+          { id: 'pro_ben', username: 'ben' },
+        ]);
+        yield* usersApi.saveProfile({ ...jo, username: 'after end' });
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+      }),
+  );
+  it.effect(
     'enrolls the inherited subscription when the successor opens first',
     () =>
       Effect.gen(function* () {
