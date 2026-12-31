@@ -235,6 +235,7 @@ export const authorizeServiceSession = Effect.fn(
     chain.executeCommand({ serviceIndex: admitted.serviceIndex }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   if (
+    evaluated.origin !== 'initialization' ||
     evaluated.id !== admitted.id ||
     evaluated.serviceIndex !== admitted.serviceIndex ||
     evaluated.serviceVersion !== serviceVersion

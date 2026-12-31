@@ -180,6 +180,7 @@ export const authorizeAggregateSession = Effect.fn(
     chain.executeCommand({ aggregateIndex: admitted.aggregateIndex }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   if (
+    evaluated.origin !== 'initialization' ||
     evaluated.id !== admitted.id ||
     evaluated.aggregateIndex !== admitted.aggregateIndex ||
     evaluated.aggregateVersion !== aggregateVersion
