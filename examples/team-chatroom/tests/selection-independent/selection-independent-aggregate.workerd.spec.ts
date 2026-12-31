@@ -3,6 +3,7 @@ import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepo
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { assert, expect, it } from 'vitest';
@@ -195,3 +196,105 @@ it('Users → Acme: replays the same admitted update on both releases despite a 
   ]);
   expect(await rows(publisher, 'pendingChanges')).toEqual([]);
 });
+
+it('Users → Organization: a cold consumer replays only the fixed readiness prefix', async () => {
+  const spec = await initializeSelectionSystem(system);
+  const systemId = getInstanceSystemId();
+  const key = {
+    systemId,
+    aggregateName: 'organization',
+    aggregateVersion: 2,
+    aggregateId: 'acme',
+  };
+  const sourceKey = { systemId, serviceName: 'users', serviceVersion: 1 };
+  const [binding] = getServiceSelectionSubscriptions(spec, {
+    ...key,
+    aggregateVersion: 1,
+  });
+  assert(binding);
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const source = Effect.runSync(getServiceChain({ key: sourceKey }));
+  const publisher = await Effect.runPromise(
+    getServiceVersionRepo({ key: sourceKey }),
+  );
+  const local = Effect.runSync(AggregateVersionRepo.getRepo({ key }));
+  const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  const verify = (through: number) =>
+    Effect.runPromise(
+      verifyServiceSelection({ binding, through, aggregateVersion: 2 }),
+    );
+  const evaluated = (aggregateIndex: number) =>
+    repo.readEvaluatedCommand({ aggregateIndex });
+  const { catchup } = await Effect.runPromise(
+    subscribeServiceSelection(binding),
+  );
+  expect(await Effect.runPromise(catchup)).toBe(0);
+  await verify(0);
+
+  // A failed transaction holds application itself, not the admission reply.
+  // The triggers survive eviction and let the two positions resume separately.
+  await runInDurableObject(local, (_, { storage: { sql } }) => {
+    for (const index of [2, 3]) {
+      sql.exec(`CREATE TRIGGER hold_selection_${index}
+        BEFORE INSERT ON materializationHead WHEN NEW.aggregateIndex = ${index}
+        BEGIN SELECT RAISE(ABORT, 'test selection application held'); END`);
+    }
+  });
+  const initializationId = 'cold-consumer';
+  for (const suffix of ['first', 'later']) {
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            serviceName: 'users',
+            serviceVersion: 1,
+            origin: 'direct',
+            commandName: 'saveProfiles',
+            contractVersion: 1,
+            payload: JSON.stringify({ organizationId: 'acme', suffix }),
+          },
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    if (suffix === 'first') {
+      const first = await Effect.runPromise(
+        subscribeServiceSelection(binding, initializationId),
+      );
+      expect(await Effect.runPromise(first.catchup)).toBe(1);
+      expect(await rows(publisher, 'pendingChanges')).toEqual([]);
+    }
+  }
+  expect(await Effect.runPromise(catchup)).toBe(2);
+  expect(await rows(publisher, 'pendingChanges')).toEqual([]);
+  expect((await chain.executeCommandsThrough(3)).result._tag).toBe('Success');
+  expect(await rows(chain, 'selectionAssignments')).toMatchObject([
+    { sourceIndex: 0, destinationIndex: 1 },
+    { sourceIndex: 1, destinationIndex: 2 },
+    { sourceIndex: 2, destinationIndex: 3 },
+  ]);
+  expect((await evaluated(2)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-committed-result-missing' },
+  });
+
+  await evictDurableObject(local);
+  const retry = await Effect.runPromise(
+    subscribeServiceSelection(binding, initializationId),
+  );
+  expect(await Effect.runPromise(retry.catchup)).toBe(1);
+  await runInDurableObject(local, (_, { storage: { sql } }) => {
+    sql.exec('DROP TRIGGER hold_selection_2');
+  });
+  await verify(1);
+  expect((await evaluated(2)).result).toMatchObject({ _tag: 'Success' });
+  expect((await evaluated(3)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-committed-result-missing' },
+  });
+  await runInDurableObject(local, (_, { storage: { sql } }) => {
+    sql.exec('DROP TRIGGER hold_selection_3');
+  });
+  // The normal replay capability still applies the finalized suffix.
+  expect((await repo.catchupCommands()).result._tag).toBe('Success');
+  await verify(2);
+}, 20_000);

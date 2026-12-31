@@ -13,6 +13,7 @@ export const PENDING_OWNER_INITIALIZATION = 'pending-owner-initialization';
 
 export const OwnerInitializationSchema = Schema.Struct({
   hash: Schema.NonEmptyString,
+  localAttemptId: Schema.optionalKey(Schema.NonEmptyString),
   hosted: Schema.optionalKey(
     Schema.Struct({
       ...HostedCatalogCommitSchema.fields,

@@ -35,7 +35,11 @@ import {
   makeAggregateContinuationAcknowledgementSchema,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
-import { readCommittedStorage } from '@zerospin/system-worker/makeDORepo/makeDORepo';
+import {
+  prepareRepoStartup,
+  readCommittedStorage,
+  replayRepoStartup,
+} from '@zerospin/system-worker/makeDORepo/makeDORepo';
 import {
   type IFanoutDelivery,
   type IFanoutEnrollmentError,
@@ -59,10 +63,11 @@ import {
   resolveAggregateSubscription,
   subscribeAggregateSelection,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
+import { readSelectionReadinessBound } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
 import {
   getAggregateVersionChain,
-  getLocalAggregateVersionChain,
   getLocalAggregateActorVersionRepo,
+  getLocalAggregateVersionChain,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
@@ -330,7 +335,7 @@ export class AggregateVersionRepo
     IErrorJson<IZerospinError<'fanout-page-invalid'>>,
     IErrorJson<IFanoutEnrollmentError>
   > {
-    void this.activate();
+    void this[prepareRepoStartup]();
     const exit = Effect.runSyncExit(
       replayCommandsFanoutSubscriber({
         getCurrentIndex: () => {
@@ -422,7 +427,7 @@ export class AggregateVersionRepo
       }),
   });
 
-  /** Commit the captured finalized prefix before opening. */
+  /** Initialize the predecessor before any replay can update this release. */
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
       const aggregateRelease = this.#getRelease();
@@ -449,9 +454,12 @@ export class AggregateVersionRepo
           }),
         );
       }
-      yield* catchupMaterialization({ repo: this, key: this.key });
       yield* this.#armOwnerWideActivation;
     }).pipe(Effect.scoped);
+  }
+
+  override [replayRepoStartup]() {
+    return catchupMaterialization({ repo: this, key: this.key });
   }
 
   readonly #finalizeCommandSubscriber: IOriginalCommandSubscriber =
@@ -482,7 +490,7 @@ export class AggregateVersionRepo
     });
 
   get finalizeCommandSubscriber(): IOriginalCommandSubscriber {
-    void this.activate();
+    void this[prepareRepoStartup]();
     return this.#finalizeCommandSubscriber;
   }
 
@@ -620,7 +628,7 @@ export class AggregateVersionRepo
   async replayCommands(
     delivery: Parameters<IAggregateVersionRepo['replayCommands']>[0],
   ) {
-    await this.activate();
+    await this[prepareRepoStartup]();
     return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
   }
 
@@ -634,7 +642,16 @@ export class AggregateVersionRepo
         getRelease: () => this.#getRelease(),
         readSourceIndex: tx =>
           readAggregateMaterializationHead(tx).aggregateIndex,
-        activate: this.activate,
+        activate: () => {
+          const initializationId = props.initializationId;
+          return initializationId !== undefined &&
+            readSelectionReadinessBound(props.binding, {
+              kv: this.ctx.storage.kv,
+              initializationId,
+            })
+            ? this[prepareRepoStartup]()
+            : this.activate();
+        },
         key: this.key,
         db: this.db,
         getSystemSpec,
@@ -650,7 +667,10 @@ export class AggregateVersionRepo
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       resolveAggregateSubscription({
         subscription: props,
-        activate: this.activate,
+        activate:
+          props.initializationId === undefined
+            ? this.activate
+            : this[prepareRepoStartup],
         key: this.key,
         getSystemSpec,
       }).pipe(
@@ -674,7 +694,7 @@ export class AggregateVersionRepo
   }
 
   async catchupCommands(index?: number) {
-    await this.activate();
+    await (index === undefined ? this.activate() : this[prepareRepoStartup]());
     return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
   }
 

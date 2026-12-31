@@ -19,7 +19,12 @@ import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSyste
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
-import { selectionReadinessKey } from '../selectionReadiness.js';
+import {
+  clearOwnerStartupCheckpoints,
+  ownerInitializationId,
+  ownerStartupCheckpointPrefix,
+  selectionReadinessKey,
+} from '../selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
   type IOwnerInitialization,
@@ -77,13 +82,8 @@ const initializeAggregateReleases = Effect.fn(
   pending: IOwnerInitialization;
 }) {
   const { db, systemId, system, hosted, kv, pending } = props;
-  const initializationId = JSON.stringify([
-    'startup',
-    system.hash,
-    hosted?.catalogOrder,
-    hosted?.attemptId,
-  ]);
-  const checkpointPrefix = 'selection-initialized/' + initializationId + '/';
+  const initializationId = ownerInitializationId(pending);
+  const checkpointPrefix = ownerStartupCheckpointPrefix(pending);
   const checkCurrent = () =>
     isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending);
   const initialized = new Set<string>();
@@ -169,7 +169,7 @@ const initializeAggregateReleases = Effect.fn(
     ),
     { concurrency: 1 },
   );
-  return { initialized, checkpointPrefix };
+  return initialized;
 });
 
 /*
@@ -185,8 +185,12 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
   function* (
     systemId: string,
     system: ISystemSpec,
-    hosted: IOwnerInitialization['hosted'],
+    pending: IOwnerInitialization,
+    kv: SyncKvStorage,
+    db: IDb<typeof systemRepoDbConfig>,
   ) {
+    const { hosted } = pending;
+    const prefix = ownerStartupCheckpointPrefix(pending);
     // 1 — Use the deployment's recorded work when present. An omitted Service can
     // still require an empty membership update.
     const services =
@@ -239,12 +243,23 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     // extend this wait.
     for (const { serviceName, startupVersions } of services) {
       for (const serviceVersion of startupVersions) {
+        const checkpoint =
+          prefix + JSON.stringify(['service', serviceName, serviceVersion]);
+        if (kv.get(checkpoint) === true) continue;
         const repo = yield* getServiceVersionRepo({
           key: { systemId, serviceName, serviceVersion },
         });
         yield* awaitOwnerStartup({
           repo,
           release: `Service ${serviceName}@${serviceVersion}`,
+        });
+        // A cold retry must not start another full replay for this release.
+        yield* db.transaction(() => {
+          if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+            return Effect.fail(makeZerospinError('system-spec-not-accepted'));
+          }
+          kv.put(checkpoint, true);
+          return Effect.void;
         });
       }
     }
@@ -283,7 +298,6 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     const system = supplied ?? (yield* readInitializationSpec(db));
     yield* requireCurrentSystemSpec(db, system.hash);
     let pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
-    let localCheckpointPrefix: string | undefined;
     if (pending) {
       const { hosted } = pending;
       if (
@@ -301,7 +315,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
         ? hosted.owners !== null
         : !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
       if (startOwners) {
-        yield* initializeServices(systemId, system, hosted);
+        yield* initializeServices(systemId, system, pending, kv, db);
       }
       const current = kv.get<IOwnerInitialization>(
         PENDING_OWNER_INITIALIZATION,
@@ -320,8 +334,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
               pending,
             })
           : undefined;
-      if (!hosted) localCheckpointPrefix = initialized?.checkpointPrefix;
-      if (hosted?.owners && initialized) {
+      if (hosted?.owners && initialized && current) {
         // A reply can be lost anywhere in Agent initialization. Retain the
         // attempt for alarm recovery, but never reopen completed owners.
         if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
@@ -334,12 +347,8 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
           if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
             return Effect.fail(makeZerospinError('system-spec-not-accepted'));
           }
-          for (const key of initialized.initialized) kv.put(key, 'ready');
-          for (const [key] of kv.list({
-            prefix: initialized.checkpointPrefix,
-          })) {
-            kv.delete(key);
-          }
+          for (const key of initialized) kv.put(key, 'ready');
+          clearOwnerStartupCheckpoints(kv, current);
           const completed = {
             hash: system.hash,
             hosted: { ...hosted, owners: null },
@@ -368,10 +377,8 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     ) {
       db.transaction(() => {
         if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) return;
-        if (localCheckpointPrefix) {
-          for (const [key] of kv.list({ prefix: localCheckpointPrefix })) {
-            kv.delete(key);
-          }
+        if (pending && !pending.hosted) {
+          clearOwnerStartupCheckpoints(kv, pending);
         }
         kv.delete(PENDING_OWNER_INITIALIZATION);
       });
@@ -413,6 +420,7 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
         ) {
           kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
             hash: system.hash,
+            localAttemptId: crypto.randomUUID(),
           });
         }
         if (explicitRetry) requestAgentImportAttempt(kv, system);

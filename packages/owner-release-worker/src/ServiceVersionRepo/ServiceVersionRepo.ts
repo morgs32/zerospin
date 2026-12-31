@@ -23,7 +23,11 @@ import {
   ServiceInvocation,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
-import { readCommittedStorage } from '@zerospin/system-worker/makeDORepo/makeDORepo';
+import {
+  prepareRepoStartup,
+  readCommittedStorage,
+  replayRepoStartup,
+} from '@zerospin/system-worker/makeDORepo/makeDORepo';
 import {
   type IFanoutDelivery,
   type IFanoutEnrollmentError,
@@ -46,10 +50,11 @@ import {
   resolveServiceSubscription,
   subscribeServiceSelection,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
+import { readSelectionReadinessBound } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
 import {
+  getLocalServiceActorVersionRepo,
   getLocalServiceVersionChain,
   getServiceVersionChain,
-  getLocalServiceActorVersionRepo,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
@@ -249,7 +254,6 @@ export class ServiceVersionRepo
   override onRepoStartup() {
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
       Effect.provideService(ServiceChains, { getRepo: getServiceChain }),
-      Effect.andThen(catchupMaterialization({ repo: this, key: this.key })),
       Effect.andThen(this.#armOwnerWideActivation),
     );
   }
@@ -298,6 +302,10 @@ export class ServiceVersionRepo
       }),
   });
 
+  override [replayRepoStartup]() {
+    return catchupMaterialization({ repo: this, key: this.key });
+  }
+
   readonly #executeCommandSubscriber: IOriginalCommandSubscriber =
     makeOutboxSubscriber({
       RpcTarget,
@@ -327,7 +335,7 @@ export class ServiceVersionRepo
     });
 
   get executeCommandSubscriber(): IOriginalCommandSubscriber {
-    void this.activate();
+    void this[prepareRepoStartup]();
     return this.#executeCommandSubscriber;
   }
 
@@ -342,7 +350,7 @@ export class ServiceVersionRepo
     IErrorJson<IZerospinError<'fanout-page-invalid'>>,
     IErrorJson<IFanoutEnrollmentError>
   > {
-    void this.activate();
+    void this[prepareRepoStartup]();
     const exit = Effect.runSyncExit(
       replayCommandsFanoutSubscriber({
         getCurrentIndex: () =>
@@ -587,7 +595,7 @@ export class ServiceVersionRepo
   async replayCommands(
     delivery: Parameters<IServiceVersionRepo['replayCommands']>[0],
   ) {
-    await this.activate();
+    await this[prepareRepoStartup]();
     return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
   }
 
@@ -598,7 +606,16 @@ export class ServiceVersionRepo
       subscribeServiceSelection({
         subscription: props,
         kv: this.ctx.storage.kv,
-        activate: this.activate,
+        activate: () => {
+          const initializationId = props.initializationId;
+          return initializationId !== undefined &&
+            readSelectionReadinessBound(props.binding, {
+              kv: this.ctx.storage.kv,
+              initializationId,
+            })
+            ? this[prepareRepoStartup]()
+            : this.activate();
+        },
         key: this.key,
         db: this.db,
         getSystemSpec,
@@ -616,7 +633,10 @@ export class ServiceVersionRepo
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       resolveServiceSubscription({
         subscription: props,
-        activate: this.activate,
+        activate:
+          props.initializationId === undefined
+            ? this.activate
+            : this[prepareRepoStartup],
         key: this.key,
         getSystemSpec,
       }).pipe(
@@ -640,7 +660,7 @@ export class ServiceVersionRepo
   }
 
   async catchupCommands(index?: number) {
-    await this.activate();
+    await (index === undefined ? this.activate() : this[prepareRepoStartup]());
     return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
   }
 

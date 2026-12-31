@@ -104,15 +104,26 @@ export const verifyAggregateSelection = Effect.fn(
       assignment: IAssignment,
     ) {
       const serviceIndex = assignment.destinationIndex;
-      yield* Effect.promise(() =>
-        chain.executeCommandsThrough(serviceIndex),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      yield* Effect.promise(() => repo.catchupCommands(serviceIndex)).pipe(
-        Effect.flatMap(readRpcEnvelope),
-      );
-      const command = yield* Effect.promise(() =>
+      const read = Effect.promise(() =>
         repo.readEvaluatedCommand({ serviceIndex }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
+      // A retained evaluation already proves application on this release.
+      // If it is missing, execute and replay only through the assigned position.
+      const command = yield* read.pipe(
+        Effect.catchIf(
+          error => error.code === 'service-committed-result-missing',
+          () =>
+            Effect.gen(function* () {
+              yield* Effect.promise(() =>
+                chain.executeCommandsThrough(serviceIndex),
+              ).pipe(Effect.flatMap(readRpcEnvelope));
+              yield* Effect.promise(() =>
+                repo.catchupCommands(serviceIndex),
+              ).pipe(Effect.flatMap(readRpcEnvelope));
+              return yield* read;
+            }),
+        ),
+      );
       if (
         command &&
         (command.serviceIndex !== serviceIndex ||
@@ -156,15 +167,26 @@ export const verifyServiceSelection = Effect.fn(
       assignment: IAssignment,
     ) {
       const aggregateIndex = assignment.destinationIndex;
-      yield* Effect.promise(() =>
-        chain.executeCommandsThrough(aggregateIndex),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      yield* Effect.promise(() => repo.catchupCommands(aggregateIndex)).pipe(
-        Effect.flatMap(readRpcEnvelope),
-      );
-      const command = yield* Effect.promise(() =>
+      const read = Effect.promise(() =>
         repo.readEvaluatedCommand({ aggregateIndex }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
+      // A retained evaluation already proves application on this release.
+      // If it is missing, execute and replay only through the assigned position.
+      const command = yield* read.pipe(
+        Effect.catchIf(
+          error => error.code === 'aggregate-committed-result-missing',
+          () =>
+            Effect.gen(function* () {
+              yield* Effect.promise(() =>
+                chain.executeCommandsThrough(aggregateIndex),
+              ).pipe(Effect.flatMap(readRpcEnvelope));
+              yield* Effect.promise(() =>
+                repo.catchupCommands(aggregateIndex),
+              ).pipe(Effect.flatMap(readRpcEnvelope));
+              return yield* read;
+            }),
+        ),
+      );
       if (
         command &&
         (command.aggregateIndex !== aggregateIndex ||

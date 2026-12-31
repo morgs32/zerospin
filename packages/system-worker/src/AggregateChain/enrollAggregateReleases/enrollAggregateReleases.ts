@@ -14,16 +14,19 @@ export const enrollAggregateReleases = Effect.fn(
 )(function* (props: {
   db: IDb;
   listedReleases: { aggregateVersion: number }[];
+  enrollment: { systemHash?: string };
   key: { systemId: string; aggregateId: string; aggregateName: string };
   recoveryRegistry: IRecoveryRegistry;
 }) {
-  const { db, key, recoveryRegistry, listedReleases } = props;
+  const { db, key, recoveryRegistry, listedReleases, enrollment } = props;
   const system = yield* getSystemSpec(key.systemId);
   const releases = Object.values(
     system.aggregates[key.aggregateName]?.releases ?? {},
   );
   yield* Effect.try({
     try: () => {
+      // Cold startup already installed this inventory before the explicit RPC.
+      if (enrollment.systemHash === system.hash) return;
       db.transaction(tx => {
         const { commandProgress } = aggregateChainDbConfig.schema;
         tx.insert(commandProgress)
@@ -52,6 +55,7 @@ export const enrollAggregateReleases = Effect.fn(
         listedReleases.length,
         ...releases.map(release => ({ aggregateVersion: release.version })),
       );
+      enrollment.systemHash = system.hash;
     },
     catch: error =>
       ensureZerospinError({

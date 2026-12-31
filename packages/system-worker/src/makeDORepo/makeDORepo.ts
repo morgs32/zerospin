@@ -59,6 +59,10 @@ declare global {
 export const agentWorkerConfig = Symbol('agentWorkerConfig');
 /** Internal access to committed rows without starting owner recovery. */
 export const readCommittedStorage = Symbol('readCommittedStorage');
+/** Internal gate for schema, registration and predecessor initialization. */
+export const prepareRepoStartup = Symbol('prepareRepoStartup');
+/** Normal VersionRepo startup also commits its own finalized prefix. */
+export const replayRepoStartup = Symbol('replayRepoStartup');
 export function requireAgentWorkerConfig(
   config: IAgentWorkerConfig | undefined,
 ) {
@@ -100,6 +104,12 @@ type IDORepoInstance<KEY extends object, CONFIG extends IDbConfig, SERVICES> = {
     removedAgentVersion?: number,
   ): Effect.Effect<void, IAnyError | IZerospinErrorJson, SERVICES>;
   readonly activate: () => Promise<void>;
+  readonly [prepareRepoStartup]: () => Promise<void>;
+  [replayRepoStartup](): Effect.Effect<
+    void,
+    IAnyError | IZerospinErrorJson,
+    SERVICES
+  >;
   readonly [readCommittedStorage]: Effect.Effect<
     IDb<CONFIG> | null,
     IAnyError | IZerospinErrorJson,
@@ -287,6 +297,7 @@ export function makeDORepo<
     readonly schema: IDbConfigSchema<CONFIG>;
     readonly repoAlarms: IRepoAlarms<SERVICES>;
     readonly activate: () => Promise<void>;
+    readonly [prepareRepoStartup]: () => Promise<void>;
     readonly [readCommittedStorage]: IDORepoInstance<
       KEY,
       CONFIG,
@@ -428,6 +439,11 @@ export function makeDORepo<
           // alarm.
           yield* this.onRepoStartup(removedAgentVersion ?? undefined);
         });
+        await runStartup(startup);
+      };
+      const runStartup = async (
+        startup: Effect.Effect<void, IAnyError | IZerospinErrorJson, SERVICES>,
+      ) => {
         const exit = await this.#runtime.runPromiseExit(runInvocation(startup));
         if (Exit.isFailure(exit)) {
           // Workerd discards non-Error rejections as #<Object>, including
@@ -468,20 +484,33 @@ export function makeDORepo<
       };
 
       // SystemRepo may open any child solely for a physical storage check.
-      // Normal RPCs and alarms share a single activation. Synchronous
-      // capability getters take this gate before handing the caller a
-      // subscriber or queue, so its next RPC also waits for startup.
+      // Synchronous capability getters start preparation before returning a
+      // subscriber; its next RPC waits for the same concurrency gate.
+      let prepared: Promise<void> | undefined;
       let activation: Promise<void> | undefined;
-      this.activate = () => (activation ??= ctx.blockConcurrencyWhile(start));
+      this[prepareRepoStartup] = () =>
+        (prepared ??= ctx.blockConcurrencyWhile(start));
+      // Explicit replay and committed evidence can use the prepared Repo while
+      // normal startup waits for its independently captured finalized prefix.
+      this.activate =
+        repoType === 'AggregateVersionRepo' || repoType === 'ServiceVersionRepo'
+          ? () =>
+              (activation ??= this[prepareRepoStartup]()
+                .then(() => runStartup(this[replayRepoStartup]()))
+                .catch(error => {
+                  activation = undefined;
+                  throw error;
+                }))
+          : this[prepareRepoStartup];
       if (repoType === undefined) void this.activate();
 
       // A cold evaluation read needs the same owner and physical checks as
       // activation. It can use retained history when no local tables exist.
       this[readCommittedStorage] = Effect.fn('DORepo.readCommittedStorage')(
         function* () {
-          const activationPromise = activation;
-          if (activationPromise !== undefined) {
-            yield* Effect.promise(() => activationPromise);
+          const preparation = prepared;
+          if (preparation !== undefined) {
+            yield* Effect.promise(() => preparation);
             return db;
           }
           const { hasCurrentSchema } = yield* validateAndRegister;
@@ -496,14 +525,22 @@ export function makeDORepo<
       return Effect.void;
     }
 
+    [replayRepoStartup](): Effect.Effect<
+      void,
+      IAnyError | IZerospinErrorJson,
+      SERVICES
+    > {
+      return Effect.void;
+    }
+
     async onAlarm(): Promise<void> {
-      await this.activate();
+      await this[prepareRepoStartup]();
       return this.#runtime.runPromise(runInvocation(this.repoAlarms.run()));
     }
 
     /** Preserve superclass initialization before its native-compatible alarm hook. */
     override async alarm(): Promise<void> {
-      await this.activate();
+      await this[prepareRepoStartup]();
       const inheritedAlarm = BaseClass.prototype.alarm;
       if (inheritedAlarm !== undefined) {
         await inheritedAlarm.call(this);

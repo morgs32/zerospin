@@ -903,6 +903,7 @@ export class AggregateChain
     key: this.key,
     recoveryRegistry: this.recoveryRegistry,
     listedReleases: this.#listedReleases,
+    enrollment: {},
   });
 
   /** Refresh both replay fanout and compaction before opening a newly registered release. */
