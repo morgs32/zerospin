@@ -132,7 +132,6 @@ describe('reserved subscription names', () => {
         definition: defineAggregateContract(commandName),
         version: 1,
         payload: {},
-        program: () => Effect.void,
       });
       expect(() =>
         makeAggregate({
