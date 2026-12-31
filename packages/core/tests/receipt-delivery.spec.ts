@@ -81,8 +81,7 @@ const system = makeSystem({
 });
 const systemCall = {
   ...address,
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   contractVersion: 1,
 } as const;
 const receiptQuery = {
@@ -181,8 +180,7 @@ describe('Receipt delivery', () => {
             id: 'cmd_direct',
             commandName: 'recordReceiptDelivery',
             contractVersion: 1,
-            kind: 'continuation',
-            origin: 'external',
+            origin: 'continuation',
             sourceIndex: 1,
             operationIndex: 1,
             payload: {
@@ -213,7 +211,7 @@ describe('Receipt delivery', () => {
             id: 'cmd_forged',
             commandName: 'requestReceipt',
             payload,
-            origin: 'recorded',
+            origin: 'operation',
             source: 'dispatcher',
             sourceIndex: 1,
             operationIndex: 0,
@@ -276,9 +274,11 @@ describe('Receipt delivery', () => {
           },
         });
         const queue: IQueuedHarnessWork[] = [];
+        const indexByChain = new Map<string, number>();
         const executor = makeHarnessExecutor({
           system,
-          stores: yield* makeHarnessStores({ system, queue }),
+          stores: yield* makeHarnessStores({ system, queue, indexByChain }),
+          indexByChain,
           agents: yield* makeHarnessAgents(system),
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           queue,
@@ -352,7 +352,7 @@ describe('Receipt delivery', () => {
         id = 'cmd_direct',
         expected = {
           code: 'system-harness-command-forbidden',
-          message: `No system grant for ${commandName}@1`,
+          message: `No direct grant for ${commandName}@1`,
         },
       } = row;
       const command = {
@@ -637,7 +637,6 @@ describe('Optimistic receipt operations', () => {
         ...aggregate,
         aggregateId,
         claims,
-        kind: 'actor',
         sessionName: 'receipt',
         sessionId: 'sesn_receipt',
         commandName: 'mixedReceipt',
@@ -1001,8 +1000,7 @@ describe('Frozen external inputs', () => {
             serviceVersion: 1,
             id: 'cmd_count',
             ...command,
-            kind: 'continuation',
-            origin: 'external',
+            origin: 'continuation',
             sourceIndex: 1,
             operationIndex: 0,
             payload: input,
@@ -1076,8 +1074,7 @@ describe('Receipt continuations', () => {
         .run();
       const command = {
         ...address,
-        kind: 'continuation',
-        origin: 'external',
+        origin: 'continuation',
         sourceIndex: 1,
         operationIndex: 1,
         id: 'cmd_late',
@@ -1165,7 +1162,11 @@ describe('Receipt continuations', () => {
   ])('rejects a $name emitted by a continuation', ({ operation }) =>
     Effect.gen(function* () {
       const queue: IQueuedHarnessWork[] = [];
-      const stores = yield* makeHarnessStores({ system, queue });
+      const stores = yield* makeHarnessStores({
+        system,
+        queue,
+        indexByChain: new Map(),
+      });
       const store = yield* stores.forService(address);
       const failure = yield* Effect.flip(
         prepareHarnessOutput({
@@ -1173,8 +1174,7 @@ describe('Receipt continuations', () => {
           command: {
             ...address,
             id: 'cmd_private',
-            kind: 'continuation',
-            origin: 'external',
+            origin: 'continuation',
             sourceIndex: 1,
             operationIndex: 1,
             commandName: 'recordReceiptDelivery',
@@ -1194,7 +1194,8 @@ describe('Receipt continuations', () => {
   const wrongOperation = { ...sourcePosition, operationIndex: 3 };
   const openExecutor = Effect.fn('receiptDelivery.openExecutor')(function* () {
     const queue: IQueuedHarnessWork[] = [];
-    const stores = yield* makeHarnessStores({ system, queue });
+    const indexByChain = new Map<string, number>();
+    const stores = yield* makeHarnessStores({ system, queue, indexByChain });
     const store = yield* stores.forService(address);
     const provideReleaseLayer = makeOwnerReleaseLayerProvider(
       yield* Effect.scope,
@@ -1209,6 +1210,7 @@ describe('Receipt continuations', () => {
       agents: yield* makeHarnessAgents(system),
       readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
       queue,
+      indexByChain,
       countExecution,
       provideReleaseLayer,
     });
@@ -1239,8 +1241,7 @@ describe('Receipt continuations', () => {
         });
         const before = store.db.select().from(receiptV1.drizzleSchema).all();
         const continuation = {
-          kind: 'continuation',
-          origin: 'external',
+          origin: 'continuation',
           id: 'cmd_forged',
           ...position,
           commandName: 'recordReceiptDelivery',

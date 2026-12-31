@@ -60,7 +60,7 @@ export const resolveHarnessPrincipal = Effect.fn(
   const forbidden = () =>
     makeZerospinError({
       code: 'system-harness-command-forbidden',
-      message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
+      message: `No ${command.origin} grant for ${command.commandName}@${command.contractVersion}`,
     });
   if (isAuthenticatedActorCommand(command)) {
     const { actor, contract, claimsSchema } = yield* resolveActorAdmission({
@@ -115,11 +115,11 @@ export const resolveHarnessPrincipal = Effect.fn(
   }
   if (
     isSelectionCommand(command.commandName) ||
-    (command.kind === 'system' && command.origin === 'selection')
+    command.origin === 'subscription'
   ) {
     return yield* forbidden();
   }
-  if (command.kind === 'agent') {
+  if (command.origin === 'scheduled') {
     const agent =
       store.kind === 'aggregate'
         ? system.aggregates[store.release.name]?.agents?.[command.agentName]
@@ -137,7 +137,7 @@ export const resolveHarnessPrincipal = Effect.fn(
     ) {
       return yield* forbidden();
     }
-  } else if (command.kind === 'system') {
+  } else if (command.origin === 'direct' || command.origin === 'operation') {
     const granted =
       Object.hasOwn(store.release.contracts, command.commandName) &&
       store.release.contracts[command.commandName] === contract &&

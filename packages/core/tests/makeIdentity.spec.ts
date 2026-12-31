@@ -630,8 +630,7 @@ describe('makeIdentity', () => {
       });
       expect(resolved.command).toEqual({
         ...requested,
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
       });
       expect(resolved.contract).toBe(send);
     }),

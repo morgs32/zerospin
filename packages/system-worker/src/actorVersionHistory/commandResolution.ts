@@ -52,7 +52,6 @@ function originalResolution(props: {
 }): ICommandResolution | null {
   const { key, command, recipient } = props;
   if (
-    command.kind !== 'actor' ||
     command.origin !== 'session' ||
     command.actorName !== key.actorName ||
     command.actorVersion !== key.actorVersion

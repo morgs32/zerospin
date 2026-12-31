@@ -118,7 +118,6 @@ export function evaluateServiceSessionCommandTx(
               payload: boundPayload,
               claims: encodedClaims,
               serviceName: definition.serviceName,
-              kind: 'actor',
               actorName: definition.actorName,
               actorVersion: definition.actorVersion,
               sessionName: definition.sessionName,

@@ -29,7 +29,6 @@ it.effect(
       const input = {
         serviceName: key.serviceName,
         serviceVersion: 1,
-        kind: 'actor',
         origin: 'direct',
         actorName: 'reader',
         claims: { identity: { userId: 'alice' }, claims: {} },

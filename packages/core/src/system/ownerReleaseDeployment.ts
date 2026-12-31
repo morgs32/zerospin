@@ -6,9 +6,9 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Verify selection baselines and durable continuation settlements before enrollment. */
+/** Check command provenance and delivery storage before enrolling any owner. */
 export const SYSTEM_WORKER_STORAGE_LAYOUT =
-  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1';
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

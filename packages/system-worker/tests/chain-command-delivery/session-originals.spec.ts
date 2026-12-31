@@ -124,8 +124,7 @@ describe('Native System Archive', () => {
       };
       const command = {
         id: 'cmd_native' as const,
-        kind: 'system' as const,
-        origin: 'system' as const,
+        origin: 'direct' as const,
         aggregateName: 'account',
         aggregateVersion: 1,
         aggregateId: 'acc_native',
@@ -145,7 +144,6 @@ describe('Native System Archive', () => {
       expect(() =>
         appendNativeEvaluatedCommandTx(db, {
           ...command,
-          kind: 'actor',
           actorVersion: 1,
           actorName: 'member',
           origin: 'direct',
@@ -195,7 +193,6 @@ describe('Aggregate original execution', () => {
         };
         const chain = yield* provisionAggregateChain(key.aggregateName);
         const input = {
-          kind: 'actor',
           aggregateId: key.aggregateId,
           aggregateName: key.aggregateName,
           aggregateVersion: key.aggregateVersion,
@@ -943,7 +940,6 @@ describe('Aggregate replay with selected repositories', () => {
           Effect.runSync(
             appendAggregateCommand(tx, {
               ...address,
-              kind: 'actor',
               origin: 'direct',
               actorName: 'editor',
               actorVersion: 1,
@@ -1066,7 +1062,6 @@ describe('Aggregate replay with selected repositories', () => {
           Effect.runSync(
             appendAggregateCommand(tx, {
               ...address,
-              kind: 'actor',
               origin: 'direct',
               actorName: 'member',
               actorVersion: 1,

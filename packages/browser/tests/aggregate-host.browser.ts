@@ -440,7 +440,6 @@ export function input(
     commandName: 'increment',
     contractVersion: 1,
     payload: '{}',
-    kind: 'actor' as const,
     aggregateName: definition.aggregateName,
     aggregateVersion: definition.aggregateVersion,
     aggregateId: prepared.aggregateId,

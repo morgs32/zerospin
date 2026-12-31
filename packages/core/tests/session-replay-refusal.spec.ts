@@ -164,9 +164,7 @@ describe('Expected replay refusal preserves pending originals', () => {
         yield* harness.push({
           ...address,
           id: 'cmd_folder',
-          kind: 'system',
-          origin: 'system',
-
+          origin: 'direct',
           commandName: 'createFolder',
           contractVersion: 1,
           payload: { id: 'fld_bob', ownerId: 'bob' },

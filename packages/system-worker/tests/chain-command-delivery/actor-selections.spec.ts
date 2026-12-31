@@ -99,7 +99,6 @@ const serviceExecution = {
   commitWithRecovery: identity,
 } as const;
 const original = {
-  kind: 'actor',
   actorVersion: 1,
   actorName: 'editor',
   origin: 'direct',
@@ -329,7 +328,6 @@ describe('Actor selections during command execution', () => {
   );
 
   const direct = {
-    kind: 'actor',
     origin: 'direct',
     actorName: 'member',
     actorVersion: 1,

@@ -112,7 +112,7 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     );
     const localSource =
       sourceRelease !== undefined &&
-      (command.kind !== 'actor' ||
+      (!('actorName' in command) ||
         sourceRelease.actors[command.actorName]?.version ===
           command.actorVersion);
     if (
@@ -128,13 +128,13 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     } else if (
       retainedCommand === null &&
       // The child's original operation and codec are available in this build.
-      (command.kind !== 'continuation' || predecessor === undefined) &&
+      (command.origin !== 'continuation' || predecessor === undefined) &&
       !localSource
     ) {
       if (
         sourceRelease === undefined &&
-        command.kind === 'system' &&
-        command.origin === 'system' &&
+        command.origin === 'direct' &&
+        !('actorName' in command) &&
         Schema.is(ServiceReleaseSchema)(predecessor)
       ) {
         preparedReplayInput = yield* prepareServiceReplaySource(predecessor, {

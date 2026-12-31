@@ -47,8 +47,7 @@ describe('Actor inputs in the System harness', () => {
         const save = {
           serviceName: 'users',
           serviceVersion: 1,
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           commandName: 'saveProfile',
           contractVersion: 1,
         } as const;
@@ -225,8 +224,8 @@ describe('Actor inputs in the System harness', () => {
   );
 
   it.effect.each([
-    { origin: 'selection', sourceIndex: 0 },
-    { origin: 'system' },
+    { origin: 'subscription', sourceIndex: 0 },
+    { origin: 'direct' },
   ] as const)(
     'refuses a caller-supplied $origin import without changing profiles',
     origin =>
@@ -251,7 +250,6 @@ describe('Actor inputs in the System harness', () => {
             ...address,
             ...origin,
             id: 'cmd_forged',
-            kind: 'system',
             commandName: 'importSelection_memberProfilePublisher',
             contractVersion: 1,
             payload: {},

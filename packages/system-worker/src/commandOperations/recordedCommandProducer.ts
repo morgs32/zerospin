@@ -107,8 +107,7 @@ export const checkRecordedGrant = Effect.fn('checkRecordedGrant')(function* <
     ...command,
     source,
     ...position,
-    kind: 'system' as const,
-    origin: 'recorded' as const,
+    origin: 'operation' as const,
   };
   const grant = yield* checkAdmissionGrant({
     command: input,

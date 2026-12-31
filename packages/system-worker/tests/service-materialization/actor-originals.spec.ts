@@ -105,7 +105,6 @@ describe('Service original execution', () => {
         const input = {
           serviceName: key.serviceName,
           serviceVersion: 1,
-          kind: 'actor',
           actorName: reader.name,
           actorVersion: 1,
           commandName: 'reserve',
@@ -347,8 +346,7 @@ describe('Service original execution', () => {
             appendServiceCommand(tx, {
               serviceName: key.serviceName,
               serviceVersion: 1,
-              kind: 'system',
-              origin: 'system',
+              origin: 'direct',
               commandName: 'createReservation',
               contractVersion: 1,
               payload: '{"reservationId":"rsv_next","expiresAt":750}',

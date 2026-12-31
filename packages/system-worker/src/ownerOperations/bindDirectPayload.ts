@@ -20,7 +20,7 @@ export const bindDirectPayload = Effect.fn('bindDirectPayload')(function* (
     | typeof DirectAggregateCommandSchema.Type
     | typeof DirectServiceCommandSchema.Type,
 ) {
-  if (command.origin === 'system') return command.payload;
+  if (!('actorName' in command)) return command.payload;
   const release =
     'aggregateName' in command
       ? {

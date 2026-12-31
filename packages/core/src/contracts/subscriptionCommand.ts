@@ -8,6 +8,7 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import {
   AggregatePublisherSubscriptionPayloads,
   hasDistinctSelectionRows,
+  isSelectionCommand,
   SelectionPositionSchema,
   ServicePublisherSubscriptionPayloads,
 } from '../models/selectionInput.ts';
@@ -164,20 +165,26 @@ export function bindSubscriptionCommand<C extends IContractRelease>(
   return contract;
 }
 
-export function hasSubscriptionOrigin(
+export function usesPrivateSubscriptionEnvelope(
   command: unknown,
 ): command is { origin: 'subscription' } {
   return (
     typeof command === 'object' &&
     command !== null &&
     'origin' in command &&
-    command.origin === 'subscription'
+    command.origin === 'subscription' &&
+    // Hosted Chains still execute generated selection contracts via their payload codecs.
+    !(
+      'commandName' in command &&
+      typeof command.commandName === 'string' &&
+      isSelectionCommand(command.commandName)
+    )
   );
 }
 
 function checkSubscriptionCommand(command: unknown) {
   const schema =
-    hasSubscriptionOrigin(command) && 'aggregateId' in command
+    usesPrivateSubscriptionEnvelope(command) && 'aggregateId' in command
       ? AggregateSubscriptionCommandSchema
       : ServiceSubscriptionCommandSchema;
   return Schema.decodeUnknownOption(Schema.toType(schema), strict)(command);
@@ -187,7 +194,7 @@ export function isSubscriptionCommand(
   command: unknown,
 ): command is IAggregateSubscriptionCommand | IServiceSubscriptionCommand {
   return (
-    hasSubscriptionOrigin(command) &&
+    usesPrivateSubscriptionEnvelope(command) &&
     Option.isSome(checkSubscriptionCommand(command))
   );
 }
@@ -198,12 +205,13 @@ export function subscriptionInvocationError(
   command: IContractEvaluationRequest['command'],
 ) {
   const scope = scopes.get(contract);
-  if (!scope && !hasSubscriptionOrigin(command)) return;
+  if (!scope && !usesPrivateSubscriptionEnvelope(command)) return;
   if (
     !scope ||
-    !hasSubscriptionOrigin(command) ||
+    !usesPrivateSubscriptionEnvelope(command) ||
     command.commandName !== contract.commandName ||
     command.contractVersion !== contract.version ||
+    !('publisherName' in command) ||
     command.publisherName !== scope.publisherName ||
     command.publisherVersion !== scope.publisherVersion ||
     command.payload.subscription !== scope.subscription

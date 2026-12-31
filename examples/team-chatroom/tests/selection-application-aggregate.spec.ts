@@ -192,7 +192,6 @@ describe('Organization profile history', () => {
               aggregateName: key.aggregateName,
               aggregateId: key.aggregateId,
               aggregateVersion: 1,
-              kind: 'actor',
               origin: 'direct',
               actorName: 'member',
               actorVersion: 1,

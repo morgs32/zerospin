@@ -1,5 +1,8 @@
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
+import type {
+  CommandSchema,
+  IExternalOperationPosition,
+} from '@zerospin/core/contracts/CommandSchema';
 import {
   makeZerospinError,
   prettyUnknownFailure,
@@ -122,19 +125,7 @@ export const awaitInvocationDelivery = Effect.fn(
 /** A concurrent admission may already have been compacted into published release history. */
 export const findPublishedExternalCommand = Effect.fn(
   'findPublishedExternalCommand',
-)(function* <
-  C extends
-    | {
-        kind: 'continuation';
-        origin: 'external';
-        sourceIndex: number;
-        operationIndex: number;
-      }
-    | { kind: 'continuation'; origin: 'command' }
-    | { kind: 'actor' | 'system' | 'agent' },
-  E,
-  R,
->(
+)(function* <C extends typeof CommandSchema.Type, E, R>(
   operationIndex: number,
   parentIndex: number,
   compactedThroughIndex: number,
@@ -151,8 +142,8 @@ export const findPublishedExternalCommand = Effect.fn(
     });
     const child = page.rows.find(
       ({ row }) =>
-        row.kind === 'continuation' &&
-        row.origin === 'external' &&
+        row.origin === 'continuation' &&
+        !('declaration' in row) &&
         row.sourceIndex === parentIndex &&
         row.operationIndex === operationIndex,
     );

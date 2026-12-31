@@ -55,7 +55,7 @@ type IGrantResult<
 type IReleaseResult<
   RELEASE,
   COMMAND extends ISystemHarnessCommand,
-> = COMMAND extends { kind: 'actor' }
+> = COMMAND extends { actorName: string; actorVersion: number }
   ? RELEASE extends { readonly actors: infer ACTORS }
     ? IGrantResult<
         Extract<
@@ -70,11 +70,11 @@ type IReleaseResult<
         COMMAND
       >
     : never
-  : COMMAND extends { kind: 'agent' }
+  : COMMAND extends { origin: 'scheduled' }
     ? RELEASE extends { readonly scheduled: infer SCHEDULED }
       ? IGrantResult<{ readonly contracts: SCHEDULED }, COMMAND>
       : never
-    : COMMAND extends { kind: 'system'; origin: 'system' }
+    : COMMAND extends { origin: 'direct' }
       ? IGrantResult<RELEASE, COMMAND>
       : never;
 

@@ -138,8 +138,7 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
       evaluated.commandName !== recorded.command.commandName ||
       evaluated.contractVersion !== recorded.command.contractVersion ||
       evaluated.payload !== recorded.command.payload ||
-      evaluated.kind !== 'system' ||
-      evaluated.origin !== 'recorded' ||
+      evaluated.origin !== 'operation' ||
       evaluated.source !== source ||
       evaluated.sourceIndex !== sourceIndex ||
       evaluated.operationIndex !== operationIndex

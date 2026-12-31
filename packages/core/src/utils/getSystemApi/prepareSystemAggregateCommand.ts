@@ -73,8 +73,7 @@ export function prepareSystemAggregateCommand<
         commandName: contract.commandName,
         contractVersion: contract.version,
         payload,
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
       }).pipe(
         mapParseError({
           code: 'system-command-encode-failed',

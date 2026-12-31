@@ -210,9 +210,7 @@ describe('Aggregate operation inventory', () => {
         const payload = { label };
         yield* harness.push({
           ...address,
-          kind: 'system',
-          origin: 'system',
-
+          origin: 'direct',
           id: 'cmd_send',
           commandName: 'send',
           contractVersion: 1,
@@ -245,7 +243,12 @@ describe('Aggregate operation inventory', () => {
           services,
         });
         const queue: IQueuedHarnessWork[] = [];
-        const stores = yield* makeHarnessStores({ system, queue });
+        const indexByChain = new Map<string, number>();
+        const stores = yield* makeHarnessStores({
+          system,
+          queue,
+          indexByChain,
+        });
         const store = yield* stores.forAggregate(address);
         let hold = true;
         const countExecution = vi.fn((name: string) =>
@@ -257,6 +260,7 @@ describe('Aggregate operation inventory', () => {
           system,
           stores,
           queue,
+          indexByChain,
           agents: yield* makeHarnessAgents(system),
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           countExecution,
@@ -268,9 +272,7 @@ describe('Aggregate operation inventory', () => {
         // 1 — The destination finalized, but the continuation has no position yet.
         yield* executor.execute({
           ...address,
-          kind: 'system',
-          origin: 'system',
-
+          origin: 'direct',
           id: 'cmd_send',
           commandName: 'send',
           contractVersion: 1,
@@ -285,7 +287,7 @@ describe('Aggregate operation inventory', () => {
           value: { code: 'system-harness-work-limit' },
         });
         const held = executor.pendingContinuation(work);
-        if (held?.origin !== 'command') {
+        if (held?.origin !== 'continuation' || !('declaration' in held)) {
           expect.fail('Expected the settled command');
         }
         expect(held).toMatchObject({
@@ -398,7 +400,6 @@ describe('Aggregate operation inventory', () => {
         const failure = yield* Effect.flip(
           harness.push({
             ...address,
-            kind: 'actor',
             origin: 'session',
             actorName: 'member',
             actorVersion: 1,

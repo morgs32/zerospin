@@ -82,7 +82,7 @@ export const admitAggregateAgentCommandTx = makeTx(
       return yield* Effect.fail({ _tag: 'ReadPublishedAgentPush' as const });
     }
     if (
-      retained.kind !== 'agent' ||
+      retained.origin !== 'scheduled' ||
       retained.agentVersion !== agentVersion ||
       retained.agentName !== command.agentName ||
       retained.pushIndex !== pushIndex ||
@@ -98,8 +98,9 @@ export const admitAggregateAgentCommandTx = makeTx(
   if (pushIndex !== lastPushIndex + 1) {
     return yield* makeZerospinError('aggregate-agent-producer-index-invalid');
   }
-  yield* prepareAggregateAdmission(tx, { ...command, pushIndex }, registered);
-  yield* appendAggregateCommand(tx, { ...command, pushIndex });
+  const scheduled = { ...command, origin: 'scheduled' as const, pushIndex };
+  yield* prepareAggregateAdmission(tx, scheduled, registered);
+  yield* appendAggregateCommand(tx, scheduled);
   acknowledgeAgentNodeCommand(tx, agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };
 });

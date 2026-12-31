@@ -45,7 +45,6 @@ export const decodeRetainedAggregateSessionCommand = Effect.fn(
       aggregateId: identity.aggregateId,
       aggregateName: definition.aggregateName,
       aggregateVersion: definition.aggregateVersion,
-      kind: 'actor',
       actorName: definition.actorName,
       actorVersion: definition.actorVersion,
       claims: identity.claims,

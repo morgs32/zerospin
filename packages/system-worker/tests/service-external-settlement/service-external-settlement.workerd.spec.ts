@@ -33,7 +33,6 @@ const original = {
   payload: '{"reservationId":"rsv_parent","expiresAt":0,"mode":"noop"}',
   serviceName: 'reservations',
   serviceVersion: 1,
-  kind: 'actor',
   origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
@@ -69,10 +68,7 @@ const failure = {
   status: null,
   extra: null,
 } as const;
-let evaluated: Extract<
-  IEvaluatedServiceCommand,
-  { kind: 'actor'; origin: 'session' }
->;
+let evaluated: Extract<IEvaluatedServiceCommand, { origin: 'session' }>;
 let submission: IServiceExternalContinuation;
 
 // Keep the callback transaction under this test's control until both retries finish.
@@ -132,8 +128,7 @@ beforeEach(async () => {
     operationIndex: first.operationIndex,
     parentServiceIndex: serviceIndex,
     command: {
-      kind: 'continuation',
-      origin: 'external',
+      origin: 'continuation',
       serviceName: original.serviceName,
       serviceVersion: original.serviceVersion,
       commandName: 'recordReservationObservation',
@@ -468,8 +463,7 @@ it('keeps acknowledged work pending under backpressure and admits it once space 
       {
         serviceIndex: 65,
         sourceIndex: evaluated.serviceIndex,
-        kind: 'continuation',
-        origin: 'external',
+        origin: 'continuation',
         payload: submission.command.payload,
         outcome: null,
       },

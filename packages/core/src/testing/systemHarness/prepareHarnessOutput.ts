@@ -34,7 +34,7 @@ export const prepareHarnessOutput = Effect.fn('prepareHarnessOutput')(
     for (const [index, operation] of operations.entries()) {
       const operationIndex = (extensionOffset ?? 0) + index;
       if (
-        command.kind === 'continuation' &&
+        command.origin === 'continuation' &&
         (operation.operationName === 'command' ||
           operation.operationName === 'external')
       ) {

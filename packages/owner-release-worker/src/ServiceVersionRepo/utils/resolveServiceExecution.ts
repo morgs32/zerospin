@@ -15,7 +15,10 @@ import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { validateContinuationGrant } from '@zerospin/system-worker/commandOperations/validateContinuationGrant';
-import { findOriginalSystemContract } from '@zerospin/system-worker/ownerOperations/findOriginalSystemContract';
+import {
+  findOriginalSystemContract,
+  usesReleaseGrant,
+} from '@zerospin/system-worker/ownerOperations/findOriginalSystemContract';
 import {
   type IPreparedServiceReplayInput,
   validateServiceReplayActor,
@@ -46,7 +49,7 @@ export const resolveServiceExecution = makeFn(
       ? command.actorAccess.access
       : undefined;
   const receivingActor =
-    command.kind === 'actor'
+    'actorName' in command
       ? executionRelease.actors[command.actorName]
       : undefined;
   if (preparedReplayInput !== undefined) {
@@ -63,16 +66,16 @@ export const resolveServiceExecution = makeFn(
   const originatingRelease = serviceRegistry[command.serviceVersion];
   const replay = command.serviceVersion !== executionRelease.version;
   const originalActor =
-    replay && command.kind === 'actor' && originatingRelease !== undefined
+    replay && 'actorName' in command && originatingRelease !== undefined
       ? yield* validateServiceReplayActor(originatingRelease, command)
       : undefined;
-  if (replay && command.kind === 'actor' && originalActor === undefined) {
+  if (replay && 'actorName' in command && originalActor === undefined) {
     return yield* makeZerospinError('service-version-unsupported');
   }
   const continuationContract = yield* validateContinuationGrant({
     release:
       originatingRelease ??
-      (command.kind === 'continuation'
+      (command.origin === 'continuation'
         ? findExecutionPredecessor(executionRelease, command.serviceVersion)
         : undefined),
     command,
@@ -85,7 +88,7 @@ export const resolveServiceExecution = makeFn(
   }
   const sourceContract =
     originalActor?.contract ??
-    (command.kind === 'system'
+    (usesReleaseGrant(command)
       ? findOriginalSystemContract(
           originatingRelease ??
             findExecutionPredecessor(executionRelease, command.serviceVersion),
@@ -97,7 +100,7 @@ export const resolveServiceExecution = makeFn(
     return yield* makeZerospinError('service-contract-version-unsupported');
   }
   const actor =
-    command.kind === 'actor' && originalActor === undefined
+    'actorName' in command && originalActor === undefined
       ? yield* resolveServiceActorVersion(serviceRegistry, {
           actorName: command.actorName,
           actorVersion: command.actorVersion,
@@ -129,7 +132,7 @@ export const resolveServiceExecution = makeFn(
     history: replay ? payloadHistory(command, actorClaims) : undefined,
   });
   const receivingFacts =
-    command.kind === 'actor' && replay
+    'actorName' in command && replay
       ? yield* receivingActorFacts({
           actor: receivingActor,
           source: originalActor?.actor,
@@ -166,7 +169,7 @@ function* resolvePreparedServiceReplay(props: {
   } = props;
   const reverseActorVersion =
     executionContract !== undefined &&
-    command.kind === 'actor' &&
+    'actorName' in command &&
     receivingActor !== undefined &&
     command.actorVersion > receivingActor.version
       ? receivingActor.version
@@ -192,7 +195,7 @@ function* resolvePreparedServiceReplay(props: {
     return yield* makeZerospinError('service-contract-unsupported');
   }
   if (
-    command.kind === 'continuation' &&
+    command.origin === 'continuation' &&
     preparedReplayInput.adaptedPayload !== command.payload
   ) {
     return yield* makeZerospinError('command-continuation-unregistered');
@@ -230,7 +233,7 @@ function* resolvePreparedServiceReplay(props: {
     },
   });
   const receivingFacts =
-    command.kind === 'actor'
+    'actorName' in command
       ? yield* receivingActorFacts({
           actor: receivingActor,
           fromVersion: command.actorVersion,
@@ -251,7 +254,7 @@ function* resolvePreparedServiceReplay(props: {
       command: {
         ...command,
         payload:
-          command.kind === 'continuation'
+          command.origin === 'continuation'
             ? payload
             : preparedReplayInput.sourcePayload,
       },

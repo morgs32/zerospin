@@ -695,8 +695,8 @@ describe.each([
         ]);
         expect(covered(43, { ...binding, aggregateId: 'beacon' })).toEqual([]);
         expect(history()).toMatchObject([
-          { id: first.id, origin: 'selection', sourceIndex: 42 },
-          { id: next.id, origin: 'selection', sourceIndex: 43 },
+          { id: first.id, origin: 'subscription', sourceIndex: 42 },
+          { id: next.id, origin: 'subscription', sourceIndex: 43 },
         ]);
       }),
   );
@@ -749,7 +749,7 @@ describe.each([
         } = yield* open;
         const { modelName, id } = resource;
         const baseline = { ...initial, sourceIndex: 0 };
-        const duplicate = yield* Effect.exit(
+        const duplicate = yield* Effect.exit<unknown, unknown, never>(
           admit({
             input: {
               ...baseline,
@@ -788,8 +788,8 @@ describe.each([
         ]);
         const before = history();
         expect(before).toMatchObject([
-          { id: zero.id, origin: 'selection', sourceIndex: 0 },
-          { id: next.id, origin: 'selection', sourceIndex: 40 },
+          { id: zero.id, origin: 'subscription', sourceIndex: 0 },
+          { id: next.id, origin: 'subscription', sourceIndex: 40 },
         ]);
         expect(
           yield* Schema.decodeUnknownEffect(
@@ -799,7 +799,7 @@ describe.each([
         expect(
           Schema.is(CommandSchema)({
             ...before[0],
-            origin: 'recorded',
+            origin: 'operation',
             source: 'ordinary',
             operationIndex: 0,
           }),

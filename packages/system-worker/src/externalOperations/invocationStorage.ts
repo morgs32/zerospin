@@ -1,5 +1,4 @@
 import {
-  continuationFields,
   ExternalOperationPositionSchema,
   RecordedAggregateInputSchema,
   RecordedServiceInputSchema,
@@ -37,8 +36,7 @@ export const ServiceExternalContinuationSchema = Schema.Struct({
   ...ExternalOperationPositionSchema.fields,
   command: Schema.Struct({
     ...RecordedServiceInputSchema.fields,
-    ...continuationFields,
-    origin: Schema.Literal('external'),
+    origin: Schema.Literal('continuation'),
   }),
 });
 export const AggregateExternalContinuationSchema = Schema.Struct({
@@ -46,8 +44,7 @@ export const AggregateExternalContinuationSchema = Schema.Struct({
   ...ExternalOperationPositionSchema.fields,
   command: Schema.Struct({
     ...RecordedAggregateInputSchema.fields,
-    ...continuationFields,
-    origin: Schema.Literal('external'),
+    origin: Schema.Literal('continuation'),
   }),
 });
 export function makeServiceContinuationAcknowledgementSchema({

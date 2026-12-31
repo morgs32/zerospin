@@ -153,7 +153,7 @@ The program receives recording methods matching its named operation map. Calling
 
 Guards and programs receive the adapted `payload`, scoped `db` and
 `failures`. Aggregates also receive `aggregateId`. Programs can record
-`operations`. Shared callbacks cannot inspect the command, its `kind` or
+`operations`. Shared callbacks cannot inspect the command, its `origin` or
 the caller's claims. Direct
 `contract.evaluate` takes the command and derives the adapted payload; its
 caller-supplied input does not establish admission or authorization.
@@ -243,13 +243,13 @@ callbacks, credentials, Layers and external continuations outside browser module
 same-family implementation in the originating release's `external` map.
 
 A recorded command uses the destination release’s trusted grant. The destination
-Chain records `kind: 'system'`, `origin: 'recorded'`, the source address and
+Chain records `origin: 'operation'`, the source address and
 the exact operation position. An operation can name one private
 `continuation`. Define it in the emitting family with `makeContinuation` from
 `@zerospin/sdk/server`. If a browser-imported ordinary command needs the operation,
 declare it in that command's server-only extension. The continuation program
 can read and change local models only. An extension belongs on an ordinary
-command. The admitted continuation has `kind: 'continuation'`, its own `id` and
+command. The admitted continuation has `origin: 'continuation'`, its own `id` and
 `outcome`, and the original operation's `sourceIndex` and `operationIndex`.
 Read [external work](/handbook/external-work)
 for request, continuation and recovery boundaries.

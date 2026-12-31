@@ -1,13 +1,11 @@
-import {
-  EncodedServiceCommandSchema,
-  ServiceChainedCommandSchema,
-} from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import * as Struct from 'effect/Struct';
 import { isEqual } from 'es-toolkit';
 
 /** Use the admitted input when available; pushed replay and index-only reads must first consult the Chain. */
@@ -40,34 +38,47 @@ export const validateCommandIdentity = Effect.fn(
   ) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }
-  yield* Schema.decodeUnknownEffect(Schema.toType(ServiceChainedCommandSchema))(
-    { ...(admittedCommand ?? retained), dispositionChainHash: null },
+  // Drop only release-local evaluation fields. Partial Actor facts or a
+  // malformed declaration must never decode as another producer's command.
+  const decode = Schema.decodeUnknownEffect(
+    Schema.toType(AdmittedServiceCommandSchema),
+    { onExcessProperty: 'error' },
+  );
+  const {
+    outcome: originalOutcome,
+    actorAccess: originalAccess,
+    ...original
+  } = yield* decode(input).pipe(
+    mapParseError({
+      code: 'service-command-identity-invalid',
+      prefix: 'Invalid admitted command',
+    }),
+  );
+  const {
+    outcome: deliveredOutcome,
+    actorAccess: deliveredAccess,
+    ...delivered
+  } = yield* decode(
+    'operations' in retained && 'dispositionChainHash' in retained
+      ? Struct.omit(retained, ['operations', 'dispositionChainHash'])
+      : retained,
   ).pipe(
     mapParseError({
       code: 'service-command-row-invalid',
       prefix: 'Invalid delivered occurrence',
     }),
   );
-  const decodeInput = (command: IServiceCommandOccurrence) =>
-    Schema.decodeUnknownEffect(Schema.toType(EncodedServiceCommandSchema))(
-      command,
-    ).pipe(
-      mapParseError({
-        code: 'service-command-identity-invalid',
-        prefix: 'Invalid admitted command',
-      }),
-    );
-  if (!isEqual(yield* decodeInput(retained), yield* decodeInput(input))) {
+  if (!isEqual(original, delivered)) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }
   if (
-    input.outcome !== null &&
-    retained.outcome !== null &&
-    (!isEqual(input.actorAccess, retained.actorAccess) ||
-      input.outcome.finalizedAt.getTime() !==
-        retained.outcome.finalizedAt.getTime() ||
-      (input.actorAccess?._tag === 'ActorAccessDenied' &&
-        !isEqual(input.outcome, retained.outcome)))
+    originalOutcome !== null &&
+    deliveredOutcome !== null &&
+    (!isEqual(originalAccess, deliveredAccess) ||
+      originalOutcome.finalizedAt.getTime() !==
+        deliveredOutcome.finalizedAt.getTime() ||
+      (originalAccess?._tag === 'ActorAccessDenied' &&
+        !isEqual(originalOutcome, deliveredOutcome)))
   ) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }

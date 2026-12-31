@@ -52,9 +52,7 @@ const work = {
   contractVersion: 1,
   serviceName: 'reservations',
   serviceVersion: 1,
-  kind: 'system',
-
-  origin: 'system',
+  origin: 'direct',
 } as const;
 
 beforeEach(async () => {

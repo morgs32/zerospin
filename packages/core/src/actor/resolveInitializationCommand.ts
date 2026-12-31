@@ -64,8 +64,7 @@ export const resolveInitializationCommand = Effect.fn(
   return {
     command: {
       ...command,
-      kind: 'system' as const,
-      origin: 'system' as const,
+      origin: 'direct' as const,
     },
     contract,
   };

@@ -291,8 +291,7 @@ testPinnedOwners(
     const parent = await chain.admitDirectCommand({
       command: {
         ...checkout,
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         commandName: 'requestPayment',
         contractVersion: 1,
         payload: JSON.stringify({ paymentId }),
@@ -303,8 +302,7 @@ testPinnedOwners(
     await expect
       .poll(() => owners.readChain(2), recovery)
       .toMatchObject({
-        kind: 'continuation',
-        origin: 'external',
+        origin: 'continuation',
         commandName: 'recordPayment',
         contractVersion: 1,
         aggregateVersion: 2,
@@ -366,7 +364,7 @@ testPinnedOwners(
 
 type ICheckoutContinuation = Extract<
   IAdmittedAggregateCommand,
-  { readonly kind: 'continuation' }
+  { readonly origin: 'continuation' }
 >;
 
 async function readFrozenCheckoutContinuations(
@@ -383,7 +381,7 @@ async function readFrozenCheckoutContinuations(
   await expect
     .poll(() => owners.readChain(3), recovery)
     .toMatchObject({
-      kind: 'continuation',
+      origin: 'continuation',
       outcome: success,
     });
   const children = await Promise.all([
@@ -391,13 +389,13 @@ async function readFrozenCheckoutContinuations(
     owners.readChain(3),
   ]);
   const reserved = children.find(
-    child => child?.kind === 'continuation' && child.origin === 'command',
+    child => child?.origin === 'continuation' && 'declaration' in child,
   );
   const authorized = children.find(
-    child => child?.kind === 'continuation' && child.origin === 'external',
+    child => child?.origin === 'continuation' && !('declaration' in child),
   );
-  assert(reserved?.kind === 'continuation' && reserved.payload);
-  assert(authorized?.kind === 'continuation' && authorized.payload);
+  assert(reserved?.origin === 'continuation' && reserved.payload);
+  assert(authorized?.origin === 'continuation' && authorized.payload);
   const destination = await owners.readDestination(1);
   expect(destination).toMatchObject({
     commandName: 'createReservation',
@@ -524,8 +522,7 @@ testPinnedOwners(
     const input = {
       ...checkout,
       aggregateVersion: 1,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'settleCheckout',
       contractVersion: 1,
       payload: '{"paymentId":"pay_authorization","expiresAt":60000}',
@@ -625,8 +622,7 @@ testPinnedRebuild(
     const command = {
       ...checkout,
       aggregateVersion: 1,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'settleCheckout',
       contractVersion: 1,
       payload: '{"paymentId":"pay_authorization","expiresAt":60000}',
@@ -723,8 +719,7 @@ testPinnedOwners(
     const { chain, older, newer } = owners;
     const address = {
       ...checkout,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
     } as const;
     const request = await chain.admitDirectCommand({
       command: {
@@ -747,8 +742,7 @@ testPinnedOwners(
       .poll(() => owners.readChain(2), recovery)
       .toMatchObject({
         ...checkout,
-        kind: 'continuation',
-        origin: 'external',
+        origin: 'continuation',
         sourceIndex: parent.aggregateIndex,
         operationIndex: operation.operationIndex,
         commandName: 'recordPayment',
@@ -882,7 +876,6 @@ testPinnedOwners(
     ] as const) {
       const command = {
         ...checkout,
-        kind: 'actor',
         origin: 'direct',
         actorName: 'recorder',
         actorVersion: 2,
@@ -945,7 +938,6 @@ testPinnedOwners(
     const command = {
       ...checkout,
       aggregateVersion: 1,
-      kind: 'actor',
       origin: 'direct',
       actorName: 'recorder',
       actorVersion: 1,
@@ -1005,8 +997,7 @@ testPinnedOwners(
     const finish = await chain.admitDirectCommand({
       command: {
         ...checkout,
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         commandName: 'finishCheckout',
         contractVersion: 2,
         payload: '{"reason":"completed"}',
@@ -1016,7 +1007,6 @@ testPinnedOwners(
     const admitted = await chain.admitDirectCommand({
       command: {
         ...checkout,
-        kind: 'actor',
         origin: 'direct',
         actorName: 'recorder',
         actorVersion: 2,
@@ -1075,7 +1065,6 @@ testPinnedOwners(
         ._tag,
     ).toBe('Success');
     const command = {
-      kind: 'agent',
       agentName,
       agentVersion,
       ...checkout,
@@ -1095,6 +1084,7 @@ testPinnedOwners(
         .poll(() => readHistory(history, 1), recovery)
         .toMatchObject({
           ...command,
+          origin: 'scheduled',
           id: expect.stringMatching(/^cmd_checkout_[0-9a-f]{8}-[0-9a-f]{4}-7/),
           pushIndex: 1,
           outcome: success,
@@ -1144,7 +1134,6 @@ testGameReplay(
             aggregateVersion: 2,
             aggregateId: key.aggregateId,
             aggregateIndex: 1,
-            kind: 'actor',
             origin: 'session',
             actorName: 'human',
             actorAccess: { _tag: 'Authorized', access: {} },
@@ -1302,8 +1291,7 @@ testGameReplay(
               aggregateId: key.aggregateId,
               aggregateVersion: 2,
               aggregateIndex: 4,
-              kind: 'continuation',
-              origin: 'external',
+              origin: 'continuation',
               outcome: null,
             },
           });
@@ -1508,7 +1496,6 @@ testFinishedGame(
             aggregateVersion: 3,
             aggregateId: key.aggregateId,
             aggregateIndex,
-            kind: 'actor',
             origin: 'session',
             actorName: 'human',
             actorAccess: { _tag: 'Authorized', access: {} },
@@ -1588,8 +1575,7 @@ testFinishedGame(
                 aggregateVersion: 3,
                 aggregateId: key.aggregateId,
                 aggregateIndex: ++aggregateIndex,
-                kind: 'continuation',
-                origin: 'external',
+                origin: 'continuation',
                 outcome: null,
               },
             });
@@ -1679,7 +1665,6 @@ const replayInput = {
   outcome: replayOutcome,
 } as const;
 const viewer = {
-  kind: 'actor',
   origin: 'session',
   actorName: 'viewer',
   actorVersion: 1,
@@ -1918,12 +1903,7 @@ testAccountV2(
       readRpcEnvelope(await repo.readEvaluatedCommand({ aggregateIndex: 2 })),
     );
     expect(winner.outcome._tag).toBe('Success');
-    assert(
-      winner.kind === 'actor' &&
-        winner.origin === 'session' &&
-        loser.kind === 'actor' &&
-        loser.origin === 'session',
-    );
+    assert(winner.origin === 'session' && loser.origin === 'session');
     const loserSlot =
       loser.nodeId === booker.nodeId ? 'slt_rsv_a' : 'slt_rsv_b';
     const conflict = {
@@ -2237,8 +2217,7 @@ testAccountV2.each([
   {
     name: 'missing local contract',
     source: {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
     },
   },
   {
@@ -2252,8 +2231,7 @@ testAccountV2.each([
   {
     name: 'unsupported lineage',
     source: {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'lineage',
       contractVersion: 2,
     },
@@ -2303,8 +2281,7 @@ testAccountV2.each([
           ...replay,
           row: {
             ...replayInput,
-            kind: 'system',
-            origin: 'system',
+            origin: 'direct',
             id: 'cmd_next',
             aggregateIndex: 2,
             commandName: 'adaptPayload',
@@ -2326,8 +2303,7 @@ testAccountV2.each([
 );
 
 const systemInput = {
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
 } as const;
 const viewerWithAccess = {
   ...viewer,
@@ -2447,8 +2423,7 @@ testAccountV1(
     try {
       const admitted = await chain.admitDirectCommand({
         command: {
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           ...release,
           aggregateId,
           commandName: 'requestProbe',
@@ -2622,8 +2597,7 @@ testAccountV2(
       readRpcEnvelope(await source.executeCommand({ aggregateIndex: 2 })),
     );
     expect(original).toMatchObject({
-      kind: 'continuation',
-      origin: 'external',
+      origin: 'continuation',
       commandName: 'recordAggregateProbe',
       aggregateIndex: 2,
       outcome: success,
@@ -2711,8 +2685,7 @@ testAccountV2.each(['guard', 'program'] as const)(
     const repo = await openAccountRepo(2);
     const command = {
       ...replayInput,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       commandName: 'refuseReplay',
       payload: JSON.stringify({ phase }),
     } as const;
@@ -2793,8 +2766,7 @@ for (const [name, adapter, code] of [
         commandName: name === 'missing' ? 'refuseReplay' : 'adaptPayload',
         contractVersion: 2,
         payload: name === 'missing' ? '{"phase":"program"}' : '{"value":0}',
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         aggregateVersion,
         outcome,
       } as const;
@@ -2933,8 +2905,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
       const call = await chain.executeDirectCommand({
         command: {
-          kind: 'system',
-          origin: 'system',
+          origin: 'direct',
           aggregateName: 'account',
           aggregateVersion: 1,
           aggregateId,
@@ -3039,8 +3010,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         (
           await source.admitDirectCommand({
             command: {
-              kind: 'system',
-              origin: 'system',
+              origin: 'direct',
               ...destination,
               commandName: 'requestProbe',
               contractVersion: 1,
@@ -3086,8 +3056,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
 
   describe('private external continuation delivery', () => {
     const parent = {
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
       ...release,
       aggregateId: 'acc_external',
       commandName: 'requestProbe',
@@ -3207,8 +3176,8 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         ),
       );
       assert(
-        child?.kind === 'continuation' &&
-          child.origin === 'external' &&
+        child?.origin === 'continuation' &&
+          !('declaration' in child) &&
           child.payload !== null,
       );
       const {
@@ -3648,7 +3617,6 @@ const message = {
   ...replayInput,
   aggregateName: 'team',
   commandName: 'sendMessage',
-  kind: 'actor',
   origin: 'direct',
   actorName: 'member',
   actorVersion: 1,
@@ -3718,7 +3686,6 @@ testAccountV2.each([
       ...replayInput,
       aggregateName: 'team',
       commandName: message.commandName,
-      kind: message.kind,
       origin: message.origin,
       actorName: message.actorName,
       actorVersion: message.actorVersion,

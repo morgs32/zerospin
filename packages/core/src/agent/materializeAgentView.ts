@@ -37,7 +37,7 @@ type IProjectedResource = Pick<
 type IModelOutput = Omit<IEncodedOperation, 'commandId'>;
 type IAgentEvaluation = IAgentCheckpoint &
   Readonly<{
-    origin?: Extract<IServiceCommand, { origin: string }>['origin'];
+    origin?: IServiceCommand['origin'];
     outcome: ICommandOutcome;
     operations: readonly (
       | IModelOutput
@@ -231,7 +231,7 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
       const { tx, command } = props;
       const { operations, outcome, origin } = command;
       // Agent Workers receive the published evaluation without its owner executable.
-      const preserveSourceTime = origin === 'selection';
+      const preserveSourceTime = origin === 'subscription';
       const touched = new Map<string, Set<string>>();
       let previousIndex = -1;
       for (const output of operations) {

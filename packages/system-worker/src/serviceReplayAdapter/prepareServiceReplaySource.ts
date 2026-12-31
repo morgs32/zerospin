@@ -20,7 +20,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { validateContinuationGrant } from '../commandOperations/validateContinuationGrant.js';
-import { findOriginalSystemContract } from '../ownerOperations/findOriginalSystemContract.js';
+import {
+  findOriginalSystemContract,
+  usesReleaseGrant,
+} from '../ownerOperations/findOriginalSystemContract.js';
 
 import {
   validateServiceReplayActor,
@@ -68,13 +71,13 @@ export function prepareServiceReplaySource(
     yield* validateServiceReplayDecision(command);
     yield* validateContinuationGrant({ release, command });
     const actorReplay =
-      command.kind === 'actor'
+      'actorName' in command
         ? yield* validateServiceReplayActor(release, command)
         : undefined;
     // The stable ServiceChain already validated the Agent grant at admission.
     const contract =
       actorReplay?.contract ??
-      (command.kind === 'system'
+      (usesReleaseGrant(command)
         ? findOriginalSystemContract(release, command)
         : executionContracts(release)[command.commandName]);
     if (
@@ -142,7 +145,7 @@ export function prepareServiceReplaySource(
       // A recognized failure is an Error instance. Preserve the original wire
       // input and let the receiving release decode it with its own codec.
       sourcePayload:
-        command.kind === 'continuation'
+        command.origin === 'continuation'
           ? Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))(
               command.payload,
             )

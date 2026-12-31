@@ -57,7 +57,6 @@ export function replayLocalAggregateCommandsTx(
           aggregateId,
           aggregateName: definition.aggregateName,
           aggregateVersion: definition.aggregateVersion,
-          kind: 'actor',
           actorName: definition.actorName,
           actorVersion: definition.actorVersion,
           claims,

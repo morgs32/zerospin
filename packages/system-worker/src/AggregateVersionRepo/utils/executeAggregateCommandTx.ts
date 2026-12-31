@@ -190,11 +190,7 @@ export const executeAggregateCommandTx = makeFn(
     mode === 'replay' && failure.code === 'aggregate-contract-unsupported';
   // A required subscription update cannot be skipped. A replay for a
   // different publisher still records that this release lacks support.
-  if (
-    command.kind === 'system' &&
-    command.origin === 'selection' &&
-    !unsupportedReplayCommand
-  ) {
+  if (command.origin === 'subscription' && !unsupportedReplayCommand) {
     return yield* Effect.failCause(exit.cause);
   }
   if (executionContract === undefined && !unsupportedReplayCommand) {

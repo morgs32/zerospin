@@ -85,8 +85,7 @@ const {
 } = aggregateVersionRepoDbConfig.schema;
 
 const systemActor = {
-  kind: 'system',
-  origin: 'system',
+  origin: 'direct',
   contractVersion: 1,
 } as const;
 
@@ -404,7 +403,6 @@ describe('Aggregate selection backlog', () => {
                   }
                 : {
                     ...address,
-                    kind: 'actor',
                     origin: 'direct',
                     actorName: 'invitee',
                     actorVersion: 1,

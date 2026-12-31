@@ -134,7 +134,6 @@ export const readAdmittedNodeCommand = Effect.fn(
       if (rows.length === 0) break;
       for (const { row, index } of rows) {
         if (
-          row.kind === 'actor' &&
           row.origin === 'session' &&
           row.nodeId === nodeId &&
           row.pushIndex === pushIndex

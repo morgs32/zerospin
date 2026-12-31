@@ -978,7 +978,6 @@ export class ServiceNodeSynchronization {
                           contractVersion,
                           serviceName: command.serviceName,
                           serviceVersion: this.request.serviceVersion,
-                          kind: 'actor',
                           actorName,
                           actorVersion,
                           claims,

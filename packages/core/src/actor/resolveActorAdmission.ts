@@ -14,16 +14,13 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 
 type IAuthenticatedCommand = Extract<
   IAggregateCommand | IServiceCommand,
-  { kind: 'actor'; origin: 'direct' | 'session' }
+  { actorName: string }
 >;
 
 export function isAuthenticatedActorCommand(
   command: ICommandAdmissionInput<IAggregateCommand | IServiceCommand>,
 ): command is ICommandAdmissionInput<IAuthenticatedCommand> {
-  return (
-    command.kind === 'actor' &&
-    (command.origin === 'direct' || command.origin === 'session')
-  );
+  return 'actorName' in command;
 }
 
 /** Only the addressed Actor's active grant can supply a fresh payload decoder.

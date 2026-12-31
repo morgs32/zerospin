@@ -1,6 +1,6 @@
 ## Unreleased
 
-Declare trusted command grants in the addressed Aggregate or Service release’s `contracts`. Call them directly on `api.getAggregateApi(release, id)` or `api.getServiceApi(release)` with the complete payload. System commands now record `kind: 'system'` and their origin. Existing authenticated Actor calls keep their verified identity bindings.
+Declare trusted command grants in the addressed Aggregate or Service release’s `contracts`. Call them directly on `api.getAggregateApi(release, id)` or `api.getServiceApi(release)` with the complete payload. Admitted commands now use `origin` as their sole discriminator. Trusted and authenticated direct calls both record `origin: 'direct'`. Only authenticated calls carry verified Actor facts.
 
 Use `makeContinuation` from `@zerospin/sdk/server` to declare one private continuation for a command operation or external request. Its program receives its own admitted `commandId`, the frozen payload and the typed outcome. It can update local models. A proven refusal before admission supplies `AdmissionRefused`. Uncertain delivery remains pending.
 
@@ -10,7 +10,7 @@ Each Aggregate instance supplies its selection at enrollment and every subsequen
 
 Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device. Standalone Aggregate storage now requires an empty version 24 database.
 
-Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1` for Node push recovery, Actor selection paging, flat command outcomes, Aggregate subscriptions and continuation settlement. Old prefixed subscription tables and their command history are incompatible. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
+Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1` for Node push recovery, Actor selection paging, flat command outcomes, Aggregate subscriptions, continuation settlement and command origins. Earlier command layouts are incompatible. Standalone Native Systems require catalog version 2. Connected Nodes retain their pending submissions. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
 
 ## 1.0.0-alpha.33
 

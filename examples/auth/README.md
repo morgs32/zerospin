@@ -14,7 +14,7 @@ pnpm nx run @zerospin/auth-example:ts
 
 1. `auth.api.signUpEmail` validates the request, looks up the normalized email and hashes the password. Verification is required, so sign-up returns no session.
 2. The transaction adapter gives Better Auth provisional user and credential rows. Better Auth queues its after-hooks and verification email. Each invocation owns its own pair of rows.
-3. The adapter encrypts the password verifier and awaits `api.getServiceApi(authV1).actors.system().registerUser(...)`. [The command](./src/registerUserV1.ts) checks the lowercased address and creates both rows in one synchronous transaction. A conflict inserting the credential rolls back the user.
+3. The adapter encrypts the password verifier and awaits `api.getServiceApi(authV1).registerUser(...)`. [The command](./src/registerUserV1.ts) checks the lowercased address and creates both rows in one synchronous transaction. A conflict inserting the credential rolls back the user.
 4. A successful `outcome` lets Better Auth run its queued hooks. For a confirmed `email-already-registered` refusal, the adapter runs Better Auth's callback once more with writes disabled. Better Auth replaces the pending hooks and returns its usual synthetic user. Other failures propagate. An unavailable reply never triggers a second submission.
 
 The race test pauses both calls after their initial reads. It checks that neither provisional user is visible, then releases both calls and checks the persisted pair, public responses, after-hook and single email. The losing callback hashes the password again. The suite checks response shape and makes no timing guarantee.
@@ -27,7 +27,7 @@ Better Auth validates the signed link, checks the password on sign-in and signs 
 
 ## Boundaries
 
-- The adapter implements only the operations these endpoints exercise. The trusted system Actor is private to the fixture. There is no public command endpoint, OAuth, password reset, general database transaction support or other plugin support.
+- The adapter implements only the operations these endpoints exercise. The `authV1` release explicitly grants `registerUser`, `verifyEmail`, `createSession` and `revokeSession` to the trusted application API used by the adapter. There is no public command endpoint, OAuth, password reset, general database transaction support or other plugin support.
 - The adapter uses Better Auth's `symmetricEncrypt` on its password hash with a per-instance random secret scoped to the user ID. Session rows contain SHA-256 digests. Raw passwords, session tokens, verification links and secrets stay outside command payloads, model operations and outcomes. Better Auth logging and telemetry are disabled. The fixture discards its keys with its database. Production would need protected keys and a rotation policy. Email and profile fields remain readable in model data.
 - The harness verifies local command outcomes and committed rows. It does not exercise hosted authentication, distributed admission, retained Chain history, replay, or browser cookie handling. The missing-reply test substitutes a failed command call and cannot determine whether a remote write committed.
 - Mail runs after commit. An after-hook can fail after both records commit and the email hook runs. A lost reply or interruption before delivery can leave a registered user without an email. The prototype supplies no durable delivery guarantee or automatic recovery.

@@ -85,7 +85,6 @@ it('preserves one ordinary Service Actor command across original recovery and re
   const admitted = await read(
     source.admitDirectCommand({
       command: {
-        kind: 'actor',
         origin: 'direct',
         actorName: 'bookingClerk',
         actorVersion: 1,
@@ -105,7 +104,7 @@ it('preserves one ordinary Service Actor command across original recovery and re
   });
   const [original] = discardedReplies;
   if (!original) expect.fail('Expected a committed original execution reply');
-  if (original.kind !== 'actor') expect.fail('Expected an Actor command');
+  if (!('claims' in original)) expect.fail('Expected an Actor command');
   expect(original.claims).toEqual(claims);
   expect(original.actorAccess).toEqual({
     _tag: 'Authorized',

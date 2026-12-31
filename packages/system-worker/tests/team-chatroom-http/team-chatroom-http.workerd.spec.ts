@@ -326,8 +326,7 @@ it('recovers a lost admission reply and routes equal invitation IDs by Team', as
       payload,
       serviceName,
       serviceVersion,
-      kind: 'system',
-      origin: 'system',
+      origin: 'direct',
     },
   });
   expect(direct.result).toMatchObject({
@@ -733,8 +732,7 @@ it('continues a committed Team copy after the foreground caller disconnects', as
   const { checking, release } = holdOwnershipRead(userId);
   // 1 — A pending attachment proves a committed send before loss of the caller.
   const command = {
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     aggregateName: teamV2.name,
     aggregateVersion: teamV2.version,
     aggregateId,
@@ -1033,7 +1031,6 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
       sessionId: 'sesn_writer',
       sessionIndex: 1,
       pushIndex: 1,
-      kind: 'actor',
       commandName: 'sendMessage',
       contractVersion: 2,
       payload: Effect.runSync(
@@ -1201,12 +1198,22 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
     success: { rows: [] },
   });
 
+  // The first membership command advanced the publisher even though the
+  // selected invitations are empty. Freeze that position during enrollment.
+  expect(
+    (await source.getRepoTableRows({ tableName: 'materializationHead' }))
+      .result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ aggregateIndex: 1 }] },
+  });
+
   // 2 — No new command drives initialization.
   await evictDurableObject(catalog);
   expect(await runDurableObjectAlarm(catalog)).toBe(true);
   await expect.poll(subscriptions, { timeout: 8_000 }).toMatchObject({
     _tag: 'Success',
-    success: { rows: [{ ...binding, enrolledAt: 0, acknowledgedIndex: 0 }] },
+    success: { rows: [{ ...binding, enrolledAt: 1, acknowledgedIndex: 1 }] },
   });
 
   // 3 — The same subscription delivers subsequent changes.

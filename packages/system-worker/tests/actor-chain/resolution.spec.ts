@@ -26,7 +26,6 @@ describe('Original Session resolution ownership', () => {
           ...actor,
           ...recipient,
           origin: 'session',
-          kind: 'actor',
           sessionId: 'sesn_web',
           sessionIndex: 2,
           id: 'cmd_one',
@@ -107,7 +106,7 @@ describe('Original Session resolution ownership', () => {
           }),
         ).toBeNull();
         const agent = {
-          kind: 'agent',
+          origin: 'scheduled',
           agentName: 'notify',
           agentVersion: 1,
         } as const;

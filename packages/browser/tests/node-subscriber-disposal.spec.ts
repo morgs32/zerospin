@@ -324,7 +324,6 @@ describe('Browser subscription delivery fences', () => {
     pushIndex: null,
     sessionId: 'sesn_owned',
     sessionIndex: 1,
-    kind: 'actor',
     commandName: 'record',
     contractVersion: 1,
     actorName: 'member',

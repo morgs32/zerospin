@@ -64,7 +64,7 @@ export const serviceChainDbConfig = makeDbConfig({
       indexes: [
         {
           name: 'commands_continuation_position',
-          columns: ['kind', 'origin', 'sourceIndex', 'operationIndex'],
+          columns: ['origin', 'sourceIndex', 'operationIndex'],
         },
         {
           name: 'commands_node',

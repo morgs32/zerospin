@@ -237,7 +237,6 @@ const incrementInput = {
   nodeIndex: null,
   pushIndex: null,
   sessionId: 'sesn_browser_host',
-  kind: 'actor',
   serviceName: serviceHostDefinition.serviceName,
   commandName: 'increment',
   contractVersion: 1,

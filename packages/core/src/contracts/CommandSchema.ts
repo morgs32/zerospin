@@ -49,7 +49,6 @@ const authenticatedName = Schema.NonEmptyString.check(
 );
 const authenticatedActor = {
   ...commandFields,
-  kind: Schema.Literal('actor'),
   actorName: authenticatedName,
   actorVersion: VersionSchema,
 };
@@ -78,57 +77,47 @@ const DirectActorCommandSchema = Schema.Struct({
   origin: Schema.Literal('direct'),
   claims: ActorFactsSchema,
 });
-const systemCommand = {
-  ...commandFields,
-  kind: Schema.Literal('system'),
-};
 const TrustedCommandSchema = Schema.Struct({
-  ...systemCommand,
-  origin: Schema.Literal('system'),
+  ...commandFields,
+  origin: Schema.Literal('direct'),
 });
 const operationPosition = {
   sourceIndex: positiveIndexSchema,
   operationIndex: ExternalOperationPositionSchema.fields.operationIndex,
 };
 const RecordedDestinationSchema = Schema.Struct({
-  ...systemCommand,
-  origin: Schema.Literal('recorded'),
+  ...commandFields,
+  origin: Schema.Literal('operation'),
   source: Schema.NonEmptyString,
   ...operationPosition,
 });
 const SelectionCommandSchema = Schema.Struct({
-  ...systemCommand,
-  origin: Schema.Literal('selection'),
+  ...commandFields,
+  origin: Schema.Literal('subscription'),
   sourceIndex: SelectionPositionSchema,
 });
 export const AgentCommandSchema = Schema.Struct({
   ...commandFields,
-  kind: Schema.Literal('agent'),
+  origin: Schema.Literal('scheduled'),
   agentName: Schema.NonEmptyString,
   agentVersion: VersionSchema,
   pushIndex: positiveIndexSchema,
 });
-export const continuationFields = {
-  kind: Schema.Literal('continuation'),
-};
 export const OperationDeclarationSchema = Schema.Struct({
   commandName: Schema.NonEmptyString,
   extension: Schema.optionalKey(Schema.Literal(true)),
   operationKey: Schema.NonEmptyString,
 });
+const continuationFields = {
+  ...commandFields,
+  origin: Schema.Literal('continuation'),
+  ...operationPosition,
+};
 const CommandContinuationSchema = Schema.Struct({
-  ...commandFields,
   ...continuationFields,
-  origin: Schema.Literal('command'),
   declaration: OperationDeclarationSchema,
-  ...operationPosition,
 });
-const ExternalContinuationSchema = Schema.Struct({
-  ...commandFields,
-  ...continuationFields,
-  origin: Schema.Literal('external'),
-  ...operationPosition,
-});
+const ExternalContinuationSchema = Schema.Struct(continuationFields);
 
 /** The Chain assigns canonical IDs and stamps the origin from the admitting path. */
 export const CommandSchema = Schema.Union([
@@ -179,7 +168,11 @@ export const EncodedAgentAggregateCommandSchema = Schema.Struct({
   ...encoded,
 });
 export const AgentAggregateSubmissionSchema = Schema.Struct(
-  Struct.omit(EncodedAgentAggregateCommandSchema.fields, ['id', 'pushIndex']),
+  Struct.omit(EncodedAgentAggregateCommandSchema.fields, [
+    'id',
+    'origin',
+    'pushIndex',
+  ]),
 );
 export const DirectSystemAggregateCommandSchema = Schema.Struct({
   ...Struct.omit(TrustedCommandSchema.fields, ['id']),
@@ -187,12 +180,12 @@ export const DirectSystemAggregateCommandSchema = Schema.Struct({
   ...encoded,
 });
 export const DirectAggregateCommandSchema = Schema.Union([
-  DirectSystemAggregateCommandSchema,
   Schema.Struct({
     ...Struct.omit(DirectActorCommandSchema.fields, ['id']),
     ...aggregateFields,
     ...encoded,
   }),
+  DirectSystemAggregateCommandSchema,
 ]);
 export const RecordedAggregateInputSchema = Schema.Struct({
   ...submitted,
@@ -222,7 +215,11 @@ export const EncodedAgentServiceCommandSchema = Schema.Struct({
   ...encoded,
 });
 export const AgentServiceSubmissionSchema = Schema.Struct(
-  Struct.omit(EncodedAgentServiceCommandSchema.fields, ['id', 'pushIndex']),
+  Struct.omit(EncodedAgentServiceCommandSchema.fields, [
+    'id',
+    'origin',
+    'pushIndex',
+  ]),
 );
 export const DirectSystemServiceCommandSchema = Schema.Struct({
   ...Struct.omit(TrustedCommandSchema.fields, ['id']),
@@ -230,12 +227,12 @@ export const DirectSystemServiceCommandSchema = Schema.Struct({
   ...encoded,
 });
 export const DirectServiceCommandSchema = Schema.Union([
-  DirectSystemServiceCommandSchema,
   Schema.Struct({
     ...Struct.omit(DirectActorCommandSchema.fields, ['id']),
     ...serviceFields,
     ...encoded,
   }),
+  DirectSystemServiceCommandSchema,
 ]);
 export const RecordedServiceInputSchema = Schema.Struct({
   ...submitted,
@@ -281,13 +278,13 @@ const admittedResults = {
 };
 export const serviceContinuationPosition = Schema.makeFilter(
   (command: typeof CommandSchema.Type & { serviceIndex: number }) =>
-    command.kind !== 'continuation' ||
+    command.origin !== 'continuation' ||
     command.sourceIndex < command.serviceIndex ||
     'A Service continuation must follow the command that emitted its operation',
 );
 export const aggregateContinuationPosition = Schema.makeFilter(
   (command: typeof CommandSchema.Type & { aggregateIndex: number }) =>
-    command.kind !== 'continuation' ||
+    command.origin !== 'continuation' ||
     command.sourceIndex < command.aggregateIndex ||
     'An Aggregate continuation must follow the command that emitted its operation',
 );

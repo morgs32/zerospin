@@ -54,8 +54,7 @@ export const verifySelectionOutcome = Effect.fn('verifySelectionOutcome')(
     }
     if (
       command.id !== id ||
-      command.kind !== 'system' ||
-      command.origin !== 'selection' ||
+      command.origin !== 'subscription' ||
       command.commandName !== selectionCommandName(binding.namespace) ||
       command.contractVersion !== contractVersion ||
       command.sourceIndex !== sourceIndex

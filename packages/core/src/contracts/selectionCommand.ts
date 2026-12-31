@@ -24,7 +24,7 @@ export function supportsAggregateInput(
   command: IAggregateCommand,
   payload: unknown,
 ) {
-  if (command.kind !== 'system' || command.origin !== 'selection') {
+  if (command.origin !== 'subscription') {
     return !isSelectionCommand(command.commandName);
   }
   if (!isSelectionPayload(payload)) return false;
@@ -52,7 +52,7 @@ export function supportsServiceInput(
   command: IServiceCommand,
   payload: unknown,
 ) {
-  if (command.kind !== 'system' || command.origin !== 'selection') {
+  if (command.origin !== 'subscription') {
     return !isSelectionCommand(command.commandName);
   }
   if (!isSelectionPayload(payload)) return false;

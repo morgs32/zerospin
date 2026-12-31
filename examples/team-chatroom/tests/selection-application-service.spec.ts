@@ -136,7 +136,6 @@ describe('Users directory history', () => {
             command: {
               serviceName: 'users',
               serviceVersion: 1,
-              kind: 'actor',
               origin: 'direct',
               actorName: 'directoryReader',
               actorVersion: 1,
@@ -252,7 +251,12 @@ describe('Users directory history', () => {
               }),
             ).toEqual({ id: 'inv_bob' });
           } else {
-            executed.push(result);
+            const {
+              operations: _operations,
+              dispositionChainHash: _hash,
+              ...admittedCommand
+            } = result;
+            executed.push(admittedCommand);
           }
         }
         expect(
@@ -506,7 +510,7 @@ describe('Users directory history', () => {
               makeTx('rejectUnexpectedTimestamps')(function* (tx) {
                 yield* view.applyEvaluatedCommand({
                   tx,
-                  command: { ...command, origin: 'system' },
+                  command: { ...command, origin: 'direct' },
                 });
               })(agent),
             );

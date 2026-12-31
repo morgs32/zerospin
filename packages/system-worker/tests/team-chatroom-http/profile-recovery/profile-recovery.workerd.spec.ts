@@ -88,8 +88,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
   // 2 — Earlier writes belong to neither Organization and must leave both tips at zero.
   const save = {
     ...users,
-    kind: 'system',
-    origin: 'system',
+    origin: 'direct',
     commandName: 'saveProfile',
     contractVersion: 1,
   } as const;

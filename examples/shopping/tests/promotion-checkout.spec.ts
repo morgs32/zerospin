@@ -73,7 +73,6 @@ const reservePromotion = {
 
 const marketplaceShopper = {
   ...marketplace,
-  kind: 'actor',
   origin: 'session',
   actorName: 'shopper',
   actorVersion: 1,

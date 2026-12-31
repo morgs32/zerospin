@@ -47,7 +47,6 @@ export const prepareAggregateSessionCommand = Effect.fn(
       aggregateId: initialized.aggregateId,
       aggregateName: initialized.sessionDefinition.aggregateName,
       aggregateVersion: initialized.sessionDefinition.aggregateVersion,
-      kind: 'actor',
       actorName: initialized.sessionDefinition.actorName,
       actorVersion: initialized.sessionDefinition.actorVersion,
       claims: initialized.encodedClaims,

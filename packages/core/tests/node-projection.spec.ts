@@ -131,7 +131,6 @@ const serviceSession = {
 const original = {
   ...actor,
   sessionId: 'sesn_publication',
-  kind: 'actor',
   commandName: 'increment',
   contractVersion: 1,
   id: null,

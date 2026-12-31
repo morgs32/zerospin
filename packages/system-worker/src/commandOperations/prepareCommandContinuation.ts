@@ -166,7 +166,6 @@ export const prepareCommandContinuation = Effect.fn(
     declaration: binding.declaration,
     sourceIndex: delivery.sourceIndex,
     operationIndex: delivery.operationIndex,
-    kind: 'continuation' as const,
-    origin: 'command' as const,
+    origin: 'continuation' as const,
   };
 });

@@ -8,7 +8,6 @@ export const inviteeAccess = {
 
 export function inviteeSession(aggregateId: string, userId: string) {
   return {
-    kind: 'actor',
     origin: 'session',
     actorName: 'invitee',
     actorVersion: 1,

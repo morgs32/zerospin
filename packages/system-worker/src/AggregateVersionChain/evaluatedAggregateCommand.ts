@@ -53,7 +53,7 @@ export const EvaluatedAggregateCommandSchema =
     aggregateContinuationPosition,
     Schema.makeFilter(
       command =>
-        command.kind !== 'continuation' ||
+        command.origin !== 'continuation' ||
         command.operations.every(
           operation =>
             operation.operationName !== 'command' &&
@@ -79,8 +79,7 @@ export function originalSessionPush(
   command: IEvaluatedAggregateCommand,
   aggregateVersion: number,
 ) {
-  return command.kind === 'actor' &&
-    command.origin === 'session' &&
+  return command.origin === 'session' &&
     command.aggregateVersion === aggregateVersion
     ? command
     : null;

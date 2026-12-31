@@ -137,8 +137,7 @@ test('retries the offline Team original through the Gateway after a live selecti
     expect(following).toBeNull();
     expect(history).toMatchObject([
       {
-        kind: 'system',
-        origin: 'system',
+        origin: 'direct',
         operations: [{ resourceId: 'msg_welcome' }],
       },
       {

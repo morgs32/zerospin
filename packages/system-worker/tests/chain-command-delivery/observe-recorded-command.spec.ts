@@ -250,7 +250,10 @@ describe('Recorded Service command acknowledgements', () => {
       changed: { contractVersion: 2 },
       code: 'command-delivery-result-conflict',
     },
-    { changed: { kind: 'external' }, code: 'command-delivery-outcome-invalid' },
+    {
+      changed: { origin: 'continuation' },
+      code: 'command-delivery-outcome-invalid',
+    },
     {
       changed: { origin: 'session' },
       code: 'command-delivery-outcome-invalid',
@@ -292,9 +295,7 @@ describe('Recorded Service command acknowledgements', () => {
             id: assignment.id,
             serviceIndex: assignment.destinationIndex,
             ...delivery.delivery.command.command,
-            kind: 'system',
-            origin: 'recorded',
-
+            origin: 'operation',
             operations: [],
             dispositionChainHash: '0'.repeat(64),
             source: '["shop","checkout"]',
@@ -356,9 +357,7 @@ describe('Recorded Service command acknowledgements', () => {
           id: assignment.id,
           aggregateIndex: assignment.destinationIndex,
           ...recorded.command,
-          kind: 'system',
-          origin: 'recorded',
-
+          origin: 'operation',
           operations: [],
           dispositionChainHash: '0'.repeat(64),
           source: '["shop","checkout"]',

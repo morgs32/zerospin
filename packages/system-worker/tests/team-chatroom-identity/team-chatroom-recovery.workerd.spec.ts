@@ -84,8 +84,7 @@ it('rechecks interrupted V2 originals but preserves committed and historical sen
           command: {
             ...address,
             id: 'cmd_join',
-            kind: 'system',
-            origin: 'system',
+            origin: 'direct',
             commandName: 'addTeamMember',
             contractVersion: 1,
             aggregateIndex: 1,
@@ -97,7 +96,6 @@ it('rechecks interrupted V2 originals but preserves committed and historical sen
         const command = {
           ...address,
           id: 'cmd_interrupted',
-          kind: 'actor',
           origin: 'direct',
           actorName: 'member',
           actorVersion: 2,

@@ -181,7 +181,6 @@ const admitPush = Effect.fn('ServiceActorChain.admitPush')(function* ({
   command: typeof ServiceNodePushSchema.Type;
 }) {
   if (
-    command.kind !== 'actor' ||
     command.nodeId !== state.nodeId ||
     command.actorName !== sourceKey.actorName ||
     command.actorVersion !== sourceKey.actorVersion ||

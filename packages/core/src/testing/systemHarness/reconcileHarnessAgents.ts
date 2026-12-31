@@ -150,7 +150,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
               };
               const input = {
                 ...scheduled,
-                kind: 'agent' as const,
+                origin: 'scheduled' as const,
                 agentName: agent.agentName,
                 agentVersion: agent.agentVersion,
                 pushIndex: Math.max(progress.enqueued, progress.admitted) + 1,

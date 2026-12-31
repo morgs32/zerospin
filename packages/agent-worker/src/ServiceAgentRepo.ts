@@ -169,7 +169,6 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
           const command = {
             ...Struct.omit(delivery, ['pushIndex']),
             serviceName: this.key.serviceName,
-            kind: 'agent' as const,
             agentName: this.key.agentName,
           };
           const chain = yield* getChain({
