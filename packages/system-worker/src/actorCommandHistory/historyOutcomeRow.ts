@@ -43,8 +43,9 @@ export function restoreHistoryOutcomeRow<
     result,
     finalizedAt,
   });
-  if (outcome === null)
+  if (outcome === null) {
     throw makeZerospinError('actor-command-outcome-missing');
+  }
   return {
     ...fields,
     command: {

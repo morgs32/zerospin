@@ -2298,13 +2298,14 @@ it('resolves a definitive Shopping reservation admission refusal before placemen
     const reservation = operations.find(
       ({ operationIndex }) => operationIndex === 1,
     );
-    if (reservation)
+    if (reservation) {
       expect(reservation).toMatchObject({
         admissionRefused: 1,
         disposition: null,
         result: null,
         finalizedAt: null,
       });
+    }
     expect(operations.at(-1)).toMatchObject({
       aggregateIndex: 3,
       operationIndex: 2,
