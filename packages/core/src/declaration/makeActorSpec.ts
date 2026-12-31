@@ -17,6 +17,14 @@ export function makeActorSpec(
   return {
     name: actor.name,
     version: actor.version,
+    ...(actor.ownerWide
+      ? {
+          ownerWide: {
+            identityShape: encodeShape(actor.ownerWide.identityShape),
+            identity: actor.ownerWide.identity,
+          },
+        }
+      : {}),
     ...(actor.subscribable ? { subscribable: true } : {}),
     ...(actor.accessSchema
       ? {

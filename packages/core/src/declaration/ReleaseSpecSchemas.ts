@@ -1,4 +1,9 @@
-import { encodedShapeSchema } from '@zerospin/shapes';
+import {
+  encodedShapeSchema,
+  makeShapeCodecs,
+  PrimitiveKind,
+  type IEncodedShape,
+} from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
@@ -50,6 +55,12 @@ export const ActorSpecSchema = Schema.Struct({
   name: Schema.String,
   subscribable: Schema.optionalKey(Schema.Literal(true)),
   version: VersionSchema,
+  ownerWide: Schema.optionalKey(
+    Schema.Struct({
+      identityShape: encodedShapeSchema.check(Schema.isMinProperties(1)),
+      identity: Schema.JsonObject.check(Schema.isMinProperties(1)),
+    }),
+  ),
   authentication: Schema.optionalKey(
     Schema.Struct({
       identity: encodedShapeSchema.check(Schema.isMinProperties(1)),
@@ -179,6 +190,36 @@ function validSelectionInputs(
   );
 }
 
+function matchesOwnerWideIdentity(
+  shape: IEncodedShape,
+  identity: Schema.JsonObject,
+) {
+  if (
+    Object.values(shape).some(
+      field => field.nullable || 'defaultValue' in field,
+    )
+  )
+    return false;
+  // Catalog shapes retain the portable scalar descriptors. The authored
+  // constructor also checks a JSON field's application-specific schema.
+  const portableShape = mapValues(shape, field => {
+    if (field.kind === PrimitiveKind.Date) {
+      return { kind: field.kind, nullable: field.nullable };
+    }
+    if (field.kind === PrimitiveKind.Json)
+      return { ...field, schema: Schema.Json };
+    return field;
+  });
+  return (
+    Schema.decodeUnknownOption(
+      makeShapeCodecs(portableShape).portableCompleteCodec,
+      {
+        onExcessProperty: 'error',
+      },
+    )(identity)._tag === 'Some'
+  );
+}
+
 /** Both registration and an independently deployed release must prove the same Actor facts. */
 export function checkActorSpec(
   actor: IActorSpec,
@@ -281,6 +322,27 @@ export function checkActorSpec(
     )
   ) {
     return 'Invalid Actor selection';
+  }
+  if (actor.ownerWide) {
+    if (
+      actor.authentication ||
+      actor.session ||
+      actor.authorize ||
+      actor.accessSchema ||
+      actor.identityBindings ||
+      actor.subscribable ||
+      actor.exposedModels ||
+      Object.keys(all).length ||
+      actor.guards.length ||
+      Object.keys(actor.selections).length ||
+      !matchesOwnerWideIdentity(
+        actor.ownerWide.identityShape,
+        actor.ownerWide.identity,
+      )
+    ) {
+      return 'Invalid owner-wide Actor declaration';
+    }
+    return true;
   }
   if (background) return true;
   if (!actor.authentication) return 'Actor requires authentication';

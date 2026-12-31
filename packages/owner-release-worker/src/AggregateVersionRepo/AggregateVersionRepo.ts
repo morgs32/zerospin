@@ -62,6 +62,7 @@ import {
 import {
   getAggregateVersionChain,
   getLocalAggregateVersionChain,
+  getLocalAggregateActorVersionRepo,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
@@ -87,6 +88,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
+import { makeOwnerWideActivation } from '../makeOwnerWideActivation.js';
 import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
 import { runSessionRead } from '../runSessionRead.js';
@@ -177,6 +179,21 @@ export class AggregateVersionRepo
     }>
 {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #armOwnerWideActivation = makeOwnerWideActivation({
+    storage: this.ctx.storage,
+    recovery: this.recoveryRegistry,
+    actors: () => this.#getRelease().actors,
+    start: actor =>
+      getLocalAggregateActorVersionRepo({
+        key: { ...this.key, ...actor },
+      }).pipe(
+        Effect.flatMap(repo =>
+          Effect.promise(() => repo.startOwnerWideActivation()),
+        ),
+        Effect.flatMap(readRpcEnvelope),
+      ),
+  });
 
   readonly #invocations = makeInvocationRunner({
     activate: this.activate,
@@ -433,6 +450,7 @@ export class AggregateVersionRepo
         );
       }
       yield* catchupMaterialization({ repo: this, key: this.key });
+      yield* this.#armOwnerWideActivation;
     }).pipe(Effect.scoped);
   }
 

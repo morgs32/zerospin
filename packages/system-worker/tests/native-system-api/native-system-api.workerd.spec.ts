@@ -65,6 +65,10 @@ import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystem
 import { getSystemSpec } from '../../src/getSystemSpec/getSystemSpec.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { callActorRelease } from '../../src/ownerOperations/callActorRelease.ts';
+import {
+  getAggregateVersionChain,
+  getServiceVersionChain,
+} from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
@@ -278,6 +282,204 @@ async function initializeApi() {
   await Effect.runPromise(api.initialize());
   return api;
 }
+
+systemTest(
+  'starts owner-wide Actors before login and follows one ordered feed per owner',
+  async () => {
+    const api = await initializeApi();
+    const systemId = getInstanceSystemId();
+    const service = await Effect.runPromise(
+      getServiceVersionChain({ key: { systemId, ...reservations } }),
+    );
+    const tableName = 'actorVersionRepoFanoutSubscribers';
+    const identityKey = JSON.stringify({ role: 'observer' });
+    const serviceSubscriber = { actorName: 'reservationObserver', identityKey };
+    await expect
+      .poll(() => service.getRepoTableRows({ tableName }), { timeout: 8000 })
+      .toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: {
+            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 0 }],
+          },
+        },
+      });
+
+    const aggregateRelease = system.aggregates.account.releases[1];
+    for (const [aggregateId, count] of [
+      ['actor-alpha', 2],
+      ['actor-beta', 1],
+    ] as const) {
+      const first = await Effect.runPromise(
+        api.executeSystemAggregateCommand(aggregateRelease, {
+          aggregateId,
+          contractName: 'changeAggregateReservation',
+          payload: {
+            action: 'create',
+            reservationId: 'arv_owner_initial',
+            expiresAt: 0,
+          },
+        }),
+      );
+      expect(first._tag).toBe('Success');
+      const history = await Effect.runPromise(
+        getAggregateVersionChain({
+          key: { systemId, ...account, aggregateId },
+        }),
+      );
+      const aggregateIdentityKey = JSON.stringify({
+        role: 'observer',
+        since: '2026-12-30T00:00:00.000Z',
+      });
+      await expect
+        .poll(() => history.getRepoTableRows({ tableName }), { timeout: 8000 })
+        .toMatchObject({
+          result: {
+            _tag: 'Success',
+            success: {
+              rows: [
+                {
+                  actorName: 'accountObserver',
+                  identityKey: aggregateIdentityKey,
+                  acknowledgedAggregateIndex: 1,
+                },
+              ],
+            },
+          },
+        });
+      for (let index = 1; index <= count; index++) {
+        const outcome = await Effect.runPromise(
+          api.executeSystemAggregateCommand(aggregateRelease, {
+            aggregateId,
+            contractName: 'changeAggregateReservation',
+            payload: {
+              action: 'create',
+              reservationId: 'arv_owner_' + index,
+              expiresAt: index,
+            },
+          }),
+        );
+        expect(outcome._tag).toBe('Success');
+      }
+      await expect
+        .poll(() => history.getRepoTableRows({ tableName }), { timeout: 8000 })
+        .toMatchObject({
+          result: {
+            _tag: 'Success',
+            success: {
+              rows: [
+                {
+                  actorName: 'accountObserver',
+                  identityKey: aggregateIdentityKey,
+                  acknowledgedAggregateIndex: count + 1,
+                },
+              ],
+            },
+          },
+        });
+    }
+
+    for (let index = 1; index <= 2; index++) {
+      expect(
+        (
+          await serviceChain().executeDirectCommand({
+            command: {
+              ...reservations,
+              kind: 'system',
+              origin: 'system',
+              commandName: 'createReservation',
+              contractVersion: 1,
+              payload: JSON.stringify({
+                reservationId: 'rsv_owner_' + index,
+                expiresAt: index,
+              }),
+            },
+          })
+        ).result,
+      ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    }
+    await expect
+      .poll(() => service.getRepoTableRows({ tableName }), { timeout: 8000 })
+      .toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: {
+            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 2 }],
+          },
+        },
+      });
+  },
+  30000,
+);
+
+serviceTest(
+  'retries a lost owner-wide activation acknowledgement without duplicating the feed',
+  async () => {
+    const start = ServiceActorVersionRepo.prototype.startOwnerWideActivation;
+    let dropped = false;
+    using starts = vi
+      .spyOn(ServiceActorVersionRepo.prototype, 'startOwnerWideActivation')
+      .mockImplementation(async function (this: ServiceActorVersionRepo) {
+        const reply = await start.call(this);
+        if (!dropped && reply.result._tag === 'Success') {
+          dropped = true;
+          return Effect.runPromise(
+            makeWorkerRpcEnvelope(
+              Effect.fail(
+                makeZerospinError('fixture-owner-wide-acknowledgement-lost'),
+              ),
+            ),
+          );
+        }
+        return reply;
+      });
+    const key = { systemId: getInstanceSystemId(), ...reservations };
+    const owner = Effect.runSync(ServiceVersionRepo.getRepo({ key }));
+    await owner.awaitStartup();
+    await expect
+      .poll(() => starts.mock.calls.length, { timeout: 8000 })
+      .toBe(2);
+    expect(dropped).toBe(true);
+    const marker =
+      'owner-wide-actor:reservationObserver@1:' +
+      JSON.stringify({ role: 'observer' });
+    await expect
+      .poll(() =>
+        runInDurableObject(owner, (_instance, state) =>
+          state.storage.kv.get(marker),
+        ),
+      )
+      .toBe(true);
+    await evictDurableObject(owner);
+    await owner.awaitStartup();
+    await runDurableObjectAlarm(owner);
+    expect(starts).toHaveBeenCalledTimes(2);
+    const chain = await Effect.runPromise(getServiceVersionChain({ key }));
+    await expect
+      .poll(
+        () =>
+          chain.getRepoTableRows({
+            tableName: 'actorVersionRepoFanoutSubscribers',
+          }),
+        { timeout: 8000 },
+      )
+      .toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: {
+            rows: [
+              {
+                actorName: 'reservationObserver',
+                identityKey: JSON.stringify({ role: 'observer' }),
+                acknowledgedServiceIndex: 0,
+              },
+            ],
+          },
+        },
+      });
+  },
+  20000,
+);
 
 describeSystem?.('Organization access to Mailbox', () => {
   const mailboxKey = {
@@ -2971,7 +3173,11 @@ aggregateTest(
       },
     });
     expect(reads).toHaveBeenCalledTimes(1);
-    expect(startup).not.toHaveBeenCalled();
+    expect(startup.mock.contexts).not.toContainEqual(
+      expect.objectContaining({
+        key: expect.objectContaining({ actorName: 'viewer' }),
+      }),
+    );
     const page = await session.getBrowserCommands({
       args: [{ aggregateVersion: 2, afterAggregateIndex: 0 }],
       traceContext: null,
@@ -3230,7 +3436,11 @@ serviceTest(
       },
     });
     expect(reads).toHaveBeenCalledTimes(1);
-    expect(startup).not.toHaveBeenCalled();
+    expect(startup.mock.contexts).not.toContainEqual(
+      expect.objectContaining({
+        key: expect.objectContaining({ actorName: 'operator' }),
+      }),
+    );
     const spans = batches.flatMap(batch => batch.spans);
     expect(spans).toContainEqual(
       expect.objectContaining({ name: 'ServiceApi.admit', status: 'ok' }),

@@ -7,6 +7,7 @@ import { changeAggregateReservationV1 } from '../declarations/contracts/aggregat
 import { expireAggregateReservationV1 } from '../declarations/contracts/aggregate/expireAggregateReservationV1.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 
+import { accountObserverV1 } from './accountObserverV1.ts';
 import { countReservationsV1 } from './countReservationsV1.ts';
 import { holderV1 } from './holderV1.ts';
 import { requestCountV1 } from './requestCountV1.ts';
@@ -37,6 +38,7 @@ export const accountV1 = makeAggregate({
     },
   },
   actors: {
+    accountObserver: accountObserverV1,
     viewer: viewerV1,
     holder: holderV1,
   },
