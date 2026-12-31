@@ -16,6 +16,7 @@ import {
   authorizeActor,
   requireUnexpired,
 } from '../../actor/authorizeActor.ts';
+import { AdapterRefused } from '../../contracts/AdapterRefused.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import { applyAdmittedSubscriptionTx } from '../../contracts/applyAdmittedSubscriptionTx.ts';
 import {
@@ -28,7 +29,6 @@ import type {
   EncodedServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
 import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
-import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import { encodePayload } from '../../contracts/encodePayload.ts';
 import { buildExternalContinuation } from '../../contracts/externalExecution/buildExternalContinuation.ts';
 import type { IExternalOutcome } from '../../contracts/ExternalOutcomeSchema.ts';
@@ -202,7 +202,7 @@ export function makeHarnessExecutor(props: {
         admitted: history[cursor]!,
       }).pipe(
         Effect.mapError(error =>
-          error === DownAdapterRefused
+          error === AdapterRefused
             ? makeZerospinError('contract-down-adapter-refused')
             : error,
         ),
@@ -523,7 +523,7 @@ export function makeHarnessExecutor(props: {
           command: encoded,
         }).pipe(
           Effect.mapError(error =>
-            error === DownAdapterRefused
+            error === AdapterRefused
               ? makeZerospinError('contract-down-adapter-refused')
               : error,
           ),

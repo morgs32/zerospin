@@ -5,10 +5,10 @@ import {
 } from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { AdmittedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import {
   isAggregateContract,
@@ -179,7 +179,7 @@ export const prepareAggregateReplayInput = Effect.fn(
     } satisfies IPreparedAggregateReplayPayload;
   },
   Effect.catchIf(
-    failure => failure === DownAdapterRefused,
+    failure => failure === AdapterRefused,
     () => Effect.succeed({ _tag: 'Refused' } as const),
   ),
 );

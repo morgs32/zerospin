@@ -8,9 +8,9 @@ import {
   isAuthenticatedActorCommand,
   resolveActorAdmission,
 } from '../../actor/resolveActorAdmission.ts';
+import { AdapterRefused } from '../../contracts/AdapterRefused.ts';
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
 import { checkActorWrites } from '../../contracts/checkActorWrites.ts';
-import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import {
   evaluatePreparedContract,
   isAggregateContract,
@@ -260,7 +260,7 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
     Effect.Success<
       ReturnType<typeof evaluateAggregate | typeof evaluateService>
     >,
-    IContractFailure | typeof DownAdapterRefused,
+    IContractFailure | typeof AdapterRefused,
     unknown
   > {
     if (store.kind === 'aggregate' && 'aggregateName' in command) {
@@ -272,7 +272,7 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
     return yield* makeZerospinError('contract-family-mismatch');
   }).pipe(
     Effect.mapError(failure =>
-      failure === DownAdapterRefused
+      failure === AdapterRefused
         ? makeZerospinError('contract-down-adapter-refused')
         : failure,
     ),

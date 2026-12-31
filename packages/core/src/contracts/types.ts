@@ -17,6 +17,7 @@ import type {
   IModel,
 } from '../models/types.ts';
 
+import type { AdapterRefused } from './AdapterRefused.ts';
 import type { IAgentResource } from './agentContract.ts';
 import type { AggregateContractRelease } from './AggregateContractRelease.ts';
 import type { IAggregateExternalOperation } from './aggregateExternalOperation.ts';
@@ -38,7 +39,6 @@ import type {
 import type { ContractSpecSchema } from './ContractSpecSchema.ts';
 import type { ICreateOperation } from './createOperation.ts';
 import type { IDeleteOperation } from './deleteOperation.ts';
-import type { DownAdapterRefused } from './DownAdapterRefused.ts';
 import type { IExternalContractDefinition } from './externalContract.ts';
 import type { IFailureJson, IFailures, IFailureType } from './failures.ts';
 import type { IContractReadDb } from './make/makeContractReadDb.ts';
@@ -389,7 +389,7 @@ export interface IContractRelease<
         result: RESULT;
       }>,
       | IFrameworkError
-      | (undefined extends AGENT_RESOURCE ? typeof DownAdapterRefused : never)
+      | (undefined extends AGENT_RESOURCE ? typeof AdapterRefused : never)
       | Extract<IFailureType<FAILURE>, { scope: 'contract' }>
       | Effect.Error<PROGRAM>,
       IProgramServices<PROGRAM> | GUARD_REQUIREMENTS

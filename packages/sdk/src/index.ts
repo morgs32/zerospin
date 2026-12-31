@@ -23,7 +23,7 @@ export type {
 
 export { validateAggregateSessionCommand } from '@zerospin/core/aggregateSession/validateAggregateSessionCommand';
 export { validateServiceSessionCommand } from '@zerospin/core/serviceSession/validateServiceSessionCommand';
-export { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+export { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 export { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 export { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 export {

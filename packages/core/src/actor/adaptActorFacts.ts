@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema';
 import type * as SchemaAST from 'effect/SchemaAST';
 import { cloneDeep, isPlainObject } from 'es-toolkit';
 
-import { DownAdapterRefused } from '../contracts/DownAdapterRefused.ts';
+import { AdapterRefused } from '../contracts/AdapterRefused.ts';
 import type { IContractRelease } from '../contracts/types.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { directActorFacts } from '../identity/actorClaimsSchema.ts';
@@ -200,8 +200,8 @@ const adaptFactRecord = Effect.fn('adaptActorFactRecord')(function* (props: {
         catch: () => makeZerospinError('actor-facts-adapter-failed'),
       })
     : input;
-  if (!upward && output === DownAdapterRefused) {
-    return yield* Effect.fail(DownAdapterRefused);
+  if (!upward && output === AdapterRefused) {
+    return yield* Effect.fail(AdapterRefused);
   }
   return yield* decodeFactRecord({
     fields,

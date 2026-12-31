@@ -1,7 +1,7 @@
 import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { Unrecorded } from '@zerospin/core/actor/Unrecorded';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -53,13 +53,13 @@ export const checkoutRecorderV2 = upgradeActor({
       entitlement,
       note,
     }):
-      | typeof DownAdapterRefused
+      | typeof AdapterRefused
       | {
           canRecord: boolean | typeof Unrecorded;
           note: null | typeof Unrecorded;
         } =>
       entitlement === 'modern-only'
-        ? DownAdapterRefused
+        ? AdapterRefused
         : {
             canRecord:
               entitlement === Unrecorded

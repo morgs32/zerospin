@@ -1,5 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { visibleModels } from '@zerospin/core/models/selectionModels';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -122,7 +122,7 @@ export const initializeAggregatePredecessor = Effect.fn(
     }
   },
   Effect.mapError(error =>
-    error === DownAdapterRefused
+    error === AdapterRefused
       ? makeZerospinError('aggregate-predecessor-initialization-refused')
       : error,
   ),

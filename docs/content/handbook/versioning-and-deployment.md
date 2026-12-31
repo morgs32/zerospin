@@ -217,9 +217,9 @@ release that previously selected contract 1 automatically.
    Older registered releases also consume newer admitted commands. When an
    older release continues supporting an evolved contract, provide the required
    reverse adapters, including explicit identity adapters when the payload is
-   unchanged. If a valid newer input cannot be represented by the older
-   contract, the ordinary contract’s `down` adapter can return
-   `DownAdapterRefused` from the SDK. After validating the
+   unchanged. If valid input cannot be represented by the receiving version,
+   an ordinary contract’s `up` or `down` adapter can return `AdapterRefused`
+   from the SDK. After validating the
    source command, replay records the executing release's unsupported outcome
    and advances. Missing adapters, unexpected failures and invalid output
    still stop replay. A new contract absent from that release also records a

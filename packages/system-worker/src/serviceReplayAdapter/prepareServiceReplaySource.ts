@@ -2,10 +2,10 @@ import {
   DownFactsSchema,
   prepareDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { AdmittedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
 import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
@@ -129,7 +129,7 @@ export function prepareServiceReplaySource(
     );
     if (downFacts._tag === 'Failure') {
       if (
-        downFacts.failure === DownAdapterRefused &&
+        downFacts.failure === AdapterRefused &&
         receivingActorVersion !== null
       ) {
         return {
@@ -156,7 +156,7 @@ export function prepareServiceReplaySource(
     } satisfies IPreparedServiceReplayInput;
   }).pipe(
     Effect.catchIf(
-      failure => failure === DownAdapterRefused,
+      failure => failure === AdapterRefused,
       () => Effect.succeed({ _tag: 'Unsupported' } as const),
     ),
   );

@@ -1,4 +1,4 @@
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
@@ -437,7 +437,7 @@ const original = {
   row: { ...newer, serviceVersion: 1, outcome: null },
 } as const;
 const replay = { mode: 'replay', retainedCommand: null, row: newer } as const;
-const refused = Effect.succeed<typeof DownAdapterRefused>(DownAdapterRefused);
+const refused = Effect.succeed<typeof AdapterRefused>(AdapterRefused);
 const failures = [
   [
     'missing',

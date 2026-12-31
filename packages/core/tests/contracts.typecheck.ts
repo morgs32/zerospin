@@ -16,11 +16,11 @@ import type {
   IAggregateCommandSession,
   IAggregateSession,
 } from '@zerospin/core/aggregateSession/types';
+import type { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import type { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import type { IInferContractCommands } from '@zerospin/core/contracts/InferCommands';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
@@ -1713,7 +1713,7 @@ export function agentContractExamples(preferAgent: boolean) {
     Equals<
       Extract<
         Effect.Error<ReturnType<typeof upgraded.evaluate>>,
-        typeof DownAdapterRefused
+        typeof AdapterRefused
       >,
       never
     >

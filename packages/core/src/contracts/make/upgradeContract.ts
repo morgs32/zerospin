@@ -8,6 +8,7 @@ import type {
   IPatched,
 } from '../../declaration/patchRecord.ts';
 import type { IInferCommandPayload } from '../../models/types.ts';
+import type { AdapterRefused } from '../AdapterRefused.ts';
 import type {
   IAgentContractBehavior,
   IAgentContractInput,
@@ -15,7 +16,6 @@ import type {
   IAgentResource,
 } from '../agentContract.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
-import type { DownAdapterRefused } from '../DownAdapterRefused.ts';
 import type { IFailures } from '../failures.ts';
 import type {
   IAggregateOperationDefinitions,
@@ -174,14 +174,15 @@ export function upgradeContract<
       history: IPayloadHistory | undefined;
       payload: IContractInput<C['payload']>['payload'];
     }) => Effect.Effect<
-      IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>,
+      | IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>
+      | typeof AdapterRefused,
       IAnyError
     >;
     down?: (props: {
       history: IPayloadHistory | undefined;
       payload: IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>;
     }) => Effect.Effect<
-      IContractInput<C['payload']>['payload'] | typeof DownAdapterRefused,
+      IContractInput<C['payload']>['payload'] | typeof AdapterRefused,
       IAnyError
     >;
     result?: RESULT_SCHEMA;

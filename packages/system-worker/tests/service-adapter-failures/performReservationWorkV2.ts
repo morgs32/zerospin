@@ -1,4 +1,4 @@
-import type { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import type { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import type { IContractInput } from '@zerospin/core/contracts/types';
 import type { IAnyError } from '@zerospin/error';
@@ -12,7 +12,7 @@ type IWorkPayload = IContractInput<
 export const workAdapter = {
   down: (
     payload: IWorkPayload,
-  ): Effect.Effect<IWorkPayload | typeof DownAdapterRefused, IAnyError> =>
+  ): Effect.Effect<IWorkPayload | typeof AdapterRefused, IAnyError> =>
     Effect.succeed(payload),
 };
 

@@ -5,8 +5,8 @@ import { mapValues } from 'es-toolkit';
 import type { Sum } from 'type-fest';
 
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
+import type { AdapterRefused } from '../contracts/AdapterRefused.ts';
 import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
-import type { DownAdapterRefused } from '../contracts/DownAdapterRefused.ts';
 import {
   assertInheritedGuardInputs,
   type IGuardAccessFields,
@@ -226,7 +226,7 @@ export function upgradeActor<
       down?: IFactAdapters<
         IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>, NoInfer<ACCESS>>,
         IPreviousFacts<ACTOR>,
-        typeof DownAdapterRefused
+        typeof AdapterRefused
       >;
       authentication?: IAuthentication<
         IAddress<ACTOR['kind']>,

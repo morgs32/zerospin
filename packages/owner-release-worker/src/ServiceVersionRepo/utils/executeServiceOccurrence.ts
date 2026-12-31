@@ -1,7 +1,7 @@
 import { UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { checkActorWrites } from '@zerospin/core/contracts/checkActorWrites';
 import { commandRefusalCodes } from '@zerospin/core/contracts/commandRefusalCodes';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeBusinessFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
@@ -162,7 +162,7 @@ export const executeServiceOccurrence = makeFn(
           : undefined;
   if (failure === undefined) return yield* Effect.failCause(exit.cause);
   // Source provenance and input were checked before a local support refusal.
-  if (failure === DownAdapterRefused) {
+  if (failure === AdapterRefused) {
     if (mode !== 'replay' || executionContract !== undefined) {
       return yield* makeZerospinError('contract-down-adapter-refused');
     }

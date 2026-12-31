@@ -1,6 +1,6 @@
 import { Unrecorded } from '@zerospin/core/actor/Unrecorded';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -23,6 +23,6 @@ export const bookingClerkV3 = upgradeActor({
   up: { access: ({ station }) => ({ station, note: Unrecorded }) },
   down: {
     access: ({ station }) =>
-      station === 'remote' ? DownAdapterRefused : { station },
+      station === 'remote' ? AdapterRefused : { station },
   },
 });

@@ -16,9 +16,9 @@ import {
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeActorSpec } from '@zerospin/core/declaration/makeActorSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
@@ -1631,7 +1631,7 @@ describe('historical Actor facts', () => {
       Effect.gen(function* () {
         const refuse = upgradeActor({
           from: member,
-          down: { access: (): typeof DownAdapterRefused => DownAdapterRefused },
+          down: { access: (): typeof AdapterRefused => AdapterRefused },
         });
         const refusal = yield* Effect.exit(
           prepareDownFacts({
@@ -1643,7 +1643,7 @@ describe('historical Actor facts', () => {
         );
         expect(refusal).toMatchObject({
           _tag: 'Failure',
-          cause: { reasons: [{ _tag: 'Fail', error: DownAdapterRefused }] },
+          cause: { reasons: [{ _tag: 'Fail', error: AdapterRefused }] },
         });
 
         for (const { code, up } of [

@@ -52,8 +52,9 @@ changing `system.ts`.
    protected value from the original verified facts, use an ordinary payload
    adapter with `{ payload, history }`. Actor adapters evolve identity and
    claims together. A mismatch between the adapted binding and identity stops replay.
-   `down` remains explicit when reverse adaptation is needed. An ordinary `down` can return `DownAdapterRefused` from the SDK for
-   valid input the older contract cannot represent. After validating the source
+   `down` remains explicit when reverse adaptation is needed. An ordinary `up`
+   or `down` can return `AdapterRefused` from the SDK for valid input the
+   receiving contract cannot represent. After validating the source
    command, replay records a release-local unsupported outcome and advances.
    Missing adapters, callback failures, and invalid results still stop replay.
    Adapters belong to their version edge and are not inherited. When an upgrade replaces a declared read model, update any inherited guard or

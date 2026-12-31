@@ -1,6 +1,6 @@
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
@@ -2741,7 +2741,7 @@ for (const [name, adapter, code] of [
   [
     'refused',
     {
-      down: () => Effect.succeed<typeof DownAdapterRefused>(DownAdapterRefused),
+      down: () => Effect.succeed<typeof AdapterRefused>(AdapterRefused),
     },
     'contract-down-adapter-refused',
   ],

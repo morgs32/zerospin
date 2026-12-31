@@ -11,7 +11,7 @@ import { mapValues } from 'es-toolkit';
 
 import { runAuthoredCallback } from '../../../execution/runAuthoredCallback.ts';
 import type { IInferCommandPayload } from '../../../models/types.ts';
-import { DownAdapterRefused } from '../../DownAdapterRefused.ts';
+import { AdapterRefused } from '../../AdapterRefused.ts';
 import type { IPayloadHistory } from '../../payloadHistory.ts';
 import type { IContractRelease } from '../../types.ts';
 
@@ -35,7 +35,7 @@ export function adaptPayload<
   IShape extends NonNullable<CONTRACT['__payloads']>[TO]
     ? any
     : IInferCommandPayload<NonNullable<CONTRACT['__payloads']>[TO]>,
-  | typeof DownAdapterRefused
+  | typeof AdapterRefused
   | IZerospinError<
       | 'contract-payload-version-unsupported'
       | 'validate-command-payload-failed'
@@ -53,7 +53,7 @@ export function adaptPayload(
     payload: unknown;
     history?: IPayloadHistory | undefined;
   },
-): Effect.Effect<unknown, typeof DownAdapterRefused | IZerospinError>;
+): Effect.Effect<unknown, typeof AdapterRefused | IZerospinError>;
 export function adaptPayload(
   contract: IContractRelease,
   props: {
@@ -151,8 +151,8 @@ export function adaptPayload(
         program: Effect.suspend(() => adapter({ payload: adapted, history })),
         code: 'contract-payload-adapter-failed',
       });
-      if (!upward && result === DownAdapterRefused) {
-        return yield* Effect.fail(DownAdapterRefused);
+      if (result === AdapterRefused) {
+        return yield* Effect.fail(AdapterRefused);
       }
       adapted = yield* Schema.decodeUnknownEffect(
         Schema.toType(makeEffectSchema(destination.payload)),

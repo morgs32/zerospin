@@ -3,8 +3,8 @@ import {
   receivingActorFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { makeZerospinError } from '@zerospin/error';
@@ -77,7 +77,7 @@ export const resolveAggregateExecution = makeFn(
           'aggregate-replay-prepared-payload-invalid',
         );
       }
-      return yield* Effect.fail(DownAdapterRefused);
+      return yield* Effect.fail(AdapterRefused);
     }
     if (
       command.origin === 'continuation' &&

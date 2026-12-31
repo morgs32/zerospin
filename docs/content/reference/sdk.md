@@ -415,7 +415,7 @@ where the source type cannot be assigned to the destination type. Compatible
 records are projected onto the destination schema. Return `Unrecorded` from
 `@zerospin/sdk/server` for an unavailable field. An earlier hop may already
 have returned that marker, so check it before transforming the field. A
-`down` callback can return `DownAdapterRefused` from `@zerospin/sdk` for a
+`down` callback can return `AdapterRefused` from `@zerospin/sdk` for a
 valid record outside its supported range.
 
 For a policy whose old access record contained only `role`, suppose the new

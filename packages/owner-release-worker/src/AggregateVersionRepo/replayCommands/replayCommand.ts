@@ -1,4 +1,4 @@
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -217,7 +217,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     const committed = yield* materialize.pipe(
       Effect.catch(error => {
         if (
-          error === DownAdapterRefused ||
+          error === AdapterRefused ||
           error.code !== 'selection-backlog-full' ||
           source !== 'pull' ||
           !selectionFanout
