@@ -1,4 +1,5 @@
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
+import { ensureZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { completeLookupV1 } from './completeLookupV1.ts';
@@ -14,7 +15,10 @@ export const lookupUsernameV1 = makeExternalContract({
       .pipe(
         Effect.flatMap(result =>
           result._tag === 'Failure'
-            ? Effect.fail(result.failure)
+            ? ensureZerospinError({
+                code: 'service-api-read-failed',
+                error: result.failure,
+              })
             : Effect.succeed(result.success),
         ),
       ),
