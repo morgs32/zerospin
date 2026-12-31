@@ -109,6 +109,7 @@ uses the destination Chain's **original** `ICommandOutcome`, including
 `{ _tag: 'AdmissionRefused' }`. An uncertain reply leaves the operation
 pending. [Recorded delivery](/handbook/command-lifecycle#follow-a-result-or-a-recorded-command)
 explains how the Chain verifies the result and recovers an interrupted append.
+See [why retries stop after a definitive failure](/handbook/questionable-decisions#retrying-a-definitively-failed-outgoing-command).
 
 Use `makeAggregateContractExtension` or `makeServiceContractExtension` to add a
 server-only program to an ordinary contract. The extension declares its own
