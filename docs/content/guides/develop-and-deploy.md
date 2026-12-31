@@ -317,9 +317,9 @@ pending deliveries and retained release history. Reject older layouts before
 an owner opens its first Chain. Native Systems check SQLite `user_version`
 on the System catalog. Version 1 identifies the current outcome format.
 
-Standalone Aggregate storage requires fixed schema version 24. The
-`standaloneCommandOutcomes` table stores the flat outcome as JSON. Opening
-version 23 reports `node-storage-reset-required` and preserves the stored
+Standalone Aggregate storage requires fixed schema version 25. The
+`standaloneCommandOutcomes` table requires `disposition`, `result` and
+`finalizedAt` together for every completed execution. Opening version 24 reports `node-storage-reset-required` and preserves the stored
 commands. There is no migration. Use empty affected Standalone storage and
 obtain separate approval for any reset. Connected Node storage follows
 the [browser upgrade policy](/reference/browser#connected-browser-storage-upgrades).

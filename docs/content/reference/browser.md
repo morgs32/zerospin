@@ -402,12 +402,12 @@ attempt's replacement. A page reload opens the same partition with a new owner.
 Explicit standalone `reset()` replaces rows on a compatible partition.
 
 On open, `StandaloneAggregateNode.initialize` calls
-`AggregateNodeStorage.initializeFixed` to check SQLite version 24 and the
+`AggregateNodeStorage.initializeFixed` to check SQLite version 25 and the
 physical schema, including [model references](/handbook/models-and-ids#choose-a-local-reference-or-a-typed-id).
 A version conflict reports `node-storage-reset-required`. A missing foreign
 key reports `node-storage-upgrade-schema-mismatch`. Both leave the stored rows
 and original commands intact, even with `discardUnrestorable: true`. There is
-no migration from version 23. Use empty affected storage with separate approval
+no migration from version 24. Use empty affected storage with separate approval
 for any reset.
 
 After an automatic replacement succeeds and its new snapshot validates, affected

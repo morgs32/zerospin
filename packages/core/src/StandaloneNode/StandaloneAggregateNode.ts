@@ -11,7 +11,6 @@ import {
   sql,
 } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
-import * as Schema from 'effect/Schema';
 
 import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import { AggregateNodeStorage } from '../AggregateNode/AggregateNodeStorage.ts';
@@ -39,7 +38,7 @@ import type {
 import type { IHistoryRequest } from '../commandHistory/CommandHistorySchema.ts';
 import type { ICommandHistoryEntry } from '../commandHistory/types.ts';
 import { makeNodeCommandId } from '../contracts/commandIds.ts';
-import { CommandOutcomeSchema } from '../contracts/CommandOutcomeSchema.ts';
+import { decodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
 import { sameSessionIdentity } from '../identity/sameSessionIdentity.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
@@ -203,9 +202,7 @@ export class StandaloneAggregateNode {
           if (page && commands.length === page.limit) {
             return { commands, hasOlder: true };
           }
-          const outcome =
-            execution &&
-            Schema.decodeSync(CommandOutcomeSchema)(execution.outcome);
+          const outcome = execution && decodeCommandOutcomeColumns(execution);
           commands.push({
             ...historySubmission(command, null),
             aggregateVersion: command.aggregateVersion,
