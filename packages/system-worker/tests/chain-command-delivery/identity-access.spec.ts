@@ -3,8 +3,6 @@ import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import {
@@ -40,23 +38,24 @@ import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/agg
 import { resolveAdmissionGrant } from '../../src/ownerOperations/admissionGrant.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts';
+import { changeAggregateReservationV1 } from '../declarations/contracts/aggregate/changeAggregateReservationV1.ts';
+import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const completeAuthorizationRead = vi.fn(() => Effect.void);
 const initialize = vi.fn(() => Effect.void);
-const observeAccess = makeContract({
-  definition: defineAggregateContract('observeAccess'),
-  version: 1,
-  payload: {},
-  program: () => Effect.void,
-});
 const moderator = makeActor({
   definition: defineAggregateActor({ name: 'moderator' }),
   version: 1,
   db: viewerV1.db,
   exposedModels: {},
-  session: { initialize: { command: observeAccess, payload: initialize } },
+  session: {
+    initialize: {
+      command: changeAggregateReservationV1,
+      payload: initialize,
+    },
+  },
   selections: {},
   contracts: {},
   authentication: {
@@ -98,6 +97,7 @@ const account = makeAggregate({
   definition: accountAggregate,
   version: 1,
   actors: { moderator },
+  models: { agentReservation: agentReservationV1 },
 });
 const system = makeSystem({
   name: 'identity-access',
@@ -122,9 +122,13 @@ it.effect(
       const command = {
         ...owner,
         aggregateId: 'acc_one',
-        commandName: observeAccess.commandName,
-        contractVersion: observeAccess.version,
-        payload: '{}',
+        commandName: changeAggregateReservationV1.commandName,
+        contractVersion: changeAggregateReservationV1.version,
+        payload: JSON.stringify({
+          reservationId: 'arv_test',
+          expiresAt: 1000,
+          action: 'create',
+        }),
       };
       const actor = {
         actorName,
@@ -139,8 +143,8 @@ it.effect(
         command: { ...command, ...actor, origin: 'initialization' },
       });
       expect(grant.contract).toMatchObject({
-        commandName: observeAccess.commandName,
-        version: observeAccess.version,
+        commandName: changeAggregateReservationV1.commandName,
+        version: changeAggregateReservationV1.version,
       });
       for (const denied of [
         { ...command, origin: 'direct' },
