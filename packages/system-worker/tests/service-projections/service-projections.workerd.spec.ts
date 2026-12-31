@@ -170,25 +170,32 @@ test(`Actor projection commits resources, checkpoint and pending selected public
   const getChain = env.SERVICE_ACTOR_CHAIN.getByName.bind(
     env.SERVICE_ACTOR_CHAIN,
   );
-  const publication = vi
+  const appendPublication = vi.fn(
+    async (
+      chain: Pick<ServiceActorChain, 'appendExposedCommands'>,
+      input: Parameters<ServiceActorChain['appendExposedCommands']>[0],
+    ) => {
+      const reply = await chain.appendExposedCommands(input);
+      if (reply.result._tag === 'Failure') return reply;
+      throw new Error('Lost selected publication acknowledgement');
+    },
+  );
+  // Recovery can look up the Actor Chain without publishing an exposed command.
+  const publicationRoute = vi
     .spyOn(env.SERVICE_ACTOR_CHAIN, 'getByName')
-    .mockImplementation(name => {
-      const chain = getChain(name);
-      return new Proxy(chain, {
-        get(stub, method) {
-          if (method !== 'appendExposedCommands') {
-            return Reflect.get(stub, method);
-          }
-          return async (
-            input: Parameters<ServiceActorChain['appendExposedCommands']>[0],
-          ) => {
-            const reply = await stub.appendExposedCommands(input);
-            if (reply.result._tag === 'Failure') return reply;
-            throw new Error('Lost selected publication acknowledgement');
-          };
-        },
-      });
-    });
+    .mockImplementation(
+      name =>
+        new Proxy(getChain(name), {
+          get(stub, method) {
+            if (method !== 'appendExposedCommands') {
+              return Reflect.get(stub, method);
+            }
+            return (
+              input: Parameters<ServiceActorChain['appendExposedCommands']>[0],
+            ) => appendPublication(stub, input);
+          },
+        }),
+    );
   const source = sourceChain();
   const admission = await source.admitFromServiceChain({
     source: origin,
@@ -222,7 +229,7 @@ test(`Actor projection commits resources, checkpoint and pending selected public
     Promise.resolve(subscriber.receive({ rows: [command], lastIndex: 1 })),
   ).rejects.toThrow('Failed query: insert into "exposedCommandOutbox"');
   expect(await readProjection()).toEqual(enrolled);
-  expect(publication).not.toHaveBeenCalled();
+  expect(appendPublication).not.toHaveBeenCalled();
 
   const query = makeQueryDbVersion({
     models: { reservation },
@@ -279,7 +286,9 @@ test(`Actor projection commits resources, checkpoint and pending selected public
     .poll(async () => (await readProjection()).head, { timeout: 4000 })
     .toMatchObject([{ serviceIndex: 1 }]);
   await runDurableObjectAlarm(projection);
-  await expect.poll(() => publication.mock.calls.length).toBeGreaterThan(0);
+  await expect
+    .poll(() => appendPublication.mock.calls.length)
+    .toBeGreaterThan(0);
   const pending = await readProjection();
   expect(pending.resources).toEqual(canonicalResources);
   expect(pending.resources[0]?.createdAt).toEqual(command.outcome.finalizedAt);
@@ -317,7 +326,7 @@ test(`Actor projection commits resources, checkpoint and pending selected public
       storage.getAlarm(),
     ),
   ).not.toBeNull();
-  publication.mockRestore();
+  publicationRoute.mockRestore();
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
   await runDurableObjectAlarm(projection);
   await expect.poll(readProjection).toEqual({ ...pending, outbox: [] });

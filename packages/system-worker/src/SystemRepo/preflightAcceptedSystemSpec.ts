@@ -132,7 +132,12 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       incumbentSystemSpec: incumbent ?? null,
     };
   }
-  // A pruned catalog can retain name reservations without any accepted snapshots.
+  // Without an accepted snapshot, no pending initialization can belong to this catalog.
+  const pendingConflict = pendingOwnerInitializationConflict(
+    props.kv,
+    undefined,
+  );
+  if (pendingConflict) return yield* pendingConflict;
 
   // 4 — Even with no snapshots to compare, an earlier owner can still hold a name
   // reservation.

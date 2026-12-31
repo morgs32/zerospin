@@ -46,6 +46,51 @@ const hosted = {
   owners: null,
 };
 
+it('rejects orphaned owner initialization in a provisioned empty catalog without writes', async () => {
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async (repo, { storage }) => {
+      await repo.awaitStartup();
+      const readCatalog = () => ({
+        ...readRepoStorage(storage),
+        accepted: storage.sql
+          .exec('SELECT * FROM acceptedSystemSpecs')
+          .toArray(),
+        current: storage.sql.exec('SELECT * FROM currentSystemSpec').toArray(),
+      });
+      const empty = readCatalog();
+      expect(empty).toMatchObject({ accepted: [], current: [] });
+      expect((await repo.preflightDeployment(spec)).result).toMatchObject({
+        _tag: 'Success',
+        success: { acceptedOwnerReleases: [], incumbentSystemSpec: null },
+      });
+      expect(readCatalog()).toEqual(empty);
+
+      storage.kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
+        hash: spec.hash,
+        localAttemptId: hosted.attemptId,
+      });
+      const before = readCatalog();
+      const refusal = {
+        _tag: 'Failure',
+        failure: {
+          code: 'system-spec-invalid',
+          message:
+            'Pending owner initialization does not identify exactly one valid attempt for the current SystemSpec. Finish initialization on the serving deployment first.',
+        },
+      };
+      expect((await repo.preflightDeployment(spec)).result).toMatchObject(
+        refusal,
+      );
+      expect(readCatalog()).toEqual(before);
+      expect((await repo.registerSystemSpec({ spec })).result).toMatchObject(
+        refusal,
+      );
+      expect(readCatalog()).toEqual(before);
+    },
+  );
+});
+
 it.each([
   { name: 'missing', identity: {} },
   {
