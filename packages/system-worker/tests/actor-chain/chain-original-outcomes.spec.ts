@@ -13,7 +13,6 @@ import { recordOriginalCommandOutcomeTx as recordService } from '../../src/Servi
 import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.js';
 
 const input = {
-  kind: 'system',
   origin: 'system',
   commandName: 'record',
   contractVersion: 1,

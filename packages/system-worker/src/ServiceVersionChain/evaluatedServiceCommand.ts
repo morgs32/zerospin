@@ -156,8 +156,13 @@ export function decodeServiceEvaluatedCommandRow(
       subscriptionInput(row),
       { onExcessProperty: 'error' },
     ).pipe(
-      Effect.flatMap(command => Effect.map(decodeFinalCommandOutcomeRow(row), outcome => ({command, outcome}))),
-      Effect.flatMap(({command, outcome}) =>
+      Effect.flatMap(command =>
+        Effect.map(decodeFinalCommandOutcomeRow(row), outcome => ({
+          command,
+          outcome,
+        })),
+      ),
+      Effect.flatMap(({ command, outcome }) =>
         Schema.decodeUnknownEffect(
           Schema.toType(EvaluatedServiceCommandSchema),
         )(

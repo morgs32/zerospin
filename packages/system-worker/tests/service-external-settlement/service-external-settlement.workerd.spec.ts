@@ -465,7 +465,9 @@ it('keeps acknowledged work pending under backpressure and admits it once space 
         sourceIndex: evaluated.serviceIndex,
         origin: 'continuation',
         payload: submission.command.payload,
-        outcome: null,
+        disposition: null,
+        result: null,
+        finalizedAt: null,
       },
     ]);
     expect(after.pending).toEqual(
