@@ -31,7 +31,9 @@ const Assignments = Schema.Array(
 );
 type IAssignment = (typeof Assignments.Type)[number];
 
-// Catch-up returns the frozen enrollment position or a selected tip.
+// Publisher catch-up proves materialization coverage with the last required
+// selected position (or a newer frozen start). The Chain must contain that
+// exact assignment and the complete predecessor path to its start.
 const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
   function* (props: {
     through: number;

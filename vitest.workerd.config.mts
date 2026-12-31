@@ -417,6 +417,10 @@ const fixturePlacements: Readonly<
     releases: independentSelectionReleases,
     runner: { serviceName: 'users', serviceVersion: 2 },
   },
+  'selection-readiness-publisher': {
+    releases: independentSelectionReleases,
+    runner: { serviceName: 'users', serviceVersion: 1 },
+  },
   'profile-recovery': {
     releases: profileReleases,
     runner: { serviceName: 'users', serviceVersion: 1 },
@@ -1517,7 +1521,8 @@ async function makeFixturePlacement(
     project === 'directory-recovery' ||
     project === 'profile-recovery' ||
     project === 'selection-independent-aggregate' ||
-    project === 'selection-independent-service';
+    project === 'selection-independent-service' ||
+    project === 'selection-readiness-publisher';
   const actorConnectionWorkers = resolve(
     dirname(configPath),
     'actorConnectionTestWorkers.ts',

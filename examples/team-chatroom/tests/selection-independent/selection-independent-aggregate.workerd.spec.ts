@@ -83,7 +83,7 @@ it('Users → Acme: replays the same admitted update on both releases despite a 
       origin: 'direct',
       commandName: 'saveProfiles',
       contractVersion: 1,
-      payload: '{"organizationId":"acme"}',
+      payload: '{"organizationId":"acme","suffix":""}',
     },
   });
   expect(authored.result).toMatchObject({

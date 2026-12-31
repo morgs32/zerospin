@@ -42,6 +42,7 @@ import {
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import {
+  catchupSelectionReadiness,
   resolveServiceSubscription,
   subscribeServiceSelection,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
@@ -596,6 +597,7 @@ export class ServiceVersionRepo
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       subscribeServiceSelection({
         subscription: props,
+        kv: this.ctx.storage.kv,
         activate: this.activate,
         key: this.key,
         db: this.db,
@@ -619,7 +621,18 @@ export class ServiceVersionRepo
         getSystemSpec,
       }).pipe(
         Effect.flatMap(declared =>
-          this.#selectionFanout.catchup(declared, callerLifetime),
+          Effect.gen({ self: this }, function* () {
+            const selectedThrough = yield* catchupSelectionReadiness({
+              kv: this.ctx.storage.kv,
+              subscription: props,
+              binding: declared,
+            });
+            return yield* this.#selectionFanout.catchup(
+              declared,
+              callerLifetime,
+              selectedThrough,
+            );
+          }),
         ),
         makeWorkerRpcEnvelope,
       ),

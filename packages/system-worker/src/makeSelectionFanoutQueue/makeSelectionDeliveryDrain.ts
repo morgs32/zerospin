@@ -111,9 +111,9 @@ export function makeSelectionDeliveryDrain(props: {
     start,
   );
 
-  // Read the bound and install the waiter in the same synchronous turn.
+  // Install the waiter in the same synchronous turn as reading admission progress.
   // Cancelling it only detaches the caller. The Repo owns all delivery work.
-  const wait = (binding: ISelectionBinding) =>
+  const wait = (binding: ISelectionBinding, selectedThrough?: number) =>
     Effect.callback<number, unknown>(resume => {
       const row = db
         .select({
@@ -141,7 +141,14 @@ export function makeSelectionDeliveryDrain(props: {
         return;
       }
       const { subscriberId, acknowledgedIndex } = row;
-      const through = Math.max(row.enrolledAt, row.tip);
+      const through = selectedThrough ?? Math.max(row.enrolledAt, row.tip);
+      if (
+        through < row.enrolledAt ||
+        through > Math.max(row.enrolledAt, row.tip)
+      ) {
+        resume(Effect.fail(makeZerospinError('selection-outcome-mismatch')));
+        return;
+      }
       if (acknowledgedIndex !== null && acknowledgedIndex >= through) {
         resume(Effect.succeed(through));
         return;
@@ -174,8 +181,11 @@ export function makeSelectionDeliveryDrain(props: {
       });
     });
   const catchup = Effect.fn('SelectionFanout.catchup')(
-    (binding: ISelectionBinding, callerLifetime?: ReadableStream<Uint8Array>) =>
-      withCallerLifetime(wait(binding), callerLifetime),
+    (
+      binding: ISelectionBinding,
+      callerLifetime?: ReadableStream<Uint8Array>,
+      selectedThrough?: number,
+    ) => withCallerLifetime(wait(binding, selectedThrough), callerLifetime),
   );
   return { catchup, drainBacklog };
 }

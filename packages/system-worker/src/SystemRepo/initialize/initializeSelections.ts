@@ -60,7 +60,7 @@ function subscribe<SUBSCRIPTION extends ISubscription>(
 /** The Service consumes a single Aggregate instance’s selection. */
 export const subscribeAggregateSelection = Effect.fn(
   'SystemRepo.subscribeAggregateSelection',
-)(function* (binding: ISelectionBinding) {
+)(function* (binding: ISelectionBinding, initializationId?: string) {
   const {
     systemId,
     aggregateName,
@@ -73,13 +73,17 @@ export const subscribeAggregateSelection = Effect.fn(
     key: { systemId, aggregateName, aggregateId, aggregateVersion },
   });
   const subscriber = { systemId, serviceName, serviceVersion };
-  return yield* subscribe(source, { subscriber, binding });
+  return yield* subscribe(source, {
+    subscriber,
+    binding,
+    ...(initializationId !== undefined && { initializationId }),
+  });
 });
 
 /** The source Service selects profiles for the verified Aggregate ID. */
 export const subscribeServiceSelection = Effect.fn(
   'SystemRepo.subscribeServiceSelection',
-)(function* (binding: ISelectionBinding) {
+)(function* (binding: ISelectionBinding, initializationId?: string) {
   const {
     systemId,
     aggregateName,
@@ -92,7 +96,11 @@ export const subscribeServiceSelection = Effect.fn(
     key: { systemId, serviceName, serviceVersion },
   });
   const subscriber = { systemId, aggregateName, aggregateId, aggregateVersion };
-  return yield* subscribe(source, { subscriber, binding });
+  return yield* subscribe(source, {
+    subscriber,
+    binding,
+    ...(initializationId !== undefined && { initializationId }),
+  });
 });
 
 // A branch or rebuild shares its predecessor's assignment until it changes
@@ -120,9 +128,16 @@ function consumingVersions(
 
 const initializeAggregateSelection = Effect.fn(
   'SystemRepo.initializeAggregateSelection',
-)(function* (props: { system: ISystemSpec; binding: ISelectionBinding }) {
-  const { system, binding } = props;
-  const { catchup } = yield* subscribeAggregateSelection(binding);
+)(function* (props: {
+  system: ISystemSpec;
+  binding: ISelectionBinding;
+  initializationId: string;
+}) {
+  const { system, binding, initializationId } = props;
+  const { catchup } = yield* subscribeAggregateSelection(
+    binding,
+    initializationId,
+  );
   const through = yield* catchup;
   const services = system.services[binding.serviceName]!.releases;
   for (const serviceVersion of consumingVersions(
@@ -143,9 +158,13 @@ const initializeServiceSelection = Effect.fn(
 )(function* (props: {
   binding: ISelectionBinding;
   versions: readonly number[];
+  initializationId: string;
 }) {
-  const { binding, versions } = props;
-  const { catchup } = yield* subscribeServiceSelection(binding);
+  const { binding, versions, initializationId } = props;
+  const { catchup } = yield* subscribeServiceSelection(
+    binding,
+    initializationId,
+  );
   const through = yield* catchup;
   for (const aggregateVersion of versions) {
     yield* verifyServiceSelection({ binding, through, aggregateVersion });
@@ -157,6 +176,7 @@ const initializeServiceSelection = Effect.fn(
 export function initializeAggregateSubscriptions(
   system: ISystemSpec,
   key: IInstance,
+  initializationId: string,
 ) {
   const releases = system.aggregates[key.aggregateName]!.releases;
   const subscriptions = Object.values(releases).flatMap(release =>
@@ -174,7 +194,11 @@ export function initializeAggregateSubscriptions(
   return Effect.forEach(
     subscriptions,
     binding =>
-      initializeServiceSelection({ binding, versions: [key.aggregateVersion] }),
+      initializeServiceSelection({
+        binding,
+        versions: [key.aggregateVersion],
+        initializationId,
+      }),
     { concurrency: 8, discard: true },
   );
 }
@@ -182,6 +206,7 @@ export function initializeAggregateSubscriptions(
 export function initializeInstanceSelections(
   system: ISystemSpec,
   key: IInstance,
+  initializationId: string,
 ) {
   const aggregateSelections = getAggregateSelectionSubscriptions(system, key);
   const serviceSelections = getServiceSelectionSubscriptions(system, key);
@@ -190,7 +215,8 @@ export function initializeInstanceSelections(
     [
       Effect.forEach(
         aggregateSelections,
-        binding => initializeAggregateSelection({ system, binding }),
+        binding =>
+          initializeAggregateSelection({ system, binding, initializationId }),
         {
           concurrency: 8,
           discard: true,
@@ -201,6 +227,7 @@ export function initializeInstanceSelections(
         binding =>
           initializeServiceSelection({
             binding,
+            initializationId,
             versions: consumingVersions(
               aggregates,
               binding.aggregateVersion,

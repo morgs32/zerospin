@@ -73,8 +73,19 @@ const initializeAggregateReleases = Effect.fn(
   systemId: string;
   system: ISystemSpec;
   hosted: IOwnerInitialization['hosted'];
+  kv: SyncKvStorage;
+  pending: IOwnerInitialization;
 }) {
-  const { db, systemId, system, hosted } = props;
+  const { db, systemId, system, hosted, kv, pending } = props;
+  const initializationId = JSON.stringify([
+    'startup',
+    system.hash,
+    hosted?.catalogOrder,
+    hosted?.attemptId,
+  ]);
+  const checkpointPrefix = 'selection-initialized/' + initializationId + '/';
+  const checkCurrent = () =>
+    isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending);
   const initialized = new Set<string>();
   yield* Effect.all(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
@@ -97,31 +108,60 @@ const initializeAggregateReleases = Effect.fn(
           aggregateId =>
             Effect.gen(function* () {
               const key = { systemId, aggregateName, aggregateId };
-              const chain = yield* AggregateChain.getRepo({ key });
-              yield* Effect.promise(() => chain.enrollAggregateReleases()).pipe(
-                Effect.flatMap(readRpcEnvelope),
-              );
-              for (const release of releases) {
-                const repo = yield* getAggregateVersionRepo({
-                  key: { ...key, aggregateVersion: release.version },
-                });
-                yield* awaitOwnerStartup({
-                  repo,
-                  release: `Aggregate ${aggregateName}@${release.version}`,
-                });
+              const checkpoint =
+                checkpointPrefix + JSON.stringify([aggregateName, aggregateId]);
+              const completed = kv.get<string[] | null>(checkpoint);
+              if (completed) {
+                for (const grant of completed) initialized.add(grant);
+                return;
               }
+              const commitCheckpoint = (grants: string[] | null) =>
+                db.transaction(() => {
+                  if (!checkCurrent()) {
+                    return Effect.fail(
+                      makeZerospinError('system-spec-not-accepted'),
+                    );
+                  }
+                  kv.put(checkpoint, grants);
+                  return Effect.void;
+                });
+              if (completed === undefined) {
+                const chain = yield* AggregateChain.getRepo({ key });
+                yield* Effect.promise(() =>
+                  chain.enrollAggregateReleases(),
+                ).pipe(Effect.flatMap(readRpcEnvelope));
+                for (const release of releases) {
+                  const repo = yield* getAggregateVersionRepo({
+                    key: { ...key, aggregateVersion: release.version },
+                  });
+                  yield* awaitOwnerStartup({
+                    repo,
+                    release: `Aggregate ${aggregateName}@${release.version}`,
+                  });
+                }
+                // Keep the wake checkpoint even if a selection wait is interrupted.
+                yield* commitCheckpoint(null);
+              }
+              const grants: string[] = [];
               // Both families have left their activation gates. Delivery can
               // call either Chain and execution can call back into this Repo.
               for (const release of releases) {
                 const instance = { ...key, aggregateVersion: release.version };
-                yield* initializeInstanceSelections(system, instance);
+                yield* initializeInstanceSelections(
+                  system,
+                  instance,
+                  initializationId,
+                );
                 if (
                   hosted &&
                   Object.keys(release.subscriptions ?? {}).length > 0
                 ) {
-                  initialized.add(selectionReadinessKey(instance, aggregateId));
+                  grants.push(selectionReadinessKey(instance, aggregateId));
                 }
               }
+              // No application grant is written from inside the remote wait.
+              yield* commitCheckpoint(grants);
+              for (const grant of grants) initialized.add(grant);
             }),
           { concurrency: 8, discard: true },
         );
@@ -129,7 +169,7 @@ const initializeAggregateReleases = Effect.fn(
     ),
     { concurrency: 1 },
   );
-  return initialized;
+  return { initialized, checkpointPrefix };
 });
 
 /*
@@ -243,6 +283,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     const system = supplied ?? (yield* readInitializationSpec(db));
     yield* requireCurrentSystemSpec(db, system.hash);
     let pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+    let localCheckpointPrefix: string | undefined;
     if (pending) {
       const { hosted } = pending;
       if (
@@ -270,23 +311,42 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       }
       const initialized =
         startOwners && current
-          ? yield* initializeAggregateReleases({ db, systemId, system, hosted })
-          : [];
-      if (hosted?.owners) {
+          ? yield* initializeAggregateReleases({
+              db,
+              systemId,
+              system,
+              hosted,
+              kv,
+              pending,
+            })
+          : undefined;
+      if (!hosted) localCheckpointPrefix = initialized?.checkpointPrefix;
+      if (hosted?.owners && initialized) {
         // A reply can be lost anywhere in Agent initialization. Retain the
         // attempt for alarm recovery, but never reopen completed owners.
         if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
           return yield* makeZerospinError('system-spec-not-accepted');
         }
         yield* requireCurrentSystemSpec(db, system.hash);
-        // Only the matching attempt can record which instances it initialized.
-        // New pins remain closed until hostedDeployment commits success.
-        for (const key of initialized) kv.put(key, 'ready');
-        pending = {
-          hash: system.hash,
-          hosted: { ...hosted, owners: null },
-        };
-        kv.put(PENDING_OWNER_INITIALIZATION, pending);
+        // Grants and owner-phase completion move together, under the same
+        // attempt fence. Newly installed releases remain closed until activation.
+        pending = yield* db.transaction(() => {
+          if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+            return Effect.fail(makeZerospinError('system-spec-not-accepted'));
+          }
+          for (const key of initialized.initialized) kv.put(key, 'ready');
+          for (const [key] of kv.list({
+            prefix: initialized.checkpointPrefix,
+          })) {
+            kv.delete(key);
+          }
+          const completed = {
+            hash: system.hash,
+            hosted: { ...hosted, owners: null },
+          };
+          kv.put(PENDING_OWNER_INITIALIZATION, completed);
+          return Effect.succeed(completed);
+        });
       }
       yield* requireCurrentSystemSpec(db, system.hash);
     }
@@ -306,7 +366,15 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       pending &&
       isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)
     ) {
-      kv.delete(PENDING_OWNER_INITIALIZATION);
+      db.transaction(() => {
+        if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) return;
+        if (localCheckpointPrefix) {
+          for (const [key] of kv.list({ prefix: localCheckpointPrefix })) {
+            kv.delete(key);
+          }
+        }
+        kv.delete(PENDING_OWNER_INITIALIZATION);
+      });
     }
     return failures;
   },

@@ -20,7 +20,10 @@ import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Route the registered Team Chatroom releases through SystemRepo and AggregateVersionRepo. */
-import { subscribeAggregateSelection } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionEnrollment.ts';
+import {
+  catchupSelectionReadiness,
+  subscribeAggregateSelection,
+} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionEnrollment.ts';
 import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import type { IAggregateOperations } from '../../../packages/system-worker/src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import { initializeInstanceSelections } from '../../../packages/system-worker/src/SystemRepo/initialize/initializeSelections.ts';
@@ -86,6 +89,24 @@ function openPublisher(props: {
       }),
     );
     const { recoveryRegistry } = yield* openSelectionAlarms;
+    const entries = new Map<string, string>();
+    const kv: SyncKvStorage = {
+      get(key) {
+        const encoded = entries.get(key);
+        return encoded === undefined ? undefined : JSON.parse(encoded);
+      },
+      put(key, value) {
+        entries.set(key, JSON.stringify(value));
+      },
+      delete: key => entries.delete(key),
+      *list<T>({ prefix = '' }: SyncKvListOptions = {}): Generator<
+        [string, T]
+      > {
+        for (const [key, value] of entries) {
+          if (key.startsWith(prefix)) yield [key, JSON.parse(value)];
+        }
+      },
+    };
     const baselines: {
       binding: ISelectionBinding;
       inputs: readonly ISelectionInput[];
@@ -109,6 +130,7 @@ function openPublisher(props: {
             key,
             subscription,
             db,
+            kv,
             commitWithRecovery: recoveryRegistry.commitWithRecovery,
             activate: async () => {},
             getRelease: () => release,
@@ -121,8 +143,14 @@ function openPublisher(props: {
           telemetry: { logs: [], spans: [], links: [] },
         };
       },
-      async catchupAggregateSelection(_, { binding }) {
-        await Effect.runPromise(queue.catchup(binding));
+      async catchupAggregateSelection(_, subscription) {
+        const { binding } = subscription;
+        const selectedThrough = await Effect.runPromise(
+          catchupSelectionReadiness({ kv, binding, subscription }),
+        );
+        await Effect.runPromise(
+          queue.catchup(binding, undefined, selectedThrough),
+        );
         return afterCatchup();
       },
     };
@@ -173,12 +201,12 @@ describe('Subscription upgrades', () => {
         for (const catalog of catalogs) {
           publisher.registered = catalog;
           if (release === teamV3 && catalog === inherited) {
-            yield* initializeInstanceSelections(catalog, source);
+            yield* initializeInstanceSelections(catalog, source, catalog.hash);
             expect(publisher.baselines).toEqual([]);
             continue;
           }
           const result = yield* Effect.exit(
-            initializeInstanceSelections(catalog, source),
+            initializeInstanceSelections(catalog, source, catalog.hash),
           );
           expect(Exit.findDefect(result)).toMatchObject({
             success: disconnected,

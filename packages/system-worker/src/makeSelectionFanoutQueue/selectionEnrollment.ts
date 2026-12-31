@@ -14,7 +14,10 @@ import * as Schema from 'effect/Schema';
 import type { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
-import { enrollSelectionTx } from './selectionStorage.js';
+import {
+  enrollSelectionTx,
+  readSelectionReadinessBound,
+} from './selectionStorage.js';
 
 const {
   systemId,
@@ -32,14 +35,17 @@ const AggregateAddress = Schema.Struct({
 });
 const ServiceAddress = Schema.Struct({ systemId, serviceName, serviceVersion });
 
-// Neither enrollment nor catch-up accepts a caller-selected position.
+// The caller names its initialization, never the position it must prove.
+const initializationId = Schema.optionalKey(Schema.NonEmptyString);
 const AggregateSubscription = Schema.Struct({
   subscriber: ServiceAddress,
   binding: SelectionBindingSchema,
+  initializationId,
 });
 const ServiceSubscription = Schema.Struct({
   subscriber: AggregateAddress,
   binding: SelectionBindingSchema,
+  initializationId,
 });
 export type IAggregateSelectionSubscription = typeof AggregateSubscription.Type;
 export type IServiceSelectionSubscription = typeof ServiceSubscription.Type;
@@ -51,7 +57,38 @@ type IEnrollment = {
   db: IDb;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   readSourceIndex: (tx: ITx) => number;
+  kv?: SyncKvStorage;
 };
+
+function captureReadiness(
+  kv: SyncKvStorage | undefined,
+  subscription: { initializationId?: string },
+) {
+  const { initializationId } = subscription;
+  if (initializationId === undefined) return undefined;
+  if (!kv) {
+    throw new Error('Selection readiness requires durable publisher storage');
+  }
+  return { kv, initializationId };
+}
+
+export const catchupSelectionReadiness = Effect.fn('catchupSelectionReadiness')(
+  function* (props: {
+    kv: SyncKvStorage;
+    subscription:
+      | IAggregateSelectionSubscription
+      | IServiceSelectionSubscription;
+    binding: typeof SelectionBindingSchema.Type;
+  }) {
+    const capture = captureReadiness(props.kv, props.subscription);
+    if (!capture) return undefined;
+    const bound = readSelectionReadinessBound(props.binding, capture);
+    if (!bound || bound.selectedThrough > bound.materializedThrough) {
+      return yield* makeZerospinError('selection-outcome-missing');
+    }
+    return bound.selectedThrough;
+  },
+);
 
 // A deployed source knows only its own release. Resolve the subscriber's
 // accepted declaration before taking the local alarm permit or opening SQL.
@@ -99,11 +136,17 @@ export const subscribeAggregateSelection = Effect.fn(
       subscription: IAggregateSelectionSubscription;
     },
 ) {
-  const { db, commitWithRecovery, getRelease, readSourceIndex, ...lookup } =
+  const { db, commitWithRecovery, getRelease, readSourceIndex, kv, ...lookup } =
     props;
   const declared = yield* resolveAggregateSubscription(lookup);
   yield* commitWithRecovery(
-    enrollSelectionTx(db, declared, getRelease(), readSourceIndex),
+    enrollSelectionTx(
+      db,
+      declared,
+      getRelease(),
+      readSourceIndex,
+      captureReadiness(kv, lookup.subscription),
+    ),
   );
 });
 
@@ -153,10 +196,16 @@ export const subscribeServiceSelection = Effect.fn(
       getRelease: () => IAnyServiceRelease;
     },
 ) {
-  const { db, commitWithRecovery, getRelease, readSourceIndex, ...lookup } =
+  const { db, commitWithRecovery, getRelease, readSourceIndex, kv, ...lookup } =
     props;
   const declared = yield* resolveServiceSubscription(lookup);
   yield* commitWithRecovery(
-    enrollSelectionTx(db, declared, getRelease(), readSourceIndex),
+    enrollSelectionTx(
+      db,
+      declared,
+      getRelease(),
+      readSourceIndex,
+      captureReadiness(kv, lookup.subscription),
+    ),
   );
 });

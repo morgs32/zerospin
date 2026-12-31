@@ -11,7 +11,10 @@ import { profile } from '../selection/profileV1.ts';
 export const saveProfilesV1 = makeContract({
   definition: defineServiceContract('saveProfiles'),
   version: 1,
-  payload: { organizationId: primitives.text() },
+  payload: {
+    organizationId: primitives.text(),
+    suffix: primitives.text(),
+  },
   operations: { create: profile.operations.create },
   program: Effect.fn('saveProfiles')(function* ({ operations, payload }) {
     for (const [userId, username] of [
@@ -19,7 +22,7 @@ export const saveProfilesV1 = makeContract({
       ['bob', 'Bob'],
     ] as const) {
       yield* operations.create({
-        resourceId: prefixId(profile, userId),
+        resourceId: prefixId(profile, userId + payload.suffix),
         attributes: { organizationId: payload.organizationId, username },
       });
     }
