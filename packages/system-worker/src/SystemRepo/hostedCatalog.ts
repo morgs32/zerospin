@@ -22,7 +22,10 @@ import {
   prepareSystemSpecRegistration,
   writeSystemSpecRegistration,
 } from './registerSystemSpec/registerSystemSpecTx.js';
-import { recordSelectionReadiness } from './selectionReadiness.js';
+import {
+  clearOwnerStartupCheckpoints,
+  recordSelectionReadiness,
+} from './selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
   type IOwnerInitialization,
@@ -218,6 +221,9 @@ export function commitHostedCatalog(
     services.push({ serviceName, startupVersions });
   }
   const { acceptanceOrder, attemptId, catalogOrder } = attempt;
+  if (pending && pending.hosted?.attemptId !== attemptId) {
+    clearOwnerStartupCheckpoints(kv, pending);
+  }
   kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
     hash: spec.hash,
     hosted: {

@@ -1,4 +1,5 @@
 import { runInDurableObject } from 'cloudflare:test';
+import { vi } from 'vitest';
 
 export function releaseStorage(
   repo: DurableObjectStub,
@@ -30,4 +31,23 @@ export function releaseStorage(
         sql.exec('DROP TRIGGER reject_second_write');
       }),
   };
+}
+
+/** Hold a materialization commit without changing the schema checked on eviction. */
+export function holdMaterialization(
+  repo: DurableObjectStub,
+  isHeld: (index: number) => boolean,
+) {
+  return runInDurableObject(repo, (_, { storage: { sql } }) => {
+    const exec = sql.exec.bind(sql);
+    vi.spyOn(sql, 'exec').mockImplementation((statement, ...bindings) => {
+      if (statement.startsWith('insert into "materializationHead"')) {
+        const index = bindings[1];
+        if (typeof index === 'number' && isHeld(index)) {
+          throw new Error('test selection application held');
+        }
+      }
+      return exec(statement, ...bindings);
+    });
+  });
 }

@@ -168,6 +168,7 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
     yield* writeSystemSpecRegistration(tx, kv, registration);
     kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
       hash: registration.spec.hash,
+      localAttemptId: crypto.randomUUID(),
     });
     requestAgentImportAttempt(kv, registration.spec);
   },

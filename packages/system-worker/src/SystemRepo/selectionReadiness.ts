@@ -7,6 +7,32 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 
 import { getHostedReleases } from '../hostedBundleManifest.js';
 
+import type { IOwnerInitialization } from './systemRepoDbConfig.js';
+
+export function ownerInitializationId(pending: IOwnerInitialization) {
+  return JSON.stringify([
+    'startup',
+    pending.hash,
+    pending.hosted?.catalogOrder ?? pending.localAttemptId,
+    pending.hosted?.attemptId,
+  ]);
+}
+
+export function ownerStartupCheckpointPrefix(pending: IOwnerInitialization) {
+  return 'selection-initialized/' + ownerInitializationId(pending) + '/';
+}
+
+export function clearOwnerStartupCheckpoints(
+  kv: SyncKvStorage,
+  pending: IOwnerInitialization,
+) {
+  for (const [key] of kv.list({
+    prefix: ownerStartupCheckpointPrefix(pending),
+  })) {
+    kv.delete(key);
+  }
+}
+
 export function selectionReadinessKey(
   release: IOwnerRelease,
   aggregateId?: string,

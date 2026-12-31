@@ -97,7 +97,9 @@ export function requestAgentImportAttempt(
     : pending?.hosted;
   kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
     hash: system.hash,
-    ...(hosted && { hosted }),
+    ...(hosted
+      ? { hosted }
+      : { localAttemptId: pending?.localAttemptId ?? crypto.randomUUID() }),
   });
 }
 
