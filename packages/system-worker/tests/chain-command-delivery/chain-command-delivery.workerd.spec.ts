@@ -3158,10 +3158,15 @@ it.each([
         {
           serviceIndex: 1,
           admissionRefused: 0,
-          disposition: 'Success',
+          disposition: 'Failure',
           finalizedAt: expect.any(Number),
         },
       ]);
+    const [settlement] = await runInDurableObject(source, readOperations);
+    if (!settlement) expect.fail('Missing retained Service settlement');
+    const { destinationOutcome: retainedOutcome } = Effect.runSync(
+      restoreSettlementRow(settlement),
+    );
     // Startup may retry the frozen first position before the fault is lifted.
     expect([...new Set(uncertainAttempts)]).toEqual([1]);
     expect(recoveredAttempts).toEqual([1, 2]);
@@ -3199,6 +3204,7 @@ it.each([
       .result;
     if (original._tag !== 'Success') expect.fail('Missing original evaluation');
     expect(original.success.id).toBe(assignment.success.id);
+    expect(retainedOutcome).toEqual(original.success.outcome);
     expect(child.success.id).not.toBe(original.success.id);
     assert(child.success.origin === 'continuation');
     expect(JSON.parse(child.success.payload!)).toEqual({
