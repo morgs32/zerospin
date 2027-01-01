@@ -81,22 +81,22 @@ const repinned = makeSystemSpec({
   }),
 });
 
-function expectPortablyRefusedBranch(
+function portableBranchFromRebuild(
   spec: ISystemSpec,
-  release: { readonly rebuildFrom?: number } | undefined,
-  message: string,
+  selectRelease: (
+    spec: ISystemSpec,
+  ) => { readonly rebuildFrom?: number } | undefined,
 ) {
+  const rebuild: ISystemSpec = JSON.parse(JSON.stringify(spec));
+  const branch = structuredClone(rebuild);
+  const release = selectRelease(branch);
   assert.isDefined(release?.rebuildFrom);
-  expect(Schema.is(SystemSpecSchema)(JSON.parse(JSON.stringify(spec)))).toBe(
-    true,
-  );
   Object.assign(release, { branchFrom: release.rebuildFrom });
   Reflect.deleteProperty(release, 'rebuildFrom');
-  expect(() =>
-    Schema.decodeUnknownSync(SystemSpecSchema)(
-      JSON.parse(JSON.stringify({ ...spec, hash: hashSystemSpec(spec) })),
-    ),
-  ).toThrow(message);
+  return {
+    portableRebuild: rebuild,
+    portableBranch: { ...branch, hash: hashSystemSpec(branch) },
+  };
 }
 
 function openPublisher(props: {
@@ -280,6 +280,16 @@ describe('Subscription upgrades', () => {
         },
       }),
     ).toThrow(message);
+    const { portableRebuild, portableBranch } = portableBranchFromRebuild(
+      repinned,
+      copy => copy.services.users?.releases[3],
+    );
+    expect(
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableRebuild).hash,
+    ).toBe(repinned.hash);
+    expect(() =>
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableBranch),
+    ).toThrow(message);
   });
 
   it('requires a rebuild to repin an Aggregate subscription with the same Actor and models', () => {
@@ -308,28 +318,10 @@ describe('Subscription upgrades', () => {
         },
       }),
     ).toThrow(message);
-  });
-
-  it('refuses a repinned Service branch in portable preflight', () => {
-    const spec = structuredClone(repinned);
-    expectPortablyRefusedBranch(
-      spec,
-      spec.services.users?.releases[3],
-      'Service users@3 requires rebuildFrom to change subscriptions',
-    );
-  });
-
-  it('refuses a repinned Aggregate branch in portable preflight', () => {
     const next = upgradeAggregate({
       rebuildFrom: organization,
       version: 2,
-      subscriptions: {
-        memberProfilePublisher: {
-          service: users,
-          version: 2,
-          actor: memberProfilePublisherV1,
-        },
-      },
+      subscriptions,
     });
     const spec = makeSystemSpec({
       system: makeSystem({
@@ -342,11 +334,16 @@ describe('Subscription upgrades', () => {
         },
       }),
     });
-    expectPortablyRefusedBranch(
+    const { portableRebuild, portableBranch } = portableBranchFromRebuild(
       spec,
-      spec.aggregates.organization?.releases[2],
-      'Aggregate organization@2 requires rebuildFrom to change subscriptions',
+      copy => copy.aggregates.organization?.releases[2],
     );
+    expect(
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableRebuild).hash,
+    ).toBe(spec.hash);
+    expect(() =>
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableBranch),
+    ).toThrow(message);
   });
 
   it('requires a rebuild for a subscribed model version change even when the shape is identical', () => {
@@ -391,10 +388,18 @@ describe('Subscription upgrades', () => {
         },
       }),
     });
-    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
     const release = spec.services.search!.releases[2]!;
     expect(release.models).toEqual({ teamInvitation: 2 });
-    expectPortablyRefusedBranch(spec, release, message);
+    const { portableRebuild, portableBranch } = portableBranchFromRebuild(
+      spec,
+      copy => copy.services.search?.releases[2],
+    );
+    expect(
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableRebuild).hash,
+    ).toBe(spec.hash);
+    expect(() =>
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableBranch),
+    ).toThrow(message);
   });
 
   it('requires a rebuild to change the publisher name while keeping the version and Actor', () => {
@@ -445,11 +450,16 @@ describe('Subscription upgrades', () => {
         },
       }),
     });
-    expectPortablyRefusedBranch(
+    const { portableRebuild, portableBranch } = portableBranchFromRebuild(
       spec,
-      spec.services.search?.releases[2],
-      message,
+      copy => copy.services.search?.releases[2],
     );
+    expect(
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableRebuild).hash,
+    ).toBe(spec.hash);
+    expect(() =>
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableBranch),
+    ).toThrow(message);
   });
 
   it('refuses to branch selected rows into owned tables with the same declarations', () => {
@@ -503,11 +513,16 @@ describe('Subscription upgrades', () => {
         services,
       }),
     });
-    expectPortablyRefusedBranch(
+    const { portableRebuild, portableBranch } = portableBranchFromRebuild(
       spec,
-      spec.aggregates.organization?.releases[2],
-      mismatch,
+      copy => copy.aggregates.organization?.releases[2],
     );
+    expect(
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableRebuild).hash,
+    ).toBe(spec.hash);
+    expect(() =>
+      Schema.decodeUnknownSync(SystemSpecSchema)(portableBranch),
+    ).toThrow(mismatch);
   });
 
   describe('changes to the set of Service subscriptions', () => {
@@ -618,11 +633,16 @@ describe('Subscription upgrades', () => {
             },
           }),
         });
-        expectPortablyRefusedBranch(
+        const { portableRebuild, portableBranch } = portableBranchFromRebuild(
           wire,
-          wire.services.search?.releases[3],
-          message,
+          copy => copy.services.search?.releases[3],
         );
+        expect(
+          Schema.decodeUnknownSync(SystemSpecSchema)(portableRebuild).hash,
+        ).toBe(wire.hash);
+        expect(() =>
+          Schema.decodeUnknownSync(SystemSpecSchema)(portableBranch),
+        ).toThrow(message);
       },
     );
   });
@@ -732,11 +752,16 @@ describe('Subscription upgrades', () => {
           },
         };
         const wire = makeSystemSpec({ system: makeSystem(rebuilt) });
-        expectPortablyRefusedBranch(
+        const { portableRebuild, portableBranch } = portableBranchFromRebuild(
           wire,
-          wire.aggregates.organization?.releases[rebuild.version],
-          message,
+          copy => copy.aggregates.organization?.releases[rebuild.version],
         );
+        expect(
+          Schema.decodeUnknownSync(SystemSpecSchema)(portableRebuild).hash,
+        ).toBe(wire.hash);
+        expect(() =>
+          Schema.decodeUnknownSync(SystemSpecSchema)(portableBranch),
+        ).toThrow(message);
       },
     );
   });
