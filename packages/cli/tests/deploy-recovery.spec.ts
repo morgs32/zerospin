@@ -865,9 +865,9 @@ it.effect(
       let auditIsServing = false;
       const { publishWranglerWorkerVersion: runPublication } =
         yield* Effect.promise(() =>
-          vi.importActual<
-            typeof import('../dist/deploy/utils/runWranglerCommand.js')
-          >('../dist/deploy/utils/runWranglerCommand.js'),
+          vi.importActual<{
+            publishWranglerWorkerVersion: typeof publishWranglerWorkerVersion;
+          }>('../dist/deploy/utils/runWranglerCommand.js'),
         );
       publish.mockImplementation((workspace, args, props) =>
         runPublication(workspace, args, props).pipe(
