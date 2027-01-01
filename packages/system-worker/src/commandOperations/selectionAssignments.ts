@@ -21,7 +21,6 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import {
-  selectionBindingColumns,
   selectionBindingShape,
   type ISelectionStreamWhere,
 } from '../makeSelectionFanoutQueue/selectionBindingColumns.js';
@@ -70,11 +69,17 @@ export const validateAdmittedSelectionPrefix = Effect.fn(
   return admitted[admitted.length - 1]!;
 });
 
-const streamAddressColumns = selectionBindingColumns.filter(
-  column => column !== 'aggregateVersion' && column !== 'serviceVersion',
-);
+const streamAddressColumns = [
+  'systemId',
+  'aggregateName',
+  'aggregateId',
+  'serviceName',
+  'actorName',
+  'actorVersion',
+  'namespace',
+] as const;
 
-// Commands own their inputs. This index survives compaction so a retry can
+// Commands own their inputs. This assignment evidence survives compaction so a retry can
 // find the original assignment and readiness can check every covered command.
 export const selectionAssignmentDbConfig = makeDbConfig({
   tables: {

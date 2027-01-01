@@ -191,7 +191,13 @@ describe('Organization profile history', () => {
     () =>
       Effect.gen(function* () {
         const { chain: db, binding, admission: base } = yield* openHistory(0);
-        const commitWithRecovery = vi.fn(identity);
+        const armRecovery = vi.fn();
+        const commitWithRecovery = <A, E, R>(
+          transaction: Effect.Effect<A, E, R>,
+        ) => {
+          armRecovery();
+          return transaction;
+        };
         const admission = { ...base, commitWithRecovery };
         const delivery = { source, binding };
         const initial = {
@@ -296,7 +302,7 @@ describe('Organization profile history', () => {
           stopped.destinationIndex,
           resumed.destinationIndex,
         ]).toEqual([1, 2, 3]);
-        const beforeRetries = commitWithRecovery.mock.calls.length;
+        const beforeRetries = armRecovery.mock.calls.length;
         // Let both pre-admission requests run after the successor commits.
         yield* Deferred.succeed(releaseOriginals, undefined);
         expect(yield* Fiber.join(delayedInitial)).toEqual(first);
@@ -307,7 +313,7 @@ describe('Organization profile history', () => {
             delivery: { ...delivery, input: successor },
           }),
         ).toEqual(resumed);
-        expect(commitWithRecovery.mock.calls).toHaveLength(beforeRetries);
+        expect(armRecovery.mock.calls).toHaveLength(beforeRetries);
 
         const conflictingEnd = yield* Effect.exit(
           admitServiceSelection({
