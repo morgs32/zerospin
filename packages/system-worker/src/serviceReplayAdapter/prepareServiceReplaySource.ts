@@ -111,7 +111,10 @@ export function prepareServiceReplaySource(
           }
           return yield* Effect.fail(down.failure);
         }
-        scheduledFacts = { identity, down: down.success };
+        scheduledFacts = {
+          identity: command.schedule.identity,
+          down: down.success,
+        };
       }
       yield* validateScheduledActorAccess(
         actor.accessSchema,

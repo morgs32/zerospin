@@ -327,8 +327,10 @@ function scheduledFactSchemas(actor: IActor) {
   const shape =
     actor.ownerWide?.identityShape ?? actor.authentication?.identity;
   if (!shape) return;
+  const { decodedSchema, portableCompleteCodec } = makeShapeCodecs(shape);
   return {
-    identity: makeShapeCodecs(shape).decodedSchema,
+    identity: decodedSchema,
+    portableIdentity: portableCompleteCodec,
     access: actor.accessSchema ?? EmptyAccess,
   };
 }
@@ -403,11 +405,31 @@ export const prepareScheduledDownFacts = Effect.fn('prepareScheduledDownFacts')(
       identity,
       access,
     });
+    const { current } = yield* actorFactSteps(
+      actor,
+      actor.version,
+      receivingVersion,
+    );
+    const fields = scheduledFactSchemas(current);
+    if (!fields) return yield* makeZerospinError('actor-facts-invalid');
+    const portable = yield* Effect.all(
+      mapFactValues(facts.identity, (value, name) => {
+        const field = fields.portableIdentity.fields[name];
+        if (!field)
+          return Effect.fail(
+            makeZerospinError('actor-facts-adapter-output-invalid'),
+          );
+        if (value === Unrecorded) return Effect.succeed(null);
+        return Schema.encodeEffect(field)(value).pipe(
+          Effect.map(value => ({ value })),
+        );
+      }),
+    );
     const prepare = (value: unknown) =>
       value === Unrecorded ? null : { value };
     return {
       actorVersion: receivingVersion,
-      identity: mapFactValues(facts.identity, prepare),
+      identity: portable,
       access: mapFactValues(facts.access, prepare),
     };
   },
@@ -423,11 +445,19 @@ export const receivingScheduledActorFacts = Effect.fn(
   down: typeof ScheduledDownFactsSchema.Type | null | undefined,
 ) {
   if (version <= actor.version) {
+    const { current } = yield* actorFactSteps(actor, version, actor.version);
+    const fields = scheduledFactSchemas(current);
+    if (!fields) return yield* makeZerospinError('actor-facts-invalid');
+    const decoded = yield* Schema.decodeUnknownEffect(fields.portableIdentity)(
+      identity,
+      { onExcessProperty: 'error' },
+    );
+
     return yield* adaptScheduledActorFacts({
       newest: actor,
       fromVersion: version,
       toVersion: actor.version,
-      identity,
+      identity: decoded,
       access,
     });
   }
@@ -437,10 +467,22 @@ export const receivingScheduledActorFacts = Effect.fn(
   }
   const restore = (field: (typeof PreparedFields.Type)[string]) =>
     field === null ? Unrecorded : field.value;
+  const decoded = yield* Effect.all(
+    mapFactValues(down.identity, (value, name) => {
+      const field = fields.portableIdentity.fields[name];
+      if (!field)
+        return Effect.fail(
+          makeZerospinError('actor-facts-adapter-output-invalid'),
+        );
+      return value === null
+        ? Effect.succeed(Unrecorded)
+        : Schema.decodeUnknownEffect(field)(value.value);
+    }),
+  );
   return yield* Effect.all({
     identity: decodeFactRecord({
       fields: fields.identity,
-      input: mapFactValues(down.identity, restore),
+      input: decoded,
       record: 'identity',
       code: 'actor-facts-adapter-output-invalid',
     }),

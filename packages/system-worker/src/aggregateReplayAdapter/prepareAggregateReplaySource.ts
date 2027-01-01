@@ -114,7 +114,7 @@ export const prepareAggregateReplayInput = Effect.fn(
       );
       if (command.actorAccess?._tag === 'Authorized') {
         scheduledFacts = {
-          identity,
+          identity: command.schedule.identity,
           down: yield* prepareScheduledDownFacts(
             actor,
             receivingActorVersion,
