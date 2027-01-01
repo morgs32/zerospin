@@ -3004,3 +3004,258 @@ it('continues the original Users stream after Organization@1 retires and ends it
     },
   ]);
 }, 20_000);
+
+it('recovers timed-out hosted Start and End requests at an unchanged Users position', async () => {
+  await manualCatalogAlarm();
+  const aggregateId = 'acme';
+  const systemId = getInstanceSystemId();
+  const key = { systemId, ...organization, aggregateId };
+  const sourceKey = { systemId, ...users };
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const keepReceiverWork = await runInDurableObject(
+    chain,
+    (_, state) => (work: Promise<unknown>) => state.waitUntil(work),
+  );
+  const admit = AggregateChain.prototype.admitServiceSelection;
+  type IResult = Awaited<ReturnType<typeof admit>>['result'];
+  const startGate = Promise.withResolvers<void>();
+  const endGate = Promise.withResolvers<void>();
+  const loseStartReply = Promise.withResolvers<void>();
+  const attempts = { Initial: [] as number[], End: [] as number[] };
+  const late: Partial<Record<'Initial' | 'End', IResult>> = {};
+  let droppedStart: IResult | undefined;
+  let recoveredStart: IResult | undefined;
+  let recoveredEnd: IResult | undefined;
+  vi.spyOn(
+    AggregateChain.prototype,
+    'admitServiceSelection',
+  ).mockImplementation(async function (this: AggregateChain, delivery) {
+    const input = delivery.inputs[0];
+    if (
+      delivery.binding.aggregateId !== aggregateId ||
+      delivery.binding.aggregateVersion !== 1 ||
+      !input ||
+      input._tag === 'Delta'
+    ) {
+      return admit.call(this, delivery);
+    }
+
+    const tag = input._tag;
+    attempts[tag].push(Date.now());
+    if (attempts[tag].length === 1) {
+      // Keep the actual RPC unanswered. Its receiver must survive cancellation
+      // so the same delivery can arrive after the successor has started.
+      const gate = tag === 'Initial' ? startGate : endGate;
+      const work = gate.promise.then(async () => {
+        const reply = await admit.call(this, delivery);
+        late[tag] = reply.result;
+        return reply;
+      });
+      keepReceiverWork(work);
+      return await work;
+    }
+    const reply = await admit.call(this, delivery);
+    if (tag === 'Initial' && attempts.Initial.length === 2) {
+      droppedStart = reply.result;
+      await loseStartReply.promise;
+      throw new Error('drop committed hosted Start reply');
+    }
+    if (tag === 'Initial') recoveredStart = reply.result;
+    else recoveredEnd = reply.result;
+    return reply;
+  });
+  const assignments = () => rows(chain, 'selectionAssignments');
+  try {
+    const initial = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+    expect(
+      await deploy({
+        action: 'begin',
+        ...initial,
+        spec: baseline,
+        modules: incumbentPins.map(({ release, buildSha256 }) => ({
+          release,
+          buildSha256,
+        })),
+        expectedServingOrder: 0,
+        expectedCatalogOrder: 0,
+      }),
+    ).toMatchObject({ status: 'ready' });
+    expect(
+      (
+        await catalog().registerAggregate({
+          aggregateName: organization.aggregateName,
+          aggregateId,
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const commit = { action: 'commit', ...initial, pins: incumbentPins };
+    const boot = deploy(commit).then(
+      value => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    await expect
+      .poll(() => attempts.Initial.length, { timeout: 10_000 })
+      .toBe(1);
+    const publisher = await Effect.runPromise(
+      getServiceVersionRepo({ key: sourceKey }),
+    );
+    expect(await assignments()).toEqual([]);
+    await expect
+      .poll(() => droppedStart, { timeout: 45_000 })
+      .toMatchObject({ _tag: 'Success' });
+    expect(attempts.Initial[1]! - attempts.Initial[0]!).toBeGreaterThanOrEqual(
+      29_000,
+    );
+    expect(late.Initial).toBeUndefined();
+    const [start] = await assignments();
+    assert(start);
+    expect(start).toMatchObject({
+      inputTag: 'Initial',
+      sourceIndex: 0,
+      destinationIndex: 1,
+      predecessorCommandId: null,
+    });
+    expect(await rows(publisher, 'subscriptions')).toMatchObject([
+      { startCommandId: null, acknowledgedIndex: null },
+    ]);
+
+    loseStartReply.resolve();
+    await expect
+      .poll(() => recoveredStart, { timeout: 12_000 })
+      .toEqual(droppedStart);
+    await expect
+      .poll(() => rows(publisher, 'subscriptions'))
+      .toMatchObject([{ startCommandId: start.id, acknowledgedIndex: 0 }]);
+    await boot;
+    await expect
+      .poll(
+        async () => {
+          try {
+            return await deploy(commit);
+          } catch {
+            return undefined;
+          }
+        },
+        { timeout: 10_000 },
+      )
+      .toMatchObject({ outcome: 'activated', servingOrder: 1 });
+
+    expect((await catalog().retireRelease(organization)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        blockers: expect.arrayContaining([
+          expect.objectContaining({ status: 'selection-stop-pending' }),
+        ]),
+      },
+    });
+    await expect.poll(() => attempts.End.length, { timeout: 10_000 }).toBe(1);
+    expect(await assignments()).toEqual([start]);
+    expect(await rows(publisher, 'subscriptions')).toMatchObject([
+      { stopSourceIndex: 0, endCommandId: null },
+    ]);
+    await expect
+      .poll(() => recoveredEnd, { timeout: 45_000 })
+      .toMatchObject({ _tag: 'Success' });
+    expect(attempts.End[1]! - attempts.End[0]!).toBeGreaterThanOrEqual(29_000);
+    expect(late.End).toBeUndefined();
+    const [, end] = await assignments();
+    assert(end);
+    expect(end).toMatchObject({
+      inputTag: 'End',
+      sourceIndex: 0,
+      destinationIndex: 2,
+      predecessorCommandId: start.id,
+    });
+    await expect
+      .poll(() => rows(publisher, 'subscriptions'))
+      .toMatchObject([{ endCommandId: end.id }]);
+
+    await evictDurableObject(
+      env.HOSTED_SELECTION_USERS_PUBLISHER.getByName(
+        Effect.runSync(serviceVersionRepoNameUtils.makeName(sourceKey)),
+      ),
+    );
+    await evictDurableObject(catalog());
+    await manualCatalogAlarm();
+    expect(await runDurableObjectAlarm(catalog())).toBe(true);
+    await expect
+      .poll(() =>
+        runInDurableObject(catalog(), (_, { storage: { kv } }) =>
+          isReleaseRetired(kv, organization),
+        ),
+      )
+      .toBe(true);
+    await acceptHostedSuccessor(candidate, pins);
+    const [, , next] = await assignments();
+    assert(next);
+    expect(next).toMatchObject({
+      inputTag: 'Initial',
+      sourceIndex: 0,
+      destinationIndex: 3,
+      predecessorCommandId: end.id,
+      aggregateVersion: 2,
+    });
+    expect(new Set([start.id, end.id, next.id]).size).toBe(3);
+
+    startGate.resolve();
+    endGate.resolve();
+    await expect
+      .poll(() => late)
+      .toEqual({ Initial: droppedStart, End: recoveredEnd });
+    expect(await assignments()).toEqual([start, end, next]);
+    expect(
+      (await rows(publisher, 'subscriptions')).filter(
+        row => row.endCommandId === null,
+      ),
+    ).toMatchObject([
+      {
+        startCommandId: next.id,
+        previousEndCommandId: end.id,
+        acknowledgedIndex: 0,
+      },
+    ]);
+
+    const source = Effect.runSync(getServiceChain({ key: sourceKey }));
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            ...users,
+            origin: 'direct',
+            commandName: 'saveProfiles',
+            contractVersion: 1,
+            payload: '{"organizationId":"acme","suffix":"after-timeout"}',
+          },
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    await expect.poll(assignments).toMatchObject([
+      start,
+      end,
+      next,
+      {
+        inputTag: 'Delta',
+        sourceIndex: 1,
+        destinationIndex: 4,
+        aggregateVersion: 2,
+      },
+    ]);
+    const consumer = await Effect.runPromise(
+      getAggregateVersionRepo({ key: { ...key, ...successor } }),
+    );
+    expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
+    expect((await consumer.catchupCommands(4)).result._tag).toBe('Success');
+    expect(await consumer.readReleaseApi('profiles', 'all')).toMatchObject({
+      _tag: 'Success',
+      success: [
+        { id: 'pro_aliceafter-timeout' },
+        { id: 'pro_bobafter-timeout' },
+      ],
+    });
+  } finally {
+    startGate.resolve();
+    endGate.resolve();
+    loseStartReply.resolve();
+  }
+}, 125_000);
