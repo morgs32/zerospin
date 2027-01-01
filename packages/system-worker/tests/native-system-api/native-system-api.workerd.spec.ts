@@ -3858,7 +3858,7 @@ systemTest.each([
       .toMatchObject({ success: { aggregateIndex: 0 } });
     const { result } = await session.createWebSocketTicket(ticketRequest);
     if (result._tag === 'Failure') throw result.failure;
-    const { socket, frames } = await observeSocket(
+    const { socket, frames, nextFrame } = await observeSocket(
       await SELF.fetch(
         `https://tickets.example/ws-aggregate-session-commands?ticket=${result.success.ticket}`,
         { headers: { Upgrade: 'websocket' } },
