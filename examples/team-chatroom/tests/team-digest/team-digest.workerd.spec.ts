@@ -13,8 +13,13 @@ import {
   listPinnedOwnerReleases,
   readExecutingSystemSpec,
 } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
-import { SELF } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import {
+  evictDurableObject,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from 'cloudflare:test';
+import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
@@ -25,7 +30,9 @@ import { AggregateChain } from '../../../../packages/system-worker/src/Aggregate
 import { aggregateChainNameUtils } from '../../../../packages/system-worker/src/AggregateChain/aggregateChainName.ts';
 import { ServiceChain } from '../../../../packages/system-worker/src/ServiceChain/ServiceChain.ts';
 import { serviceChainNameUtils } from '../../../../packages/system-worker/src/ServiceChain/serviceChainName.ts';
+import { PENDING_OWNER_INITIALIZATION } from '../../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts';
 /* oxlint-enable eslint/no-restricted-imports */
+import { deferAlarm } from '../selection/deferAlarm.ts';
 
 import { system } from './system.ts';
 
@@ -365,19 +372,29 @@ it('replaces and cancels independent jobs and checks current Member eligibility 
   ).toMatchObject({ rows: [] });
 }, 65_000);
 
-it('uses the successor deadline and payload when the incumbent offer did not commit', async () => {
+it('recovers an interrupted dispatcher handoff and delivers the successor schedule to Bob', async () => {
   using _fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation((input, init) => SELF.fetch(input, init));
   const aggregateId = 'before-admission';
   const chain = chainFor(aggregateId);
+  const catalog = exports.SystemRepo.getByName('system');
+  const pending = () =>
+    runInDurableObject(catalog, (_, { storage: { kv } }) =>
+      kv.get(PENDING_OWNER_INITIALIZATION),
+    );
+  const incumbentSpec = await rpc(catalog.getAcceptedSystemSpec());
   const team = systemApi().getAggregateApi(
     system.aggregates.team.releases[3],
     aggregateId,
   );
   const incumbent: { offer?: IOffer; switched: boolean } = { switched: false };
   const offeredAt = new Map<string, number>();
-  using _attempts = vi
+  using noNodePush = vi.spyOn(
+    AggregateChain.prototype,
+    'admitFromAggregateNode',
+  );
+  using offers = vi
     .spyOn(AggregateChain.prototype, 'admitScheduledAggregateCommand')
     .mockImplementation(async function (this: AggregateChain, input) {
       if (input.aggregateId === aggregateId && input.aggregateVersion === 3) {
@@ -405,6 +422,14 @@ it('uses the successor deadline and payload when the incumbent offer did not com
     return row;
   }, window);
   const finalizedAt = new Date(source.outcome.finalizedAt).getTime();
+  const sourceCommand = await rpc(
+    chain.getAggregateCommand({ aggregateIndex: 2 }),
+  );
+  expect(sourceCommand).toMatchObject({
+    id: source.id,
+    origin: 'direct',
+    outcome: { _tag: 'Success' },
+  });
   await expect
     .poll(() => timers(aggregateId, 3, 'user_bob'), window)
     .toMatchObject([
@@ -427,13 +452,14 @@ it('uses the successor deadline and payload when the incumbent offer did not com
   ).toBeNull();
   expect(await deliveries(aggregateId)).toEqual([]);
   const successor = makeSystemSpec({ system: dispatcher(4) });
+  await runInDurableObject(catalog, (_, { storage }) => {
+    deferAlarm(storage);
+  });
   expect(
-    (
-      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
-        spec: successor,
-      })
-    ).result,
+    (await catalog.registerSystemSpec({ spec: successor })).result,
   ).toMatchObject({ _tag: 'Success' });
+  const activation = await pending();
+  expect(activation).toMatchObject({ localAttemptId: expect.any(String) });
   if (!incumbent.offer) throw new Error('Missing incumbent offer');
   incumbent.switched = true;
   expect(
@@ -445,10 +471,48 @@ it('uses the successor deadline and payload when the incumbent offer did not com
   expect(
     await rpc(chain.readScheduledCommandAdmission(incumbent.offer.schedule)),
   ).toBeNull();
+  const offersBeforeRecovery = offers.mock.calls.length;
   using _serving = useServingSpec(successor);
-  await Effect.runPromise(
-    getNativeSystemApi(getInstanceSystemId()).initialize(),
-  );
+  expect(successor.hash).not.toBe(incumbentSpec?.hash);
+  const enroll = AggregateChain.prototype.enrollAggregateReleases;
+  let interrupted = false;
+  {
+    using _interrupt = vi
+      .spyOn(AggregateChain.prototype, 'enrollAggregateReleases')
+      .mockImplementation(async function (this: AggregateChain) {
+        const response = await enroll.call(this);
+        if (
+          this.key.aggregateId === aggregateId &&
+          response.result._tag === 'Success'
+        ) {
+          interrupted = true;
+          throw new Error(
+            'Lose the Team Chain enrollment reply during activation',
+          );
+        }
+        return response;
+      });
+    await expect(
+      Effect.runPromise(getNativeSystemApi(getInstanceSystemId()).initialize()),
+    ).rejects.toThrow('Native SystemApi.initialize failed');
+    expect(interrupted).toBe(true);
+    expect(await pending()).toEqual(activation);
+    expect(await deliveries(aggregateId)).toEqual([]);
+    await evictDurableObject(catalog);
+    await evictDurableObject(chain);
+    expect(await pending()).toEqual(activation);
+  }
+  expect(await runDurableObjectAlarm(catalog)).toBe(true);
+  await expect.poll(pending, window).toBeUndefined();
+  const recoveredChain = chainFor(aggregateId);
+  expect(recoveredChain.id.toString()).toBe(chain.id.toString());
+  expect(await rpc(catalog.getAcceptedSystemSpec())).toMatchObject({
+    hash: successor.hash,
+    aggregates: { team: { scheduleDispatcher: 4 } },
+  });
+  expect(
+    await rpc(recoveredChain.getAggregateCommand({ aggregateIndex: 2 })),
+  ).toEqual(sourceCommand);
   await expect
     .poll(
       async () =>
@@ -519,149 +583,28 @@ it('uses the successor deadline and payload when the incumbent offer did not com
       window,
     )
     .toMatchObject([{ id: original.id, outcome: { _tag: 'Success' } }]);
-}, 55_000);
-
-it('recovers a lost admission across handoff before evaluation and keeps the replacement', async () => {
-  using _fetch = vi
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation((input, init) => SELF.fetch(input, init));
-  const aggregateId = 'after-admission';
-  const chain = chainFor(aggregateId);
-  const team = systemApi().getAggregateApi(
-    system.aggregates.team.releases[3],
-    aggregateId,
+  const postHandoffOffers = offers.mock.calls
+    .slice(offersBeforeRecovery)
+    .map(([offer]) => offer)
+    .filter(offer => offer.aggregateId === aggregateId);
+  expect(postHandoffOffers.every(offer => offer.aggregateVersion === 4)).toBe(
+    true,
   );
-  let allowBob = false;
-  let lost: IAdmission | undefined;
-  let offer: IOffer | undefined;
-  using _attempts = vi
-    .spyOn(AggregateChain.prototype, 'admitScheduledAggregateCommand')
-    .mockImplementation(async function (this: AggregateChain, input) {
-      if (input.aggregateId !== aggregateId) return admit.call(this, input);
-      if (!allowBob || input.schedule.key !== 'digest/user_bob') {
-        throw new Error('Hold unrelated scheduled work');
-      }
-      const reply = await admit.call(this, input);
-      if (!lost && reply.result._tag === 'Success') {
-        offer = input;
-        lost = reply.result;
-        throw new Error('Discard the committed admission reply');
-      }
-      return reply;
-    });
-  for (const userId of ['user_bob', 'user_carol']) {
-    expect(
-      await Effect.runPromise(team.addTeamMember({ userId })),
-    ).toMatchObject({ _tag: 'Success' });
-  }
+  const bobOffer = postHandoffOffers.find(
+    offer => offer.schedule.key === 'digest/user_bob',
+  );
+  if (!bobOffer) throw new Error('Missing successor offer for Bob');
   expect(
-    await Effect.runPromise(
-      team.setTeamAdmin({ userId: 'user_bob', admin: true }),
-    ),
-  ).toMatchObject({ _tag: 'Success' });
-  await expect
-    .poll(() => timers(aggregateId, 4, 'user_bob'), window)
-    .toMatchObject([{ key: 'digest/user_bob', sourceIndex: 3 }]);
-
-  // Admit the next source at position 4, then hold both originals. This
-  // lets Chain admit the digest at position 5 before the source replaces it.
-  const hold = (index: number) => `hold-team-digest/${aggregateId}/${index}`;
-  await env.BUCKET.put(hold(4), 'hold');
-  await env.BUCKET.put(hold(5), 'hold');
-  const nextSource = Effect.runFork(
-    team.setTeamAdmin({ userId: 'user_carol', admin: true }),
-  );
-  try {
-    await expect
-      .poll(() => rpc(chain.getAggregateCommand({ aggregateIndex: 4 })), window)
-      .toMatchObject({ commandName: 'setTeamAdmin', outcome: null });
-    allowBob = true;
-    await expect
-      .poll(() => lost, window)
-      .toMatchObject({ _tag: 'Success', success: { aggregateIndex: 5 } });
-    const frozen = () => ({ lost, offer });
-    const admission = frozen();
-    if (
-      !admission.lost ||
-      admission.lost._tag !== 'Success' ||
-      !admission.offer
-    ) {
-      throw new Error('Missing frozen Chain admission');
-    }
-    const admitted = {
-      id: admission.lost.success.id,
-      aggregateIndex: 5,
-      aggregateVersion: 3,
-      origin: 'scheduled',
-      schedule: { key: 'digest/user_bob', sourceIndex: 3 },
-      payload: JSON.stringify({
-        recipientId: 'user_bob',
-        throughIndex: 3,
-        flavor: 'incumbent',
-      }),
-    };
-    expect(
-      await rpc(chain.getAggregateCommand({ aggregateIndex: 5 })),
-    ).toMatchObject({ ...admitted, outcome: null });
-    await env.BUCKET.delete(hold(4));
-    for (const version of [3, 4] as const) {
-      await expect
-        .poll(() => timers(aggregateId, version, 'user_bob'), window)
-        .toMatchObject([{ key: 'digest/user_bob', sourceIndex: 4 }]);
-    }
-    expect(
-      (
-        await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
-          spec: makeSystemSpec({ system: dispatcher(4) }),
-        })
-      ).result,
-    ).toMatchObject({ _tag: 'Success' });
-    expect(
-      (
-        await chain.admitScheduledAggregateCommand({
-          ...admission.offer,
-          aggregateVersion: 4,
-          hook: 'actor:bobDigest',
-          payload: JSON.stringify({
-            recipientId: 'user_bob',
-            throughIndex: 3,
-            flavor: 'successor',
-          }),
-        })
-      ).result,
-    ).toEqual(admission.lost);
-    expect(
-      await rpc(chain.getAggregateCommand({ aggregateIndex: 5 })),
-    ).toMatchObject({ ...admitted, outcome: null });
-    expect(
-      await rpc(chain.getAggregateCommand({ aggregateIndex: 6 })),
-    ).toBeNull();
-    expect(await deliveries(aggregateId)).toEqual([]);
-    await env.BUCKET.delete(hold(5));
-    for (const version of [3, 4] as const) {
-      await expect
-        .poll(
-          async () =>
-            (await evaluated(aggregateId, version)).filter(
-              row =>
-                'schedule' in row && row.schedule.key === 'digest/user_bob',
-            ),
-          window,
-        )
-        .toMatchObject([{ ...admitted, outcome: { _tag: 'Success' } }]);
-      expect(await timers(aggregateId, version, 'user_bob')).toMatchObject([
-        { key: 'digest/user_bob', sourceIndex: 4 },
-      ]);
-    }
-    await expect
-      .poll(() => deliveries(aggregateId), window)
-      .toEqual([
-        { recipientId: 'user_bob', throughIndex: 3, flavor: 'incumbent' },
-      ]);
-  } finally {
-    await env.BUCKET.delete([hold(4), hold(5)]);
-    await Effect.runPromise(Fiber.interrupt(nextSource));
-  }
+    (await chain.admitScheduledAggregateCommand(bobOffer)).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { id: original.id, aggregateIndex: original.aggregateIndex },
+  });
+  expect(noNodePush).not.toHaveBeenCalled();
+  expect(await deliveries(aggregateId)).toHaveLength(2);
+  expect(
+    await rpc(chain.readScheduledCommandAdmission(incumbent.offer.schedule)),
+  ).toMatchObject({ id: original.id });
 }, 80_000);
 
 it('admits the same occurrence pair independently in a Service and two Teams', async () => {
@@ -775,3 +718,160 @@ it('admits the same occurrence pair independently in a Service and two Teams', a
     schedule: { key: 'digest/user_bob', sourceIndex: 2 },
   });
 }, 70_000);
+
+// Retirement permanently closes Team V3 within this Workerd fixture.
+it('recovers a lost admission across handoff before evaluation and keeps the replacement', async () => {
+  using _fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) => SELF.fetch(input, init));
+  const aggregateId = 'after-admission';
+  const chain = chainFor(aggregateId);
+  const team = systemApi().getAggregateApi(
+    system.aggregates.team.releases[3],
+    aggregateId,
+  );
+  let allowBob = false;
+  let lost: IAdmission | undefined;
+  let offer: IOffer | undefined;
+  using _attempts = vi
+    .spyOn(AggregateChain.prototype, 'admitScheduledAggregateCommand')
+    .mockImplementation(async function (this: AggregateChain, input) {
+      if (input.aggregateId !== aggregateId) return admit.call(this, input);
+      if (
+        !allowBob ||
+        input.schedule.key !== 'digest/user_bob' ||
+        input.schedule.sourceIndex !== 3
+      ) {
+        throw new Error('Hold unrelated scheduled work');
+      }
+      const reply = await admit.call(this, input);
+      if (input.aggregateVersion === 3 && reply.result._tag === 'Success') {
+        offer ??= input;
+        lost ??= reply.result;
+        throw new Error('Discard the incumbent admission reply');
+      }
+      return reply;
+    });
+  for (const userId of ['user_bob', 'user_carol']) {
+    expect(
+      await Effect.runPromise(team.addTeamMember({ userId })),
+    ).toMatchObject({ _tag: 'Success' });
+  }
+  expect(
+    await Effect.runPromise(
+      team.setTeamAdmin({ userId: 'user_bob', admin: true }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  await expect
+    .poll(() => timers(aggregateId, 4, 'user_bob'), window)
+    .toMatchObject([{ key: 'digest/user_bob', sourceIndex: 3 }]);
+
+  // Admit the next source at position 4, then hold both originals. This
+  // lets Chain admit the digest at position 5 before the source replaces it.
+  const hold = (index: number) => `hold-team-digest/${aggregateId}/${index}`;
+  await env.BUCKET.put(hold(4), 'hold');
+  await env.BUCKET.put(hold(5), 'hold');
+  const nextSource = Effect.runFork(
+    team.setTeamAdmin({ userId: 'user_carol', admin: true }),
+  );
+  try {
+    await expect
+      .poll(() => rpc(chain.getAggregateCommand({ aggregateIndex: 4 })), window)
+      .toMatchObject({ commandName: 'setTeamAdmin', outcome: null });
+    allowBob = true;
+    await expect
+      .poll(() => lost, window)
+      .toMatchObject({ _tag: 'Success', success: { aggregateIndex: 5 } });
+    const frozen = () => ({ lost, offer });
+    const admission = frozen();
+    if (
+      !admission.lost ||
+      admission.lost._tag !== 'Success' ||
+      !admission.offer
+    ) {
+      throw new Error('Missing frozen Chain admission');
+    }
+    const admitted = {
+      id: admission.lost.success.id,
+      aggregateIndex: 5,
+      aggregateVersion: 3,
+      origin: 'scheduled',
+      schedule: { key: 'digest/user_bob', sourceIndex: 3 },
+      payload: JSON.stringify({
+        recipientId: 'user_bob',
+        throughIndex: 3,
+        flavor: 'incumbent',
+      }),
+    };
+    expect(
+      await rpc(chain.getAggregateCommand({ aggregateIndex: 5 })),
+    ).toMatchObject({ ...admitted, outcome: null });
+    await env.BUCKET.delete(hold(4));
+    for (const version of [3, 4] as const) {
+      await expect
+        .poll(() => timers(aggregateId, version, 'user_bob'), window)
+        .toMatchObject([{ key: 'digest/user_bob', sourceIndex: 4 }]);
+    }
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    const successor = makeSystemSpec({ system: dispatcher(4) });
+    expect(
+      (await catalog.registerSystemSpec({ spec: successor })).result,
+    ).toMatchObject({ _tag: 'Success' });
+    using _serving = useServingSpec(successor);
+    expect(
+      (
+        await chain.admitScheduledAggregateCommand({
+          ...admission.offer,
+          aggregateVersion: 4,
+          hook: 'actor:bobDigest',
+          payload: JSON.stringify({
+            recipientId: 'user_bob',
+            throughIndex: 3,
+            flavor: 'successor',
+          }),
+        })
+      ).result,
+    ).toEqual(admission.lost);
+    expect(
+      await rpc(chain.getAggregateCommand({ aggregateIndex: 5 })),
+    ).toMatchObject({ ...admitted, outcome: null });
+    expect(
+      await rpc(chain.getAggregateCommand({ aggregateIndex: 6 })),
+    ).toBeNull();
+    expect(await deliveries(aggregateId)).toEqual([]);
+    await env.BUCKET.delete(hold(5));
+    for (const version of [3, 4] as const) {
+      await expect
+        .poll(
+          async () =>
+            (await evaluated(aggregateId, version)).filter(
+              row =>
+                'schedule' in row && row.schedule.key === 'digest/user_bob',
+            ),
+          window,
+        )
+        .toMatchObject([{ ...admitted, outcome: { _tag: 'Success' } }]);
+      expect(await timers(aggregateId, version, 'user_bob')).toMatchObject([
+        { key: 'digest/user_bob', sourceIndex: 4 },
+      ]);
+    }
+    await expect
+      .poll(() => deliveries(aggregateId), window)
+      .toEqual([
+        { recipientId: 'user_bob', throughIndex: 3, flavor: 'incumbent' },
+      ]);
+    await Effect.runPromise(
+      getNativeSystemApi(getInstanceSystemId()).initialize(),
+    );
+    expect(
+      (await catalog.retireRelease({ aggregateName, aggregateVersion: 3 }))
+        .result,
+    ).toMatchObject({ _tag: 'Success', success: { status: 'retired' } });
+    expect(await timers(aggregateId, 4, 'user_bob')).toMatchObject([
+      { key: 'digest/user_bob', sourceIndex: 4 },
+    ]);
+  } finally {
+    await env.BUCKET.delete([hold(4), hold(5)]);
+    await Effect.runPromise(Fiber.interrupt(nextSource));
+  }
+}, 80_000);
