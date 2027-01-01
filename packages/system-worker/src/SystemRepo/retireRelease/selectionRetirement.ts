@@ -18,6 +18,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
+import type { ISelectionStop } from '../../makeSelectionFanoutQueue/selectionStorage.js';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
@@ -34,11 +35,6 @@ const aggregateSelectionPrefix = 'selection-enrollment/aggregate/';
 const serviceSelectionPrefix = 'selection-enrollment/service/';
 
 type IRetirementCatalog = Pick<IDb<typeof systemRepoDbConfig>, 'select'>;
-
-export interface ISelectionStop {
-  binding: ISelectionBinding;
-  keepStream: boolean;
-}
 
 export interface IPendingReleaseRetirement {
   release: IOwnerRelease;

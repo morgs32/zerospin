@@ -11,6 +11,7 @@ import { encodeShape, primitives } from '@zerospin/shapes';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect';
 import { identity } from 'effect/Function';
+import * as TestClock from 'effect/testing/TestClock';
 import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise production Chain admission and retained command reads. */
@@ -1211,6 +1212,137 @@ function linkedPublisherDeltas(
 
 describe.each(publisherBatchCases)('$name batch recovery', testCase => {
   const { open, publisher, admitSelection, index } = testCase;
+  it.effect(
+    'times out the original start and end requests, then recovers their late Chain assignments',
+    () =>
+      Effect.gen(function* () {
+        const chain = yield* open;
+        const { binding, history, assignments } = chain;
+        const { storage, subscriberId, cursor } = yield* openBatchPublisher({
+          binding,
+          publisher,
+        });
+        const scope = yield* Effect.scope;
+        const resume = yield* Deferred.make<void>();
+        type IReply = Effect.Success<ReturnType<typeof chain.admitBatch>>;
+        const originalResults = new Map<
+          'Initial' | 'End',
+          Deferred.Deferred<IReply, unknown>
+        >();
+        const held = new Map<'Initial' | 'End', Deferred.Deferred<void>>();
+        const retries = new Map<'Initial' | 'End', IReply>();
+        const send = ({ inputs }: { inputs: readonly ISelectionInput[] }) =>
+          Effect.gen(function* () {
+            const tag = inputs[0]!._tag;
+            assert(tag === 'Initial' || tag === 'End');
+            if (originalResults.has(tag)) {
+              const result = yield* chain.admitBatch(inputs);
+              retries.set(tag, result);
+              return result;
+            }
+            const result = yield* Deferred.make<IReply, unknown>();
+            originalResults.set(tag, result);
+            // The receiver owns the request once it crosses the RPC boundary.
+            // Interrupting the publisher's await must leave this operation alive.
+            yield* Effect.forkIn(
+              Deferred.succeed(held.get(tag)!, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(chain.admitBatch(inputs)),
+                Effect.exit,
+                Effect.flatMap(exit => Deferred.done(result, exit)),
+              ),
+              scope,
+            );
+            return yield* Deferred.await(result);
+          });
+        const connect = (recoveryRegistry: IRecoveryRegistry) =>
+          makeSelectionFanoutQueue({
+            db: storage.db,
+            recoveryRegistry,
+            ...(admitSelection === 'admitServiceSelection'
+              ? { admitServiceSelection: send }
+              : { admitAggregateSelection: send }),
+          });
+        let queue = connect((yield* openSelectionAlarms).recoveryRegistry);
+        const stop = { binding, keepStream: false };
+        for (const tag of ['Initial', 'End'] as const) {
+          if (tag === 'End') {
+            expect(yield* queue.stop(stop, () => 0)).toBe(false);
+          }
+          const before = history();
+          const previousAssignments = assignments();
+          const barrier = yield* Deferred.make<void>();
+          held.set(tag, barrier);
+          const delivery = yield* Effect.forkChild(queue.deliver(subscriberId));
+          yield* Deferred.await(barrier);
+          expect(history()).toEqual(before);
+          expect(assignments()).toEqual(previousAssignments);
+          expect(queue.due()).toEqual([subscriberId]);
+          yield* TestClock.adjust('29 seconds');
+          expect(delivery.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust('1 second');
+          expect(
+            Exit.findErrorOption(yield* Fiber.await(delivery)),
+          ).toMatchObject({
+            value: { code: 'selection-admission-timeout' },
+          });
+          expect(cursor()).toBe(tag === 'Initial' ? null : 0);
+          expect(queue.due()).toEqual([subscriberId]);
+          expect(assignments()).toEqual(previousAssignments);
+
+          if (tag === 'End') {
+            yield* storage.reopen;
+            queue = connect((yield* openSelectionAlarms).recoveryRegistry);
+          }
+          expect(yield* queue.deliver(subscriberId)).toBe(0);
+          expect(queue.due()).toEqual([]);
+          expect(retries.get(tag)).toMatchObject([
+            {
+              binding,
+              sourceIndex: 0,
+              destinationIndex: before.length + 1,
+              id: history().at(-1)?.id,
+            },
+          ]);
+          expect(yield* Deferred.isDone(originalResults.get(tag)!)).toBe(false);
+        }
+        expect(yield* queue.stop(stop, () => 0)).toBe(true);
+        const retainedHistory = history();
+        const retainedAssignments = assignments();
+        const retainedProgress = storage.db
+          .select()
+          .from(selectionDbConfig.schema.subscriptions)
+          .all();
+        expect(retainedHistory).toMatchObject([
+          {
+            commandName: 'startSubscription',
+            sourceIndex: 0,
+            admittedAt: expect.any(Date),
+          },
+          {
+            commandName: 'endSubscription',
+            sourceIndex: 0,
+            admittedAt: expect.any(Date),
+          },
+        ]);
+        expect(retainedAssignments).toHaveLength(2);
+        expect(retainedHistory[0]?.id).not.toBe(retainedHistory[1]?.id);
+        yield* Deferred.succeed(resume, undefined);
+        for (const [tag, original] of originalResults) {
+          expect(yield* Deferred.await(original)).toEqual(retries.get(tag));
+        }
+        expect(history()).toEqual(retainedHistory);
+        expect(assignments()).toEqual(retainedAssignments);
+        expect(
+          storage.db
+            .select()
+            .from(selectionDbConfig.schema.subscriptions)
+            .all(),
+        ).toEqual(retainedProgress);
+        expect(yield* queue.stop(stop, () => 0)).toBe(true);
+      }),
+  );
+
   it.effect(
     'recovers a lost reply after a middle delta was held inside admission',
     () =>

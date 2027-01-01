@@ -5,7 +5,10 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { ActorDeltaSchema } from '@zerospin/core/models/ActorDeltaSchema';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import { ResourceEnvelopeJsonCodec } from '@zerospin/core/models/ResourceEnvelopeJsonCodec';
-import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
+import {
+  SelectionBindingSchema,
+  type ISelectionBinding,
+} from '@zerospin/core/models/selectionBinding';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeTable, primitives } from '@zerospin/shapes';
@@ -128,10 +131,11 @@ const {
   retiredSelectionEvaluators,
 } = selectionDbConfig.schema;
 
-export type ISelectionStop = {
-  binding: ISelectionBinding;
-  keepStream: boolean;
-};
+export const SelectionStopSchema = Schema.Struct({
+  binding: SelectionBindingSchema,
+  keepStream: Schema.Boolean,
+});
+export type ISelectionStop = typeof SelectionStopSchema.Type;
 
 /** The stop and evaluator closure commit together. A repeat can only observe
  * its original interval, even after a different evaluator starts a successor. */
