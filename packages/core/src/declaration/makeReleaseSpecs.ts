@@ -38,6 +38,7 @@ type IAggregateSpecDeclaration = Pick<
   | 'external'
   | 'extensions'
   | 'scheduled'
+  | 'scheduledContracts'
 > & { readonly contracts: IAnyContracts };
 
 type IServiceSpecDeclaration = Pick<
@@ -56,6 +57,7 @@ type IServiceSpecDeclaration = Pick<
   | 'external'
   | 'extensions'
   | 'scheduled'
+  | 'scheduledContracts'
 > & { readonly contracts: IAnyContracts };
 
 type IAgentSpecDeclaration = {
@@ -86,6 +88,15 @@ export function makeAggregateSpec(
       executionContracts(release),
       contract => contract.version,
     ),
+    ...(release.scheduledContracts &&
+    Object.keys(release.scheduledContracts).length
+      ? {
+          scheduledContracts: projectSortedRecord(
+            release.scheduledContracts,
+            contract => contract.version,
+          ),
+        }
+      : {}),
     trustedContracts: projectSortedRecord(
       release.contracts,
       contract => contract.version,
@@ -120,6 +131,15 @@ export function makeServiceSpec(
       executionContracts(release),
       contract => contract.version,
     ),
+    ...(release.scheduledContracts &&
+    Object.keys(release.scheduledContracts).length
+      ? {
+          scheduledContracts: projectSortedRecord(
+            release.scheduledContracts,
+            contract => contract.version,
+          ),
+        }
+      : {}),
     trustedContracts: projectSortedRecord(
       release.contracts,
       contract => contract.version,

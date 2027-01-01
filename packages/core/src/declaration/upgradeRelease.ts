@@ -72,6 +72,8 @@ const ChangesSchema = Schema.Struct({
   endSupport: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   deprecatedContracts: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   scheduled: Schema.optionalKey(PatchSchema),
+  scheduledContracts: Schema.optionalKey(PatchSchema),
+  onEvaluatedCommand: Schema.optionalKey(Schema.Unknown),
   models: Schema.optionalKey(PatchSchema),
   external: Schema.optionalKey(PatchSchema),
   extensions: Schema.optionalKey(PatchSchema),

@@ -1,8 +1,6 @@
 import {
   DownFactsSchema,
-  ScheduledReplayFactsSchema,
   receivingActorFacts,
-  receivingScheduledActorFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
@@ -25,7 +23,6 @@ export const PreparedAggregateReplayPayloadSchema = Schema.Union([
     _tag: Schema.Literal('Prepared'),
     adaptedPayload: Schema.String,
     downFacts: Schema.NullOr(DownFactsSchema),
-    scheduledFacts: Schema.optionalKey(ScheduledReplayFactsSchema),
     actorClaims: Schema.NullOr(
       Schema.Struct({
         aggregateId: Schema.String,
@@ -70,12 +67,9 @@ export const resolveAggregateExecution = makeFn(
     }
     if (preparedReplayPayload._tag === 'Refused') {
       const reverseActor =
-        'schedule' in command
-          ? (executionAggregateRelease.actors[command.schedule.actorName]
-              ?.version ?? Infinity) < command.schedule.actorVersion
-          : 'actorName' in command &&
-            actor !== undefined &&
-            actor.version < command.actorVersion;
+        'actorName' in command &&
+        actor !== undefined &&
+        actor.version < command.actorVersion;
       if (
         executionContract === undefined ||
         (command.contractVersion <= executionContract.version && !reverseActor)
@@ -135,28 +129,6 @@ export const resolveAggregateExecution = makeFn(
         payload: preparedReplayPayload.adaptedPayload,
       },
     });
-    const schedule = 'schedule' in command ? command.schedule : undefined;
-    const scheduledActor =
-      schedule && executionAggregateRelease.actors[schedule.actorName];
-    const retained = preparedReplayPayload.scheduledFacts;
-    if (
-      (schedule !== undefined) !== (retained !== undefined) ||
-      (schedule && (!scheduledActor || !originalAccess))
-    ) {
-      return yield* makeZerospinError(
-        'aggregate-replay-prepared-payload-invalid',
-      );
-    }
-    const scheduledFacts =
-      schedule && scheduledActor && retained && originalAccess
-        ? yield* receivingScheduledActorFacts(
-            scheduledActor,
-            schedule.actorVersion,
-            retained.identity,
-            originalAccess,
-            retained.down,
-          )
-        : undefined;
     const receivingFacts =
       'actorName' in command
         ? yield* receivingActorFacts({
@@ -170,12 +142,11 @@ export const resolveAggregateExecution = makeFn(
           })
         : {
             actorClaims: undefined,
-            access: scheduledFacts?.access,
+            access: undefined,
           };
     return {
       executionContract,
       ...receivingFacts,
-      scheduledIdentity: scheduledFacts?.identity,
       invocation: {
         contract: executionContract,
         command,
@@ -205,7 +176,6 @@ export const resolveAggregateExecution = makeFn(
     executionContract,
     actorClaims,
     access: originalAccess,
-    scheduledIdentity: undefined,
     invocation: {
       contract: executionContract,
       command,

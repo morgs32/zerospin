@@ -11,6 +11,7 @@ import {
 } from '@zerospin/error';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { captureSelectionChanges } from '@zerospin/system-worker/makeSelectionFanoutQueue/captureSelectionChanges';
+import { runOwnerEvaluatedCommandHook } from '@zerospin/system-worker/projection/runOwnerEvaluatedCommandHook';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import type { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
@@ -81,6 +82,10 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
           restored.operations,
         );
       }
+      yield* runOwnerEvaluatedCommandHook(tx, {
+        serviceRelease,
+        command: restored,
+      });
       return restored;
     }
 
@@ -102,6 +107,7 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
         kind: 'failure',
         failure,
       });
+      yield* runOwnerEvaluatedCommandHook(tx, { serviceRelease, command });
       return yield* retainEvaluatedCommandTx(tx, command);
     }
 
@@ -132,6 +138,7 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
         command.operations,
       );
     }
+    yield* runOwnerEvaluatedCommandHook(tx, { serviceRelease, command });
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );
@@ -144,7 +151,7 @@ export function materializeCommandTx(
 ) {
   if (
     props.mode === 'original' &&
-    ('claims' in props.row || 'schedule' in props.row) &&
+    'claims' in props.row &&
     !props.row.actorAccess
   ) {
     return Effect.fail(makeZerospinError('session-access-unavailable'));

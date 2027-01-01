@@ -19,8 +19,8 @@ import type {
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type {
   ActorCommandSchema,
-  ScheduledActorAggregateAdmissionSchema,
-  ScheduledActorServiceAdmissionSchema,
+  ScheduledAggregateAdmissionSchema,
+  ScheduledServiceAdmissionSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
@@ -2035,17 +2035,24 @@ export function inheritedCallbackSignatures() {
 
 {
   type IScheduledAdmission =
-    | typeof ScheduledActorAggregateAdmissionSchema.Type
-    | typeof ScheduledActorServiceAdmissionSchema.Type;
+    | typeof ScheduledAggregateAdmissionSchema.Type
+    | typeof ScheduledServiceAdmissionSchema.Type;
   assert<
     Equals<
       Extract<
         keyof IScheduledAdmission,
-        'claims' | 'nodeId' | 'pushIndex' | 'sessionId'
+        | 'actorName'
+        | 'actorVersion'
+        | 'claims'
+        | 'nodeId'
+        | 'pushIndex'
+        | 'sessionId'
       >,
       never
     >
   >();
-  assert<Equals<IScheduledAdmission['schedule']['actorName'], string>>();
+  assert<
+    Equals<keyof IScheduledAdmission['schedule'], 'key' | 'sourceIndex'>
+  >();
   assert<Equals<IScheduledAdmission['schedule']['sourceIndex'], number>>();
 }

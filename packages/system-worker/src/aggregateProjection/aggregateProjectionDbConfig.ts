@@ -4,7 +4,7 @@ import { makeTable, primitives } from '@zerospin/shapes';
 
 import { resolutionOutboxShape } from '../actorVersionHistory/resolutionStorage.js';
 import { actorEnrollmentDbConfig } from '../projection/actorEnrollmentDbConfig.js';
-import { actorScheduleDbConfig } from '../projection/actorScheduleTables.js';
+import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 import { actorResourceChangeIndex } from '../resourceBranch/resourceChangeIndex.js';
 
 const materializationHead = makeTable({
@@ -21,7 +21,7 @@ const materializationHead = makeTable({
 export const aggregateProjectionDbConfig = makeDbConfig({
   tables: {
     ...actorEnrollmentDbConfig.tables,
-    ...actorScheduleDbConfig.tables,
+    ...commandScheduleDbConfig.tables,
     resourceChangeIndex: actorResourceChangeIndex,
     exposedCommandOutbox: makeTable({
       name: 'exposedCommandOutbox',

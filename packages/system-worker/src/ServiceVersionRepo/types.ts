@@ -23,6 +23,7 @@ import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IServiceSelectionSubscription } from '../makeSelectionFanoutQueue/selectionEnrollment.js';
 import type { ISelectionStop } from '../makeSelectionFanoutQueue/selectionStorage.js';
 import type {
+  IBranchScheduleRead,
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
@@ -52,6 +53,7 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  reconcileScheduleWake(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   inspectPendingInvocations(): Promise<
     IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
   >;
@@ -113,6 +115,7 @@ export interface IServiceVersionRepo {
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumServiceIndex?: number,
+    schedule?: IBranchScheduleRead,
   ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
   replayCommandsFanoutSubscriber(sourceKey: {
     systemId: string;

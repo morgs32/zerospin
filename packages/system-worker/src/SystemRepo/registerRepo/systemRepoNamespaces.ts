@@ -51,6 +51,7 @@ declare global {
           | 'getExecutingWorkerVersion'
           | 'hasAcceptedSystemSpec'
           | 'getAcceptedSystemSpec'
+          | 'commitScheduledAdmission'
           | 'getExecutableOwnerSpec'
           | 'getSystemWorkerStorageLayout'
           | 'getAggregateAgentInstallationsForStartup'

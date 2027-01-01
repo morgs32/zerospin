@@ -3,11 +3,13 @@ import { makeTable, primitives, type IAnyTables } from '@zerospin/shapes';
 
 import { invocationDbConfig } from '../externalOperations/invocationDbConfig.js';
 import { selectionDbConfig } from '../makeSelectionFanoutQueue/selectionStorage.js';
+import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
 import { evaluatedServiceCommandShape } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 export const serviceVersionRepoDbConfig = makeDbConfig({
   tables: {
+    ...commandScheduleDbConfig.tables,
     materializationHead: makeTable({
       name: 'materializationHead',
       shape: {

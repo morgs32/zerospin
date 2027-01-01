@@ -18,9 +18,7 @@ export const SystemSchema = Schema.Struct({
       releases: Schema.Record(Schema.String, AggregateReleaseSchema).check(
         Schema.isMinProperties(1),
       ),
-      scheduleDispatchers: Schema.optionalKey(
-        Schema.Record(Schema.String, VersionSchema),
-      ),
+      scheduleDispatcher: Schema.optionalKey(VersionSchema),
       agents: Schema.optionalKey(
         makeAuthoredNameRegistry(AggregateAgentReleaseSchema),
       ),
@@ -29,9 +27,7 @@ export const SystemSchema = Schema.Struct({
   services: makeAuthoredNameRegistry(
     Schema.Struct({
       releases: Schema.Record(Schema.String, ServiceReleaseSchema),
-      scheduleDispatchers: Schema.optionalKey(
-        Schema.Record(Schema.String, VersionSchema),
-      ),
+      scheduleDispatcher: Schema.optionalKey(VersionSchema),
       agents: Schema.optionalKey(
         makeAuthoredNameRegistry(ServiceAgentReleaseSchema),
       ),

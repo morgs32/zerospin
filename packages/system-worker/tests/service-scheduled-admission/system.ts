@@ -11,7 +11,7 @@ export function makeReservationSystem(dispatcher: number) {
     services: {
       reservations: {
         releases: { 1: reservationsV1, 2: reservationsV2 },
-        scheduleDispatchers: { reminder: dispatcher },
+        scheduleDispatcher: dispatcher,
       },
     },
   });

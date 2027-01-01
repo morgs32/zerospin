@@ -1,4 +1,4 @@
-import type { ScheduledActorServiceAdmissionSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { ScheduledServiceAdmissionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset } from 'cloudflare:test';
@@ -53,15 +53,10 @@ it('recovers a lost scheduled admission after handoff and admits the next occurr
   const first = {
     ...command,
     origin: 'scheduled',
-    schedule: {
-      actorName: 'reminder',
-      actorVersion: 1,
-      identity: { team: 'team-one' },
-      key: 'reminder',
-      sourceIndex: 1,
-    },
+    hook: 'actor:reminder',
+    schedule: { key: 'reminder', sourceIndex: 1 },
     payload: JSON.stringify({ reservationId: 'rsv_first', expiresAt: 1 }),
-  } satisfies typeof ScheduledActorServiceAdmissionSchema.Type;
+  } satisfies typeof ScheduledServiceAdmissionSchema.Type;
 
   await expect(
     chain.admitScheduledServiceCommand(first).then(reply => {
@@ -97,19 +92,18 @@ it('recovers a lost scheduled admission after handoff and admits the next occurr
     recovered,
   );
 
-  for (const conflicting of [
-    { ...first, schedule: { ...first.schedule, actorVersion: 2 } },
-    { ...first, commandName: 'otherCommand' },
-    { ...first, contractVersion: 2 },
-    { ...first, payload: successor.payload },
-  ]) {
-    expect(
-      (await chain.admitScheduledServiceCommand(conflicting)).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'actor-schedule-admission-conflict' },
-    });
-  }
+  // A successor can derive a different command and payload for this pair.
+  // Recovery still reports the one admitted original.
+  expect(
+    (
+      await chain.admitScheduledServiceCommand({
+        ...successor,
+        hook: 'owner',
+        commandName: 'otherCommand',
+        contractVersion: 2,
+      })
+    ).result,
+  ).toEqual(recovered);
   expect((await chain.getServiceCommand({ serviceIndex: 3 })).result).toEqual({
     _tag: 'Success',
     success: null,
@@ -140,7 +134,20 @@ it('recovers a lost scheduled admission after handoff and admits the next occurr
     ).result,
   ).toMatchObject({
     _tag: 'Failure',
-    failure: { code: 'actor-schedule-dispatcher-inactive' },
+    failure: { code: 'command-schedule-dispatcher-inactive' },
+  });
+
+  expect(
+    (
+      await chain.admitScheduledServiceCommand({
+        ...successor,
+        hook: 'owner',
+        schedule: nextSchedule,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-grant-invalid' },
   });
 
   expect(
@@ -152,7 +159,7 @@ it('recovers a lost scheduled admission after handoff and admits the next occurr
     ).result,
   ).toMatchObject({
     _tag: 'Failure',
-    failure: { code: 'actor-schedule-source-position-invalid' },
+    failure: { code: 'command-schedule-source-position-invalid' },
   });
 
   const next = { ...successor, schedule: nextSchedule };

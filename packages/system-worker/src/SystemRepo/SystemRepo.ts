@@ -19,6 +19,7 @@ import {
 import { RepoTypeSchema } from '@zerospin/core/system/RepoTypeSchema';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { IRepoType, ISystemSpec } from '@zerospin/core/system/types';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
   mapParseError,
@@ -32,6 +33,7 @@ import * as Effect from 'effect/Effect';
 import type * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
+import * as Semaphore from 'effect/Semaphore';
 import { isEqual, mapValues } from 'es-toolkit';
 
 import { ExpectedAgentInstallation } from '../agentRepo/agentRuntimeTypes.js';
@@ -56,6 +58,7 @@ import {
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
+import type { ScheduledAdmissionCommit } from './commitScheduledAdmission/commitScheduledAdmission.js';
 import {
   AgentCatalogSelectionSchema,
   getAcceptedSystemSpec,
@@ -518,6 +521,8 @@ export class SystemRepo extends SystemRepoBase {
       return yield* result;
     });
 
+  readonly #catalogWrite = Semaphore.makeUnsafe(1);
+
   // An alarm and the deployment RPC can observe the same pending catalog.
   // Join only that attempt so a stalled predecessor never blocks its replacement.
   readonly #hostedReadiness = new Map<string, Promise<readonly string[]>>();
@@ -688,7 +693,7 @@ export class SystemRepo extends SystemRepoBase {
               ),
             ),
           ),
-        );
+        ).pipe(this.#catalogWrite.withPermits(1));
         if (yield* decision) return;
         reviewed = yield* this.#preflightDeploymentStorage(candidate);
       }
@@ -1295,6 +1300,34 @@ export class SystemRepo extends SystemRepoBase {
         ),
         makeWorkerRpcEnvelope,
       ),
+    );
+  }
+
+  /** Keep the accepted dispatcher stable until the Chain commits or refuses. */
+  async commitScheduledAdmission<A>(
+    input: IOwnerRelease,
+    admission: ScheduledAdmissionCommit<A>,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const release = yield* decodeOwnerRelease(input);
+        yield* Effect.promise(this.activate);
+        return yield* Effect.gen({ self: this }, function* () {
+          const spec = yield* getAcceptedSystemSpec({
+            db: this.db,
+            selection: undefined,
+          });
+          if (spec === null) {
+            return yield* makeZerospinError('system-spec-not-accepted');
+          }
+          if (isReleaseClosed(this.ctx.storage.kv, release)) {
+            return yield* makeZerospinError('owner-release-retired');
+          }
+          return yield* Effect.promise(() => admission.commit(spec)).pipe(
+            Effect.flatMap(readRpcEnvelope),
+          );
+        }).pipe(this.#catalogWrite.withPermits(1), Effect.uninterruptible);
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

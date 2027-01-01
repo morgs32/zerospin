@@ -4,20 +4,20 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import * as Effect from 'effect/Effect';
 
-import { actorScheduleDbConfig } from '../../src/projection/actorScheduleTables.js';
 import {
-  freezeDueSchedule,
-  makeActorScheduleOperations,
-  retireEvaluatedActorSchedule,
-} from '../../src/projection/applyActorSchedules.js';
+  makeCommandScheduleOperations,
+  readDueCommandSchedule,
+  retireCommandSchedule,
+} from '../../src/projection/applyCommandSchedules.js';
+import { commandScheduleDbConfig } from '../../src/projection/commandScheduleTables.js';
 import { observeReservationExpiryV1 } from '../declarations/contracts/service/observeReservationExpiryV1.js';
 
 it.effect(
-  'replaces and cancels pending schedules while an older offer waits for evaluation',
+  'replaces and cancels pending schedules and retires only the admitted pair',
   () =>
     Effect.gen(function* () {
       const db = yield* makeProvisionedInMemorySqljsDb({
-        dbConfig: actorScheduleDbConfig,
+        dbConfig: commandScheduleDbConfig,
       });
       const contract = observeReservationExpiryV1;
       const contracts = { observeReservationExpiry: contract };
@@ -26,7 +26,7 @@ it.effect(
         sourceIndex: number,
         at: number,
       ) {
-        yield* makeActorScheduleOperations({
+        yield* makeCommandScheduleOperations({
           tx,
           sourceIndex,
           contracts,
@@ -38,33 +38,27 @@ it.effect(
       });
       yield* schedule(db, 1, 10);
       yield* schedule(db, 2, 15);
-      expect(yield* freezeDueSchedule(db, 14)).toBeUndefined();
-      const offer = yield* freezeDueSchedule(db, 15);
-      expect(offer).toMatchObject({ sourceIndex: 2, dueAt: 15, offered: true });
+      expect(readDueCommandSchedule(db, 14)).toBeUndefined();
+      const offer = readDueCommandSchedule(db, 15);
+      expect(offer).toMatchObject({ sourceIndex: 2, dueAt: 15 });
 
       yield* schedule(db, 3, 20);
-      expect(yield* freezeDueSchedule(db, 20)).toEqual(offer);
-      const actorName = 'member';
-      const identity = { userId: 'bob' };
-      db.transaction(tx =>
-        retireEvaluatedActorSchedule({
-          tx,
-          actorName,
-          identity,
-          schedule: { actorName, identity, key: 'digest', sourceIndex: 2 },
-        }),
-      );
+      expect(readDueCommandSchedule(db, 20)).toMatchObject({
+        sourceIndex: 3,
+        dueAt: 20,
+      });
+      retireCommandSchedule(db, { key: 'digest', sourceIndex: 2 });
       expect(
-        db.select().from(actorScheduleDbConfig.schema.actorSchedules).all(),
-      ).toMatchObject([{ sourceIndex: 3, dueAt: 20, offered: false }]);
-      expect(yield* freezeDueSchedule(db, 19)).toBeUndefined();
+        db.select().from(commandScheduleDbConfig.schema.commandSchedules).all(),
+      ).toMatchObject([{ sourceIndex: 3, dueAt: 20 }]);
+      expect(readDueCommandSchedule(db, 19)).toBeUndefined();
       yield* makeTx('test.cancel')(function* (tx: ITx) {
-        yield* makeActorScheduleOperations({
+        yield* makeCommandScheduleOperations({
           tx,
           sourceIndex: 4,
           contracts,
         }).cancelScheduledCommand('digest');
       })(db);
-      expect(yield* freezeDueSchedule(db, 20)).toBeUndefined();
+      expect(readDueCommandSchedule(db, 20)).toBeUndefined();
     }),
 );

@@ -1,20 +1,18 @@
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
+import * as Schema from 'effect/Schema';
 
-export const actorScheduleDbConfig = makeDbConfig({
+export const commandScheduleDbConfig = makeDbConfig({
   tables: {
-    actorSchedules: makeTable({
-      name: 'actorSchedules',
+    commandSchedules: makeTable({
+      name: 'commandSchedules',
       shape: {
-        id: primitives.text({ primaryKey: true }),
-        key: primitives.text(),
+        key: primitives.text({ primaryKey: true }),
         sourceIndex: primitives.integer(),
         dueAt: primitives.integer(),
         commandName: primitives.text(),
         contractVersion: primitives.integer(),
-        payload: primitives.text(),
-        offered: primitives.boolean({ defaultValue: false }),
-        admitted: primitives.boolean({ defaultValue: false }),
+        payload: primitives.json({ schema: Schema.JsonObject }),
       },
     }),
   },

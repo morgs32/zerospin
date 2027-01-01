@@ -12,8 +12,8 @@ import {
   EncodedAgentServiceCommandSchema,
   RecordedAggregateAdmissionSchema,
   RecordedServiceAdmissionSchema,
-  ScheduledActorAggregateAdmissionSchema,
-  ScheduledActorServiceAdmissionSchema,
+  ScheduledAggregateAdmissionSchema,
+  ScheduledServiceAdmissionSchema,
   ServiceInitializationInputSchema,
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
@@ -40,7 +40,6 @@ import {
   getAcceptedAgentSpec,
   getCurrentAcceptedSystemSpec,
 } from '../getSystemSpec/getSystemSpec.js';
-import { validateActorIdentity } from '../projection/actorProjection.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
@@ -56,7 +55,7 @@ export const AggregateAdmissionInputSchema = Schema.Union([
   ...DirectAggregateCommandSchema.members,
   AggregateInitializationInputSchema,
   RecordedAggregateAdmissionSchema,
-  ScheduledActorAggregateAdmissionSchema,
+  ScheduledAggregateAdmissionSchema,
   EncodedAgentAggregateCommandSchema.mapFields(
     ({ id: _id, ...fields }) => fields,
   ),
@@ -69,7 +68,7 @@ export const ServiceAdmissionInputSchema = Schema.Union([
   ...DirectServiceCommandSchema.members,
   ServiceInitializationInputSchema,
   RecordedServiceAdmissionSchema,
-  ScheduledActorServiceAdmissionSchema,
+  ScheduledServiceAdmissionSchema,
   EncodedAgentServiceCommandSchema.mapFields(
     ({ id: _id, ...fields }) => fields,
   ),
@@ -79,25 +78,26 @@ export const ServiceAdmissionInputSchema = Schema.Union([
   }),
 ]);
 
-const validateScheduledActorAdmission = Effect.fn(
-  'validateScheduledActorAdmission',
-)(function* (
-  command:
-    | typeof ScheduledActorAggregateAdmissionSchema.Type
-    | typeof ScheduledActorServiceAdmissionSchema.Type,
-  release: IAnyAggregateRelease | IAnyServiceRelease | undefined,
-) {
-  const { actorName, actorVersion, identity } = command.schedule;
-  const actor = release?.actors[actorName];
-  if (
-    actor?.version !== actorVersion ||
-    actor.scheduledContracts?.[command.commandName]?.version !==
-      command.contractVersion
+const validateScheduledAdmission = Effect.fn('validateScheduledAdmission')(
+  function* (
+    command:
+      | typeof ScheduledAggregateAdmissionSchema.Type
+      | typeof ScheduledServiceAdmissionSchema.Type,
+    release: IAnyAggregateRelease | IAnyServiceRelease | undefined,
   ) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
-  yield* validateActorIdentity({ actor, identity });
-});
+    const grant =
+      command.hook === 'owner'
+        ? release
+        : release?.actors[command.hook.slice('actor:'.length)];
+    if (
+      !grant?.onEvaluatedCommand ||
+      grant.scheduledContracts?.[command.commandName]?.version !==
+        command.contractVersion
+    ) {
+      return yield* makeZerospinError('command-admission-grant-invalid');
+    }
+  },
+);
 
 export const validateNativeAggregateAdmission = Effect.fn(
   'validateNativeAggregateAdmission',
@@ -140,7 +140,7 @@ export const validateNativeAggregateAdmission = Effect.fn(
     return;
   }
   if (command.origin === 'scheduled' && 'schedule' in command) {
-    yield* validateScheduledActorAdmission(command, release);
+    yield* validateScheduledAdmission(command, release);
   }
   const contract = release && executionContracts(release)[command.commandName];
   if (contract?.continues !== undefined) {
@@ -203,7 +203,7 @@ export const validateNativeServiceAdmission = Effect.fn(
     return;
   }
   if (command.origin === 'scheduled' && 'schedule' in command) {
-    yield* validateScheduledActorAdmission(command, release);
+    yield* validateScheduledAdmission(command, release);
   }
   const contract = release && executionContracts(release)[command.commandName];
   if (contract?.continues !== undefined) {

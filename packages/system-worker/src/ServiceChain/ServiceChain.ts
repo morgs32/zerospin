@@ -1,8 +1,9 @@
 import {
   ActorFactsSchema,
   AgentServiceSubmissionSchema,
-  ScheduledActorServiceAdmissionSchema,
+  CommandScheduleSchema,
   DirectServiceCommandSchema,
+  ScheduledServiceAdmissionSchema,
   ServiceInitializationInputSchema,
   ServiceNodePushSchema,
   type RecordedServiceInputSchema,
@@ -30,7 +31,6 @@ import { isEqual } from 'es-toolkit';
 
 import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
-import { readScheduledActorAdmission } from '../actorSchedule/scheduledActorAdmissions.js';
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
   AgentNodeVersionSchema,
@@ -51,9 +51,9 @@ import {
   AggregateSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
 import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
+import { readScheduledCommandAdmission } from '../commandSchedule/scheduledCommandAdmissions.js';
 import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
-import { getCurrentAcceptedSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
   makeFanoutQueue,
@@ -80,6 +80,7 @@ import { readPublishedPush } from '../readPublishedPush.js';
 import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
 import { resourcePageRequest } from '../resourceBranch/readResourceChangePage.js';
 import type {
+  IBranchScheduleRead,
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
@@ -100,6 +101,7 @@ import type {
   IServiceOriginalCommandSubscriber,
   IServiceVersionRepo,
 } from '../ServiceVersionRepo/types.js';
+import { commitScheduledAdmission } from '../SystemRepo/commitScheduledAdmission/commitScheduledAdmission.js';
 import {
   makeChainReleaseWork,
   type IChainWorkStep,
@@ -180,13 +182,20 @@ export class ServiceChain
   async readServiceBranchPage(props: {
     serviceVersion: number;
     cursor: IResourceBranchCursor | null;
+    schedule?: IBranchScheduleRead;
   }): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(VersionSchema)(props.serviceVersion)) {
           return yield* makeZerospinError('service-input-cursor-invalid');
         }
-        if (!Schema.is(resourcePageRequest.fields.cursor)(props.cursor)) {
+        if (
+          !Schema.is(resourcePageRequest)({
+            cursor: props.cursor,
+            index: undefined,
+            ...(props.schedule ? { schedule: props.schedule } : {}),
+          })
+        ) {
           return yield* makeZerospinError('service-branch-cursor-invalid');
         }
         yield* Effect.promise(this.activate);
@@ -218,7 +227,7 @@ export class ServiceChain
           key: { ...this.key, serviceVersion: predecessor },
         });
         const readPage = Effect.promise(() =>
-          repo.readPage(props.cursor, readFloor),
+          repo.readPage(props.cursor, readFloor, props.schedule),
         ).pipe(Effect.flatMap(readRpcEnvelope));
         return yield* readPage.pipe(
           Effect.catch(error => {
@@ -1306,8 +1315,27 @@ export class ServiceChain
     );
   }
 
+  async readScheduledCommandAdmission(
+    input: typeof CommandScheduleSchema.Type,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const occurrence = yield* Schema.decodeUnknownEffect(
+          CommandScheduleSchema,
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'system-command-input-invalid',
+            prefix: 'Invalid scheduled command occurrence',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return readScheduledCommandAdmission(this.db, occurrence) ?? null;
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   async admitScheduledServiceCommand(
-    input: typeof ScheduledActorServiceAdmissionSchema.Type,
+    input: typeof ScheduledServiceAdmissionSchema.Type,
   ): Promise<
     IRpcEnvelope<
       { id: `cmd_${string}`; serviceIndex: number },
@@ -1317,36 +1345,35 @@ export class ServiceChain
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const command = yield* Schema.decodeUnknownEffect(
-          ScheduledActorServiceAdmissionSchema,
+          ScheduledServiceAdmissionSchema,
         )(input, { onExcessProperty: 'error' }).pipe(
           mapParseError({
             code: 'system-command-input-invalid',
-            prefix: 'Invalid scheduled Actor command',
+            prefix: 'Invalid scheduled command',
           }),
         );
         if (command.serviceName !== this.key.serviceName) {
           return yield* makeZerospinError('service-command-scope-mismatch');
         }
         yield* Effect.promise(this.activate);
-        const admitted = yield* readScheduledActorAdmission(
+        const admitted = readScheduledCommandAdmission(
           this.db,
-          command,
-          command.serviceVersion,
+          command.schedule,
         );
-        if (admitted)
+        if (admitted) {
           return { id: admitted.id, serviceIndex: admitted.ownerIndex };
+        }
 
         yield* this.#validateFreshCommand(command);
-        // Keep the catalog check and append in the same admission gate so a
-        // successor cannot append before an in-flight predecessor releases it.
-        return yield* Effect.gen({ self: this }, function* () {
-          const registered = yield* getCurrentAcceptedSystemSpec();
-          return yield* admitScheduledServiceCommandTx(
-            this.db,
-            command,
-            registered,
-          );
-        }).pipe(this.repoAlarms.commitWithRecovery);
+        // Arm Chain recovery before the catalog fences the synchronous append.
+        return yield* commitScheduledAdmission(
+          {
+            serviceName: command.serviceName,
+            serviceVersion: command.serviceVersion,
+          },
+          registered =>
+            admitScheduledServiceCommandTx(this.db, command, registered),
+        ).pipe(this.repoAlarms.commitWithRecovery);
       }).pipe(
         Effect.scoped,
         this.#scheduledAdmission.withPermits(1),

@@ -5,7 +5,6 @@ import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { aggregateHistoryCommandFields } from '../actorCommandHistory/historyOutcomeRow.js';
-import { scheduledActorAdmissionsDbConfig } from '../actorSchedule/scheduledActorAdmissions.js';
 import { agentNodeProducerDbConfig } from '../agentNodeProducer/agentNodeProducerDbConfig.js';
 import { recordedCommandProducerDbConfig } from '../commandOperations/recordedCommandProducer.js';
 import { selectionAssignmentDbConfig } from '../commandOperations/selectionAssignments.js';
@@ -15,6 +14,7 @@ import {
   pendingCommandOutcomeShape,
 } from '../commandOutcomeStorage.js';
 import { commandProvenanceShape } from '../commandProvenance.js';
+import { scheduledCommandAdmissionsDbConfig } from '../commandSchedule/scheduledCommandAdmissions.js';
 
 export const aggregateChainDbConfig = makeDbConfig({
   tables: {
@@ -30,7 +30,7 @@ export const aggregateChainDbConfig = makeDbConfig({
       },
     }),
     ...agentNodeProducerDbConfig.tables,
-    ...scheduledActorAdmissionsDbConfig.tables,
+    ...scheduledCommandAdmissionsDbConfig.tables,
     nodeProducers: makeTable({
       name: 'nodeProducers',
       shape: {

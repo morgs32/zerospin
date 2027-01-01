@@ -1,11 +1,8 @@
-import { validateScheduledActorAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   adaptActorFacts,
   prepareDownFacts,
-  prepareScheduledDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
-import { decodeScheduledActorIdentity } from '@zerospin/core/actor/decodeScheduledActorIdentity';
 import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
@@ -75,10 +72,7 @@ export const validateAggregateReplayDecision = Effect.fn(
   if (outcome === null) {
     return yield* makeZerospinError('aggregate-replay-command-pending');
   }
-  if (
-    ('actorName' in command || 'schedule' in command) &&
-    command.actorAccess === undefined
-  ) {
+  if ('actorName' in command && command.actorAccess === undefined) {
     return yield* makeZerospinError('session-access-unavailable');
   }
   if (!validOriginalAccess({ ...command, outcome, operations: [] })) {
@@ -103,42 +97,15 @@ export const prepareAggregateReplayInput = Effect.fn(
     if ('actorName' in command && actor?.version !== command.actorVersion) {
       return yield* makeZerospinError('actor-version-unsupported');
     }
-    let scheduledFacts;
-    if ('schedule' in command) {
-      if (!actor || actor.version !== command.schedule.actorVersion) {
-        return yield* makeZerospinError('actor-version-unsupported');
-      }
-      const identity = yield* decodeScheduledActorIdentity(
-        actor,
-        command.schedule,
-      );
-      if (command.actorAccess?._tag === 'Authorized') {
-        scheduledFacts = {
-          identity: command.schedule.identity,
-          down: yield* prepareScheduledDownFacts(
-            actor,
-            receivingActorVersion,
-            identity,
-            command.actorAccess.access,
-          ),
-        };
-      }
-      yield* validateScheduledActorAccess(
-        actor.accessSchema,
-        command.actorAccess,
-      );
-    }
     // The stable AggregateChain already validated the Agent grant at admission.
     const contract =
-      'schedule' in command
-        ? actor?.scheduledContracts?.[command.commandName]
-        : 'actorName' in command
-          ? command.origin === 'initialization'
-            ? resolveInitializationCommand(actor, command.commandName)
-            : actor?.contracts[command.commandName]
-          : usesReleaseGrant(command)
-            ? findOriginalSystemContract(release, command)
-            : executionContracts(release)[command.commandName];
+      'actorName' in command
+        ? command.origin === 'initialization'
+          ? resolveInitializationCommand(actor, command.commandName)
+          : actor?.contracts[command.commandName]
+        : usesReleaseGrant(command)
+          ? findOriginalSystemContract(release, command)
+          : executionContracts(release)[command.commandName];
     if (
       command.aggregateVersion !== release.version ||
       !isAggregateContract(contract) ||
@@ -197,7 +164,6 @@ export const prepareAggregateReplayInput = Effect.fn(
     return {
       _tag: 'Prepared',
       adaptedPayload,
-      ...(scheduledFacts ? { scheduledFacts } : {}),
       actorClaims: sourceFacts
         ? {
             aggregateId: command.aggregateId,
@@ -244,9 +210,7 @@ export function prepareAggregateReplaySource(
         actor:
           'actorName' in command
             ? release.actors[command.actorName]
-            : 'schedule' in command
-              ? release.actors[command.schedule.actorName]
-              : undefined,
+            : undefined,
       }),
       finalizedAt,
     );

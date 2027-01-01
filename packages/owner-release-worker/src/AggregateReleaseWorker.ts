@@ -180,6 +180,16 @@ export function makeAggregateReleaseWorker(
       );
     }
 
+    async reconcileAggregateScheduleWake(
+      key: Parameters<
+        IAggregateOperations['reconcileAggregateScheduleWake']
+      >[0],
+    ): ReturnType<IAggregateOperations['reconcileAggregateScheduleWake']> {
+      return ownerReply(
+        this.#getAggregateVersionRepo(key).reconcileScheduleWake(),
+      );
+    }
+
     async awaitAggregateStartup(
       ...[key, ...args]: Parameters<
         IAggregateOperations['awaitAggregateStartup']

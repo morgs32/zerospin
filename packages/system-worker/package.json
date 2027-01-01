@@ -326,6 +326,12 @@
       "import": "./src/resourceBranch/readResourceChangePage.ts",
       "default": "./src/resourceBranch/readResourceChangePage.ts"
     },
+    "./resourceBranch/stageBranchSchedules": {
+      "types": "./dist/resourceBranch/stageBranchSchedules.d.ts",
+      "workerd": "./src/resourceBranch/stageBranchSchedules.ts",
+      "import": "./src/resourceBranch/stageBranchSchedules.ts",
+      "default": "./src/resourceBranch/stageBranchSchedules.ts"
+    },
     "./resourceBranch/importBranchPage": {
       "types": "./dist/resourceBranch/importBranchPage.d.ts",
       "workerd": "./src/resourceBranch/importBranchPage.ts",
@@ -565,6 +571,18 @@
       "workerd": "./src/SystemRepo/releaseUse/releaseUse.ts",
       "import": "./src/SystemRepo/releaseUse/releaseUse.ts",
       "default": "./src/SystemRepo/releaseUse/releaseUse.ts"
+    },
+    "./projection/registerCommandScheduleWake": {
+      "types": "./dist/projection/registerCommandScheduleWake.d.ts",
+      "workerd": "./src/projection/registerCommandScheduleWake.ts",
+      "import": "./src/projection/registerCommandScheduleWake.ts",
+      "default": "./src/projection/registerCommandScheduleWake.ts"
+    },
+    "./projection/runOwnerEvaluatedCommandHook": {
+      "types": "./dist/projection/runOwnerEvaluatedCommandHook.d.ts",
+      "workerd": "./src/projection/runOwnerEvaluatedCommandHook.ts",
+      "import": "./src/projection/runOwnerEvaluatedCommandHook.ts",
+      "default": "./src/projection/runOwnerEvaluatedCommandHook.ts"
     },
     "./makeWakeRegistry/makeWakeRegistry": {
       "types": "./dist/makeWakeRegistry/makeWakeRegistry.d.ts",

@@ -30,6 +30,9 @@ export const ServiceSpecSchema = Schema.Struct({
   ),
   models: Schema.Record(Schema.String, VersionSchema),
   contracts: Schema.Record(Schema.String, VersionSchema),
+  scheduledContracts: Schema.optionalKey(
+    Schema.Record(Schema.String, VersionSchema),
+  ),
   trustedContracts: Schema.Record(Schema.String, VersionSchema),
   deprecatedContracts: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   endSupport: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),

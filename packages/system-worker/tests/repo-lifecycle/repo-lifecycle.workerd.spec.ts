@@ -2234,6 +2234,7 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
           'admissionPosition',
           'finalizedPosition',
           'agentNodeProducers',
+          'scheduledCommandAdmissions',
           'nodeProducers',
           'commands',
           'recordedCommandCheckpoints',
@@ -2881,7 +2882,7 @@ function readPreflightState(storage: DurableObjectStorage) {
 }
 
 const previousSystemWorkerStorageLayout =
-  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2-outcome-columns-v1';
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1';
 
 it.each([
   [

@@ -3,7 +3,7 @@ import { makeTable, primitives } from '@zerospin/shapes';
 
 import { resolutionOutboxShape } from '../actorVersionHistory/resolutionStorage.js';
 import { actorEnrollmentDbConfig } from '../projection/actorEnrollmentDbConfig.js';
-import { actorScheduleDbConfig } from '../projection/actorScheduleTables.js';
+import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 
 import { serviceExposedCommandsTable } from './serviceExposedCommandsTable.js';
 import type { ServiceExposedPublicationSchema } from './serviceExposedPublication.js';
@@ -12,7 +12,7 @@ import type { ServiceExposedPublicationSchema } from './serviceExposedPublicatio
 export const serviceProjectionDbConfig = makeDbConfig({
   tables: {
     ...actorEnrollmentDbConfig.tables,
-    ...actorScheduleDbConfig.tables,
+    ...commandScheduleDbConfig.tables,
     materializationHead: makeTable({
       name: 'materializationHead',
       shape: {

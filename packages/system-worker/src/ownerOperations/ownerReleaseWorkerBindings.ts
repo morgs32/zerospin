@@ -43,6 +43,10 @@ type IAddressed<NAME, METHOD> = NAME extends (key: infer K) => unknown
   : never;
 
 export interface IAggregateOperations {
+  reconcileAggregateScheduleWake: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['reconcileScheduleWake']
+  >;
   awaitAggregateStartup: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['awaitStartup']
@@ -182,6 +186,10 @@ export interface IAggregateOperations {
 }
 
 export interface IServiceOperations {
+  reconcileServiceScheduleWake: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['reconcileScheduleWake']
+  >;
   awaitServiceStartup: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['awaitStartup']

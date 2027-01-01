@@ -20,9 +20,9 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import {
-  makeActorScheduleOperations,
-  retireEvaluatedActorSchedule,
-} from './applyActorSchedules.js';
+  makeCommandScheduleOperations,
+  retireCommandSchedule,
+} from './applyCommandSchedules.js';
 
 /** A failed read stays attached to the surrounding projection transaction. */
 export function runEvaluatedCommandHook(
@@ -34,12 +34,7 @@ export function runEvaluatedCommandHook(
 ) {
   const { actor, release, command, tx, identity: portableIdentity } = props;
   if (command.origin === 'scheduled' && 'schedule' in command) {
-    retireEvaluatedActorSchedule({
-      tx,
-      schedule: command.schedule,
-      actorName: actor.name,
-      identity: portableIdentity,
-    });
+    retireCommandSchedule(tx, command.schedule);
   }
   const hook = actor.onEvaluatedCommand;
   if (!hook) {
@@ -72,7 +67,7 @@ export function runEvaluatedCommandHook(
           fenceRequiredRows: true,
         }),
         operations: makeRecordingOperations(actor.operations ?? {}, recorded),
-        ...makeActorScheduleOperations({
+        ...makeCommandScheduleOperations({
           tx,
           sourceIndex:
             'aggregateIndex' in command

@@ -7,6 +7,7 @@ export const deliverDigestDefinitionV1 = defineAggregateExternalContract({
   payload: {
     recipientId: primitives.text(),
     throughIndex: primitives.integer(),
+    flavor: primitives.text(),
   },
   response: Schema.Literal('delivered'),
 });

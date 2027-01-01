@@ -34,7 +34,7 @@ import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { isPrivateSubscriptionCommandName } from '../models/selectionInput.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
-import { checkScheduleDispatchers } from './checkScheduleDispatchers.ts';
+import { checkScheduleDispatcher } from './checkScheduleDispatcher.ts';
 
 const modelVersions = Schema.Record(
   Schema.String,
@@ -59,9 +59,7 @@ const aggregateOwner = Schema.Struct({
     Schema.String,
     Schema.Record(Schema.String, ActorSpecSchema),
   ),
-  scheduleDispatchers: Schema.optionalKey(
-    Schema.Record(Schema.String, VersionSchema),
-  ),
+  scheduleDispatcher: Schema.optionalKey(VersionSchema),
   agentVersions,
 });
 const serviceOwner = Schema.Struct({
@@ -72,9 +70,7 @@ const serviceOwner = Schema.Struct({
     Schema.String,
     Schema.Record(Schema.String, ActorSpecSchema),
   ),
-  scheduleDispatchers: Schema.optionalKey(
-    Schema.Record(Schema.String, VersionSchema),
-  ),
+  scheduleDispatcher: Schema.optionalKey(VersionSchema),
   agentVersions,
 });
 const systemSpecFields = {
@@ -331,18 +327,20 @@ function validateOwner(
       }
     }
   }
-  const dispatcherError = checkScheduleDispatchers(
-    owner.scheduleDispatchers,
-    Object.values(owner.releases).flatMap(release =>
-      Object.entries<number>(release.actors)
-        .filter(
-          ([name, version]) =>
-            Object.keys(
-              owner.actorVersions[name]?.[version]?.scheduledContracts ?? {},
-            ).length,
-        )
-        .map(([name]) => ({ name, version: release.version })),
-    ),
+  const dispatcherError = checkScheduleDispatcher(
+    owner.scheduleDispatcher,
+    Object.values(owner.releases)
+      .filter(
+        release =>
+          Object.keys(release.scheduledContracts ?? {}).length > 0 ||
+          Object.entries<number>(release.actors).some(
+            ([name, version]) =>
+              Object.keys(
+                owner.actorVersions[name]?.[version]?.scheduledContracts ?? {},
+              ).length > 0,
+          ),
+      )
+      .map(release => release.version),
   );
   if (dispatcherError) reject(dispatcherError);
   mapValues(owner.releases, (release, version) => {
@@ -429,6 +427,7 @@ function validateOwner(
       });
     };
     validateGrants(release.external, 'External grant', true);
+    validateGrants(release.scheduledContracts ?? {}, 'Owner schedule', false);
     mapValues(release.extensions ?? {}, (extension, commandName) => {
       validateContractModels(
         {

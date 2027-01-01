@@ -1,10 +1,13 @@
-import type {
+import {
   ResourceChangeKeySchema,
-  ResourceChangeRowSchema,
+  type ResourceChangeRowSchema,
 } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeTable, primitives } from '@zerospin/shapes';
+import * as Schema from 'effect/Schema';
+
+import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 
 import { resourceChangeIndex } from './resourceChangeIndex.js';
 
@@ -15,16 +18,34 @@ export type IResourceBranchCheckpoint = {
   dispositionChainHash: string;
 };
 
+export const BranchScheduleReadSchema = Schema.Struct({
+  afterKey: Schema.NullOr(Schema.NonEmptyString),
+  checkpoint: Schema.Struct({
+    caughtUpThrough: ResourceChangeKeySchema.fields.lastIndex,
+    dispositionChainHash: Schema.NonEmptyString,
+  }),
+});
+
+export type IBranchScheduleRead = typeof BranchScheduleReadSchema.Type;
+export type IBranchScheduleRow =
+  typeof commandScheduleDbConfig.schema.commandSchedules.$inferSelect;
+
 export type IResourceBranchRow = typeof ResourceChangeRowSchema.Type;
 
 export type IResourceBranchPage = {
   rows: readonly IResourceBranchRow[];
   checkpoint: IResourceBranchCheckpoint | null;
+  hasPendingSchedules?: true;
+  schedulePage?: { rows: readonly IBranchScheduleRow[]; next: string | null };
 };
 
 export const resourceBranchDbConfig = makeDbConfig({
   tables: {
     resourceChangeIndex,
+    stagedBranchSchedules: makeTable({
+      name: 'stagedBranchSchedules',
+      shape: commandScheduleDbConfig.tables.commandSchedules.shape,
+    }),
     branchImport: makeTable({
       name: 'branchImport',
       shape: {

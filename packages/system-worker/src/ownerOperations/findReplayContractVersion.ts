@@ -15,22 +15,15 @@ export function findReplayContractVersion(
 ) {
   const { commandName } = command;
   let version: number | undefined;
-  if ('schedule' in command) {
-    const { actorName } = command.schedule;
-    const actorVersion = release.actors[actorName];
-    if (actorVersion === undefined) return null;
-    version =
-      owner.actorVersions[actorName]?.[actorVersion]?.scheduledContracts?.[
-        commandName
-      ];
-  } else if ('actorName' in command) {
+  if ('actorName' in command) {
     const actorVersion = release.actors[command.actorName];
     if (actorVersion === undefined) return null;
     const actor = owner.actorVersions[command.actorName]?.[actorVersion];
     if (command.origin === 'initialization') {
       const initializer = actor?.session?.initialize;
-      if (initializer?.commandName === commandName)
+      if (initializer?.commandName === commandName) {
         version = initializer.contractVersion;
+      }
     } else {
       version = findActorReplayGrant(actor, release.contracts, commandName);
     }

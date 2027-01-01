@@ -1,11 +1,7 @@
-import { validateScheduledActorAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   DownFactsSchema,
-  ScheduledReplayFactsSchema,
   prepareDownFacts,
-  prepareScheduledDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
-import { decodeScheduledActorIdentity } from '@zerospin/core/actor/decodeScheduledActorIdentity';
 import { AdmittedServiceOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
@@ -52,7 +48,6 @@ export const PreparedServiceReplayInputSchema = Schema.Union([
     sourcePayload: Schema.Record(Schema.String, Schema.Unknown),
     adaptedPayload: Schema.String,
     downFacts: Schema.NullOr(DownFactsSchema),
-    scheduledFacts: Schema.optionalKey(ScheduledReplayFactsSchema),
     actorClaims: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   }),
   Schema.Struct({ _tag: Schema.Literal('Unsupported') }),
@@ -79,55 +74,8 @@ export function prepareServiceReplaySource(
       'actorName' in command
         ? yield* validateServiceReplayActor(release, command)
         : undefined;
-    let scheduledContract;
-    let scheduledFacts;
-    if ('schedule' in command) {
-      const actor = release.actors[command.schedule.actorName];
-      if (!actor || actor.version !== command.schedule.actorVersion) {
-        return yield* makeZerospinError('actor-version-unsupported');
-      }
-      const identity = yield* decodeScheduledActorIdentity(
-        actor,
-        command.schedule,
-      );
-      if (command.actorAccess?._tag === 'Authorized') {
-        const down = yield* Effect.result(
-          prepareScheduledDownFacts(
-            actor,
-            receivingActorVersion,
-            identity,
-            command.actorAccess.access,
-          ),
-        );
-        if (down._tag === 'Failure') {
-          if (
-            down.failure === DownAdapterRefused &&
-            receivingActorVersion !== null
-          ) {
-            return {
-              _tag: 'ActorAdapterRefused',
-              actorVersion: receivingActorVersion,
-            } as const;
-          }
-          return yield* Effect.fail(down.failure);
-        }
-        scheduledFacts = {
-          identity: command.schedule.identity,
-          down: down.success,
-        };
-      }
-      yield* validateScheduledActorAccess(
-        actor.accessSchema,
-        command.actorAccess,
-      );
-      scheduledContract = actor.scheduledContracts?.[command.commandName];
-      if (!scheduledContract) {
-        return yield* makeZerospinError('service-command-actor-forbidden');
-      }
-    }
     // The stable ServiceChain already validated the Agent grant at admission.
     const contract =
-      scheduledContract ??
       actorReplay?.contract ??
       (usesReleaseGrant(command)
         ? findOriginalSystemContract(release, command)
@@ -203,7 +151,6 @@ export function prepareServiceReplaySource(
             )
           : sourcePayload,
       adaptedPayload,
-      ...(scheduledFacts ? { scheduledFacts } : {}),
       actorClaims: actorClaims ?? null,
       downFacts: downFacts.success,
     } satisfies IPreparedServiceReplayInput;

@@ -1,10 +1,10 @@
-import type { ScheduledActorServiceAdmissionSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { ScheduledServiceAdmissionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 
-import { recordScheduledActorAdmission } from '../actorSchedule/scheduledActorAdmissions.js';
+import { recordScheduledCommandAdmission } from '../commandSchedule/scheduledCommandAdmissions.js';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
@@ -14,16 +14,19 @@ export const admitScheduledServiceCommandTx = makeTx(
   'ServiceChain.admitScheduledServiceCommandTx',
 )(function* (
   tx: ITx<typeof serviceChainDbConfig>,
-  command: typeof ScheduledActorServiceAdmissionSchema.Type,
+  command: typeof ScheduledServiceAdmissionSchema.Type,
   registered: ISystemSpec,
 ) {
   yield* checkAdmissionGrant({ command, systemSpec: registered });
-  const { id, serviceIndex } = yield* appendServiceCommand(tx, command);
+  const { hook: _hook, ...scheduledCommand } = command;
+  const { id, serviceIndex } = yield* appendServiceCommand(
+    tx,
+    scheduledCommand,
+  );
   if (command.schedule.sourceIndex >= serviceIndex) {
-    return yield* makeZerospinError('actor-schedule-source-position-invalid');
+    return yield* makeZerospinError('command-schedule-source-position-invalid');
   }
-  recordScheduledActorAdmission(tx, command, {
-    ownerVersion: command.serviceVersion,
+  recordScheduledCommandAdmission(tx, command.schedule, {
     ownerIndex: serviceIndex,
     id,
   });

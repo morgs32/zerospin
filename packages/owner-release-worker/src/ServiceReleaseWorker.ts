@@ -208,6 +208,13 @@ export function makeServiceReleaseWorker(
       );
     }
 
+    async reconcileServiceScheduleWake(
+      key: Parameters<IServiceOperations['reconcileServiceScheduleWake']>[0],
+    ): ReturnType<IServiceOperations['reconcileServiceScheduleWake']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.reconcileScheduleWake());
+    }
+
     async awaitServiceStartup(
       ...[key, ...args]: Parameters<IServiceOperations['awaitServiceStartup']>
     ): ReturnType<IServiceOperations['awaitServiceStartup']> {

@@ -36,13 +36,13 @@ An owner-wide Actor needs no Session or selection model. Its activation does not
 
 ## Schedule a command from an evaluation
 
-Grant the Actor `scheduledContracts: { sendDigest: sendDigestV1 }`. The grant is independent of Session and direct command grants. Use ordinary payload fields. The runtime supplies the scheduling identity separately and checks current access at execution. A revoked member cannot send a digest.
+Grant the exact contract in `scheduledContracts` on the Actor that owns the Member hook. Declare the grant on the Aggregate or Service release for its own `onEvaluatedCommand` hook. The owner hook runs once per evaluation on that release. Each authorized Actor hook also runs against its own view at that position.
 
 ```ts
 onEvaluatedCommand: ({ command, identity, scheduleCommand }) =>
-  command.commandName === 'addTeamMember'
+  command.commandName === 'sendMessage' && command.outcome._tag === 'Success'
     ? scheduleCommand(sendDigestV1, {
-        key: 'digest',
+        key: `digest/${identity.userId}`,
         at: command.outcome.finalizedAt.getTime() + 600_000,
         payload: {
           recipientId: identity.userId,
@@ -52,9 +52,11 @@ onEvaluatedCommand: ({ command, identity, scheduleCommand }) =>
     : Effect.void,
 ```
 
-The deadline is an absolute time in milliseconds since the Unix epoch. A repeated key replaces only that Actor instance’s pending work. Use `yield* cancelScheduledCommand('digest')` in the hook to cancel it. Local rows, timer changes and progress commit together.
+The deadline is an absolute time in milliseconds since the Unix epoch. An authored key is scoped to the Aggregate instance or Service across all hooks. Use distinct keys for independent work, such as `digest/team` for a Team-wide digest. A later call with the same key replaces that hook's pending schedule. Call `cancelScheduledCommand` with the same key to cancel it. The observer commits its rows, pending schedules and checkpoint together.
 
-Set `scheduleDispatchers: { member: 2 }` alongside the Team registry’s `releases` to let Team release 2 enqueue Member commands. All releases rebuild their own plans. If release 1 schedules Bob for 10:10 and release 2 calculates 10:20, switching to release 2 before enqueue selects its 10:20 deadline and payload. After enqueue the original command keeps its identity and payload through retries. Its evaluation retires only that occurrence, leaving any newer digest pending.
+Set `scheduleDispatcher: 2` alongside the Team registry's `releases`. Team release 2 can offer its due schedules to `AggregateChain.admitScheduledAggregateCommand`. A Service uses `ServiceChain.admitScheduledServiceCommand`. Team issues the command under its stable Aggregate address. The Member hook identifies the recipient in the payload. During original execution, the digest contract checks that the recipient is still a Team member before recording external delivery.
+
+If release 1 schedules Bob's digest for 10:10 and release 2 replays it with a 10:20 deadline, switching dispatchers before Chain admission selects release 2's deadline and payload. The [Chain commits the occurrence with the admitted command](/handbook/command-lifecycle#admit-a-scheduled-command). Retries and other releases preserve that admission.
 
 ## Publish to other releases
 

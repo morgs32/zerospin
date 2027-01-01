@@ -30,7 +30,7 @@ import {
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
 import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
-import { registerActorScheduleWake } from '../projection/registerActorScheduleWake.js';
+import { registerCommandScheduleWake } from '../projection/registerCommandScheduleWake.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -131,9 +131,10 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     versionChain: getLocalServiceVersionChain({ key: this.key }),
   });
 
-  readonly #scheduleWake = registerActorScheduleWake({
+  readonly #scheduleWake = registerCommandScheduleWake({
     db: () => this.db,
     key: this.key,
+    hook: `actor:${this.key.actorName}`,
     wake: makeWakeRegistry(this.repoAlarms),
     caughtUp: Effect.gen({ self: this }, function* () {
       const { systemId, serviceName } = this.key;
@@ -147,6 +148,17 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
         Math.min(lastIndex, this.#demand.withdrawalBound() ?? lastIndex)
       );
     }),
+    recover: occurrence =>
+      Effect.gen({ self: this }, function* () {
+        const { systemId, serviceName } = this.key;
+        const chain = yield* getServiceChain({
+          key: { systemId, serviceName },
+        });
+        const admission = yield* Effect.promise(() =>
+          chain.readScheduledCommandAdmission(occurrence),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+        return admission !== null;
+      }),
     admit: offer =>
       Effect.gen({ self: this }, function* () {
         const { systemId, serviceName, serviceVersion } = this.key;

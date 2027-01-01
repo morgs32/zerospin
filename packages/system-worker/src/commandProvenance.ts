@@ -1,7 +1,7 @@
 import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
 import type { ICommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import {
-  ActorScheduleSchema,
+  CommandScheduleSchema,
   OperationDeclarationSchema,
   type CommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
@@ -41,7 +41,7 @@ export const commandProvenanceShape = {
     schema: Schema.Record(Schema.String, Schema.Unknown),
     nullable: true,
   }),
-  schedule: primitives.json({ schema: ActorScheduleSchema, nullable: true }),
+  schedule: primitives.json({ schema: CommandScheduleSchema, nullable: true }),
   agentName: primitives.text({ nullable: true }),
   agentVersion: primitives.integer({ nullable: true }),
   nodeId: primitives.text({ nullable: true }),

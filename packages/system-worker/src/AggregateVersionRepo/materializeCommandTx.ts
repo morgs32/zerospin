@@ -22,6 +22,7 @@ import {
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { captureSelectionChanges } from '../makeSelectionFanoutQueue/captureSelectionChanges.js';
 import { aggregateSelectionBacklogLimit } from '../makeSelectionFanoutQueue/selectionStorage.js';
+import { runOwnerEvaluatedCommandHook } from '../projection/runOwnerEvaluatedCommandHook.js';
 
 import type { aggregateVersionRepoDbConfig } from './aggregateVersionRepoDbConfig.js';
 import { executeAggregateCommandTx } from './utils/executeAggregateCommandTx.js';
@@ -106,6 +107,10 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           restored.operations,
         );
       }
+      yield* runOwnerEvaluatedCommandHook(tx, {
+        aggregateRelease,
+        command: restored,
+      });
       return restored;
     }
 
@@ -140,10 +145,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
             receivingActorVersion:
               'actorName' in admitted
                 ? (aggregateRelease.actors[admitted.actorName]?.version ?? null)
-                : 'schedule' in admitted
-                  ? (aggregateRelease.actors[admitted.schedule.actorName]
-                      ?.version ?? null)
-                  : null,
+                : null,
             receivingContractVersion:
               findExecutionContract(aggregateRelease, admitted)?.version ??
               null,
@@ -151,9 +153,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           actor:
             'actorName' in admitted
               ? listedSource?.actors[admitted.actorName]
-              : 'schedule' in admitted
-                ? listedSource?.actors[admitted.schedule.actorName]
-                : undefined,
+              : undefined,
         }),
         originalOutcome.finalizedAt,
       );
@@ -205,6 +205,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
         command.operations,
       );
     }
+    yield* runOwnerEvaluatedCommandHook(tx, { aggregateRelease, command });
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );
@@ -217,11 +218,7 @@ export function materializeCommandTx(
 ) {
   const { commitWithRecovery, ...materialization } = props;
   const { row, mode, aggregateRelease } = materialization;
-  if (
-    mode === 'original' &&
-    ('claims' in row || 'schedule' in row) &&
-    !row.actorAccess
-  ) {
+  if (mode === 'original' && 'claims' in row && !row.actorAccess) {
     return Effect.fail(makeZerospinError('session-access-unavailable'));
   }
   const denied =

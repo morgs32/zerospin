@@ -416,6 +416,12 @@ const fixturePlacements: Readonly<
       ...teamHttpReleases,
       aggregateRelease('team', 3, './teamV3.ts', 'teamV3'),
       aggregateRelease('team', 4, './teamV4.ts', 'teamV4'),
+      serviceRelease(
+        'digest-service',
+        1,
+        './digestServiceV1.ts',
+        'digestServiceV1',
+      ),
     ],
     runner: 'system',
   },
@@ -1713,6 +1719,12 @@ async function makeFixturePlacement(
                         : 'Service',
                   }
                 : {}),
+              ...(project === 'team-digest' &&
+              'aggregateName' in owner.release &&
+              owner.release.aggregateName === 'team' &&
+              owner.release.aggregateVersion === 3
+                ? { pauseTeamDigestOriginals: true }
+                : {}),
               ...(pauseServiceOriginals
                 ? {
                     withOwnerFaults: true,
@@ -2633,6 +2645,7 @@ async function bundleTestWorker(
     agentOwner?: 'Aggregate' | 'Service';
     evaluateConfig?: boolean;
     pauseServiceOriginals?: boolean;
+    pauseTeamDigestOriginals?: boolean;
     serviceInitializerBarrier?: string;
     observeServiceReplayFrom?: string;
   },
@@ -2640,6 +2653,7 @@ async function bundleTestWorker(
   const wrapOwner =
     options?.withOwnerFaults ||
     options?.agentOwner ||
+    options?.pauseTeamDigestOriginals ||
     options?.serviceInitializerBarrier !== undefined ||
     options?.observeServiceReplayFrom !== undefined;
   const { outputFiles } = await build({
@@ -2740,6 +2754,23 @@ async function bundleTestWorker(
                   async deliverCommands(commands) {
                     if (commands.some(command => command.origin === 'initialization')) {
                       await waitForInitializerTestRelease('execution');
+                    }
+                    return super.deliverCommands(commands);
+                  }
+                }
+              `
+                  : ''
+              }
+              ${
+                options?.pauseTeamDigestOriginals
+                  ? `
+                import { AggregateVersionRepo as ReleaseRepo } from 'pinned-owner';
+                export class AggregateVersionRepo extends ReleaseRepo {
+                  async deliverCommands(commands) {
+                    for (const command of commands) {
+                      if (await env.BUCKET.head('hold-team-digest/' + command.aggregateId + '/' + command.aggregateIndex)) {
+                        throw new Error('Pause Team original execution');
+                      }
                     }
                     return super.deliverCommands(commands);
                   }

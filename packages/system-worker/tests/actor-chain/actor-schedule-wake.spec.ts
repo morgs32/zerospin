@@ -1,17 +1,19 @@
 import { expect, it } from '@effect/vitest';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
+import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Fiber from 'effect/Fiber';
 import { vi } from 'vitest';
 
 import { makeRepoAlarms } from '../../src/makeDORepo/makeRepoAlarms.js';
 import { makeWakeRegistry } from '../../src/makeWakeRegistry/makeWakeRegistry.js';
-import { actorScheduleDbConfig } from '../../src/projection/actorScheduleTables.js';
 import {
-  makeActorScheduleOperations,
-  retireEvaluatedActorSchedule,
-} from '../../src/projection/applyActorSchedules.js';
-import { registerActorScheduleWake } from '../../src/projection/registerActorScheduleWake.js';
+  makeCommandScheduleOperations,
+  retireCommandSchedule,
+} from '../../src/projection/applyCommandSchedules.js';
+import { commandScheduleDbConfig } from '../../src/projection/commandScheduleTables.js';
+import { registerCommandScheduleWake } from '../../src/projection/registerCommandScheduleWake.js';
 import { changeServiceReservationV1 } from '../declarations/contracts/service/changeServiceReservationV1.js';
 
 const catalog = vi.hoisted(() => ({ version: 1 }));
@@ -21,34 +23,37 @@ vi.mock('../../src/getSystemSpec/getSystemSpec.js', async () => {
     getCurrentAcceptedSystemSpec: () =>
       Effect.succeed({
         services: {
-          reservations: { scheduleDispatchers: { member: catalog.version } },
+          reservations: { scheduleDispatcher: catalog.version },
         },
       }),
   };
 });
 
 it.effect(
-  'rearms a dormant successor and retries its replayed offer through a newer pending occurrence',
+  'recovers a lost admission reply and orders replacement after an in-flight offer',
   () =>
     Effect.gen(function* () {
       const actorName = 'member';
-      const identity = { userId: 'bob' };
       const contract = changeServiceReservationV1;
       const delivered: { sourceIndex: number; payload: string }[] = [];
       let now = 100;
       let successorCaughtUp = false;
+      let admittedSourceIndex: number | undefined;
+      let pauseAdmission: Effect.Effect<void> | undefined;
       using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
 
       const actor = (serviceVersion: number) =>
         Effect.gen(function* () {
           const db = yield* makeProvisionedInMemorySqljsDb({
-            dbConfig: actorScheduleDbConfig,
+            dbConfig: commandScheduleDbConfig,
           });
           let alarm: number | null = null;
+          let alarmWrites = 0;
           const timers = makeRepoAlarms<never>(
             {
               getAlarm: async () => alarm,
               setAlarm: async time => {
+                alarmWrites++;
                 alarm = Number(time);
               },
               deleteAlarm: async () => {
@@ -57,33 +62,38 @@ it.effect(
             },
             () => {},
           );
-          const wake = registerActorScheduleWake({
+          const wake = registerCommandScheduleWake({
             db: () => db,
             key: {
-              actorName,
-              actorVersion: serviceVersion,
-              identity,
               serviceName: 'reservations',
               serviceVersion,
             },
+            hook: `actor:${actorName}`,
             wake: makeWakeRegistry(timers),
             caughtUp: Effect.sync(
               () => serviceVersion === 1 || successorCaughtUp,
             ),
+            recover: ({ sourceIndex }) =>
+              Effect.sync(() => admittedSourceIndex === sourceIndex),
             admit: offer =>
               Effect.gen(function* () {
                 delivered.push({
                   sourceIndex: offer.schedule.sourceIndex,
                   payload: offer.payload,
                 });
-                if (delivered.length === 1) {
-                  return yield* Effect.fail('lost admission reply');
+                if (pauseAdmission) {
+                  yield* pauseAdmission;
+                  admittedSourceIndex = offer.schedule.sourceIndex;
+                  return;
                 }
+                admittedSourceIndex = offer.schedule.sourceIndex;
+                return yield* Effect.fail('lost admission reply');
               }),
           });
           return {
             wake,
             alarm: () => alarm,
+            alarmWrites: () => alarmWrites,
             fire: () =>
               Effect.sync(() => {
                 alarm = null;
@@ -92,7 +102,7 @@ it.effect(
               Effect.sync(() =>
                 db.transaction(tx =>
                   Effect.runSync(
-                    makeActorScheduleOperations({
+                    makeCommandScheduleOperations({
                       tx,
                       sourceIndex,
                       contracts: { changeServiceReservation: contract },
@@ -109,18 +119,11 @@ it.effect(
                 ),
               ).pipe(timers.commitWithRecovery),
             evaluate: (sourceIndex: number) =>
-              db.transaction(tx =>
-                retireEvaluatedActorSchedule({
-                  tx,
-                  schedule: { actorName, identity, key: 'digest', sourceIndex },
-                  actorName,
-                  identity,
-                }),
-              ),
+              retireCommandSchedule(db, { key: 'digest', sourceIndex }),
             pending: () =>
               db
                 .select()
-                .from(actorScheduleDbConfig.schema.actorSchedules)
+                .from(commandScheduleDbConfig.schema.commandSchedules)
                 .all(),
           };
         });
@@ -141,9 +144,7 @@ it.effect(
       expect(successor.alarm()).toBe(200);
       expect(Exit.isFailure(yield* Effect.exit(successor.fire()))).toBe(true);
       expect(delivered).toEqual([]);
-      expect(successor.pending()).toMatchObject([
-        { sourceIndex: 1, offered: false },
-      ]);
+      expect(successor.pending()).toMatchObject([{ sourceIndex: 1 }]);
 
       successorCaughtUp = true;
       now = 1_200;
@@ -157,15 +158,47 @@ it.effect(
 
       yield* predecessor.fire();
       expect(predecessor.alarm()).toBeNull();
-      yield* successor.replay(2, 3_000, 43);
       now = 2_200;
       yield* successor.fire();
-      expect(delivered).toEqual([delivered[0], delivered[0]]);
+      expect(delivered).toHaveLength(1);
+      expect(successor.pending()).toEqual([]);
 
+      yield* successor.replay(2, 3_000, 43);
       successor.evaluate(1);
       expect(successor.pending()).toMatchObject([
-        { sourceIndex: 2, dueAt: 3_000, offered: false },
+        { sourceIndex: 2, dueAt: 3_000 },
       ]);
+      yield* successor.fire();
       expect(successor.alarm()).toBe(3_000);
+
+      const offerStarted = yield* Deferred.make<void>();
+      const allowAdmission = yield* Deferred.make<void>();
+      pauseAdmission = Deferred.succeed(offerStarted, undefined).pipe(
+        Effect.andThen(Deferred.await(allowAdmission)),
+      );
+      now = 3_000;
+      const offering = yield* Effect.forkChild(successor.fire());
+      yield* Deferred.await(offerStarted);
+
+      const alarmWrites = successor.alarmWrites();
+      const replacing = yield* Effect.forkChild(
+        successor.replay(3, 4_000, 44),
+        {
+          startImmediately: true,
+        },
+      );
+      // The attempted replacement cannot even arm its alarm while Chain
+      // admission holds the permit used by projection commits.
+      expect(successor.alarmWrites()).toBe(alarmWrites);
+      expect(successor.pending()).toMatchObject([{ sourceIndex: 2 }]);
+      expect(admittedSourceIndex).toBe(1);
+
+      yield* Deferred.succeed(allowAdmission, undefined);
+      yield* Fiber.join(offering);
+      yield* Fiber.join(replacing);
+      expect(admittedSourceIndex).toBe(2);
+      expect(successor.pending()).toMatchObject([
+        { sourceIndex: 3, dueAt: 4_000 },
+      ]);
     }),
 );

@@ -4,6 +4,7 @@ import type {
   IExecutionDeclarations,
   IOrdinaryExecution,
 } from '../declaration/executionContracts.ts';
+import type { IOwnerEvaluatedCommandHook } from '../declaration/ownerEvaluatedCommandHook.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IAggregateSubscriptions } from '../declaration/subscriptions.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
@@ -64,6 +65,8 @@ export type IServiceRelease<
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
   readonly scheduled: Readonly<SCHEDULED>;
+  readonly scheduledContracts?: IServiceContracts;
+  readonly onEvaluatedCommand?: IOwnerEvaluatedCommandHook<'service'>;
   readonly endSupport: readonly string[];
   readonly deprecatedContracts: readonly string[];
   readonly external: Readonly<EXTERNAL>;
@@ -81,6 +84,8 @@ export type IAnyServiceRelease = {
   readonly models: IAnyModels;
   readonly contracts: IServiceContracts;
   readonly scheduled: IServiceContracts;
+  readonly scheduledContracts?: IServiceContracts;
+  readonly onEvaluatedCommand?: IOwnerEvaluatedCommandHook<'service'>;
   readonly endSupport: readonly string[];
   readonly deprecatedContracts: readonly string[];
   readonly external: IServiceContracts;

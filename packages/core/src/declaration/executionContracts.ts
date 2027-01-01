@@ -222,6 +222,7 @@ export type IExecutionDeclarations = {
   readonly rebuildFrom?: IExecutionPredecessor | undefined;
   readonly contracts: IAnyContracts;
   readonly scheduled: IAnyContracts;
+  readonly scheduledContracts?: IAnyContracts;
   readonly endSupport: readonly string[];
   readonly deprecatedContracts: readonly string[];
   readonly actors: Readonly<
@@ -283,7 +284,12 @@ export function declaredExecutionContracts(
     const command = actor.session?.initialize?.command;
     if (command) current[command.commandName] = command;
   });
-  return Object.assign(current, scheduled, contracts);
+  return Object.assign(
+    current,
+    scheduled,
+    release.scheduledContracts,
+    contracts,
+  );
 }
 
 /** Resolve operations from an emitting release's current declarations. */

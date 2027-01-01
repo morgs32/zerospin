@@ -49,7 +49,7 @@ position and the Node’s producer checkpoint unchanged.
 | `direct`         | An authenticated Actor supplies verified facts, including optional `expiresAt`. A trusted caller supplies the complete payload under the release’s explicit grant. |
 | `session`        | Verified Actor facts, Session and Node coordinates, and `pushIndex`                                                                                                |
 | `initialization` | The owner release, declaring Actor and contract coordinates identify the Session initializer. Verified Actor facts come from the fresh authorized open.            |
-| `scheduled`      | The installed Agent’s `agentName`, `agentVersion`, `pushIndex` and scheduled payload                                                                               |
+| `scheduled`    | The Aggregate or Service address and the occurrence's authored `key` and scheduling `sourceIndex`. A standalone Agent retains its installation and producer position. |
 | `operation`      | The destination command carries the source address, `sourceIndex` and `operationIndex`. The destination release must grant the contract.                           |
 | `subscription`   | A private update carries the publisher name and version, `sourceIndex`, a scoped payload and `admittedAt`.                                                         |
 | `continuation`   | The emitting Chain retains `sourceIndex`, `operationIndex` and the frozen input for the private command.                                                           |
@@ -69,6 +69,23 @@ credentials travel with it. A Session or direct caller cannot submit it.
 - For a recorded command, the emitting VersionRepo's `prepareCommandOperation` resolves the unique operation key on the parent contract or extension. The Chain's `prepareCommandContinuation` checks the frozen binding against the emitting release's `SystemSpec`. Before appending, the Chain checks the pending row, saved settlement and any retained parent ID.
 - For external work, `admitExternalContinuation` compares the parent position and declared continuation with the pending assignment and checks the exact submission retained by the emitting VersionRepo.
 - On execution and replay, `validateContinuationGrant` checks the originating release's declaration. The VersionRepo decodes the frozen input and supplies the admitted child's ID as `commandId`.
+
+## Admit a scheduled command
+
+The designated Aggregate or Service release offers a due occurrence from its
+owner or Actor projection. `sourceIndex` is the scheduling evaluation's
+`aggregateIndex` or `serviceIndex`. The Chain uses `(key, sourceIndex)` within
+that owner to find an existing admission. For fresh work it checks the
+addressed release's grant for the offering hook and exact contract version.
+
+`AggregateChain.admitScheduledAggregateCommand` and
+`ServiceChain.admitScheduledServiceCommand` commit the command and occurrence
+together. The commit fixes the admitted ID, position, addressed release and
+payload. A retry can recover that admission before evaluation. Acknowledgement
+or replay retires only the exact occurrence, preserving a replacement created
+at a later source position. Only original execution can record external
+delivery. The original command's domain rules decide whether the recipient or
+other subject remains eligible.
 
 ## Admit an Agent command
 

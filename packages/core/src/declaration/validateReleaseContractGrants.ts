@@ -65,15 +65,22 @@ export function validateReleaseContractGrants(
       contract.external === undefined &&
       contract.continues === undefined,
   );
+  const canSchedule = (contract: IContractRelease) =>
+    isOrdinaryContract(contract) &&
+    !protectedKeys(contract.payload).length &&
+    !isPrivateSubscriptionCommandName(contract.commandName);
+  validate(
+    release.scheduledContracts ?? {},
+    'Owner schedule',
+    'ordinary and free of protected payload fields',
+    canSchedule,
+  );
   mapValues(release.actors, (actor, name) => {
     validate(
       actor.scheduledContracts ?? {},
       `Actor ${name} schedule`,
       'ordinary',
-      contract =>
-        isOrdinaryContract(contract) &&
-        !protectedKeys(contract.payload).length &&
-        !isPrivateSubscriptionCommandName(contract.commandName),
+      canSchedule,
     );
     validate(actor.contracts, `Actor ${name}`, 'ordinary', isOrdinaryContract);
     const initializer = actor.session?.initialize?.command;

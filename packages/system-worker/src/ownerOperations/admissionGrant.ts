@@ -16,7 +16,11 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-type IAdmission = ICommandAdmissionInput<IAggregateCommand | IServiceCommand>;
+type IAdmission = ICommandAdmissionInput<
+  IAggregateCommand | IServiceCommand
+> & {
+  hook?: string;
+};
 
 export function matchesAgentInvocation(
   command: IAdmission,
@@ -83,13 +87,21 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
     } else if (command.origin === 'direct' || command.origin === 'operation') {
       grant = release.trustedContracts[command.commandName];
     } else if (command.origin === 'scheduled' && 'schedule' in command) {
-      const { actorName, actorVersion } = command.schedule;
-      if (owner.scheduleDispatchers?.[actorName] !== version) {
-        return yield* makeZerospinError('actor-schedule-dispatcher-inactive');
+      if (owner.scheduleDispatcher !== version) {
+        return yield* makeZerospinError('command-schedule-dispatcher-inactive');
       }
-      if (release.actors[actorName] === actorVersion) {
-        const actor = owner.actorVersions[actorName]?.[actorVersion];
-        grant = actor?.scheduledContracts?.[command.commandName];
+      if (command.hook === 'owner') {
+        grant = release.scheduledContracts?.[command.commandName];
+      } else if (command.hook?.startsWith('actor:')) {
+        const actorName = command.hook.slice('actor:'.length);
+        const actorVersion = release.actors[actorName];
+        const actor =
+          actorVersion === undefined
+            ? undefined
+            : owner.actorVersions[actorName]?.[actorVersion];
+        if (actor?.onEvaluatedCommand) {
+          grant = actor.scheduledContracts?.[command.commandName];
+        }
       }
     } else if (command.origin === 'scheduled' && 'agentName' in command) {
       const agent =

@@ -98,6 +98,28 @@ Place provider implementations in `external`. The operation registers its
 private continuation implicitly. Session definitions and locks contain the
 selected Actor capabilities.
 
+## Schedule commands from evaluated hooks
+
+An Aggregate or Service release can declare `onEvaluatedCommand` and
+`scheduledContracts`. An Actor can declare the same grant for its authorized
+evaluation hook. Map each granted contract name to the exact implementation
+the hook can schedule. The owner hook reads the release's models in `db`
+after the evaluation's operations have applied. The Actor hook reads its
+own authorized view.
+
+- `scheduleCommand(contract, { key, at, payload })` requires a nonempty key,
+  an absolute Unix deadline in integer milliseconds, and the payload shape of
+  the granted contract. A later evaluation can replace that pending key.
+- `cancelScheduledCommand(key)` removes the pending key in the same
+  transaction as the observer's rows and checkpoint.
+- Set `scheduleDispatcher` to one registered release version on a
+  `makeSystem` Aggregate or Service entry. That release may offer due work
+  from its owner and Actor hooks.
+
+Use keys that distinguish jobs across all hooks within an Aggregate instance
+or Service. See [scheduling from an evaluation](/handbook/actors-and-authorization#schedule-a-command-from-an-evaluation)
+for a Member digest and the rules for dispatcher changes.
+
 ## Actor subscriptions
 
 A subscription gives one release read-only access to every model exposed by a [background Actor](/handbook/actors-and-authorization#publish-to-other-releases) in the same System. Set `subscribable: true` on the publishing Actor in `server.makeActor` for either direction. You can also opt in with `server.upgradeActor`. Later Actor versions inherit the opt-in.

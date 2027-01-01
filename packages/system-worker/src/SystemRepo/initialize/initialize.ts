@@ -44,7 +44,7 @@ import {
 import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { initializeInstanceSelections } from './initializeSelections.js';
 import { retireAgentProducers } from './retireAgents.js';
-import { wakeScheduledActors } from './wakeScheduledActors.js';
+import { wakeScheduledReleases } from './wakeScheduledReleases.js';
 
 const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
   function* (db: IDb<typeof systemRepoDbConfig>) {
@@ -117,11 +117,11 @@ const initializeAggregateReleases = Effect.fn(
           serviceName: string,
           serviceVersion: number,
         ) => !isReleaseClosed(kv, { serviceName, serviceVersion });
-        const dispatchers = Object.values(aggregate.scheduleDispatchers ?? {});
+        const dispatcher = aggregate.scheduleDispatcher;
         const releases = Object.values(aggregate.releases).filter(
           ({ version, subscriptions }) =>
             isAggregateEligible(version) &&
-            (dispatchers.includes(version) ||
+            (dispatcher === version ||
               (!scheduledOnly &&
                 (hosted !== undefined ||
                   Object.keys(subscriptions ?? {}).length > 0 ||
@@ -274,7 +274,8 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
       ]),
     );
     mapValues(system.services, (service, serviceName) => {
-      for (const version of Object.values(service.scheduleDispatchers ?? {})) {
+      const version = service.scheduleDispatcher;
+      if (version !== undefined) {
         const versions = serviceStartups.get(serviceName) ?? new Set<number>();
         versions.add(version);
         serviceStartups.set(serviceName, versions);
@@ -466,9 +467,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
           const schedules = [
             ...Object.values(system.aggregates),
             ...Object.values(system.services),
-          ].some(
-            owner => Object.keys(owner.scheduleDispatchers ?? {}).length > 0,
-          );
+          ].some(owner => owner.scheduleDispatcher !== undefined);
           if (startOwners || schedules) {
             yield* initializeServices(
               systemId,
@@ -514,7 +513,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     const catalog = { db, system, systemId, kv, recoveryRegistry };
     yield* retireAgentProducers(catalog);
     const { failures, covered } = yield* initializeAgentRepos(catalog);
-    if (pending) yield* wakeScheduledActors(db, system);
+    if (pending) yield* wakeScheduledReleases(db, system);
 
     // 4 — After the remote calls, a newer initialization request must keep its own
     // recovery marker.

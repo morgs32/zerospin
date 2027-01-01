@@ -1,4 +1,3 @@
-import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as SchemaRepresentation from 'effect/SchemaRepresentation';
@@ -89,31 +88,6 @@ export const ActorAccessSchema = Schema.Union([
 ]);
 export type IActorAccess = typeof ActorAccessSchema.Type;
 
-/** A source release checks its recorded decision before handing it to replay. */
-export const validateScheduledActorAccess = Effect.fn(
-  'validateScheduledActorAccess',
-)(function* (
-  schema: IAccessSchema | undefined,
-  decision: IActorAccess | undefined,
-) {
-  if (!decision) return yield* makeZerospinError('session-access-unavailable');
-  if (decision._tag === 'ActorAccessDenied') return;
-  if (!schema) {
-    if (Object.keys(decision.access).length > 0) {
-      return yield* makeZerospinError('admission-policy-invalid');
-    }
-    return;
-  }
-  yield* Schema.decodeUnknownEffect(Schema.toType(schema))(decision.access, {
-    onExcessProperty: 'error',
-  }).pipe(
-    mapParseError({
-      code: 'admission-policy-invalid',
-      prefix: 'Invalid retained scheduled Actor access',
-    }),
-  );
-});
-
 /** Construct a guard Effect for each field in the receiving Actor declaration. */
 export function guardAccess(
   schema: IAccessSchema | undefined,
@@ -140,8 +114,7 @@ export function validOriginalAccess(command: {
   outcome: ICommandOutcome;
   operations: readonly unknown[];
 }) {
-  if (!('claims' in command) && !('schedule' in command))
-    return command.actorAccess === undefined;
+  if (!('claims' in command)) return command.actorAccess === undefined;
   if (!command.actorAccess) return false;
   return (
     command.actorAccess._tag === 'Authorized' ||

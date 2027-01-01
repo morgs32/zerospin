@@ -3,12 +3,16 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeResourceFromEncodedRow } from '@zerospin/core/Node/resourceEnvelope';
 import { makeZerospinError } from '@zerospin/error';
-import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
 import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Schema from 'effect/Schema';
 
+import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
+
 import {
+  BranchScheduleReadSchema,
   resourceBranchDbConfig,
+  type IBranchScheduleRead,
   type IResourceBranchCursor,
   type IResourceBranchPage,
   type IResourceBranchRow,
@@ -17,6 +21,7 @@ import {
 export const resourcePageRequest = Schema.Struct({
   cursor: Schema.NullOr(ResourceChangeKeySchema),
   index: Schema.UndefinedOr(ResourceChangeKeySchema.fields.lastIndex),
+  schedule: Schema.optionalKey(BranchScheduleReadSchema),
 });
 
 interface IMaterializationHead {
@@ -35,6 +40,8 @@ export function readResourceChangePage(
   cursor: IResourceBranchCursor | null,
   materialization: IMaterializationHead,
   validateHead: (index: number, branchThrough: number | null) => void,
+  schedule?: IBranchScheduleRead,
+  includeSchedules = false,
 ): IResourceBranchPage {
   return db.transaction(tx => {
     const { head, changes } = readBranchKeys(tx, cursor, materialization);
@@ -43,6 +50,62 @@ export function readResourceChangePage(
       caughtUpThrough: head.index,
       dispositionChainHash: head.dispositionChainHash,
     };
+    const { commandSchedules } = commandScheduleDbConfig.schema;
+    if (schedule) {
+      if (
+        schedule.checkpoint.caughtUpThrough !== checkpoint.caughtUpThrough ||
+        schedule.checkpoint.dispositionChainHash !==
+          checkpoint.dispositionChainHash
+      ) {
+        throw makeZerospinError('branch-schedule-checkpoint-changed');
+      }
+      const candidates = tx
+        .select()
+        .from(commandSchedules)
+        .where(
+          schedule.afterKey === null
+            ? undefined
+            : gt(commandSchedules.key, schedule.afterKey),
+        )
+        .orderBy(asc(commandSchedules.key))
+        .limit(pageSize + 1)
+        .all();
+      const rows: typeof candidates = [];
+      const encoder = new TextEncoder();
+      const frameBytes = encoder.encode(
+        JSON.stringify({
+          rows: [],
+          checkpoint: null,
+          schedulePage: { rows: [], next: null },
+        }),
+      ).byteLength;
+      let bytes = frameBytes;
+      for (const row of candidates.slice(0, pageSize)) {
+        const rowBytes =
+          encoder.encode(JSON.stringify(row)).byteLength +
+          (rows.length ? 1 : 0);
+        const cursorBytes =
+          rows.length + 1 < candidates.length
+            ? encoder.encode(JSON.stringify(row.key)).byteLength - 4
+            : 0;
+        if (rows.length > 0 && bytes + rowBytes + cursorBytes > maxPageBytes)
+          break;
+        bytes += rowBytes;
+        rows.push(row);
+      }
+      return {
+        rows: [],
+        checkpoint: null,
+        schedulePage: {
+          rows,
+          next: rows.length < candidates.length ? rows.at(-1)!.key : null,
+        },
+      };
+    }
+    const hasPendingSchedules =
+      includeSchedules &&
+      tx.select({ key: commandSchedules.key }).from(commandSchedules).get() !==
+        undefined;
     return encodeResourcePage<IResourceBranchPage>({
       tx,
       models,
@@ -50,6 +113,9 @@ export function readResourceChangePage(
       page: (rows, next) => ({
         rows,
         checkpoint: next === null ? checkpoint : null,
+        ...(next === null && hasPendingSchedules
+          ? { hasPendingSchedules: true }
+          : {}),
       }),
       allowOversizedRow: true,
     });
@@ -57,6 +123,7 @@ export function readResourceChangePage(
 }
 
 export const pageSize = 64;
+const maxPageBytes = 1_048_576;
 
 /** A changed row moves past the previous cursor, even across a tie spanning pages. */
 export function changeKeyQuery(
@@ -165,20 +232,20 @@ export function encodeResourcePage<PAGE>(props: {
     }
     rows.push(row);
     bytes += encodedBytes(row) + (rows.length === 1 ? 0 : 1);
-    if (bytes > 1_048_576) break;
+    if (bytes > maxPageBytes) break;
   }
 
   // The terminal checkpoint can cost less than repeating a long key in a
   // cursor, or more than a short one. Measure the actual frame in that order.
   if (
     rows.length === changes.length &&
-    bytes + encodedBytes(page([], null)) <= 1_048_576
+    bytes + encodedBytes(page([], null)) <= maxPageBytes
   ) {
     return page(rows, null);
   }
   for (;;) {
     const last = rows.at(-1)!;
-    if (bytes + encodedBytes(page([], last)) <= 1_048_576) {
+    if (bytes + encodedBytes(page([], last)) <= maxPageBytes) {
       return page(rows, last);
     }
     if (rows.length === 1) {

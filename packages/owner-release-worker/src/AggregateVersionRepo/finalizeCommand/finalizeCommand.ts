@@ -1,8 +1,4 @@
-import {
-  authorizeActor,
-  authorizeScheduledActor,
-} from '@zerospin/core/actor/authorizeActor';
-import { decodeScheduledActorIdentity } from '@zerospin/core/actor/decodeScheduledActorIdentity';
+import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
 import { AdmittedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
@@ -160,23 +156,7 @@ export const finalizeCommand = Effect.fn(
       });
       let row = command;
       let originalActorClaims: Readonly<Record<string, unknown>> | undefined;
-      if ('schedule' in command) {
-        const { schedule } = command;
-        const actor = aggregateRelease.actors[schedule.actorName];
-        if (!actor || actor.version !== schedule.actorVersion) {
-          return yield* makeZerospinError('actor-version-unsupported');
-        }
-        const identity = yield* decodeScheduledActorIdentity(actor, schedule);
-        const actorAccess = actor.ownerWide
-          ? { _tag: 'Authorized' as const, access: {} }
-          : yield* authorizeScheduledActor(db, {
-              release: aggregateRelease,
-              actor,
-              identity,
-              aggregateId: key.aggregateId,
-            });
-        row = { ...command, actorAccess };
-      } else if ('claims' in command) {
+      if ('claims' in command) {
         const actor = aggregateRelease.actors[command.actorName];
         if (!actor || actor.version !== command.actorVersion) {
           return yield* makeZerospinError('actor-version-unsupported');
