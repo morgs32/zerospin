@@ -131,6 +131,21 @@
         "command": "pnpm --dir packages/browser run test:browser ./tests/standalone-sync.chromium.mjs",
         "cache": false
       },
+      "ci-worker": {
+        "command": "node scripts/ci-vitest.mjs",
+        "cache": false,
+        "dependsOn": [
+          {
+            "target": "lib",
+            "projects": [
+              "@zerospin/agent-worker",
+              "@zerospin/owner-release-worker",
+              "@zerospin/media-library",
+              "@zerospin/sdk"
+            ]
+          }
+        ]
+      },
       "ci-vitest": {
         "command": "node scripts/ci-vitest.mjs",
         "cache": false

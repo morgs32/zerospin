@@ -2253,6 +2253,11 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
   const publisher = await Effect.runPromise(
     getAggregateVersionRepo({ key: source }),
   );
+  const publisherName = Effect.runSync(
+    aggregateVersionRepoNameUtils.makeName(source),
+  );
+  const publisherStub =
+    env.HOSTED_SELECTION_TEAM_PUBLISHER.getByName(publisherName);
   const subscriptions = () => rows(publisher, 'subscriptions');
   const assignments = () => rows(chain, 'selectionAssignments');
   const initial = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
@@ -2284,8 +2289,8 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
   );
   const resumeStart = Promise.withResolvers<void>();
   const resumeEnd = Promise.withResolvers<void>();
-  const startAttempts: number[] = [];
-  const endAttempts: number[] = [];
+  let startAttempts = 0;
+  let endAttempts = 0;
   const admit = ServiceChain.prototype.admitAggregateSelection;
   let lateStart: unknown;
   let lateEnd: unknown;
@@ -2297,8 +2302,8 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
   ).mockImplementation(async function (this: ServiceChain, request) {
     const input = request.inputs[0];
     if (input?._tag === 'Initial' && input.previousEndCommandId === null) {
-      startAttempts.push(Date.now());
-      if (startAttempts.length === 1) {
+      startAttempts++;
+      if (startAttempts === 1) {
         const admission = resumeStart.promise.then(async () => {
           const reply = await admit.call(this, request);
           lateStart = reply.result;
@@ -2307,15 +2312,15 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
         keepReceiving(admission);
         return admission;
       }
-      if (startAttempts.length === 2) {
+      if (startAttempts === 2) {
         lostStart = (await admit.call(this, request)).result;
         await retryLostStart.promise;
         throw new Error('Lost committed Start reply');
       }
     }
     if (input?._tag === 'End') {
-      endAttempts.push(Date.now());
-      if (endAttempts.length === 1) {
+      endAttempts++;
+      if (endAttempts === 1) {
         const admission = resumeEnd.promise.then(async () => {
           const reply = await admit.call(this, request);
           lateEnd = reply.result;
@@ -2330,21 +2335,26 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
   try {
     // 2 — Hold the original Start through sender expiry, then lose a committed retry reply.
     const commit = { action: 'commit', ...initial, pins: incumbentPins };
-    const startIssuedAt = Date.now();
+    await env.SELECTION_CLOCK.holdDeadline();
     const interrupted = deploy(commit).then(
       value => ({ value }),
       (error: unknown) => ({ error }),
     );
-    await expect.poll(() => startAttempts.length).toBe(1);
+    await expect.poll(() => startAttempts).toBe(1);
     expect(await assignments()).toEqual([]);
     expect(await subscriptions()).toMatchObject([
       { enrolledAt: 0, startCommandId: null },
     ]);
-    // No caller retries enrollment while the actual sender timer runs.
     await expect
-      .poll(() => lostStart, { timeout: 38_000 })
+      .poll(() => env.SELECTION_CLOCK.alarmFired(publisherName), {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    expect(startAttempts).toBe(1);
+    await env.SELECTION_CLOCK.expireDeadline();
+    await expect
+      .poll(() => lostStart, { timeout: 10_000 })
       .toMatchObject({ _tag: 'Success' });
-    expect(startAttempts[1]! - startIssuedAt).toBeGreaterThanOrEqual(29_900);
     expect(await interrupted).toMatchObject({
       error: { code: 'selection-admission-timeout' },
     });
@@ -2371,25 +2381,30 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
     });
 
     // 3 — Hold the original End through sender expiry and observe its acknowledged retry.
-    const stopIssuedAt = Date.now();
+    await env.SELECTION_CLOCK.holdDeadline();
     expect((await catalog().retireRelease(users)).result).toMatchObject({
       _tag: 'Success',
       success: { status: 'blocked' },
     });
-    await expect.poll(() => endAttempts.length).toBe(1);
+    await expect.poll(() => endAttempts).toBe(1);
     expect(await subscriptions()).toMatchObject([
       { stopSourceIndex: 0, endCommandId: null },
     ]);
     expect(await assignments()).toEqual([start]);
-    // The real deadline frees the sender's in-flight slot while the original
-    // receiver remains suspended and no caller asks for a retry.
-    await expect.poll(subscriptions, { timeout: 38_000 }).toMatchObject([
+    // Expire only the sender. No caller requests a retry.
+    await expect
+      .poll(() => env.SELECTION_CLOCK.alarmFired(publisherName), {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    expect(endAttempts).toBe(1);
+    await env.SELECTION_CLOCK.expireDeadline();
+    await expect.poll(subscriptions, { timeout: 10_000 }).toMatchObject([
       {
         stopSourceIndex: 0,
         endCommandId: expect.stringMatching(/^cmd_users_/),
       },
     ]);
-    expect(endAttempts[1]! - stopIssuedAt).toBeGreaterThanOrEqual(29_900);
     const [, end] = await assignments();
     assert(end);
     expect(end).toMatchObject({
@@ -2445,11 +2460,7 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
       );
     expect(await assignments()).toEqual([start, end, fresh]);
     expect((await subscriptions()).at(-1)).toEqual(active);
-    await evictDurableObject(
-      env.HOSTED_SELECTION_TEAM_PUBLISHER.getByName(
-        Effect.runSync(aggregateVersionRepoNameUtils.makeName(source)),
-      ),
-    );
+    await evictDurableObject(publisherStub);
     expect((await subscriptions()).at(-1)).toEqual(active);
 
     const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
@@ -2500,5 +2511,6 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
     resumeStart.resolve();
     resumeEnd.resolve();
     retryLostStart.resolve();
+    await env.SELECTION_CLOCK.resetDeadline();
   }
-}, 95_000);
+}, 45_000);

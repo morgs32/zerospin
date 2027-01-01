@@ -161,7 +161,12 @@ jobs:
       - *require-cloud
       - name: Run Vitest group
         env: *cloud-token
-        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- ${{ matrix.group }}
+        run: |
+          case "${{ matrix.group }}" in
+            service|agents|aggregate|runtime) task=ci-worker ;;
+            *) task=ci-vitest ;;
+          esac
+          pnpm exec nx run "zerospin:$task" --outputStyle=stream -- ${{ matrix.group }}
 
   browser:
     name: Browser ${{ matrix.shard }}/3

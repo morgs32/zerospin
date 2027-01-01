@@ -70,18 +70,21 @@ job [generates its Swift resources](../packages/native/README.md#generate-swift-
 from the same revision, then builds SwiftPM, both simulator apps and the
 Tic-Tac-Toe UI tests.
 
-Seven runners each execute Vitest once per attempt. Run a group locally with
-`pnpm nx run zerospin:ci-vitest -- service`, replacing `service` with the group name.
+Seven runners each execute Vitest once per attempt. Run `service`, `agents`,
+`aggregate` or `runtime` with `pnpm nx run zerospin:ci-worker -- service`, replacing `service`
+with the group name. These groups build only the release Workers, SDK, media
+library and their dependencies. Other groups use the full library graph through
+`pnpm nx run zerospin:ci-vitest -- core`.
 
-| Group       | Scope                                                          |
-| ----------- | -------------------------------------------------------------- |
-| `service`   | System Worker `service-*` directories except `service-actor-*` |
-| `agents`    | System Worker `agent-*` and `service-actor-*` directories      |
-| `aggregate` | System Worker `aggregate-*` directories                        |
-| `runtime`   | Remaining System Worker tests                                  |
-| `core`      | Core and Browser                                               |
-| `tools`     | CLI, SDK, Native and System Worker `native-system-api`         |
-| `remaining` | Examples, scripts and all other packages                       |
+| Group       | Scope                                                                   |
+| ----------- | ----------------------------------------------------------------------- |
+| `service`   | System Worker `service-*` directories except `service-actor-*`          |
+| `agents`    | System Worker `agent-*` and `service-actor-*` directories               |
+| `aggregate` | System Worker `aggregate-*` directories                                 |
+| `runtime`   | Remaining System Worker tests except `team-chatroom-*` and `repo-names` |
+| `core`      | Core, Browser and System Worker `team-chatroom-*`                       |
+| `tools`     | CLI, SDK, Native and System Worker `native-system-api` and `repo-names` |
+| `remaining` | Examples, scripts and all other packages                                |
 
 Nx can reuse the library builds. Only the head of a main push uses the
 read-write environment. Trusted PRs use read-only access. Forks and earlier

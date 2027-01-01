@@ -1258,6 +1258,29 @@ async function makeFixturePlacement(
               release.aggregateVersion === 2,
         )
       : undefined;
+  const selectionPublisher =
+    hostedSelectionConsumer &&
+    (hostedServiceSelection
+      ? {
+          name: getOwnerReleaseWorkerName('test-system', {
+            aggregateName: 'team',
+            aggregateVersion: 2,
+          }),
+          namespaces: {
+            HOSTED_SELECTION_TEAM_PUBLISHER:
+              workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+          },
+        }
+      : {
+          name: getOwnerReleaseWorkerName('test-system', {
+            serviceName: 'users',
+            serviceVersion: 1,
+          }),
+          namespaces: {
+            HOSTED_SELECTION_USERS_PUBLISHER:
+              workerOptions.durableObjects.SERVICE_VERSION_REPO,
+          },
+        });
   const hostedSelectionNamespace = hostedServiceSelection
     ? 'SERVICE_VERSION_REPO'
     : 'AGGREGATE_VERSION_REPO';
@@ -1297,28 +1320,8 @@ async function makeFixturePlacement(
           scriptName: hostedSelectionConsumer.name,
         },
       }),
-      ...(project === 'selection-hosted-aggregate' &&
-        bindNamespaces(
-          {
-            HOSTED_SELECTION_USERS_PUBLISHER:
-              workerOptions.durableObjects.SERVICE_VERSION_REPO,
-          },
-          getOwnerReleaseWorkerName('test-system', {
-            serviceName: 'users',
-            serviceVersion: 1,
-          }),
-        )),
-      ...(hostedServiceSelection &&
-        bindNamespaces(
-          {
-            HOSTED_SELECTION_TEAM_PUBLISHER:
-              workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
-          },
-          getOwnerReleaseWorkerName('test-system', {
-            aggregateName: 'team',
-            aggregateVersion: 2,
-          }),
-        )),
+      ...(selectionPublisher &&
+        bindNamespaces(selectionPublisher.namespaces, selectionPublisher.name)),
       ...(aggregateRestoreOwner === undefined
         ? {}
         : {
@@ -1355,6 +1358,12 @@ async function makeFixturePlacement(
     },
     serviceBindings: {
       ...ownerBindings,
+      ...(selectionPublisher && {
+        SELECTION_CLOCK: {
+          name: selectionPublisher.name,
+          entrypoint: 'SelectionClock',
+        },
+      }),
       ...(timedTeam
         ? {
             TEAM_CLOCK: { name: timedTeam.name, entrypoint: 'TeamClock' },
@@ -1536,6 +1545,13 @@ async function makeFixturePlacement(
           release: owner.release,
           host: owner.host,
         });
+        if (owner.name === selectionPublisher?.name) {
+          contents += `
+            import { SelectionClock, observePublisherAlarm } from ${JSON.stringify(resolve(dirname(configPath), '../selection-hosted/SelectionClock.ts'))};
+            observePublisherAlarm(${hostedServiceSelection ? 'AggregateVersionRepo' : 'ServiceVersionRepo'}.prototype);
+            export { SelectionClock };
+          `;
+        }
         if (owner === timedTeam) {
           contents += `\nexport { TeamClock } from ${JSON.stringify(resolve(dirname(configPath), 'TeamClock.ts'))};`;
         }

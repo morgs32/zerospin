@@ -3181,6 +3181,11 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
   const key = { systemId, ...organization, aggregateId };
   const sourceKey = { systemId, ...users };
   const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const publisherName = Effect.runSync(
+    serviceVersionRepoNameUtils.makeName(sourceKey),
+  );
+  const publisherStub =
+    env.HOSTED_SELECTION_USERS_PUBLISHER.getByName(publisherName);
   const keepReceiverWork = await runInDurableObject(
     chain,
     (_, state) => (work: Promise<unknown>) => state.waitUntil(work),
@@ -3190,7 +3195,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
   const startGate = Promise.withResolvers<void>();
   const endGate = Promise.withResolvers<void>();
   const loseStartReply = Promise.withResolvers<void>();
-  const attempts = { Initial: [] as number[], End: [] as number[] };
+  const attempts = { Initial: 0, End: 0 };
   const late: Partial<Record<'Initial' | 'End', IResult>> = {};
   let droppedStart: IResult | undefined;
   let recoveredStart: IResult | undefined;
@@ -3210,8 +3215,8 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
     }
 
     const tag = input._tag;
-    attempts[tag].push(Date.now());
-    if (attempts[tag].length === 1) {
+    attempts[tag]++;
+    if (attempts[tag] === 1) {
       // Keep the actual RPC unanswered. Its receiver must survive cancellation
       // so the same delivery can arrive after the successor has started.
       const gate = tag === 'Initial' ? startGate : endGate;
@@ -3224,7 +3229,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
       return await work;
     }
     const reply = await admit.call(this, delivery);
-    if (tag === 'Initial' && attempts.Initial.length === 2) {
+    if (tag === 'Initial' && attempts.Initial === 2) {
       droppedStart = reply.result;
       await loseStartReply.promise;
       throw new Error('drop committed hosted Start reply');
@@ -3259,24 +3264,26 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
       ).result._tag,
     ).toBe('Success');
     const commit = { action: 'commit', ...initial, pins: incumbentPins };
-    const startRequestedAt = Date.now();
+    await env.SELECTION_CLOCK.holdDeadline();
     const boot = deploy(commit).then(
       value => ({ value }),
       (error: unknown) => ({ error }),
     );
-    await expect
-      .poll(() => attempts.Initial.length, { timeout: 10_000 })
-      .toBe(1);
+    await expect.poll(() => attempts.Initial, { timeout: 10_000 }).toBe(1);
     const publisher = await Effect.runPromise(
       getServiceVersionRepo({ key: sourceKey }),
     );
     expect(await assignments()).toEqual([]);
     await expect
-      .poll(() => droppedStart, { timeout: 45_000 })
+      .poll(() => env.SELECTION_CLOCK.alarmFired(publisherName), {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    expect(attempts.Initial).toBe(1);
+    await env.SELECTION_CLOCK.expireDeadline();
+    await expect
+      .poll(() => droppedStart, { timeout: 10_000 })
       .toMatchObject({ _tag: 'Success' });
-    expect(attempts.Initial[1]! - startRequestedAt).toBeGreaterThanOrEqual(
-      30_000,
-    );
     expect(late.Initial).toBeUndefined();
     const [start] = await assignments();
     assert(start);
@@ -3312,7 +3319,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
       .toMatchObject({ outcome: 'activated', servingOrder: 1 });
 
     // 3 — Complete End recovery and verify the new Start at the unchanged position.
-    const endRequestedAt = Date.now();
+    await env.SELECTION_CLOCK.holdDeadline();
     expect((await catalog().retireRelease(organization)).result).toMatchObject({
       _tag: 'Success',
       success: {
@@ -3322,15 +3329,21 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
         ]),
       },
     });
-    await expect.poll(() => attempts.End.length, { timeout: 10_000 }).toBe(1);
+    await expect.poll(() => attempts.End, { timeout: 10_000 }).toBe(1);
     expect(await assignments()).toEqual([start]);
     expect(await rows(publisher, 'subscriptions')).toMatchObject([
       { stopSourceIndex: 0, endCommandId: null },
     ]);
     await expect
-      .poll(() => recoveredEnd, { timeout: 45_000 })
+      .poll(() => env.SELECTION_CLOCK.alarmFired(publisherName), {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    expect(attempts.End).toBe(1);
+    await env.SELECTION_CLOCK.expireDeadline();
+    await expect
+      .poll(() => recoveredEnd, { timeout: 10_000 })
       .toMatchObject({ _tag: 'Success' });
-    expect(attempts.End[1]! - endRequestedAt).toBeGreaterThanOrEqual(30_000);
     expect(late.End).toBeUndefined();
     const [, end] = await assignments();
     assert(end);
@@ -3386,11 +3399,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
 
     // Workerd eviction waits for outstanding transport, even after the sender
     // has timed out. Both late replies have now left AggregateChain.
-    await evictDurableObject(
-      env.HOSTED_SELECTION_USERS_PUBLISHER.getByName(
-        Effect.runSync(serviceVersionRepoNameUtils.makeName(sourceKey)),
-      ),
-    );
+    await evictDurableObject(publisherStub);
     const source = Effect.runSync(getServiceChain({ key: sourceKey }));
     expect(
       (
@@ -3432,8 +3441,9 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
     startGate.resolve();
     endGate.resolve();
     loseStartReply.resolve();
+    await env.SELECTION_CLOCK.resetDeadline();
   }
-}, 125_000);
+}, 45_000);
 
 /*
  * 1. Prepare Beacon first use on a binding shared with the incumbent.

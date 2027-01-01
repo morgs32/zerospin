@@ -246,21 +246,40 @@ async function observeSocket(response: Response) {
   expect(response.status).toBe(101);
   const socket = response.webSocket;
   if (socket === null) expect.fail('Expected an Actor WebSocket');
-  const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
-  socket.addEventListener('message', event => {
-    frames.push(
-      Schema.decodeUnknownSync(
-        Schema.fromJsonString(AggregateSocketServerMessageSchema),
-      )(event.data, { onExcessProperty: 'error' }),
-    );
-  });
+  type IFrame = typeof AggregateSocketServerMessageSchema.Type;
+  const frames: IFrame[] = [];
   const closed: { code: number; reason: string }[] = [];
+  const ready = Promise.withResolvers<IFrame>();
+  let pending: PromiseWithResolvers<IFrame> | undefined = ready;
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(AggregateSocketServerMessageSchema),
+  );
+  socket.addEventListener('message', event => {
+    try {
+      const frame = decode(event.data, { onExcessProperty: 'error' });
+      frames.push(frame);
+      if (pending === ready && frame.type === 'initializing') return;
+      pending?.resolve(frame);
+    } catch (error) {
+      if (!pending) throw error;
+      pending.reject(error);
+    }
+    pending = undefined;
+  });
   socket.addEventListener('close', event => {
     closed.push({ code: event.code, reason: event.reason });
+    pending?.reject(new Error(`Socket closed: ${event.code} ${event.reason}`));
+    pending = undefined;
   });
   socket.accept();
-  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
-  return { socket, frames, closed };
+  expect((await ready.promise).type).toBe('ready');
+  function nextFrame() {
+    if (closed.length) throw new Error('Socket already closed');
+    if (pending) throw new Error('Already waiting for a frame');
+    pending = Promise.withResolvers<IFrame>();
+    return pending.promise;
+  }
+  return { socket, frames, closed, nextFrame };
 }
 
 const emptyReservations = {
@@ -3562,22 +3581,21 @@ systemTest.each([
     const nodeId = 'node_socket';
     const verified = await viewerApi().authenticate(viewerIdentity);
     const session = await verified.openSession(viewerRequest);
-    await expect
-      .poll(async () => (await session.getSnapshot(snapshot(nodeId))).result)
-      .toMatchObject({ success: { aggregateIndex: 0 } });
-    const { socket, frames } = await connectActorSocket(
+    const { socket, nextFrame } = await connectActorSocket(
       systemRepo,
       await session.createWebSocketTicket(ticketRequest),
     );
+    // The socket reports projection readiness. Register the Node before resuming.
+    const { result } = await session.getSnapshot(snapshot(nodeId));
+    expect(result).toMatchObject({ success: { aggregateIndex: 0 } });
     const checkpoint = {
       aggregateIndex: 0,
       dispositionChainHash: genesisDispositionChainHash(),
       outcomeIndex: 0,
     };
+    const replay = nextFrame();
     socket.send(JSON.stringify({ type: 'resume', nodeId, ...checkpoint }));
-    await expect
-      .poll(() => frames.at(-1))
-      .toEqual({ type: 'replay-complete', ...checkpoint });
+    expect(await replay).toEqual({ type: 'replay-complete', ...checkpoint });
     const command = {
       ...viewerAddress,
       aggregateId: viewerClaims.aggregateId,
@@ -3592,13 +3610,12 @@ systemTest.each([
       payload: '{}',
       ...changed,
     };
+    const refusal = nextFrame();
     socket.send(JSON.stringify({ type: 'pushAggregateCommand', command }));
-    await expect
-      .poll(() => frames.at(-1))
-      .toMatchObject({
-        type: 'aggregateCommandAdmissionFailed',
-        failure: { code },
-      });
+    expect(await refusal).toMatchObject({
+      type: 'aggregateCommandAdmissionFailed',
+      failure: { code },
+    });
     const chain = aggregateChain(viewerClaims.aggregateId);
     expect(
       (await chain.getAggregateCommand({ aggregateIndex: 1 })).result,
