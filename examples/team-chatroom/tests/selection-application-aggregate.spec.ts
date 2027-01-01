@@ -1,5 +1,7 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
+import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
@@ -16,9 +18,10 @@ import {
   aggregateVersionRepoDbConfig,
   materializeCommandTx,
   readAdmittedAggregateCommand,
+  recordOriginalCommandOutcomeTx,
 } from '@zerospin/system-worker/nativeAggregateSystem';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
@@ -26,14 +29,23 @@ import * as Layer from 'effect/Layer';
 import { afterAll, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Drive AggregateChain and AggregateVersionRepo with the same admitted command. */
+import {
+  authorizeAggregateSession,
+  decodeAggregateSession,
+} from '../../../packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts';
 import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
+import { readReplayPage } from '../../../packages/system-worker/src/AggregateChain/readReplayPage.ts';
+import { resolveAggregateProjectionView } from '../../../packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
 import { messageV1 } from '../src/zerospin/models/messageV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { exposed as profile } from './selection/exposedProfileV1.ts';
+import { makeOrganizationComposer } from './selection/organizationComposer.ts';
+import { organizationSession } from './selection/organizationSession.ts';
 import { organization } from './selection/organizationV1.ts';
 import { rebuiltOrganizationV2 } from './selection/rebuiltOrganizationV2.ts';
+import { rebuiltOrganizationV3 } from './selection/rebuiltOrganizationV3.ts';
 import { profileSystem } from './selectionFixtures.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -42,7 +54,13 @@ const system = makeSystem({
   name: profileSystem.name,
   services: profileSystem.services,
   aggregates: {
-    organization: { releases: { 1: organization, 2: rebuiltOrganizationV2 } },
+    organization: {
+      releases: {
+        1: organization,
+        2: rebuiltOrganizationV2,
+        3: rebuiltOrganizationV3,
+      },
+    },
   },
 });
 const { managedRuntime } = makeConfig({ system });
@@ -61,14 +79,85 @@ const source = {
   serviceVersion: 1,
 };
 const { commandProgress, commands } = aggregateChainDbConfig.schema;
-const models: IAnyModels = organization.models;
-const open = openHarnessDb(
-  makeResourceDbConfig({
-    ...organization,
-    models,
-    otherTables: aggregateVersionRepoDbConfig.tables,
-  }),
-);
+function openRelease(release: IAnyAggregateRelease) {
+  const models: IAnyModels = release.models;
+  return openHarnessDb(
+    makeResourceDbConfig({
+      ...release,
+      models,
+      otherTables: aggregateVersionRepoDbConfig.tables,
+    }),
+  );
+}
+
+const open = openRelease(organization);
+const { materializationHead } = aggregateVersionRepoDbConfig.schema;
+function openAtCheckpoint(
+  release: IAnyAggregateRelease,
+  aggregateIndex: number,
+) {
+  return Effect.gen(function* () {
+    const db = yield* openRelease(release);
+    db.insert(materializationHead)
+      .values({
+        singletonId: 1,
+        aggregateIndex,
+        dispositionChainHash: 'a'.repeat(64),
+      })
+      .run();
+    db.insert(membershipV1.drizzleSchema)
+      .values(
+        yield* membershipV1.table.encodeRow({
+          id: 'mem_jo',
+          userId: 'jo',
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        }),
+      )
+      .run();
+    return db;
+  });
+}
+
+function readMessages(db: Effect.Success<typeof open>) {
+  return db.select().from(messageV1.drizzleSchema).all();
+}
+
+function readProfiles(db: Effect.Success<typeof open>) {
+  return db
+    .select()
+    .from(profile.drizzleSchema)
+    .orderBy(profile.drizzleSchema.id)
+    .all();
+}
+
+const readConversation = Effect.fn('test.readConversation')(function* (
+  db: Effect.Success<typeof open>,
+  userId: string,
+) {
+  const identity = { userId };
+  const session = yield* decodeAggregateSession({
+    ...address,
+    request: {
+      sessionName: organizationSession.sessionName,
+      aggregateSessionLock: makeAggregateSessionLock(organizationSession),
+      claims: {
+        aggregateId: key.aggregateId,
+        identity,
+        claims: {},
+        projection: {},
+        identityBindings: {},
+      },
+    },
+  });
+  yield* authorizeAggregateSession({ db, session, systemId: key.systemId });
+  const read = yield* resolveAggregateProjectionView({
+    key: { ...address, identity, actorName: 'member', actorVersion: 1 },
+    aggregateRelease: organization,
+  });
+  return yield* read(db);
+});
+
 const openHistory = Effect.fn('openHistory')(function* (index: number) {
   const chain = yield* openHarnessDb(aggregateChainDbConfig);
   const [binding] = getServiceSelectionSubscriptions(registered, address);
@@ -176,11 +265,24 @@ describe('Organization profile history', () => {
   );
 
   it.effect(
-    'requires Jo’s profile at the send position and restores only her successful message',
+    'keeps Jo’s draft until a fresh authorized send and independently replays the same Chain history',
     () =>
       Effect.gen(function* () {
         const { chain, binding, admission } = yield* openHistory(39);
-        yield* admitServiceSelection({
+        const original = yield* openAtCheckpoint(organization, 39);
+        const addressV3 = { ...key, aggregateVersion: 3 };
+        const claims = { identity: { userId: 'jo' }, claims: {} };
+        const readAggregateApi = () => Effect.die('Unexpected remote read');
+        const policy = {
+          db: original,
+          release: organization,
+          actor: organization.actors.member,
+          aggregateId: key.aggregateId,
+          readAggregateApi,
+        };
+        const composer = makeOrganizationComposer();
+        composer.edit('Hello');
+        const start = yield* admitServiceSelection({
           ...admission,
           delivery: {
             source,
@@ -192,12 +294,44 @@ describe('Organization profile history', () => {
             },
           },
         });
-        // Alice's profile arrives first. Only Jo's own profile can let her send.
-        for (const [sourceIndex, userId, messageId] of [
-          [4, 'alice', 'msg_first'],
-          [5, 'jo', 'msg_second'],
-        ] as const) {
-          yield* admitServiceSelection({
+        expect(start.destinationIndex).toBe(40);
+        const firstPage = yield* readReplayPage(chain, { afterIndex: 39 }, key);
+        const initial = firstPage.rows[0]!.row;
+        const initialEvaluation = yield* materializeCommandTx(original, {
+          key: address,
+          aggregateRelease: organization,
+          mode: 'replay',
+          retainedCommand: null,
+          commitWithRecovery: identity,
+          row: initial,
+        });
+        expect(initialEvaluation).toMatchObject({
+          commandName: 'startSubscription',
+          aggregateIndex: 40,
+          publisherVersion: 1,
+          outcome: { _tag: 'Success' },
+          operations: [],
+        });
+        expect(readProfiles(original)).toEqual([]);
+        const evaluations = [initialEvaluation!];
+        const sends = [];
+
+        for (const { sourceIndex, previousSourceIndex, userId, messageId } of [
+          {
+            sourceIndex: 4,
+            previousSourceIndex: 0,
+            userId: 'alice',
+            messageId: 'msg_first',
+          },
+          {
+            sourceIndex: 5,
+            previousSourceIndex: 4,
+            userId: 'jo',
+            messageId: 'msg_second',
+          },
+        ]) {
+          // Alice's profile arrives first. Only Jo's own profile can let her send.
+          const delta = yield* admitServiceSelection({
             ...admission,
             delivery: {
               source,
@@ -205,7 +339,7 @@ describe('Organization profile history', () => {
               input: {
                 _tag: 'Delta',
                 sourceIndex,
-                previousSourceIndex: sourceIndex === 4 ? 0 : 4,
+                previousSourceIndex,
                 changes: {
                   upserted: [
                     {
@@ -222,7 +356,24 @@ describe('Organization profile history', () => {
               },
             },
           });
-          yield* admitDirectAggregateCommandTx(chain, {
+          const deltaPage = yield* readReplayPage(
+            chain,
+            { afterIndex: delta.destinationIndex - 1 },
+            key,
+          );
+          const applied = yield* materializeCommandTx(original, {
+            key: address,
+            aggregateRelease: organization,
+            mode: 'replay',
+            retainedCommand: null,
+            commitWithRecovery: identity,
+            row: deltaPage.rows[0]!.row,
+          });
+          assert.isDefined(applied);
+          expect(applied.outcome._tag).toBe('Success');
+          evaluations.push(applied);
+
+          const send = yield* admitDirectAggregateCommandTx(chain, {
             key,
             systemSpec: registered,
             command: {
@@ -232,153 +383,244 @@ describe('Organization profile history', () => {
               origin: 'direct',
               actorName: 'member',
               actorVersion: 1,
-              claims: { identity: { userId: 'jo' }, claims: {} },
+              claims,
               commandName: 'sendMessage',
               contractVersion: 1,
               payload: JSON.stringify({
                 messageId,
-                senderUserId: 'jo',
-                body: 'Hello',
+                senderUserId: claims.identity.userId,
+                body: composer.draft,
               }),
             },
           });
-        }
-        const original = yield* open;
-        const replay = yield* open;
-        const restored = yield* open;
-        for (const db of [original, replay, restored]) {
-          db.insert(aggregateVersionRepoDbConfig.schema.materializationHead)
-            .values({
-              singletonId: 1,
-              aggregateIndex: 39,
-              dispositionChainHash: 'a'.repeat(64),
-            })
-            .run();
-          for (const userId of ['alice', 'jo']) {
-            db.insert(membershipV1.drizzleSchema)
-              .values(
-                yield* membershipV1.table.encodeRow({
-                  id: `mem_${userId}`,
-                  userId,
-                  createdAt: new Date(0),
-                  updatedAt: new Date(0),
-                }),
-              )
-              .run();
-          }
-        }
-        const policy = {
-          db: original,
-          release: organization,
-          actor: organization.actors.member,
-          aggregateId: key.aggregateId,
-          readAggregateApi: () => Effect.die('Unexpected remote read'),
-        };
-        expect(
-          yield* authorizeActor({
-            ...policy,
-            facts: { identity: { userId: 'stranger' }, claims: {} },
-          }),
-        ).toEqual({ _tag: 'ActorAccessDenied' });
-        const history = chain
-          .select()
-          .from(commands)
-          .orderBy(commands.aggregateIndex)
-          .all();
-        expect(history.map(row => row.aggregateIndex)).toEqual([
-          40, 41, 42, 43, 44,
-        ]);
-        for (const command of history) {
-          const admitted = readAdmittedAggregateCommand(command, key);
-          const row =
-            'claims' in admitted
-              ? {
-                  ...admitted,
-                  actorAccess: yield* authorizeActor({
-                    ...policy,
-                    facts: admitted.claims,
-                  }),
-                }
-              : admitted;
-          const executed = yield* materializeCommandTx(original, {
+          sends.push(send);
+          const stored = chain
+            .select()
+            .from(commands)
+            .where(eq(commands.aggregateIndex, send.aggregateIndex))
+            .get()!;
+          const admitted = readAdmittedAggregateCommand(stored, key);
+          assert(admitted.origin === 'direct');
+          const evaluated = yield* materializeCommandTx(original, {
             key: address,
             aggregateRelease: organization,
-            ...(row.origin === 'subscription'
-              ? { mode: 'replay' as const, retainedCommand: null }
-              : { mode: 'original' as const }),
+            mode: 'original',
             commitWithRecovery: identity,
-            row,
+            row: {
+              ...admitted,
+              actorAccess: yield* authorizeActor({ ...policy, facts: claims }),
+            },
           });
-          assert.isDefined(executed);
-          if (row.aggregateIndex === 42) {
-            assert('actorAccess' in executed);
-            expect(executed.actorAccess?._tag).toBe('Authorized');
-            expect(executed.outcome).toMatchObject({
-              _tag: 'Failure',
-              failure: { code: 'username-required' },
+          assert.isDefined(evaluated);
+          recordOriginalCommandOutcomeTx(
+            chain,
+            [send.aggregateIndex],
+            [evaluated],
+            key,
+          );
+          evaluations.push(evaluated);
+          composer.settle(evaluated.outcome);
+          if (userId === 'alice') {
+            expect(evaluated).toMatchObject({
+              aggregateIndex: 42,
+              actorAccess: { _tag: 'Authorized' },
+              outcome: {
+                _tag: 'Failure',
+                failure: {
+                  code: 'username-required',
+                  message:
+                    'Your username isn’t available in this organization yet.',
+                },
+              },
+              operations: [],
             });
-            expect(executed.operations).toEqual([]);
+            expect(readMessages(original)).toEqual([]);
+            expect(composer.draft).toBe('Hello');
+            expect(composer.feedback).toBe(
+              'Your profile is still syncing. Try sending again shortly.',
+            );
+            expect(yield* readConversation(original, 'jo')).toMatchObject([
+              { modelName: 'profile', id: 'pro_alice', username: '@alice' },
+            ]);
           } else {
-            expect(executed.outcome._tag).toBe('Success');
+            expect(evaluated).toMatchObject({
+              aggregateIndex: 44,
+              actorAccess: { _tag: 'Authorized' },
+              outcome: { _tag: 'Success' },
+            });
+            expect(composer.draft).toBe('');
+            expect(composer.feedback).toBe('');
           }
-          const finalized =
-            row.origin === 'subscription'
-              ? row
-              : { ...row, outcome: executed.outcome };
-          // A rebuild re-evaluates the guard at this position. Restoring
-          // the original release applies its retained operations instead.
-          const evaluated = yield* materializeCommandTx(replay, {
+        }
+
+        expect(sends[0]!.id).not.toBe(sends[1]!.id);
+        const messages = [
+          {
+            id: 'msg_second',
+            senderUserId: 'jo',
+            body: 'Hello',
+            createdAt: expect.anything(),
+            updatedAt: expect.anything(),
+          },
+        ];
+        expect(readMessages(original)).toEqual(messages);
+
+        const retained = yield* readReplayPage(chain, { afterIndex: 39 }, key);
+        expect(retained.rows.map(({ index }) => index)).toEqual([
+          40, 41, 42, 43, 44,
+        ]);
+        expect(retained.rows.map(({ row }) => row.commandName)).toEqual([
+          'startSubscription',
+          'applySubscriptionDelta',
+          'sendMessage',
+          'applySubscriptionDelta',
+          'sendMessage',
+        ]);
+        expect(
+          retained.rows
+            .filter(({ row }) => row.origin === 'direct')
+            .map(({ row }) => row),
+        ).toMatchObject(
+          sends.map((send, index) => ({
+            ...send,
+            actorAccess: { _tag: 'Authorized' },
+            outcome: evaluations[index === 0 ? 2 : 4]!.outcome,
+          })),
+        );
+
+        const gap = yield* openAtCheckpoint(rebuiltOrganizationV2, 39);
+        const rebuilt = yield* openAtCheckpoint(rebuiltOrganizationV3, 39);
+        const restored = yield* openAtCheckpoint(organization, 39);
+        for (const { row, index } of retained.rows) {
+          const skipped = yield* materializeCommandTx(gap, {
             key: { ...key, aggregateVersion: 2 },
             aggregateRelease: rebuiltOrganizationV2,
             mode: 'replay',
             commitWithRecovery: identity,
-            row: finalized,
+            row,
             retainedCommand: null,
           });
-          expect(evaluated?.outcome).toEqual(executed.outcome);
+          expect(skipped).toMatchObject({
+            aggregateIndex: index,
+            operations: [],
+          });
+          if (row.origin === 'subscription') {
+            expect(skipped?.outcome._tag).toBe('Success');
+          }
+          const evaluated = yield* materializeCommandTx(rebuilt, {
+            key: addressV3,
+            aggregateRelease: rebuiltOrganizationV3,
+            mode: 'replay',
+            commitWithRecovery: identity,
+            row,
+            retainedCommand: null,
+          });
+          const originalEvaluation = evaluations[index - 40]!;
+          expect(evaluated).toEqual(originalEvaluation);
           yield* materializeCommandTx(restored, {
             key: address,
             aggregateRelease: organization,
             mode: 'replay',
             commitWithRecovery: identity,
-            row: finalized,
-            retainedCommand: executed,
+            row,
+            retainedCommand: originalEvaluation,
           });
-          for (const db of [original, replay, restored]) {
-            const selected = db
-              .select()
-              .from(profile.drizzleSchema)
-              .orderBy(profile.drizzleSchema.id)
-              .all();
-            for (const row of selected) {
-              expect(yield* profile.table.decodeRow(row)).toMatchObject({
+          for (const db of [rebuilt, restored]) {
+            const profiles = readProfiles(db);
+            expect(profiles).toMatchObject([
+              ...(index >= 41 ? [{ id: 'pro_alice', username: '@alice' }] : []),
+              ...(index >= 43 ? [{ id: 'pro_jo', username: '@jo' }] : []),
+            ]);
+            for (const profileRow of profiles) {
+              expect(yield* profile.table.decodeRow(profileRow)).toMatchObject({
                 createdAt: new Date(10),
                 updatedAt: new Date(20),
               });
             }
-            expect(selected).toMatchObject([
-              ...(row.aggregateIndex >= 41
-                ? [{ id: 'pro_alice', username: '@alice' }]
-                : []),
-              ...(row.aggregateIndex >= 43
-                ? [{ id: 'pro_jo', username: '@jo' }]
-                : []),
-            ]);
-            expect(db.select().from(messageV1.drizzleSchema).all()).toEqual(
-              row.aggregateIndex < 44
-                ? []
-                : [
-                    {
-                      id: 'msg_second',
-                      senderUserId: 'jo',
-                      body: 'Hello',
-                      createdAt: expect.anything(),
-                      updatedAt: expect.anything(),
-                    },
-                  ],
-            );
+            expect(readMessages(db)).toEqual(index < 44 ? [] : messages);
           }
         }
+
+        expect(readMessages(gap)).toEqual([]);
+        expect(gap.select().from(materializationHead).get()).toMatchObject({
+          aggregateIndex: 44,
+        });
+        expect(yield* readReplayPage(chain, { afterIndex: 39 }, key)).toEqual(
+          retained,
+        );
+        expect(
+          chain
+            .select()
+            .from(aggregateChainDbConfig.schema.selectionAssignments)
+            .all(),
+        ).toHaveLength(3);
+
+        // Alice already has a selected username. Membership must fail before
+        // the command can read that profile or create a message.
+        const refusedRead = yield* readConversation(original, 'alice').pipe(
+          Effect.exit,
+        );
+        expect(Exit.findErrorOption(refusedRead)).toMatchObject({
+          value: { code: 'session-access-revoked' },
+        });
+        const alice = { identity: { userId: 'alice' }, claims: {} };
+        const outsider = yield* admitDirectAggregateCommandTx(chain, {
+          key,
+          systemSpec: registered,
+          command: {
+            aggregateName: key.aggregateName,
+            aggregateId: key.aggregateId,
+            aggregateVersion: 1,
+            origin: 'direct',
+            actorName: 'member',
+            actorVersion: 1,
+            claims: alice,
+            commandName: 'sendMessage',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              messageId: 'msg_outsider',
+              senderUserId: 'alice',
+              body: 'Outsider message',
+            }),
+          },
+        });
+        const outsiderRow = readAdmittedAggregateCommand(
+          chain
+            .select()
+            .from(commands)
+            .where(eq(commands.aggregateIndex, outsider.aggregateIndex))
+            .get()!,
+          key,
+        );
+        assert(outsiderRow.origin === 'direct');
+        const refusedSend = yield* materializeCommandTx(original, {
+          key: address,
+          aggregateRelease: organization,
+          mode: 'original',
+          commitWithRecovery: identity,
+          row: {
+            ...outsiderRow,
+            actorAccess: yield* authorizeActor({ ...policy, facts: alice }),
+          },
+        });
+        expect(refusedSend).toMatchObject({
+          aggregateIndex: 45,
+          actorAccess: { _tag: 'ActorAccessDenied' },
+          outcome: {
+            _tag: 'Failure',
+            failure: { code: 'actor-access-denied' },
+          },
+          operations: [],
+        });
+        assert.isDefined(refusedSend);
+        recordOriginalCommandOutcomeTx(chain, [45], [refusedSend], key);
+        expect(readMessages(original)).toEqual(messages);
+        expect(
+          yield* readReplayPage(chain, { afterIndex: 39, maxIndex: 44 }, key),
+        ).toMatchObject({
+          rows: retained.rows,
+          lastIndex: 45,
+        });
       }).pipe(
         Effect.provideService(AggregateVersionChains, {
           getRepo: () => Effect.die('Unexpected compacted history read'),
