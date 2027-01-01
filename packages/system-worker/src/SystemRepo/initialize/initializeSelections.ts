@@ -3,11 +3,12 @@ import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import type { IServiceSpec } from '@zerospin/core/service/ServiceSpecSchema';
 import {
   getAggregateSelectionSubscriptions,
+  getServiceSelectionBindings,
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import type { IZerospinErrorJson } from '@zerospin/error';
+import { makeZerospinError, type IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
@@ -168,19 +169,26 @@ export function initializeAggregateSubscriptions(
   system: ISystemSpec,
   key: IInstance,
   initializationId: string,
+  isEligible: (aggregateVersion: number) => boolean,
 ) {
+  if (!isEligible(key.aggregateVersion)) {
+    return Effect.fail(makeZerospinError('owner-release-not-ready'));
+  }
   const releases = system.aggregates[key.aggregateName]!.releases;
-  const subscriptions = Object.values(releases).flatMap(release =>
-    getServiceSelectionSubscriptions(system, {
-      ...key,
-      aggregateVersion: release.version,
-    }).filter(binding =>
-      consumingVersions(
+  const subscriptions = getServiceSelectionBindings(system, key).map(
+    binding => {
+      const versions = consumingVersions(
         releases,
-        binding.aggregateVersion,
+        key.aggregateVersion,
         binding.namespace,
-      ).includes(key.aggregateVersion),
-    ),
+      );
+      const aggregateVersion = versions
+        .toSorted((a, b) => a - b)
+        .find(isEligible);
+      return aggregateVersion === undefined
+        ? binding
+        : { ...binding, aggregateVersion };
+    },
   );
   return Effect.forEach(
     subscriptions,

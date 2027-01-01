@@ -16,3 +16,20 @@ export const SelectionBindingSchema = Schema.Struct({
   namespace: Schema.NonEmptyString,
 });
 export type ISelectionBinding = typeof SelectionBindingSchema.Type;
+
+/** Scope in-memory grouping to the verified selection and destination Chain. */
+export function selectionStreamKey(
+  binding: ISelectionBinding,
+  publisherVersion: number,
+) {
+  return JSON.stringify([
+    binding.systemId,
+    binding.aggregateName,
+    binding.aggregateId,
+    binding.serviceName,
+    publisherVersion,
+    binding.actorName,
+    binding.actorVersion,
+    binding.namespace,
+  ]);
+}

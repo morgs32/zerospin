@@ -54,8 +54,7 @@ export function getAggregateSelectionConsumers(
         if (
           'aggregateName' in declaration &&
           declaration.aggregateName === source.aggregateName &&
-          declaration.aggregateVersion === source.aggregateVersion &&
-          !hasEarlierEnrollment(releases, release, declaration.namespace)
+          declaration.aggregateVersion === source.aggregateVersion
         ) {
           consumers.push({
             ...declaration,
@@ -73,11 +72,20 @@ export function getAggregateSelectionSubscriptions(
   spec: ISystemSpec,
   key: IAggregateKey,
 ): ISelectionBinding[] {
-  return getAggregateSelectionConsumers(spec, key).map(route => ({
-    ...route,
-    systemId: key.systemId,
-    aggregateId: key.aggregateId,
-  }));
+  return getAggregateSelectionConsumers(spec, key)
+    .filter(({ serviceName, serviceVersion, namespace }) => {
+      const releases = spec.services[serviceName]!.releases;
+      return !hasEarlierEnrollment(
+        releases,
+        releases[serviceVersion]!,
+        namespace,
+      );
+    })
+    .map(route => ({
+      ...route,
+      systemId: key.systemId,
+      aggregateId: key.aggregateId,
+    }));
 }
 
 export function getServiceSelectionSubscriptions(

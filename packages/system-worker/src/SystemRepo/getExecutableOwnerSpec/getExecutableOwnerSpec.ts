@@ -68,6 +68,16 @@ export const getExecutableOwnerSpec = makeFn(
       aggregateId,
     },
     captured,
+    aggregateVersion => {
+      const evaluator = {
+        aggregateName: release.aggregateName,
+        aggregateVersion,
+      };
+      return (
+        !isReleaseRetired(kv, evaluator) &&
+        kv.get(selectionReadinessKey(evaluator)) !== 'pending'
+      );
+    },
   );
   // Recheck the catalog generation, not only its hash: a replacement can
   // carry the same declaration while the original owner RPC is outstanding.
