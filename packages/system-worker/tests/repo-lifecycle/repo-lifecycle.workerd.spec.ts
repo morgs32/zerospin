@@ -43,7 +43,6 @@ import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.ts';
-import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
@@ -1409,7 +1408,6 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
           'commands',
           'recordedCommandCheckpoints',
           'selectionAssignments',
-          'actorCommandOutbox',
           'commandOperationOutbox',
           'externalInvocationProgress',
           'pendingExternalOperations',
@@ -1648,7 +1646,6 @@ it('dispatches the PartyServer Actor alarm once after schema and activation', as
         repoType: 'ServiceActorChain',
         repoName: chainName,
         tableNames: [
-          'commands',
           'exposedCommands',
           'commandResolutions',
           'resolutionPositions',
@@ -1681,10 +1678,10 @@ const missingSelectionPredecessor = {
 const physicalLayouts = [
   {
     test: it,
-    layout: 'AggregateActorChain versioned history',
-    binding: 'AGGREGATE_ACTOR_CHAIN',
-    name: `aac_${systemId}/acc_layout/account/viewer/{"userId":"alice"}`,
-    Repo: AggregateActorChain,
+    layout: 'ServiceActorChain selected history',
+    binding: 'SERVICE_ACTOR_CHAIN',
+    name: `sac_${systemId}/reservations/operator/{"userId":"alice"}`,
+    Repo: ServiceActorChain,
     change: 'DROP TABLE historyHeads',
     conflict:
       /Database tables differ from their declaration: expected .*historyHeads.*found /,
@@ -2073,7 +2070,7 @@ function readPreflightState(storage: DurableObjectStorage) {
 }
 
 const previousSystemWorkerStorageLayout =
-  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v1';
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v2';
 
 it.each([
   [
@@ -3048,6 +3045,37 @@ it('attests an unmarked Service-only catalog without changing its Aggregate stor
 
 it.each([
   {
+    fault: 'retired Aggregate Actor Chain',
+    repoType: 'AggregateActorChain',
+    name: `aac_${systemId}/acc_A/account/viewer/{"userId":"alice"}`,
+    tables: [
+      'commands',
+      'exposedCommands',
+      'commandResolutions',
+      'resolutionPositions',
+      'historyHeads',
+      'connectionLocks',
+    ],
+  },
+  {
+    fault: 'retired Aggregate Actor CommandArchive',
+    repoType: 'AggregateActorCommandArchive',
+    name: `aaca_${systemId}/acc_A/account/viewer/{"userId":"alice"}/1`,
+    tables: ['commands'],
+  },
+  {
+    fault: 'retired Aggregate Actor ExposedArchive',
+    repoType: 'AggregateActorExposedArchive',
+    name: `aava_${systemId}/acc_A/account/1/viewer/1/{"userId":"alice"}/1`,
+    tables: ['exposedCommands', 'commandResolutions'],
+  },
+  {
+    fault: 'retired Service Actor CommandArchive',
+    repoType: 'ServiceActorCommandArchive',
+    name: `saca_${systemId}/reservations/operator/{"userId":"alice"}/1`,
+    tables: ['commands'],
+  },
+  {
     fault: 'retired Aggregate Actor CommandChain',
     repoType: 'AggregateActorCommandChain',
     name: `aacc_${systemId}/acc_A/account/viewer/{"userId":"alice"}`,
@@ -3092,12 +3120,13 @@ it.each([
     tables: ['actorVersionRepoFanoutSubscribers'],
   },
   {
-    fault: 'missing private command deliveries',
+    fault: 'retired Actor command outbox',
     repoType: 'AggregateChain',
     name: `ac_${systemId}/acc_A/account`,
-    tables: Object.values(aggregateChainDbConfig.schema)
-      .map(getTableName)
-      .filter(name => name !== 'actorCommandOutbox'),
+    tables: [
+      ...Object.values(aggregateChainDbConfig.schema).map(getTableName),
+      'actorCommandOutbox',
+    ],
   },
   {
     fault: 'missing selection assignments',

@@ -127,8 +127,10 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     }),
     actor: this.key,
     ownerRepo: getServiceVersionRepo({ key: this.key }),
-    actorChain: getServiceActorChain({ key: this.key }),
-    versionChain: getLocalServiceVersionChain({ key: this.key }),
+    serviceDelivery: {
+      actorChain: getServiceActorChain({ key: this.key }),
+      versionChain: getLocalServiceVersionChain({ key: this.key }),
+    },
   });
 
   readonly #scheduleWake = registerCommandScheduleWake({

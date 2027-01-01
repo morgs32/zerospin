@@ -259,7 +259,7 @@ admitted child. Delivery checks the parent command ID against the retained
 source before appending the child with its own ID and position.
 
 The SystemWorker requires the fixed layout
-`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1`. For a
+`aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v2-local-submissions-v1`. For a
 retained catalog on the preceding layout, `SystemRepo` reports
 `system-worker-storage-layout-incompatible` before activation. This check also
 covers a retained release that can still open its first Chain. Verify the
@@ -307,9 +307,12 @@ by Actor identity. The earlier `actor-chain-v1` layout lacks the Node lookups
 and used the selection index only during enrollment. A retained projection from
 that layout has no entries for rows already in view.
 
-Check for `AggregateActorChain`, `ServiceActorChain` and their Archives.
-Each owner Chain needs durable pending deliveries for private command history.
-Earlier split Actor Chains lack the combined history tables.
+In the current layout, `AggregateActorVersionRepo` owns the Aggregate Session
+socket and the selection change index. The Node recovers its original
+push outcomes from `AggregateVersionChain`. Service Sessions still use
+`ServiceActorChain` and `ServiceActorExposedArchive` for selected delivery
+and private resolutions. A registered retired Actor history object or a
+fixed Chain layout with a retired history outbox fails read-only preflight.
 
 The layout marker covers the execution tuples in both Chains, publication and
 settlement outboxes, and retained Archives. A pending execution stores three

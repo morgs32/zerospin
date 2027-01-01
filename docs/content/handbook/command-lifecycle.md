@@ -85,7 +85,9 @@ payload. A retry can recover that admission before evaluation. Acknowledgement
 or replay retires only the exact occurrence, preserving a replacement created
 at a later source position. Only original execution can record external
 delivery. The original command's domain rules decide whether the recipient or
-other subject remains eligible.
+other subject remains eligible. The Aggregate instance or Service issues the
+command under its stable address with `origin: 'scheduled'`. A recipient named
+in the payload has no producer position or Node submission.
 
 ## Execute the oldest pending original
 

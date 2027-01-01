@@ -133,32 +133,34 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
     IEnrollmentError,
     R
   >;
-  actorChain?: Effect.Effect<
-    {
-      initializeCheckpoint(input: {
-        sourceKey: KEY;
-        checkpoint: IResourceBranchCheckpoint;
-      }): IEnrollmentRpc<void>;
-      notifyReady(input: { sourceKey: KEY }): IEnrollmentRpc<void>;
-      notifyInitializationFailed(props: {
-        sourceKey: KEY;
-        code: string;
-      }): IEnrollmentRpc<void>;
-    },
-    IEnrollmentError,
-    R
-  >;
-  versionChain?: Effect.Effect<
-    {
-      enrollActorFromImportedCheckpoint(
-        props: IEnrollingActor & { checkpoint: IResourceBranchCheckpoint },
-      ): IEnrollmentRpc<void>;
-    },
-    IEnrollmentError,
-    R
-  >;
+  serviceDelivery?: {
+    actorChain: Effect.Effect<
+      {
+        initializeCheckpoint(input: {
+          sourceKey: KEY;
+          checkpoint: IResourceBranchCheckpoint;
+        }): IEnrollmentRpc<void>;
+        notifyReady(input: { sourceKey: KEY }): IEnrollmentRpc<void>;
+        notifyInitializationFailed(props: {
+          sourceKey: KEY;
+          code: string;
+        }): IEnrollmentRpc<void>;
+      },
+      IEnrollmentError,
+      R
+    >;
+    versionChain: Effect.Effect<
+      {
+        enrollActorFromImportedCheckpoint(
+          props: IEnrollingActor & { checkpoint: IResourceBranchCheckpoint },
+        ): IEnrollmentRpc<void>;
+      },
+      IEnrollmentError,
+      R
+    >;
+  };
 }) {
-  const { db, recoveryRegistry } = props;
+  const { db, recoveryRegistry, serviceDelivery } = props;
   const name = 'initializeActorProjection';
   const progress = () => db.select().from(actorEnrollment).get();
 
@@ -230,12 +232,11 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
   });
 
   /*
-   * Each recovery pass imports at most one page. The final checkpoint
-   * connects the Actor history and the owner subscription without a gap.
+   * Each recovery pass imports at most one page.
    *
    * 1. Resume from the page cursor or completed import.
-   * 2. Initialize Actor history and enroll for the owner suffix.
-   * 3. Persist readiness before notifying sockets.
+   * 2. For Service, initialize selected delivery and enroll for the owner suffix.
+   * 3. Persist local readiness before notifying Service sockets.
    */
   const initialize = Effect.fn('ActorEnrollment.initialize')(function* () {
     // 1 — A committed final page lets a retry skip the entire import.
@@ -264,18 +265,17 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
           : yield* importPage(cursor);
     if (checkpoint === null) return;
 
-    // 2 — Use the same inclusive position even if more commands have since arrived.
-    if (props.actorChain) {
-      const history = yield* props.actorChain;
+    // 2 — Service selected delivery must install both checkpoints before local readiness.
+    // Aggregate sockets observe local readiness and subscription demand independently.
+    if (serviceDelivery) {
+      const actorChain = yield* serviceDelivery.actorChain;
       yield* Effect.promise(() =>
-        history.initializeCheckpoint({ sourceKey: props.actor, checkpoint }),
+        actorChain.initializeCheckpoint({ sourceKey: props.actor, checkpoint }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-    }
-    if (props.versionChain) {
-      const source = yield* props.versionChain;
+      const versionChain = yield* serviceDelivery.versionChain;
       const { actorName, actorVersion, identity } = props.actor;
       yield* Effect.promise(() =>
-        source.enrollActorFromImportedCheckpoint({
+        versionChain.enrollActorFromImportedCheckpoint({
           actorName,
           actorVersion,
           identity,
@@ -303,15 +303,15 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
       );
       const status = initializationStatus(db);
       if (status.status === 'initializing') return;
-      if (props.actorChain) {
-        const history = yield* props.actorChain;
+      if (serviceDelivery) {
+        const actorChain = yield* serviceDelivery.actorChain;
         yield* Effect.promise(() =>
           status.status === 'failed'
-            ? history.notifyInitializationFailed({
+            ? actorChain.notifyInitializationFailed({
                 sourceKey: props.actor,
                 code: status.code,
               })
-            : history.notifyReady({ sourceKey: props.actor }),
+            : actorChain.notifyReady({ sourceKey: props.actor }),
         ).pipe(Effect.flatMap(readRpcEnvelope));
       }
       db.update(actorEnrollment).set({ notified: true }).run();

@@ -1,7 +1,7 @@
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import * as Schema from 'effect/Schema';
 
-import { actorCommandIdentity } from '../actorCommandHistory/actorCommandIdentity.js';
+import { actorRepoIdentity } from '../projection/actorRepoIdentity.js';
 
 export const ImportedResourceCheckpointSchema = Schema.Struct({
   caughtUpThrough: Schema.Number.check(
@@ -16,7 +16,7 @@ export const ImportedResourceCheckpointSchema = Schema.Struct({
 export const ActorSubscriptionIdentity = Schema.Struct({
   actorName: Schema.NonEmptyString,
   actorVersion: VersionSchema,
-  identity: Schema.toType(actorCommandIdentity),
+  identity: Schema.toType(actorRepoIdentity),
 });
 
 /** Exact actor in this release and the checkpoint committed by its resource Repo. */

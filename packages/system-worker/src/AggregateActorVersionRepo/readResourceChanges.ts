@@ -19,7 +19,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { requireSessionAccess } from '../AggregateChain/requireSessionAccess.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjection/aggregateProjectionDbConfig.js';

@@ -67,7 +67,6 @@ export function serviceActorSocket(
     typeof ServiceNodePushSchema.Type
   >({
     ...options,
-    indexField: 'serviceIndex',
     toRow: toServiceActorRow,
     admit(ticket) {
       if (ticket.kind !== 'serviceActor') return null;

@@ -5,10 +5,7 @@ import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
-import {
-  sameSessionIdentity,
-  sessionIdentity,
-} from '@zerospin/core/identity/sameSessionIdentity';
+import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -28,12 +25,9 @@ import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 import { afterAll, vi } from 'vitest';
 
-import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.ts';
-import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.ts';
 import { authenticateAggregate } from '../../src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
 import { registerAggregateNodeTx } from '../../src/AggregateChain/registerAggregateNodeTx.ts';
-import { genesisDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { resolveAdmissionGrant } from '../../src/ownerOperations/admissionGrant.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
@@ -288,7 +282,7 @@ it.effect(
 );
 
 it.effect(
-  'isolates producers and private outcomes for equal selections and different identities',
+  'isolates producers for equal selections and different identities',
   () =>
     Effect.gen(function* () {
       const aggregateId = 'acc_one';
@@ -310,31 +304,6 @@ it.effect(
       expect(moved.projection).toEqual(active.projection);
       const chain = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: aggregateChainDbConfig,
-      });
-      const key = {
-        systemId: 'sys_test',
-        aggregateId,
-        aggregateName: selection.aggregateName,
-        actorName: selection.actorName,
-        identity: active.identity,
-      };
-      const sourceKey = { ...key, ...selection };
-      const history = new AggregateActorStorage({
-        db: yield* makeProvisionedInMemorySqljsDb({
-          dbConfig: actorChainDbConfig,
-        }),
-        key,
-        activate: async () => {},
-        commitWithRecovery: effect => effect,
-        getVersionArchive: () => Effect.die('Unexpected Archive'),
-        getCommandArchive: () => Effect.die('Unexpected Archive'),
-      });
-      yield* history.initializeCheckpoint({
-        sourceKey,
-        checkpoint: {
-          caughtUpThrough: 0,
-          dispositionChainHash: genesisDispositionChainHash(),
-        },
       });
       const producer = { nodeId: 'node_alice', sessionName: 'web' };
       const registration = { ...producer, ...selection, create: false };
@@ -359,42 +328,5 @@ it.effect(
           reasons: [{ error: { code: 'node-admission-identity-mismatch' } }],
         },
       });
-      yield* history.appendExposedCommands({
-        sourceKey,
-        commands: [
-          {
-            aggregateIndex: 1,
-            dispositionChainHash: 'a'.repeat(64),
-            id: 'cmd_one',
-            commandName: 'update',
-            delta: { upserted: [], deleted: [] },
-            commandResolution: {
-              ...producer,
-              pushIndex: 1,
-              claims: sessionIdentity(active),
-              outcome: {
-                _tag: 'Success' as const,
-                success: { order: 17 },
-                finalizedAt: new Date(123),
-              },
-            },
-          },
-        ],
-      });
-      const prefix = { ...producer, throughIndex: 1 };
-      expect(
-        yield* history.getResolvedThrough({
-          ...prefix,
-          sourceKey: { ...sourceKey, identity: changed.identity },
-        }),
-      ).toBe(1);
-      expect(
-        yield* Effect.flip(
-          history.getResolvedThrough({
-            ...prefix,
-            sourceKey: { ...sourceKey, identity: moved.identity },
-          }),
-        ),
-      ).toMatchObject({ code: 'projection-history-source-mismatch' });
     }).pipe(Effect.provide(Layer.effectContext(managedRuntime.contextEffect))),
 );

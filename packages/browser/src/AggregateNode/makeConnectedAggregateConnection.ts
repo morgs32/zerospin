@@ -657,11 +657,32 @@ export function makeConnectedAggregateConnection(props: {
       phase = '';
     })().then(
       () => releaseRetiredWorker?.(),
-      error => {
+      async error => {
         try {
           releaseRetiredWorker?.();
         } catch {
           // The failed successor attachment owns the first failure.
+        }
+        if (
+          !disposed &&
+          generation === current &&
+          selectedKey !== undefined &&
+          storageGeneration !== undefined &&
+          isZerospinError(error) &&
+          error.code === 'node-tab-detached'
+        ) {
+          // A revoked producer can lose its port before the Window receives
+          // the retirement notice. Trust the durable fence for this binding.
+          await aggregateSessionDiscovery
+            .publish(revision, storageGeneration, selectedKey, () => {})
+            .catch(cause => {
+              if (
+                isZerospinError(cause) &&
+                cause.code === 'session-access-revoked'
+              ) {
+                throw cause;
+              }
+            });
         }
         throw error;
       },

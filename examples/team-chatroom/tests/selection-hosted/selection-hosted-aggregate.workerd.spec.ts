@@ -2123,9 +2123,6 @@ it('withholds a retained Organization Session during a post-grant Users update',
   const resume = JSON.stringify({
     type: 'resume',
     nodeId: snapshot.args[0].nodeId,
-    outcomeIndex: 0,
-    aggregateIndex: checkpoint.success.aggregateIndex,
-    dispositionChainHash: checkpoint.success.dispositionChainHash,
   });
 
   const ticketRequest = {
@@ -2142,12 +2139,6 @@ it('withholds a retained Organization Session during a post-grant Users update',
     { onExcessProperty: 'error' },
   );
 
-  const browserPage = {
-    args: [{ aggregateVersion: 2, afterAggregateIndex: 4 }] as [
-      { aggregateVersion: number; afterAggregateIndex: number },
-    ],
-    traceContext: null,
-  };
   const { result: retainedTicket } =
     await session.createWebSocketTicket(ticketRequest);
   assert(
@@ -2224,9 +2215,6 @@ it('withholds a retained Organization Session during a post-grant Users update',
     (await session.createWebSocketTicket({ args: [], traceContext: null }))
       .result,
   ).toMatchObject(unavailable);
-  expect((await session.getBrowserCommands(browserPage)).result).toMatchObject(
-    unavailable,
-  );
   const held = await local.materializationFaultState();
   expect(held.refused).toContain(5);
   expect(

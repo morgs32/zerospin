@@ -12,42 +12,51 @@ import type {
   ISubmissionRequest,
 } from '@zerospin/core/submission/types';
 
-interface ISubmissionAttachment {
-  readonly db: {
-    readonly $client: Pick<ISqliteClient, 'subscribeToTableChanges'>;
-  };
-}
+type ISubmissionClient = Pick<ISqliteClient, 'subscribeToTableChanges'>;
 
 export function useSubmissions(props: {
   readSubmissions: (
     request: ISubmissionRequest,
   ) => Promise<readonly ISubmission[]>;
   subscribe: (listener: () => void) => () => void;
-  getAttachment: () => ISubmissionAttachment | null;
+  getClient: () => ISubmissionClient | null;
+  getNodeId: () => string | null;
   limit?: number;
 }) {
-  const { readSubmissions, subscribe, getAttachment, limit = 50 } = props;
-  const attachment = useSyncExternalStore(subscribe, getAttachment, () => null);
-  const currentAttachment = useRef(getAttachment);
+  const {
+    readSubmissions,
+    subscribe,
+    getClient,
+    getNodeId,
+    limit = 50,
+  } = props;
+  const client = useSyncExternalStore(subscribe, getClient, () => null);
+  const nodeId = useSyncExternalStore(subscribe, getNodeId, () => null);
+  const currentAttachment = useRef({ getClient, getNodeId });
   useLayoutEffect(() => {
-    currentAttachment.current = getAttachment;
-  }, [getAttachment]);
+    currentAttachment.current = { getClient, getNodeId };
+  }, [getClient, getNodeId]);
   const [position, setPosition] = useState<{
-    attachment: ISubmissionAttachment | null;
+    client: ISubmissionClient | null;
+    nodeId: string | null;
     cursors: readonly number[];
   } | null>(null);
-  const cursors = position?.attachment === attachment ? position.cursors : [];
+  const cursors =
+    position?.client === client && position.nodeId === nodeId
+      ? position.cursors
+      : [];
   const beforePushIndex = cursors.at(-1);
   const [page, setPage] = useState<{
-    attachment: ISubmissionAttachment;
+    client: ISubmissionClient;
+    nodeId: string | null;
     beforePushIndex: number | undefined;
     data: readonly ISubmission[];
     error: string | null;
   } | null>(null);
 
   useEffect(() => {
-    if (!attachment) return;
-    const activeAttachment = attachment;
+    if (!client) return;
+    const activeClient = client;
     let currentRead = 0;
     let active = true;
     function read() {
@@ -70,13 +79,14 @@ export function useSubmissions(props: {
         if (
           active &&
           request === currentRead &&
-          currentAttachment.current() === activeAttachment
+          currentAttachment.current.getClient() === activeClient &&
+          currentAttachment.current.getNodeId() === nodeId
         ) {
-          setPage({ attachment: activeAttachment, beforePushIndex, ...result });
+          setPage({ client: activeClient, nodeId, beforePushIndex, ...result });
         }
       })();
     }
-    const stop = attachment.db.$client.subscribeToTableChanges(tables => {
+    const stop = activeClient.subscribeToTableChanges(tables => {
       if (tables.has('commands')) read();
     });
     read();
@@ -84,24 +94,27 @@ export function useSubmissions(props: {
       active = false;
       stop();
     };
-  }, [attachment, beforePushIndex, limit, readSubmissions]);
+  }, [client, nodeId, beforePushIndex, limit, readSubmissions]);
 
   const current =
-    page?.attachment === attachment && page.beforePushIndex === beforePushIndex
+    page?.client === client &&
+    page.nodeId === nodeId &&
+    page.beforePushIndex === beforePushIndex
       ? page
       : null;
   const last = current?.data.at(-1);
   return {
     data: current?.data ?? [],
     error: current?.error ?? null,
-    loading: attachment !== null && current === null,
+    loading: client !== null && current === null,
     hasOlder: current?.data.length === limit,
     hasNewer: cursors.length > 0,
     loadOlder: () => {
       if (last !== undefined) {
-        setPosition({ attachment, cursors: [...cursors, last.pushIndex] });
+        setPosition({ client, nodeId, cursors: [...cursors, last.pushIndex] });
       }
     },
-    loadNewer: () => setPosition({ attachment, cursors: cursors.slice(0, -1) }),
+    loadNewer: () =>
+      setPosition({ client, nodeId, cursors: cursors.slice(0, -1) }),
   };
 }

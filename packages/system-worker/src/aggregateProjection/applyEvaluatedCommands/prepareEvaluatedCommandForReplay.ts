@@ -12,7 +12,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Schema from 'effect/Schema';
 
-import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 
 /** Decode the source-owned release output and bind portable model operations to that release. */
 export const prepareEvaluatedCommandForReplay = makeFn(

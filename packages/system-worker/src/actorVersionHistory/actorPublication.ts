@@ -4,14 +4,13 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { pageBytes } from '../actorCommandHistory/actorCommandStorage.js';
-
 import {
   readActorRow,
   type IActorRow,
   type IActorVersion,
 } from './actorRows.js';
 
+const pageBytes = 1024 * 1024;
 export const maxPublicationPageSize = 64;
 
 export const decodeActorPublications = Effect.fn('decodeActorPublications')(

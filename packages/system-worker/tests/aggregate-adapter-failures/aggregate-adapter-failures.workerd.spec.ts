@@ -1735,9 +1735,6 @@ async function observeBooker(
       JSON.stringify({
         type: 'resume',
         nodeId,
-        aggregateIndex: 0,
-        dispositionChainHash: genesisDispositionChainHash(),
-        outcomeIndex: 0,
       }),
     );
     socket.send(

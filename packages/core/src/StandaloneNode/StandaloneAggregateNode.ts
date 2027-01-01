@@ -108,7 +108,7 @@ export class StandaloneAggregateNode {
   }
 
   initialize() {
-    return this.storage.initializeFixed(this.gate);
+    return this.storage.initializeStandalone(this.gate);
   }
 
   async initializeBaseline(baseline: IAggregateNodeBaseline) {

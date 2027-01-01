@@ -261,6 +261,41 @@ describe('connected Native storage', () => {
     expect(await read()).toEqual(retained);
   });
 
+  it('repairs a damaged confirmed checkpoint without replacing the producer', async () => {
+    const native = await connectedSession();
+    const { session, node, readResourceChanges } = native;
+    const originalNodeId = native.snapshots[0]!.metadata.nodeId;
+    session.stage('createGame', { id: 'gam_one' });
+    await native.allocation;
+    await session.dispose();
+    await native.deliver();
+    await native.freshView();
+    const originals = await node.all(sql`SELECT * FROM commands`);
+    expect(originals).toHaveLength(1);
+    await node.run(sql`UPDATE nodeMetadata SET dispositionChainHash = NULL`);
+    readResourceChanges.mockClear();
+    vi.stubGlobal('navigator', { onLine: true });
+
+    const repaired = await makeNativeSession({ ...game, changed: vi.fn() });
+    try {
+      expect(readResourceChanges).toHaveBeenCalledExactlyOnceWith({
+        afterIndex: null,
+      });
+      expect(repaired.snapshot()).toMatchObject({
+        initialized: true,
+        node: { nodeId: originalNodeId, pushIndex: 1 },
+      });
+      expect(
+        await node.values(
+          sql`SELECT aggregateIndex, dispositionChainHash FROM nodeMetadata`,
+        ),
+      ).toEqual([[0, '0'.repeat(64)]]);
+      expect(await node.all(sql`SELECT * FROM commands`)).toEqual(originals);
+    } finally {
+      await repaired.dispose();
+    }
+  });
+
   it.each([
     { name: 'production', request: inputs.request, registrations: 1 },
     { name: 'local', request: local, registrations: 1 },

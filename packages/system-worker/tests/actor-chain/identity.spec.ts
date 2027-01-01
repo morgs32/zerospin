@@ -1,10 +1,10 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 
-import { aggregateActorChainNameUtils as aggregate } from '../../src/AggregateActorChain/aggregateActorChainName.js';
+import { aggregateActorVersionRepoNameUtils as aggregate } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { serviceActorChainNameUtils as service } from '../../src/ServiceActorChain/serviceActorChainName.js';
 
-describe('Actor Chain addresses', () => {
+describe('Actor addresses', () => {
   it.effect(
     'routes by the full verified identity across Sessions and releases',
     () =>
@@ -37,7 +37,14 @@ describe('Actor Chain addresses', () => {
         };
         const a = yield* aggregate.makeName(key);
         const s = yield* service.makeName(key);
-        expect(yield* aggregate.makeName(renewed)).toBe(a);
+        expect(yield* aggregate.makeName(renewed)).not.toBe(a);
+        expect(
+          yield* aggregate.makeName({
+            ...renewed,
+            aggregateVersion: key.aggregateVersion,
+            actorVersion: key.actorVersion,
+          }),
+        ).toBe(a);
         expect(yield* service.makeName(renewed)).toBe(s);
         expect(yield* aggregate.parseName(a)).toEqual({
           systemId: key.systemId,
@@ -45,6 +52,8 @@ describe('Actor Chain addresses', () => {
           identity: key.identity,
           aggregateName: key.aggregateName,
           aggregateId: key.aggregateId,
+          aggregateVersion: key.aggregateVersion,
+          actorVersion: key.actorVersion,
         });
         expect(yield* service.parseName(s)).toEqual({
           systemId: key.systemId,

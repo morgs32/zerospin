@@ -127,10 +127,6 @@ export interface IAggregateOperations {
     typeof aggregateVersionChainNameUtils.makeName,
     AggregateVersionChain['getEvaluatedCommandPage']
   >;
-  setAggregateActorSessionDemand: IAddressed<
-    typeof aggregateActorVersionRepoNameUtils.makeName,
-    AggregateActorVersionRepo['setSessionDemand']
-  >;
   getAggregateActorInitializationStatus: IAddressed<
     typeof aggregateActorVersionRepoNameUtils.makeName,
     AggregateActorVersionRepo['getInitializationStatus']

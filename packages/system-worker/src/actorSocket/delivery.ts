@@ -15,7 +15,7 @@ function browserCommands<K, C>(
   props: ISession<K, C>,
   rows: readonly IActorRow[],
 ) {
-  const { indexField, state, lock } = props;
+  const { state, lock } = props;
   return rows.map(row => {
     const { ownerIndex, ...command } = selectedCommand(row, lock.modelNames);
     const resolution = row.commandResolution;
@@ -24,7 +24,7 @@ function browserCommands<K, C>(
       resolution.sessionName === state.sessionName;
     return {
       ...command,
-      [indexField]: ownerIndex,
+      serviceIndex: ownerIndex,
       ...(owns
         ? {
             failure:
@@ -32,9 +32,7 @@ function browserCommands<K, C>(
                 ? resolution.outcome.failure
                 : null,
             pushIndex: resolution.pushIndex,
-            ...(indexField === 'serviceIndex' && {
-              outcome: resolution.outcome,
-            }),
+            outcome: resolution.outcome,
           }
         : {}),
     };
@@ -79,7 +77,6 @@ export const replay = Effect.fn('ActorChain.replay')(function* <K, C>(
     sourceKey,
     resume,
     state,
-    indexField,
     connection,
     authorize,
     isCurrent,
@@ -111,12 +108,12 @@ export const replay = Effect.fn('ActorChain.replay')(function* <K, C>(
         type: 'state-required',
         reason: 'checkpoint-conflict',
         requested: {
-          [indexField]: resume.ownerIndex,
+          serviceIndex: resume.ownerIndex,
           dispositionChainHash: resume.dispositionChainHash,
         },
         retainedDispositionChainHash: checkpoint?.dispositionChainHash ?? null,
         current: {
-          [indexField]: head.ownerIndex,
+          serviceIndex: head.ownerIndex,
           dispositionChainHash: head.dispositionChainHash,
         },
       }),
@@ -194,7 +191,7 @@ export const replay = Effect.fn('ActorChain.replay')(function* <K, C>(
       connection.send(
         JSON.stringify({
           type: 'replay-complete',
-          [indexField]: head.ownerIndex,
+          serviceIndex: head.ownerIndex,
           dispositionChainHash: head.dispositionChainHash,
           outcomeIndex,
         }),
@@ -203,48 +200,10 @@ export const replay = Effect.fn('ActorChain.replay')(function* <K, C>(
         ...state,
         phase: 'live',
         deliveredThrough: head.ownerIndex,
-        historyDeliveredThrough:
-          props.deliverOriginalHistory === false
-            ? null
-            : (state.historyDeliveredThrough ?? null),
         admissionPushIndex: null,
       });
     }),
   );
-});
-
-const privatePage = Effect.fn('ActorChain.privatePage')(function* <K, C>({
-  props,
-  after,
-  through,
-}: {
-  props: IDelivery<K, C>;
-  after: number;
-  through: number;
-}) {
-  const { history } = props;
-  const count = Math.min(through - after, limit);
-  let { commands } = yield* history.readPage({
-    beforeActorCommandIndex: after + count + 1,
-    limit: count,
-  });
-  // History reads newest first. A byte-limited page may omit the oldest
-  // requested command; read that one directly so the cursor never skips it.
-  if (commands.length < count && count > 1) {
-    ({ commands } = yield* history.readPage({
-      beforeActorCommandIndex: after + 2,
-      limit: 1,
-    }));
-  }
-  const ordered = [...commands].reverse();
-  if (
-    !ordered.length ||
-    ordered.length > count ||
-    ordered.some((row, i) => row.actorCommandIndex !== after + i + 1)
-  ) {
-    return yield* makeZerospinError('actor-command-history-gap');
-  }
-  return ordered;
 });
 
 export const flush = Effect.fn('ActorChain.flush')(function* <K, C>(
@@ -252,49 +211,26 @@ export const flush = Effect.fn('ActorChain.flush')(function* <K, C>(
 ) {
   const { history, sourceKey, state, connection, authorize, isCurrent } = props;
   const { deliveredThrough } = state;
-  // Service sockets may wake with a cursor from before history frames were retired.
-  const historyDeliveredThrough =
-    props.deliverOriginalHistory === false
-      ? null
-      : state.historyDeliveredThrough;
-  // Capture both bounds before either page can cross an Archive RPC.
   const head = history.readHead(sourceKey);
   if (!head) {
     return yield* makeZerospinError('actor-initial-checkpoint-missing');
   }
-  const tip = historyDeliveredThrough === null ? 0 : history.readTip();
-  if (
-    deliveredThrough > head.ownerIndex ||
-    (historyDeliveredThrough !== null && historyDeliveredThrough > tip)
-  ) {
+  if (deliveredThrough > head.ownerIndex) {
     return yield* makeZerospinError('session-replay-cursor-invalid');
   }
-  const commands =
-    deliveredThrough < head.ownerIndex
-      ? yield* selectedPage({ props, afterIndex: deliveredThrough, head })
-      : [];
-  const originals =
-    historyDeliveredThrough !== null && historyDeliveredThrough < tip
-      ? yield* privatePage({
-          props,
-          after: historyDeliveredThrough,
-          through: tip,
-        })
-      : [];
-  if ((!commands.length && !originals.length) || !isCurrent()) return;
+  if (deliveredThrough === head.ownerIndex) return;
+  const commands = yield* selectedPage({
+    props,
+    afterIndex: deliveredThrough,
+    head,
+  });
+  if (!isCurrent()) return;
   yield* authorize();
   const live = connection.state;
   if (!isCurrent() || live?.phase !== 'live') return;
-  if (commands.length) {
-    connection.send(JSON.stringify({ type: 'commands', commands }));
-  }
-  for (const command of originals) {
-    connection.send(JSON.stringify({ type: 'historyCommand', command }));
-  }
+  connection.send(JSON.stringify({ type: 'commands', commands }));
   connection.setState({
     ...live,
     deliveredThrough: deliveredThrough + commands.length,
-    historyDeliveredThrough:
-      originals.at(-1)?.actorCommandIndex ?? historyDeliveredThrough,
   });
 });

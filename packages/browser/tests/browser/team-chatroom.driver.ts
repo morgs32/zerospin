@@ -15,13 +15,18 @@ import { waitForReplica } from '../aggregate-public.browser.ts';
 
 import * as worker from './team-chatroom.worker?sharedworker&url';
 
-export async function open(actor: 'member' | 'moderator') {
+export async function open(
+  actor: 'member' | 'moderator',
+  initialAssertion = 'bob-moderator',
+) {
   const member = actor === 'member';
   const userId = 'local-team';
   const { revision } = await selectConnectedUser(userId);
-  let assertion = 'bob-moderator';
-  const channel = member ? undefined : new BroadcastChannel('team-network');
-  if (channel) {
+  let assertion = initialAssertion;
+  const channel = new BroadcastChannel(
+    member ? 'team-peer-network' : 'team-network',
+  );
+  if (!member) {
     channel.onmessage = ({ data }) => {
       if (data === 'reconnected') window.dispatchEvent(new Event('online'));
     };
@@ -72,29 +77,47 @@ export async function open(actor: 'member' | 'moderator') {
         );
         return { aggregateIndex, pushIndex, payload, failure };
       });
-    const scheduleMarker = db.query.membership
-      .findMany()
-      .sync()
-      .find(row => row.userId === 'user_schedule_marker');
+    const memberships = db.query.membership.findMany().sync();
+    const scheduleMarker = memberships.find(
+      row => row.userId === 'user_schedule_marker',
+    );
     return {
       ...nodeState,
       aggregateIndex,
       message,
       messages,
+      memberships: memberships.map(row => row.userId),
       commands,
       scheduleMarker,
     };
   };
+  function waitForMessage(message: string) {
+    return new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        channel.removeEventListener('message', listener);
+        reject(new Error('Team browser fixture did not receive ' + message));
+      }, 15_000);
+      const listener = (event: MessageEvent) => {
+        if (event.data !== message) return;
+        clearTimeout(timeout);
+        channel.removeEventListener('message', listener);
+        resolve();
+      };
+      channel.addEventListener('message', listener);
+    });
+  }
   let droppedPatch: Promise<void> | undefined;
+  let heldPage: Promise<void> | undefined;
   return {
     session,
     stageAggregateSessionCommand,
+    pause,
     async dispose() {
-      channel?.close();
+      channel.close();
       await session.dispose();
     },
     async network(synchronization: 'online' | 'offline') {
-      if (!channel) throw new Error('Only the moderator goes offline');
+      if (member) throw new Error('Only the moderator goes offline');
       if (synchronization === 'offline') await pause(true);
       channel.postMessage(synchronization);
       await waitForReplica(
@@ -102,25 +125,36 @@ export async function open(actor: 'member' | 'moderator') {
         () => state().nodeState?.synchronization === synchronization,
       );
     },
-    async dropNextLivePatch({ interruptRecovery = false } = {}) {
-      if (!channel) throw new Error('Only the moderator can drop a test frame');
-      const waitForMessage = (message: string) =>
-        new Promise<void>(resolve => {
-          const listener = (event: MessageEvent) => {
-            if (event.data !== message) return;
-            channel.removeEventListener('message', listener);
-            resolve();
-          };
-          channel.addEventListener('message', listener);
-        });
+    async dropNextLivePatch({
+      interruptRecovery = false,
+      disconnect = false,
+    } = {}) {
+      if (member) throw new Error('Only the moderator can drop a test frame');
       droppedPatch = waitForMessage('dropped-live-patch');
       const armed = waitForMessage('drop-next-patch-armed');
       channel.postMessage(
-        interruptRecovery ? 'interrupt-next-recovery' : 'drop-next-patch',
+        interruptRecovery
+          ? 'interrupt-next-recovery'
+          : disconnect
+            ? 'disconnect-after-drop'
+            : 'drop-next-patch',
       );
       await armed;
     },
     waitForDroppedPatch: () => droppedPatch,
+    async holdResourceContinuation() {
+      heldPage = waitForMessage('resource-continuation-held');
+      const armed = waitForMessage('resource-hold-armed');
+      channel.postMessage('hold-resource-continuation');
+      await armed;
+    },
+    waitForHeldPage: () => heldPage,
+    releaseResourceContinuation() {
+      channel.postMessage('release-resource-continuation');
+    },
+    resumeNetwork() {
+      channel.postMessage('online');
+    },
     async renewAndResume() {
       assertion = 'bob-renewed';
       await pause(false);
@@ -131,7 +165,6 @@ export async function open(actor: 'member' | 'moderator') {
         () => state().initialized !== null && ready(read()),
       );
       const snapshot = read();
-      if (!channel) return snapshot;
       // Read the socket trace after SQLite reaches the requested position.
       const observed = new Promise<{ expired: number; pushes: unknown[] }>(
         resolve => {

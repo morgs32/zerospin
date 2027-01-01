@@ -2,16 +2,15 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { actorCommandIdentity } from '../actorCommandHistory/actorCommandIdentity.js';
-
 import {
   validateActorIdentity,
   type IProjectionActor,
 } from './actorProjection.js';
+import type { actorRepoIdentity } from './actorRepoIdentity.js';
 
 type IContext = {
   actor(): IProjectionActor | undefined;
-  identity: typeof actorCommandIdentity.Type;
+  identity: typeof actorRepoIdentity.Type;
   activate(): Promise<void>;
 };
 

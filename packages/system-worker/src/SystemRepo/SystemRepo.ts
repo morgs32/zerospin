@@ -328,9 +328,8 @@ function hasUserBoundActorStorage(
   return (
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN (
       'ServiceVersionRepo', 'AggregateVersionRepo', 'ServiceVersionChain', 'AggregateVersionChain',
-      'ServiceActorVersionRepo', 'AggregateActorVersionRepo', 'ServiceActorChain', 'AggregateActorChain',
-      'ServiceActorCommandArchive', 'AggregateActorCommandArchive',
-      'ServiceActorExposedArchive', 'AggregateActorExposedArchive'
+      'ServiceActorVersionRepo', 'AggregateActorVersionRepo', 'ServiceActorChain',
+      'ServiceActorExposedArchive'
     ) LIMIT 1`) === undefined && catalogHasNoOwners(db)
   );
 }

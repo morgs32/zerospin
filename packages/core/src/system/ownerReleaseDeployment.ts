@@ -8,7 +8,7 @@ import { sha256 } from '../utils/sha256.ts';
 
 /** Check command provenance, subscription delivery, resolution storage and scheduled admission before enrolling any owner. */
 export const SYSTEM_WORKER_STORAGE_LAYOUT =
-  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v2';
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v2-local-submissions-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

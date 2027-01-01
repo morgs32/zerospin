@@ -203,14 +203,7 @@ installHostRecoveryTransport({
   gateway: (_, observation) => new TeamGateway(observation),
   aggregateSeed: memberships,
   reply(message) {
-    if (message.type === 'resume') {
-      return {
-        type: 'replay-complete',
-        aggregateIndex: message.aggregateIndex,
-        dispositionChainHash: message.dispositionChainHash,
-        outcomeIndex: message.outcomeIndex,
-      };
-    }
+    if (message.type === 'resume') return [];
     const { command } = message;
     if (!command || command.contractVersion !== 2) {
       throw new Error('Expected sendMessage@2');

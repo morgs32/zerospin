@@ -20,7 +20,6 @@ import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import type { IOwnerReleaseWorkerBinding } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
-import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import {
   advanceDispositionChainHash,
@@ -772,7 +771,7 @@ historical(
     ]);
 
     // V1 has no unique slot constraint. Its successful replay must never
-    // replace the failure returned by the V2 original in the Actor's history.
+    // replace the failure returned by the V2 original to the submitting Node.
     const replay = Effect.runSync(
       getServiceVersionRepo({
         key: { ...serviceKey, serviceVersion: 1 },
@@ -815,37 +814,6 @@ historical(
     expect(startup).not.toHaveBeenCalled();
     startup.mockRestore();
     read.mockRestore();
-    const history = Effect.runSync(
-      getServiceActorChain({
-        key: {
-          ...serviceKey,
-          actorName: actor.actorName,
-          identity: actor.claims.identity,
-        },
-      }),
-    );
-    await expect
-      .poll(async () => (await history.readPage({ limit: 1 })).result)
-      .toMatchObject({
-        _tag: 'Success',
-        success: {
-          commands: [
-            {
-              id: loser.id,
-              sessionId: loser.sessionId,
-              serviceIndex: 2,
-              serviceVersion: 2,
-              outcome: {
-                phase: 'execution',
-                _tag: 'Failure',
-                failure: conflict,
-                finalizedAt: loser.outcome.finalizedAt,
-              },
-            },
-          ],
-        },
-      });
-
     // 3 — A later command advances both Sessions past the private refusal.
     const next = await source.admitFromServiceNode({
       commands: [

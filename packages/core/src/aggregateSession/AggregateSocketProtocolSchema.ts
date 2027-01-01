@@ -1,15 +1,10 @@
 import { PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
-import {
-  AggregateHistoryEntrySchema,
-  HistorySubscriptionSchema,
-} from '../commandHistory/CommandHistorySchema.ts';
 import { AggregateNodePushSchema } from '../contracts/CommandSchema.ts';
 import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.ts';
 import { NodePushAdmissionSchema } from '../Node/NodePushAdmissionSchema.ts';
 
-import { AggregateExposedCommandSchema } from './AggregateActorCommandSchema/AggregateActorCommandSchema.ts';
 import { AggregatePushResolutionSchema } from './AggregatePushResolutionSchema.ts';
 import {
   AggregateCheckpointSchema,
@@ -27,17 +22,11 @@ const positiveIndex = Schema.Number.check(
   Schema.isInt(),
   Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 );
-const dispositionChainHash = Schema.String.check(
-  Schema.isPattern(/^[a-f0-9]{64}$/u),
-);
 
 const AggregateNodeSocketInput = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('resume'),
     nodeId: Schema.NonEmptyString,
-    outcomeIndex: nonNegativeIndex,
-    aggregateIndex: nonNegativeIndex,
-    dispositionChainHash,
   }),
   Schema.Struct({
     type: Schema.Literal('pushAggregateCommand'),
@@ -62,11 +51,6 @@ export const AggregateRepoSocketClientMessageSchema = Schema.Union([
     view: AggregateCheckpointViewSchema,
     outcomeIndex: nonNegativeIndex,
   }),
-]);
-
-export const AggregateLegacySocketClientMessageSchema = Schema.Union([
-  ...AggregateNodeSocketInput.members,
-  ...HistorySubscriptionSchema.members,
 ]);
 
 const AggregateNodeSocketOutput = Schema.Union([
@@ -117,37 +101,6 @@ export const AggregateSocketServerMessageSchema = Schema.Union([
   ),
   Schema.Struct({ type: Schema.Literal('recovery-required') }),
   Schema.Struct({ type: Schema.Literal('following') }),
-]);
-
-export const AggregateLegacySocketServerMessageSchema = Schema.Union([
-  ...AggregateNodeSocketOutput.members,
-  Schema.Struct({
-    type: Schema.Literal('historyCommand'),
-    command: AggregateHistoryEntrySchema,
-  }),
-  Schema.Struct({
-    type: Schema.Literal('commands'),
-    commands: Schema.Array(AggregateExposedCommandSchema),
-  }),
-  Schema.Struct({
-    type: Schema.Literal('replay-complete'),
-    aggregateIndex: nonNegativeIndex,
-    dispositionChainHash,
-    outcomeIndex: nonNegativeIndex,
-  }),
-  Schema.Struct({
-    type: Schema.Literal('state-required'),
-    reason: Schema.Literal('checkpoint-conflict'),
-    requested: Schema.Struct({
-      aggregateIndex: nonNegativeIndex,
-      dispositionChainHash,
-    }),
-    retainedDispositionChainHash: Schema.NullOr(dispositionChainHash),
-    current: Schema.Struct({
-      aggregateIndex: nonNegativeIndex,
-      dispositionChainHash,
-    }),
-  }),
 ]);
 
 export type IAggregateSocketServerMessage =

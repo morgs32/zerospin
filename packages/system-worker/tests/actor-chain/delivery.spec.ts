@@ -7,24 +7,22 @@ import * as Fiber from 'effect/Fiber';
 import { flush, replay } from '../../src/actorSocket/delivery.js';
 import type {
   IDelivery,
-  ILive,
   IReplaying,
   IState,
 } from '../../src/actorSocket/types.js';
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
-import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.js';
-import { toAggregateActorRow } from '../../src/AggregateActorExposedArchive/aggregateActorArchive.js';
-import type { IAggregateExposedPublication } from '../../src/aggregateProjection/aggregateExposedPublication.js';
+import { ServiceActorStorage } from '../../src/ServiceActorChain/ServiceActorStorage.js';
+import { toServiceActorRow } from '../../src/ServiceActorExposedArchive/serviceActorArchive.js';
+import type { IServiceExposedPublication } from '../../src/serviceProjection/serviceProjectionDbConfig.js';
 
 const identity = { id: 'alice' };
 const key = {
   systemId: 'test',
-  aggregateName: 'team',
-  aggregateId: 'red',
+  serviceName: 'directory',
   actorName: 'member',
   identity,
 };
-const sourceKey = { ...key, aggregateVersion: 1, actorVersion: 1 };
+const sourceKey = { ...key, serviceVersion: 1, actorVersion: 1 };
 const state: IReplaying = {
   binding: 'test',
   ownerVersion: 1,
@@ -46,7 +44,7 @@ const commandResolution = {
   nodeId: 'phone',
   sessionName: 'web',
   pushIndex: 1,
-  claims: { identity, aggregateId: 'red' },
+  claims: { identity },
   outcome: {
     _tag: 'Success' as const,
     success: { order: 17 },
@@ -54,7 +52,7 @@ const commandResolution = {
   },
 };
 const fourth = {
-  aggregateIndex: 4,
+  serviceIndex: 4,
   dispositionChainHash: 'b'.repeat(64),
   id: 'cmd_004',
   commandName: 'send',
@@ -63,7 +61,7 @@ const fourth = {
 } as const;
 const fifth = {
   ...fourth,
-  aggregateIndex: 5,
+  serviceIndex: 5,
   id: 'cmd_005',
   dispositionChainHash: 'c'.repeat(64),
 } as const;
@@ -73,12 +71,11 @@ const setup = Effect.gen(function* () {
   const db = yield* makeProvisionedInMemorySqljsDb({
     dbConfig: actorChainDbConfig,
   });
-  const history = new AggregateActorStorage({
+  const history = new ServiceActorStorage({
     db,
     key,
     activate: async () => {},
     commitWithRecovery: effect => effect,
-    getCommandArchive: unexpectedArchive,
     getVersionArchive: unexpectedArchive,
   });
   yield* history.initializeCheckpoint({
@@ -90,11 +87,10 @@ const setup = Effect.gen(function* () {
   });
   const events: unknown[] = [];
   let attachment: IState | null = state;
-  const delivery: IDelivery<typeof sourceKey, IAggregateExposedPublication> = {
+  const delivery: IDelivery<typeof sourceKey, IServiceExposedPublication> = {
     history,
     sourceKey,
-    toRow: toAggregateActorRow,
-    indexField: 'aggregateIndex',
+    toRow: toServiceActorRow,
     lock: { modelNames: ['notes'], contractVersions: {} },
     connection: {
       get state() {
@@ -168,13 +164,13 @@ describe('Actor Chain Session delivery', () => {
           'access',
           {
             type: 'commands',
-            commands: [expect.objectContaining({ aggregateIndex: 4 })],
+            commands: [expect.objectContaining({ serviceIndex: 4 })],
           },
           'access',
           'armed',
           {
             type: 'replay-complete',
-            aggregateIndex: 4,
+            serviceIndex: 4,
             dispositionChainHash: fourth.dispositionChainHash,
             outcomeIndex: 0,
           },
@@ -183,7 +179,6 @@ describe('Actor Chain Session delivery', () => {
         const live = delivery.connection.state;
         expect(live).toMatchObject({
           deliveredThrough: 4,
-          historyDeliveredThrough: null,
         });
         if (live?.phase !== 'live') throw new Error('Missing live attachment');
         events.length = 0;
@@ -192,13 +187,12 @@ describe('Actor Chain Session delivery', () => {
           'access',
           {
             type: 'commands',
-            commands: [expect.objectContaining({ aggregateIndex: 5 })],
+            commands: [expect.objectContaining({ serviceIndex: 5 })],
           },
           'live',
         ]);
         expect(delivery.connection.state).toMatchObject({
           deliveredThrough: 5,
-          historyDeliveredThrough: null,
         });
       }),
   );
@@ -238,7 +232,14 @@ describe('Actor Chain Session delivery', () => {
           'access',
           {
             type: 'commands',
-            commands: [{ ...base, pushIndex: 1, failure: null }],
+            commands: [
+              {
+                ...base,
+                pushIndex: 1,
+                failure: null,
+                outcome: JSON.parse(JSON.stringify(commandResolution.outcome)),
+              },
+            ],
           },
           'access',
           {
@@ -246,7 +247,7 @@ describe('Actor Chain Session delivery', () => {
             commands: [
               {
                 ...base,
-                aggregateIndex: 5,
+                serviceIndex: 5,
                 id: fifth.id,
                 dispositionChainHash: fifth.dispositionChainHash,
                 delta: { upserted: [], deleted: [visible] },
@@ -258,7 +259,7 @@ describe('Actor Chain Session delivery', () => {
           'armed',
           {
             type: 'replay-complete',
-            aggregateIndex: 5,
+            serviceIndex: 5,
             outcomeIndex: 1,
             dispositionChainHash: fifth.dispositionChainHash,
           },
@@ -281,13 +282,13 @@ describe('Actor Chain Session delivery', () => {
             type: 'state-required',
             reason: 'checkpoint-conflict',
             requested: {
-              aggregateIndex: invalid.ownerIndex,
+              serviceIndex: invalid.ownerIndex,
               dispositionChainHash: invalid.dispositionChainHash,
             },
             retainedDispositionChainHash:
               invalid.ownerIndex === 2 ? null : resume.dispositionChainHash,
             current: {
-              aggregateIndex: 3,
+              serviceIndex: 3,
               dispositionChainHash: resume.dispositionChainHash,
             },
           },
@@ -319,181 +320,6 @@ describe('Actor Chain Session delivery', () => {
       }),
   );
 
-  const live: ILive = {
-    ...state,
-    phase: 'live',
-    deliveredThrough: 3,
-    historyDeliveredThrough: 0,
-    admissionPushIndex: null,
-  };
-  const original = {
-    actorName: 'member',
-    actorVersion: 1,
-    aggregateVersion: 1,
-    aggregateIndex: 4,
-    id: fourth.id,
-    commandName: 'send',
-    contractVersion: 1,
-    payload: null,
-    sessionId: 'sesn_one',
-    sessionIndex: 1,
-    outcome: {
-      phase: 'execution',
-      _tag: 'Success',
-      success: null,
-      finalizedAt: new Date(0),
-    },
-  } as const;
-  it.effect(
-    'freezes both streams before one grant and checks again for later arrivals',
-    () =>
-      Effect.gen(function* () {
-        const { delivery, events, history } = yield* setup;
-        delivery.connection.setState(live);
-        events.length = 0;
-        yield* flush({ ...delivery, state: live });
-        expect(events).toEqual([]);
-        yield* history.appendOriginalCommand({
-          sourceKey: key,
-          command: original,
-        });
-        yield* history.appendExposedCommands({ sourceKey, commands: [fourth] });
-        const { checking, grant, authorize } = yield* holdAccess(
-          delivery.authorize,
-        );
-        const pending = yield* Effect.forkChild(
-          flush({
-            ...delivery,
-            state: live,
-            authorize,
-          }),
-        );
-        yield* Deferred.await(checking);
-        yield* history.appendOriginalCommand({
-          sourceKey: key,
-          command: { ...original, id: fifth.id, aggregateIndex: 5 },
-        });
-        expect(events).toEqual(['access']);
-        yield* Deferred.succeed(grant, undefined);
-        yield* Fiber.join(pending);
-        expect(events).toEqual([
-          'access',
-          {
-            type: 'commands',
-            commands: [expect.objectContaining({ aggregateIndex: 4 })],
-          },
-          {
-            type: 'historyCommand',
-            command: expect.objectContaining({ actorCommandIndex: 1 }),
-          },
-          'live',
-        ]);
-        const next = delivery.connection.state;
-        expect(next).toMatchObject({
-          deliveredThrough: 4,
-          historyDeliveredThrough: 1,
-        });
-        if (next?.phase !== 'live') throw new Error('Missing live attachment');
-        events.length = 0;
-        yield* flush({ ...delivery, state: next });
-        expect(events).toEqual([
-          'access',
-          {
-            type: 'historyCommand',
-            command: expect.objectContaining({ actorCommandIndex: 2 }),
-          },
-          'live',
-        ]);
-        expect(delivery.connection.state).toMatchObject({
-          deliveredThrough: 4,
-          historyDeliveredThrough: 2,
-        });
-      }),
-  );
-
-  it.effect('rejects a cursor beyond either head before authorizing', () =>
-    Effect.gen(function* () {
-      const { delivery, events } = yield* setup;
-      for (const ahead of [
-        { ...live, deliveredThrough: 4 },
-        { ...live, historyDeliveredThrough: 1 },
-      ]) {
-        const error = yield* Effect.flip(flush({ ...delivery, state: ahead }));
-        expect(error).toMatchObject({ code: 'session-replay-cursor-invalid' });
-      }
-      expect(events).toEqual([]);
-    }),
-  );
-  it.effect(
-    'withholds both streams when the subscription changes during authorization',
-    () =>
-      Effect.gen(function* () {
-        const { delivery, history, events } = yield* setup;
-        delivery.connection.setState(live);
-        events.length = 0;
-        yield* history.appendOriginalCommand({
-          sourceKey: key,
-          command: original,
-        });
-        yield* history.appendExposedCommands({ sourceKey, commands: [fourth] });
-        const unsubscribed = { ...live, historyDeliveredThrough: null };
-        yield* flush({
-          ...delivery,
-          state: live,
-          authorize: () =>
-            Effect.sync(() => delivery.connection.setState(unsubscribed)),
-          isCurrent: () => delivery.connection.state === live,
-        });
-        expect(events).toEqual(['live']);
-        expect(delivery.connection.state).toEqual(unsubscribed);
-      }),
-  );
-
-  it.effect(
-    'keeps both streams available to another reader after a partial send fails',
-    () =>
-      Effect.gen(function* () {
-        const { delivery, history, events } = yield* setup;
-        yield* history.appendExposedCommands({ sourceKey, commands: [fourth] });
-        yield* history.appendOriginalCommand({
-          sourceKey: key,
-          command: original,
-        });
-        delivery.connection.setState(live);
-        events.length = 0;
-        const broken = {
-          ...delivery.connection,
-          send(data: string) {
-            if (JSON.parse(data).type === 'historyCommand') {
-              throw new Error('disconnected');
-            }
-            delivery.connection.send(data);
-          },
-        };
-        const failed = yield* Effect.exit(
-          flush({ ...delivery, state: live, connection: broken }),
-        );
-        expect(failed._tag).toBe('Failure');
-        expect(delivery.connection.state).toEqual(live);
-        expect(events).toEqual([
-          'access',
-          expect.objectContaining({ type: 'commands' }),
-        ]);
-        events.length = 0;
-        yield* flush({ ...delivery, state: live });
-        expect(events).toEqual([
-          'access',
-          expect.objectContaining({ type: 'commands' }),
-          expect.objectContaining({ type: 'historyCommand' }),
-          'live',
-        ]);
-        expect(delivery.connection.state).toMatchObject({
-          deliveredThrough: 4,
-          historyDeliveredThrough: 1,
-        });
-      }),
-  );
-
   it.effect('withholds a final page inconsistent with the captured head', () =>
     Effect.gen(function* () {
       const { delivery, history, events } = yield* setup;
@@ -517,30 +343,28 @@ describe('Actor Chain Session delivery', () => {
     }),
   );
 
-  it.effect(
-    'authorizes empty replay and retains an active history subscription',
-    () =>
-      Effect.gen(function* () {
-        const { delivery, events } = yield* setup;
-        yield* replay({
-          ...delivery,
-          state: { ...state, historyDeliveredThrough: 0 },
-          resume,
-        });
-        expect(events).toEqual([
-          'access',
-          'armed',
-          {
-            type: 'replay-complete',
-            aggregateIndex: 3,
-            outcomeIndex: 0,
-            dispositionChainHash: resume.dispositionChainHash,
-          },
-          'live',
-        ]);
-        expect(delivery.connection.state).toMatchObject({
-          historyDeliveredThrough: 0,
-        });
-      }),
+  it.effect('authorizes empty replay before going live', () =>
+    Effect.gen(function* () {
+      const { delivery, events } = yield* setup;
+      yield* replay({
+        ...delivery,
+        state,
+        resume,
+      });
+      expect(events).toEqual([
+        'access',
+        'armed',
+        {
+          type: 'replay-complete',
+          serviceIndex: 3,
+          outcomeIndex: 0,
+          dispositionChainHash: resume.dispositionChainHash,
+        },
+        'live',
+      ]);
+      expect(delivery.connection.state).toMatchObject({
+        deliveredThrough: 3,
+      });
+    }),
   );
 });

@@ -509,7 +509,7 @@ export class AggregateNodeSynchronization {
           this.openSocket(
             attempt,
             onAccessRevoked,
-            before,
+            before.metadata.nodeId,
             verified.identity,
             socketOrTicket,
             span === undefined
@@ -558,7 +558,7 @@ export class AggregateNodeSynchronization {
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
     onAccessRevoked: (() => void) | undefined,
-    before: Awaited<ReturnType<AggregateNode['synchronizationProgress']>>,
+    nodeId: string,
     identity: IVerifiedAggregateAdmission['identity'],
     socketOrTicket: WebSocket | string,
     recordStartup?: (
@@ -568,8 +568,7 @@ export class AggregateNodeSynchronization {
       errorCode?: string,
     ) => void,
   ) {
-    // 1 — Reject an uninitialized baseline before opening the command stream.
-    const checkpoint = before.metadata;
+    // 1 — Open the ticketed socket before binding the local Node.
     const generation = this.generation;
     const url = new URL(this.request.apiUrl);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -589,7 +588,7 @@ export class AggregateNodeSynchronization {
       ...this.node.definition,
       identity,
       ...recovery,
-      nodeId: before.metadata.nodeId,
+      nodeId,
       assertCurrent: () => {
         if (
           !attempt.active() ||
@@ -669,7 +668,7 @@ export class AggregateNodeSynchronization {
             }
             if (
               shouldResetConnectedNode({ failure: error, attempted: false }) &&
-              (await this.recover?.(error, before.metadata.nodeId))
+              (await this.recover?.(error, nodeId))
             ) {
               return;
             }
@@ -752,7 +751,7 @@ export class AggregateNodeSynchronization {
         reject(makeZerospinError('node-authentication-cancelled'));
       });
 
-      // 2 — A current aggregateIndex can coexist with a missing private final.
+      // 2 — Bind the Node before requesting its resources and private outcomes.
       const sendResume = () => {
         if (resumed || !attempt.active()) return;
         resumed = true;
@@ -761,11 +760,7 @@ export class AggregateNodeSynchronization {
         socket.send(
           JSON.stringify({
             type: 'resume',
-            nodeId: before.metadata.nodeId,
-            outcomeIndex: before.outcomeIndex,
-            aggregateIndex: checkpoint.aggregateIndex ?? 0,
-            dispositionChainHash:
-              checkpoint.dispositionChainHash ?? '0'.repeat(64),
+            nodeId,
           }),
         );
         void attempt.enqueue(reconcile).catch(fail);
@@ -875,9 +870,7 @@ export class AggregateNodeSynchronization {
                   const verified = await attempt.wait(
                     this.authentication.authenticate(),
                   );
-                  await attempt.wait(
-                    this.verifyRegistration(before.metadata.nodeId, verified),
-                  );
+                  await attempt.wait(this.verifyRegistration(nodeId, verified));
                 }
                 const { type: _type, ...details } = message;
                 throw makeZerospinError({
@@ -921,9 +914,7 @@ export class AggregateNodeSynchronization {
                   const verified = await attempt.wait(
                     this.authentication.authenticate(),
                   );
-                  await attempt.wait(
-                    this.verifyRegistration(before.metadata.nodeId, verified),
-                  );
+                  await attempt.wait(this.verifyRegistration(nodeId, verified));
                   throw makeZerospinError('node-admission-uncertain');
                 }
                 // Keep the request in flight until the refusal is durable on the originating Node.

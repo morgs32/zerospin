@@ -1,10 +1,12 @@
 import { describe, expect, it } from '@effect/vitest';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
 import { installAggregateNodeView } from '@zerospin/core/aggregateSession/installAggregateNodeView';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { assignedA } from './fixtures/recovery/counter.ts';
 import {
@@ -15,6 +17,7 @@ import {
   sessionId,
   withIds,
 } from './fixtures/recovery/counterPair.ts';
+import { fixtureView } from './fixtures/recovery/seedPagedAggregateNode.ts';
 
 const commandName = 'incrementPair';
 const finalHash = '1'.repeat(64);
@@ -42,8 +45,15 @@ describe('Final resolution before the retention reply reaches a replica', () => 
     'Aggregate settles the original once and replays the later edit',
     () =>
       Effect.gen(function* () {
-        const { node, replica, incrementPair, readReplica, readNode } =
-          yield* openAggregateOrigin;
+        const {
+          node,
+          replica,
+          attachment,
+          initial,
+          incrementPair,
+          readReplica,
+          readNode,
+        } = yield* openAggregateOrigin;
         let command!: IAggregateNodeCommand;
         const a = yield* stageAggregateSessionCommandTx(replica.db, {
           ...incrementPair,
@@ -64,14 +74,45 @@ describe('Final resolution before the retention reply reaches a replica', () => 
         const { nodeId, nodeIndex, pushIndex } = retained;
         const original = (yield* Effect.promise(readNode)).commands[0]!;
         expect(original.id).toBeNull();
+        const through = { aggregateIndex: 1, dispositionChainHash: finalHash };
+        const {
+          claims,
+          nodeIndex: _nodeIndex,
+          stagingOutcome: _stagingOutcome,
+          ...stored
+        } = command;
         yield* Effect.promise(() =>
-          node.receiveCommand({ ...final, pushIndex, aggregateIndex: 1 }),
+          node.receiveRange(attachment, {
+            range: {
+              from: { aggregateIndex: 0, dispositionChainHash: '0'.repeat(64) },
+              through,
+              delta: final.delta,
+            },
+            view: aggregateCheckpointView(fixtureView, through),
+            resolutions: [
+              {
+                ...stored,
+                ...through,
+                nodeId,
+                pushIndex,
+                id: assignedA,
+                identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+                  claims.identity,
+                ),
+                outcome: {
+                  _tag: 'Success',
+                  success: 1,
+                  finalizedAt: new Date(42),
+                },
+              },
+            ],
+          }),
         );
         const captured = yield* Effect.promise(() =>
           node.snapshot({ pendingCommands: [command] }),
         );
         expect(captured).toMatchObject({
-          nodeIndex: 2,
+          nodeIndex: nodeIndex + 1,
           pushIndex: 1,
           outcomeIndex: 1,
           metadata: { aggregateIndex: 1, admittedThroughPushIndex: 1 },
@@ -116,7 +157,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           {
             sessionId,
             lastSessionIndex: 2,
-            afterNodeIndex: 2,
+            afterNodeIndex: initial.nodeIndex + 2,
             aggregateIndex: 1,
             dispositionChainHash: finalHash,
           },
@@ -124,8 +165,17 @@ describe('Final resolution before the retention reply reaches a replica', () => 
 
         yield* Effect.promise(async () => {
           const durable = await readNode();
-          expect(durable.commands).toHaveLength(2);
-          expect(durable.commands[0]).toEqual({ ...original, id: assignedA });
+          expect(durable.commands).toEqual([
+            {
+              ...original,
+              id: assignedA,
+              aggregateIndex: 1,
+              dispositionChainHash: finalHash,
+              disposition: 'Success',
+              result: '1',
+              finalizedAt: 42,
+            },
+          ]);
           await node.admitted({ pushIndex, admission });
           expect(await readNode()).toEqual(durable);
           expect(await node.accept(command)).toEqual(retained);

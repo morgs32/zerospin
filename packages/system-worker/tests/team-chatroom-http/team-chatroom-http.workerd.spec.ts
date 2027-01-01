@@ -1026,9 +1026,6 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
       JSON.stringify({
         type: 'resume',
         nodeId,
-        aggregateIndex,
-        dispositionChainHash,
-        outcomeIndex: resolvedThrough,
       }),
     );
     socket.send(

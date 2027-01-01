@@ -113,10 +113,12 @@ See [staging through execution](/handbook/sessions-and-synchronization#know-what
 | `nodeState.outcomeIndex`                                      | Contiguous producer prefix with matching retained finals                   |
 | `aggregateIndex` or `serviceIndex` and `dispositionChainHash` | Installed selected-resource checkpoint                                     |
 
-A matching final position can resolve an original even when no selected rows
-changed. A null `failure` alone proves neither resolution nor execution success.
-The selected command carries `failure: PublicFailure | null`. Private refusal
-disclosure requires the originating Actor identity, Node and Session binding.
+A private result can resolve an original even when no selected rows changed.
+Aggregate resource pages and live ranges carry checkpoint progress. The
+originating Node receives its own complete original outcomes separately.
+In Service selected delivery, a command can carry `failure: PublicFailure | null`.
+A null failure alone proves neither resolution nor execution success. Private
+outcomes require the originating Actor identity, Node and Session binding.
 AggregateVersionChain or ServiceVersionChain retains each release's evaluated
 command with `outcome._tag`, `outcome.success` or `outcome.failure`, and
 `outcome.finalizedAt`.
@@ -480,11 +482,13 @@ If an earlier cleanup record lacks that generation, opening reports
 deletion with the runtime that started it before switching builds.
 
 Connected Aggregate and Service Nodes keep original commands, producer identity
-and admission progress in SQLite. The browser's selected-command transport
-uses a retained snapshot and contiguous finals to rebuild affected read tables
-under the Node lease. A pending offline move stays visible once.
+and admission progress in SQLite. An Aggregate Node opens its confirmed
+tables at the last committed checkpoint and reapplies pending originals in
+producer order. The Service Node uses its retained snapshot and contiguous
+selected finals to rebuild read tables under the Node lease. In both cases
+a pending offline move stays visible once.
 
-For a host with [paged Aggregate delivery](/handbook/sessions-and-synchronization#install-paged-aggregate-changes),
+For [paged Aggregate delivery](/handbook/sessions-and-synchronization#install-paged-aggregate-changes),
 `AggregateNode.initializePagedStorage` opens the confirmed tables directly.
 It upgrades a compatible version 25 journal under the Node lease and preserves
 the original producer, Session pairs, push order, staging outcomes and pause

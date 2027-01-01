@@ -56,11 +56,7 @@ const rootRepos = new Set([
   'SystemRepo',
   'AggregateChain',
   'ServiceChain',
-  'AggregateActorChain',
-  'AggregateActorCommandArchive',
-  'AggregateActorExposedArchive',
   'ServiceActorChain',
-  'ServiceActorCommandArchive',
   'ServiceActorExposedArchive',
 ]);
 
@@ -857,24 +853,8 @@ const workerOptions = {
     ZEROSPIN_SECRET_KEY: 'sk_dev',
   },
   durableObjects: {
-    AGGREGATE_ACTOR_CHAIN: {
-      className: 'AggregateActorChain',
-      useSQLite: true,
-    },
-    AGGREGATE_ACTOR_COMMAND_ARCHIVE: {
-      className: 'AggregateActorCommandArchive',
-      useSQLite: true,
-    },
-    AGGREGATE_ACTOR_EXPOSED_ARCHIVE: {
-      className: 'AggregateActorExposedArchive',
-      useSQLite: true,
-    },
     SERVICE_ACTOR_CHAIN: {
       className: 'ServiceActorChain',
-      useSQLite: true,
-    },
-    SERVICE_ACTOR_COMMAND_ARCHIVE: {
-      className: 'ServiceActorCommandArchive',
       useSQLite: true,
     },
     SERVICE_ACTOR_EXPOSED_ARCHIVE: {
@@ -988,7 +968,7 @@ export async function teamBrowserWorkers() {
     {
       contents: [
         setup,
-        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo, AggregateActorChain, AggregateActorCommandArchive, AggregateActorExposedArchive, ServiceActorChain, ServiceActorCommandArchive, ServiceActorExposedArchive } from './packages/system-worker/src/SystemWorker.ts';",
+        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo, ServiceActorChain, ServiceActorExposedArchive } from './packages/system-worker/src/SystemWorker.ts';",
         "export { TeamBrowserWorker as default } from './packages/system-worker/tests/team-chatroom-identity/TeamBrowserWorker.ts';",
       ].join('\n'),
     },
@@ -1100,21 +1080,17 @@ function bindNamespaces(
   );
 }
 
-// Mirror the deployment grants. Only the System Worker can open Actor Archives.
+// Mirror the deployment grants. Only the System Worker can open ServiceActorExposedArchive.
 function bindSystemRepos(scriptName: string, release?: IOwnerRelease) {
-  const actorChain =
-    release === undefined
-      ? undefined
-      : 'aggregateName' in release
-        ? 'AggregateActorChain'
-        : 'ServiceActorChain';
+  const bindsServiceActorChain =
+    release !== undefined && 'serviceName' in release;
   return bindNamespaces(
     selectNamespaces(
       name =>
         name === 'SystemRepo' ||
         name === 'AggregateChain' ||
         name === 'ServiceChain' ||
-        name === actorChain,
+        (bindsServiceActorChain && name === 'ServiceActorChain'),
     ),
     scriptName,
   );
@@ -1296,25 +1272,6 @@ async function makeFixturePlacement(
       ...(project === 'native-system-api'
         ? {
             NATIVE_TEST_SYSTEM_REPO: workerOptions.durableObjects.SYSTEM_REPO,
-            ...bindNamespaces(
-              {
-                NATIVE_LEGACY_ACCOUNT_ACTOR:
-                  workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
-              },
-              ownerBindings[getOwnerReleaseBindingName(nativeAccount.release)]!,
-            ),
-            ...bindNamespaces(
-              {
-                NATIVE_LEGACY_MAILBOX_ACTOR:
-                  workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
-              },
-              ownerBindings[
-                getOwnerReleaseBindingName({
-                  aggregateName: 'mailbox',
-                  aggregateVersion: 1,
-                })
-              ]!,
-            ),
           }
         : {}),
       ...(hostedSelectionConsumer && {
@@ -1498,6 +1455,13 @@ async function makeFixturePlacement(
         if (owner === timedTeam) {
           contents += `\nexport { TeamClock } from ${JSON.stringify(resolve(dirname(configPath), 'TeamClock.ts'))};`;
         }
+        const hostedHistoryFixture =
+          project === 'aggregate-time-v2' &&
+          owner.binding ===
+            getOwnerReleaseBindingName(aggregateTimeRelease(7).release);
+        if (hostedHistoryFixture) {
+          contents += `\nexport { HostedHistoryTestRepo } from ${JSON.stringify(resolve(dirname(configPath), 'hostedHistoryTestRepo.ts'))};`;
+        }
         if (owner.name === aggregateRestoreOwner) {
           contents += `
             export class RestoredAggregateTimeRepo extends AggregateVersionRepo {}
@@ -1541,6 +1505,14 @@ async function makeFixturePlacement(
             },
           });
           contents += `\nexport { ${hostedSelectionClass} } from ${JSON.stringify(resolve(dirname(configPath), '../selection-hosted/hostedSelectionTestRepo.ts'))};`;
+        }
+        if (hostedHistoryFixture) {
+          Object.assign(options.durableObjects, {
+            AGGREGATE_VERSION_CHAIN: {
+              ...workerOptions.durableObjects.AGGREGATE_VERSION_CHAIN,
+              className: 'HostedHistoryTestRepo',
+            },
+          });
         }
         if (owner.name === aggregateRestoreOwner) {
           Object.assign(options.durableObjects, {
@@ -1678,7 +1650,7 @@ async function makeFixturePlacement(
     {
       contents: [
         setupServingSystem,
-        `export { InstanceRouter, AggregateActorChain, AggregateActorCommandArchive, AggregateActorExposedArchive, ServiceActorChain, ServiceActorCommandArchive, ServiceActorExposedArchive } from ${JSON.stringify(resolve(systemWorker))};`,
+        `export { InstanceRouter, ServiceActorChain, ServiceActorExposedArchive } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,
@@ -1763,6 +1735,18 @@ async function makeFixturePlacement(
         getOwnerReleaseWorkerName(
           'test-system',
           aggregateTimeRelease(1).release,
+        ),
+      ),
+      bindNamespaces(
+        {
+          AGGREGATE_TIME_V7_HISTORY: {
+            ...workerOptions.durableObjects.AGGREGATE_VERSION_CHAIN,
+            className: 'HostedHistoryTestRepo',
+          },
+        },
+        getOwnerReleaseWorkerName(
+          'test-system',
+          aggregateTimeRelease(7).release,
         ),
       ),
     );
@@ -1908,6 +1892,21 @@ function aggregateTimeRootFixture() {
 
       async enrollAggregateTimeReleases() {
         await runWorkerPromise(this.onRepoStartup());
+      }
+
+      async setAggregateTimeHistoryEnrollment(aggregateVersion, predecessor, through) {
+        await this.activate();
+        const table = this.schema.replaySubscribers;
+        const row = {
+          aggregateVersion,
+          initializationThroughIndex: through,
+          pendingBranchFloor: null,
+          branchFrom: predecessor,
+          rebuildFrom: null,
+          acknowledgedAggregateIndex: through,
+        };
+        this.db.insert(table).values(row)
+          .onConflictDoUpdate({ target: table.aggregateVersion, set: row }).run();
       }
     }
   `;

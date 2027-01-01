@@ -118,9 +118,7 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
       connection,
       lock,
       history,
-      deliverOriginalHistory: options.deliverOriginalHistory !== false,
       sourceKey: key,
-      indexField: options.indexField,
       toRow: options.toRow,
       authorize: () => options.authorize(key, state),
       close: (code, reason) => close(connection, code, reason),
@@ -149,13 +147,7 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
     const state = socket.state;
     if (state?.phase !== 'live' || socket.readyState !== 1) return false;
     const head = history.readHead(sourceKey(state));
-    return (
-      !head ||
-      head.ownerIndex !== state.deliveredThrough ||
-      (options.deliverOriginalHistory !== false &&
-        state.historyDeliveredThrough !== null &&
-        state.historyDeliveredThrough !== history.readTip())
-    );
+    return !head || head.ownerIndex !== state.deliveredThrough;
   }
   function start(socket: ISocket) {
     if (running.has(socket) || !pending(socket)) return;
@@ -367,41 +359,6 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
         }
         if (state.phase !== 'live') {
           invalid(socket);
-          return;
-        }
-        if (
-          request.type === 'subscribeHistory' ||
-          request.type === 'unsubscribeHistory'
-        ) {
-          const cursor =
-            request.type === 'subscribeHistory'
-              ? request.afterActorCommandIndex
-              : null;
-          if (
-            cursor !== null &&
-            (!Number.isSafeInteger(cursor) || cursor > history.readTip())
-          ) {
-            invalid(socket);
-            return;
-          }
-          // Behind-tip subscriptions need the same durable wake as a fresh append.
-          yield* alarms.commitWithRecovery(
-            Effect.sync(() => {
-              const current = socket.state;
-              if (
-                attached(socket) &&
-                current?.phase === 'live' &&
-                current.claims === state.claims &&
-                current.binding === state.binding
-              ) {
-                socket.setState({
-                  ...current,
-                  historyDeliveredThrough: cursor,
-                });
-              }
-            }),
-          );
-          start(socket);
           return;
         }
         if (request.type !== 'push' || state.admissionPushIndex !== null) {

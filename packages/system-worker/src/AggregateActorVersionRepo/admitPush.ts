@@ -1,46 +1,41 @@
-import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import type { AggregateNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
+import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
+
+import type { IAggregateActorVersionKey } from './aggregateActorVersionRepoName.js';
 
 type IPush = typeof AggregateNodePushSchema.Type;
 
 /** Only the verified Session, its exact contract lock and its bound Node can submit a push. */
 export const admitPush = Effect.fn('AggregateSession.admitPush')(function* ({
   key,
-  state,
-  lock,
+  admission,
+  nodeId,
   command,
 }: {
   key: IAggregateActorVersionKey;
-  state: {
-    claims: Readonly<Record<string, unknown>>;
-    nodeId: string;
-    sessionName: string;
-    issuedNodeId: string | null;
-  };
-  lock: { contractVersions: Readonly<Record<string, number>> };
+  admission: IAggregateActorSessionAdmission;
+  nodeId: string;
   command: IPush;
 }) {
-  const { claims } = state;
+  const { claims, aggregateSessionLock } = admission;
+  const { contracts, sessionName } = aggregateSessionLock;
   if (
-    !Schema.is(AggregateActorFactsSchema)(claims) ||
     command.aggregateId !== key.aggregateId ||
     command.aggregateName !== key.aggregateName ||
     command.aggregateVersion !== key.aggregateVersion ||
     command.actorName !== key.actorName ||
     command.actorVersion !== key.actorVersion ||
     !sameSessionIdentity(command.claims, claims) ||
-    command.sessionName !== state.sessionName ||
-    command.nodeId !== state.nodeId ||
-    (state.issuedNodeId !== null && command.nodeId !== state.issuedNodeId)
+    command.sessionName !== sessionName ||
+    command.nodeId !== nodeId ||
+    (admission.nodeId !== null && command.nodeId !== admission.nodeId)
   ) {
     return yield* makeZerospinError(
       'aggregate-session-command-identity-mismatch',
@@ -48,8 +43,8 @@ export const admitPush = Effect.fn('AggregateSession.admitPush')(function* ({
   }
   if (
     !isEqual(command.claims.identityBindings, claims.identityBindings) ||
-    !Object.hasOwn(lock.contractVersions, command.commandName) ||
-    lock.contractVersions[command.commandName] !== command.contractVersion
+    !Object.hasOwn(contracts, command.commandName) ||
+    contracts[command.commandName]?.version !== command.contractVersion
   ) {
     return yield* makeZerospinError(
       'aggregate-session-command-contract-unavailable',

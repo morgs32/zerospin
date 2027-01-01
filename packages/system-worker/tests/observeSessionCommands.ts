@@ -15,7 +15,8 @@ export async function observeSessionCommands(
   resume: {
     nodeId: string;
     dispositionChainHash: string;
-  } & ({ aggregateIndex: number } | { serviceIndex: number }),
+    serviceIndex: number;
+  },
 ) {
   const socket = response.webSocket;
   if (!socket) throw new Error('Expected a Session WebSocket');

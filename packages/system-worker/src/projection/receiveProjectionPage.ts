@@ -27,8 +27,7 @@ export function receiveProjectionPage<E, R, D, S>(props: {
       typeof failure !== 'object' ||
       failure === null ||
       !('code' in failure) ||
-      (failure.code !== 'projection-publication-backlog-full' &&
-        failure.code !== 'service-projection-publication-backlog-full')
+      failure.code !== 'service-projection-publication-backlog-full'
     ) {
       return yield* Effect.fail(failure);
     }

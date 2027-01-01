@@ -5,10 +5,6 @@ import * as Exit from 'effect/Exit';
 
 import { actorVersionArchiveDbConfig } from '../../src/actorVersionHistory/actorVersionArchive.js';
 import {
-  aggregateActorArchiveNameUtils as aggregate,
-  aggregateActorArchive,
-} from '../../src/AggregateActorExposedArchive/aggregateActorArchive.js';
-import {
   serviceActorArchiveNameUtils as service,
   serviceActorArchive,
 } from '../../src/ServiceActorExposedArchive/serviceActorArchive.js';
@@ -23,23 +19,14 @@ describe('Actor version Archives', () => {
     actorVersion: 1,
     identity: { name: 'alice', tenant: 'a/b' },
   };
-  const team = {
-    ...actor,
-    aggregateName: 'team',
-    aggregateId: 'red',
-    aggregateVersion: 2,
-  };
   const orders = { ...actor, serviceName: 'orders', serviceVersion: 2 };
 
   it.effect(
     'addresses immutable ranges by verified identity, version pair and first position',
     () =>
       Effect.gen(function* () {
-        const a = { ...team, firstAggregateIndex: 4 };
         const s = { ...orders, firstServiceIndex: 4 };
-        const aName = yield* aggregate.makeName(a);
         const sName = yield* service.makeName(s);
-        expect(yield* aggregate.parseName(aName)).toEqual(a);
         expect(yield* service.parseName(sName)).toEqual(s);
       }),
   );
@@ -62,55 +49,6 @@ describe('Actor version Archives', () => {
       finalizedAt: new Date(123),
     },
   };
-
-  it.effect(
-    'preserves an exact Aggregate publication pair across a lost Archive reply and restart',
-    () =>
-      Effect.gen(function* () {
-        const props = {
-          db: yield* provision,
-          key: { ...team, firstAggregateIndex: 4 },
-          activate: async () => {},
-        };
-        const fourth = {
-          ...publication,
-          aggregateIndex: 4,
-          commandResolution: {
-            ...resolution,
-            claims: { ...resolution.claims, aggregateId: 'red' },
-          },
-        };
-        const fifth = {
-          ...publication,
-          aggregateIndex: 5,
-          id: 'cmd_five',
-        } as const;
-        const delivery = { sourceKey: team, commands: [fourth, fifth] };
-        const wrongOwner = { ...fourth, commandResolution: resolution };
-        const rejected = yield* Effect.exit(
-          aggregateActorArchive(props).appendExposedCommands({
-            sourceKey: team,
-            commands: [wrongOwner],
-          }),
-        );
-        expect(Exit.findError(rejected)).toMatchObject({
-          success: { code: 'node-recovery-caller-mismatch' },
-        });
-        yield* aggregateActorArchive(props).appendExposedCommands(delivery);
-        const archive = aggregateActorArchive(props);
-        yield* archive.appendExposedCommands(delivery);
-        const cursor = {
-          afterAggregateIndex: 3,
-          throughAggregateIndex: 5,
-          limit: 1,
-        };
-        expect((yield* archive.getPage(cursor)).commands).toEqual([fourth]);
-        expect(
-          (yield* archive.getPage({ ...cursor, afterAggregateIndex: 4 }))
-            .commands,
-        ).toEqual([fifth]);
-      }),
-  );
 
   const openOrdersArchive = Effect.map(provision, db =>
     serviceActorArchive({

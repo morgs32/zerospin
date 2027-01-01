@@ -1,9 +1,3 @@
-import type {
-  IAggregateHistoryEntry,
-  IHistoryRequest,
-  IHistorySubscription,
-  IServiceHistoryEntry,
-} from '@zerospin/core/commandHistory/CommandHistorySchema';
 import type { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type * as Effect from 'effect/Effect';
@@ -31,13 +25,11 @@ export type ILive = IBound & {
   phase: 'live';
   nodeId: string;
   deliveredThrough: number;
-  historyDeliveredThrough: number | null;
   admissionPushIndex: number | null;
 };
 export type IReplaying = IBound & {
   phase: 'replaying';
   nodeId: string;
-  historyDeliveredThrough?: number | null;
 };
 export type IState =
   | ILive
@@ -61,10 +53,6 @@ type IOwner<K> = {
 };
 export type IHistory<K, C> = {
   readHead: (key: K) => IHead | undefined;
-  readTip: () => number;
-  readPage: (input: IHistoryRequest) => IOperation<{
-    commands: readonly (IAggregateHistoryEntry | IServiceHistoryEntry)[];
-  }>;
   getCheckpoint: (input: { sourceKey: K; index: number }) => IOperation<IHead>;
   getResolvedThrough: (input: IOwner<K>) => IOperation<number>;
   readResolutions: (
@@ -86,9 +74,7 @@ export type IDelivery<K, C> = {
   lock: ILock;
   sourceKey: K;
   history: IHistory<K, C>;
-  deliverOriginalHistory?: boolean;
   toRow: (command: C) => IActorRow;
-  indexField: 'aggregateIndex' | 'serviceIndex';
   authorize: () => IOperation<unknown>;
   isCurrent: () => boolean;
   close: (code: number, reason: string) => void;
@@ -97,12 +83,10 @@ export type IDelivery<K, C> = {
 export type ISocketOptions<K, C, P> = {
   db: IDb;
   history: IHistory<K, C>;
-  deliverOriginalHistory?: boolean;
   getConnection: Server['getConnection'];
   getConnections: Server['getConnections'];
   alarms: Pick<IRepoAlarms<never>, 'commitWithRecovery' | 'start' | 'attach'>;
   recovery: Pick<IRecoveryRegistry<never>, 'register'>;
-  indexField: 'aggregateIndex' | 'serviceIndex';
   toRow: (command: C) => IActorRow;
   admit: (
     ticket: ISessionAdmission,
@@ -117,8 +101,6 @@ export type ISocketOptions<K, C, P> = {
   status: (key: K) => IOperation<IActorInitializationStatus>;
   authorize: (key: K, state: IAdmission) => IOperation<unknown>;
   register: (key: K, state: IReplaying) => IOperation<boolean>;
-  decode: (
-    message: WSMessage,
-  ) => IResume | IPush<P> | IHistorySubscription | null;
+  decode: (message: WSMessage) => IResume | IPush<P> | null;
   push: (key: K, state: ILive, lock: ILock, command: P) => IOperation<unknown>;
 };

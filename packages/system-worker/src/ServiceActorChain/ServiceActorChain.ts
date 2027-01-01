@@ -1,8 +1,3 @@
-import {
-  type IHistoryRequest,
-  type IServiceHistoryCommand,
-  type IServiceHistoryEntry,
-} from '@zerospin/core/commandHistory/CommandHistorySchema';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
@@ -23,7 +18,6 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import { getServiceActorCommandArchive } from '../ServiceActorCommandArchive/getServiceActorCommandArchive.js';
 import { getServiceActorExposedArchive } from '../ServiceActorExposedArchive/getServiceActorExposedArchive.js';
 import {
   ServiceActorVersionKeySchema,
@@ -35,10 +29,7 @@ import {
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
-import {
-  serviceActorChainName,
-  type IServiceActorKey,
-} from './serviceActorChainName.js';
+import { serviceActorChainName } from './serviceActorChainName.js';
 import { serviceActorSocket } from './serviceActorSocket.js';
 import { ServiceActorStorage } from './ServiceActorStorage.js';
 
@@ -65,7 +56,6 @@ export class ServiceActorChain extends makeMigratableDORepo(
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
     activate: this.activate,
     key: this.key,
-    getCommandArchive: getServiceActorCommandArchive,
     getVersionArchive: getServiceActorExposedArchive,
   });
 
@@ -142,31 +132,6 @@ export class ServiceActorChain extends makeMigratableDORepo(
         }),
         connections: () => this.getConnections(),
       }).pipe(makeWorkerRpcEnvelope),
-    );
-  }
-
-  async appendOriginalCommand(input: {
-    sourceKey: IServiceActorKey;
-    command: IServiceHistoryCommand;
-  }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    return runWorkerPromise(
-      this.#history.appendOriginalCommand(input).pipe(
-        Effect.tap(() => Effect.sync(this.#socket.wake)),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  async readPage(
-    input: IHistoryRequest,
-  ): Promise<
-    IRpcEnvelope<
-      { commands: readonly IServiceHistoryEntry[]; hasOlder: boolean },
-      IZerospinErrorJson
-    >
-  > {
-    return runWorkerPromise(
-      this.#history.readPage(input).pipe(makeWorkerRpcEnvelope),
     );
   }
 

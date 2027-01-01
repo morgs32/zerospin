@@ -19,8 +19,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { assert, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 
-import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
-import { getAggregateActorCommandArchive } from '../../src/AggregateActorCommandArchive/getAggregateActorCommandArchive.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { authenticateAggregateClaims } from '../../src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts';
@@ -377,35 +375,6 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
   const source = Effect.runSync(
     AggregateChain.getRepo({ key: { ...key, aggregateId } }),
   );
-  const privateHistory = Effect.runSync(
-    getAggregateActorChain({
-      key: {
-        ...key,
-        aggregateId,
-        actorName: 'moderator',
-        identity: directIdentity,
-      },
-    }),
-  );
-  // Neither a projection nor a Session is needed to receive direct originals.
-  await expect
-    .poll(async () => (await privateHistory.readPage({ limit: 10 })).result)
-    .toMatchObject({
-      _tag: 'Success',
-      success: {
-        commands: [
-          {
-            aggregateIndex: 3,
-            outcome: { ...refused, phase: 'execution' },
-          },
-          {
-            aggregateIndex: 2,
-            outcome: { ...outcome, phase: 'execution' },
-          },
-        ],
-      },
-    });
-
   const binding = {
     aggregateVersion: 2,
     actorName: 'moderator',
@@ -472,35 +441,54 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
     'Success',
     'Failure',
   ]);
+
+  const actor = new AggregateApi({
+    systemName: system.name,
+    aggregateName: key.aggregateName,
+    aggregateVersion: binding.aggregateVersion,
+    actorName: binding.actorName,
+    actorVersion: binding.actorVersion,
+  });
+  const access = await actor.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-moderator' },
+  });
+  const session = await access.openSession(moderatorRequest);
+  const { result: ticket } = await session.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  assert(ticket._tag === 'Success');
+  using connection = await openTeamSocket(ticket.success.ticket);
+  const snapshot = await readTeamSnapshot(session, binding.nodeId);
+  connection.socket.send(
+    JSON.stringify({
+      type: 'resume',
+      nodeId: binding.nodeId,
+    }),
+  );
+  connection.socket.send(
+    JSON.stringify({
+      type: 'readPushResolutions',
+      afterPushIndex: 0,
+      through: snapshot.aggregateIndex,
+    }),
+  );
   await expect
-    .poll(async () => (await privateHistory.readPage({ limit: 10 })).result)
-    .toEqual({
-      _tag: 'Success',
-      success: {
-        hasOlder: false,
-        commands: originals
-          .map(({ id, aggregateIndex, outcome }, index) => ({
-            id,
-            aggregateIndex,
-            actorCommandIndex: index + 1,
-            aggregateVersion: 2,
-            actorName: 'moderator',
-            actorVersion: 1,
-            commandName: 'sendMessage',
-            contractVersion: 2,
-            sessionId: index < 2 ? null : 'sesn_writer',
-            sessionIndex: index < 2 ? null : index - 1,
-            payload: {
-              ...payload,
-              body: index % 2 === 0 ? directInput.body : conflict.body,
-            },
-            outcome: {
-              phase: 'execution',
-              ...outcome,
-            },
-          }))
-          .reverse(),
-      },
+    .poll(() =>
+      connection.frames.find(frame => frame.type === 'pushResolutions'),
+    )
+    .toMatchObject({
+      resolutions: originals
+        .slice(2)
+        .map(({ id, aggregateIndex, outcome }, index) => ({
+          id,
+          aggregateIndex,
+          nodeId: binding.nodeId,
+          pushIndex: index + 1,
+          outcome,
+        })),
+      hasMore: false,
     });
 });
 
@@ -733,15 +721,9 @@ it('binds Session and direct Team senders and copies only from the verified owne
       sessionName,
       aggregateSessionLock: lock,
     });
-    const history = Effect.runSync(
-      getAggregateActorChain({
-        key: { systemId, aggregateName, aggregateId, actorName, identity },
-      }),
-    );
-    readers.push({ session, nodeId, messageId, history });
+    readers.push({ session, nodeId });
     const snapshot = await readTeamSnapshot(session, nodeId);
-    const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
-      snapshot;
+    const { aggregateIndex, resolvedThrough, claims } = snapshot;
     expect(claims).not.toHaveProperty('claims');
     expect(claims).not.toHaveProperty('access');
     expect(claims.identity).toEqual(identity);
@@ -764,9 +746,6 @@ it('binds Session and direct Team senders and copies only from the verified owne
         JSON.stringify({
           type: 'resume',
           nodeId,
-          aggregateIndex,
-          dispositionChainHash,
-          outcomeIndex: resolvedThrough,
         }),
       );
       const writerPage = await readSocketResources(connection, {
@@ -883,9 +862,6 @@ it('binds Session and direct Team senders and copies only from the verified owne
         JSON.stringify({
           type: 'resume',
           nodeId: readerNode,
-          aggregateIndex: readerSnapshot.aggregateIndex,
-          dispositionChainHash: readerSnapshot.dispositionChainHash,
-          outcomeIndex: readerSnapshot.resolvedThrough,
         }),
       );
       const readerPage = await readSocketResources(reader, {
@@ -1078,37 +1054,6 @@ it('binds Session and direct Team senders and copies only from the verified owne
     readers.map(({ session, nodeId }) => readTeamSnapshot(session, nodeId)),
   );
   for (const snapshot of snapshots) expect(snapshot.resolvedThrough).toBe(1);
-  // Private history includes both kinds of authenticated original. A System
-  // send with the same senderUserId and the attachment continuations stay out.
-  for (const { history, messageId } of readers) {
-    await expect
-      .poll(async () => (await history.readPage({ limit: 50 })).result)
-      .toMatchObject({
-        _tag: 'Success',
-        success: {
-          hasOlder: false,
-          commands: [
-            {
-              actorCommandIndex: 2,
-              sessionId: null,
-              sessionIndex: null,
-              payload: {
-                messageId:
-                  messageId === 'msg_alice' ? 'msg_trusted' : 'msg_credential',
-              },
-              outcome: { phase: 'execution', _tag: 'Success' },
-            },
-            {
-              actorCommandIndex: 1,
-              sessionId: 'sesn_writer',
-              sessionIndex: 1,
-              payload: { messageId },
-              outcome: { phase: 'execution', _tag: 'Success' },
-            },
-          ],
-        },
-      });
-  }
   for (const [messageId, senderUserId, actorName, actorVersion, origin] of [
     ['msg_alice', 'user_alice', 'member', 2, 'session'],
     ['msg_bob', 'user_bob', 'moderator', 1, 'session'],
@@ -1252,8 +1197,7 @@ it('renews moderator access without provisioning again or moving the expired pus
     nodeId,
   );
   expect(snapshot.claims).toEqual(initial.success.claims);
-  const { claims, aggregateIndex, dispositionChainHash, resolvedThrough } =
-    snapshot;
+  const { claims, aggregateIndex, resolvedThrough } = snapshot;
   expect(claims.identity).toEqual({
     userId: 'user_bob',
     organizationId: 'org_acme',
@@ -1268,9 +1212,6 @@ it('renews moderator access without provisioning again or moving the expired pus
   const resume = JSON.stringify({
     type: 'resume',
     nodeId,
-    aggregateIndex,
-    dispositionChainHash,
-    outcomeIndex: resolvedThrough,
   });
   using first = await openTeamSocket(initial.success.ticket);
   first.socket.send(resume);
@@ -1505,14 +1446,13 @@ it('withholds live messages from an expired idle reader until it renews and resu
   if (!openProof || typeof expiresAt !== 'number') {
     expect.fail('Expected a timed open');
   }
-  const { aggregateIndex, dispositionChainHash, resolvedThrough } =
-    await readTeamSnapshot(session, nodeId);
+  const { aggregateIndex, resolvedThrough } = await readTeamSnapshot(
+    session,
+    nodeId,
+  );
   const resume = JSON.stringify({
     type: 'resume',
     nodeId,
-    aggregateIndex,
-    dispositionChainHash,
-    outcomeIndex: resolvedThrough,
   });
 
   // 1 — Wait for follow so any later frame is live delivery.
@@ -1843,165 +1783,6 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
   ).toBe(1);
 });
 
-it('assigns dense private positions once and pages over a relocated prefix', async () => {
-  const sourceKey = {
-    ...key,
-    actorName: 'member',
-    identity: { userId: 'user_archive', dimensions: { z: 1, a: 'red/blue' } },
-  };
-  const history = Effect.runSync(getAggregateActorChain({ key: sourceKey }));
-  const command = {
-    id: 'cmd_team_001' as const,
-    commandName: 'sendMessage',
-    contractVersion: 2,
-    aggregateIndex: 1,
-    aggregateVersion: 1,
-    actorName: 'member',
-    actorVersion: 1,
-    sessionId: null,
-    sessionIndex: null,
-    payload: { messageId: 'msg_archive' },
-    outcome: {
-      phase: 'execution' as const,
-      _tag: 'Success' as const,
-      success: null,
-      finalizedAt: new Date(1000),
-    },
-  };
-  const wrong = await history.appendOriginalCommand({
-    sourceKey: { ...sourceKey, identity: { userId: 'user_other' } },
-    command,
-  });
-  expect(wrong.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'actor-command-source-mismatch' },
-  });
-  for (let index = 1; index <= 357; index++) {
-    const input = {
-      sourceKey,
-      command: {
-        ...command,
-        id: `cmd_team_${String(index).padStart(3, '0')}` as const,
-        aggregateIndex: index * 3 - 2,
-        aggregateVersion: index < 5 ? 1 : 2,
-      },
-    };
-    expect((await history.appendOriginalCommand(input)).result._tag).toBe(
-      'Success',
-    );
-    if (index === 2 || index === 357) {
-      // Lost acknowledgement, then a contradictory retry of the same position.
-      expect((await history.appendOriginalCommand(input)).result._tag).toBe(
-        'Success',
-      );
-      expect(
-        (
-          await history.appendOriginalCommand({
-            sourceKey,
-            command: { ...input.command, payload: null },
-          })
-        ).result,
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'actor-command-conflict' },
-      });
-    }
-  }
-  const reopened = Effect.runSync(
-    getAggregateActorChain({
-      key: {
-        ...sourceKey,
-        identity: {
-          dimensions: { a: 'red/blue', z: 1 },
-          userId: 'user_archive',
-        },
-      },
-    }),
-  );
-  const latest = await reopened.readPage({ limit: 99 });
-  if (latest.result._tag === 'Failure') {
-    expect.fail(latest.result.failure.message);
-  }
-  expect(latest.result.success.commands).toHaveLength(99);
-  expect(latest.result.success.commands.at(0)).toMatchObject({
-    actorCommandIndex: 357,
-    aggregateIndex: 1069,
-  });
-  expect(latest.result.success.hasOlder).toBe(true);
-  const next = {
-    ...command,
-    id: 'cmd_team_358' as const,
-    aggregateIndex: 1072,
-  };
-  expect(
-    (await history.appendOriginalCommand({ sourceKey, command: next })).result
-      ._tag,
-  ).toBe('Success');
-  // A delayed duplicate can arrive after a later publication moved it to an Archive.
-  expect(
-    (await history.appendOriginalCommand({ sourceKey, command })).result._tag,
-  ).toBe('Success');
-  for (const changed of [{ payload: null }, { aggregateIndex: 1075 }]) {
-    expect(
-      (
-        await history.appendOriginalCommand({
-          sourceKey,
-          command: { ...command, ...changed },
-        })
-      ).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'actor-command-conflict' },
-    });
-  }
-  // The previous cursor stays fixed as position 258 moves out of the head.
-  // The next page spans both the 1–256 and 257–512 Archives.
-  const older = await reopened.readPage({
-    limit: 4,
-    beforeActorCommandIndex:
-      latest.result.success.commands.at(-1)!.actorCommandIndex,
-  });
-  expect(older.result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      hasOlder: true,
-      commands: [258, 257, 256, 255].map(index => ({
-        actorCommandIndex: index,
-        aggregateIndex: index * 3 - 2,
-        outcome: command.outcome,
-      })),
-    },
-  });
-
-  // Address the Archive directly so the Chain cannot reject the input first.
-  const archive = Effect.runSync(
-    getAggregateActorCommandArchive({
-      key: { ...sourceKey, firstActorCommandIndex: 257 },
-    }),
-  );
-  const page = await archive.readPage({ limit: 4 });
-  if (page.result._tag === 'Failure') expect.fail(page.result.failure.message);
-  expect(page.result.success.map(row => row.actorCommandIndex)).toEqual([
-    258, 257,
-  ]);
-  const retry = { sourceKey, ...page.result.success[0]! };
-  expect((await archive.append(retry)).result._tag).toBe('Success');
-  for (const [actorCommandIndex, code] of [
-    [256, 'actor-command-index-invalid'],
-    [513, 'actor-command-index-invalid'],
-    [260, 'actor-command-history-gap'],
-    [258, 'actor-command-conflict'],
-  ] as const) {
-    const reply = await archive.append({
-      ...retry,
-      actorCommandIndex,
-      command: { ...retry.command, payload: null },
-    });
-    expect(reply.result).toMatchObject({ _tag: 'Failure', failure: { code } });
-    expect((await archive.readPage({ limit: 4 })).result).toEqual(page.result);
-  }
-}, 30000);
-
 async function openRoomReader(
   aggregateId: string,
   aggregateVersion: number,
@@ -2040,15 +1821,11 @@ async function openRoomReader(
   if (result._tag === 'Failure') expect.fail(result.failure.message);
   const connection = await openTeamSocket(result.success.ticket);
   onTestFinished(() => connection.socket.close());
-  const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
-    snapshot;
+  const { resolvedThrough, claims } = snapshot;
   connection.socket.send(
     JSON.stringify({
       type: 'resume',
       nodeId,
-      aggregateIndex,
-      dispositionChainHash,
-      outcomeIndex: resolvedThrough,
     }),
   );
   const page = await readSocketResources(connection, { afterIndex: null });
@@ -2065,30 +1842,13 @@ async function openRoomReader(
       sessionName,
       sessionId: 'sesn_' + nodeId,
     },
-    history: async () => {
-      const history = Effect.runSync(
-        getAggregateActorChain({
-          key: {
-            systemId,
-            aggregateName: owner.aggregateName,
-            aggregateId,
-            actorName: owner.actorName,
-            identity: claims.identity,
-          },
-        }),
-      );
-      const { result } = await history.readPage({ limit: 10 });
-      if (result._tag === 'Failure') expect.fail(result.failure.message);
-      expect(result.success.hasOlder).toBe(false);
-      return result.success.commands.toReversed();
-    },
     patches: () =>
       connection.frames.filter(frame => frame.type === 'livePatch'),
   };
 }
 
 it.each([false, true])(
-  'keeps original room history across divergent releases (Bob interleaved: %s)',
+  'keeps original outcomes and private Node patches across divergent releases (Bob interleaved: %s)',
   async interleaved => {
     const aggregateId = interleaved ? 'mixed' : 'solo';
     const aliceV1 = await openRoomReader(aggregateId, 1, 'node_a', 'alice');
@@ -2110,7 +1870,6 @@ it.each([false, true])(
           aggregateIndex: 3,
           resources: [{ id: 'msg_1' }, { id: 'msg_3' }],
         });
-        await expect.poll(aliceV2.history).toEqual(await aliceV1.history());
         if (interleaved) {
           bob = await openRoomReader(aggregateId, 1, 'node_bob', 'bob');
         }
@@ -2143,72 +1902,63 @@ it.each([false, true])(
           })
           .toBe(aggregateIndex);
       }
-      await expect
-        .poll(async () => (await writer.history()).at(-1)?.aggregateIndex)
-        .toBe(aggregateIndex);
     }
     if (!aliceV2) expect.fail('Missing v2 reader');
-    await expect.poll(aliceV2.history).toEqual(await aliceV1.history());
-    const originals = await aliceV1.history();
-    expect(
-      originals.map(row => [
-        row.actorCommandIndex,
-        row.aggregateIndex,
-        row.aggregateVersion,
-        row.sessionId,
-        row.sessionIndex,
-        row.outcome._tag,
-      ]),
-    ).toEqual([
-      [1, 1, 1, 'sesn_node_a', 1, 'Success'],
-      [2, 2, 1, 'sesn_node_a', 2, 'Failure'],
-      [3, 3, 1, 'sesn_node_a', 3, 'Success'],
-      [4, interleaved ? 5 : 4, 2, 'sesn_node_b', 1, 'Success'],
-      [5, interleaved ? 6 : 5, 1, 'sesn_node_a', 4, 'Success'],
-    ]);
-    expect(originals[1]?.outcome).toMatchObject({
-      failure: { code: 'empty-message' },
-    });
-    const v1 = await Effect.runPromise(
-      getAggregateVersionChain({
-        key: {
-          systemId,
-          aggregateName: 'room',
-          aggregateId,
-          aggregateVersion: 1,
-        },
+    const [v1, v2] = await Promise.all(
+      [1, 2].map(aggregateVersion =>
+        Effect.runPromise(
+          getAggregateVersionChain({
+            key: {
+              systemId,
+              aggregateName: 'room',
+              aggregateId,
+              aggregateVersion,
+            },
+          }),
+        ),
+      ),
+    );
+    assert(v1 && v2);
+    const commands = await Promise.all(
+      steps.map(async ({ node, pushIndex }, index) => {
+        const aggregateIndex = index + 1;
+        const original = node === 'b' ? v2 : v1;
+        const { result } = await original.getEvaluatedCommand({
+          aggregateIndex,
+        });
+        assert(
+          result._tag === 'Success' && result.success?.origin === 'session',
+        );
+        expect(result.success).toMatchObject({
+          aggregateIndex,
+          aggregateVersion: node === 'b' ? 2 : 1,
+          sessionId: 'sesn_node_' + node,
+          sessionIndex: pushIndex,
+          outcome:
+            index === 1
+              ? { _tag: 'Failure', failure: { code: 'empty-message' } }
+              : { _tag: 'Success' },
+        });
+        return result.success;
       }),
     );
-    const fourth = originals[3]!;
+    const long = commands.find(row => row.aggregateVersion === 2);
+    assert(long);
     expect(
-      (await v1.getEvaluatedCommand({ aggregateIndex: fourth.aggregateIndex }))
+      (await v1.getEvaluatedCommand({ aggregateIndex: long.aggregateIndex }))
         .result,
     ).toMatchObject({
       _tag: 'Success',
       success: {
-        id: fourth.id,
+        id: long.id,
         outcome: {
           _tag: 'Failure',
           failure: { code: 'message-too-long' },
         },
       },
     });
-    const bobHistory = (await bob?.history()) ?? [];
-    if (bob) {
-      expect(bobHistory).toMatchObject([
-        {
-          actorCommandIndex: 1,
-          aggregateIndex: 4,
-          payload: { senderUserId: 'bob' },
-          outcome: { _tag: 'Success' },
-        },
-      ]);
-    }
-    const commands = [...originals, ...bobHistory].sort(
-      (x, y) => x.aggregateIndex - y.aggregateIndex,
-    );
     expect(new Set(commands.map(row => row.id)).size).toBe(steps.length);
-    expect(commands.map(row => row.payload)).toEqual(
+    expect(commands.map(row => JSON.parse(row.payload))).toEqual(
       steps.map(({ node, body }, index) => ({
         messageId: 'msg_' + (index + 1),
         senderUserId: node === 'bob' ? 'bob' : 'alice',

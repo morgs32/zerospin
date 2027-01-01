@@ -4,7 +4,7 @@ import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import * as Effect from 'effect/Effect';
 
-import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 
 import { applyEvaluatedCommandsTx } from './applyEvaluatedCommandsTx.js';
 
@@ -13,7 +13,6 @@ export const applyEvaluatedCommands = Effect.fn(
   'AggregateProjection.applyEvaluatedCommands',
 )(function* (props: {
   rows: readonly IEvaluatedAggregateCommand[];
-  publishLegacy?: boolean;
   db: IDb;
   key: IAggregateActorVersionKey;
 }) {
@@ -32,9 +31,6 @@ export const applyEvaluatedCommands = Effect.fn(
   });
   return yield* applyEvaluatedCommandsTx(db, {
     rows,
-    ...(props.publishLegacy === undefined
-      ? {}
-      : { publishLegacy: props.publishLegacy }),
     aggregateRelease,
     key,
   });

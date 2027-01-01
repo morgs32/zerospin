@@ -19,7 +19,6 @@ import {
   makeEncodedRowFromResource,
   makeResourceFromEncodedRow,
 } from '../Node/resourceEnvelope.ts';
-import { sessionKey } from '../Node/sessionKey.ts';
 import { sessionSubmissionKey } from '../Node/sessionSubmissionKey.ts';
 import { validateNodeStorageSchema } from '../Node/validateNodeStorageSchema.ts';
 import { standaloneCommandOutcomes } from '../StandaloneNode/standaloneCommandOutcomes.ts';
@@ -43,25 +42,16 @@ import type {
   IAggregateNodeDefinition,
 } from './types.ts';
 
-const fixedAggregateNodeVersion = 22;
 export const standaloneNodeVersion = 25;
 
 export function standaloneNodeTables(
   readTables: readonly ISqliteTableDefinition[],
 ) {
   return [
-    ...fixedAggregateNodeTables(readTables),
-    compileSqliteTableDefinition(standaloneCommandOutcomes),
-  ];
-}
-
-function fixedAggregateNodeTables(
-  readTables: readonly ISqliteTableDefinition[],
-) {
-  return [
     compileSqliteTableDefinition(publishedAggregateNodeTables.metadata),
     compileSqliteTableDefinition(publishedAggregateNodeTables.commands),
     ...readTables,
+    compileSqliteTableDefinition(standaloneCommandOutcomes),
   ];
 }
 
@@ -88,24 +78,17 @@ export class AggregateNodeStorage {
         : makeResourceDbConfig(sessionDefinition).definition.provisioning;
   }
 
-  async initializeFixed(
+  async initializeStandalone(
     gate: ReturnType<typeof makeNodeSqlGate>,
-    create = true,
   ): Promise<boolean> {
+    const retainedSessionKey = this.standaloneKey;
+    if (retainedSessionKey === undefined) {
+      throw makeZerospinError('standalone-storage-identity-mismatch');
+    }
+    const tables = standaloneNodeTables(this.readTableDefinitions);
     return gate.run(async () => {
-      const retainedSessionKey =
-        this.standaloneKey ?? (await sessionKey(this.definition.identity));
-      const standalone = this.standaloneKey !== undefined;
-      const versionNumber = standalone
-        ? standaloneNodeVersion
-        : fixedAggregateNodeVersion;
-      const tables = standalone
-        ? standaloneNodeTables(this.readTableDefinitions)
-        : fixedAggregateNodeTables(this.readTableDefinitions);
       // SQLite applies this setting per connection and ignores it in a transaction.
-      if (this.standaloneKey !== undefined) {
-        await this.db.run(sql`PRAGMA foreign_keys = ON`);
-      }
+      await this.db.run(sql`PRAGMA foreign_keys = ON`);
       return gate.transaction(async () => {
         const [stored] = await this.db.values(
           sql`SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view', 'trigger') AND name NOT LIKE 'sqlite_%' LIMIT 1`,
@@ -114,14 +97,12 @@ export class AggregateNodeStorage {
           const [version] = await this.db.values<[number]>(
             sql`PRAGMA user_version`,
           );
-          if (version?.[0] !== versionNumber) {
+          if (version?.[0] !== standaloneNodeVersion) {
             throw makeZerospinError('node-storage-reset-required');
           }
           // A matching version and session lock do not prove the physical
           // tables enforce the references. Check before any recovery writes.
-          if (this.standaloneKey !== undefined) {
-            await validateNodeStorageSchema(this.db, tables);
-          }
+          await validateNodeStorageSchema(this.db, tables);
           const metadata = await readAggregateNodeMetadata(
             this.db,
             this.nodeTables,
@@ -130,18 +111,11 @@ export class AggregateNodeStorage {
             metadata.aggregateId !== this.definition.identity.aggregateId ||
             metadata.sessionKey !== retainedSessionKey
           ) {
-            throw makeZerospinError(
-              this.standaloneKey === undefined
-                ? 'node-storage-identity-mismatch'
-                : 'standalone-storage-identity-mismatch',
-            );
+            throw makeZerospinError('standalone-storage-identity-mismatch');
           }
           // Enabling foreign keys protects future writes. Audit existing rows
           // before an authoritative snapshot can expose an orphan.
-          if (
-            this.standaloneKey !== undefined &&
-            tables.some(table => table.foreignKeys.length > 0)
-          ) {
+          if (tables.some(table => table.foreignKeys.length > 0)) {
             const [violation] = await this.db.values(
               sql`PRAGMA foreign_key_check`,
             );
@@ -153,13 +127,7 @@ export class AggregateNodeStorage {
               });
             }
           }
-          if (!create && !hasAggregateNodeCheckpoint(metadata)) {
-            throw makeZerospinError('node-storage-incomplete');
-          }
           return false;
-        }
-        if (!create) {
-          throw makeZerospinError('node-storage-missing');
         }
         for (const table of tables) {
           await this.db.run(sql.raw(table.createTable));
@@ -168,7 +136,9 @@ export class AggregateNodeStorage {
           }
         }
         await this.insertProducer(retainedSessionKey);
-        await this.db.run(sql.raw(`PRAGMA user_version = ${versionNumber}`));
+        await this.db.run(
+          sql.raw(`PRAGMA user_version = ${standaloneNodeVersion}`),
+        );
         return true;
       });
     });

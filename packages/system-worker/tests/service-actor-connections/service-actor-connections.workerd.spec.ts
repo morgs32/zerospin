@@ -32,7 +32,6 @@ import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import type { IServiceActorSessionAdmission } from '../../src/ownerOperations/validateNativeActorSession.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { validateServiceSessionLock } from '../../src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts';
-import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
 import { serviceActorChainNameUtils } from '../../src/ServiceActorChain/serviceActorChainName.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
@@ -1848,24 +1847,6 @@ it('retains exact release selections across hibernation and rejects historical c
   expect((await source.executeCommandsThrough(3)).result).toMatchObject({
     _tag: 'Success',
   });
-  await expect
-    .poll(async () => {
-      const { result } = await chain.readPage({ limit: 10 });
-      return result._tag === 'Success'
-        ? result.success.commands.map(
-            ({ actorCommandIndex, serviceVersion, contractVersion }) => [
-              actorCommandIndex,
-              serviceVersion,
-              contractVersion,
-            ],
-          )
-        : result;
-    })
-    .toEqual([
-      [3, 2, 2],
-      [2, 2, 2],
-      [1, 1, 1],
-    ]);
   for (const [client, index] of [
     [full, 1],
     [second, 2],
@@ -1887,7 +1868,7 @@ function delivered({ frames }: IJoinedSocket) {
   );
 }
 
-it('retains original Service submissions after compaction across sparse owner positions', async () => {
+it('recovers private Service outcomes after Chain compaction across sparse owner positions', async () => {
   const registration = {
     nodeId: viewer.nodeId,
     sessionName: viewer.sessionName,
@@ -1906,7 +1887,7 @@ it('retains original Service submissions after compaction across sparse owner po
   } as const;
   const success = { mode: 'noop', reservationId: 'rsv_selected', expiresAt: 7 };
   const failure = { ...success, mode: 'failure' };
-  const commands = [success, failure].map((payload, index) => ({
+  const push = [success, failure].map((payload, index) => ({
     ...viewer,
     ...work,
     sessionId: 'sesn_writer' as const,
@@ -1914,11 +1895,9 @@ it('retains original Service submissions after compaction across sparse owner po
     pushIndex: index + 1,
     payload: JSON.stringify(payload),
   }));
-  const admitted = await source.admitFromServiceNode({ commands });
-  expect(admitted.result).toMatchObject({
-    _tag: 'Success',
-    success: [{ _tag: 'Admitted' }, { _tag: 'Admitted' }],
-  });
+  expect(
+    (await source.admitFromServiceNode({ commands: [push[0]!] })).result,
+  ).toMatchObject({ _tag: 'Success', success: [{ _tag: 'Admitted' }] });
   const bob = { ...claims, identity: { userId: 'rsv_bob' } };
   for (const [facts, payload] of [
     [claims, success],
@@ -1935,6 +1914,9 @@ it('retains original Service submissions after compaction across sparse owner po
     });
     expect(direct.result._tag).toBe('Success');
   }
+  expect(
+    (await source.admitFromServiceNode({ commands: [push[1]!] })).result,
+  ).toMatchObject({ _tag: 'Success', success: [{ _tag: 'Admitted' }] });
   expect((await source.executeCommandsThrough(5)).result._tag).toBe('Success');
   await expect
     .poll(() => source.getRepoTableRows({ tableName: 'finalizedPosition' }))
@@ -1945,56 +1927,65 @@ it('retains original Service submissions after compaction across sparse owner po
       },
     });
 
-  const history = Effect.runSync(
-    getServiceActorChain({
-      key: {
-        systemId: key.systemId,
-        serviceName: key.serviceName,
-        actorName: key.actorName,
-        identity: claims.identity,
-      },
-    }),
-  );
   const expected = [];
-  for (const [actorCommandIndex, serviceIndex, sessionIndex, payload, tag] of [
-    [4, 5, null, failure, 'Failure'],
-    [3, 3, null, success, 'Success'],
-    [2, 2, 2, failure, 'Failure'],
-    [1, 1, 1, success, 'Success'],
+  for (const [serviceIndex, pushIndex, tag] of [
+    [1, 1, 'Success'],
+    [5, 2, 'Failure'],
   ] as const) {
     const { result } = await source.getServiceCommand({ serviceIndex });
     if (
       result._tag === 'Failure' ||
-      result.success?.origin === 'subscription' ||
-      !result.success?.outcome
+      result.success?.origin !== 'session' ||
+      !result.success.outcome
     ) {
       expect.fail('Missing original outcome');
     }
-    const { id, outcome } = result.success;
-    expect(outcome._tag).toBe(tag);
+    expect(result.success.outcome._tag).toBe(tag);
     expected.push({
-      id,
+      id: result.success.id,
       serviceIndex,
-      actorCommandIndex,
-      serviceVersion: 1,
-      ...actorIdentity,
-      commandName: work.commandName,
-      contractVersion: 1,
-      sessionId: sessionIndex === null ? null : 'sesn_writer',
-      sessionIndex,
-      payload,
-      outcome: {
-        phase: 'execution',
-        ...outcome,
-      },
+      pushIndex,
+      outcome: result.success.outcome,
+      delta: { upserted: [], deleted: [] },
     });
   }
-  await expect
-    .poll(async () => (await history.readPage({ limit: 10 })).result)
-    .toEqual({
-      _tag: 'Success',
-      success: { hasOlder: false, commands: expected },
-    });
+
+  const checkpoint = () => chain.getCheckpoint({ sourceKey, index: 5 });
+  await expect.poll(checkpoint).toMatchObject({
+    result: { _tag: 'Success', success: { ownerIndex: 5 } },
+  });
+  const { result } = await checkpoint();
+  if (result._tag !== 'Success') expect.fail('Missing Service checkpoint');
+  const { dispositionChainHash } = result.success;
+  await evictDurableObject(chain);
+
+  const peerNode = 'node_peer';
+  const owner = await openSocket();
+  const peer = await openSocket({ nodeId: peerNode });
+  for (const [client, nodeId, outcomeIndex] of [
+    [owner, viewer.nodeId, 2],
+    [peer, peerNode, 0],
+  ] as const) {
+    await expect.poll(() => client.frames.at(-1)?.type).toBe('ready');
+    client.socket.send(
+      JSON.stringify({
+        ...resume,
+        nodeId,
+        serviceIndex: 5,
+        dispositionChainHash,
+      }),
+    );
+    await expect
+      .poll(() => client.frames.at(-1))
+      .toEqual({
+        type: 'replay-complete',
+        serviceIndex: 5,
+        dispositionChainHash,
+        outcomeIndex,
+      });
+  }
+  expect(delivered(owner)).toMatchObject(expected);
+  expect(delivered(peer)).toEqual([]);
 });
 
 it('filters real Service deltas by model lock and sends resolutions only to the pushing Session and Node', async () => {
@@ -2498,7 +2489,7 @@ async function reservationReader(
 }
 
 it.each([false, true])(
-  'shares original reservation history across releases with Bob interleaved: %s',
+  'keeps release selections and Node outcomes isolated with Bob interleaved: %s',
   async interleave => {
     routeServiceHttp();
     const alice = 'rsv_alice';
@@ -2600,28 +2591,6 @@ it.each([false, true])(
     for (const reader of readers) {
       const { client, address, snapshot, authorize, reservationId } = reader;
       const { serviceVersion } = address;
-      const archive = Effect.runSync(
-        getServiceActorChain({
-          key: {
-            systemId: key.systemId,
-            serviceName: address.serviceName,
-            actorName: address.actorName,
-            identity: address.claims.identity,
-          },
-        }),
-      );
-      const originals = commands
-        .filter(command => command.payload.reservationId === reservationId)
-        .map((command, index) => ({
-          ...command,
-          actorCommandIndex: index + 1,
-        }));
-      await expect
-        .poll(async () => (await archive.readPage({ limit: 10 })).result)
-        .toMatchObject({
-          _tag: 'Success',
-          success: { commands: originals.toReversed() },
-        });
       await expect
         .poll(() => delivered(client).at(-1)?.serviceIndex)
         .toBe(steps.length);
