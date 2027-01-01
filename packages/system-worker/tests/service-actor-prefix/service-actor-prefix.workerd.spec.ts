@@ -76,6 +76,10 @@ const request = {
   sessionName: owner.sessionName,
   nodeId: owner.nodeId,
 };
+const snapshotThrough = (initializedThrough: number) =>
+  runInDurableObject(repo, instance =>
+    instance.getSnapshot({ ...request, initializedThrough }),
+  );
 beforeEach(async () => {
   await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
@@ -226,14 +230,7 @@ it('recovers only the authenticated Node’s published original outcomes', async
     expect.fail('Missing published no-op evaluation');
   }
   await expect
-    .poll(
-      async () =>
-        (
-          await runInDurableObject(repo, instance =>
-            instance.getSnapshot(request),
-          )
-        ).result,
-    )
+    .poll(async () => (await snapshotThrough(1)).result)
     .toMatchObject({
       _tag: 'Success',
       success: {
@@ -304,14 +301,7 @@ it('recovers only the authenticated Node’s published original outcomes', async
     expect.fail('Missing published Service checkpoint');
   }
   await expect
-    .poll(
-      async () =>
-        (
-          await runInDurableObject(repo, instance =>
-            instance.getSnapshot(request),
-          )
-        ).result,
-    )
+    .poll(async () => (await snapshotThrough(4)).result)
     .toMatchObject({
       _tag: 'Success',
       success: {
@@ -384,10 +374,7 @@ it('rejects the whole Node batch when its second payload is invalid', async () =
   });
   expect((await service.executeCommandsThrough(1)).result._tag).toBe('Success');
   await expect
-    .poll(
-      async () =>
-        (await repo.getSnapshot({ ...request, initializedThrough: 1 })).result,
-    )
+    .poll(async () => (await snapshotThrough(1)).result)
     .toMatchObject({ _tag: 'Success', success: { serviceIndex: 1 } });
   expect(await projection()).toEqual({ head: 1, resources: [60_001] });
 });
