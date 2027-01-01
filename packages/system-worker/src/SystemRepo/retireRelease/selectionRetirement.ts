@@ -14,7 +14,7 @@ import {
   getServiceSelectionBindings,
 } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
@@ -53,9 +53,12 @@ export function hasPendingReleaseRetirement(kv: SyncKvStorage) {
 }
 
 export function readPendingReleaseRetirements(kv: SyncKvStorage) {
-  return kv.list<IPendingReleaseRetirement>({
-    prefix: pendingReleaseRetirementPrefix,
-  });
+  return Array.from(
+    kv.list<IPendingReleaseRetirement>({
+      prefix: pendingReleaseRetirementPrefix,
+    }),
+    ([, retirement]) => retirement,
+  );
 }
 
 function sameSelectionStream(
@@ -108,14 +111,32 @@ export const authorizeSelectionEnrollment = makeTx(
     kv: SyncKvStorage;
     binding: ISelectionBinding;
     subscriber: IOwnerRelease;
-    publisher: IOwnerRelease;
+    isCurrent?: (() => boolean) | undefined;
   },
 ) {
-  const { kv, binding, subscriber, publisher } = props;
+  const { kv, binding, subscriber, isCurrent } = props;
+  if (isCurrent && !isCurrent()) {
+    return yield* makeZerospinError('system-spec-not-accepted');
+  }
+  const publisher =
+    'aggregateName' in subscriber
+      ? {
+          serviceName: binding.serviceName,
+          serviceVersion: binding.serviceVersion,
+        }
+      : {
+          aggregateName: binding.aggregateName,
+          aggregateVersion: binding.aggregateVersion,
+        };
   if (isReleaseClosed(kv, subscriber) || isReleaseClosed(kv, publisher)) {
     return yield* makeZerospinError('owner-release-retired');
   }
-  const spec = yield* getAcceptedSystemSpec({ db, selection: subscriber });
+  const spec = yield* getAcceptedSystemSpec({ db, selection: subscriber }).pipe(
+    mapParseError({
+      code: 'system-spec-invalid',
+      prefix: 'Retained SystemSpec is invalid',
+    }),
+  );
   if (
     !spec ||
     !isSelectionConsumerEligible(
@@ -134,7 +155,7 @@ export const authorizeSelectionEnrollment = makeTx(
     return yield* makeZerospinError('selection-binding-mismatch');
   }
   const prefix = enrollmentPrefix(subscriber);
-  for (const { release, stops } of readPendingReleaseRetirements(kv).values()) {
+  for (const { release, stops } of readPendingReleaseRetirements(kv)) {
     if (enrollmentPrefix(release) !== prefix) continue;
     if (
       stops.some(
@@ -243,7 +264,7 @@ export const readSelectionStops = Effect.fn('SystemRepo.readSelectionStops')(
     const { retained } = yield* readAcceptedSystemSpecs(db);
     const current = readCurrentSystemSpecHash(db);
     const retiringKey = ownerReleaseKey(release);
-    const pending = Array.from(readPendingReleaseRetirements(kv).values());
+    const pending = readPendingReleaseRetirements(kv);
     const stops: ISelectionStop[] = [];
     for (const [key, binding] of kv.list<ISelectionBinding>({ prefix })) {
       const lastStopPending = pending.some(
@@ -297,7 +318,7 @@ export function canDispatchSelectionStop(
   if (stop.keepStream) return true;
   // Earlier sharing decisions can still be in flight. Their tombstones
   // must commit before this stop can release the stream to another interval.
-  return !Array.from(readPendingReleaseRetirements(kv).values()).some(
+  return !readPendingReleaseRetirements(kv).some(
     previous =>
       enrollmentPrefix(previous.release) === prefix &&
       previous.stops.some(

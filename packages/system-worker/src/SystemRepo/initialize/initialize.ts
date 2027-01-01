@@ -21,6 +21,7 @@ import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
+import { authorizeSelectionEnrollment } from '../retireRelease/selectionRetirement.js';
 import {
   clearOwnerStartupCheckpoints,
   ownerInitializationId,
@@ -176,11 +177,20 @@ const initializeAggregateReleases = Effect.fn(
                   initializationId,
                   isAggregateEligible,
                   isServiceEligible,
+                  authorize: (binding, subscriber) =>
+                    authorizeSelectionEnrollment(db, {
+                      kv,
+                      binding,
+                      subscriber,
+                      isCurrent: () =>
+                        isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending),
+                    }),
                 }).pipe(
                   Effect.catchIf(
                     error =>
                       isZerospinError(error) &&
-                      error.code === 'owner-release-retired',
+                      error.code === 'owner-release-retired' &&
+                      !isAggregateEligible(release.version),
                     () => Effect.void,
                   ),
                 );

@@ -76,7 +76,7 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       active = {
         registration,
         counts: new Map(),
-        registered: false;
+        registered: false,
       };
     }
     const use = active;
@@ -84,7 +84,10 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
     try {
       // Overlapping reads share their inspection record, but each read needs
       // its own admission decision after the catalog fence.
-      const grant = await updateReleaseUse('registerReleaseUse', use.registration);
+      const grant = await updateReleaseUse(
+        'registerReleaseUse',
+        use.registration,
+      );
       const { result, telemetry } = grant;
       if (result._tag === 'Failure') {
         return onRefusal(result, telemetry);

@@ -63,7 +63,7 @@ it('Users → Acme: V3 reuses the V1 start across a V2 without the subscription'
   const [binding] = getServiceSelectionSubscriptions(spec, acme);
   assert(binding);
   const { catchup } = await Effect.runPromise(
-    subscribeServiceSelection(binding),
+    subscribeServiceSelection(binding, { authorize: () => Effect.void }),
   );
   expect(await Effect.runPromise(catchup)).toBe(0);
   await Effect.runPromise(verifyServiceSelection({ binding, through: 0 }));
@@ -71,7 +71,10 @@ it('Users → Acme: V3 reuses the V1 start across a V2 without the subscription'
   expect(initial).toMatchObject([{ sourceIndex: 0, destinationIndex: 1 }]);
   const readded = { ...binding, aggregateVersion: 3 };
   const successor = await Effect.runPromise(
-    subscribeServiceSelection(readded, 're-added-organization'),
+    subscribeServiceSelection(readded, {
+      authorize: () => Effect.void,
+      initializationId: 're-added-organization',
+    }),
   );
   expect(await Effect.runPromise(successor.catchup)).toBe(0);
   expect(await rows(chain, 'selectionAssignments')).toEqual(initial);
@@ -209,7 +212,7 @@ it('Team → Users: V3 reuses the V1 start across a V2 without the subscription'
   const [binding] = getAggregateSelectionSubscriptions(spec, team);
   assert(binding);
   const { catchup } = await Effect.runPromise(
-    subscribeAggregateSelection(binding),
+    subscribeAggregateSelection(binding, { authorize: () => Effect.void }),
   );
   expect(await Effect.runPromise(catchup)).toBe(0);
   await Effect.runPromise(verifyAggregateSelection({ binding, through: 0 }));
@@ -217,7 +220,10 @@ it('Team → Users: V3 reuses the V1 start across a V2 without the subscription'
   expect(initial).toMatchObject([{ sourceIndex: 0, destinationIndex: 1 }]);
   const readded = { ...binding, serviceVersion: 3 };
   const successor = await Effect.runPromise(
-    subscribeAggregateSelection(readded, 're-added-users'),
+    subscribeAggregateSelection(readded, {
+      authorize: () => Effect.void,
+      initializationId: 're-added-users',
+    }),
   );
   expect(await Effect.runPromise(successor.catchup)).toBe(0);
   expect(await rows(chain, 'selectionAssignments')).toEqual(initial);
@@ -366,7 +372,10 @@ it('keeps the first V3 enrollment when the next catalog lists a sibling V7 inste
   assert(declared);
   const first = { ...declared, aggregateVersion: 3 };
   const opening = await Effect.runPromise(
-    subscribeServiceSelection(first, 'v3-first'),
+    subscribeServiceSelection(first, {
+      authorize: () => Effect.void,
+      initializationId: 'v3-first',
+    }),
   );
   expect(await Effect.runPromise(opening.catchup)).toBe(0);
   await Effect.runPromise(
@@ -404,7 +413,10 @@ it('keeps the first V3 enrollment when the next catalog lists a sibling V7 inste
   );
   const v7 = { ...declared, aggregateVersion: 7 };
   const reusing = await Effect.runPromise(
-    subscribeServiceSelection(v7, 'v7-first'),
+    subscribeServiceSelection(v7, {
+      authorize: () => Effect.void,
+      initializationId: 'v7-first',
+    }),
   );
   expect(await Effect.runPromise(reusing.catchup)).toBe(0);
   await Effect.runPromise(verifyServiceSelection({ binding: v7, through: 0 }));

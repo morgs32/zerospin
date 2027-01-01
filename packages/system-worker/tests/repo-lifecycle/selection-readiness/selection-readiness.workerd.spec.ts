@@ -679,10 +679,14 @@ it('resolves an omitted Organization subscription through the pinned Users issue
       failure: { code: 'system-spec-invalid' },
     });
     await withEnv(routing, async () => {
-      const first = await Effect.runPromise(subscribeServiceSelection(binding));
+      const first = await Effect.runPromise(
+        subscribeServiceSelection(binding, { authorize: () => Effect.void }),
+      );
       expect(await Effect.runPromise(first.catchup)).toBe(0);
       const inherited = await Effect.runPromise(
-        subscribeServiceSelection(branchBinding),
+        subscribeServiceSelection(branchBinding, {
+          authorize: () => Effect.void,
+        }),
       );
       expect(await Effect.runPromise(inherited.catchup)).toBe(0);
       const chain = Effect.runSync(AggregateChain.getRepo({ key: acme }));

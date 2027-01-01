@@ -225,12 +225,26 @@ describe('Subscription upgrades', () => {
         for (const catalog of catalogs) {
           publisher.registered = catalog;
           if (release === teamV3 && catalog === inherited) {
-            yield* initializeInstanceSelections(catalog, source, catalog.hash);
+            yield* initializeInstanceSelections({
+              system: catalog,
+              key: source,
+              initializationId: catalog.hash,
+              isAggregateEligible: () => true,
+              isServiceEligible: () => true,
+              authorize: () => Effect.void,
+            });
             expect(publisher.baselines).toEqual([]);
             continue;
           }
           const result = yield* Effect.exit(
-            initializeInstanceSelections(catalog, source, catalog.hash),
+            initializeInstanceSelections({
+              system: catalog,
+              key: source,
+              initializationId: catalog.hash,
+              isAggregateEligible: () => true,
+              isServiceEligible: () => true,
+              authorize: () => Effect.void,
+            }),
           );
           expect(Exit.findDefect(result)).toMatchObject({
             success: disconnected,

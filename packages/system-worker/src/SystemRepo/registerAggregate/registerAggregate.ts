@@ -22,7 +22,10 @@ import {
 } from '../initialize/initializeSelections.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
-import { readEligibleSelectionBinding } from '../retireRelease/selectionRetirement.js';
+import {
+  authorizeSelectionEnrollment,
+  readEligibleSelectionBinding,
+} from '../retireRelease/selectionRetirement.js';
 import { selectionReadinessKey } from '../selectionReadiness.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
@@ -218,6 +221,8 @@ export function hasPendingSelectionEnrollment(kv: SyncKvStorage) {
 export const enrollRegisteredSelections = Effect.fn(
   'SystemRepo.enrollRegisteredSelections',
 )(function* (db: IDb<typeof systemRepoDbConfig>, kv: SyncKvStorage) {
+  const authorize = (binding: ISelectionBinding, subscriber: IOwnerRelease) =>
+    authorizeSelectionEnrollment(db, { kv, binding, subscriber });
   const enrollments = [
     ...Array.from(
       kv.list<ISelectionBinding>({ prefix: aggregatePrefix }),
@@ -228,7 +233,9 @@ export const enrollRegisteredSelections = Effect.fn(
           serviceVersion,
         }).pipe(
           Effect.flatMap(eligible =>
-            eligible ? subscribeAggregateSelection(eligible) : Effect.void,
+            eligible
+              ? subscribeAggregateSelection(eligible, { authorize })
+              : Effect.void,
           ),
           Effect.map(() => kv.delete(key)),
         );
@@ -243,7 +250,9 @@ export const enrollRegisteredSelections = Effect.fn(
           aggregateVersion,
         }).pipe(
           Effect.flatMap(eligible =>
-            eligible ? subscribeServiceSelection(eligible) : Effect.void,
+            eligible
+              ? subscribeServiceSelection(eligible, { authorize })
+              : Effect.void,
           ),
           Effect.map(() => kv.delete(key)),
         );

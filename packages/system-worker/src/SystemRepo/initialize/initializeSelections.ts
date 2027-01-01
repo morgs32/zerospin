@@ -4,15 +4,20 @@ import {
   type ISelectionBinding,
 } from '@zerospin/core/models/selectionBinding';
 import type { IServiceSpec } from '@zerospin/core/service/ServiceSpecSchema';
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import {
   getAggregateSelectionConsumers,
   getServiceSelectionBindings,
 } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeZerospinError, type IZerospinErrorJson } from '@zerospin/error';
+import {
+  isZerospinError,
+  makeZerospinError,
+  type IAnyError,
+  type IZerospinErrorJson,
+} from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
@@ -36,6 +41,16 @@ type IInstance = Pick<
 type ISubscription =
   | IAggregateSelectionSubscription
   | IServiceSelectionSubscription;
+
+type IAuthorizeSelectionEnrollment = (
+  binding: ISelectionBinding,
+  subscriber: IOwnerRelease,
+) => Effect.Effect<void, IAnyError>;
+
+interface ISelectionEnrollmentOptions {
+  authorize: IAuthorizeSelectionEnrollment;
+  initializationId?: string;
+}
 
 /** Enrollment returns once recovery is armed. Cancellation after that releases
  * only the wait, even across the owner Worker boundary. */
@@ -64,7 +79,8 @@ function subscribe<SUBSCRIPTION extends ISubscription>(
 /** The Service consumes a single Aggregate instance’s selection. */
 export const subscribeAggregateSelection = Effect.fn(
   'SystemRepo.subscribeAggregateSelection',
-)(function* (binding: ISelectionBinding, initializationId?: string) {
+)(function* (binding: ISelectionBinding, options: ISelectionEnrollmentOptions) {
+  const { authorize, initializationId } = options;
   const {
     systemId,
     aggregateName,
@@ -77,10 +93,7 @@ export const subscribeAggregateSelection = Effect.fn(
     key: { systemId, aggregateName, aggregateId, aggregateVersion },
   });
   const subscriber = { systemId, serviceName, serviceVersion };
-  const catalog = env.SYSTEM_REPO.getByName('system');
-  yield* Effect.promise(() =>
-    catalog.authorizeAggregateSelectionEnrollment(binding),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
+  yield* authorize(binding, subscriber);
   return yield* subscribe(source, {
     subscriber,
     binding,
@@ -91,7 +104,8 @@ export const subscribeAggregateSelection = Effect.fn(
 /** The source Service selects profiles for the verified Aggregate ID. */
 export const subscribeServiceSelection = Effect.fn(
   'SystemRepo.subscribeServiceSelection',
-)(function* (binding: ISelectionBinding, initializationId?: string) {
+)(function* (binding: ISelectionBinding, options: ISelectionEnrollmentOptions) {
+  const { authorize, initializationId } = options;
   const {
     systemId,
     aggregateName,
@@ -104,10 +118,7 @@ export const subscribeServiceSelection = Effect.fn(
     key: { systemId, serviceName, serviceVersion },
   });
   const subscriber = { systemId, aggregateName, aggregateId, aggregateVersion };
-  const catalog = env.SYSTEM_REPO.getByName('system');
-  yield* Effect.promise(() =>
-    catalog.authorizeServiceSelectionEnrollment(binding),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
+  yield* authorize(binding, subscriber);
   return yield* subscribe(source, {
     subscriber,
     binding,
@@ -136,12 +147,14 @@ const initializeAggregateSelection = Effect.fn(
   binding: ISelectionBinding;
   initializationId: string;
   isServiceEligible: (serviceName: string, serviceVersion: number) => boolean;
+  authorize: IAuthorizeSelectionEnrollment;
 }) {
-  const { system, binding, initializationId, isServiceEligible } = props;
-  const { catchup } = yield* subscribeAggregateSelection(
-    binding,
+  const { system, binding, initializationId, isServiceEligible, authorize } =
+    props;
+  const { catchup } = yield* subscribeAggregateSelection(binding, {
     initializationId,
-  );
+    authorize,
+  });
   const through = yield* catchup;
   const services = system.services[binding.serviceName]!.releases;
   for (const serviceVersion of consumingVersions(
@@ -164,12 +177,13 @@ const initializeServiceSelection = Effect.fn(
   binding: ISelectionBinding;
   aggregateVersion: number;
   initializationId: string;
+  authorize: IAuthorizeSelectionEnrollment;
 }) {
-  const { binding, aggregateVersion, initializationId } = props;
-  const { catchup } = yield* subscribeServiceSelection(
-    binding,
+  const { binding, aggregateVersion, initializationId, authorize } = props;
+  const { catchup } = yield* subscribeServiceSelection(binding, {
     initializationId,
-  );
+    authorize,
+  });
   const through = yield* catchup;
   yield* verifyServiceSelection({ binding, through, aggregateVersion });
 });
@@ -181,33 +195,44 @@ export function initializeAggregateSubscriptions(
   key: IInstance,
   initializationId: string,
   isEligible: (aggregateVersion: number) => boolean,
+  authorize: IAuthorizeSelectionEnrollment,
 ) {
   if (!isEligible(key.aggregateVersion)) {
     return Effect.fail(makeZerospinError('owner-release-not-ready'));
   }
   const releases = system.aggregates[key.aggregateName]!.releases;
-  const subscriptions = getServiceSelectionBindings(system, key).map(
-    binding => {
-      const versions = consumingVersions(
-        releases,
-        key.aggregateVersion,
-        binding.namespace,
-      );
-      const aggregateVersion = versions
-        .toSorted((a, b) => a - b)
-        .find(isEligible);
-      return aggregateVersion === undefined
-        ? binding
-        : { ...binding, aggregateVersion };
-    },
-  );
   return Effect.forEach(
-    subscriptions,
+    getServiceSelectionBindings(system, key),
     binding =>
-      initializeServiceSelection({
-        binding,
-        aggregateVersion: key.aggregateVersion,
-        initializationId,
+      Effect.gen(function* () {
+        const versions = consumingVersions(
+          releases,
+          key.aggregateVersion,
+          binding.namespace,
+        ).toSorted((a, b) => a - b);
+        for (const aggregateVersion of versions) {
+          if (!isEligible(key.aggregateVersion)) {
+            return yield* makeZerospinError('owner-release-retired');
+          }
+          if (!isEligible(aggregateVersion)) continue;
+          const verified = yield* initializeServiceSelection({
+            binding: { ...binding, aggregateVersion },
+            aggregateVersion: key.aggregateVersion,
+            initializationId,
+            authorize,
+          }).pipe(
+            Effect.as(true),
+            Effect.catchIf(
+              error =>
+                isZerospinError(error) &&
+                error.code === 'owner-release-retired' &&
+                !isEligible(aggregateVersion),
+              () => Effect.succeed(false),
+            ),
+          );
+          if (verified) return;
+        }
+        return yield* makeZerospinError('owner-release-retired');
       }),
     { concurrency: 8, discard: true },
   );
@@ -218,6 +243,7 @@ export function initializeInstanceSelections(props: {
   key: IInstance;
   initializationId: string;
   isAggregateEligible: (aggregateVersion: number) => boolean;
+  authorize: IAuthorizeSelectionEnrollment;
   isServiceEligible: (serviceName: string, serviceVersion: number) => boolean;
 }) {
   const {
@@ -226,8 +252,9 @@ export function initializeInstanceSelections(props: {
     initializationId,
     isAggregateEligible,
     isServiceEligible,
+    authorize,
   } = props;
-  const aggregateSelections = new Map<string, ISelectionBinding>();
+  const aggregateSelections = new Map<string, ISelectionBinding[]>();
   const consumers = getAggregateSelectionConsumers(system, key).toSorted(
     (left, right) => left.serviceVersion - right.serviceVersion,
   );
@@ -239,19 +266,37 @@ export function initializeInstanceSelections(props: {
       aggregateId: key.aggregateId,
     };
     const stream = selectionStreamKey(binding, binding.aggregateVersion);
-    if (!aggregateSelections.has(stream))
-      aggregateSelections.set(stream, binding);
+    const candidates = aggregateSelections.get(stream);
+    if (candidates) candidates.push(binding);
+    else aggregateSelections.set(stream, [binding]);
   }
   return Effect.all(
     [
       Effect.forEach(
         aggregateSelections.values(),
-        binding =>
-          initializeAggregateSelection({
-            system,
-            binding,
-            initializationId,
-            isServiceEligible,
+        candidates =>
+          Effect.gen(function* () {
+            for (const binding of candidates) {
+              const { serviceName, serviceVersion } = binding;
+              if (!isServiceEligible(serviceName, serviceVersion)) continue;
+              const verified = yield* initializeAggregateSelection({
+                system,
+                binding,
+                initializationId,
+                isServiceEligible,
+                authorize,
+              }).pipe(
+                Effect.as(true),
+                Effect.catchIf(
+                  error =>
+                    isZerospinError(error) &&
+                    error.code === 'owner-release-retired' &&
+                    !isServiceEligible(serviceName, serviceVersion),
+                  () => Effect.succeed(false),
+                ),
+              );
+              if (verified) return;
+            }
           }),
         { concurrency: 8, discard: true },
       ),
@@ -260,6 +305,7 @@ export function initializeInstanceSelections(props: {
         key,
         initializationId,
         isAggregateEligible,
+        authorize,
       ),
     ],
     { concurrency: 2, discard: true },

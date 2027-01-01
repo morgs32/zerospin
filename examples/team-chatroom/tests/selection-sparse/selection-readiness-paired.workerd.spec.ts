@@ -41,7 +41,10 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
     getServiceChain({ key: { systemId, serviceName: 'search' } }),
   );
   const zero = await Effect.runPromise(
-    subscribeAggregateSelection(users, 'zero'),
+    subscribeAggregateSelection(users, {
+      authorize: () => Effect.void,
+      initializationId: 'zero',
+    }),
   );
   expect(await Effect.runPromise(zero.catchup)).toBe(0);
   await Effect.runPromise(
@@ -119,7 +122,10 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
 
   const initializationId = 'paired-sparse';
   const captured = [users, search].map(binding =>
-    subscribeAggregateSelection(binding, initializationId),
+    subscribeAggregateSelection(binding, {
+      authorize: () => Effect.void,
+      initializationId,
+    }),
   );
   const [usersWait, searchWait] = await Effect.runPromise(Effect.all(captured));
   assert(usersWait && searchWait);
@@ -165,10 +171,16 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
 
   await evictDurableObject(publisher);
   const usersRetry = await Effect.runPromise(
-    subscribeAggregateSelection(users, initializationId),
+    subscribeAggregateSelection(users, {
+      authorize: () => Effect.void,
+      initializationId,
+    }),
   );
   const searchRetry = await Effect.runPromise(
-    subscribeAggregateSelection(search, initializationId),
+    subscribeAggregateSelection(search, {
+      authorize: () => Effect.void,
+      initializationId,
+    }),
   );
   expect(await readBounds()).toMatchObject(bounds);
   expect(await Effect.runPromise(usersRetry.catchup)).toBe(5);
@@ -181,7 +193,7 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
   );
   for (const binding of [users, search]) {
     const latest = await Effect.runPromise(
-      subscribeAggregateSelection(binding),
+      subscribeAggregateSelection(binding, { authorize: () => Effect.void }),
     );
     expect(await Effect.runPromise(latest.catchup)).toBe(12);
     await Effect.runPromise(verifyAggregateSelection({ binding, through: 12 }));

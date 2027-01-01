@@ -105,6 +105,7 @@ const fenceSelectionConsumer = makeTx('SystemRepo.fenceSelectionConsumer')(
     // together so simultaneous sibling retirements cannot both keep a stream.
     const stops = yield* readSelectionStops(tx, kv, release);
     kv.put<IPendingReleaseRetirement>(key, { release, stops });
+    return undefined;
   },
 );
 
@@ -229,7 +230,7 @@ export const recoverReleaseRetirements = Effect.fn(
   'SystemRepo.recoverReleaseRetirements',
 )(function* (db: IDb<typeof systemRepoDbConfig>, storage: IRetirementStorage) {
   yield* Effect.forEach(
-    Array.from(readPendingReleaseRetirements(storage.kv).values()),
+    readPendingReleaseRetirements(storage.kv),
     ({ release }) =>
       drainSelectionStops(storage, release).pipe(
         Effect.andThen(finishRetirement(db, storage, release)),

@@ -4,10 +4,6 @@
  * Public RPC methods delegate to same-named Effect functions in method folders.
  */
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import {
-  SelectionBindingSchema,
-  type ISelectionBinding,
-} from '@zerospin/core/models/selectionBinding';
 import type { IAggregateId } from '@zerospin/core/models/types';
 import { ServicePositiveIndexSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
@@ -129,10 +125,7 @@ import {
   recoverReleaseRetirements,
   retireRelease,
 } from './retireRelease/retireRelease.js';
-import {
-  authorizeSelectionEnrollment,
-  hasPendingReleaseRetirement,
-} from './retireRelease/selectionRetirement.js';
+import { hasPendingReleaseRetirement } from './retireRelease/selectionRetirement.js';
 import { selectionReadinessKey } from './selectionReadiness.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
@@ -1392,60 +1385,6 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Register Aggregate catalogue membership independently of physical Repo metadata. */
-  #authorizeSelectionEnrollment(
-    input: ISelectionBinding,
-    owners: (binding: ISelectionBinding) => {
-      subscriber: IOwnerRelease;
-      publisher: IOwnerRelease;
-    },
-  ) {
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(SelectionBindingSchema)(input, {
-        onExcessProperty: 'error',
-      }).pipe(
-        mapParseError({
-          code: 'selection-binding-invalid',
-          prefix: 'Invalid selection enrollment',
-        }),
-        Effect.filterOrFail(
-          binding => binding.systemId === this.key.systemId,
-          () => makeZerospinError('selection-binding-mismatch'),
-        ),
-        Effect.tap(Effect.promise(this.activate)),
-        Effect.flatMap(binding =>
-          authorizeSelectionEnrollment(this.db, {
-            kv: this.ctx.storage.kv,
-            binding,
-            ...owners(binding),
-          }),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  /** Admit a new request to the Aggregate publisher before sending its RPC. */
-  authorizeAggregateSelectionEnrollment(binding: ISelectionBinding) {
-    return this.#authorizeSelectionEnrollment(
-      binding,
-      ({ aggregateName, aggregateVersion, serviceName, serviceVersion }) => ({
-        publisher: { aggregateName, aggregateVersion },
-        subscriber: { serviceName, serviceVersion },
-      }),
-    );
-  }
-
-  /** Admit a new request to the Service publisher before sending its RPC. */
-  authorizeServiceSelectionEnrollment(binding: ISelectionBinding) {
-    return this.#authorizeSelectionEnrollment(
-      binding,
-      ({ aggregateName, aggregateVersion, serviceName, serviceVersion }) => ({
-        publisher: { serviceName, serviceVersion },
-        subscriber: { aggregateName, aggregateVersion },
-      }),
-    );
-  }
-
   async registerAggregate(props: {
     aggregateName: string;
     aggregateId: IAggregateId;

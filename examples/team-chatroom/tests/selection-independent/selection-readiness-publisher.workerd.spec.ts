@@ -41,7 +41,10 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
   );
   const local = Effect.runSync(ServiceVersionRepo.getRepo({ key: service }));
   const zero = await Effect.runPromise(
-    subscribeServiceSelection(binding, 'zero'),
+    subscribeServiceSelection(binding, {
+      authorize: () => Effect.void,
+      initializationId: 'zero',
+    }),
   );
   expect(await Effect.runPromise(zero.catchup)).toBe(0);
   await Effect.runPromise(verifyServiceSelection({ binding, through: 0 }));
@@ -84,7 +87,12 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
       }),
     );
   // Discard the first successful reply. The publisher already holds both positions.
-  await Effect.runPromise(subscribeServiceSelection(binding, initializationId));
+  await Effect.runPromise(
+    subscribeServiceSelection(binding, {
+      authorize: () => Effect.void,
+      initializationId,
+    }),
+  );
   expect(await readBound()).toMatchObject({
     materializedThrough: 9,
     selectedThrough: 5,
@@ -116,7 +124,10 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
   }
   await evictDurableObject(local);
   const { catchup } = await Effect.runPromise(
-    subscribeServiceSelection(binding, initializationId),
+    subscribeServiceSelection(binding, {
+      authorize: () => Effect.void,
+      initializationId,
+    }),
   );
   expect(await readBound()).toMatchObject({
     materializedThrough: 9,
@@ -125,7 +136,9 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
   expect(await Effect.runPromise(catchup)).toBe(5);
   await Effect.runPromise(verifyServiceSelection({ binding, through: 5 }));
   expect(await Effect.runPromise(zero.catchup)).toBe(0);
-  const latest = await Effect.runPromise(subscribeServiceSelection(binding));
+  const latest = await Effect.runPromise(
+    subscribeServiceSelection(binding, { authorize: () => Effect.void }),
+  );
   expect(await Effect.runPromise(latest.catchup)).toBe(12);
   await Effect.runPromise(verifyServiceSelection({ binding, through: 12 }));
   expect(

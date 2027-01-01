@@ -9,6 +9,7 @@ import { readHostedServing } from '../hostedDeployment/hostedDeployment.js';
 import { initializeAggregateSubscriptions } from '../initialize/initializeSelections.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
+import { authorizeSelectionEnrollment } from '../retireRelease/selectionRetirement.js';
 import { selectionReadinessKey } from '../selectionReadiness.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
@@ -78,6 +79,14 @@ export const getExecutableOwnerSpec = makeFn(
         kv.get(selectionReadinessKey(evaluator)) !== 'pending'
       );
     },
+    (binding, subscriber) =>
+      authorizeSelectionEnrollment(db, {
+        kv,
+        binding,
+        subscriber,
+        isCurrent: () =>
+          initializationId() === captured && !isReleaseClosed(kv, release),
+      }),
   );
   // Recheck the catalog generation, not only its hash: a replacement can
   // carry the same declaration while the original owner RPC is outstanding.

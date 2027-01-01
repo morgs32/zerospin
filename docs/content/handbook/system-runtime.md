@@ -235,11 +235,27 @@ A release can still be needed by a pinned read, an unfinished command,
 an external invocation or another executable declaration. `SystemRepo.retireRelease`
 checks the accepted release and reconciles registered uses with their owners.
 An unreachable owner or a different physical object cannot prove the old
-registration is idle. Both block retirement. Admission stays open during
-these inspections. A final synchronous transaction rechecks registrations and executable dependencies. A newly observed use
-requires another inspection. Blockers leave the release available. Otherwise
-the retirement marker prevents new grants, and retrying returns the retired
-result. Retained declarations still support historical comparisons.
+registration is idle. A synchronous transaction rechecks registrations and
+executable dependencies before committing retirement. Retained declarations
+still support historical comparisons.
+
+For a subscription consumer, SystemRepo first checks whether any executable
+declaration still requires that release. If none does, SystemRepo records a
+durable fence against new application reads, writes and enrollments. Previously
+admitted work and private subscription delivery can finish. Each application
+call obtains fresh authority from SystemRepo, even when another call with the
+same capability is active.
+
+SystemRepo records an enrollment's stable stream before calling the publisher,
+including during first use of an Aggregate that has yet to register. The
+retirement fence records which of those streams another executable consumer
+still shares. The publisher retains a shared stream under its original binding.
+For the last consumer, it freezes the stop at its current materialization index
+and drains the selected changes owed through that position. It retains the
+destination Chain's admitted end command ID before confirming the stop. A
+successor waits for that confirmation before requesting a fresh start. SystemRepo
+can finish retirement once the stop obligations and earlier uses are cleared.
+Alarms can retry the exact obligations after eviction.
 
 An executable consumer pins the exact publisher release named in its retained
 subscription declaration, even if no consumer instance has enrolled. This is a
