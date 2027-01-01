@@ -1,8 +1,13 @@
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
+import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { reset, runInDurableObject } from 'cloudflare:test';
+import {
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -182,7 +187,14 @@ it('removes only the superseded local attempt checkpoints when registering a rep
   );
 });
 
+/*
+ * 1. Hold the initial local owner reply.
+ * 2. Supersede it and register a fresh attempt at the original hash.
+ * 3. Verify the fresh attempt finishes while the original reply is held.
+ * 4. Release the stale reply and verify it cannot recreate cleared work.
+ */
 it('does not recreate old checkpoints after a successful owner RPC reply outlives local registration', async () => {
+  // 1 — Hold a real owner reply while the initial local attempt is still pending.
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
     deferAlarm(storage);
@@ -201,6 +213,7 @@ it('does not recreate old checkpoints after a successful owner RPC reply outlive
     const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
     assert(pending?.localAttemptId);
     const prefix = ownerStartupCheckpointPrefix(pending);
+    const originalAttemptId = ownerInitializationId(pending);
     const checkpoint = prefix + '["organization","acme"]';
     const owner = env[usersBinding];
     assert(owner);
@@ -212,7 +225,7 @@ it('does not recreate old checkpoints after a successful owner RPC reply outlive
         const result = await owner.subscribeServiceSelection(key, input);
         if (
           input.binding.aggregateId === 'acme' &&
-          input.initializationId !== undefined
+          input.initializationId === originalAttemptId
         ) {
           expect(result.result._tag).toBe('Success');
           captured.resolve();
@@ -236,6 +249,7 @@ it('does not recreate old checkpoints after a successful owner RPC reply outlive
           ),
         ),
       ]);
+      // 2 — Supersede the request and return to the same spec with a fresh identity.
       expect(kv.get(checkpoint)).toBeNull();
       expect(
         (await repo.registerSystemSpec({ spec: replacement })).result._tag,
@@ -245,16 +259,31 @@ it('does not recreate old checkpoints after a successful owner RPC reply outlive
       );
       expect(replacementPending).toMatchObject({ hash: replacement.hash });
       expect(Array.from(kv.list({ prefix }))).toEqual([]);
+      expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+        'Success',
+      );
+      const fresh = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+      assert(fresh?.localAttemptId);
+      expect(fresh.hash).toBe(spec.hash);
+      expect(fresh.localAttemptId).not.toBe(pending.localAttemptId);
+
+      // 3 — The fresh attempt finishes while the old reply is still outstanding.
+      expect((await repo.initialize()).result).toMatchObject({
+        _tag: 'Success',
+        success: [],
+      });
+      expect(kv.get(PENDING_OWNER_INITIALIZATION)).toBeUndefined();
     } finally {
       reply.resolve();
     }
+    // 4 — Release the old reply and check its refusal leaves the completed work intact.
     expect(await running).toMatchObject({
       result: {
         _tag: 'Failure',
         failure: { code: 'system-spec-not-accepted' },
       },
     });
-    expect(kv.get(PENDING_OWNER_INITIALIZATION)).toEqual(replacementPending);
+    expect(kv.get(PENDING_OWNER_INITIALIZATION)).toBeUndefined();
     expect(Array.from(kv.list({ prefix }))).toEqual([]);
   });
 }, 20_000);
@@ -405,4 +434,83 @@ it('reuses the interrupted bound but captures a new obligation for a fresh initi
       );
     },
   );
+}, 20_000);
+
+/*
+ * 1. Register a local catalog and hold Acme's enrollment reply during alarm recovery.
+ * 2. Ask SystemRepo to initialize the same retained attempt.
+ * 3. Verify the alarm and RPC use one enrollment and clear that attempt.
+ */
+it('joins local initialization to an in-flight recovery alarm for Acme', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+
+  // 1 — Commit the local initialization request before dispatching recovery.
+  await runInDurableObject(catalog, (_, { storage }) => {
+    deferAlarm(storage);
+  });
+  expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    (
+      await catalog.registerAggregate({
+        aggregateName: 'organization',
+        aggregateId: 'acme',
+      })
+    ).result._tag,
+  ).toBe('Success');
+  const pending = () =>
+    runInDurableObject(catalog, (_, { storage: { kv } }) =>
+      kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION),
+    );
+  expect(await pending()).toHaveProperty('localAttemptId');
+  const hold = Promise.withResolvers<void>();
+  let held = false;
+  let enrollments = 0;
+  const enroll = AggregateChain.prototype.enrollAggregateReleases;
+  vi.spyOn(
+    AggregateChain.prototype,
+    'enrollAggregateReleases',
+  ).mockImplementation(async function (this: AggregateChain) {
+    if (this.key.aggregateId !== 'acme') return enroll.call(this);
+    enrollments++;
+    const result = await enroll.call(this);
+    held = true;
+    await hold.promise;
+    return result;
+  });
+  try {
+    expect(await runDurableObjectAlarm(catalog)).toBe(true);
+    await expect.poll(() => held).toBe(true);
+
+    // 2 — Observe the joining RPC arm recovery while the owner still waits.
+    let retryPrepared = false;
+    await runInDurableObject(catalog, repo => {
+      const commit = repo.recoveryRegistry.commitWithRecovery;
+      vi.spyOn(repo.recoveryRegistry, 'commitWithRecovery').mockImplementation(
+        transaction =>
+          commit(transaction).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                retryPrepared = true;
+              }),
+            ),
+          ),
+      );
+    });
+    const joining = catalog.initialize();
+    await expect.poll(() => retryPrepared).toBe(true);
+    await pending();
+
+    // 3 — Both entry points complete without waking Acme again.
+    hold.resolve();
+    expect((await joining).result).toMatchObject({
+      _tag: 'Success',
+      success: [],
+    });
+    await expect.poll(pending).toBeUndefined();
+    expect(enrollments).toBe(1);
+  } finally {
+    hold.resolve();
+  }
 }, 20_000);

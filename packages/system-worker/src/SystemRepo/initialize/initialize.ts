@@ -3,7 +3,12 @@ import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment
 import { getAggregateSelectionConsumers } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import {
+  isZerospinError,
+  makeZerospinError,
+  type IAnyError,
+  type IZerospinErrorJson,
+} from '@zerospin/error';
 import { makeFn, type IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -46,6 +51,14 @@ const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
     return spec;
   },
 );
+
+function requireOwnerAttempt(kv: SyncKvStorage, pending: IOwnerInitialization) {
+  return Effect.suspend(() =>
+    isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)
+      ? Effect.void
+      : Effect.fail(makeZerospinError('system-spec-not-accepted')),
+  );
+}
 
 // The activation gate rejects before RPC dispatch. A disconnect or any
 // unclassified startup error leaves the exact same hosted attempt resumable.
@@ -136,9 +149,6 @@ const initializeAggregateReleases = Effect.fn(
                   const current = kv.get<IOwnerInitialization>(
                     PENDING_OWNER_INITIALIZATION,
                   );
-                  // Another local initializer may finish while this RPC is in flight.
-                  // It is safe to return, but never recreate its cleared checkpoint.
-                  if (current === undefined && !hosted) return Effect.void;
                   if (!isEqual(current, pending)) {
                     return Effect.fail(
                       makeZerospinError('system-spec-not-accepted'),
@@ -149,6 +159,7 @@ const initializeAggregateReleases = Effect.fn(
                 });
               if (completed === undefined) {
                 const chain = yield* AggregateChain.getRepo({ key });
+                yield* requireOwnerAttempt(kv, pending);
                 yield* Effect.promise(() =>
                   chain.enrollAggregateReleases(),
                 ).pipe(Effect.flatMap(readRpcEnvelope));
@@ -157,6 +168,7 @@ const initializeAggregateReleases = Effect.fn(
                   const repo = yield* getAggregateVersionRepo({
                     key: { ...key, aggregateVersion: release.version },
                   });
+                  yield* requireOwnerAttempt(kv, pending);
                   yield* awaitOwnerStartup({
                     repo,
                     release: `Aggregate ${aggregateName}@${release.version}`,
@@ -251,6 +263,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     // replies must match the catalog commit and the deploying attempt.
     for (const { serviceName } of services) {
       const chain = yield* getServiceChain({ key: { systemId, serviceName } });
+      yield* requireOwnerAttempt(kv, pending);
       if (!hosted) {
         yield* Effect.promise(() => chain.awaitStartup()).pipe(
           Effect.flatMap(readRpcEnvelope),
@@ -293,6 +306,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
         const repo = yield* getServiceVersionRepo({
           key: { systemId, serviceName, serviceVersion },
         });
+        yield* requireOwnerAttempt(kv, pending);
         yield* awaitOwnerStartup({
           repo,
           release: `Service ${serviceName}@${serviceVersion}`,
@@ -302,7 +316,6 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
           const current = kv.get<IOwnerInitialization>(
             PENDING_OWNER_INITIALIZATION,
           );
-          if (current === undefined && !hosted) return Effect.void;
           if (!isEqual(current, pending)) {
             return Effect.fail(makeZerospinError('system-spec-not-accepted'));
           }
@@ -313,6 +326,23 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     }
   },
 );
+
+/** Key an in-flight owner run without changing the durable checkpoint identity. */
+export function ownerStartupAttemptKey(pending: IOwnerInitialization) {
+  return JSON.stringify([
+    ownerInitializationId(pending),
+    pending.hosted?.acceptanceOrder ?? null,
+  ]);
+}
+
+type IJoinOwnerStartup = (
+  pending: IOwnerInitialization,
+  startup: Effect.Effect<
+    IOwnerInitialization,
+    IAnyError | IZerospinErrorJson,
+    unknown
+  >,
+) => Effect.Effect<IOwnerInitialization, IAnyError | IZerospinErrorJson>;
 
 /*
  * SystemRepo resumes initialization for an accepted deployment. A later deployment
@@ -331,6 +361,8 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
     system?: ISystemSpec;
     attempt?: IHostedDeploymentAttempt;
+    observed?: IOwnerInitialization;
+    joinOwnerStartup: IJoinOwnerStartup;
   }) {
     const {
       systemId,
@@ -338,6 +370,8 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       kv,
       attempt,
       recoveryRegistry,
+      joinOwnerStartup,
+      observed,
       system: supplied,
     } = props;
 
@@ -346,10 +380,18 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     const system = supplied ?? (yield* readInitializationSpec(db));
     yield* requireCurrentSystemSpec(db, system.hash);
     let pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+    if (
+      observed &&
+      (!pending ||
+        ownerStartupAttemptKey(observed) !== ownerStartupAttemptKey(pending))
+    ) {
+      return yield* makeZerospinError('system-spec-not-accepted');
+    }
     if (pending) {
-      const { hosted } = pending;
+      const ownerAttempt = pending;
+      const { hosted } = ownerAttempt;
       if (
-        pending.hash !== system.hash ||
+        ownerAttempt.hash !== system.hash ||
         (attempt &&
           (hosted?.attemptId !== attempt.attemptId ||
             hosted.acceptanceOrder !== attempt.acceptanceOrder))
@@ -357,56 +399,59 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
         return yield* makeZerospinError('system-spec-not-accepted');
       }
 
-      // 2 — Service startup can yield to a competing deployment. Recheck the
-      // pending record before visiting existing Aggregate instances.
-      const startOwners = hosted
-        ? hosted.owners !== null
-        : !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
-      if (startOwners) {
-        yield* initializeServices(systemId, system, pending, kv, db);
-      }
-      const current = kv.get<IOwnerInitialization>(
-        PENDING_OWNER_INITIALIZATION,
+      pending = yield* joinOwnerStartup(
+        ownerAttempt,
+        Effect.gen(function* () {
+          const pending = ownerAttempt;
+          // 2 — Service startup can yield to a competing deployment. Recheck the
+          // pending record before visiting existing Aggregate instances.
+          const startOwners = hosted
+            ? hosted.owners !== null
+            : !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
+          if (startOwners) {
+            yield* initializeServices(systemId, system, pending, kv, db);
+          }
+          yield* requireOwnerAttempt(kv, pending);
+          const initialized = startOwners
+            ? yield* initializeAggregateReleases({
+                db,
+                systemId,
+                system,
+                hosted,
+                kv,
+                pending,
+              })
+            : undefined;
+          if (hosted?.owners && initialized) {
+            // A reply can be lost anywhere in Agent initialization. Retain the
+            // attempt for alarm recovery, but never reopen completed owners.
+            yield* requireOwnerAttempt(kv, pending);
+            yield* requireCurrentSystemSpec(db, system.hash);
+            // Grants and owner-phase completion move together, under the same
+            // attempt fence. Newly installed releases remain closed until activation.
+            return yield* db.transaction(() => {
+              if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+                return Effect.fail(
+                  makeZerospinError('system-spec-not-accepted'),
+                );
+              }
+              for (const [key, release] of initialized) {
+                if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
+              }
+              clearOwnerStartupCheckpoints(kv, pending);
+              const completed = {
+                hash: system.hash,
+                hosted: { ...hosted, owners: null },
+              };
+              kv.put(PENDING_OWNER_INITIALIZATION, completed);
+              return Effect.succeed(completed);
+            });
+          }
+          yield* requireCurrentSystemSpec(db, system.hash);
+          yield* requireOwnerAttempt(kv, pending);
+          return pending;
+        }),
       );
-      if ((hosted || current) && !isEqual(current, pending)) {
-        return yield* makeZerospinError('system-spec-not-accepted');
-      }
-      const initialized =
-        startOwners && current
-          ? yield* initializeAggregateReleases({
-              db,
-              systemId,
-              system,
-              hosted,
-              kv,
-              pending,
-            })
-          : undefined;
-      if (hosted?.owners && initialized && current) {
-        // A reply can be lost anywhere in Agent initialization. Retain the
-        // attempt for alarm recovery, but never reopen completed owners.
-        if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
-          return yield* makeZerospinError('system-spec-not-accepted');
-        }
-        yield* requireCurrentSystemSpec(db, system.hash);
-        // Grants and owner-phase completion move together, under the same
-        // attempt fence. Newly installed releases remain closed until activation.
-        pending = yield* db.transaction(() => {
-          if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
-            return Effect.fail(makeZerospinError('system-spec-not-accepted'));
-          }
-          for (const [key, release] of initialized) {
-            if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
-          }
-          clearOwnerStartupCheckpoints(kv, current);
-          const completed = {
-            hash: system.hash,
-            hosted: { ...hosted, owners: null },
-          };
-          kv.put(PENDING_OWNER_INITIALIZATION, completed);
-          return Effect.succeed(completed);
-        });
-      }
       yield* requireCurrentSystemSpec(db, system.hash);
     }
     // Verified reuse can still retry an Agent that failed on a later Aggregate.
@@ -420,6 +465,10 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     // 4 — After the remote calls, a newer initialization request must keep its own
     // recovery marker.
     yield* requireCurrentSystemSpec(db, system.hash);
+    const current = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+    if (pending && current && !isEqual(current, pending)) {
+      return yield* makeZerospinError('system-spec-not-accepted');
+    }
     if (
       covered &&
       pending &&
@@ -454,14 +503,22 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
 
 export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
   explicitRetry: boolean;
+  joinOwnerStartup: IJoinOwnerStartup;
   systemId: string;
   kv: DurableObjectStorage['kv'];
   db: IDb<typeof systemRepoDbConfig>;
   recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
 }) {
-  const { systemId, recoveryRegistry, db, kv, explicitRetry } = props;
+  const {
+    systemId,
+    recoveryRegistry,
+    db,
+    kv,
+    explicitRetry,
+    joinOwnerStartup,
+  } = props;
   const system = yield* readInitializationSpec(db);
-  yield* requireCurrentSystemSpec(db, system.hash).pipe(
+  const observed = yield* requireCurrentSystemSpec(db, system.hash).pipe(
     Effect.map(() =>
       db.transaction(() => {
         if (
@@ -474,6 +531,7 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
           });
         }
         if (explicitRetry) requestAgentImportAttempt(kv, system);
+        return kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
       }),
     ),
     recoveryRegistry.commitWithRecovery,
@@ -483,6 +541,8 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
     db,
     kv,
     recoveryRegistry,
+    joinOwnerStartup,
+    ...(observed && { observed }),
     system,
   });
 });

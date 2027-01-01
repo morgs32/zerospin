@@ -29,6 +29,7 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import type * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
@@ -77,7 +78,11 @@ import {
   readPendingHostedSpec,
   recoverableOwnerInitialization,
 } from './hostedDeployment/hostedDeployment.js';
-import { initialize, initializeOwners } from './initialize/initialize.js';
+import {
+  initialize,
+  initializeOwners,
+  ownerStartupAttemptKey,
+} from './initialize/initialize.js';
 import {
   hasPendingAgentSubscriptionCleanup,
   retireAgentSubscriptions,
@@ -132,7 +137,11 @@ import { hasPendingReleaseRetirement } from './retireRelease/selectionRetirement
 import { selectionReadinessKey } from './selectionReadiness.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
-import { systemRepoDbConfig } from './systemRepoDbConfig.js';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  systemRepoDbConfig,
+  type IOwnerInitialization,
+} from './systemRepoDbConfig.js';
 import { systemRepoName } from './systemRepoName.js';
 
 export type {
@@ -460,6 +469,8 @@ export class SystemRepo extends SystemRepoBase {
         if (system && system.hash !== pending.hash) return;
         yield* initializeOwners({
           ...(system && { system }),
+          observed: pending,
+          joinOwnerStartup: this.#joinOwnerStartup,
           recoveryRegistry: this.recoveryRegistry,
           systemId: this.key.systemId,
           db: this.db,
@@ -469,6 +480,43 @@ export class SystemRepo extends SystemRepoBase {
       () => recoverableOwnerInitialization(this.ctx.storage.kv) !== undefined,
     );
   }
+
+  // Owner startup is shared across all entry points. Agent retries keep their
+  // own request generation and cannot extend an in-flight owner attempt.
+  readonly #ownerStartup = new Map<
+    string,
+    Promise<Exit.Exit<IOwnerInitialization, IAnyError | IZerospinErrorJson>>
+  >();
+
+  readonly #joinOwnerStartup = (
+    pending: IOwnerInitialization,
+    startup: Effect.Effect<
+      IOwnerInitialization,
+      IAnyError | IZerospinErrorJson,
+      unknown
+    >,
+  ) =>
+    Effect.gen({ self: this }, function* () {
+      const key = ownerStartupAttemptKey(pending);
+      let work = this.#ownerStartup.get(key);
+      if (!work) {
+        if (
+          !isEqual(
+            this.ctx.storage.kv.get(PENDING_OWNER_INITIALIZATION),
+            pending,
+          )
+        ) {
+          return yield* makeZerospinError('system-spec-not-accepted');
+        }
+        work = runWorkerPromise(Effect.exit(startup)).finally(() =>
+          this.#ownerStartup.delete(key),
+        );
+        this.#ownerStartup.set(key, work);
+        this.ctx.waitUntil(work);
+      }
+      const result = yield* Effect.promise(() => work);
+      return yield* result;
+    });
 
   // An alarm and the deployment RPC can observe the same pending catalog.
   // Join only that attempt so a stalled predecessor never blocks its replacement.
@@ -489,6 +537,7 @@ export class SystemRepo extends SystemRepoBase {
         recoveryRegistry: this.recoveryRegistry,
         ...(system ? { system } : {}),
         attempt,
+        joinOwnerStartup: this.#joinOwnerStartup,
       }),
     ).finally(() => this.#hostedReadiness.delete(key));
     this.#hostedReadiness.set(key, readiness);
@@ -556,6 +605,7 @@ export class SystemRepo extends SystemRepoBase {
         Effect.andThen(
           initialize({
             explicitRetry: expectedVersionId === undefined,
+            joinOwnerStartup: this.#joinOwnerStartup,
             systemId: this.key.systemId,
             db: this.db,
             kv: this.ctx.storage.kv,
