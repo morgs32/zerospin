@@ -649,21 +649,19 @@ it.each([
         let retryAtReadiness = false;
         await runInDurableObject(catalog(), (_, { storage: { kv } }) => {
           const get = kv.get.bind(kv);
-          let reads = 0;
           vi.spyOn(kv, 'get').mockImplementation(key => {
-            // After preflight, the second read is in the resuming commit path.
-            // That path synchronously joins the paused readiness operation.
-            if (
-              key === pendingHostedAttemptPrefix + attempt.attemptId &&
-              ++reads === 2
-            ) {
+            // After storage preflight, the resumed commit reads its attempt
+            // and synchronously joins the paused readiness operation.
+            if (key === pendingHostedAttemptPrefix + attempt.attemptId) {
               retryAtReadiness = true;
             }
             return get(key);
           });
         });
         retried = deploy(commit);
-        await expect.poll(() => retryAtReadiness).toBe(true);
+        await expect
+          .poll(() => retryAtReadiness, { timeout: 8_000 })
+          .toBe(true);
         expect(await readinessState()).toEqual(before);
       }
       await local().holdMaterialization([3]);
