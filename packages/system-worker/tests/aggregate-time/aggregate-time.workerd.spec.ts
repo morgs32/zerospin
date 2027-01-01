@@ -21,7 +21,7 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
-import type { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
+import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { decodeAggregateEvaluatedCommandRow } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
@@ -43,6 +43,10 @@ import { evaluationClock } from '../command-evaluation-clock/evaluationClock.ts'
 import { testIn } from '../workerdProject.ts';
 
 import { accountV2 } from './accountV2.ts';
+import {
+  type HostedHistoryTestRepo,
+  withFixtureHostedHistoryRoute,
+} from './hostedHistoryTestRepo.ts';
 import { codecCounts } from './observeCodecV1.ts';
 import { evaluation } from './observeTimeV2.ts';
 import config, { system } from './system.ts';
@@ -65,6 +69,11 @@ interface IAggregateTimeFixtureChain extends DurableObject {
     command: typeof DirectAggregateCommandSchema.Type,
   ): Promise<IAdmittedAggregateCommand['id']>;
   enrollAggregateTimeReleases(): Promise<void>;
+  setAggregateTimeHistoryEnrollment(
+    aggregateVersion: number,
+    predecessor: number,
+    through: number,
+  ): Promise<void>;
 }
 
 declare global {
@@ -74,7 +83,7 @@ declare global {
         selectAggregateTimeSpec(spec: ISystemSpec): Promise<void>;
       };
       AGGREGATE_TIME_V1_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
-      AGGREGATE_TIME_V7_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
+      AGGREGATE_TIME_V7_HISTORY: DurableObjectNamespace<HostedHistoryTestRepo>;
       AGGREGATE_TIME_RESTORE_REPO: Env['AGGREGATE_VERSION_REPO'];
       AGGREGATE_TIME_CHAIN: DurableObjectNamespace<IAggregateTimeFixtureChain>;
     }
@@ -1303,6 +1312,40 @@ testV2(
     expect(
       (await nested.getEvaluatedCommandPage({ afterIndex: branchIndex }))
         .result,
+    ).toEqual(suffixPage);
+
+    // Exercise hosted transport with fixture-provided enrollment. Reject a
+    // clipped range on each hop before allowing the real recursive read.
+    const source = env.AGGREGATE_TIME_CHAIN.getByName(chainName(aggregateId));
+    const readPage = AggregateVersionChain.prototype.getEvaluatedCommandPage;
+    using routedV2 = vi
+      .spyOn(AggregateVersionChain.prototype, 'getEvaluatedCommandPage')
+      .mockImplementation(function (this: AggregateVersionChain, page) {
+        if (this.key.aggregateId !== aggregateId)
+          return readPage.call(this, page);
+        return withFixtureHostedHistoryRoute(() => readPage.call(this, page));
+      });
+    const clipped = {
+      _tag: 'Failure',
+      failure: { code: 'aggregate-branch-history-page-out-of-range' },
+    };
+    await source.setAggregateTimeHistoryEnrollment(7, 2, branchIndex);
+    expect(
+      (await nested.readHostedHistoryPage({ afterIndex: branchIndex })).result,
+    ).toMatchObject(clipped);
+    await source.setAggregateTimeHistoryEnrollment(7, 2, branchIndex + 1);
+    await source.setAggregateTimeHistoryEnrollment(2, 1, branchIndex - 1);
+    expect(
+      (await nested.readHostedHistoryPage({ afterIndex: branchIndex - 1 }))
+        .result,
+    ).toMatchObject(clipped);
+    await source.setAggregateTimeHistoryEnrollment(2, 1, branchIndex);
+    expect(
+      (await nested.readHostedHistoryPage({ afterIndex: branchIndex - 1 }))
+        .result,
+    ).toEqual(inheritedPage);
+    expect(
+      (await nested.readHostedHistoryPage({ afterIndex: branchIndex })).result,
     ).toEqual(suffixPage);
   },
 );
