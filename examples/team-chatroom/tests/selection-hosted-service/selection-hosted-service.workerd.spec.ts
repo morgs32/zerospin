@@ -2071,3 +2071,258 @@ it('keeps delivering an exact Team selection after its first Users evaluator ret
       ],
     });
 }, 15_000);
+
+it('recovers expired Team deliveries and a lost Start reply at source zero', async () => {
+  await manualCatalogAlarm();
+  const systemId = getInstanceSystemId();
+  const source = { systemId, ...team };
+  const chain = Effect.runSync(
+    getServiceChain({ key: { systemId, ...users } }),
+  );
+  const publisher = await Effect.runPromise(
+    getAggregateVersionRepo({ key: source }),
+  );
+  const subscriptions = () => rows(publisher, 'subscriptions');
+  const assignments = () => rows(chain, 'selectionAssignments');
+  const initial = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+  expect(
+    await deploy({
+      action: 'begin',
+      ...initial,
+      spec: baseline,
+      modules: incumbentPins.map(({ release, buildSha256 }) => ({
+        release,
+        buildSha256,
+      })),
+      expectedServingOrder: 0,
+      expectedCatalogOrder: 0,
+    }),
+  ).toMatchObject({ status: 'ready' });
+  expect(
+    (
+      await catalog().registerAggregate({
+        aggregateName: team.aggregateName,
+        aggregateId: team.aggregateId,
+      })
+    ).result._tag,
+  ).toBe('Success');
+
+  const keepReceiving = await runInDurableObject(
+    chain,
+    (_, state) => (work: Promise<unknown>) => state.waitUntil(work),
+  );
+  const resumeStart = Promise.withResolvers<void>();
+  const resumeEnd = Promise.withResolvers<void>();
+  const startAttempts: number[] = [];
+  const endAttempts: number[] = [];
+  const admit = ServiceChain.prototype.admitAggregateSelection;
+  let lateStart: unknown;
+  let lateEnd: unknown;
+  let lostStart: unknown;
+  const retryLostStart = Promise.withResolvers<void>();
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitAggregateSelection',
+  ).mockImplementation(async function (this: ServiceChain, request) {
+    const input = request.inputs[0];
+    if (input?._tag === 'Initial' && input.previousEndCommandId === null) {
+      startAttempts.push(Date.now());
+      if (startAttempts.length === 1) {
+        const admission = resumeStart.promise.then(async () => {
+          const reply = await admit.call(this, request);
+          lateStart = reply.result;
+          return reply;
+        });
+        keepReceiving(admission);
+        return admission;
+      }
+      if (startAttempts.length === 2) {
+        lostStart = (await admit.call(this, request)).result;
+        await retryLostStart.promise;
+        throw new Error('Lost committed Start reply');
+      }
+    }
+    if (input?._tag === 'End') {
+      endAttempts.push(Date.now());
+      if (endAttempts.length === 1) {
+        const admission = resumeEnd.promise.then(async () => {
+          const reply = await admit.call(this, request);
+          lateEnd = reply.result;
+          return reply;
+        });
+        keepReceiving(admission);
+        return admission;
+      }
+    }
+    return admit.call(this, request);
+  });
+  try {
+    const commit = { action: 'commit', ...initial, pins: incumbentPins };
+    const startIssuedAt = Date.now();
+    const interrupted = deploy(commit).then(
+      value => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    await expect.poll(() => startAttempts.length).toBe(1);
+    expect(await assignments()).toEqual([]);
+    expect(await subscriptions()).toMatchObject([
+      { enrolledAt: 0, startCommandId: null },
+    ]);
+    // No caller retries enrollment while the actual sender timer runs.
+    await expect
+      .poll(() => lostStart, { timeout: 38_000 })
+      .toMatchObject({ _tag: 'Success' });
+    expect(startAttempts[1]! - startIssuedAt).toBeGreaterThanOrEqual(29_900);
+    expect(await interrupted).toMatchObject({
+      error: { code: 'selection-admission-timeout' },
+    });
+    const [start] = await assignments();
+    assert(start);
+    expect(start).toMatchObject({
+      inputTag: 'Initial',
+      sourceIndex: 0,
+      destinationIndex: 1,
+    });
+    expect(await subscriptions()).toMatchObject([
+      { startCommandId: null, acknowledgedCommandId: null },
+    ]);
+    retryLostStart.resolve();
+    await expect
+      .poll(subscriptions, { timeout: 8_000 })
+      .toMatchObject([
+        { startCommandId: start.id, acknowledgedCommandId: start.id },
+      ]);
+    expect(await assignments()).toEqual([start]);
+    expect(await deploy(commit)).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 1,
+    });
+
+    const stopIssuedAt = Date.now();
+    expect((await catalog().retireRelease(users)).result).toMatchObject({
+      _tag: 'Success',
+      success: { status: 'blocked' },
+    });
+    await expect.poll(() => endAttempts.length).toBe(1);
+    expect(await subscriptions()).toMatchObject([
+      { stopSourceIndex: 0, endCommandId: null },
+    ]);
+    expect(await assignments()).toEqual([start]);
+    // The real deadline frees the sender's in-flight slot while the original
+    // receiver remains suspended and no caller asks for a retry.
+    await expect.poll(subscriptions, { timeout: 38_000 }).toMatchObject([
+      {
+        stopSourceIndex: 0,
+        endCommandId: expect.stringMatching(/^cmd_users_/),
+      },
+    ]);
+    expect(endAttempts[1]! - stopIssuedAt).toBeGreaterThanOrEqual(29_900);
+    const [, end] = await assignments();
+    assert(end);
+    expect(end).toMatchObject({
+      inputTag: 'End',
+      sourceIndex: 0,
+      destinationIndex: 2,
+      predecessorCommandId: start.id,
+    });
+    await evictDurableObject(catalog());
+    expect(await runDurableObjectAlarm(catalog())).toBe(true);
+    expect((await catalog().retireRelease(users)).result).toMatchObject({
+      _tag: 'Success',
+      success: { status: 'retired' },
+    });
+    await acceptHostedSuccessor(candidate, pins);
+    const [, , fresh] = await assignments();
+    assert(fresh);
+    expect(fresh).toMatchObject({
+      inputTag: 'Initial',
+      sourceIndex: 0,
+      destinationIndex: 3,
+      predecessorCommandId: end.id,
+    });
+    expect(new Set([start.id, end.id, fresh.id]).size).toBe(3);
+    const active = (await subscriptions()).at(-1);
+    expect(active).toMatchObject({
+      serviceVersion: 2,
+      previousEndCommandId: end.id,
+      startCommandId: fresh.id,
+      endCommandId: null,
+    });
+
+    expect(lateStart).toBeUndefined();
+    expect(lateEnd).toBeUndefined();
+    resumeStart.resolve();
+    resumeEnd.resolve();
+    await expect
+      .poll(() => [lateStart, lateEnd, lostStart])
+      .toMatchObject(
+        [start, end, start].map(assignment => ({
+          _tag: 'Success',
+          success: [
+            {
+              id: assignment.id,
+              sourceIndex: 0,
+              destinationIndex: assignment.destinationIndex,
+            },
+          ],
+        })),
+      );
+    expect(await assignments()).toEqual([start, end, fresh]);
+    expect((await subscriptions()).at(-1)).toEqual(active);
+    await evictDurableObject(
+      env.HOSTED_SELECTION_TEAM_PUBLISHER.getByName(
+        Effect.runSync(aggregateVersionRepoNameUtils.makeName(source)),
+      ),
+    );
+    expect((await subscriptions()).at(-1)).toEqual(active);
+
+    const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
+    assert(zerospinSecretKey);
+    const gateway = new GatewayApi(
+      Layer.succeed(GatewayRequest, { signal: undefined }),
+    );
+    const api = await gateway.getSystemApi({ zerospinSecretKey });
+    const current = await gateway.getServiceApi({
+      ...successor,
+      zerospinSecretKey,
+    });
+    expect(await current.memberships!('all')).toEqual({
+      _tag: 'Success',
+      success: [],
+    });
+    const command = Effect.runSync(
+      prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
+        aggregateId: team.aggregateId,
+        contractName: 'addMembers',
+        payload: { suffix: 'after-expiry' },
+      }),
+    );
+    expect(
+      (
+        await api.executeSystemAggregateCommand({
+          args: [{ command }],
+          traceContext: null,
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    await expect
+      .poll(() => current.memberships!('all'))
+      .toMatchObject({
+        _tag: 'Success',
+        success: ['alice', 'bob'].map(userId => ({
+          aggregateId: team.aggregateId,
+          resource: { id: `mem_${userId}after-expiry` },
+        })),
+      });
+    expect(await assignments()).toMatchObject([
+      start,
+      end,
+      fresh,
+      { inputTag: 'Delta', sourceIndex: 1, destinationIndex: 4 },
+    ]);
+  } finally {
+    resumeStart.resolve();
+    resumeEnd.resolve();
+    retryLostStart.resolve();
+  }
+}, 95_000);
