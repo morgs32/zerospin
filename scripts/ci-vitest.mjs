@@ -13,7 +13,6 @@ const tools = ['packages/cli', 'packages/sdk', 'packages/native'];
 
 export function vitestGroups() {
   const groups = {
-    cohort: [],
     service: globSync(services, { exclude: [actors] }),
     agents: globSync([agents, actors]),
     aggregate: globSync(aggregates),
@@ -32,7 +31,6 @@ export function vitestGroups() {
     ],
   };
   const filters = mapValues(groups, paths => paths.map(path => path + '/'));
-  filters.cohort = ["service-time","service-time-replay-clock","service-materialization","aggregate-history-fanout","aggregate-history-fanout-root","agent-node-service","agent-node-service-split","native-system-api-colocated","aggregate-adapter-failures-pinned"].flatMap(n=>["--project","workerd/"+n]);
   filters.runtime.push(...globSync(system + '/tests/*.spec.{ts,tsx,mjs}'));
   return filters;
 }
@@ -58,7 +56,7 @@ export function runVitestGroups(args) {
   let exitCode = 0;
   for (const name of selectVitestGroups(args, groups)) {
     console.log(`\nVitest · ${name}`);
-    const result = spawnSync('node', ['--import','./probe.mjs','node_modules/vitest/vitest.mjs','run', ...groups[name]], {
+    const result = spawnSync('vitest', ['run', ...groups[name]], {
       stdio: 'inherit',
     });
     if (result.error) throw result.error;

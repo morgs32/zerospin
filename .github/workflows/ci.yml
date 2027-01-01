@@ -4,7 +4,7 @@ on:
     inputs:
       groups:
         type: string
-        default: '["cohort"]'
+        default: '["remaining"]'
 permissions:
   contents: read
 jobs:
@@ -32,6 +32,9 @@ jobs:
           node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Attach probe to Vitest without changing the Nx command
+        run: |
+          sed -i "2i import '$GITHUB_WORKSPACE/probe.mjs'" node_modules/vitest/vitest.mjs
       - name: Baseline cold
         continue-on-error: true
         run: |
