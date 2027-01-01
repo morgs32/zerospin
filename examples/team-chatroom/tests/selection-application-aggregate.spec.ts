@@ -5,7 +5,10 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
-import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
+import {
+  getServiceSelectionBindings,
+  getServiceSelectionSubscriptions,
+} from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import {
   makeSystem,
@@ -124,7 +127,11 @@ function openAtCheckpoint(
 }
 
 function readMessages(db: Effect.Success<typeof open>) {
-  return db.select().from(messageV1.drizzleSchema).all();
+  return db
+    .select()
+    .from(messageV1.drizzleSchema)
+    .orderBy(messageV1.drizzleSchema.id)
+    .all();
 }
 
 function readProfiles(db: Effect.Success<typeof open>) {
@@ -826,6 +833,282 @@ describe('Organization profile history', () => {
         ).toMatchObject({
           rows: retained.rows,
           lastIndex: 45,
+        });
+        const addressV2 = { ...key, aggregateVersion: 2 };
+        const deniedPage = yield* readReplayPage(
+          chain,
+          { afterIndex: 44 },
+          key,
+        );
+        const deniedRow = deniedPage.rows[0]!.row;
+        for (const [db, release, receivingAddress] of [
+          [gap, rebuiltOrganizationV2, addressV2],
+          [rebuilt, rebuiltOrganizationV3, addressV3],
+          [restored, rebuiltOrganizationV3, addressV3],
+        ] as const) {
+          yield* materializeCommandTx(db, {
+            key: receivingAddress,
+            aggregateRelease: release,
+            mode: 'replay',
+            commitWithRecovery: identity,
+            row: deniedRow,
+            retainedCommand: null,
+          });
+        }
+
+        const [successorBinding] = getServiceSelectionBindings(
+          registered,
+          addressV3,
+        );
+        assert.isDefined(successorBinding);
+        let endCommandId: typeof start.id | undefined;
+        let gapCommandId: string | undefined;
+        let retainedGapSend: typeof deniedRow | undefined;
+        // The retained prefix stays contiguous while V2 handles ordinary
+        // application calls during retirement and before V3's first live send.
+        for (let index = 46; index <= 81; index++) {
+          if (index === 60) {
+            const ended = yield* admitServiceSelection({
+              ...admission,
+              delivery: {
+                source,
+                binding,
+                input: {
+                  _tag: 'End',
+                  sourceIndex: 5,
+                  startCommandId: start.id,
+                },
+              },
+            });
+            expect(ended.destinationIndex).toBe(60);
+            endCommandId = ended.id;
+          } else if (index === 80) {
+            assert.isDefined(endCommandId);
+            const fresh = yield* admitServiceSelection({
+              ...admission,
+              delivery: {
+                source,
+                binding: successorBinding,
+                input: {
+                  _tag: 'Initial',
+                  sourceIndex: 6,
+                  previousEndCommandId: endCommandId,
+                  changes: {
+                    upserted: [
+                      {
+                        modelName: 'profile',
+                        version: 1,
+                        id: 'pro_jo',
+                        username: '@jo-new',
+                        createdAt: new Date(10),
+                        updatedAt: new Date(30),
+                      },
+                    ],
+                    deleted: [],
+                  },
+                },
+              },
+            });
+            expect(fresh.destinationIndex).toBe(80);
+            expect(fresh.id).not.toBe(start.id);
+            expect(fresh.id).not.toBe(endCommandId);
+          } else {
+            const freshSend = index === 81;
+            const release = freshSend
+              ? rebuiltOrganizationV3
+              : rebuiltOrganizationV2;
+            const actor = release.actors.gapMember;
+            assert.isDefined(actor);
+            const db = freshSend ? rebuilt : gap;
+            const receivingAddress = freshSend ? addressV3 : addressV2;
+            const sendsMessage = index === 70 || freshSend;
+            const command = yield* admitDirectAggregateCommandTx(chain, {
+              key,
+              systemSpec: registered,
+              command: {
+                aggregateName: key.aggregateName,
+                aggregateId: key.aggregateId,
+                aggregateVersion: release.version,
+                origin: 'direct',
+                actorName: actor.name,
+                actorVersion: actor.version,
+                claims,
+                commandName: sendsMessage
+                  ? 'sendDuringGap'
+                  : 'refreshMembership',
+                contractVersion: freshSend ? 2 : 1,
+                payload: JSON.stringify(
+                  sendsMessage
+                    ? {
+                        messageId: freshSend ? 'msg_fresh' : 'msg_gap',
+                        senderUserId: 'jo',
+                        body: freshSend ? 'Fresh profile' : 'During the gap',
+                      }
+                    : {},
+                ),
+              },
+            });
+            expect(command.aggregateIndex).toBe(index);
+            const row = readAdmittedAggregateCommand(
+              chain
+                .select()
+                .from(commands)
+                .where(eq(commands.aggregateIndex, index))
+                .get()!,
+              key,
+            );
+            assert(row.origin === 'direct');
+            const evaluated = yield* materializeCommandTx(db, {
+              key: receivingAddress,
+              aggregateRelease: release,
+              mode: 'original',
+              commitWithRecovery: identity,
+              row: {
+                ...row,
+                actorAccess: yield* authorizeActor({
+                  ...policy,
+                  db,
+                  release,
+                  actor,
+                  facts: claims,
+                }),
+              },
+            });
+            assert.isDefined(evaluated);
+            expect(evaluated).toMatchObject({
+              id: command.id,
+              actorAccess: { _tag: 'Authorized' },
+              outcome: { _tag: 'Success' },
+            });
+            recordOriginalCommandOutcomeTx(chain, [index], [evaluated], key);
+            if (index === 70) {
+              gapCommandId = command.id;
+              expect(evaluated.operations).toHaveLength(1);
+              expect(readMessages(gap)).toEqual([
+                {
+                  id: 'msg_gap',
+                  senderUserId: 'jo',
+                  body: 'During the gap',
+                  createdAt: expect.anything(),
+                  updatedAt: expect.anything(),
+                },
+              ]);
+            }
+            if (freshSend) {
+              yield* materializeCommandTx(restored, {
+                key: addressV3,
+                aggregateRelease: rebuiltOrganizationV3,
+                mode: 'replay',
+                commitWithRecovery: identity,
+                row: (yield* readReplayPage(
+                  chain,
+                  { afterIndex: index - 1 },
+                  key,
+                )).rows[0]!.row,
+                retainedCommand: evaluated,
+              });
+              break;
+            }
+          }
+
+          const page = yield* readReplayPage(
+            chain,
+            { afterIndex: index - 1 },
+            key,
+          );
+          const entry = page.rows[0];
+          assert.isDefined(entry);
+          const { row } = entry;
+          if (row.origin === 'subscription' && index === 60) {
+            expect(row).toMatchObject({
+              commandName: 'endSubscription',
+              id: endCommandId,
+            });
+            yield* materializeCommandTx(gap, {
+              key: addressV2,
+              aggregateRelease: rebuiltOrganizationV2,
+              mode: 'replay',
+              commitWithRecovery: identity,
+              row,
+              retainedCommand: null,
+            });
+          }
+          const evaluated = yield* materializeCommandTx(rebuilt, {
+            key: addressV3,
+            aggregateRelease: rebuiltOrganizationV3,
+            mode: 'replay',
+            commitWithRecovery: identity,
+            row,
+            retainedCommand: null,
+          });
+          assert.isDefined(evaluated);
+          yield* materializeCommandTx(restored, {
+            key: addressV3,
+            aggregateRelease: rebuiltOrganizationV3,
+            mode: 'replay',
+            commitWithRecovery: identity,
+            row,
+            retainedCommand: evaluated,
+          });
+          expect(readMessages(rebuilt)).toEqual(messages);
+          expect(readMessages(restored)).toEqual(messages);
+          if (index === 59 || index === 60 || index === 70 || index === 80) {
+            const selected =
+              index === 59
+                ? [
+                    { id: 'pro_alice', username: '@alice' },
+                    { id: 'pro_jo', username: '@jo' },
+                  ]
+                : index === 80
+                  ? [{ id: 'pro_jo', username: '@jo-new' }]
+                  : [];
+            expect(readProfiles(rebuilt)).toMatchObject(selected);
+            expect(readProfiles(restored)).toMatchObject(selected);
+          }
+          if (index === 70) {
+            retainedGapSend = row;
+            expect(row).toMatchObject({
+              id: gapCommandId,
+              aggregateVersion: 2,
+              actorName: 'gapMember',
+              claims,
+              actorAccess: { _tag: 'Authorized' },
+              outcome: { _tag: 'Success' },
+            });
+            expect(evaluated).toMatchObject({
+              id: gapCommandId,
+              aggregateVersion: 2,
+              claims,
+              actorAccess: { _tag: 'Authorized' },
+              outcome: {
+                _tag: 'Failure',
+                failure: { code: 'username-required' },
+              },
+              operations: [],
+            });
+          }
+        }
+        for (const db of [rebuilt, restored]) {
+          expect(readMessages(db)).toEqual([
+            {
+              id: 'msg_fresh',
+              senderUserId: 'jo',
+              body: 'Fresh profile',
+              createdAt: expect.anything(),
+              updatedAt: expect.anything(),
+            },
+            ...messages,
+          ]);
+        }
+        const historyAfterRestart = yield* readReplayPage(
+          chain,
+          { afterIndex: 69 },
+          key,
+        );
+        assert.isDefined(retainedGapSend);
+        expect(historyAfterRestart.rows[0]).toEqual({
+          index: 70,
+          row: retainedGapSend,
         });
       }).pipe(
         Effect.provideService(AggregateVersionChains, {
