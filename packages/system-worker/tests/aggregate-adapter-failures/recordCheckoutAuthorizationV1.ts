@@ -3,6 +3,7 @@ import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation
 import * as Effect from 'effect/Effect';
 
 import { checkoutAuthorization } from './checkoutAuthorizationDefinitionV1.ts';
+import { PaymentProvider } from './paymentLayer.ts';
 import { payment } from './paymentV1.ts';
 
 export const recordCheckoutAuthorization = makeContinuation({
@@ -11,14 +12,15 @@ export const recordCheckoutAuthorization = makeContinuation({
   continues: checkoutAuthorization,
   models: {},
   operations: { create: payment.operations.create },
-  program: ({ commandId, payload, outcome, operations }) =>
-    outcome._tag === 'Success'
-      ? operations.create({
-          resourceId: payload.paymentId,
-          attributes: {
-            decision: `authorized ${outcome.success + 1}`,
-            commandId,
-          },
-        })
-      : Effect.void,
+  program: Effect.fn(function* ({ commandId, payload, outcome, operations }) {
+    if (outcome._tag === 'Failure') return;
+    const { releaseVersion } = yield* PaymentProvider;
+    return yield* operations.create({
+      resourceId: payload.paymentId,
+      attributes: {
+        decision: `authorized ${outcome.success} on checkout@${releaseVersion}`,
+        commandId,
+      },
+    });
+  }),
 });

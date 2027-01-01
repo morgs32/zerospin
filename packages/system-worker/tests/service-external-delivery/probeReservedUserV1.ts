@@ -1,16 +1,27 @@
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
+import type { IInferCommandPayload } from '@zerospin/core/models/types';
 import * as Effect from 'effect/Effect';
 
-import { requestExternalProbe } from './externalProbeControls.ts';
+import {
+  ExternalProbe,
+  requestExternalProbe,
+} from './externalProbeControls.ts';
 import { finishReservedProbeV1 } from './finishReservedProbeV1.ts';
 import { probeReservedUserDefinitionV1 } from './probeReservedUserDefinitionV1.ts';
 
 export const probeReservedUserV1 = makeExternalContract({
   definition: probeReservedUserDefinitionV1,
-  request: ({ payload }) =>
-    requestExternalProbe(1, {
+  request: Effect.fn(function* ({
+    payload,
+  }: {
+    payload: IInferCommandPayload<typeof probeReservedUserDefinitionV1.payload>;
+  }) {
+    const { version } = yield* ExternalProbe;
+    yield* requestExternalProbe(version, {
       reservationId: payload.reservationId,
       mode: 'success',
-    }).pipe(Effect.as(41)),
+    });
+    return 40 + version;
+  }),
   continuation: finishReservedProbeV1,
 });

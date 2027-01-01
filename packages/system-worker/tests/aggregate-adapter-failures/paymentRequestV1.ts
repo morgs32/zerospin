@@ -20,11 +20,11 @@ export const paymentRequestV1 = makeExternalContract({
       );
     }
     const { releaseVersion } = yield* PaymentProvider;
-    if (releaseVersion !== 2) {
-      yield* Effect.die(new Error('Expected the checkout@2 provider Layer'));
-    }
     yield* Effect.promise(() =>
-      env.PINNED_PROVIDER.put('provider/' + crypto.randomUUID(), ''),
+      env.PINNED_PROVIDER.put(
+        `provider/payment/${releaseVersion}/${payload.paymentId}/${crypto.randomUUID()}`,
+        '',
+      ),
     );
     if (payload.paymentId === 'pay_review') {
       return yield* makeZerospinError('payment-provider-unavailable');

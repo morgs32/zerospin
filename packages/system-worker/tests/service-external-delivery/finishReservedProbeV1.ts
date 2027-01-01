@@ -1,6 +1,8 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
+import * as Effect from 'effect/Effect';
 
+import { ExternalProbe } from './externalProbeControls.ts';
 import { probeReservedUserDefinitionV1 } from './probeReservedUserDefinitionV1.ts';
 import { reservationSettlementV1 } from './reservationSettlementV1.ts';
 
@@ -10,15 +12,17 @@ export const finishReservedProbeV1 = makeContinuation({
   continues: probeReservedUserDefinitionV1,
   models: {},
   operations: { create: reservationSettlementV1.operations.create },
-  program: ({ commandId, payload, outcome, operations }) =>
-    operations.create({
+  program: Effect.fn(function* ({ commandId, payload, outcome, operations }) {
+    const { version } = yield* ExternalProbe;
+    return yield* operations.create({
       resourceId: `rst_external_${payload.reservationId}`,
       attributes: {
         commandId,
         value:
           outcome._tag === 'Success'
-            ? String(outcome.success + 1)
+            ? `${outcome.success} on reservations@${version}`
             : outcome.failure.code,
       },
-    }),
+    });
+  }),
 });
