@@ -2534,6 +2534,11 @@ it('branches Acme through its evaluation at 79 and applies the next Users update
   });
 }, 60_000);
 
+/*
+ * 1. Establish the serving Organization and its original Users binding.
+ * 2. Hold acknowledgement of End and exercise the fenced Acme calls.
+ * 3. Retry initialization and verify the replacement stream resumes propagation.
+ */
 it.each([
   {
     schedule: 'later Users work',
@@ -2555,6 +2560,7 @@ it.each([
 ])(
   'fences Acme during a frozen Users stop and restores its profiles through one fresh start ($schedule)',
   async ({ publishAfterStop, nextSourceIndex, profileIds }) => {
+    // 1 — Establish the serving Organization and its original Users binding.
     await manualCatalogAlarm();
     const aggregateId = 'acme';
     const systemId = getInstanceSystemId();
@@ -2672,6 +2678,7 @@ it.each([
       ).result,
     ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
 
+    // 2 — Hold acknowledgement of End and exercise the fenced Acme calls.
     const originalAdmit = AggregateChain.prototype.admitServiceSelection;
     const keepReceiverWork = await runInDurableObject(
       chain,
@@ -2884,6 +2891,7 @@ it.each([
         )
         .toMatchObject({ outcome: 'activated', servingOrder: 2 });
 
+      // 3 — Retry initialization and verify the replacement stream resumes propagation.
       const next = (await assignments()).at(-1);
       assert(next);
       expect(next).toMatchObject({
@@ -3019,7 +3027,13 @@ it.each([
   30_000,
 );
 
+/*
+ * 1. Establish the original stream shared by both Organization releases.
+ * 2. Retire the original evaluator and apply another update through the successor.
+ * 3. Retire the final evaluator and verify the stream ends.
+ */
 it('continues the original Users stream after Organization@1 retires and ends it after Organization@2 retires', async () => {
+  // 1 — Establish the original stream shared by both Organization releases.
   const aggregateId = 'acme';
   const systemId = getInstanceSystemId();
   await acceptInitialHostedCatalog(
@@ -3046,6 +3060,7 @@ it('continues the original Users stream after Organization@1 retires and ends it
     destinationIndex: 1,
   });
 
+  // 2 — Retire the original evaluator and apply another update through the successor.
   expect((await catalog().retireRelease(organization)).result).toMatchObject({
     _tag: 'Success',
     success: { status: 'retired', release: organization },
@@ -3094,6 +3109,7 @@ it('continues the original Users stream after Organization@1 retires and ends it
   });
   expect(await rows(consumer, 'profile')).toHaveLength(2);
 
+  // 3 — Retire the final evaluator and verify the stream ends.
   await expect
     .poll(async () => (await catalog().retireRelease(successor)).result, {
       timeout: 10_000,
@@ -3124,7 +3140,13 @@ it('continues the original Users stream after Organization@1 retires and ends it
   ]);
 }, 20_000);
 
+/*
+ * 1. Install the receiver barriers for the Start and End deliveries.
+ * 2. Recover the original Start under its retained assignment.
+ * 3. Complete End recovery and verify the new Start at the unchanged position.
+ */
 it('recovers timed-out hosted Start and End requests at an unchanged Users position', async () => {
+  // 1 — Install the receiver barriers for the Start and End deliveries.
   await manualCatalogAlarm();
   const aggregateId = 'acme';
   const systemId = getInstanceSystemId();
@@ -3185,6 +3207,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
   });
   const assignments = () => rows(chain, 'selectionAssignments');
   try {
+    // 2 — Recover the original Start under its retained assignment.
     const initial = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
     expect(
       await deploy({
@@ -3260,6 +3283,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
       )
       .toMatchObject({ outcome: 'activated', servingOrder: 1 });
 
+    // 3 — Complete End recovery and verify the new Start at the unchanged position.
     const endRequestedAt = Date.now();
     expect((await catalog().retireRelease(organization)).result).toMatchObject({
       _tag: 'Success',
@@ -3383,7 +3407,13 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
   }
 }, 125_000);
 
+/*
+ * 1. Prepare Beacon first use on a binding shared with the incumbent.
+ * 2. Interrupt the captured first use and retire its earliest evaluator.
+ * 3. Retry with the successor and then apply the later subscription update.
+ */
 it('preserves the Beacon first-use bound when its earliest sharing evaluator retires', async () => {
+  // 1 — Prepare Beacon first use on a binding shared with the incumbent.
   await manualCatalogAlarm();
   await acceptInitialHostedCatalog(
     baseline,
@@ -3484,6 +3514,7 @@ it('preserves the Beacon first-use bound when its earliest sharing evaluator ret
     }),
   );
   try {
+    // 2 — Interrupt the captured first use and retire its earliest evaluator.
     expect((await api.executeAggregateQuery(request)).result).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'zerospin-deployment-system-repo-unavailable' },
@@ -3545,6 +3576,7 @@ it('preserves the Beacon first-use bound when its earliest sharing evaluator ret
     assert(later);
     expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
 
+    // 3 — Retry with the successor and then apply the later subscription update.
     const retried = (await api.executeAggregateQuery(request)).result;
     expect(captures).toEqual([captures[0], { ...captures[0], version: 2 }]);
     assert(retried._tag === 'Success');
@@ -3585,5 +3617,72 @@ it('preserves the Beacon first-use bound when its earliest sharing evaluator ret
     ]);
   } finally {
     Reflect.set(env, bindingName, owner);
+  }
+}, 20_000);
+
+/*
+ * 1. Hold Acme's real enrollment reply before SystemRepo checkpoints it.
+ * 2. Enter public initialization while the hosted commit waits.
+ * 3. Complete both callers with one enrollment.
+ */
+it('joins public initialization to the hosted owner startup for Acme', async () => {
+  await manualCatalogAlarm();
+  await acceptInitialHostedCatalog(
+    baseline,
+    incumbentPins,
+    organization.aggregateName,
+    ['acme'],
+  );
+  const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
+  assert(zerospinSecretKey);
+  const api = await new GatewayApi(
+    Layer.succeed(GatewayRequest, { signal: undefined }),
+  ).getSystemApi({ zerospinSecretKey });
+
+  // 1 — Count invocations before the real reply can be interrupted.
+  const hold = Promise.withResolvers<void>();
+  let enrollments = 0;
+  let held = false;
+  const enroll = AggregateChain.prototype.enrollAggregateReleases;
+  vi.spyOn(
+    AggregateChain.prototype,
+    'enrollAggregateReleases',
+  ).mockImplementation(async function (this: AggregateChain) {
+    if (this.key.aggregateId !== 'acme') return enroll.call(this);
+    enrollments++;
+    const result = await enroll.call(this);
+    held = true;
+    await hold.promise;
+    return result;
+  });
+  const commit = acceptHostedSuccessor(candidate, pins);
+  try {
+    await expect.poll(() => held).toBe(true);
+
+    // 2 — Observe the public request reaching its durable retry preparation.
+    let retryPrepared = false;
+    await runInDurableObject(catalog(), repo => {
+      const commit = repo.recoveryRegistry.commitWithRecovery;
+      vi.spyOn(repo.recoveryRegistry, 'commitWithRecovery').mockImplementation(
+        transaction =>
+          commit(transaction).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                retryPrepared = true;
+              }),
+            ),
+          ),
+      );
+    });
+    const joining = api.initialize({ args: [], traceContext: null });
+    await expect.poll(() => retryPrepared).toBe(true);
+
+    // 3 — The pending reply is sufficient for both real callers.
+    hold.resolve();
+    await commit;
+    expect((await joining).result).toMatchObject({ _tag: 'Success' });
+    expect(enrollments).toBe(1);
+  } finally {
+    hold.resolve();
   }
 }, 20_000);
