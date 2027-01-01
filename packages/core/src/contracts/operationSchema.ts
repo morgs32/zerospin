@@ -1,14 +1,16 @@
 import { makeShapeCodecs, type IShape } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { mapValues, sortBy } from 'es-toolkit';
 
 import type { IExecutionDeclarations } from '../declaration/executionContracts.ts';
+import type { IModelSpec } from '../models/types.ts';
 
 import {
   continuationRef,
   type ICommandDestination,
 } from './commandOperation.ts';
 import type { IContinuationReference } from './ContractOperationsSchema.ts';
+import { portableModelOperation } from './operationCodecs.ts';
 import type {
   IAnyOperationDefinition,
   ICommandOperationBinding,
@@ -59,7 +61,14 @@ function operationSortKey(definition: IAnyOperationDefinition) {
   if (definition.operationName === 'external') {
     return `${definition.family}:${definition.contractName}@${definition.contractVersion}:external`;
   }
-  return `model:${definition.model.modelName}@${definition.model.version}:${definition.operationName}`;
+  return modelOperationSortKey(definition.model, definition.operationName);
+}
+
+function modelOperationSortKey(
+  model: Pick<IModelSpec, 'modelName' | 'version'>,
+  operationName: string,
+) {
+  return `model:${model.modelName}@${model.version}:${operationName}`;
 }
 
 function operationIdentity(definition: IAnyOperationDefinition) {
@@ -112,6 +121,47 @@ export function deriveOperationsSchema(
   return Schema.Array(
     schemas.length === 0 ? Schema.Never : Schema.Union(schemas),
   );
+}
+
+export const subscriptionOperationNames = [
+  'create',
+  'delete',
+  'update',
+] as const;
+
+const encodedModelOperationBody = Schema.toEncoded(
+  Schema.fromJsonString(Schema.Unknown),
+);
+
+/** Recreate the encoded operation document from a subscription's verified models. */
+export function projectSubscriptionOperationsJsonSchema(
+  models: readonly IModelSpec[],
+) {
+  const operations = models.flatMap(model =>
+    subscriptionOperationNames.map(operationName => ({ model, operationName })),
+  );
+  const leaves = sortBy(operations, [
+    ({ model, operationName }) => modelOperationSortKey(model, operationName),
+  ]);
+  // The wire envelope describes a JSON string. The executable codec validates
+  // the parsed attributes and source timestamps when it handles that string.
+  return projectOperationsJsonSchema(
+    Schema.Array(
+      Schema.Union(
+        leaves.map(({ model, operationName }) =>
+          portableModelOperation(
+            model,
+            operationName,
+            encodedModelOperationBody,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+export function projectOperationsJsonSchema(schema: Schema.Top) {
+  return Schema.toJsonSchemaDocument(Schema.toEncoded(schema));
 }
 
 /** Project the wire fields, excluding identifiers attached to decoded JSON values. */

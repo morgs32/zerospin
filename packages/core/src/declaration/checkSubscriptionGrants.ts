@@ -5,6 +5,10 @@ import { isEqual } from 'es-toolkit';
 import { checkSubscriptionPublishers } from '../actor/isSubscriptionActor.ts';
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import {
+  projectSubscriptionOperationsJsonSchema,
+  subscriptionOperationNames,
+} from '../contracts/operationSchema.ts';
 import { normalizeReadField } from '../contracts/readProjection.ts';
 import { checkOwnedReferences } from '../models/checkOwnedReferences.ts';
 import {
@@ -83,6 +87,7 @@ export function checkSubscriptionGrants(
     ) {
       return `Subscription ${actorName} requires its exact model operations`;
     }
+    const subscriptionModels: IModelSpec[] = [];
     for (const name of projectedModels) {
       const version = release.models[name];
       const model = version === undefined ? undefined : models[name]?.[version];
@@ -119,11 +124,12 @@ export function checkSubscriptionGrants(
             )
             .map(operation => operation.operationName)
             .sort(),
-          ['create', 'delete', 'update'],
+          subscriptionOperationNames,
         )
       ) {
         return `Subscription ${actorName} requires its exact model operations`;
       }
+      subscriptionModels.push(model);
       subscribedTables.add(table);
       writers.set(name, actorName);
     }
@@ -149,6 +155,16 @@ export function checkSubscriptionGrants(
       ) {
         return `Subscription ${actorName} private contracts must use its exact models and operations`;
       }
+    }
+    // Equal documents can still describe the wrong models. Verify the expected
+    // projection before the portable declaration becomes an immutable release fact.
+    if (
+      !isEqual(
+        contract.operationsJsonSchema,
+        projectSubscriptionOperationsJsonSchema(subscriptionModels),
+      )
+    ) {
+      return `Subscription ${actorName} requires its exact operation schema`;
     }
   }
   for (const name of Object.keys(release.models)) {

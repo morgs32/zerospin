@@ -222,6 +222,45 @@ describe('Whole Actor subscriptions', () => {
     );
   });
 
+  it('refuses a different model’s operation schema even when all private contracts agree', () => {
+    const system = server.makeSystem({
+      name: 'chatroom',
+      aggregates: {
+        organization: { releases: { 3: subscribedOrganizationV3 } },
+      },
+      services: { users: { releases: { 1: subscribedUsersV1 } } },
+    });
+    const spec = structuredClone(server.makeSystemSpec({ system }));
+    const decode = Schema.decodeUnknownSync(SystemSpecSchema, {
+      onExcessProperty: 'error',
+    });
+    const { contracts } =
+      spec.aggregates.organization!.releases[3]!.subscriptions!
+        .memberProfilePublisher!;
+    const original = Schema.decodeUnknownSync(Schema.JsonObject)(
+      contracts.startSubscription.operationsJsonSchema,
+    );
+    Object.assign(contracts.endSubscription, {
+      operationsJsonSchema: Object.fromEntries(
+        Object.entries(original).reverse(),
+      ),
+    });
+    expect(() => decode(spec)).not.toThrow();
+
+    const { operationsJsonSchema } =
+      spec.services.users!.releases[1]!.subscriptions!.directoryPublisher!
+        .contracts.startSubscription;
+    expect(operationsJsonSchema).not.toEqual(
+      contracts.startSubscription.operationsJsonSchema,
+    );
+    for (const contract of Object.values(contracts)) {
+      Object.assign(contract, { operationsJsonSchema });
+    }
+    expect(() => decode(spec)).toThrow(
+      'Subscription memberProfilePublisher requires its exact operation schema',
+    );
+  });
+
   it('checks the exposed fields even when all private contracts agree', () => {
     const isolated = structuredClone(makeReleaseSpec(subscribedOrganizationV3));
     assert('aggregate' in isolated);

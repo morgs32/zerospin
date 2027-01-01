@@ -113,7 +113,11 @@ const badge = makeModel({
 const note = makeModel({
   definition: defineModel({ name: 'note', abbreviation: 'nte' }),
   version: 1,
-  attributes: { label: primitives.text() },
+  attributes: {
+    content: primitives.json({
+      schema: Schema.Struct({ text: Schema.String }),
+    }),
+  },
   indexes: [],
 });
 const exposedModels = { profile, badge };
@@ -188,7 +192,7 @@ const memo = {
   id: 'nte_memo',
   modelName: 'note',
   version: 1,
-  label: 'Memo',
+  content: '{"text":"Memo"}',
   createdAt,
   updatedAt,
 };
@@ -206,8 +210,9 @@ const apply = makeTx('applySubscriptionOperations')(function* (
   operations: readonly IContractOutput[],
 ) {
   for (const operation of operations) {
-    if (!isModelOperation(operation))
+    if (!isModelOperation(operation)) {
       throw new Error('Expected only model operations');
+    }
     yield* applyOperationTx({ tx, operation, appliedAt });
   }
 });
@@ -488,7 +493,7 @@ describe('private subscription contracts', () => {
         { id: 'bdg_gold', label: 'Gold' },
       ]);
       expect(yield* readDb.findMany(note)).toMatchObject([
-        { id: 'nte_memo', label: 'Memo' },
+        { id: 'nte_memo', content: { text: 'Memo' } },
       ]);
 
       const empty = yield* prepareAggregateInvocation({
@@ -813,8 +818,9 @@ describe('subscription refusals', () => {
           sourceIndex: 4,
           payload: { subscription: 'profiles', rows: [alice] },
         });
-        if (command.commandName !== 'startSubscription')
+        if (command.commandName !== 'startSubscription') {
           throw new Error('Expected start command');
+        }
         const prepared = yield* prepareAggregateInvocation({
           contract: contracts.startSubscription,
           command,

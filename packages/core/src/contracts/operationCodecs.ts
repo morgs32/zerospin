@@ -107,12 +107,12 @@ function makeOperationCodecs(model: IModel, preserveSourceTime: boolean) {
   const moveInverse = Schema.fromJsonString(Schema.NullOr(moveInverseType));
   const resourceId = makeIdSchema(model);
   const stored = {
-    create: portableOperation(
+    create: portableModelOperation(
       model,
       'create',
       writeBody(storedFields(attributes.portableCompleteCodec)),
     ),
-    update: portableOperation(
+    update: portableModelOperation(
       model,
       'update',
       writeBody(storedFields(attributes.portablePatchCodec)),
@@ -205,8 +205,11 @@ function makeOperationCodecs(model: IModel, preserveSourceTime: boolean) {
   };
 }
 
-function portableOperation<const N extends string, S extends Schema.Top>(
-  model: IModel,
+export function portableModelOperation<
+  const N extends string,
+  S extends Schema.Top,
+>(
+  model: Pick<IModel, 'modelName' | 'version' | 'abbreviation'>,
   operationName: N,
   body: S,
 ) {
@@ -250,7 +253,7 @@ function makeCompleteOperationCodec(
           ),
         ),
   );
-  const portable = portableOperation(model, operationName, body);
+  const portable = portableModelOperation(model, operationName, body);
   const codec = portable.pipe(
     Schema.decodeTo(
       ownedDomain,
