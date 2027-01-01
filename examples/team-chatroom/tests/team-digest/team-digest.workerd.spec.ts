@@ -17,6 +17,7 @@ import { SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
+import * as Schema from 'effect/Schema';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Inspect and pause Chain admission in the real system Worker. */
@@ -486,11 +487,15 @@ it('uses the successor deadline and payload when the incumbent offer did not com
   for (const field of ['actorName', 'sessionId', 'nodeId', 'pushIndex']) {
     expect(admitted).not.toHaveProperty(field);
   }
-  const admissions = await rpc(
-    chain.getRepoTableRows({ tableName: 'scheduledCommandAdmissions' }),
+  const { rows } = Schema.decodeUnknownSync(
+    Schema.Struct({ rows: Schema.Array(Schema.Unknown) }),
+  )(
+    await rpc(
+      chain.getRepoTableRows({ tableName: 'scheduledCommandAdmissions' }),
+    ),
   );
   expect(
-    admissions.rows.filter(
+    rows.filter(
       row =>
         typeof row === 'object' &&
         row !== null &&

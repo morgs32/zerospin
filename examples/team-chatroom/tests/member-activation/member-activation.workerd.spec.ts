@@ -6,7 +6,7 @@ import type { AggregateActorVersionRepo } from '@zerospin/system-worker/Aggregat
 import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
 import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { evictDurableObject, SELF } from 'cloudflare:test';
+import { evictDurableObject, runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -215,6 +215,14 @@ it('activates one ordered Member feed before the first Session and resumes after
       ]),
     },
   });
+  const readColdSnapshot = (authorizedSession: typeof session) =>
+    vi.waitUntil(async () => {
+      const { result } = await authorizedSession.getSnapshot(snapshotRequest);
+      if (result._tag === 'Success') return result.success;
+      if (result.failure.code !== 'actor-initializing') {
+        expect.fail(JSON.stringify(result));
+      }
+    }, 8000);
   const decode = Schema.decodeUnknownSync(
     Schema.fromJsonString(AggregateSocketServerMessageSchema),
   );
@@ -477,11 +485,10 @@ it('activates one ordered Member feed before the first Session and resumes after
     teamV3.version,
     teamV3.actors.member.version,
   );
-  const rebuilt = (await branchSession.getSnapshot(snapshotRequest)).result;
-  if (rebuilt._tag !== 'Success') expect.fail(JSON.stringify(rebuilt));
-  expect(rebuilt.success.aggregateIndex).toBe(10);
+  const rebuilt = await readColdSnapshot(branchSession);
+  expect(rebuilt.aggregateIndex).toBe(10);
   expect(
-    rebuilt.success.resources.filter(row => row.modelName === 'memberActivity'),
+    rebuilt.resources.filter(row => row.modelName === 'memberActivity'),
   ).toEqual(liveActivity);
   const branchKey = {
     ...key,
@@ -512,10 +519,9 @@ it('activates one ordered Member feed before the first Session and resumes after
     (await Effect.runPromise(branch.setTeamAdmin({ userId, admin: false })))
       ._tag,
   ).toBe('Success');
-  const settled = (await branchSession.getSnapshot(snapshotRequest)).result;
-  if (settled._tag !== 'Success') expect.fail(JSON.stringify(settled));
-  expect(settled.success.aggregateIndex).toBe(12);
-  expect(settled.success.resources).toEqual(rebuilt.success.resources);
+  const settled = await readColdSnapshot(branchSession);
+  expect(settled.aggregateIndex).toBe(12);
+  expect(settled.resources).toEqual(rebuilt.resources);
   const changes = await readRows(branchActor, 'resourceChangeIndex');
   expect(changes).not.toContainEqual(
     expect.objectContaining({ lastIndex: 12 }),
@@ -541,7 +547,7 @@ it('activates one ordered Member feed before the first Session and resumes after
   expect(await readRows(branchActor, 'materializationHead')).toMatchObject([
     {
       aggregateIndex: 12,
-      dispositionChainHash: settled.success.dispositionChainHash,
+      dispositionChainHash: settled.dispositionChainHash,
     },
   ]);
   branchSocket.socket.close();
@@ -551,9 +557,8 @@ it('activates one ordered Member feed before the first Session and resumes after
     teamV1.version,
     teamV1.actors.member.version,
   );
-  const omitted = (await originalSession.getSnapshot(snapshotRequest)).result;
-  if (omitted._tag !== 'Success') expect.fail(JSON.stringify(omitted));
-  expect(omitted.success.resources).not.toContainEqual(
+  const omitted = await readColdSnapshot(originalSession);
+  expect(omitted.resources).not.toContainEqual(
     expect.objectContaining({ modelName: 'memberActivity' }),
   );
 
@@ -671,10 +676,11 @@ it('activates one ordered Member feed before the first Session and resumes after
   // Exercise original execution with the captured payload after a newer
   // message. The separate digest fixture exercises alarm-driven admission.
   const digestPositions = new Map<string, number>();
-  const nodeProducers = await chain.getRepoTableRows({
-    tableName: 'nodeProducers',
-  });
-  expect(nodeProducers.result._tag).toBe('Success');
+  const readNodeProducers = () =>
+    runInDurableObject(chain, ({ db, schema }) =>
+      db.select().from(schema.nodeProducers).all(),
+    );
+  const nodeProducers = await readNodeProducers();
   for (const [offer, hook] of [
     [ownerOffer, 'owner'],
     [memberOffer, 'actor:member'],
@@ -736,9 +742,7 @@ it('activates one ordered Member feed before the first Session and resumes after
       { origin: 'scheduled', outcome: { _tag: 'Success' } },
       { origin: 'scheduled', outcome: { _tag: 'Success' } },
     ]);
-  expect(
-    (await chain.getRepoTableRows({ tableName: 'nodeProducers' })).result,
-  ).toEqual(nodeProducers.result);
+  expect(await readNodeProducers()).toEqual(nodeProducers);
   const aliceSession = await openSession(
     teamV2.version,
     member.version,

@@ -670,7 +670,10 @@ it.each([1, 2] as const)(
       claims: memberClaims,
       serviceSessionLock: memberLock,
     };
-    const first = await openSocket(options);
+    const first = await openSocket({
+      ...options,
+      serviceSessionLock: { ...memberLock, models: {} },
+    });
     const second = await openSocket(options);
     for (const peer of [first, second]) {
       await expect
@@ -705,8 +708,46 @@ it.each([1, 2] as const)(
       runInDurableObject(memberRepo, (_, state) =>
         state.storage.kv.get('actor-demand/membership'),
       );
+    const connectionLocks = () =>
+      runInDurableObject(owningChain, ({ db, schema }) =>
+        db.select().from(schema.connectionLocks).all(),
+      );
+    const sessionDemand = () =>
+      runInDurableObject(memberRepo, (_, { storage }) => {
+        const prefix = 'actor-demand/session/';
+        return Array.from(storage.kv.list({ prefix }), ([entry]) =>
+          entry.slice(prefix.length),
+        ).sort();
+      });
+    const locks = await connectionLocks();
+    expect(locks).toHaveLength(2);
+    expect(locks).toEqual(
+      expect.arrayContaining(
+        [[], ['reservation']].map(modelNames =>
+          expect.objectContaining({
+            connectionId: expect.any(String),
+            ownerVersion: serviceVersion,
+            actorVersion: actor.version,
+            modelNames: JSON.stringify(modelNames),
+            contractVersions: '{}',
+          }),
+        ),
+      ),
+    );
+    const fullLock = locks.find(lock => lock.modelNames === '["reservation"]');
+    if (!fullLock) expect.fail('Expected the reservation Session lock');
+    if (serviceVersion === 1) {
+      expect(await sessionDemand()).toEqual(
+        locks.map(lock => lock.connectionId).sort(),
+      );
+    }
+
     await evictDurableObject(owningChain, { webSockets: 'hibernate' });
     first.socket.close();
+    await expect.poll(connectionLocks, { timeout: 5000 }).toEqual([fullLock]);
+    if (serviceVersion === 1) {
+      expect(await sessionDemand()).toEqual([fullLock.connectionId]);
+    }
 
     const granted = await source.executeDirectCommand({
       command: {
@@ -789,20 +830,9 @@ it.each([1, 2] as const)(
     expect(await subscriptions()).toBe(1);
     second.socket.close();
     await expect.poll(subscriptions, { timeout: 5000 }).toBe(0);
+    await expect.poll(connectionLocks, { timeout: 5000 }).toEqual([]);
     if (serviceVersion === 1) {
-      const readDemand = () =>
-        runInDurableObject(memberRepo, (_, state) =>
-          state.storage.kv.get<{ revision: number; wanted: boolean }>(
-            'actor-demand/session-presence',
-          ),
-        );
-      const settled = await readDemand();
-      expect(settled).toMatchObject({ wanted: false });
-      expect(
-        (await memberRepo.setSessionPresence(settled!.revision - 1, true))
-          .result._tag,
-      ).toBe('Success');
-      expect(await readDemand()).toEqual(settled);
+      expect(await sessionDemand()).toEqual([]);
     }
   },
 );

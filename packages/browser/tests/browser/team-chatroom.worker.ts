@@ -1,4 +1,5 @@
 import { makeSharedWorker } from '@zerospin/browser/makeSharedWorker';
+import type { AggregateResourcePageSchema } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 
 import { memberTeamSession } from '../../../system-worker/tests/team-chatroom-identity/memberTeamSession.ts';
 import { moderatorTeamSession } from '../../../system-worker/tests/team-chatroom-identity/moderatorTeamSession.ts';
@@ -25,6 +26,8 @@ const pushes: unknown[] = [];
 let expired = 0;
 let dropNextPatch = false;
 let interruptRecovery = false;
+let holdResourceContinuation = false;
+let sendResourceContinuation: (() => void) | undefined;
 let disconnect: (() => void) | undefined;
 function goOffline() {
   Object.defineProperty(navigator, 'onLine', {
@@ -44,8 +47,19 @@ globalThis.WebSocket = class extends WebSocket {
       if (typeof event.data !== 'string') return;
       const frame = JSON.parse(event.data);
       if (frame.type === 'resourcePage') {
-        const { cursor, checkpoint, rows } = frame.page;
-        pages.push({ cursor, checkpoint, rowCount: rows.length });
+        const {
+          cursor,
+          checkpoint,
+          rows,
+        }: typeof AggregateResourcePageSchema.Encoded = frame.page;
+        pages.push({
+          cursor,
+          checkpoint,
+          rowCount: rows.length,
+          stagedRecoveryMember: rows.find(
+            row => row.resourceId === 'mem_user_recovery_102',
+          ),
+        });
       }
       if (frame.type === 'pushResolutions') outcomes.push(frame);
       if (frame.type !== 'livePatch') return;
@@ -77,8 +91,15 @@ globalThis.WebSocket = class extends WebSocket {
       this.url.includes('/ws-aggregate-session-commands')
     ) {
       const frame = JSON.parse(data);
-      if (frame.type === 'readResourceChanges')
+      if (frame.type === 'readResourceChanges') {
         resourceRequests.push(frame.request);
+        if (holdResourceContinuation && frame.request.cursor) {
+          holdResourceContinuation = false;
+          sendResourceContinuation = () => super.send(data);
+          channel.postMessage('resource-continuation-held');
+          return;
+        }
+      }
       if (frame.type === 'readPushResolutions') outcomeRequests.push(frame);
       if (interruptRecovery && frame.type === 'readResourceChanges') {
         interruptRecovery = false;
@@ -116,6 +137,13 @@ channel.onmessage = ({ data }) => {
     disconnectAfterDrop = data === 'disconnect-after-drop';
     interruptRecovery = data === 'interrupt-next-recovery';
     channel.postMessage('drop-next-patch-armed');
+  } else if (data === 'hold-resource-continuation') {
+    holdResourceContinuation = true;
+    channel.postMessage('resource-hold-armed');
+  } else if (data === 'release-resource-continuation') {
+    const send = sendResourceContinuation;
+    sendResourceContinuation = undefined;
+    send?.();
   } else if (data === 'offline') {
     goOffline();
   } else if (data === 'online') {

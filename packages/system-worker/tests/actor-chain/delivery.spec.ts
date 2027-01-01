@@ -13,7 +13,7 @@ import type {
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
 import { ServiceActorStorage } from '../../src/ServiceActorChain/ServiceActorStorage.js';
 import { toServiceActorRow } from '../../src/ServiceActorExposedArchive/serviceActorArchive.js';
-import type { IServiceExposedPublication } from '../../src/serviceProjection/serviceExposedPublication.js';
+import type { IServiceExposedPublication } from '../../src/serviceProjection/serviceProjectionDbConfig.js';
 
 const identity = { id: 'alice' };
 const key = {

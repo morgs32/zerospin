@@ -113,10 +113,12 @@ See [staging through execution](/handbook/sessions-and-synchronization#know-what
 | `nodeState.outcomeIndex`                                      | Contiguous producer prefix with matching retained finals                   |
 | `aggregateIndex` or `serviceIndex` and `dispositionChainHash` | Installed selected-resource checkpoint                                     |
 
-A matching final position can resolve an original even when no selected rows
-changed. A null `failure` alone proves neither resolution nor execution success.
-The selected command carries `failure: PublicFailure | null`. Private refusal
-disclosure requires the originating Actor identity, Node and Session binding.
+A private result can resolve an original even when no selected rows changed.
+Aggregate resource pages and live ranges carry checkpoint progress. The
+originating Node receives its own complete original outcomes separately.
+In Service selected delivery, a command can carry `failure: PublicFailure | null`.
+A null failure alone proves neither resolution nor execution success. Private
+outcomes require the originating Actor identity, Node and Session binding.
 AggregateVersionChain or ServiceVersionChain retains each release's evaluated
 command with `outcome._tag`, `outcome.success` or `outcome.failure`, and
 `outcome.finalizedAt`.

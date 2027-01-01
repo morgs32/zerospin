@@ -15,11 +15,14 @@ import { waitForReplica } from '../aggregate-public.browser.ts';
 
 import * as worker from './team-chatroom.worker?sharedworker&url';
 
-export async function open(actor: 'member' | 'moderator') {
+export async function open(
+  actor: 'member' | 'moderator',
+  initialAssertion = 'bob-moderator',
+) {
   const member = actor === 'member';
   const userId = 'local-team';
   const { revision } = await selectConnectedUser(userId);
-  let assertion = 'bob-moderator';
+  let assertion = initialAssertion;
   const channel = new BroadcastChannel(
     member ? 'team-peer-network' : 'team-network',
   );
@@ -88,7 +91,23 @@ export async function open(actor: 'member' | 'moderator') {
       scheduleMarker,
     };
   };
+  function waitForMessage(message: string) {
+    return new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        channel.removeEventListener('message', listener);
+        reject(new Error('Team browser fixture did not receive ' + message));
+      }, 15_000);
+      const listener = (event: MessageEvent) => {
+        if (event.data !== message) return;
+        clearTimeout(timeout);
+        channel.removeEventListener('message', listener);
+        resolve();
+      };
+      channel.addEventListener('message', listener);
+    });
+  }
   let droppedPatch: Promise<void> | undefined;
+  let heldPage: Promise<void> | undefined;
   return {
     session,
     stageAggregateSessionCommand,
@@ -111,15 +130,6 @@ export async function open(actor: 'member' | 'moderator') {
       disconnect = false,
     } = {}) {
       if (member) throw new Error('Only the moderator can drop a test frame');
-      const waitForMessage = (message: string) =>
-        new Promise<void>(resolve => {
-          const listener = (event: MessageEvent) => {
-            if (event.data !== message) return;
-            channel.removeEventListener('message', listener);
-            resolve();
-          };
-          channel.addEventListener('message', listener);
-        });
       droppedPatch = waitForMessage('dropped-live-patch');
       const armed = waitForMessage('drop-next-patch-armed');
       channel.postMessage(
@@ -132,6 +142,19 @@ export async function open(actor: 'member' | 'moderator') {
       await armed;
     },
     waitForDroppedPatch: () => droppedPatch,
+    async holdResourceContinuation() {
+      heldPage = waitForMessage('resource-continuation-held');
+      const armed = waitForMessage('resource-hold-armed');
+      channel.postMessage('hold-resource-continuation');
+      await armed;
+    },
+    waitForHeldPage: () => heldPage,
+    releaseResourceContinuation() {
+      channel.postMessage('release-resource-continuation');
+    },
+    resumeNetwork() {
+      channel.postMessage('online');
+    },
     async renewAndResume() {
       assertion = 'bob-renewed';
       await pause(false);

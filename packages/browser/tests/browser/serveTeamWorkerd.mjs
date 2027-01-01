@@ -36,6 +36,7 @@ export async function serveTeamWorkerd() {
           });
         }
       },
+      removeFirstRecoveryMember: () => control('remove-first-recovery-member'),
       expire: () => control('expire'),
       history: () => control('history'),
       schedule: () => control('schedule'),

@@ -69,6 +69,20 @@ export class TeamBrowserWorker extends SystemWorker {
       }
       return Response.json(true);
     }
+    if (pathname === '/fixture/remove-first-recovery-member') {
+      const api = getNativeSystemApi(getInstanceSystemId());
+      const outcome = await Effect.runPromise(
+        api.executeSystemAggregateCommand(teamV2, {
+          aggregateId,
+          contractName: 'removeTeamMember',
+          payload: { userId: 'user_recovery_102' },
+        }),
+      );
+      if (outcome._tag === 'Failure') {
+        throw new Error('Team recovery membership removal failed');
+      }
+      return Response.json(true);
+    }
     if (pathname === '/fixture/expire') {
       // Cross the admission deadline while Chromium still considers the ticket valid.
       Effect.runSync(Clock.Clock).currentTimeMillisUnsafe = () =>
