@@ -2,7 +2,7 @@ import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
-import type { Reporter } from 'vitest/node';
+import { experimental_getRunnerTask, type Reporter } from 'vitest/node';
 
 import { workerdProjects } from './vitest.workerd.config.mts';
 
@@ -21,7 +21,7 @@ export default defineConfig(props => {
       for (const spec of specs) console.log('DISCOVER',JSON.stringify([spec.project.name,relative(process.cwd(),spec.moduleId)]))
     },
     onTestModuleEnd(module) {
-      console.log('RESULT',JSON.stringify([module.project.name,relative(process.cwd(),module.moduleId),module.state(),module.collectFetchDuration,module.setupFetchDuration]))
+      console.log('RESULT',JSON.stringify([module.project.name,relative(process.cwd(),module.moduleId),module.state(),experimental_getRunnerTask(module).collectFetchDuration,experimental_getRunnerTask(module).setupFetchDuration]))
       for (const t of module.children.allTests()) console.log('CASE958',JSON.stringify([module.project.name,relative(process.cwd(),module.moduleId),t.fullName,t.result().state,t.diagnostic()?.duration]))
       if (module.state() !== 'passed' && module.state() !== 'failed') return;
       const pair = {
