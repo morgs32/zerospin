@@ -1905,7 +1905,7 @@ testPinnedReleases(
       ];
       if (repo === newer) {
         expected.push(
-          { id: 'rsv_pinned_success', expiresAt: 2 },
+          { id: 'rsv_pinned_success', expiresAt: 200 },
           { id: 'rsv_pinned_failure', expiresAt: 0 },
         );
       }
@@ -2043,7 +2043,7 @@ testPinnedReleases(
         {
           id: 'rst_external_rsv_withdrawn',
           commandId: externalChild.id,
-          value: '42',
+          value: '41 on reservations@1',
         },
       ];
       expect(await readSettlements(olderRepo)).toEqual(expectedRows);
@@ -2135,7 +2135,11 @@ testPinnedReleases(
           failure: { code: 'command-admission-grant-invalid' },
         });
       }
-      expect(await readSettlements(newerRepo)).toEqual(expectedRows);
+      const rebuiltRows = [
+        expectedRows[0],
+        { ...expectedRows[1], value: '41 on reservations@2' },
+      ];
+      expect(await readSettlements(newerRepo)).toEqual(rebuiltRows);
 
       // The V2 parent can still run with its V1 extension withdrawn.
       const freshParent = await chain.admitDirectCommand({
@@ -2163,7 +2167,7 @@ testPinnedReleases(
       ).toEqual({ ...success, success: null });
       expect(userAdmissions).toHaveBeenCalledTimes(1);
       expect(await readProviderCalls()).toEqual(providerCalls);
-      expect(await readSettlements(newerRepo)).toEqual(expectedRows);
+      expect(await readSettlements(newerRepo)).toEqual(rebuiltRows);
     } finally {
       selectPinnedSpec(current);
       await env.PINNED_PROVIDER.delete(blockedSource);
@@ -2289,7 +2293,12 @@ testPinnedBranch(
           `rst_command_${reservationId}`,
           'juniper:JUNIPER',
         ],
-        [1, 'finishReservedProbe', `rst_external_${reservationId}`, '42'],
+        [
+          1,
+          'finishReservedProbe',
+          `rst_external_${reservationId}`,
+          '41 on reservations@2',
+        ],
       ] as const) {
         const child = children.find(
           command =>

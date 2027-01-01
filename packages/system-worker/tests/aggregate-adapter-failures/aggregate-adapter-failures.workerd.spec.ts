@@ -344,17 +344,20 @@ testPinnedOwners(
         payload: child.payload,
         outcome: success,
       });
-    for (const repo of [older, newer]) {
+    for (const [repo, decision] of [
+      [older, 'declined on checkout@1'],
+      [newer, 'declined on checkout@2'],
+    ] as const) {
       expect(
         await readRows(repo, getTableName(payment.drizzleSchema)),
-      ).toMatchObject([
-        { id: paymentId, decision: 'declined', commandId: child.id },
-      ]);
+      ).toMatchObject([{ id: paymentId, decision, commandId: child.id }]);
       expect(await readRows(repo, 'materializationHead')).toMatchObject([
         { aggregateIndex: 2 },
       ]);
     }
-    expect(await providerCalls()).toHaveLength(1);
+    expect(await providerCalls()).toEqual([
+      expect.stringMatching(/^provider\/payment\/2\/pay_pinned\//),
+    ]);
     expect(await owners.readDestination(1)).toEqual(reservation);
     expect(await owners.readDestination(2)).toBeNull();
   },
@@ -468,25 +471,25 @@ async function expectFrozenCheckoutReplay(
         operations: [{ operationName: 'create' }],
       });
   }
-  const committedRows = [
-    {
-      id: 'pay_rsv_checkout',
-      decision: 'reserved for 60000',
-      commandId: reserved.id,
-    },
-    {
-      id: 'pay_authorization',
-      decision: 'authorized 41',
-      commandId: authorized.id,
-    },
-  ];
-  for (const repo of [older, newer]) {
+  for (const [repo, decision] of [
+    [older, 'authorized 40 on checkout@1'],
+    [newer, 'authorized 40 on checkout@2'],
+  ] as const) {
     const rows = await readRows(repo, getTableName(payment.drizzleSchema));
     expect(rows).toHaveLength(2);
     expect(rows).toEqual(
-      expect.arrayContaining(
-        committedRows.map(row => expect.objectContaining(row)),
-      ),
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'pay_rsv_checkout',
+          decision: 'reserved for 60000',
+          commandId: reserved.id,
+        }),
+        expect.objectContaining({
+          id: 'pay_authorization',
+          decision,
+          commandId: authorized.id,
+        }),
+      ]),
     );
     expect(await readRows(repo, 'materializationHead')).toMatchObject([
       { aggregateIndex: 3 },
@@ -554,7 +557,7 @@ testPinnedOwners(
     expect(await owners.readChain(4)).toBeNull();
     const calls = await providerCalls();
     expect(calls).toEqual([
-      expect.stringMatching(/^provider\/authorization\//),
+      expect.stringMatching(/^provider\/authorization\/1\//),
     ]);
     expect(await owners.readDestination(2)).toBeNull();
 
@@ -650,7 +653,7 @@ testPinnedRebuild(
         await readFrozenCheckoutContinuations(owners, parent);
       const calls = await providerCalls();
       expect(calls).toEqual([
-        expect.stringMatching(/^provider\/authorization\//),
+        expect.stringMatching(/^provider\/authorization\/1\//),
       ]);
       expect(reservationAdmissions).toHaveBeenCalledTimes(1);
       expect(await owners.readChain(4)).toBeNull();
@@ -782,16 +785,13 @@ testPinnedOwners(
         payload: child.payload,
         outcome: success,
       });
-    for (const repo of [older, newer]) {
+    for (const [repo, decision] of [
+      [older, 'external-request-failed on checkout@1'],
+      [newer, 'external-request-failed on checkout@2'],
+    ] as const) {
       expect(
         await readRows(repo, getTableName(payment.drizzleSchema)),
-      ).toMatchObject([
-        {
-          id: 'pay_review',
-          decision: 'external-request-failed',
-          commandId: child.id,
-        },
-      ]);
+      ).toMatchObject([{ id: 'pay_review', decision, commandId: child.id }]);
     }
     await expect
       .poll(() => readRows(chain, 'externalOperationOutbox'), recovery)
@@ -851,7 +851,9 @@ testPinnedOwners(
         .toMatchObject(finish);
     }
 
-    expect(await providerCalls()).toHaveLength(1);
+    expect(await providerCalls()).toEqual([
+      expect.stringMatching(/^provider\/payment\/2\/pay_review\//),
+    ]);
     await expect
       .poll(() => owners.readDestination(1), recovery)
       .toMatchObject({ commandName: 'createReservation', outcome: success });
