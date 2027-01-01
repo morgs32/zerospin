@@ -78,9 +78,9 @@ Seven runners each execute Vitest once per attempt. Run a group locally with
 | `service`   | System Worker `service-*` directories except `service-actor-*` |
 | `agents`    | System Worker `agent-*` and `service-actor-*` directories      |
 | `aggregate` | System Worker `aggregate-*` directories                        |
-| `runtime`   | Remaining System Worker tests, including Native API            |
+| `runtime`   | Remaining System Worker tests                                  |
 | `core`      | Core and Browser                                               |
-| `tools`     | CLI, SDK and Native                                            |
+| `tools`     | CLI, SDK, Native and System Worker `native-system-api`         |
 | `remaining` | Examples, scripts and all other packages                       |
 
 Nx can reuse the library builds. Only the head of a main push uses the
