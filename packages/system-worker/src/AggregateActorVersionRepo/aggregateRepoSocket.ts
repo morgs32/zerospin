@@ -11,6 +11,7 @@ import {
   AggregateSocketServerMessageSchema,
   type IAggregateSocketServerMessage,
 } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import {
   actorSocketAccessCodes,
   isActorSocketAccessReason,
@@ -33,7 +34,6 @@ import {
   requireSessionAccess,
 } from '../AggregateChain/requireSessionAccess.js';
 import { admitPush } from '../AggregateSessionApi/admitPush.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { resolveAggregatePushes } from '../AggregateVersionChain/resolveAggregatePushes.js';
 import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';

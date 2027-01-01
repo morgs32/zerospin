@@ -86,6 +86,7 @@ export type IDelivery<K, C> = {
   lock: ILock;
   sourceKey: K;
   history: IHistory<K, C>;
+  deliverOriginalHistory?: boolean;
   toRow: (command: C) => IActorRow;
   indexField: 'aggregateIndex' | 'serviceIndex';
   authorize: () => IOperation<unknown>;
@@ -96,6 +97,7 @@ export type IDelivery<K, C> = {
 export type ISocketOptions<K, C, P> = {
   db: IDb;
   history: IHistory<K, C>;
+  deliverOriginalHistory?: boolean;
   getConnection: Server['getConnection'];
   getConnections: Server['getConnections'];
   alarms: Pick<IRepoAlarms<never>, 'commitWithRecovery' | 'start' | 'attach'>;

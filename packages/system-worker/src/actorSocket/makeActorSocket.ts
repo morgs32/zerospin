@@ -118,6 +118,7 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
       connection,
       lock,
       history,
+      deliverOriginalHistory: options.deliverOriginalHistory !== false,
       sourceKey: key,
       indexField: options.indexField,
       toRow: options.toRow,
@@ -151,7 +152,8 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
     return (
       !head ||
       head.ownerIndex !== state.deliveredThrough ||
-      (state.historyDeliveredThrough !== null &&
+      (options.deliverOriginalHistory !== false &&
+        state.historyDeliveredThrough !== null &&
         state.historyDeliveredThrough !== history.readTip())
     );
   }
