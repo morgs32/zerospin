@@ -1248,7 +1248,7 @@ serviceTest(
     );
     const { sessionName, actorName, actorVersion } = serviceSessionLock;
     const valid = { sessionName, serviceSessionLock, claims };
-    const invalid = { ...claims, claims: { department: 42 } };
+    const invalid = { ...claims, identity: { userId: 42 } };
     const subject = {
       actorName,
       actorVersion,
@@ -1258,7 +1258,7 @@ serviceTest(
     const invalidSubjects = [
       ['empty Actor name', { actorName: '' }, 'session-access-subject-invalid'],
       [
-        'non-text department',
+        'non-text user identity',
         { claims: invalid },
         'authorization-claims-invalid',
       ],
@@ -1285,7 +1285,7 @@ serviceTest(
         'service-session-lock-unsupported',
       ],
       [
-        'non-text department',
+        'non-text user identity',
         { claims: invalid },
         'authorization-claims-invalid',
       ],

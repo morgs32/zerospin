@@ -262,7 +262,7 @@ describe('Service original execution', () => {
         expect(guardCalls).toEqual([
           {
             role: 'reader',
-            keys: ['access', 'claims', 'db', 'failures', 'identity', 'payload'],
+            keys: ['access', 'db', 'failures', 'identity', 'payload'],
           },
         ]);
         expect(refused).toMatchObject({

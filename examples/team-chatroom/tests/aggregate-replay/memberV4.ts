@@ -4,10 +4,10 @@ import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { authenticate } from './memberV1.ts';
-import { memberV2 } from './memberV2.ts';
-import { sendMessageV1 } from './sendMessageV1.ts';
-import { chatIdentity } from './sendMessageV2.ts';
+import { authenticate } from '../../../../packages/system-worker/tests/aggregate-adapter-failures/replay/memberV1.ts';
+import { memberV2 } from '../../../../packages/system-worker/tests/aggregate-adapter-failures/replay/memberV2.ts';
+import { sendMessageV1 } from '../../../../packages/system-worker/tests/aggregate-adapter-failures/replay/sendMessageV1.ts';
+import { chatIdentity } from '../../../../packages/system-worker/tests/aggregate-adapter-failures/replay/sendMessageV2.ts';
 
 export const memberV4 = upgradeActor({
   from: memberV2,
