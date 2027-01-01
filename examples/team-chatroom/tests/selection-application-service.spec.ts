@@ -26,15 +26,19 @@ import {
   upgradeService,
 } from '@zerospin/sdk/server';
 import { sql } from 'drizzle-orm';
+import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Fiber from 'effect/Fiber';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll, vi } from 'vitest';
 
-/* oxlint-disable eslint/no-restricted-imports -- Drive ServiceChain and ServiceVersionRepo with the Team release. */
 import { materializeCommandTx } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
 import { readPage } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readPage.ts';
+/* oxlint-disable eslint/no-restricted-imports -- Drive ServiceChain and ServiceVersionRepo with the Team release. */
+import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
+import { aggregateSelectionWhere } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionBindingColumns.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
 import {
@@ -111,6 +115,249 @@ const invitation = {
 
 describe('Users directory history', () => {
   it.effect(
+    'keeps exact retry assignments across a same-position end and restart',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openHarnessDb(serviceChainDbConfig);
+        const [binding] = getAggregateSelectionSubscriptions(
+          registered,
+          source,
+        );
+        assert.isDefined(binding);
+        const admission = { db, registered, key, commitWithRecovery: identity };
+        const delivery = { source, binding };
+        const initial = {
+          _tag: 'Initial',
+          sourceIndex: 5,
+          previousEndCommandId: null,
+          changes: { upserted: [member], deleted: [] },
+        } as const;
+        const releaseOriginals = yield* Deferred.make<void>();
+        const initialEntered = yield* Deferred.make<void>();
+        const delayedInitial = yield* Deferred.succeed(
+          initialEntered,
+          undefined,
+        ).pipe(
+          Effect.andThen(Deferred.await(releaseOriginals)),
+          Effect.andThen(
+            admitAggregateSelection({
+              ...admission,
+              delivery: { ...delivery, input: initial },
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(initialEntered);
+        // Drop the committed reply, then retry the original input.
+        yield* admitAggregateSelection({
+          ...admission,
+          delivery: { ...delivery, input: initial },
+        });
+        const first = yield* admitAggregateSelection({
+          ...admission,
+          delivery: { ...delivery, input: initial },
+        });
+        const end = {
+          _tag: 'End',
+          sourceIndex: 5,
+          startCommandId: first.id,
+        } as const;
+        const missingPredecessor = yield* Effect.exit(
+          admitAggregateSelection({
+            ...admission,
+            delivery: {
+              ...delivery,
+              input: { ...end, startCommandId: 'cmd_unrelated' },
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(missingPredecessor)).toMatchObject({
+          _tag: 'Some',
+          value: { code: 'selection-predecessor-mismatch' },
+        });
+        const endEntered = yield* Deferred.make<void>();
+        const delayedEnd = yield* Deferred.succeed(endEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseOriginals)),
+          Effect.andThen(
+            admitAggregateSelection({
+              ...admission,
+              delivery: { ...delivery, input: end },
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(endEntered);
+        yield* admitAggregateSelection({
+          ...admission,
+          delivery: { ...delivery, input: end },
+        });
+        const stopped = yield* admitAggregateSelection({
+          ...admission,
+          delivery: { ...delivery, input: end },
+        });
+        expect(
+          readSelectionAssignments({
+            db,
+            binding,
+            through: 5,
+            streamWhere: aggregateSelectionWhere,
+          }),
+        ).toEqual([]);
+        const staleStart = yield* Effect.exit(
+          admitAggregateSelection({
+            ...admission,
+            delivery: {
+              ...delivery,
+              input: { ...initial, previousEndCommandId: first.id },
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(staleStart)).toMatchObject({
+          _tag: 'Some',
+          value: { code: 'selection-predecessor-mismatch' },
+        });
+        const successor = { ...initial, previousEndCommandId: stopped.id };
+        const resumed = yield* admitAggregateSelection({
+          ...admission,
+          delivery: { ...delivery, input: successor },
+        });
+
+        expect(new Set([first.id, stopped.id, resumed.id]).size).toBe(3);
+        expect([
+          first.destinationIndex,
+          stopped.destinationIndex,
+          resumed.destinationIndex,
+        ]).toEqual([1, 2, 3]);
+        // Let both pre-admission requests run after the successor commits.
+        yield* Deferred.succeed(releaseOriginals, undefined);
+        expect(yield* Fiber.join(delayedInitial)).toEqual(first);
+        expect(yield* Fiber.join(delayedEnd)).toEqual(stopped);
+        expect(
+          yield* admitAggregateSelection({
+            ...admission,
+            delivery: { ...delivery, input: successor },
+          }),
+        ).toEqual(resumed);
+
+        const conflictingEnd = yield* Effect.exit(
+          admitAggregateSelection({
+            ...admission,
+            delivery: { ...delivery, input: { ...end, sourceIndex: 6 } },
+          }),
+        );
+        expect(conflictingEnd).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ error: { code: 'selection-end-conflict' } }] },
+        });
+        const delta = yield* admitAggregateSelection({
+          ...admission,
+          delivery: {
+            ...delivery,
+            input: {
+              _tag: 'Delta',
+              previousSourceIndex: 5,
+              sourceIndex: 7,
+              changes: { upserted: [], deleted: [] },
+            },
+          },
+        });
+        expect(
+          readSelectionAssignments({
+            db,
+            binding,
+            through: 5,
+            streamWhere: aggregateSelectionWhere,
+          }),
+        ).toEqual([{ id: resumed.id, sourceIndex: 5, destinationIndex: 3 }]);
+        expect(
+          readSelectionAssignments({
+            db,
+            binding,
+            through: 7,
+            streamWhere: aggregateSelectionWhere,
+          }),
+        ).toEqual([
+          { id: resumed.id, sourceIndex: 5, destinationIndex: 3 },
+          { id: delta.id, sourceIndex: 7, destinationIndex: 4 },
+        ]);
+        const blue = { ...source, aggregateId: 'blue' };
+        const [blueBinding] = getAggregateSelectionSubscriptions(
+          registered,
+          blue,
+        );
+        assert.isDefined(blueBinding);
+        const wrongTeam = yield* Effect.exit(
+          admitAggregateSelection({
+            ...admission,
+            delivery: { source: blue, binding: blueBinding, input: end },
+          }),
+        );
+        expect(Exit.findErrorOption(wrongTeam)).toMatchObject({
+          _tag: 'Some',
+          value: { code: 'selection-predecessor-mismatch' },
+        });
+        const blueStart = yield* admitAggregateSelection({
+          ...admission,
+          delivery: { source: blue, binding: blueBinding, input: initial },
+        });
+        const redEnd = yield* admitAggregateSelection({
+          ...admission,
+          delivery: {
+            ...delivery,
+            input: { _tag: 'End', sourceIndex: 8, startCommandId: resumed.id },
+          },
+        });
+        const { commands } = serviceChainDbConfig.schema;
+        const history = db
+          .select()
+          .from(commands)
+          .orderBy(commands.serviceIndex)
+          .all()
+          .map(row => readServiceCommandOccurrence(row, key));
+        expect(history.map(command => command.id)).toEqual([
+          first.id,
+          stopped.id,
+          resumed.id,
+          delta.id,
+          blueStart.id,
+          redEnd.id,
+        ]);
+        expect(history[1]).toMatchObject({ commandName: 'endSubscription' });
+        expect(history[2]?.payload).toEqual({
+          subscription: binding.namespace,
+          sourceAggregateId: source.aggregateId,
+          rows: [member],
+        });
+        expect(history[1]?.payload).toEqual({
+          subscription: binding.namespace,
+          sourceAggregateId: source.aggregateId,
+        });
+        const users = yield* openUsers;
+        for (const row of history) {
+          assert(row.origin === 'subscription');
+          const evaluated = yield* materializeCommandTx(users, {
+            key: current,
+            row,
+            mode: 'replay',
+            retainedCommand: null,
+            commitWithRecovery: identity,
+            serviceRelease: directoryUsers,
+          });
+          expect(evaluated?.outcome._tag).toBe('Success');
+        }
+        expect(
+          yield* executeQuerySelection({
+            db: users,
+            ...resolveModels(directoryUsers),
+            selection: query.findMany(membershipV1),
+          }),
+        ).toEqual([{ aggregateId: 'blue', resource: member }]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
+  it.effect(
     'replays an invitation observation at its original position with a flat Actor guard',
     () =>
       Effect.gen(function* () {
@@ -128,6 +375,7 @@ describe('Users directory history', () => {
             binding,
             input: {
               _tag: 'Initial',
+              previousEndCommandId: null,
               sourceIndex: 7,
               changes: { upserted: [invitation, member], deleted: [] },
             },
@@ -364,6 +612,7 @@ describe('Users directory history', () => {
             inputs: [
               {
                 _tag: 'Initial',
+                previousEndCommandId: null,
                 sourceIndex: 0,
                 changes: { upserted: [], deleted: [] },
               },
@@ -462,6 +711,7 @@ describe('Users directory history', () => {
             inputs: [
               {
                 _tag: 'Initial',
+                previousEndCommandId: null,
                 sourceIndex: 1,
                 changes: { upserted: [offer], deleted: [] },
               },
@@ -558,6 +808,7 @@ describe('Users directory history', () => {
           binding,
           input: {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 7,
             changes: {
               upserted: [invitation, member],

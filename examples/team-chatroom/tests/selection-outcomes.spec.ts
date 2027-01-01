@@ -99,7 +99,12 @@ const serviceEvidence = Effect.sync(() => {
       ...serviceSubscriptionUpdate(
         binding,
         index === 0
-          ? { _tag: 'Initial', sourceIndex, changes }
+          ? {
+              _tag: 'Initial',
+              previousEndCommandId: null,
+              sourceIndex,
+              changes,
+            }
           : {
               _tag: 'Delta',
               sourceIndex,
@@ -162,6 +167,7 @@ const aggregateEvidence = Effect.sync(() => {
   const admitted = {
     ...aggregateSubscriptionUpdate(binding, {
       _tag: 'Initial',
+      previousEndCommandId: null,
       sourceIndex: 43,
       changes,
     }),
@@ -225,7 +231,12 @@ describe('ServiceChain subscription admission', () => {
           delivery: {
             source: team,
             binding: invitations,
-            input: { _tag: 'Initial', sourceIndex: 0, changes } as const,
+            input: {
+              _tag: 'Initial',
+              previousEndCommandId: null,
+              sourceIndex: 0,
+              changes,
+            } as const,
           },
         };
         const assignment = yield* admitAggregateSelection(request);

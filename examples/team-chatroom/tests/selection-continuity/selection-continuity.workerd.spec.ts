@@ -95,10 +95,11 @@ it('Users → Acme: V3 reuses the V1 start across a V2 without the subscription'
   });
   const retry = await chain.admitServiceSelection({
     source: users,
-    binding: readded,
+    binding,
     inputs: [
       {
         _tag: 'Initial',
+        previousEndCommandId: null,
         sourceIndex: 0,
         changes: { upserted: [], deleted: [] },
       },
@@ -116,6 +117,26 @@ it('Users → Acme: V3 reuses the V1 start across a V2 without the subscription'
         inputs: [
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
+            sourceIndex: 0,
+            changes: { upserted: [], deleted: [] },
+          },
+        ],
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'selection-binding-mismatch' },
+  });
+  expect(
+    (
+      await chain.admitServiceSelection({
+        source: users,
+        binding,
+        inputs: [
+          {
+            _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 1,
             changes: { upserted: [], deleted: [] },
           },
@@ -220,10 +241,11 @@ it('Team → Users: V3 reuses the V1 start across a V2 without the subscription'
   });
   const retry = await chain.admitAggregateSelection({
     source: team,
-    binding: readded,
+    binding,
     inputs: [
       {
         _tag: 'Initial',
+        previousEndCommandId: null,
         sourceIndex: 0,
         changes: { upserted: [], deleted: [] },
       },
@@ -241,6 +263,26 @@ it('Team → Users: V3 reuses the V1 start across a V2 without the subscription'
         inputs: [
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
+            sourceIndex: 0,
+            changes: { upserted: [], deleted: [] },
+          },
+        ],
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'selection-binding-mismatch' },
+  });
+  expect(
+    (
+      await chain.admitAggregateSelection({
+        source: team,
+        binding,
+        inputs: [
+          {
+            _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 1,
             changes: { upserted: [], deleted: [] },
           },

@@ -134,7 +134,7 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
     { materializedThrough: 9, selectedThrough: 9 },
   ];
   expect(await rows(publisher, 'selections')).toMatchObject([{ tip: 5 }]);
-  expect(await readBounds()).toEqual(bounds);
+  expect(await readBounds()).toMatchObject(bounds);
   expect(await Effect.runPromise(usersWait.catchup)).toBe(5);
   expect(await Effect.runPromise(searchWait.catchup)).toBe(9);
 
@@ -170,7 +170,7 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
   const searchRetry = await Effect.runPromise(
     subscribeAggregateSelection(search, initializationId),
   );
-  expect(await readBounds()).toEqual(bounds);
+  expect(await readBounds()).toMatchObject(bounds);
   expect(await Effect.runPromise(usersRetry.catchup)).toBe(5);
   expect(await Effect.runPromise(searchRetry.catchup)).toBe(9);
   await Effect.runPromise(

@@ -2502,6 +2502,11 @@ const missingAssignments = {
   conflict:
     /Database tables differ from their declaration: expected .*selectionAssignments.*found /,
 };
+const missingSelectionPredecessor = {
+  change:
+    'ALTER TABLE selectionAssignments RENAME COLUMN predecessorCommandId TO previousStart',
+  conflict: /column "predecessorCommandId" differs/,
+};
 const physicalLayouts = [
   {
     test: it,
@@ -2630,6 +2635,15 @@ const physicalLayouts = [
   },
   {
     test: it,
+    layout: 'AggregateChain selection predecessors',
+    preflightOnly: true,
+    binding: 'AGGREGATE_CHAIN',
+    name: `ac_${systemId}/acc_layout/account`,
+    Repo: AggregateChain,
+    ...missingSelectionPredecessor,
+  },
+  {
+    test: it,
     layout: 'ServiceChain command origin',
     binding: 'SERVICE_CHAIN',
     name: `sc_${systemId}/dispatcher`,
@@ -2644,6 +2658,15 @@ const physicalLayouts = [
     name: `sc_${systemId}/dispatcher`,
     Repo: ServiceChain,
     ...missingAssignments,
+  },
+  {
+    test: it,
+    layout: 'ServiceChain selection predecessors',
+    preflightOnly: true,
+    binding: 'SERVICE_CHAIN',
+    name: `sc_${systemId}/dispatcher`,
+    Repo: ServiceChain,
+    ...missingSelectionPredecessor,
   },
   {
     test: it,
@@ -2819,6 +2842,9 @@ function readPreflightState(storage: DurableObjectStorage) {
   };
 }
 
+const previousSystemWorkerStorageLayout =
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2-outcome-columns-v1';
+
 it.each([
   [
     ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
@@ -2859,10 +2885,7 @@ it.each([
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(
-          storageKey,
-          'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2',
-        );
+        storage.kv.put(storageKey, previousSystemWorkerStorageLayout);
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -2882,7 +2905,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v1-resolution-v2.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported ${previousSystemWorkerStorageLayout}.`,
             ),
           }),
         },

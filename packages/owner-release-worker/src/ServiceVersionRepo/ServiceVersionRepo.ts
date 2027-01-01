@@ -48,6 +48,7 @@ import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionF
 import {
   catchupSelectionReadiness,
   resolveServiceSubscription,
+  SelectionStopSchema,
   subscribeServiceSelection,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
 import { readSelectionReadinessBound } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
@@ -626,6 +627,47 @@ export class ServiceVersionRepo
     );
   }
 
+  async stopSelection(
+    props: Parameters<IServiceVersionRepo['stopSelection']>[0],
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Schema.decodeUnknownEffect(SelectionStopSchema)(props, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'selection-binding-invalid',
+          prefix: 'Invalid Service selection stop',
+        }),
+        Effect.flatMap(({ binding, keepStream }) => {
+          const { systemId, aggregateName, aggregateVersion, aggregateId } =
+            binding;
+          return resolveServiceSubscription({
+            subscription: {
+              binding,
+              subscriber: {
+                systemId,
+                aggregateName,
+                aggregateVersion,
+                aggregateId,
+              },
+            },
+            key: this.key,
+            activate: this[prepareRepoStartup],
+            getSystemSpec,
+          }).pipe(
+            Effect.flatMap(declared =>
+              this.#selectionFanout.stop(
+                { binding: declared, keepStream },
+                tx => readServiceMaterializationHead(tx).serviceIndex,
+              ),
+            ),
+          );
+        }),
+        makeWorkerRpcEnvelope,
+      ),
+    );
+  }
+
   async catchupSelection(
     props: Parameters<IServiceVersionRepo['catchupSelection']>[0],
     callerLifetime?: ReadableStream<Uint8Array>,
@@ -642,7 +684,7 @@ export class ServiceVersionRepo
       }).pipe(
         Effect.flatMap(declared =>
           Effect.gen({ self: this }, function* () {
-            const selectedThrough = yield* catchupSelectionReadiness({
+            const bound = yield* catchupSelectionReadiness({
               kv: this.ctx.storage.kv,
               subscription: props,
               binding: declared,
@@ -650,7 +692,7 @@ export class ServiceVersionRepo
             return yield* this.#selectionFanout.catchup(
               declared,
               callerLifetime,
-              selectedThrough,
+              bound,
             );
           }),
         ),

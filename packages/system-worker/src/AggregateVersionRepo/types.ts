@@ -24,6 +24,7 @@ import type {
 } from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IAggregateSelectionSubscription } from '../makeSelectionFanoutQueue/selectionEnrollment.js';
+import type { ISelectionStop } from '../makeSelectionFanoutQueue/selectionStorage.js';
 import type {
   IResourceBranchCursor,
   IResourceBranchPage,
@@ -75,6 +76,9 @@ export interface IAggregateVersionRepo {
   subscribeSelection(
     props: IAggregateSelectionSubscription,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  stopSelection(
+    props: ISelectionStop,
+  ): Promise<IRpcEnvelope<boolean, IZerospinErrorJson>>;
   catchupSelection(
     props: IAggregateSelectionSubscription,
     callerLifetime?: ReadableStream<Uint8Array>,

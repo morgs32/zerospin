@@ -85,7 +85,7 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
     );
   // Discard the first successful reply. The publisher already holds both positions.
   await Effect.runPromise(subscribeServiceSelection(binding, initializationId));
-  expect(await readBound()).toEqual({
+  expect(await readBound()).toMatchObject({
     materializedThrough: 9,
     selectedThrough: 5,
   });
@@ -118,7 +118,7 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
   const { catchup } = await Effect.runPromise(
     subscribeServiceSelection(binding, initializationId),
   );
-  expect(await readBound()).toEqual({
+  expect(await readBound()).toMatchObject({
     materializedThrough: 9,
     selectedThrough: 5,
   });

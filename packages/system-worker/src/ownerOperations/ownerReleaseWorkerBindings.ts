@@ -95,6 +95,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['subscribeSelection']
   >;
+  stopAggregateSelection: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['stopSelection']
+  >;
   catchupAggregateSelection: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['catchupSelection']
@@ -225,6 +229,10 @@ export interface IServiceOperations {
   subscribeServiceSelection: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['subscribeSelection']
+  >;
+  stopServiceSelection: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['stopSelection']
   >;
   catchupServiceSelection: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
