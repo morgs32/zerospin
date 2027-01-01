@@ -87,3 +87,34 @@ it('restarts paging after an attachment changes and discards an older in-flight 
   });
   expect(container.querySelector('output')?.textContent).toBe('1');
 });
+
+it('loads once when an inline attachment getter retains its attachment', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  onTestFinished(async () => {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  });
+
+  const attachment = {
+    db: { $client: { subscribeToTableChanges: () => () => {} } },
+  };
+  const subscribe = () => () => {};
+  const laterRead = Promise.withResolvers<readonly ISubmission[]>();
+  const readSubmissions = vi
+    .fn<() => Promise<readonly ISubmission[]>>()
+    .mockResolvedValueOnce([])
+    .mockReturnValue(laterRead.promise);
+
+  function Reader() {
+    useSubmissions({
+      readSubmissions,
+      subscribe,
+      getAttachment: () => attachment,
+    });
+    return null;
+  }
+
+  await act(() => root.render(<Reader />));
+  expect(readSubmissions).toHaveBeenCalledTimes(1);
+});

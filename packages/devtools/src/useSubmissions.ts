@@ -1,4 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import type {
@@ -22,6 +28,10 @@ export function useSubmissions(props: {
 }) {
   const { readSubmissions, subscribe, getAttachment, limit = 50 } = props;
   const attachment = useSyncExternalStore(subscribe, getAttachment, () => null);
+  const currentAttachment = useRef(getAttachment);
+  useLayoutEffect(() => {
+    currentAttachment.current = getAttachment;
+  }, [getAttachment]);
   const [position, setPosition] = useState<{
     attachment: ISubmissionAttachment | null;
     cursors: readonly number[];
@@ -60,7 +70,7 @@ export function useSubmissions(props: {
         if (
           active &&
           request === currentRead &&
-          getAttachment() === activeAttachment
+          currentAttachment.current() === activeAttachment
         ) {
           setPage({ attachment: activeAttachment, beforePushIndex, ...result });
         }
@@ -74,7 +84,7 @@ export function useSubmissions(props: {
       active = false;
       stop();
     };
-  }, [attachment, beforePushIndex, getAttachment, limit, readSubmissions]);
+  }, [attachment, beforePushIndex, limit, readSubmissions]);
 
   const current =
     page?.attachment === attachment && page.beforePushIndex === beforePushIndex
