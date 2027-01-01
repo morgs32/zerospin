@@ -13,7 +13,12 @@ import { deferAlarm } from '../selection/deferAlarm.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
+// 1. Admit and execute the refresh with alarm delivery deferred.
+// 2. Fence application admission while the original continuation is pending.
+// 3. Dispatch the Chain alarm and observe the finished continuation and retirement.
+// 4. Verify the exact authored command and continuation in retained history.
 it('finishes an admitted invitation refresh after Users closes application admission', async () => {
+  // 1 — Admit and execute the refresh with alarm delivery deferred.
   const api = getNativeSystemApi(getInstanceSystemId());
   await Effect.runPromise(api.acceptSystemSpec());
   await Effect.runPromise(api.initialize());
@@ -47,6 +52,7 @@ it('finishes an admitted invitation refresh after Users closes application admis
     'Success',
   );
 
+  // 2 — Fence application admission while the original continuation is pending.
   expect((await catalog.retireRelease(release)).result).toMatchObject({
     _tag: 'Success',
     success: {
@@ -68,6 +74,7 @@ it('finishes an admitted invitation refresh after Users closes application admis
     failure: { code: 'owner-release-retired' },
   });
 
+  // 3 — Dispatch the Chain alarm and observe the finished continuation and retirement.
   // The fixture has no Clerk provider credential. The real continuation
   // must still consume that failure and transition the pending check.
   expect(await runDurableObjectAlarm(chain)).toBe(true);
@@ -103,6 +110,8 @@ it('finishes an admitted invitation refresh after Users closes application admis
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
   });
+
+  // 4 — Verify the exact authored command and continuation in retained history.
   const commands = [];
   let afterIndex = serviceIndex - 1;
   while (true) {
