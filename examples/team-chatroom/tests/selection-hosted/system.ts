@@ -4,8 +4,8 @@ import { makeSystem } from '@zerospin/sdk/server';
 import { teamV2 } from '../selection-independent/teamV2.ts';
 import { usersV1 } from '../selection-independent/usersV1.ts';
 import { usersV2 } from '../selection-independent/usersV2.ts';
-import { organization } from '../selection/organizationV1.ts';
 
+import { organization } from './organizationV1.ts';
 import { organizationV2 } from './organizationV2.ts';
 
 export const system = makeSystem({
