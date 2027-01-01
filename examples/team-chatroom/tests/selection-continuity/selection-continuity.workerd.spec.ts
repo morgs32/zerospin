@@ -516,7 +516,10 @@ it('Team → Users: V3 reuses the V1 start across a V2 without the subscription'
   });
 });
 
+// 1. Register V3 and record its enrollment and assignment.
+// 2. Omit V3 from the next catalog and verify V7 reuses its enrollment.
 it('keeps the first V3 enrollment when the next catalog lists a sibling V7 instead', async () => {
+  // 1 — Materialize the initial assignment before replacing the catalog.
   const spec = await initializeSelectionSystem(system);
   const { releases } = system.aggregates.organization;
   const catalog = env.SYSTEM_REPO.getByName('system');
@@ -570,6 +573,7 @@ it('keeps the first V3 enrollment when the next catalog lists a sibling V7 inste
     { ...first, sourceIndex: 0, destinationIndex: 1 },
   ]);
 
+  // 2 — Check that V7 reads position zero without changing either record.
   const next = makeSystemSpec({
     system: makeSystem({
       ...system,
@@ -599,7 +603,10 @@ it('keeps the first V3 enrollment when the next catalog lists a sibling V7 inste
   expect(await rows(chain, 'selectionAssignments')).toEqual(history);
 });
 
+// 1. Register the ready sibling and the pending release.
+// 2. Supersede the catalog, then register the Team and inspect its enrollment.
 it('registers a new Team for a ready omitted Service even if its earlier sibling is pending', async () => {
+  // 1 — Register the ready sibling and the pending release.
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
     deferAlarm(storage);
@@ -633,6 +640,8 @@ it('registers a new Team for a ready omitted Service even if its earlier sibling
       selectionReadinessKey({ serviceName: 'search', serviceVersion: 3 }),
       'pending',
     );
+
+    // 2 — The Team should queue enrollment for ready Search V7.
     const superseding = makeSystemSpec({
       system: makeSystem({
         name: system.name,
@@ -670,7 +679,11 @@ it('registers a new Team for a ready omitted Service even if its earlier sibling
   });
 });
 
+// 1. Register the ready sibling and the pending release.
+// 2. Omit the Organization and retire its earlier release.
+// 3. Register the new Organization and inspect its enrollment.
 it('registers a new Organization for its ready omitted sibling when the earlier release is retired', async () => {
+  // 1 — Register the ready sibling and the pending release.
   const catalog = exports.SystemRepo.getByName('system');
   const { releases } = system.aggregates.organization;
   await runInDurableObject(catalog, async (repo, { storage }) => {
@@ -707,6 +720,8 @@ it('registers a new Organization for its ready omitted sibling when the earlier 
       }),
       'pending',
     );
+
+    // 2 — Make V7 the ready candidate outside the serving catalog.
     const superseding = makeSystemSpec({
       system: makeSystem({
         name: system.name,
@@ -722,6 +737,7 @@ it('registers a new Organization for its ready omitted sibling when the earlier 
       aggregateVersion: 1,
     });
 
+    // 3 — Atlas should queue enrollment against Users V1 for Organization V7.
     expect(
       (
         await repo.registerAggregate({
@@ -748,7 +764,11 @@ it('registers a new Organization for its ready omitted sibling when the earlier 
   });
 });
 
+// 1. Admit a command before closing admission for the release.
+// 2. Execute the admitted command and inspect its pending operation.
+// 3. Drain the operation and verify its delivery and retirement evidence.
 it('closes a cached ServiceChain grant while a previously admitted command drains', async () => {
+  // 1 — Admit a command before closing admission for the release.
   const spec = makeSystemSpec({ system });
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
@@ -823,6 +843,8 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
   });
+
+  // 2 — The committed operation is pending until its owning alarm runs.
   const { serviceIndex } = admitted.success;
   expect(
     (await chain.getServiceCommand({ serviceIndex: serviceIndex + 1 })).result,
@@ -830,7 +852,6 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
   expect((await chain.executeCommandsThrough(serviceIndex)).result._tag).toBe(
     'Success',
   );
-  // Inspect the committed parent operation before running its normal delivery alarm.
   const pending = await runInDurableObject(chain, ({ db, schema }) => {
     const { commandOperationOutbox } = schema;
     return db
@@ -873,6 +894,8 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
   expect(
     (await chain.getServiceCommand({ serviceIndex: serviceIndex + 1 })).result,
   ).toEqual({ _tag: 'Success', success: null });
+
+  // 3 — Run the normal alarm and read the delivered command and drain state.
   expect(await runDurableObjectAlarm(chain)).toBe(true);
   await expect
     .poll(
@@ -928,7 +951,11 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
   );
 });
 
+// 1. Admit the parent command and close admission for the release.
+// 2. Execute the parent and check that fresh operation deliveries are refused.
+// 3. Drain the recorded operations and verify both destination histories.
 it('drains the recorded Organization operations to its own and a peer Chain during retirement inspection', async () => {
+  // 1 — Admit the parent command and close admission for the release.
   const spec = makeSystemSpec({ system });
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
@@ -972,6 +999,8 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
   });
+
+  // 2 — The admitted parent still commits, while a new offer to the peer is fenced.
   const { aggregateIndex } = admitted.success;
   expect((await chain.executeCommandsThrough(aggregateIndex)).result._tag).toBe(
     'Success',
@@ -1026,6 +1055,8 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
   expect(
     (await peerOwner.getRepoTableRows({ tableName: 'message' })).result,
   ).toMatchObject({ _tag: 'Success', success: { rows: [] } });
+
+  // 3 — Run the source alarm and check both destinations at the recorded coordinates.
   expect(await runDurableObjectAlarm(chain)).toBe(true);
   for (const { repo, aggregateId, operationIndex } of [
     { repo: chain, aggregateId: 'acme', operationIndex: 0 },
@@ -1077,7 +1108,11 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
     });
 });
 
+// 1. Verify Users V1 blocks retirement while V2 omits the subscription.
+// 2. Register Users V3, omit it from the current catalog and verify its retained protection.
+// 3. Exercise Team while the blocker is active, then retire Users V3 and Team.
 it('keeps Team open for the omitted Users V3 that re-adds its exact subscription', async () => {
+  // 1 — Verify Users V1 blocks retirement while V2 omits the subscription.
   const catalog = exports.SystemRepo.getByName('system');
   const team = { aggregateName: 'team', aggregateVersion: 2 };
   const aggregateId = 'acme';
@@ -1114,6 +1149,8 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
         blockers: [{ ...dependency, source: usersV1 }],
       },
     });
+
+    // 2 — With Users V1 retired, only the omitted Users V3 should block Team.
     // Team's release Worker resolves its build against this compiled declaration.
     const restored = makeSystemSpec({ system });
     expect(
@@ -1162,6 +1199,8 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
       },
     });
   });
+
+  // 3 — Check Team reads and writes while V3 blocks retirement and after V3 retires.
   const publisher = system.aggregates.team.releases[2];
   const api = getNativeSystemApi(getInstanceSystemId());
   const read = api.executeAggregateQuery({

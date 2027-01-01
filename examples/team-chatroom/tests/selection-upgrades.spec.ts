@@ -411,7 +411,7 @@ describe('Subscription upgrades', () => {
     const publisher = makeAggregate({
       definition: other,
       version: 2,
-      models: directoryTeamV2.models,
+      models: { membership: membershipV1, teamInvitation: teamInvitationV1 },
       actors: { directoryPublisher: directoryPublisherV1 },
     });
     const subscriptions = {
