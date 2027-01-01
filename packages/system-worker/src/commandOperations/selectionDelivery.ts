@@ -67,14 +67,17 @@ export const ServiceSelectionAssignmentsSchema = Schema.Struct({
   through: SelectionPositionSchema,
 });
 
-const PublisherDate = Schema.Union([Schema.Date, Schema.DateFromString]);
 const isJsonSchemaObject = Schema.is(Schema.JsonObject);
 
-function publisherField(descriptor: IEncodedShape[string]) {
+function publisherField(descriptor: IEncodedShape[string], field: string) {
   if (descriptor.kind === PrimitiveKind.Date) {
-    // The envelope decodes the two framework timestamps. Authored dates
-    // remain strings after crossing the pending selection's JSON column.
-    return descriptor.nullable ? Schema.NullOr(PublisherDate) : PublisherDate;
+    // ResourceEnvelopeJsonCodec decodes only the framework timestamps to
+    // Date. Keep authored dates in their JSON wire form so a retry compares
+    // equal to the retained command.
+    if (field === 'createdAt' || field === 'updatedAt') return Schema.Date;
+    return descriptor.nullable
+      ? Schema.NullOr(Schema.DateFromString)
+      : Schema.DateFromString;
   }
   if (descriptor.kind === PrimitiveKind.Json) {
     const { schema, definitions } = descriptor.schema;

@@ -114,6 +114,7 @@ const note = makeModel({
   definition: defineModel({ name: 'note', abbreviation: 'nte' }),
   version: 1,
   attributes: {
+    recordedAt: primitives.date(),
     content: primitives.json({
       schema: Schema.Struct({ text: Schema.String }),
     }),
@@ -193,6 +194,7 @@ const memo = {
   modelName: 'note',
   version: 1,
   content: '{"text":"Memo"}',
+  recordedAt: '2026-02-10T00:00:00.000Z',
   createdAt,
   updatedAt,
 };
@@ -493,7 +495,11 @@ describe('private subscription contracts', () => {
         { id: 'bdg_gold', label: 'Gold' },
       ]);
       expect(yield* readDb.findMany(note)).toMatchObject([
-        { id: 'nte_memo', content: { text: 'Memo' } },
+        {
+          id: 'nte_memo',
+          content: { text: 'Memo' },
+          recordedAt: new Date('2026-02-10T00:00:00.000Z'),
+        },
       ]);
 
       const empty = yield* prepareAggregateInvocation({
