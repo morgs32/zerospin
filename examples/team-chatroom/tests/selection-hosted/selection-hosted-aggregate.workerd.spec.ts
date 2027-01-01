@@ -3089,6 +3089,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
       ).result._tag,
     ).toBe('Success');
     const commit = { action: 'commit', ...initial, pins: incumbentPins };
+    const startRequestedAt = Date.now();
     const boot = deploy(commit).then(
       value => ({ value }),
       (error: unknown) => ({ error }),
@@ -3103,8 +3104,8 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
     await expect
       .poll(() => droppedStart, { timeout: 45_000 })
       .toMatchObject({ _tag: 'Success' });
-    expect(attempts.Initial[1]! - attempts.Initial[0]!).toBeGreaterThanOrEqual(
-      29_000,
+    expect(attempts.Initial[1]! - startRequestedAt).toBeGreaterThanOrEqual(
+      30_000,
     );
     expect(late.Initial).toBeUndefined();
     const [start] = await assignments();
@@ -3140,6 +3141,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
       )
       .toMatchObject({ outcome: 'activated', servingOrder: 1 });
 
+    const endRequestedAt = Date.now();
     expect((await catalog().retireRelease(organization)).result).toMatchObject({
       _tag: 'Success',
       success: {
@@ -3157,7 +3159,7 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
     await expect
       .poll(() => recoveredEnd, { timeout: 45_000 })
       .toMatchObject({ _tag: 'Success' });
-    expect(attempts.End[1]! - attempts.End[0]!).toBeGreaterThanOrEqual(29_000);
+    expect(attempts.End[1]! - endRequestedAt).toBeGreaterThanOrEqual(30_000);
     expect(late.End).toBeUndefined();
     const [, end] = await assignments();
     assert(end);
