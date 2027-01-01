@@ -15,6 +15,7 @@ import {
   runInDurableObject,
 } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
+import { and, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
@@ -665,14 +666,22 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
     'Success',
   );
   // Inspect the committed parent operation before running its normal delivery alarm.
-  const pending = await runInDurableObject(chain, (_, { storage }) =>
-    storage.sql
-      .exec(
-        'SELECT parentCommandId, finalizedAt FROM commandOperationOutbox WHERE serviceIndex = ? AND operationIndex = 0',
-        serviceIndex,
+  const pending = await runInDurableObject(chain, ({ db, schema }) => {
+    const { commandOperationOutbox } = schema;
+    return db
+      .select({
+        parentCommandId: commandOperationOutbox.parentCommandId,
+        finalizedAt: commandOperationOutbox.finalizedAt,
+      })
+      .from(commandOperationOutbox)
+      .where(
+        and(
+          eq(commandOperationOutbox.serviceIndex, serviceIndex),
+          eq(commandOperationOutbox.operationIndex, 0),
+        ),
       )
-      .toArray(),
-  );
+      .all();
+  });
   expect(pending).toEqual([
     { parentCommandId: admitted.success.id, finalizedAt: null },
   ]);
@@ -841,10 +850,12 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
   });
-  const peerOperations = await runInDurableObject(peer, (_, { storage }) =>
-    storage.sql
-      .exec("SELECT id FROM commands WHERE origin = 'operation'")
-      .toArray(),
+  const peerOperations = await runInDurableObject(peer, ({ db, schema }) =>
+    db
+      .select({ id: schema.commands.id })
+      .from(schema.commands)
+      .where(eq(schema.commands.origin, 'operation'))
+      .all(),
   );
   expect(peerOperations).toEqual([]);
   expect(
