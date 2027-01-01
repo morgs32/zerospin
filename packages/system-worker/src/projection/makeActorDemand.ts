@@ -43,14 +43,22 @@ export function makeActorDemand<R>(props: {
   const { kv } = props.storage;
   const { actorName, actorVersion, identity } = props.actor;
   const actor = { actorName, actorVersion, identity };
+  const hasSession = () =>
+    !kv.list({ prefix: sessionPrefix, limit: 1 })[Symbol.iterator]().next()
+      .done;
   const hasDemand = () => {
     const member = kv.get<IMembershipDemand>(membership);
     return (
       (member !== undefined &&
         (member.wanted || props.materializedIndex() < member.through)) ||
-      !kv.list({ prefix: sessionPrefix, limit: 1 })[Symbol.iterator]().next()
-        .done
+      hasSession()
     );
+  };
+  const withdrawalBound = () => {
+    const member = kv.get<IMembershipDemand>(membership);
+    return member?.wanted === false && !hasSession()
+      ? member.through
+      : undefined;
   };
   const managed = () =>
     props.declaresMembership() || kv.get(explicitSessions) === true;
@@ -91,8 +99,30 @@ export function makeActorDemand<R>(props: {
 
   return {
     active,
-    requireDemand: () =>
-      active() ? Effect.void : makeZerospinError('actor-demand-inactive'),
+    withdrawalBound,
+    applyPage: Effect.fn('ActorDemand.applyPage')(function* <ROW, E, R>(page: {
+      rows: readonly ROW[];
+      index(row: ROW): number;
+      apply(rows: readonly ROW[]): Effect.Effect<void, E, R>;
+    }) {
+      const complete = yield* props.recovery.commitWithRecovery(
+        Effect.gen(function* () {
+          if (!active()) {
+            return yield* makeZerospinError('actor-demand-inactive');
+          }
+          const through = withdrawalBound();
+          const end =
+            through === undefined
+              ? -1
+              : page.rows.findIndex(row => page.index(row) > through);
+          yield* page.apply(end === -1 ? page.rows : page.rows.slice(0, end));
+          return end === -1;
+        }),
+      );
+      // Source fanout acknowledges the whole offer only on success. The
+      // Actor keeps its committed prefix while recovery withdraws the cursor.
+      if (!complete) return yield* makeZerospinError('actor-demand-inactive');
+    }),
     setMembership: (wanted: boolean, through: number) =>
       props.recovery.commitWithRecovery(
         Effect.sync(() => {

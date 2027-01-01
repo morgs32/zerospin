@@ -39,6 +39,10 @@ import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORe
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
+import {
+  setActorMembershipDemand,
+  setActorSessionDemand,
+} from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
 import { makeActorDemand } from '../projection/makeActorDemand.js';
 import {
@@ -162,48 +166,27 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     },
   });
 
-  /** Trusted owner release handoff. Membership activates projection delivery. */
-  async setMembershipDemand(wanted: boolean, through: number) {
+  async setMembershipDemand(...input: [wanted: boolean, through: number]) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(
-        Effect.gen({ self: this }, function* () {
-          const actor = this.#declaredActor();
-          if (
-            !actor?.membership ||
-            typeof wanted !== 'boolean' ||
-            !Number.isSafeInteger(through) ||
-            through < 0
-          ) {
-            return yield* makeZerospinError('actor-capability-mismatch');
-          }
-          yield* validateActorIdentity({ actor, identity: this.key.identity });
-          yield* Effect.promise(this.activate);
-          yield* this.#demand.setMembership(wanted, through);
-        }),
-      ),
+      setActorMembershipDemand({
+        input,
+        actor: () => this.#declaredActor(),
+        identity: this.key.identity,
+        activate: this.activate,
+        set: this.#demand.setMembership,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
-  /** Called by the Session transport after admission, and again on close. */
-  async setSessionDemand(connectionId: string, wanted: boolean) {
+  async setSessionDemand(...input: [connectionId: string, wanted: boolean]) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(
-        Effect.gen({ self: this }, function* () {
-          const actor = this.#declaredActor();
-          if (
-            !actor?.session ||
-            typeof connectionId !== 'string' ||
-            connectionId.length === 0 ||
-            connectionId.length > 256 ||
-            typeof wanted !== 'boolean'
-          ) {
-            return yield* makeZerospinError('actor-capability-mismatch');
-          }
-          yield* validateActorIdentity({ actor, identity: this.key.identity });
-          yield* Effect.promise(this.activate);
-          yield* this.#demand.setSession(connectionId, wanted);
-        }),
-      ),
+      setActorSessionDemand({
+        input,
+        actor: () => this.#declaredActor(),
+        identity: this.key.identity,
+        activate: this.activate,
+        set: this.#demand.setSession,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -259,7 +242,9 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
       if (this.#enrollment.status().status !== 'ready') return;
       yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>
-        this.actorVersionRepoFanoutSubscriber(this.key).catchup(),
+        this.actorVersionRepoFanoutSubscriber(this.key).catchup(
+          this.#demand.withdrawalBound(),
+        ),
       ).pipe(Effect.flatMap(readRpcEnvelope));
     });
   }
@@ -280,19 +265,16 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
           this.#enrollment.requireReady().pipe(
             Effect.andThen(
               receiveProjectionPage({
-                apply: applyEvaluatedCommands({
+                apply: this.#demand.applyPage({
                   rows,
-                  db: this.db,
-                  key: this.key,
-                }).pipe(
-                  effect =>
-                    this.repoAlarms.commitWithRecovery(
-                      Effect.suspend(this.#demand.requireDemand).pipe(
-                        Effect.andThen(effect),
-                      ),
-                    ),
-                  Effect.asVoid,
-                ),
+                  index: row => row.aggregateIndex,
+                  apply: demandedRows =>
+                    applyEvaluatedCommands({
+                      rows: demandedRows,
+                      db: this.db,
+                      key: this.key,
+                    }).pipe(Effect.asVoid),
+                }),
                 outbox: this.#exposedCommandOutbox,
                 currentIndex: () => this.#materializedIndex(),
               }),

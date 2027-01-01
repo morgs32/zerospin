@@ -38,8 +38,12 @@ import {
   decodeSubscriberIdentity,
   encodeSubscriberIdentity,
 } from '../projection/actorProjection.js';
+import { withdrawActorSubscription } from '../projection/withdrawActorSubscription.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
-import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
+import type {
+  ActorSubscriptionIdentity,
+  ImportedActorEnrollment,
+} from '../resourceBranch/ImportedActorEnrollment.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -205,36 +209,16 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   }
 
   async withdrawActorSubscription(
-    input: Omit<typeof ImportedActorEnrollment.Type, 'checkpoint'>,
+    input: typeof ActorSubscriptionIdentity.Type,
   ) {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(
-        Effect.gen({ self: this }, function* () {
-          const { actorName, actorVersion, identity } = input;
-          const actor = yield* this.#resolveFanoutActor(actorName);
-          if (actor.version !== actorVersion) {
-            return yield* makeZerospinError('actor-version-unsupported');
-          }
-          if (actor.ownerWide) {
-            return yield* makeZerospinError('actor-capability-mismatch');
-          }
-          const identityKey = yield* encodeSubscriberIdentity({
-            actor,
-            identity,
-          });
-          const table = this.schema.actorVersionRepoFanoutSubscribers;
-          this.db
-            .delete(table)
-            .where(
-              and(
-                eq(table.actorName, actorName),
-                eq(table.identityKey, identityKey),
-              ),
-            )
-            .run();
-        }),
-      ),
+      withdrawActorSubscription({
+        input,
+        resolveActor: name => this.#resolveFanoutActor(name),
+        activate: this.activate,
+        db: () => this.db,
+        table: () => this.schema.actorVersionRepoFanoutSubscribers,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
