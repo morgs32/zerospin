@@ -37,7 +37,7 @@ also catches disagreements in payloads, finalization times and operations.
 
 For an Aggregate instance, `AggregateChain` records the admitted position at enrollment. `initializeAggregatePredecessor` publishes any interrupted local work, waits for the named predecessor’s evaluated history through that fixed position, then replays and publishes each page. Later positions come from `AggregateChain`.
 
-For a Service, `ServiceChain` reserves the initialization prefix when it enrolls the release. `ServiceVersionRepo` pulls finalized input through its replay subscriber. If a later pushed page starts beyond local progress, the subscriber catches up the missing prefix first. Compacted input can come from a covering published Service history.
+For a Service, `ServiceChain` records the admitted position when it enrolls a rebuild, including zero. On startup, `ServiceVersionRepo` waits for the named predecessor to publish through that position, then evaluates the bounded prefix through its replay subscriber. Startup publishes the resulting evaluations through the same position before completing. A retry reuses the recorded position and drains any pending publication from the committed prefix. Later positions arrive through ordinary replay. Compacted input can come from a covering published Service history.
 
 An owner branch checkpoint includes its matching pending schedules. The successor inherits those deadlines and payloads for the inclusive prefix and runs its hook on later evaluations. Use `rebuildFrom` to reevaluate the prefix and compute new deadlines or payloads for work the root Chain has yet to admit.
 

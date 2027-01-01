@@ -663,12 +663,19 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       },
     });
     expect((await child.readPage(null, 1)).result).toEqual(prefix);
-    const inheritedCommand = await child.readEvaluatedCommand({
-      serviceIndex: 1,
+    const position = { serviceIndex: 1 };
+    const originalCommand = (await original.readEvaluatedCommand(position))
+      .result;
+    expect(originalCommand).toMatchObject({
+      success: {
+        outcome: { ...originalResult, finalizedAt: expect.any(Date) },
+        operations: [{ resourceId, operationName: 'create' }],
+        dispositionChainHash: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
     });
-    expect(inheritedCommand.result).toMatchObject({
-      success: { outcome: originalResult },
-    });
+    expect((await child.readEvaluatedCommand(position)).result).toEqual(
+      originalCommand,
+    );
     expect(await subscriber()).toMatchObject({
       listed: false,
       pendingBranchFloor: null,

@@ -135,6 +135,8 @@ type IOriginalCommandProgram = Effect.Effect<
   >
 >;
 
+const serviceRebuildCompleteKey = 'service-rebuild-complete';
+
 const ReadEvaluatedCommandInputSchema = Schema.Struct({
   serviceIndex: Schema.Number.check(
     Schema.isInt(),
@@ -375,8 +377,37 @@ export class ServiceVersionRepo
       }),
   });
 
+  #needsRebuild() {
+    return (
+      this.#getRelease().rebuildFrom !== undefined &&
+      this.ctx.storage.kv.get(serviceRebuildCompleteKey) !== true
+    );
+  }
+
   override [replayRepoStartup]() {
-    return catchupMaterialization({ repo: this, key: this.key });
+    return Effect.gen({ self: this }, function* () {
+      if (!this.#needsRebuild()) {
+        return yield* catchupMaterialization({ repo: this, key: this.key });
+      }
+      // Later admissions belong to ordinary replay. The stable Chain can
+      // check the named predecessor even across separate release Workers.
+      const chain = yield* getServiceChain({ key: this.key });
+      const throughIndex = yield* Effect.promise(() =>
+        chain.prepareServiceRebuild({
+          serviceVersion: this.key.serviceVersion,
+          materializedThrough: readServiceMaterializationHead(this.db)
+            .serviceIndex,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      yield* catchupMaterialization({
+        repo: this,
+        key: this.key,
+        throughIndex,
+      });
+      // A retry can already have the prefix locally while publication is pending.
+      yield* this.#serviceVersionChainOutbox.drain(throughIndex);
+      this.ctx.storage.kv.put(serviceRebuildCompleteKey, true);
+    });
   }
 
   readonly #executeCommandSubscriber: IOriginalCommandSubscriber =
@@ -673,7 +704,9 @@ export class ServiceVersionRepo
   async replayCommands(
     delivery: Parameters<IServiceVersionRepo['replayCommands']>[0],
   ) {
-    await this[prepareRepoStartup]();
+    // Fanout may arrive while deployment is waiting for the rebuild prefix.
+    // Finish publishing that prefix before the pushed tail can be applied.
+    await (this.#needsRebuild() ? this.activate() : this[prepareRepoStartup]());
     return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
   }
 
@@ -781,7 +814,9 @@ export class ServiceVersionRepo
   }
 
   async catchupCommands(index?: number) {
-    await (index === undefined ? this.activate() : this[prepareRepoStartup]());
+    await (index === undefined || this.#needsRebuild()
+      ? this.activate()
+      : this[prepareRepoStartup]());
     return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
   }
 
