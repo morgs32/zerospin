@@ -147,9 +147,7 @@ async function authenticateViewer(release: typeof users | typeof successor) {
     actorName: actor.name,
     actorVersion: actor.version,
   });
-  return {
-    open: () => access.authorize({ sessionName, serviceSessionLock: lock }),
-  };
+  return { access, sessionRequest: { sessionName, serviceSessionLock: lock } };
 }
 
 afterEach(async () => {
@@ -224,14 +222,13 @@ it.each([
       _tag: 'Failure',
       failure: { code: 'session-access-unavailable' },
     };
-    const incumbentSession = await (await authenticateViewer(users)).open();
+    const incumbentSession = await authenticateViewer(users).then(viewer =>
+      viewer.access.authorize(viewer.sessionRequest),
+    );
     expect((await incumbentSession.getSnapshot(snapshot)).result).toMatchObject(
       { _tag: 'Success', success: { serviceIndex: 1 } },
     );
-    async function expectNamedRefusal() {
-      await expect(gateway.getServiceApi(candidateAddress)).rejects.toThrow(
-        'owner-release-not-ready',
-      );
+    function observeNamedRegistration() {
       const attempts: unknown[] = [];
       const register = SystemRepo.prototype.registerReleaseUse;
       const registrationSpy = vi
@@ -248,28 +245,7 @@ it.each([
             return reply;
           },
         );
-      try {
-        await expect(
-          async () => await consumer.readReleaseApi('memberships', 'all'),
-        ).rejects.toThrow('owner-release-not-ready');
-      } finally {
-        registrationSpy.mockRestore();
-      }
-      expect(attempts).toMatchObject([
-        {
-          registration: {
-            release: successor,
-            repoType: 'ServiceVersionRepo',
-            repoName: consumerName,
-            durableObjectId: local().id.toString(),
-          },
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'owner-release-not-ready' },
-          },
-        },
-      ]);
-      expect(await appPins()).toEqual([]);
+      return { attempts, registrationSpy };
     }
     expect(await incumbentNamed.memberships!('all')).toEqual({
       _tag: 'Success',
@@ -525,11 +501,38 @@ it.each([
         failure: { code: 'owner-release-not-ready' },
       };
       expect(await queryService(successor, query)).toMatchObject(refused);
-      const pendingSession = await (await authenticateViewer(successor)).open();
+      const pendingSession = await authenticateViewer(successor).then(viewer =>
+        viewer.access.authorize(viewer.sessionRequest),
+      );
       expect((await pendingSession.getSnapshot(snapshot)).result).toMatchObject(
         unavailable,
       );
-      await expectNamedRefusal();
+      await expect(gateway.getServiceApi(candidateAddress)).rejects.toThrow(
+        'owner-release-not-ready',
+      );
+      const { attempts, registrationSpy } = observeNamedRegistration();
+      try {
+        await expect(
+          async () => await consumer.readReleaseApi('memberships', 'all'),
+        ).rejects.toThrow('owner-release-not-ready');
+      } finally {
+        registrationSpy.mockRestore();
+      }
+      expect(attempts).toMatchObject([
+        {
+          registration: {
+            release: successor,
+            repoType: 'ServiceVersionRepo',
+            repoName: consumerName,
+            durableObjectId: local().id.toString(),
+          },
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'owner-release-not-ready' },
+          },
+        },
+      ]);
+      expect(await appPins()).toEqual([]);
       expect(await incumbentNamed.memberships!('all')).toMatchObject({
         _tag: 'Success',
         success: requiredRows,
@@ -654,7 +657,32 @@ it.each([
         });
         expect(await evaluated(3)).toMatchObject(missing);
         expect(await queryService(successor, query)).toMatchObject(refused);
-        await expectNamedRefusal();
+        await expect(gateway.getServiceApi(candidateAddress)).rejects.toThrow(
+          'owner-release-not-ready',
+        );
+        const { attempts, registrationSpy } = observeNamedRegistration();
+        try {
+          await expect(
+            async () => await consumer.readReleaseApi('memberships', 'all'),
+          ).rejects.toThrow('owner-release-not-ready');
+        } finally {
+          registrationSpy.mockRestore();
+        }
+        expect(attempts).toMatchObject([
+          {
+            registration: {
+              release: successor,
+              repoType: 'ServiceVersionRepo',
+              repoName: consumerName,
+              durableObjectId: local().id.toString(),
+            },
+            result: {
+              _tag: 'Failure',
+              failure: { code: 'owner-release-not-ready' },
+            },
+          },
+        ]);
+        expect(await appPins()).toEqual([]);
         expect(await incumbentNamed.memberships!('all')).toMatchObject({
           _tag: 'Success',
           success: allRows,
@@ -817,7 +845,7 @@ it.each([
           },
         );
       const viewer = await authenticateViewer(successor);
-      const heldAdmission = viewer.open();
+      const heldAdmission = viewer.access.authorize(viewer.sessionRequest);
       try {
         await expect
           .poll(
@@ -869,7 +897,9 @@ it.each([
       expect(await progress()).toEqual({ admitted: 4, finalized: 3 });
 
       await local().holdMaterialization([]);
-      const retainedSession = await viewer.open();
+      const retainedSession = await viewer.access.authorize(
+        viewer.sessionRequest,
+      );
       expect(
         (await retainedSession.getSnapshot(snapshot)).result,
       ).toMatchObject({ _tag: 'Success', success: { serviceIndex: 3 } });
@@ -896,7 +926,17 @@ it.each([
           .all()
           .filter(row => row.id === admitted.id),
       );
-      expect(authoredRows).toHaveLength(1);
+      expect(authoredRows).toMatchObject([
+        {
+          id: admitted.id,
+          serviceIndex: 4,
+          serviceVersion: admitted.serviceVersion,
+          origin: admitted.origin,
+          commandName: admitted.commandName,
+          contractVersion: admitted.contractVersion,
+          payload: admitted.payload,
+        },
+      ]);
       expect(await evaluated(4)).toMatchObject({
         _tag: 'Success',
         success: {
@@ -995,7 +1035,7 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   await expect.poll(() => rows(chain, 'selectionAssignments')).toHaveLength(4);
   expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
   const viewer = await authenticateViewer(successor);
-  const session = await viewer.open();
+  const session = await viewer.access.authorize(viewer.sessionRequest);
   const snapshot = {
     args: [{ nodeId: 'node_readiness_viewer' }] as [{ nodeId: string }],
     traceContext: null,

@@ -155,7 +155,8 @@ async function authenticateViewer(
     aggregateId,
   });
   return {
-    open: () => access.openSession({ sessionName, aggregateSessionLock: lock }),
+    access,
+    sessionRequest: { sessionName, aggregateSessionLock: lock },
   };
 }
 
@@ -223,9 +224,10 @@ async function verifyHostedRecovery({
     _tag: 'Failure',
     failure: { code: 'session-access-unavailable' },
   };
-  const incumbentSession = await (
-    await authenticateViewer(organization, key.aggregateId)
-  ).open();
+  const incumbentSession = await authenticateViewer(
+    organization,
+    key.aggregateId,
+  ).then(viewer => viewer.access.openSession(viewer.sessionRequest));
   const incumbentSnapshot = (await incumbentSession.getSnapshot(snapshot))
     .result;
   assert(
@@ -237,10 +239,7 @@ async function verifyHostedRecovery({
       : undefined,
   );
   expect(incumbentSnapshot.success.aggregateIndex).toBe(1);
-  async function expectNamedRefusal() {
-    await expect(gateway.getAggregateApi(candidateAddress)).rejects.toThrow(
-      'owner-release-not-ready',
-    );
+  function observeNamedRegistration() {
     const attempts: unknown[] = [];
     const register = SystemRepo.prototype.registerReleaseUse;
     const registrationSpy = vi
@@ -257,28 +256,7 @@ async function verifyHostedRecovery({
           return reply;
         },
       );
-    try {
-      await expect(
-        async () => await consumer.readReleaseApi('profiles', 'all'),
-      ).rejects.toThrow('owner-release-not-ready');
-    } finally {
-      registrationSpy.mockRestore();
-    }
-    expect(attempts).toMatchObject([
-      {
-        registration: {
-          release: successor,
-          repoType: 'AggregateVersionRepo',
-          repoName: consumerName,
-          durableObjectId: local().id.toString(),
-        },
-        result: {
-          _tag: 'Failure',
-          failure: { code: 'owner-release-not-ready' },
-        },
-      },
-    ]);
-    expect(await appPins()).toEqual([]);
+    return { attempts, registrationSpy };
   }
   expect(await incumbentNamed.profiles!('all')).toEqual({
     _tag: 'Success',
@@ -362,7 +340,54 @@ async function verifyHostedRecovery({
   const enrollmentRequests: string[] = [];
   const coldWakes: string[] = [];
   const effectiveEnrollments: { aggregateId: string; version: number }[] = [];
-  let atlasCatchup = 0;
+  const atlasCatchupAttempts: string[] = [];
+  const atlasEvaluations: {
+    version: number;
+    index: number;
+    appliedId?: string;
+  }[] = [];
+  const atlasOwnerBinding = getOwnerReleaseBindingName(successor);
+  const atlasOwner = env[atlasOwnerBinding];
+  assert(atlasOwner);
+  const atlasPredecessorBinding = getOwnerReleaseBindingName(organization);
+  const atlasPredecessorOwner = env[atlasPredecessorBinding];
+  assert(atlasPredecessorOwner);
+  function observeAtlasOwner(owner: NonNullable<typeof atlasOwner>) {
+    return new Proxy(owner, {
+      get(binding, method) {
+        if (method === 'readAggregateEvaluatedCommand') {
+          const read: typeof owner.readAggregateEvaluatedCommand = async (
+            address,
+            position,
+          ) => {
+            const evaluation: (typeof atlasEvaluations)[number] = {
+              version: address.aggregateVersion,
+              index: position.aggregateIndex,
+            };
+            if (address.aggregateId === 'atlas') {
+              atlasEvaluations.push(evaluation);
+            }
+            const reply = await binding.readAggregateEvaluatedCommand(
+              address,
+              position,
+            );
+            if (
+              reply.result._tag === 'Success' &&
+              reply.result.success.outcome._tag === 'Success'
+            ) {
+              evaluation.appliedId = reply.result.success.id;
+            }
+            return reply;
+          };
+          return read;
+        }
+        const member: unknown = Reflect.get(binding, method);
+        return typeof member === 'function'
+          ? (...args: unknown[]) => Reflect.apply(member, binding, args)
+          : member;
+      },
+    });
+  }
   const { onRepoStartup, enrollAggregateReleases } = AggregateChain.prototype;
   const startup = vi
     .spyOn(AggregateChain.prototype, 'onRepoStartup')
@@ -431,18 +456,14 @@ async function verifyHostedRecovery({
           input,
           lifetime,
         ) => {
+          if (input.initializationId && input.binding.aggregateId === 'atlas') {
+            atlasCatchupAttempts.push(input.initializationId);
+          }
           const result = await binding.catchupServiceSelection(
             source,
             input,
             lifetime,
           );
-          if (
-            input.initializationId &&
-            input.binding.aggregateId === 'atlas' &&
-            result.result._tag === 'Success'
-          ) {
-            atlasCatchup++;
-          }
           if (
             input.initializationId &&
             input.binding.aggregateId === key.aggregateId &&
@@ -468,6 +489,12 @@ async function verifyHostedRecovery({
     },
   });
   Reflect.set(env, subscriber, routing);
+  Reflect.set(env, atlasOwnerBinding, observeAtlasOwner(atlasOwner));
+  Reflect.set(
+    env,
+    atlasPredecessorBinding,
+    observeAtlasOwner(atlasPredecessorOwner),
+  );
   try {
     const interrupted = deploy(commit).then(
       value => ({ value }),
@@ -491,20 +518,21 @@ async function verifyHostedRecovery({
     const atlasChain = Effect.runSync(
       AggregateChain.getRepo({ key: atlasKey }),
     );
-    const atlasRepo = await Effect.runPromise(
-      getAggregateVersionRepo({ key: atlasKey }),
-    );
     const [atlasAssignment] = await rows(atlasChain, 'selectionAssignments');
     expect(atlasAssignment).toMatchObject({
       sourceIndex: 0,
       destinationIndex: 1,
     });
-    expect(
-      (await atlasRepo.readEvaluatedCommand({ aggregateIndex: 1 })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { id: atlasAssignment?.id, outcome: { _tag: 'Success' } },
-    });
+    assert(atlasAssignment);
+    const completedAtlasEvaluations = atlasEvaluations.map(entry => ({
+      ...entry,
+    }));
+    expect(completedAtlasEvaluations).toEqual(
+      expect.arrayContaining([
+        { version: 1, index: 1, appliedId: atlasAssignment.id },
+        { version: 2, index: 1, appliedId: atlasAssignment.id },
+      ]),
+    );
     await local().holdMaterialization([2, 3]);
     expect(
       (
@@ -544,7 +572,10 @@ async function verifyHostedRecovery({
       ]),
     );
     expect(effectiveEnrollments).toHaveLength(2);
-    expect(atlasCatchup).toBe(1);
+    expect(atlasCatchupAttempts).toEqual([
+      ownerInitializationId(before.pending),
+    ]);
+    expect(atlasEvaluations).toEqual(completedAtlasEvaluations);
     expect(captured).toEqual([
       { id: ownerInitializationId(before.pending), through: 1 },
     ]);
@@ -575,13 +606,39 @@ async function verifyHostedRecovery({
       failure: { code: 'owner-release-not-ready' },
     };
     expect(await queryProfiles(successor)).toMatchObject(refused);
-    const pendingSession = await (
-      await authenticateViewer(successor, key.aggregateId)
-    ).open();
+    const pendingSession = await authenticateViewer(
+      successor,
+      key.aggregateId,
+    ).then(viewer => viewer.access.openSession(viewer.sessionRequest));
     expect((await pendingSession.getSnapshot(snapshot)).result).toMatchObject(
       unavailable,
     );
-    await expectNamedRefusal();
+    await expect(gateway.getAggregateApi(candidateAddress)).rejects.toThrow(
+      'owner-release-not-ready',
+    );
+    const { attempts, registrationSpy } = observeNamedRegistration();
+    try {
+      await expect(
+        async () => await consumer.readReleaseApi('profiles', 'all'),
+      ).rejects.toThrow('owner-release-not-ready');
+    } finally {
+      registrationSpy.mockRestore();
+    }
+    expect(attempts).toMatchObject([
+      {
+        registration: {
+          release: successor,
+          repoType: 'AggregateVersionRepo',
+          repoName: consumerName,
+          durableObjectId: local().id.toString(),
+        },
+        result: {
+          _tag: 'Failure',
+          failure: { code: 'owner-release-not-ready' },
+        },
+      },
+    ]);
+    expect(await appPins()).toEqual([]);
     expect(await incumbentNamed.profiles!('all')).toMatchObject({
       _tag: 'Success',
       success: requiredRows,
@@ -642,6 +699,7 @@ async function verifyHostedRecovery({
       _tag: 'Success',
       rows: allRows,
     });
+    const frozenAssignments = await assignments();
     await evictDurableObject(local());
     expect((await local().materializationFaultState()).incarnation).not.toBe(
       fault.incarnation,
@@ -678,14 +736,43 @@ async function verifyHostedRecovery({
       });
       expect((await evaluated(2)).result).toMatchObject({
         _tag: 'Success',
-        success: { sourceIndex: 1 },
+        success: {
+          id: frozenAssignments[1]!.id,
+          sourceIndex: 1,
+          outcome: { _tag: 'Success' },
+        },
       });
       expect((await evaluated(3)).result).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'aggregate-committed-result-missing' },
       });
       expect(await queryProfiles(successor)).toMatchObject(refused);
-      await expectNamedRefusal();
+      await expect(gateway.getAggregateApi(candidateAddress)).rejects.toThrow(
+        'owner-release-not-ready',
+      );
+      const { attempts, registrationSpy } = observeNamedRegistration();
+      try {
+        await expect(
+          async () => await consumer.readReleaseApi('profiles', 'all'),
+        ).rejects.toThrow('owner-release-not-ready');
+      } finally {
+        registrationSpy.mockRestore();
+      }
+      expect(attempts).toMatchObject([
+        {
+          registration: {
+            release: successor,
+            repoType: 'AggregateVersionRepo',
+            repoName: consumerName,
+            durableObjectId: local().id.toString(),
+          },
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'owner-release-not-ready' },
+          },
+        },
+      ]);
+      expect(await appPins()).toEqual([]);
       expect(await incumbentNamed.profiles!('all')).toMatchObject({
         _tag: 'Success',
         success: allRows,
@@ -723,7 +810,10 @@ async function verifyHostedRecovery({
     expect(coldWakes.toSorted()).toEqual(['acme', 'atlas']);
     expect(effectiveEnrollments).toHaveLength(2);
     expect(enrollmentRequests.toSorted()).toEqual(['acme', 'atlas']);
-    expect(atlasCatchup).toBe(1);
+    expect(atlasCatchupAttempts).toEqual([
+      ownerInitializationId(before.pending),
+    ]);
+    expect(atlasEvaluations).toEqual(completedAtlasEvaluations);
     expect(await checkpoints(checkpointPrefix)).toEqual([]);
     expect(
       await runInDurableObject(catalog(), (_, { storage: { kv } }) =>
@@ -732,7 +822,11 @@ async function verifyHostedRecovery({
     ).toBe('ready');
     expect((await evaluated(2)).result).toMatchObject({
       _tag: 'Success',
-      success: { sourceIndex: 1 },
+      success: {
+        id: frozenAssignments[1]!.id,
+        sourceIndex: 1,
+        outcome: { _tag: 'Success' },
+      },
     });
     expect((await evaluated(3)).result).toMatchObject({
       _tag: 'Failure',
@@ -791,6 +885,8 @@ async function verifyHostedRecovery({
       _tag: 'Failure',
       failure: { code: 'aggregate-committed-result-missing' },
     });
+    const deliveryTime = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(deliveryTime);
     const authored = api
       .executeSystemAggregateCommand({
         args: [{ command }],
@@ -881,7 +977,7 @@ async function verifyHostedRecovery({
         },
       );
     const viewer = await authenticateViewer(successor, key.aggregateId);
-    const heldAdmission = viewer.open();
+    const heldAdmission = viewer.access.openSession(viewer.sessionRequest);
     try {
       await expect
         .poll(
@@ -936,7 +1032,9 @@ async function verifyHostedRecovery({
     });
 
     await local().holdMaterialization([]);
-    const retainedSession = await viewer.open();
+    const retainedSession = await viewer.access.openSession(
+      viewer.sessionRequest,
+    );
     expect((await retainedSession.getSnapshot(snapshot)).result).toMatchObject({
       _tag: 'Success',
       success: { aggregateIndex: 3 },
@@ -944,7 +1042,11 @@ async function verifyHostedRecovery({
 
     expect((await evaluated(3)).result).toMatchObject({
       _tag: 'Success',
-      success: { sourceIndex: 2 },
+      success: {
+        id: frozenAssignments[2]!.id,
+        sourceIndex: 2,
+        outcome: { _tag: 'Success' },
+      },
     });
     expect((await evaluated(4)).result).toMatchObject({
       _tag: 'Failure',
@@ -959,8 +1061,7 @@ async function verifyHostedRecovery({
     });
     expect(await appPins()).toEqual([]);
     // AggregateChain caches the failed delivery until its one-second retry deadline.
-    const wallTime = Date.now.bind(Date);
-    vi.spyOn(Date, 'now').mockImplementation(() => wallTime() + 1_001);
+    clock.mockReturnValue(deliveryTime + 1_001);
     expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
     expect(await progress()).toMatchObject({
       admittedThroughIndex: 4,
@@ -973,7 +1074,17 @@ async function verifyHostedRecovery({
         .all()
         .filter(row => row.id === admitted.id),
     );
-    expect(authoredRows).toHaveLength(1);
+    expect(authoredRows).toMatchObject([
+      {
+        id: admitted.id,
+        aggregateIndex: 4,
+        aggregateVersion: admitted.aggregateVersion,
+        origin: admitted.origin,
+        commandName: admitted.commandName,
+        contractVersion: admitted.contractVersion,
+        payload: admitted.payload,
+      },
+    ]);
     const memberRead = prepareReadQuery(
       makeQueryDbVersion(runtime).findMany(membershipV1),
     );
@@ -1020,6 +1131,8 @@ async function verifyHostedRecovery({
     gate.resolve();
     recovery.resolve();
     Reflect.set(env, subscriber, owner);
+    Reflect.set(env, atlasOwnerBinding, atlasOwner);
+    Reflect.set(env, atlasPredecessorBinding, atlasPredecessorOwner);
   }
 }
 
@@ -1069,7 +1182,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
     }
     const coldWakes: string[] = [];
     const enrollmentRequests: string[] = [];
-    const enrollmentWrites: string[] = [];
+    const enrollmentWrites: { aggregateId: string; version: number }[] = [];
     const { onRepoStartup, enrollAggregateReleases } = AggregateChain.prototype;
     const startup = vi
       .spyOn(AggregateChain.prototype, 'onRepoStartup')
@@ -1091,8 +1204,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       const key = { systemId, ...organization, aggregateId };
       const chain = Effect.runSync(AggregateChain.getRepo({ key }));
       await observeReplayEnrollment(chain, version => {
-        expect(version).toBe(1);
-        enrollmentWrites.push(aggregateId);
+        enrollmentWrites.push({ aggregateId, version });
       });
     }
     expect(
@@ -1103,7 +1215,12 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
     });
     expect(coldWakes.toSorted()).toEqual(existingIds);
     expect(enrollmentRequests.toSorted()).toEqual(existingIds);
-    expect(enrollmentWrites.toSorted()).toEqual(existingIds);
+    expect(enrollmentWrites).toHaveLength(2);
+    expect(enrollmentWrites).toEqual(
+      expect.arrayContaining(
+        existingIds.map(aggregateId => ({ aggregateId, version: 1 })),
+      ),
+    );
     for (const aggregateId of existingIds) {
       const chain = Effect.runSync(
         AggregateChain.getRepo({
@@ -1396,6 +1513,10 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
         servingOrder: 3,
       });
 
+      const beaconRepo = env.HOSTED_SELECTION_CONSUMER.getByName(
+        Effect.runSync(aggregateVersionRepoNameUtils.makeName(beaconKey)),
+      );
+      await beaconRepo.holdMaterialization([2, 3]);
       const command = Effect.runSync(
         prepareSystemServiceCommand(system.services.users.releases[1], {
           contractName: 'saveProfiles',
@@ -1504,10 +1625,6 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       expect(await instanceGrant()).toBeUndefined();
       expect(await instanceGrant(predecessorGrantKey)).toBeUndefined();
 
-      const beaconRepo = env.HOSTED_SELECTION_CONSUMER.getByName(
-        Effect.runSync(aggregateVersionRepoNameUtils.makeName(beaconKey)),
-      );
-      await beaconRepo.holdMaterialization([3]);
       const later = Effect.runSync(
         prepareSystemServiceCommand(system.services.users.releases[1], {
           contractName: 'saveProfiles',
@@ -1588,6 +1705,59 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       expect(await runDurableObjectAlarm(catalog())).toBe(true);
       await expect.poll(pending).toEqual([]);
       interruptCurrent = false;
+      const successorEvaluation = await Effect.runPromise(
+        getAggregateVersionRepo({ key: beaconKey }),
+      );
+      const predecessorRead = (
+        await api.executeAggregateQuery({
+          args: [{ ...beaconPredecessor, ...read.request }],
+          traceContext: null,
+        })
+      ).result;
+      assert(predecessorRead._tag === 'Success');
+      expect(read.mapRows(predecessorRead.success.rows)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'pro_alice-replacement' }),
+          expect.objectContaining({ id: 'pro_bob-replacement' }),
+        ]),
+      );
+      expect(await instanceGrant(predecessorGrantKey)).toBe('ready');
+      const beforeRequiredReplay = (
+        await beaconRepo.materializationFaultState()
+      ).refused.filter(index => index === 2).length;
+      expect(
+        (
+          await api.executeAggregateQuery({
+            args: [{ ...beacon, ...read.request }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'zerospin-deployment-system-repo-unavailable' },
+      });
+      expect(await instanceGrant()).toBeUndefined();
+      expect(
+        (await beaconRepo.materializationFaultState()).refused.filter(
+          index => index === 2,
+        ),
+      ).toHaveLength(beforeRequiredReplay + 1);
+      expect(
+        (await successorEvaluation.readEvaluatedCommand({ aggregateIndex: 2 }))
+          .result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'aggregate-committed-result-missing' },
+      });
+      expect(
+        (
+          await api.executeAggregateQuery({
+            args: [{ ...acme, ...read.request }],
+            traceContext: null,
+          })
+        ).result._tag,
+      ).toBe('Success');
+      await beaconRepo.holdMaterialization([3]);
       const [v2, v1] = await Promise.all([
         api.executeAggregateQuery({
           args: [{ ...beacon, ...read.request }],
@@ -1611,9 +1781,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       ];
       expect(read.mapRows(v2.result.success.rows)).toMatchObject(required);
       expect(read.mapRows(v1.result.success.rows)).toEqual(
-        expect.arrayContaining(
-          required.map(row => expect.objectContaining(row)),
-        ),
+        read.mapRows(predecessorRead.success.rows),
       );
       expect(await instanceGrant(predecessorGrantKey)).toBe('ready');
       expect(await instanceGrant()).toBe('ready');
@@ -1789,7 +1957,7 @@ it('withholds a retained Organization Session during a post-grant Users update',
   await expect.poll(() => rows(chain, 'selectionAssignments')).toHaveLength(4);
   expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
   const viewer = await authenticateViewer(successor, key.aggregateId);
-  const session = await viewer.open();
+  const session = await viewer.access.openSession(viewer.sessionRequest);
   const snapshot = {
     args: [{ nodeId: 'node_readiness_viewer' }] as [{ nodeId: string }],
     traceContext: null,
