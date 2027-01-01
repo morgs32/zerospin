@@ -18,6 +18,7 @@ import {
 import { validateActorModels } from '../../../declaration/validateActorModels.ts';
 import { validateReleaseContractGrants } from '../../../declaration/validateReleaseContractGrants.ts';
 import { assertValidModels } from '../../../models/assertValidModels.ts';
+import { isLimitedModel } from '../../../models/make/makeLimitedModel.ts';
 import { assertSelectionQueryModels } from '../../../models/makeSelection.ts';
 import {
   resolveModels,
@@ -48,10 +49,11 @@ export function validateDeclarationMetadata(system: ISystem): void {
       if (
         actor.kind === 'aggregate' &&
         actor.subscribable &&
-        model !== actor.db.models[name]
+        model !== actor.db.models[name] &&
+        !isLimitedModel(model)
       ) {
         throw new Error(
-          `Actor ${actor.name} must expose the exact Aggregate model ${name}`,
+          `Actor ${actor.name} must expose its canonical model ${name} or a limited model`,
         );
       }
       if (!Object.hasOwn(actor.selections, name)) {

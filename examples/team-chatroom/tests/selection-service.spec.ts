@@ -42,6 +42,24 @@ describe('Service selection subscriptions', () => {
           aggregateSessionLock: lock,
         });
         expect(accepted.models.profile).toBe(profile);
+        const substituted = makeAggregateSessionLock({
+          ...organizationSession,
+          models: { ...organizationSession.models, profile: fullProfile },
+          serviceModels: { profile: fullProfile },
+        });
+        const wrongModel = yield* Effect.exit(
+          validateAggregateSessionLock({
+            aggregateRelease: organization,
+            sessionName: lock.sessionName,
+            aggregateSessionLock: substituted,
+          }),
+        );
+        expect(Exit.findErrorOption(wrongModel)).toMatchObject({
+          value: {
+            code: 'aggregate-session-lock-unsupported',
+            extra: { definitionPath: 'lock.models.profile.projectedShape' },
+          },
+        });
         const refused = yield* Effect.exit(
           validateAggregateSessionLock({
             aggregateRelease: organization,

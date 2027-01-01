@@ -76,7 +76,7 @@ describe('Portable subscription publishers', () => {
     );
   });
 
-  it('rejects an otherwise valid projection that omits a Team invitation attribute', () => {
+  it('decodes a limited Aggregate publisher and rejects a changed field descriptor', () => {
     const spec = makeReleaseSpec(teamV2);
     const actor = spec.actors.invitationPublisher;
     const model = actor?.exposedModels?.teamInvitation;
@@ -89,8 +89,15 @@ describe('Portable subscription publishers', () => {
     });
     Reflect.deleteProperty(model.attributesShape, 'requestedByUserId');
     Reflect.deleteProperty(model.propertiesShape, 'requestedByUserId');
-    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(spec)).toThrow(
-      'A subscribable Actor must expose the exact Aggregate model',
+    const decode = Schema.decodeUnknownSync(ReleaseSpecSchema);
+    expect(() => decode(spec)).not.toThrow();
+
+    const changed = model.propertiesShape.role;
+    assert(changed);
+    Object.assign(model.propertiesShape, { targetUserId: changed });
+    Object.assign(model.attributesShape, { targetUserId: changed });
+    expect(() => decode(spec)).toThrow(
+      'Actor projection must retain its canonical model facts',
     );
   });
 });

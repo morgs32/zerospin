@@ -1,6 +1,9 @@
+import { encodeShape } from '@zerospin/shapes';
+
 import { assertOrdinaryContracts } from '../../contracts/externalContract.ts';
 import type { IContractRelease } from '../../contracts/types.ts';
 import { protectedKeys } from '../../identity/makeIdentity.ts';
+import { isLimitedModel } from '../../models/make/makeLimitedModel.ts';
 import type { IAnyModels } from '../../models/types.ts';
 
 import { projectSortedRecord } from './projectSortedRecord.ts';
@@ -16,10 +19,17 @@ export function projectSessionSourceNames(
     : [];
 }
 
-export function projectSessionModels(models: IAnyModels) {
+export function projectSessionModels(
+  models: IAnyModels,
+  sourceModels: readonly string[],
+) {
   return projectSortedRecord(models, model => ({
     modelName: model.modelName,
     version: model.version,
+    // A limited subscription shares the same name and version as the owned model.
+    ...(sourceModels.includes(model.modelName) && isLimitedModel(model)
+      ? { projectedShape: encodeShape(model.propertiesShape) }
+      : {}),
   }));
 }
 

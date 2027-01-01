@@ -119,7 +119,9 @@ A subscription gives one release read-only access to every model exposed by a [b
 
 Choose a name other than `system`. Declare at least one `exposedModels` entry and a whole-row `db.findMany` selection for each exposed model. Omit `authentication`, `authorize`, `accessSchema`, `aggregateApis`, `session`, guards and active or deprecated command grants.
 
-**Aggregate to Service.** Use the exact Aggregate model object in both `db` and `exposedModels`. You can filter which rows the Actor selects. Substituting a `makeLimitedModel` projection or a separately constructed copy of the original model fails `makeSystem` validation.
+For either publisher family, use the owned model in `db` and in the selection query. Use that model in `exposedModels` to publish every field, or use `makeLimitedModel` with its definition, version and the original descriptors for the fields to share. The publisher applies that schema before sending subscription updates. Use the exact exposed declaration for read-only models in consuming Actors, contracts, queries and Sessions.
+
+**Aggregate to Service.** The Actor selects rows independently in each Aggregate instance. The subscribing Service receives each row’s original ID and its source Aggregate ID.
 
 In [Team Chatroom](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection), Team release 2 registers `invitationPublisherV1` as `actors.invitationPublisher`. Users release 1 subscribes to every instance of that Team release through `server.makeService`.
 
@@ -129,7 +131,7 @@ subscriptions: {
 },
 ```
 
-**Service to Aggregate.** A Service publisher can use `makeLimitedModel` to expose fewer fields and `sql.placeholder('aggregateId')` to select rows for the verified subscribing Aggregate instance. For example, [Organization](/handbook/aggregates-and-services#subscribe-to-a-service-selection) declares this entry in `server.makeAggregate`.
+**Service to Aggregate.** A Service publisher can use `sql.placeholder('aggregateId')` to select rows for the verified subscribing Aggregate instance. For example, [Organization](/handbook/aggregates-and-services#subscribe-to-a-service-selection) declares this entry in `server.makeAggregate`.
 
 ```ts
 subscriptions: {

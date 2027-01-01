@@ -6,8 +6,7 @@ import {
 } from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 
-// oxlint-disable-next-line eslint/no-restricted-imports -- Use the owning example declaration in the fixture.
-import { membershipV1 } from '../../src/zerospin/models/membershipV1.ts';
+import { membershipV1 } from './membershipV1.ts';
 
 export const addMembersV1 = makeContract({
   definition: defineAggregateContract('addMembers'),
@@ -18,7 +17,7 @@ export const addMembersV1 = makeContract({
     for (const userId of ['alice', 'bob']) {
       yield* operations.create({
         resourceId: prefixId(membershipV1, userId + payload.suffix),
-        attributes: { userId },
+        attributes: { userId, internalNote: `private:${userId}` },
       });
     }
   }),

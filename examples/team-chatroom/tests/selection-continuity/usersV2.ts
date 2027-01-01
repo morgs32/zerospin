@@ -6,5 +6,6 @@ export const usersV2 = upgradeService({
   rebuildFrom: usersV1,
   version: 2,
   subscriptions: { directoryPublisher: null },
+  actors: { readinessViewer: null },
   api: { memberships: null },
 });

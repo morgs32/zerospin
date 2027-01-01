@@ -20,6 +20,7 @@ export const AggregateSessionLockSchema = Schema.Struct({
     Schema.Struct({
       modelName: Schema.String,
       version: VersionSchema,
+      projectedShape: Schema.optionalKey(Schema.JsonObject),
     }),
   ),
   contracts: Schema.Record(

@@ -5,9 +5,6 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
-// oxlint-disable-next-line eslint/no-restricted-imports -- Team's publisher selects the owning membership model.
-import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
-
 import { system as continuitySystem } from './selection-continuity/system.ts';
 import { teamV2 } from './selection-independent/teamV2.ts';
 import { usersV1 } from './selection-independent/usersV1.ts';
@@ -99,6 +96,25 @@ describe('Actor inputs in the System harness', () => {
           { id: 'pro_jo', username: 'josephine' },
         ]);
         expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
+        yield* push({
+          ...save,
+          id: 'cmd_move_profile',
+          payload: {
+            userId: 'jo',
+            organizationId: 'beacon',
+            username: 'josephine',
+          },
+        });
+        yield* flush();
+        expect(yield* systemApi.executeAggregateQuery(acme)).toEqual([]);
+        expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([
+          {
+            id: 'pro_jo',
+            username: 'josephine',
+            createdAt: expect.any(Date),
+            updatedAt: expect.any(Date),
+          },
+        ]);
       }),
   );
   it.effect(
@@ -248,10 +264,11 @@ describe('Actor inputs in the System harness', () => {
         system: continuitySystem,
       });
       const { releases } = continuitySystem.services.users;
+      const db = makeQueryDbVersion(releases[3]);
       const readded = {
         serviceName: 'users',
         serviceVersion: 3,
-        query: makeQueryDbVersion(releases[3]).findMany(membershipV1),
+        query: db.findMany(db.models.membership),
       } as const;
       expect(yield* systemApi.executeServiceQuery(readded)).toEqual([]);
       const team = systemApi.getAggregateApi(teamV2, 'acme');

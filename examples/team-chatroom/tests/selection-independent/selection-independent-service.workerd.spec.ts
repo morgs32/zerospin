@@ -22,9 +22,8 @@ import {
   rows,
 } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
 /* oxlint-enable eslint/no-restricted-imports */
-// oxlint-disable-next-line eslint/no-restricted-imports -- Use the owning example model in the fixture.
-import { membershipV1 } from '../../src/zerospin/models/membershipV1.ts';
 
+import { exposedMembershipV1 } from './exposedMembershipV1.ts';
 import { holdMaterialization, releaseStorage } from './releaseStorage.ts';
 import { system } from './system.ts';
 
@@ -189,10 +188,12 @@ it('Team → Users: replays the same admitted update on both releases despite a 
   // Retry from Chain history, not the publisher. V1 keeps its original evaluation.
   await storage.resume();
   await Effect.runPromise(verify(1, 2));
-  expect(await storage.capture()).toMatchObject({
+  const replayed = await storage.capture();
+  expect(replayed).toMatchObject({
     rows: selectedMembers,
     head: [{ serviceIndex: 2 }],
   });
+  expect(JSON.stringify(replayed.rows)).not.toContain('internalNote');
   expect(
     (await stalled.readEvaluatedCommand({ serviceIndex: 2 })).result,
   ).toMatchObject(healthyEvaluation);
@@ -301,9 +302,16 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
   const db = makeQueryDbVersion(system.services.users.releases[2]);
   const read = getNativeSystemApi(systemId).executeServiceQuery({
     ...key,
-    query: db.findMany(membershipV1),
+    query: db.findMany(exposedMembershipV1),
   });
-  expect(await Effect.runPromise(read)).toHaveLength(2);
+  const selected = await Effect.runPromise(read);
+  expect(selected).toHaveLength(2);
+  expect(JSON.stringify(selected)).not.toContain('internalNote');
+  const physical = (await repo.getRepoTableRows({ tableName: 'membership' }))
+    .result;
+  assert(physical._tag === 'Success');
+  expect(physical.success.rows).toHaveLength(2);
+  expect(JSON.stringify(physical.success.rows)).not.toContain('internalNote');
   expect((await evaluated(3)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'service-committed-result-missing' },

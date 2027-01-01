@@ -2,6 +2,12 @@ import type { IShape } from '@zerospin/shapes';
 
 import { makeModel } from './makeModel.ts';
 
+const limitedModels = new WeakSet<object>();
+
+export function isLimitedModel(model: object): boolean {
+  return limitedModels.has(model);
+}
+
 export function makeLimitedModel<
   MODEL_NAME extends string,
   ABBREVIATION extends string,
@@ -17,5 +23,7 @@ export function makeLimitedModel<
       'Limited models expose authored attributes and framework fields only',
     );
   }
-  return makeModel<MODEL_NAME, ABBREVIATION, ATTRIBUTES, VERSION>(props);
+  const model = makeModel<MODEL_NAME, ABBREVIATION, ATTRIBUTES, VERSION>(props);
+  limitedModels.add(model);
+  return model;
 }

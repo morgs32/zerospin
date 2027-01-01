@@ -32,7 +32,7 @@ export const makeAggregateSessionLock = (
       actorName: sessionDefinition.actorName,
       actorVersion: sessionDefinition.actorVersion,
     },
-    models: projectSessionModels(models),
+    models: projectSessionModels(models, serviceModels),
     contracts: projectSessionContracts(sessionDefinition.contracts),
   };
 };

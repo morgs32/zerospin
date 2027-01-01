@@ -1,3 +1,4 @@
+import { makeServiceSessionDefinition } from '@zerospin/browser';
 import {
   makeQueryDbVersion,
   prepareReadQuery,
@@ -8,6 +9,7 @@ import { ServiceSocketServerMessageSchema } from '@zerospin/core/serviceSession/
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
+import { System } from '@zerospin/core/system/System';
 import { prepareSystemAggregateCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemAggregateCommand';
 import { prepareSystemServiceCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemServiceCommand';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
@@ -15,6 +17,7 @@ import { aggregateVersionRepoNameUtils } from '@zerospin/system-worker/Aggregate
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import { getHostedReleases } from '@zerospin/system-worker/hostedBundleManifest';
+import { validateServiceSessionLock } from '@zerospin/system-worker/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the gateway and inspect exact-release evidence in the owning System Worker. */
 import { ServiceChain } from '@zerospin/system-worker/ServiceChain/ServiceChain';
@@ -50,13 +53,14 @@ import {
   type IOwnerInitialization,
 } from '../../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts';
 import { rows } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
-import { membershipV1 } from '../../src/zerospin/models/membershipV1.ts';
 import {
   acceptHostedSuccessor,
   acceptInitialHostedCatalog,
 } from '../selection-hosted/hostedSelectionSetup.ts';
 import type { HostedSelectionServiceRepo } from '../selection-hosted/hostedSelectionTestRepo.ts';
 import { observeSessionSocket } from '../selection-hosted/observeSessionSocket.ts';
+import { exposedMembershipV1 } from '../selection-independent/exposedMembershipV1.ts';
+import { membershipV1 as ownedMembershipV1 } from '../selection-independent/membershipV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { profile } from '../selection/profileV1.ts';
 
@@ -136,16 +140,16 @@ async function authenticateViewer(release: typeof users | typeof successor) {
     actorVersion: actor.version,
   };
   const sessionName = 'readinessViewer';
-  const lock = makeServiceSessionLock({
+  const definition = makeServiceSessionDefinition({
     ...actorAddress,
-    kind: 'service',
+    systemName: system.name,
     sessionName,
     identity: actor.authentication.identity,
-    claimsSchema: actor.claimsSchema,
-    models: actor.exposedModels,
-    modelNames: Object.keys(actor.exposedModels),
+    models: { profile },
+    aggregateModels: { membership: exposedMembershipV1 },
     contracts: actor.contracts,
   });
+  const lock = makeServiceSessionLock(definition);
   const access = await new ServiceApi({
     systemName: system.name,
     ...actorAddress,
@@ -154,7 +158,11 @@ async function authenticateViewer(release: typeof users | typeof successor) {
     actorName: actor.name,
     actorVersion: actor.version,
   });
-  return { access, sessionRequest: { sessionName, serviceSessionLock: lock } };
+  return {
+    access,
+    definition,
+    sessionRequest: { sessionName, serviceSessionLock: lock },
+  };
 }
 
 afterEach(async () => {
@@ -280,12 +288,12 @@ it.each([
       return { _tag: 'Success', rows: read.mapRows(result.success.rows) };
     }
     const orderBy = { id: 'asc' } as const;
-    const query = makeQueryDbVersion(runtime).findMany(membershipV1, {
+    const query = makeQueryDbVersion(runtime).findMany(exposedMembershipV1, {
       orderBy,
     });
     const incumbentQuery = makeQueryDbVersion(
       system.services.users.releases[1],
-    ).findMany(membershipV1, { orderBy });
+    ).findMany(exposedMembershipV1, { orderBy });
     const blockedCommand = Effect.runSync(
       prepareSystemServiceCommand(runtime, {
         contractName: 'saveProfiles',
@@ -1247,8 +1255,20 @@ it('withholds a retained Users Session during a post-grant Team update', async (
     .poll(() => recoveredSocket.frames.at(-1))
     .toMatchObject({
       type: 'resourcePage',
-      page: { cursor: null, rows: [], checkpoint: { serviceIndex: 5 } },
+      page: {
+        cursor: null,
+        rows: ['alice', 'bob'].map(userId => ({
+          modelName: 'membership',
+          deleted: false,
+          lastIndex: 5,
+          resource: expect.stringContaining(`"userId":"${userId}"`),
+        })),
+        checkpoint: { serviceIndex: 5 },
+      },
     });
+  expect(JSON.stringify(recoveredSocket.frames.at(-1))).not.toContain(
+    'internalNote',
+  );
   const { result: freshCheckpoint } = await session.getSnapshot(snapshot);
   assert(freshCheckpoint._tag === 'Success');
   expect(recoveredSocket.frames.at(-1)).toMatchObject({
@@ -1640,9 +1660,53 @@ it.each(['delayed-request', 'lost-reply'] as const)(
         ],
       });
     const originalMemberships = await oldNamed.memberships!('all');
-    expect((await oldSession.getSnapshot(snapshot)).result._tag).toBe(
-      'Success',
+    assert(originalMemberships._tag === 'Success');
+    expect(JSON.stringify(originalMemberships.success)).not.toContain(
+      'internalNote',
     );
+    const publisherDb = makeQueryDbVersion(system.aggregates.team.releases[2]);
+    const publisherRead = prepareReadQuery(
+      publisherDb.findMany(publisherDb.models.membership),
+    );
+    const ownerRows = (
+      await api.executeAggregateQuery({
+        args: [{ ...team, ...publisherRead.request }],
+        traceContext: null,
+      })
+    ).result;
+    assert(ownerRows._tag === 'Success');
+    expect(publisherRead.mapRows(ownerRows.success.rows)).toContainEqual(
+      expect.objectContaining({
+        id: 'mem_aliceoriginal',
+        internalNote: 'private:alice',
+      }),
+    );
+    const sessionSnapshot = (await oldSession.getSnapshot(snapshot)).result;
+    expect(sessionSnapshot).toMatchObject({
+      _tag: 'Success',
+      success: {
+        resources: expect.arrayContaining([
+          expect.objectContaining({ modelName: 'membership', userId: 'alice' }),
+        ]),
+      },
+    });
+    expect(JSON.stringify(sessionSnapshot)).not.toContain('internalNote');
+    const fullLock = makeServiceSessionLock({
+      ...viewer.definition,
+      models: { ...viewer.definition.models, membership: ownedMembershipV1 },
+      aggregateModels: { membership: ownedMembershipV1 },
+    });
+    const wrongSchema = await Effect.runPromise(
+      validateServiceSessionLock({
+        ...users,
+        sessionName: viewer.definition.sessionName,
+        serviceSessionLock: fullLock,
+      }).pipe(Effect.provideService(System, system), Effect.flip),
+    );
+    expect(wrongSchema).toMatchObject({
+      code: 'service-session-lock-unsupported',
+      extra: { definitionPath: 'lock.models.membership.projectedShape' },
+    });
     const originalCommand = Effect.runSync(
       prepareSystemServiceCommand(system.services.users.releases[1], {
         contractName: 'saveProfiles',
@@ -1664,6 +1728,36 @@ it.each(['delayed-request', 'lost-reply'] as const)(
           db.select().from(schema.admissionPosition).get()?.lastIndex,
       );
     const original = await assignments();
+    for (const assignment of original.filter(row => row.inputTag === 'Delta')) {
+      const { result } = await chain.getServiceCommand({
+        serviceIndex: Number(assignment.destinationIndex),
+      });
+      assert(
+        result._tag === 'Success' && result.success?.origin === 'subscription',
+      );
+      const { success: admitted } = result;
+      expect(admitted).toMatchObject({
+        origin: 'subscription',
+        commandName: 'applySubscriptionDelta',
+        contractVersion: 1,
+        publisherName: 'team',
+        publisherVersion: 2,
+        sourceIndex: 1,
+        payload: {
+          subscription: 'directoryPublisher',
+          sourceAggregateId: assignment.aggregateId,
+          previousSourceIndex: 0,
+          upserted: expect.arrayContaining([
+            expect.objectContaining({
+              id: 'mem_aliceoriginal',
+              userId: 'alice',
+            }),
+          ]),
+        },
+      });
+      expect(JSON.stringify(admitted.payload)).not.toContain('internalNote');
+    }
+    expect(original.filter(row => row.inputTag === 'Delta')).toHaveLength(2);
     for (const readSubscriptions of [subscriptions, blueSubscriptions]) {
       await expect.poll(readSubscriptions).toMatchObject([
         {
@@ -1992,6 +2086,32 @@ it.each(['delayed-request', 'lost-reply'] as const)(
         });
         expect(start.destinationIndex).toBeGreaterThan(
           Number(end.destinationIndex),
+        );
+        const { result } = await chain.getServiceCommand({
+          serviceIndex: Number(start.destinationIndex),
+        });
+        assert(
+          result._tag === 'Success' &&
+            result.success?.origin === 'subscription',
+        );
+        expect(result.success).toMatchObject({
+          id: start.id,
+          commandName: 'startSubscription',
+          payload: {
+            sourceAggregateId: source.aggregateId,
+            rows: expect.arrayContaining([
+              expect.objectContaining({
+                id: 'mem_aliceoriginal',
+                userId: 'alice',
+              }),
+            ]),
+          },
+        });
+        expect(JSON.stringify(result.success.payload)).not.toContain(
+          'internalNote',
+        );
+        expect(JSON.stringify(currentMemberships)).not.toContain(
+          'internalNote',
         );
         const prefix = `mem_${source.aggregateId.length}:${source.aggregateId}:mem_`;
         expect(
