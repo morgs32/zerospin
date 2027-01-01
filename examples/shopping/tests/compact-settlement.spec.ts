@@ -343,7 +343,7 @@ describe('ServiceChain settlement after compaction', () => {
                 return { ...delivery, sourceIndex };
               }),
           verify: (source, delivery) =>
-            readVerifiedCommandDelivery(source, delivery).pipe(
+            readVerifiedCommandDelivery({ db: source, delivery }).pipe(
               Effect.map(Boolean),
             ),
           admit,
