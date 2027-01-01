@@ -20,27 +20,31 @@ export function findExecutionContract(
   const original = command.aggregateVersion === release.version;
   const { commandName } = command;
   const contract =
-    'actorName' in command
-      ? original
-        ? command.origin === 'initialization'
-          ? resolveInitializationCommand(
-              release.actors[command.actorName],
-              commandName,
-            )
-          : release.actors[command.actorName]?.contracts[commandName]
-        : command.origin === 'initialization'
-          ? resolveInitializationCommand(
-              release.actors[command.actorName],
-              commandName,
-            )
-          : findActorReplayGrant(
-              release.actors[command.actorName],
-              executionContracts(release),
-              commandName,
-            )
-      : usesReleaseGrant(command) && original
-        ? findOriginalSystemContract(release, command)
-        : executionContracts(release)[commandName];
+    'schedule' in command
+      ? release.actors[command.schedule.actorName]?.scheduledContracts?.[
+          commandName
+        ]
+      : 'actorName' in command
+        ? original
+          ? command.origin === 'initialization'
+            ? resolveInitializationCommand(
+                release.actors[command.actorName],
+                commandName,
+              )
+            : release.actors[command.actorName]?.contracts[commandName]
+          : command.origin === 'initialization'
+            ? resolveInitializationCommand(
+                release.actors[command.actorName],
+                commandName,
+              )
+            : findActorReplayGrant(
+                release.actors[command.actorName],
+                executionContracts(release),
+                commandName,
+              )
+        : usesReleaseGrant(command) && original
+          ? findOriginalSystemContract(release, command)
+          : executionContracts(release)[commandName];
   return isAggregateContract(contract) && isNonExternalContract(contract)
     ? contract
     : undefined;

@@ -498,7 +498,7 @@ export type IAggregateEvaluationCommand =
   | IDecodedAggregateCommand
   | IAggregateSessionSubmissionInput
   | Omit<
-      Extract<IAggregateCommand, { origin: 'scheduled' }>,
+      Extract<IAggregateCommand, { agentName: string }>,
       'id' | 'origin' | 'pushIndex'
     >;
 export type IDecodedServiceCommand = IServiceCommand;
@@ -507,7 +507,7 @@ export type IServiceEvaluationCommand =
   | IDecodedServiceCommand
   | IServiceSessionSubmissionInput
   | Omit<
-      Extract<IServiceCommand, { origin: 'scheduled' }>,
+      Extract<IServiceCommand, { agentName: string }>,
       'id' | 'origin' | 'pushIndex'
     >;
 export type IAggregateSessionSubmissionInput<

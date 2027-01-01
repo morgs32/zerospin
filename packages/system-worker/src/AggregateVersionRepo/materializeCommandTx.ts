@@ -148,7 +148,9 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           actor:
             'actorName' in admitted
               ? listedSource?.actors[admitted.actorName]
-              : undefined,
+              : 'schedule' in admitted
+                ? listedSource?.actors[admitted.schedule.actorName]
+                : undefined,
         }),
         originalOutcome.finalizedAt,
       );
@@ -212,7 +214,11 @@ export function materializeCommandTx(
 ) {
   const { commitWithRecovery, ...materialization } = props;
   const { row, mode, aggregateRelease } = materialization;
-  if (mode === 'original' && 'claims' in row && !row.actorAccess) {
+  if (
+    mode === 'original' &&
+    ('claims' in row || 'schedule' in row) &&
+    !row.actorAccess
+  ) {
     return Effect.fail(makeZerospinError('session-access-unavailable'));
   }
   const denied =

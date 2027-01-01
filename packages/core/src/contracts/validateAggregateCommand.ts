@@ -4,6 +4,7 @@ import * as Schema from 'effect/Schema';
 
 import { guardAccess } from '../actor/ActorAccessSchema.ts';
 import { actorOwnerModels } from '../actor/actorOwnerModels.ts';
+import { decodeScheduledActorIdentity } from '../actor/decodeScheduledActorIdentity.ts';
 import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IDb } from '../drizzle/types.ts';
@@ -41,7 +42,9 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       claims,
       actorAccess,
     } = props;
-    const actorName = 'actorName' in command ? command.actorName : undefined;
+    const schedule = 'schedule' in command ? command.schedule : undefined;
+    const actorName =
+      'actorName' in command ? command.actorName : schedule?.actorName;
     const { aggregateId } = command;
     if (actorName === undefined) return;
     const { serviceModels } = resolveModels(aggregateRelease);
@@ -49,16 +52,18 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
     if (!actor) {
       return yield* makeZerospinError('aggregate-contract-unsupported');
     }
-    const identity = actor.authentication
-      ? yield* Schema.decodeUnknownEffect(
-          Schema.Record(Schema.String, Schema.Unknown),
-        )(claims?.identity).pipe(
-          mapParseError({
-            code: 'command-claims-unsupported',
-            prefix: 'Invalid retained Actor identity',
-          }),
-        )
-      : {};
+    const identity = schedule
+      ? yield* decodeScheduledActorIdentity(actor, schedule)
+      : actor.authentication
+        ? yield* Schema.decodeUnknownEffect(
+            Schema.Record(Schema.String, Schema.Unknown),
+          )(claims?.identity).pipe(
+            mapParseError({
+              code: 'command-claims-unsupported',
+              prefix: 'Invalid retained Actor identity',
+            }),
+          )
+        : {};
     const guard = actor.guards[contract.commandName];
     yield* runAuthoredCallback({
       program: Effect.suspend(
@@ -71,10 +76,10 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
             }),
             aggregateId,
             payload,
-            ...(actor.authentication
+            ...(actor.authentication || schedule
               ? {
                   identity: guardFacts(identity),
-                  claims: guardFacts(claims?.claims),
+                  ...(schedule ? {} : { claims: guardFacts(claims?.claims) }),
                   ...guardAccess(
                     actor.accessSchema,
                     actorAccess?._tag === 'Authorized'
@@ -90,7 +95,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       validateBusinessFailure: failure => validateFailure(contract, failure),
     });
     // Initialization runs the owner command declared by this Actor, not a browser-selected submission.
-    if (command.origin === 'initialization') return;
+    if (command.origin === 'initialization' || schedule) return;
     return { actor, identity: { ...identity, aggregateId }, serviceModels };
   },
 );

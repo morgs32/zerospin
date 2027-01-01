@@ -11,7 +11,8 @@ import {
 } from '../contracts/aggregateApiDependencies.ts';
 import { makeContractReadDb } from '../contracts/make/makeContractReadDb.ts';
 import { withLocalEvaluationContext } from '../contracts/withCommandEvaluationClock.ts';
-import type { IDb } from '../drizzle/types.ts';
+import { makeTx } from '../drizzle/make/makeTx.ts';
+import type { IDb, ITx } from '../drizzle/types.ts';
 import { provideReleaseLayer } from '../execution/provideReleaseLayer.ts';
 import { resolveModels } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
@@ -119,6 +120,13 @@ export const authorizeActorAtEvaluation = Effect.fn(
     accessSchema,
   );
 });
+
+/** Original scheduled authorization fences required reads under the owner execution permit. */
+export const authorizeScheduledActor = makeTx('authorizeScheduledActor')(
+  function* (tx: ITx, input: IActorAuthorizationOwner & { identity: unknown }) {
+    return yield* authorizeActorAtEvaluation({ ...input, db: tx });
+  },
+);
 
 /** Preserve explicit denials and validate private access before its consumer sees it. */
 function authorizationResult<E, R>(

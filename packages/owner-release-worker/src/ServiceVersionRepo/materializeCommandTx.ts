@@ -144,7 +144,7 @@ export function materializeCommandTx(
 ) {
   if (
     props.mode === 'original' &&
-    'claims' in props.row &&
+    ('claims' in props.row || 'schedule' in props.row) &&
     !props.row.actorAccess
   ) {
     return Effect.fail(makeZerospinError('session-access-unavailable'));

@@ -3,6 +3,7 @@ import {
   adaptActorFacts,
   prepareDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
+import { decodeScheduledActorIdentity } from '@zerospin/core/actor/decodeScheduledActorIdentity';
 import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
@@ -72,7 +73,10 @@ export const validateAggregateReplayDecision = Effect.fn(
   if (outcome === null) {
     return yield* makeZerospinError('aggregate-replay-command-pending');
   }
-  if ('actorName' in command && command.actorAccess === undefined) {
+  if (
+    ('actorName' in command || 'schedule' in command) &&
+    command.actorAccess === undefined
+  ) {
     return yield* makeZerospinError('session-access-unavailable');
   }
   if (!validOriginalAccess({ ...command, outcome, operations: [] })) {
@@ -97,15 +101,23 @@ export const prepareAggregateReplayInput = Effect.fn(
     if ('actorName' in command && actor?.version !== command.actorVersion) {
       return yield* makeZerospinError('actor-version-unsupported');
     }
+    if ('schedule' in command) {
+      if (!actor || actor.version !== command.schedule.actorVersion) {
+        return yield* makeZerospinError('actor-version-unsupported');
+      }
+      yield* decodeScheduledActorIdentity(actor, command.schedule);
+    }
     // The stable AggregateChain already validated the Agent grant at admission.
     const contract =
-      'actorName' in command
-        ? command.origin === 'initialization'
-          ? resolveInitializationCommand(actor, command.commandName)
-          : actor?.contracts[command.commandName]
-        : usesReleaseGrant(command)
-          ? findOriginalSystemContract(release, command)
-          : executionContracts(release)[command.commandName];
+      'schedule' in command
+        ? actor?.scheduledContracts?.[command.commandName]
+        : 'actorName' in command
+          ? command.origin === 'initialization'
+            ? resolveInitializationCommand(actor, command.commandName)
+            : actor?.contracts[command.commandName]
+          : usesReleaseGrant(command)
+            ? findOriginalSystemContract(release, command)
+            : executionContracts(release)[command.commandName];
     if (
       command.aggregateVersion !== release.version ||
       !isAggregateContract(contract) ||
@@ -210,7 +222,9 @@ export function prepareAggregateReplaySource(
         actor:
           'actorName' in command
             ? release.actors[command.actorName]
-            : undefined,
+            : 'schedule' in command
+              ? release.actors[command.schedule.actorName]
+              : undefined,
       }),
       finalizedAt,
     );

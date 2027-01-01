@@ -1,4 +1,8 @@
-import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
+import {
+  authorizeActor,
+  authorizeScheduledActor,
+} from '@zerospin/core/actor/authorizeActor';
+import { decodeScheduledActorIdentity } from '@zerospin/core/actor/decodeScheduledActorIdentity';
 import { AdmittedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
@@ -196,7 +200,22 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
         }
         let row = command;
         let originalActorClaims: Readonly<Record<string, unknown>> | undefined;
-        if ('claims' in command) {
+        if ('schedule' in command) {
+          const { schedule } = command;
+          const actor = serviceRelease.actors[schedule.actorName];
+          if (!actor || actor.version !== schedule.actorVersion) {
+            return yield* makeZerospinError('actor-version-unsupported');
+          }
+          const identity = yield* decodeScheduledActorIdentity(actor, schedule);
+          const actorAccess = actor.ownerWide
+            ? { _tag: 'Authorized' as const, access: {} }
+            : yield* authorizeScheduledActor(db, {
+                release: serviceRelease,
+                actor,
+                identity,
+              });
+          row = { ...command, actorAccess };
+        } else if ('claims' in command) {
           const actor = serviceRelease.actors[command.actorName];
           if (!actor || actor.version !== command.actorVersion) {
             return yield* makeZerospinError('actor-version-unsupported');

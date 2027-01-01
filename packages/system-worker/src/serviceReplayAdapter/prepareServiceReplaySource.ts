@@ -2,6 +2,7 @@ import {
   DownFactsSchema,
   prepareDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
+import { decodeScheduledActorIdentity } from '@zerospin/core/actor/decodeScheduledActorIdentity';
 import { AdmittedServiceOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
@@ -74,8 +75,21 @@ export function prepareServiceReplaySource(
       'actorName' in command
         ? yield* validateServiceReplayActor(release, command)
         : undefined;
+    let scheduledContract;
+    if ('schedule' in command) {
+      const actor = release.actors[command.schedule.actorName];
+      if (!actor || actor.version !== command.schedule.actorVersion) {
+        return yield* makeZerospinError('actor-version-unsupported');
+      }
+      yield* decodeScheduledActorIdentity(actor, command.schedule);
+      scheduledContract = actor.scheduledContracts?.[command.commandName];
+      if (!scheduledContract) {
+        return yield* makeZerospinError('service-command-actor-forbidden');
+      }
+    }
     // The stable ServiceChain already validated the Agent grant at admission.
     const contract =
+      scheduledContract ??
       actorReplay?.contract ??
       (usesReleaseGrant(command)
         ? findOriginalSystemContract(release, command)

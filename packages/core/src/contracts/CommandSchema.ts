@@ -106,6 +106,18 @@ export const AgentCommandSchema = Schema.Struct({
   agentVersion: VersionSchema,
   pushIndex: positiveIndexSchema,
 });
+export const ActorScheduleSchema = Schema.Struct({
+  actorName: authenticatedName,
+  actorVersion: VersionSchema,
+  identity: Schema.JsonObject.check(Schema.isMinProperties(1)),
+  key: Schema.NonEmptyString,
+  sourceIndex: positiveIndexSchema,
+});
+export const ScheduledActorCommandSchema = Schema.Struct({
+  ...commandFields,
+  origin: Schema.Literal('scheduled'),
+  schedule: ActorScheduleSchema,
+});
 export const OperationDeclarationSchema = Schema.Struct({
   commandName: Schema.NonEmptyString,
   extension: Schema.optionalKey(Schema.Literal(true)),
@@ -130,6 +142,7 @@ export const CommandSchema = Schema.Union([
   TrustedCommandSchema,
   RecordedDestinationSchema,
   AgentCommandSchema,
+  ScheduledActorCommandSchema,
   CommandContinuationSchema,
   ExternalContinuationSchema,
 ]);
@@ -177,6 +190,16 @@ export const AgentAggregateSubmissionSchema = Schema.Struct(
     'pushIndex',
   ]),
 );
+export const ScheduledActorAggregateAdmissionSchema = Schema.Struct({
+  ...Struct.omit(ScheduledActorCommandSchema.fields, ['id']),
+  ...aggregateFields,
+  ...encoded,
+});
+export const ScheduledActorServiceAdmissionSchema = Schema.Struct({
+  ...Struct.omit(ScheduledActorCommandSchema.fields, ['id']),
+  ...serviceFields,
+  ...encoded,
+});
 export const AggregateInitializationInputSchema = Schema.Struct({
   ...Struct.omit(InitializationCommandSchema.fields, ['id']),
   ...aggregateFields,

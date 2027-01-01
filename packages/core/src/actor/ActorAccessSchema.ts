@@ -114,7 +114,8 @@ export function validOriginalAccess(command: {
   outcome: ICommandOutcome;
   operations: readonly unknown[];
 }) {
-  if (!('claims' in command)) return command.actorAccess === undefined;
+  if (!('claims' in command) && !('schedule' in command))
+    return command.actorAccess === undefined;
   if (!command.actorAccess) return false;
   return (
     command.actorAccess._tag === 'Authorized' ||

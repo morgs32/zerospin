@@ -4,6 +4,7 @@ import * as Schema from 'effect/Schema';
 
 import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
 import { actorOwnerModels } from '../actor/actorOwnerModels.ts';
+import { decodeScheduledActorIdentity } from '../actor/decodeScheduledActorIdentity.ts';
 import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
@@ -37,7 +38,9 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       claims,
       actorAccess,
     } = props;
-    const actorName = 'actorName' in command ? command.actorName : undefined;
+    const schedule = 'schedule' in command ? command.schedule : undefined;
+    const actorName =
+      'actorName' in command ? command.actorName : schedule?.actorName;
     if (actorName === undefined) {
       return;
     }
@@ -46,7 +49,11 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       return yield* makeZerospinError('service-command-actor-forbidden');
     }
     const { aggregateModels } = resolveModels(serviceRelease);
-    const identity = actor.authentication ? claims?.identity : {};
+    const identity = schedule
+      ? yield* decodeScheduledActorIdentity(actor, schedule)
+      : actor.authentication
+        ? claims?.identity
+        : {};
     if (!Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity)) {
       return yield* makeZerospinError('service-command-claims-invalid');
     }
@@ -61,10 +68,10 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
               queryDb: actor.db,
             }),
             payload,
-            ...(actor.authentication
+            ...(actor.authentication || schedule
               ? {
                   identity: guardFacts(identity),
-                  claims: guardFacts(claims?.claims),
+                  ...(schedule ? {} : { claims: guardFacts(claims?.claims) }),
                   ...guardAccess(
                     actor.accessSchema,
                     actorAccess?._tag === 'Authorized'
@@ -81,7 +88,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
         validateFailure(contract, failure, 'actor'),
     });
     // The open's snapshot is selected separately from the initializer's owner command.
-    if (command.origin === 'initialization') return;
+    if (command.origin === 'initialization' || schedule) return;
     return { actor, identity, aggregateModels };
   },
 );

@@ -119,18 +119,24 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
       );
       const localSource =
         sourceRelease !== undefined &&
-        (!('actorName' in command) ||
-          sourceRelease.actors[command.actorName]?.version ===
-            command.actorVersion);
+        ('schedule' in command
+          ? sourceRelease.actors[command.schedule.actorName]?.version ===
+            command.schedule.actorVersion
+          : !('actorName' in command) ||
+            sourceRelease.actors[command.actorName]?.version ===
+              command.actorVersion);
       if (
         retainedCommand === null &&
         localSource &&
-        command.actorAccess?._tag === 'ActorAccessDenied'
+        (command.actorAccess?._tag === 'ActorAccessDenied' ||
+          'schedule' in command)
       ) {
         preparedReplayInput = yield* prepareServiceReplaySource(sourceRelease, {
           command,
           receivingActorVersion: null,
-          receivingContractVersion: null,
+          receivingContractVersion:
+            findServiceExecutionContract(serviceRelease, command)?.version ??
+            null,
         });
       } else if (
         retainedCommand === null &&

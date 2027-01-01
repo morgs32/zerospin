@@ -139,7 +139,10 @@ export const resolveAggregateExecution = makeFn(
             contract: executionContract,
             payload,
           })
-        : { actorClaims: undefined, access: undefined };
+        : {
+            actorClaims: undefined,
+            access: 'schedule' in command ? originalAccess : undefined,
+          };
     return {
       executionContract,
       ...receivingFacts,

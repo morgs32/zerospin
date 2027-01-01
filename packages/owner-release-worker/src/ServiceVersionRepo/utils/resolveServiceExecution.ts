@@ -248,7 +248,7 @@ function* resolvePreparedServiceReplay(props: {
     sourceHasExtension: preparedReplayInput.sourceHasExtension,
     executionContract,
     actorClaims: receivingFacts?.actorClaims,
-    access: receivingFacts?.access,
+    access: 'schedule' in command ? originalAccess : receivingFacts?.access,
     invocation: {
       contract: executionContract,
       command: {

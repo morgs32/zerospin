@@ -17,7 +17,11 @@ import type {
   IAggregateSession,
 } from '@zerospin/core/aggregateSession/types';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import type { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type {
+  ActorCommandSchema,
+  ScheduledActorAggregateAdmissionSchema,
+  ScheduledActorServiceAdmissionSchema,
+} from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import type { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -2027,4 +2031,21 @@ export function inheritedCallbackSignatures() {
     guard: () => Effect.void,
     program: () => Effect.void,
   });
+}
+
+{
+  type IScheduledAdmission =
+    | typeof ScheduledActorAggregateAdmissionSchema.Type
+    | typeof ScheduledActorServiceAdmissionSchema.Type;
+  assert<
+    Equals<
+      Extract<
+        keyof IScheduledAdmission,
+        'claims' | 'nodeId' | 'pushIndex' | 'sessionId'
+      >,
+      never
+    >
+  >();
+  assert<Equals<IScheduledAdmission['schedule']['actorName'], string>>();
+  assert<Equals<IScheduledAdmission['schedule']['sourceIndex'], number>>();
 }
