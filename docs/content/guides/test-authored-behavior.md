@@ -82,7 +82,7 @@ commits. Supply a stable `id` for the occurrence. These local executions do not
 retain Chain history or prove distributed admission and duplicate recovery.
 
 A trusted direct command requires an exact `release.contracts` grant. Session commands
-carry `actorName`, `actorVersion`, captured `claims`, `nodeId`, `sessionName` and
+carry `actorName`, `actorVersion`, verified identity in the `claims` envelope, `nodeId`, `sessionName` and
 `pushIndex`. The harness validates the Actor grant, runs Actor guards and
 scopes reads to the Actor’s selected rows and exposed columns. Exercise
 external continuations through emitted work and `flush()`.
@@ -121,7 +121,7 @@ complete resource envelope identity is described in [models and IDs](/handbook/m
 
 ## Await a command from an Aggregate Actor session
 
-Use the app's session definition and an authenticated claims fixture. The harness
+Use the app's session definition and a verified identity fixture. The harness
 opens the addressed Aggregate release, checks the Actor's grants, and runs its
 authorizer with the supplied identity.
 
@@ -138,7 +138,6 @@ const session = yield* harness.openAggregateSession({
   claims: {
     aggregateId,
     identity: { userId: aggregateId },
-    claims: {},
     projection: {},
     identityBindings: shopperSessionDefinition.identityBindings,
   },

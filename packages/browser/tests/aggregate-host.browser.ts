@@ -2341,7 +2341,6 @@ export async function verifyStandaloneResetNotice(
     identity,
     identityBindings: {},
     projection: {},
-    claims: {},
   };
   const key = await standaloneStorageKey(standaloneDefinition, path);
   const namespace = `/zerospin/standalone/${key}`;

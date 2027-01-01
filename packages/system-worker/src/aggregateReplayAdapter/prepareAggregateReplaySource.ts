@@ -131,6 +131,23 @@ export const prepareAggregateReplayInput = Effect.fn(
         requireBindings: command.origin === 'session',
       });
     }
+    const payloadMovesDown =
+      receivingContractVersion !== null &&
+      receivingContractVersion < command.contractVersion;
+    const identityMovesUp =
+      actor !== undefined &&
+      receivingActorVersion !== null &&
+      receivingActorVersion > actor.version;
+    if (
+      receivingIdentity !== undefined &&
+      (!payloadMovesDown ||
+        !identityMovesUp ||
+        command.actorAccess?._tag !== 'Authorized')
+    ) {
+      return yield* makeZerospinError(
+        'aggregate-replay-adapter-request-invalid',
+      );
+    }
     if (command.actorAccess?._tag === 'ActorAccessDenied') {
       return { _tag: 'Denied' } as const;
     }
@@ -149,21 +166,6 @@ export const prepareAggregateReplayInput = Effect.fn(
     const sourceActorClaims = sourceFacts
       ? { aggregateId: command.aggregateId, identity: sourceFacts.identity }
       : null;
-    const payloadMovesDown =
-      receivingContractVersion !== null &&
-      receivingContractVersion < command.contractVersion;
-    const identityMovesUp =
-      actor !== undefined &&
-      receivingActorVersion !== null &&
-      receivingActorVersion > actor.version;
-    if (
-      receivingIdentity !== undefined &&
-      (!payloadMovesDown || !identityMovesUp)
-    ) {
-      return yield* makeZerospinError(
-        'aggregate-replay-adapter-request-invalid',
-      );
-    }
     const downFacts = yield* prepareDownFacts({
       actor,
       original: actorClaims,

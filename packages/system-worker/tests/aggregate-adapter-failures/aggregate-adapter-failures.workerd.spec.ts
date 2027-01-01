@@ -62,6 +62,7 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
+import { prepareAggregateReplayInputForRelease } from '../../src/aggregateReplayAdapter/prepareAggregateReplayInputForRelease.ts';
 import { prepareAggregateReplaySource } from '../../src/aggregateReplayAdapter/prepareAggregateReplaySource.ts';
 import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import { decodeAggregateEvaluatedCommandRow } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
@@ -89,6 +90,7 @@ import { program as replayProgram } from './replay/program.ts';
 import { teamV1 } from './replay/teamV1.ts';
 import { teamV2 } from './replay/teamV2.ts';
 import { teamV3 } from './replay/teamV3.ts';
+import { teamV4 } from './replay/teamV4.ts';
 import config, {
   pinnedOlderConfig,
   pinnedStableConfig,
@@ -3624,7 +3626,9 @@ describeOutbox?.('Aggregate external operation outbox', () => {
 
 const teamSystem = makeSystem({
   name: 'team-replay',
-  aggregates: { team: { releases: { 1: teamV1, 2: teamV2, 3: teamV3 } } },
+  aggregates: {
+    team: { releases: { 1: teamV1, 2: teamV2, 3: teamV3, 4: teamV4 } },
+  },
 });
 const message = {
   ...replayInput,
@@ -3790,6 +3794,63 @@ const latestMessage = {
   payload:
     '{"organizationId":"staff","sender":"alice","senderUserId":"alice","submittedBy":"alice"}',
 } as const;
+
+testAccountV2.each(['local', 'pinned'] as const)(
+  'upgrades Aggregate identity before downgrading the payload (%s)',
+  async mode => {
+    const prepared =
+      mode === 'pinned'
+        ? await Effect.runPromise(
+            prepareAggregateReplayInputForRelease({
+              command: latestMessage,
+              release: teamV4,
+              prepare: identity =>
+                Effect.suspend(() =>
+                  prepareAggregateReplaySource(teamV2, {
+                    command: latestMessage,
+                    receivingContractVersion: 1,
+                    receivingActorVersion: 4,
+                    ...(identity === undefined
+                      ? {}
+                      : { receivingIdentity: identity }),
+                  }),
+                ),
+            }),
+          )
+        : undefined;
+    if (prepared) {
+      expect(prepared.prepared._tag).toBe('Prepared');
+      expect(prepared.receivingFacts?.identity).toEqual({
+        accountId: 'alice',
+        userId: 'alice',
+        organizationId: 'staff',
+      });
+    }
+    await runInDurableObject(await openAccountRepo(2), async instance => {
+      const evaluated = await config.managedRuntime.runPromise(
+        materializeCommandTx(instance.db, {
+          key: { ...instance.key, aggregateName: 'team', aggregateVersion: 4 },
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+          row: latestMessage,
+          aggregateRelease: teamV4,
+          mode: 'replay',
+          retainedCommand: null,
+          preparedReplayPayload: prepared?.prepared,
+          preparedReceivingFacts: prepared?.receivingFacts,
+        }).pipe(Effect.provideService(System, teamSystem)),
+      );
+      expect(evaluated).toMatchObject({
+        ...latestMessage,
+        outcome: { _tag: 'Success', success: 'alice' },
+        operations: [
+          { resourceId: 'rpl_message_alice', operationName: 'create' },
+        ],
+      });
+      expect(authenticate).not.toHaveBeenCalled();
+      expect(authorize).not.toHaveBeenCalled();
+    });
+  },
+);
 
 testAccountV1.each([
   {

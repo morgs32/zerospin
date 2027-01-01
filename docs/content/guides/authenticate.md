@@ -8,7 +8,7 @@ order: 7
 
 You need an identity provider, a backend actor that verifies its credentials, and a browser session bound to that actor. This guide follows Shopping's real Clerk integration.
 
-Shopping declares `shopperIdentity` with `makeIdentity({ userId: primitives.text() })`. Each Session imports that same browser-safe declaration. Only the backend imports the credential verifier or handles policy claims.
+Shopping declares `shopperIdentity` with `makeIdentity({ userId: primitives.text() })`. Each Session imports that same browser-safe declaration. Only the backend imports the credential verifier or evaluates the access policy.
 
 ## Verify on the backend
 
@@ -26,7 +26,7 @@ export const shoppingLogin = {
     credentials: typeof clerkCredentialsSchema.Type;
   }) =>
     verifyClerkIdentity(credentials).pipe(
-      Effect.map(userId => ({ identity: { userId }, claims: {} })),
+      Effect.map(userId => ({ identity: { userId } })),
     ),
 };
 ```

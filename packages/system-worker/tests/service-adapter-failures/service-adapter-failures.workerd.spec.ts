@@ -11,7 +11,7 @@ import { reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
-import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import type { IServiceCommandOccurrence } from '../../src/ServiceChain/types.ts';
 import {
@@ -438,6 +438,11 @@ const failures = [
   {
     name: 'missing',
     contractVersion: 3,
+    payload: JSON.stringify({
+      reservationId: workPayload.reservationId,
+      mode: workPayload.mode,
+      until: workPayload.expiresAt,
+    }),
     adapt: () => {
       throw new Error('Unexpected V2 adapter call');
     },
@@ -446,6 +451,7 @@ const failures = [
   {
     name: 'thrown error',
     contractVersion: 2,
+    payload: work.payload,
     adapt: () => {
       throw new Error('Adapter failed');
     },
@@ -454,12 +460,14 @@ const failures = [
   {
     name: 'invalid output',
     contractVersion: 2,
+    payload: work.payload,
     adapt: () => ({ ...workPayload, expiresAt: 1.5 }),
     code: 'contract-payload-adapter-output-invalid',
   },
   {
     name: 'asynchronous output',
     contractVersion: 2,
+    payload: work.payload,
     adapt: () => Promise.resolve(workPayload) as unknown as typeof workPayload,
     code: 'contract-payload-adapter-output-invalid',
   },
@@ -490,7 +498,7 @@ testV1(
 
 testV1.each(failures)(
   'aborts replay on down adapter error ($name)',
-  async ({ contractVersion, adapt, code }) => {
+  async ({ contractVersion, payload, adapt, code }) => {
     using _down = vi.spyOn(workAdapter, 'down').mockImplementationOnce(adapt);
     await runInDurableObject(await openRepo(1), async instance => {
       const before = readMaterialization(instance);
@@ -504,13 +512,14 @@ testV1.each(failures)(
             ...replay.row,
             contractVersion,
             serviceVersion: contractVersion,
+            payload,
           },
         }).pipe(Effect.provideService(System, workHistory), Effect.exit),
       );
-      expect(exit).toMatchObject({
-        _tag: 'Failure',
-        cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
-      });
+      assert(exit._tag === 'Failure');
+      expect(exit.cause.reasons).toMatchObject([
+        { _tag: 'Fail', error: { code } },
+      ]);
       expect(reservationWorkEvaluations).toBe(0);
       expect(recordReservationWorkRequests).toEqual([]);
       expect(readMaterialization(instance)).toEqual(before);

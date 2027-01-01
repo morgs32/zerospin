@@ -15,6 +15,7 @@ import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { ContractSpecSchema } from '@zerospin/core/contracts/ContractSpecSchema';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
@@ -1011,12 +1012,9 @@ describe('SystemSpec bindings', () => {
       credentialsJsonSchema: Schema.toJsonSchemaDocument(
         accountV1.actors.viewer.authentication.credentialsSchema,
       ),
-      claimsJsonSchema: Schema.toJsonSchemaDocument(
-        accountV1.actors.viewer.claimsSchema,
-      ),
     });
     expect(operator.authentication).toHaveProperty('credentialsJsonSchema');
-    expect(operator.authentication).toHaveProperty('claimsJsonSchema');
+    expect(operator.authentication).not.toHaveProperty('claimsJsonSchema');
     expect(operator.contracts.createReservation).toBe(1);
     expect(operator.selections.reservation?.modelName).toBe('reservation');
     expect(account.releases[1]!.trustedContracts.receiveCommand).toBe(1);
@@ -1204,6 +1202,7 @@ function receiptHistory() {
     version: 2,
     payload: { value: primitives.text() },
     up: ({ payload }) => ({ value: String(payload.value) }),
+    down: (): typeof AdapterRefused => AdapterRefused,
     program: ({ operations, payload }) =>
       recordReceipt(payload.value, operations),
   });

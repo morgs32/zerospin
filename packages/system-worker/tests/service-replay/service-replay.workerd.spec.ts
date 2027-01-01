@@ -31,7 +31,10 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
-import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
+import {
+  prepareServiceReplaySource,
+  type IPreparedServiceReplayInput,
+} from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
 import { decodeServiceEvaluatedCommandRow } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
@@ -1494,9 +1497,15 @@ historical.each(['pinned', 'local'] as const)(
       },
     });
     const receivingRelease = upgradeService({
-      branchFrom: historicalReservationsV1,
+      rebuildFrom: historicalReservationsV2,
       version: 3,
       actors: { employee: receivingActor },
+      models: {
+        employeePreference: historicalReservationsV1.models.employeePreference,
+      },
+      extensions: {
+        preferences: historicalReservationsV1.extensions.preferences,
+      },
     });
     const row = {
       ...retained,
@@ -1524,10 +1533,7 @@ historical.each(['pinned', 'local'] as const)(
       aggregates: {},
       services: {
         reservations: {
-          releases:
-            placement === 'local'
-              ? { 2: historicalReservationsV2, 3: receivingRelease }
-              : { 3: receivingRelease },
+          releases: { 2: historicalReservationsV2, 3: receivingRelease },
         },
       },
     });
@@ -1536,8 +1542,10 @@ historical.each(['pinned', 'local'] as const)(
       receivingActorVersion: receivingActor.version,
       receivingContractVersion: preferencesV1.version,
     };
-    let preparedReplayInput;
-    let preparedReceivingFacts;
+    let preparedReplayInput: IPreparedServiceReplayInput | undefined;
+    let preparedReceivingFacts:
+      | Effect.Success<ReturnType<typeof receivingActorFacts>>
+      | undefined;
     if (placement === 'pinned') {
       const original = prepareServiceReplaySource(
         historicalReservationsV2,

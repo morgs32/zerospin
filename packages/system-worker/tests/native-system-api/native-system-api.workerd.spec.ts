@@ -1726,10 +1726,11 @@ describeSystem?.('Native typed SystemApi', () => {
     },
   );
 
-  it('rejects undeclared Service claims at the RPC boundary without advancing admission', async () => {
+  it('rejects obsolete authored Service claims at the RPC boundary without advancing admission', async () => {
     await initializeApi();
     const chain = serviceChain();
     const before = await serviceProgress(chain);
+    const obsoleteFacts = { ...operatorFacts, claims: { admin: true } };
     const invalid = await new SystemApi(
       getInstanceSystemId(),
     ).executeServiceCommand({
@@ -1744,10 +1745,7 @@ describeSystem?.('Native typed SystemApi', () => {
             actorName: 'operator',
             actorVersion: 1,
             origin: 'direct',
-            claims: {
-              ...operatorFacts,
-              claims: { admin: true },
-            },
+            claims: obsoleteFacts,
             payload: JSON.stringify(reservationInput),
           },
         },

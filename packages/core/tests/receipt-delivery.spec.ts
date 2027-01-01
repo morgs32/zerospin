@@ -486,6 +486,7 @@ describe('Service contract evaluation', () => {
       version: 2,
       payload: { suffix: primitives.text() },
       up: ({ payload }) => adapt(payload.name),
+      down: (): typeof AdapterRefused => AdapterRefused,
       guard,
     });
     return { original, upgraded, adapt, guard };

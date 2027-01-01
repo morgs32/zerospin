@@ -8,4 +8,5 @@ export const recordServiceValueV2 = upgradeContract({
   version: 2,
   payload: { value: primitives.text() },
   up: ({ payload }) => ({ value: String(payload.value) }),
+  down: ({ payload }) => ({ value: Number(payload.value) }),
 });

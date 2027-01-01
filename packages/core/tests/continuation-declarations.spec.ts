@@ -4,6 +4,7 @@ import {
   makeAggregate,
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
@@ -265,6 +266,7 @@ describe('Command continuation declarations', () => {
     version: 2,
     payload: { quantity: primitives.integer() },
     up: ({ payload }) => ({ ...payload, quantity: 1 }),
+    down: (): typeof AdapterRefused => AdapterRefused,
     result: Schema.Number,
   });
   const nextOrders = upgradeService({

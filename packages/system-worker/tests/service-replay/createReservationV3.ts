@@ -12,6 +12,10 @@ export const createReservationV3 = upgradeContract({
     ...payload,
     expiresAt: Number(payload.expiresAt) + 5,
   }),
+  down: ({ payload }) => ({
+    ...payload,
+    expiresAt: String(payload.expiresAt - 5),
+  }),
   program: Effect.fn(function* ({ payload, operations, failures }) {
     const expiresAt = payload.expiresAt;
     if (expiresAt === -2) {

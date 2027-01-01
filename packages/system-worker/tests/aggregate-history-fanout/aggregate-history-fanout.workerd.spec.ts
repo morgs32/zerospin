@@ -111,7 +111,6 @@ function viewerIdentity(aggregateId: string, userId = 'one') {
   const claims = {
     aggregateId,
     identity: { userId },
-    claims: {},
     projection: {},
     identityBindings: {},
   };
@@ -2114,7 +2113,7 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
       ...common,
       ...rows[1]!,
       origin: 'direct' as const,
-      claims: { identity: { userId: 'one', team: 'other' }, claims: {} },
+      claims: { identity: { userId: 'one', team: 'other' } },
     },
     {
       ...common,

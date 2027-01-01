@@ -7,6 +7,7 @@ import {
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
@@ -191,8 +192,17 @@ export function inheritedGuardChoices(
     },
     guard: useComment ? readComment : readNote,
   });
+  const removeComment = {
+    payload: { comment: null },
+    up: ({
+      payload: { note, receiptId },
+    }: {
+      payload: { note: string; receiptId: `rcp_${string}` };
+    }) => ({ note, receiptId }),
+    down: (): typeof AdapterRefused => AdapterRefused,
+  } as const;
   // @ts-expect-error The actual inherited guard may read comment.
-  upgradeContract({ from: deliver, version: 2, payload: { comment: null } });
+  upgradeContract({ from: deliver, version: 2, ...removeComment });
 
   const upgraded = upgradeContract({
     from: deliver,
@@ -200,11 +210,11 @@ export function inheritedGuardChoices(
     ...replacement,
   });
   // @ts-expect-error The optional replacement may have left the original guard in use.
-  upgradeContract({ from: upgraded, version: 3, payload: { comment: null } });
+  upgradeContract({ from: upgraded, version: 3, ...removeComment });
   upgradeContract({
     from: upgraded,
     version: 3,
-    payload: { comment: null },
+    ...removeComment,
     guard: readNote,
   });
 }

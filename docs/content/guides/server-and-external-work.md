@@ -33,7 +33,7 @@ Chatroom the verified user ID supplies `senderUserId`.
 
 ```ts
 const team = api.getAggregateApi(teamV1, teamId);
-const member = team.actors.member({ identity: { userId }, claims: {} });
+const member = team.actors.member({ identity: { userId } });
 const sent = yield* member.sendMessage({ messageId, body, attachments });
 if (sent._tag === 'Failure') return yield* Effect.fail(sent.failure);
 const files = yield* team.queries.welcomeAttachments({ messageId });

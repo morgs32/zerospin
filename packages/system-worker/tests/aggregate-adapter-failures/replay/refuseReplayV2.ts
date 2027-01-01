@@ -4,12 +4,18 @@ import * as Effect from 'effect/Effect';
 
 import { refuseReplayV1 } from './refuseReplayV1.ts';
 
-// @ts-expect-error The replay fixture exercises an untyped upgrade without its required down adapter.
-export const refuseReplayV2 = upgradeContract({
+// Emulate a declaration from untyped code that omitted the required adapter.
+const upgradeWithoutDown: typeof upgradeContract = input => {
+  Reflect.deleteProperty(input, 'down');
+  return Reflect.apply(upgradeContract, undefined, [input]);
+};
+
+export const refuseReplayV2 = upgradeWithoutDown({
   from: refuseReplayV1,
   version: 2,
   payload: { note: primitives.text({ nullable: true }) },
   up: ({ payload }) => ({ ...payload, note: null }),
+  down: ({ payload }) => ({ phase: payload.phase }),
   guard: ({ payload, failures }) =>
     payload.phase === 'guard'
       ? failures.refused.make({ message: 'Guard refused replay' })
