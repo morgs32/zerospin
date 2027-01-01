@@ -26,6 +26,7 @@ import {
   clearOwnerStartupCheckpoints,
   ownerInitializationId,
   ownerStartupCheckpointPrefix,
+  recordSelectionReadiness,
   selectionReadinessKey,
 } from '../selectionReadiness.js';
 import {
@@ -195,7 +196,6 @@ const initializeAggregateReleases = Effect.fn(
                   ),
                 );
                 if (
-                  hosted &&
                   isAggregateEligible(release.version) &&
                   Object.keys(release.subscriptions ?? {}).length > 0
                 ) {
@@ -382,21 +382,20 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
               pending,
             })
           : undefined;
-      if (hosted?.owners && initialized && current) {
-        // A reply can be lost anywhere in Agent initialization. Retain the
-        // attempt for alarm recovery, but never reopen completed owners.
-        if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
-          return yield* makeZerospinError('system-spec-not-accepted');
-        }
+      if (initialized && current && (!hosted || hosted.owners)) {
+        // Grants commit under the exact owner attempt. Local applications can
+        // open after owner readiness, while hosted releases wait for activation.
         yield* requireCurrentSystemSpec(db, system.hash);
-        // Grants and owner-phase completion move together, under the same
-        // attempt fence. Newly installed releases remain closed until activation.
         pending = yield* db.transaction(() => {
-          if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+          if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), current)) {
             return Effect.fail(makeZerospinError('system-spec-not-accepted'));
           }
           for (const [key, release] of initialized) {
             if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
+          }
+          if (!hosted) {
+            recordSelectionReadiness(kv, system, 'ready');
+            return Effect.succeed(current);
           }
           clearOwnerStartupCheckpoints(kv, current);
           const completed = {

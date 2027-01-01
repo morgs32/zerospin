@@ -1,10 +1,12 @@
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { afterEach, assert, expect, it, vi } from 'vitest';
@@ -206,6 +208,14 @@ it('Users → Acme: replays the same admitted update on both releases despite a 
 });
 
 it('Users → Organization: a cold consumer replays only the fixed readiness prefix', async () => {
+  expect(
+    (
+      await env.SYSTEM_REPO.getByName('system').registerAggregate({
+        aggregateName: 'organization',
+        aggregateId: 'acme',
+      })
+    ).result._tag,
+  ).toBe('Success');
   const spec = await initializeSelectionSystem(system);
   const systemId = getInstanceSystemId();
   const key = {
@@ -316,4 +326,198 @@ it('Users → Organization: a cold consumer replays only the fixed readiness pre
   // The normal replay capability still applies the finalized suffix.
   expect((await repo.catchupCommands()).result._tag).toBe('Success');
   await verify(2);
+}, 20_000);
+
+/*
+ * 1. Register an existing subscriber and hold its initial application.
+ * 2. Exercise application calls while the real Chain and publisher make progress.
+ * 3. Release application and recover the exact grant.
+ */
+it('fences an existing non-hosted Organization while its required start remains unapplied', async () => {
+  const key = {
+    systemId: getInstanceSystemId(),
+    aggregateName: 'organization',
+    aggregateVersion: 2,
+    aggregateId: 'acme',
+  };
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const local = Effect.runSync(AggregateVersionRepo.getRepo({ key }));
+  let held = true;
+  await holdMaterialization(local, index => held && index === 1);
+  const spec = makeSystemSpec({ system });
+
+  // 1 — The declaration and existing instance belong to the real local catalog.
+  expect(
+    (
+      await catalog.registerAggregate({
+        aggregateName: key.aggregateName,
+        aggregateId: key.aggregateId,
+      })
+    ).result._tag,
+  ).toBe('Success');
+  expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+    'Success',
+  );
+  const initialize = catalog.initialize().then(
+    reply => ({ reply }),
+    (error: unknown) => ({ error }),
+  );
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  await expect
+    .poll(() => rows(chain, 'selectionAssignments'), { timeout: 10_000 })
+    .toMatchObject([
+      { inputTag: 'Initial', sourceIndex: 0, destinationIndex: 1 },
+    ]);
+
+  // 2 — A committed read and a fresh authorized application command both owe readiness.
+  const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  const named = await repo.readReleaseApi('profiles', 'all').then(
+    value => ({ value }),
+    (error: unknown) => ({ error }),
+  );
+  expect(named).toMatchObject({ error: { code: 'owner-release-not-ready' } });
+  const command = {
+    aggregateName: key.aggregateName,
+    aggregateVersion: key.aggregateVersion,
+    aggregateId: key.aggregateId,
+    origin: 'direct',
+    commandName: 'requestDrain',
+    contractVersion: 1,
+    payload: '{}',
+  } as const;
+  expect((await chain.executeDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-not-ready' },
+  });
+  expect(
+    (await repo.readEvaluatedCommand({ aggregateIndex: 1 })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-committed-result-missing' },
+  });
+
+  // 3 — The same registration opens only after the addressed release applies the start.
+  expect(await initialize).toMatchObject({
+    error: { message: expect.stringContaining('materializationHead') },
+  });
+  held = false;
+  expect((await catalog.initialize()).result).toMatchObject({
+    _tag: 'Success',
+    success: [],
+  });
+  expect(await repo.readReleaseApi('profiles', 'all')).toMatchObject({
+    _tag: 'Success',
+    success: [],
+  });
+  expect((await chain.executeDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Success',
+    success: { _tag: 'Success' },
+  });
+}, 25_000);
+
+/*
+ * 1. Open a fresh instance through its real application pin with the start held.
+ * 2. Let the ready sibling use the same interval and admit a later update.
+ * 3. Retry the original bound while the later evaluation is held.
+ */
+it('initializes a new non-hosted Organization on first use through its fixed bound', async () => {
+  const systemId = getInstanceSystemId();
+  await initializeSelectionSystem(system);
+  const key = {
+    systemId,
+    aggregateName: 'organization',
+    aggregateVersion: 2,
+    aggregateId: 'fresh',
+  };
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const local = Effect.runSync(AggregateVersionRepo.getRepo({ key }));
+  const newer = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  const sibling = await Effect.runPromise(
+    getAggregateVersionRepo({ key: { ...key, aggregateVersion: 1 } }),
+  );
+  const source = Effect.runSync(
+    getServiceChain({
+      key: { systemId, serviceName: 'users' },
+    }),
+  );
+  const held = new Set([1, 2]);
+  await holdMaterialization(local, index => held.has(index));
+
+  // 1 — The first read must create and apply a real Initial before disclosing profiles.
+  const first = await newer.readReleaseApi('profiles', 'all').then(
+    value => ({ value }),
+    (error: unknown) => ({ error }),
+  );
+  expect(first).toMatchObject({
+    error: { cause: { message: 'test selection application held' } },
+  });
+  const query = makeQueryDbVersion({ models: { profile } }).findMany(profile);
+  expect(
+    Exit.findErrorOption(
+      await Effect.runPromiseExit(
+        getNativeSystemApi(systemId).executeAggregateQuery({ ...key, query }),
+      ),
+    ),
+  ).toMatchObject({
+    value: { code: 'zerospin-deployment-system-repo-unavailable' },
+  });
+  const [start] = await rows(chain, 'selectionAssignments');
+  assert(start);
+  expect(start).toMatchObject({
+    inputTag: 'Initial',
+    sourceIndex: 0,
+    destinationIndex: 1,
+  });
+
+  // 2 — The sibling's readiness depends on its own evaluation, not on the held VersionRepo.
+  expect(await sibling.readReleaseApi('profiles', 'all')).toMatchObject({
+    _tag: 'Success',
+    success: [],
+  });
+  expect(
+    (await sibling.readEvaluatedCommand({ aggregateIndex: 1 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { id: start.id },
+  });
+  expect(
+    (
+      await source.executeDirectCommand({
+        command: {
+          serviceName: 'users',
+          serviceVersion: 1,
+          origin: 'direct',
+          commandName: 'saveProfiles',
+          contractVersion: 1,
+          payload: '{"organizationId":"fresh","suffix":"later"}',
+        },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  await expect
+    .poll(() => rows(chain, 'selectionAssignments'))
+    .toMatchObject([
+      start,
+      { inputTag: 'Delta', sourceIndex: 1, destinationIndex: 2 },
+    ]);
+  expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
+
+  // 3 — Position 2 remains unapplied when the original first-use requirement opens access.
+  held.delete(1);
+  expect(await newer.readReleaseApi('profiles', 'all')).toMatchObject({
+    _tag: 'Success',
+    success: [],
+  });
+  expect(
+    (await newer.readEvaluatedCommand({ aggregateIndex: 2 })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-committed-result-missing' },
+  });
+  held.delete(2);
+  expect((await newer.catchupCommands(2)).result._tag).toBe('Success');
+  expect(await newer.readReleaseApi('profiles', 'all')).toMatchObject({
+    _tag: 'Success',
+    success: [{ id: 'pro_alicelater' }, { id: 'pro_boblater' }],
+  });
 }, 20_000);

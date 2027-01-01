@@ -16,6 +16,7 @@ import { checkExecutableReleaseDependencies } from '../retireRelease/readExecuta
 import {
   clearOwnerStartupCheckpoints,
   pendingOwnerInitializationConflict,
+  recordSelectionReadiness,
 } from '../selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -182,6 +183,8 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
     if (pendingConflict) return yield* pendingConflict;
     const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
     yield* writeSystemSpecRegistration(tx, kv, registration);
+    // Accepted declarations and their initial application fence become visible together.
+    recordSelectionReadiness(kv, registration.spec, 'pending');
     // Only SystemRepo's superseded startup checkpoints belong to this transaction.
     // Publishers retain their bounds so a delayed request cannot recapture them.
     if (pending) clearOwnerStartupCheckpoints(kv, pending);
