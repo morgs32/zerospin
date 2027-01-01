@@ -480,11 +480,13 @@ If an earlier cleanup record lacks that generation, opening reports
 deletion with the runtime that started it before switching builds.
 
 Connected Aggregate and Service Nodes keep original commands, producer identity
-and admission progress in SQLite. The browser's selected-command transport
-uses a retained snapshot and contiguous finals to rebuild affected read tables
-under the Node lease. A pending offline move stays visible once.
+and admission progress in SQLite. An Aggregate Node opens its confirmed
+tables at the last committed checkpoint and reapplies pending originals in
+producer order. The Service Node uses its retained snapshot and contiguous
+selected finals to rebuild read tables under the Node lease. In both cases
+a pending offline move stays visible once.
 
-For a host with [paged Aggregate delivery](/handbook/sessions-and-synchronization#install-paged-aggregate-changes),
+For [paged Aggregate delivery](/handbook/sessions-and-synchronization#install-paged-aggregate-changes),
 `AggregateNode.initializePagedStorage` opens the confirmed tables directly.
 It upgrades a compatible version 25 journal under the Node lease and preserves
 the original producer, Session pairs, push order, staging outcomes and pause

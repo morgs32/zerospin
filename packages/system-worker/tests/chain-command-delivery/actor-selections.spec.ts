@@ -573,7 +573,7 @@ describe('Actor selections during command execution', () => {
   );
 
   it.effect(
-    'keeps each publication when an indirect exit and re-entry cancel in one batch',
+    'commits an empty net delta when an indirect exit and re-entry cancel in one batch',
     () =>
       Effect.gen(function* () {
         const { schema, tables } = aggregateProjectionDbConfig;
@@ -642,11 +642,6 @@ describe('Actor selections during command execution', () => {
           keys: db.select().from(schema.resourceChangeIndex).all(),
           organizations: db.select().from(organizationV1.drizzleSchema).all(),
           repositories: db.select().from(repositoryV1.drizzleSchema).all(),
-          pending: db
-            .select()
-            .from(schema.exposedCommandOutbox)
-            .orderBy(schema.exposedCommandOutbox.aggregateIndex)
-            .all(),
         });
         const before = state();
         const badTail = yield* Effect.result(
@@ -680,25 +675,6 @@ describe('Actor selections during command execution', () => {
         const after = state();
         expect(after.head).toMatchObject(through);
         expect(after.keys).toEqual(before.keys);
-        expect(after.pending).toHaveLength(2);
-        const exit = yield* tables.exposedCommandOutbox.decodeRow(
-          after.pending[0]!,
-        );
-        const reentry = yield* tables.exposedCommandOutbox.decodeRow(
-          after.pending[1]!,
-        );
-        expect(exit.delta).toEqual(transferDelta);
-        expect(reentry.delta).toMatchObject({
-          deleted: [],
-          upserted: [
-            {
-              modelName: 'repository',
-              id: 'rep_one',
-              ownerId: 'org_source',
-              name: 'first',
-            },
-          ],
-        });
         expect(yield* projectAggregate(db, { ...input, rows })).toBeNull();
         const conflict = yield* Effect.result(
           projectAggregate(db, {
@@ -807,18 +783,17 @@ describe('Actor selections during command execution', () => {
           },
           delta: transferDelta,
         });
-        const outbox = aggregateProjectionDbConfig.schema.exposedCommandOutbox;
-        const publication = projection
-          .select()
-          .from(outbox)
-          .orderBy(outbox.aggregateIndex)
-          .all()
-          .at(-1);
-        const { delta } =
-          yield* aggregateProjectionDbConfig.tables.exposedCommandOutbox.decodeRow(
-            publication!,
-          );
-        expect(delta).toEqual(transferDelta);
+        expect(
+          projection
+            .select()
+            .from(aggregateProjectionDbConfig.schema.resourceChangeIndex)
+            .all(),
+        ).toContainEqual({
+          modelName: 'repository',
+          resourceId: 'rep_one',
+          lastIndex: 2,
+          deleted: true,
+        });
       }).pipe(Effect.provide(runtime)),
   );
 
@@ -1080,7 +1055,7 @@ describe('Actor selections during command execution', () => {
   );
 
   it.effect(
-    'isolates employees with equal selections and resolves only the originating employee',
+    'isolates employee projections with equal selections and exposes only selected fields',
     () =>
       Effect.gen(function* () {
         const [alice, bob, carol] = yield* Effect.all(
@@ -1170,7 +1145,7 @@ describe('Actor selections during command execution', () => {
             }),
           );
           yield* seed({ db: view, admin: aggregateAddress.aggregateId });
-          yield* projectAggregate(view, {
+          const range = yield* projectAggregate(view, {
             rows: [command],
             aggregateRelease: account,
             key: {
@@ -1180,30 +1155,10 @@ describe('Actor selections during command execution', () => {
               identity: reader.identity,
             },
           });
-          const row = view
-            .select()
-            .from(aggregateProjectionDbConfig.schema.exposedCommandOutbox)
-            .get();
-          const { recipient, delta } =
-            yield* aggregateProjectionDbConfig.tables.exposedCommandOutbox.decodeRow(
-              row!,
-            );
-          expect(JSON.stringify(delta)).not.toMatch(
+          expect(range).toMatchObject({ through: { aggregateIndex: 1 } });
+          expect(JSON.stringify(range?.delta)).not.toMatch(
             /admin|employee|claims|pushIndex/,
           );
-          if (reader === alice) {
-            expect(recipient).toMatchObject({
-              nodeId: 'node_alice',
-              pushIndex: 1,
-            });
-            expect(recipient?.claims).toEqual({
-              aggregateId: aggregateAddress.aggregateId,
-              identity: alice.identity,
-            });
-            expect(recipient?.claims.identity).not.toEqual(bob.identity);
-          } else {
-            expect(recipient).toBeNull();
-          }
         }
       }).pipe(Effect.provide(runtime)),
   );

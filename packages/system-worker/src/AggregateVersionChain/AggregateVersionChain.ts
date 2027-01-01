@@ -21,7 +21,7 @@ import { isEqual } from 'es-toolkit';
 import {
   AggregateActorVersionKeySchema,
   type IAggregateActorVersionKey,
-} from '../AggregateActorExposedArchive/aggregateActorArchive.js';
+} from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import {
   makeFanoutQueue,

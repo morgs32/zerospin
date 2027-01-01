@@ -40,5 +40,4 @@ export class ServiceChain extends DurableObject {
   }
 }
 export class AggregateChain extends DurableObject {}
-export class AggregateActorChain extends DurableObject {}
 export class ServiceActorChain extends DurableObject {}

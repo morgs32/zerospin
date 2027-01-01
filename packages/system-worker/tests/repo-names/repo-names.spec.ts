@@ -142,11 +142,7 @@ describe('Worker bindings', () => {
   const roots = [
     ...shared,
     ...namespaces({
-      AGGREGATE_ACTOR_CHAIN: 'AggregateActorChain',
-      AGGREGATE_ACTOR_COMMAND_ARCHIVE: 'AggregateActorCommandArchive',
-      AGGREGATE_ACTOR_EXPOSED_ARCHIVE: 'AggregateActorExposedArchive',
       SERVICE_ACTOR_CHAIN: 'ServiceActorChain',
-      SERVICE_ACTOR_COMMAND_ARCHIVE: 'ServiceActorCommandArchive',
       SERVICE_ACTOR_EXPOSED_ARCHIVE: 'ServiceActorExposedArchive',
     }),
   ];
@@ -217,19 +213,22 @@ describe('Worker bindings', () => {
       main: 'owner.js',
       application: undefined,
     });
-    const actorChain =
-      'aggregateName' in release
-        ? { name: 'AGGREGATE_ACTOR_CHAIN', class_name: 'AggregateActorChain' }
-        : { name: 'SERVICE_ACTOR_CHAIN', class_name: 'ServiceActorChain' };
-    expect(owner.durable_objects.bindings).toHaveLength(
-      local.length + remote.length + 1,
-    );
+    const bindings = [
+      ...local,
+      ...remote,
+      ...('serviceName' in release
+        ? [
+            {
+              name: 'SERVICE_ACTOR_CHAIN',
+              class_name: 'ServiceActorChain',
+              script_name: stable.name,
+            },
+          ]
+        : []),
+    ];
+    expect(owner.durable_objects.bindings).toHaveLength(bindings.length);
     expect(owner.durable_objects.bindings).toEqual(
-      expect.arrayContaining([
-        ...local,
-        ...remote,
-        { ...actorChain, script_name: stable.name },
-      ]),
+      expect.arrayContaining(bindings),
     );
     expect(Object.keys(owner.exports).sort()).toEqual(
       local.map(binding => binding.class_name).sort(),

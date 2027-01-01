@@ -8,7 +8,7 @@ const identity = Schema.Record(Schema.String, Schema.Unknown).check(
 
 // Session and direct commands route by the full verified identity, independently
 // of field order, renewed claims, credential type and release.
-export const actorCommandIdentity = Schema.String.pipe(
+export const actorRepoIdentity = Schema.String.pipe(
   Schema.decodeTo(
     Schema.fromJsonString(identity),
     SchemaTransformation.transform({

@@ -5,7 +5,6 @@ import { ActorDeltaSchema } from '@zerospin/core/models/ActorDeltaSchema';
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
-import { actorCommandHistoryDbConfig } from '../actorCommandHistory/actorCommandHistoryDbConfig.js';
 import { commandOutcomeShape } from '../commandOutcomeStorage.js';
 
 const version = {
@@ -63,7 +62,6 @@ export const commandResolutions = makeTable({
 
 export const actorChainDbConfig = makeDbConfig({
   tables: {
-    ...actorCommandHistoryDbConfig.tables,
     exposedCommands,
     commandResolutions,
     // Preserve Node uniqueness across Archive ranges and locate older missing

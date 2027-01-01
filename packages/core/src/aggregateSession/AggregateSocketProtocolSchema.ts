@@ -1,15 +1,10 @@
 import { PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
-import {
-  AggregateHistoryEntrySchema,
-  HistorySubscriptionSchema,
-} from '../commandHistory/CommandHistorySchema.ts';
 import { AggregateNodePushSchema } from '../contracts/CommandSchema.ts';
 import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.ts';
 import { NodePushAdmissionSchema } from '../Node/NodePushAdmissionSchema.ts';
 
-import { AggregateExposedCommandSchema } from './AggregateActorCommandSchema/AggregateActorCommandSchema.ts';
 import { AggregatePushResolutionSchema } from './AggregatePushResolutionSchema.ts';
 import {
   AggregateCheckpointSchema,
@@ -64,11 +59,6 @@ export const AggregateRepoSocketClientMessageSchema = Schema.Union([
   }),
 ]);
 
-export const AggregateLegacySocketClientMessageSchema = Schema.Union([
-  ...AggregateNodeSocketInput.members,
-  ...HistorySubscriptionSchema.members,
-]);
-
 const AggregateNodeSocketOutput = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('aggregateCommandAdmission'),
@@ -117,37 +107,6 @@ export const AggregateSocketServerMessageSchema = Schema.Union([
   ),
   Schema.Struct({ type: Schema.Literal('recovery-required') }),
   Schema.Struct({ type: Schema.Literal('following') }),
-]);
-
-export const AggregateLegacySocketServerMessageSchema = Schema.Union([
-  ...AggregateNodeSocketOutput.members,
-  Schema.Struct({
-    type: Schema.Literal('historyCommand'),
-    command: AggregateHistoryEntrySchema,
-  }),
-  Schema.Struct({
-    type: Schema.Literal('commands'),
-    commands: Schema.Array(AggregateExposedCommandSchema),
-  }),
-  Schema.Struct({
-    type: Schema.Literal('replay-complete'),
-    aggregateIndex: nonNegativeIndex,
-    dispositionChainHash,
-    outcomeIndex: nonNegativeIndex,
-  }),
-  Schema.Struct({
-    type: Schema.Literal('state-required'),
-    reason: Schema.Literal('checkpoint-conflict'),
-    requested: Schema.Struct({
-      aggregateIndex: nonNegativeIndex,
-      dispositionChainHash,
-    }),
-    retainedDispositionChainHash: Schema.NullOr(dispositionChainHash),
-    current: Schema.Struct({
-      aggregateIndex: nonNegativeIndex,
-      dispositionChainHash,
-    }),
-  }),
 ]);
 
 export type IAggregateSocketServerMessage =

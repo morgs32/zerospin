@@ -27,9 +27,6 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
-import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
-import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
-import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import type { IAggregateReplayAdapterRequest } from '../aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.js';
 import {
   dispatchAggregateReplayAdapter,
@@ -188,31 +185,6 @@ export class AggregateChain
 
   constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
     super(ctx, workerEnv);
-    registerHistoryDelivery({
-      db: this.db,
-      table: this.schema.actorCommandOutbox,
-      recoveryRegistry: this.recoveryRegistry,
-      decodeRow: input =>
-        restoreHistoryOutcomeRow(
-          Schema.decodeUnknownSync(
-            aggregateChainDbConfig.tables.actorCommandOutbox.codec,
-          )(input),
-        ),
-      append: ({ identity, command }) =>
-        Effect.gen({ self: this }, function* () {
-          const sourceKey = {
-            ...this.key,
-            actorName: command.actorName,
-            identity,
-          };
-          const destination = yield* getAggregateActorChain({
-            key: sourceKey,
-          });
-          yield* Effect.promise(() =>
-            destination.appendOriginalCommand({ sourceKey, command }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-        }),
-    });
     this.recoveryRegistry.register(
       'commandOperationOutbox',
       this.#commandOperationQueue.deliver,

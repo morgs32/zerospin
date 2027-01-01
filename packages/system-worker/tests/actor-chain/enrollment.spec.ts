@@ -7,8 +7,6 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { vi } from 'vitest';
 
-import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
-import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.js';
 import { aggregateProjectionDbConfig } from '../../src/aggregateProjection/aggregateProjectionDbConfig.js';
 import { makeActorEnrollment } from '../../src/projection/makeActorEnrollment.js';
 import { enrollActorFromImportedCheckpoint } from '../../src/resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
@@ -19,8 +17,7 @@ const dbConfig = makeResourceDbConfig({
   models: { reservation: reservationV1 },
   otherTables: aggregateProjectionDbConfig.tables,
 });
-const { materializationHead, exposedCommandOutbox } =
-  aggregateProjectionDbConfig.schema;
+const { materializationHead } = aggregateProjectionDbConfig.schema;
 const actor = { actorName: 'viewer', identity: { userId: 'alice' } };
 const key = {
   ...actor,
@@ -51,21 +48,10 @@ async function success<A>(value: A) {
 }
 
 it.effect(
-  'resumes installation and both lost enrollment replies at the final page checkpoint',
+  'resumes installation and a lost subscription reply at the final page checkpoint',
   () =>
     Effect.gen(function* () {
       const db = yield* makeProvisionedInMemorySqljsDb({ dbConfig });
-      const history = yield* makeProvisionedInMemorySqljsDb({
-        dbConfig: actorChainDbConfig,
-      });
-      const chain = new AggregateActorStorage({
-        db: history,
-        key,
-        activate: async () => {},
-        commitWithRecovery: effect => effect,
-        getVersionArchive: () => Effect.die('unexpected Archive'),
-        getCommandArchive: () => Effect.die('unexpected Archive'),
-      });
       const readPage = vi.fn((after: typeof cursor | null) =>
         success(
           after === null
@@ -77,8 +63,6 @@ it.effect(
         ),
       );
       const insertSubscriber = vi.fn();
-      const notifyReady = vi.fn(() => success(undefined));
-      let loseCheckpoint = true;
       let loseEnrollment = true;
       function activate() {
         let recover!: Effect.Effect<void, unknown>;
@@ -98,21 +82,6 @@ it.effect(
           },
           storage: { sync: async () => {} },
           ownerRepo: Effect.succeed({ readPage }),
-          actorChain: Effect.succeed({
-            async initializeCheckpoint(input) {
-              const reply = await Effect.runPromise(
-                makeRpcEnvelope(chain.initializeCheckpoint(input)),
-              );
-              if (loseCheckpoint) {
-                loseCheckpoint = false;
-                throw new Error('checkpoint reply lost');
-              }
-              return reply;
-            },
-            notifyReady,
-            notifyInitializationFailed: () =>
-              Promise.reject(new Error('unexpected terminal failure')),
-          }),
           versionChain: Effect.succeed({
             async enrollActorFromImportedCheckpoint(enrollment) {
               expect(enrollment.checkpoint).toEqual(checkpoint);
@@ -154,41 +123,23 @@ it.effect(
         },
       });
       expect(rows()).toEqual([]);
-      expect(chain.readHead(sourceKey)).toBeUndefined();
       db.run(sql`DROP TRIGGER interrupt`);
 
       expect(
         Exit.findDefect(yield* Effect.exit(activate().recover)),
-      ).toMatchObject({ success: { message: 'checkpoint reply lost' } });
+      ).toMatchObject({ success: { message: 'enrollment reply lost' } });
       expect(rows()).toMatchObject([{ id: cursor.resourceId }]);
       expect(db.select().from(materializationHead).get()).toMatchObject({
         aggregateIndex: 3,
         dispositionChainHash: checkpoint.dispositionChainHash,
       });
-      expect(insertSubscriber).not.toHaveBeenCalled();
-      expect(chain.readHead(sourceKey)).toMatchObject({
-        initialIndex: 3,
-        ownerIndex: 3,
-        dispositionChainHash: checkpoint.dispositionChainHash,
-      });
-
-      expect(
-        Exit.findDefect(yield* Effect.exit(activate().recover)),
-      ).toMatchObject({ success: { message: 'enrollment reply lost' } });
       const subscriber = ['viewer', '{"userId":"alice"}', 3];
       expect(insertSubscriber.mock.calls).toEqual([subscriber]);
-      expect(notifyReady).not.toHaveBeenCalled();
       const resumed = activate();
       expect(resumed.status()).toEqual({ status: 'initializing' });
       yield* resumed.recover;
       yield* resumed.requireReady();
-      expect(notifyReady).toHaveBeenCalledExactlyOnceWith({ sourceKey });
       expect(readPage.mock.calls).toEqual([[null], [cursor], [cursor]]);
       expect(insertSubscriber.mock.calls).toEqual([subscriber, subscriber]);
-      expect(db.select().from(exposedCommandOutbox).all()).toEqual([]);
-      expect(
-        history.select().from(actorChainDbConfig.schema.exposedCommands).all(),
-      ).toEqual([]);
-      expect(chain.readTip()).toBe(0);
     }),
 );

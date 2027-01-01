@@ -79,24 +79,8 @@ export const systemWorkerBindings = [
   { name: 'AGGREGATE_CHAIN', class_name: 'AggregateChain' },
   { name: 'SERVICE_CHAIN', class_name: 'ServiceChain' },
   {
-    name: 'AGGREGATE_ACTOR_CHAIN',
-    class_name: 'AggregateActorChain',
-  },
-  {
-    name: 'AGGREGATE_ACTOR_COMMAND_ARCHIVE',
-    class_name: 'AggregateActorCommandArchive',
-  },
-  {
-    name: 'AGGREGATE_ACTOR_EXPOSED_ARCHIVE',
-    class_name: 'AggregateActorExposedArchive',
-  },
-  {
     name: 'SERVICE_ACTOR_CHAIN',
     class_name: 'ServiceActorChain',
-  },
-  {
-    name: 'SERVICE_ACTOR_COMMAND_ARCHIVE',
-    class_name: 'ServiceActorCommandArchive',
   },
   {
     name: 'SERVICE_ACTOR_EXPOSED_ARCHIVE',
@@ -289,16 +273,10 @@ export function makeOwnerReleaseWranglerConfig(props: {
       class_name,
     }),
   );
-  const actorChain =
-    'aggregateName' in release
-      ? 'AGGREGATE_ACTOR_CHAIN'
-      : 'SERVICE_ACTOR_CHAIN';
+  const rootBindingNames = ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN'];
+  if ('serviceName' in release) rootBindingNames.push('SERVICE_ACTOR_CHAIN');
   const rootBindings = stable.durable_objects.bindings
-    .filter(binding =>
-      ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN', actorChain].includes(
-        binding.name,
-      ),
-    )
+    .filter(binding => rootBindingNames.includes(binding.name))
     .map(binding => ({ ...binding, script_name: stable.name }));
   return {
     ...stable,

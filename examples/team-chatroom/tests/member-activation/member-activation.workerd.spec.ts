@@ -13,8 +13,6 @@ import * as Schema from 'effect/Schema';
 import { assert, beforeAll, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Use the real Worker Session and the test-only Actor Repo binding. */
-import { AggregateActorChain } from '../../../../packages/system-worker/src/AggregateActorChain/AggregateActorChain.ts';
-import { getAggregateActorChain } from '../../../../packages/system-worker/src/AggregateActorChain/getAggregateActorChain.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../../../packages/system-worker/src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
@@ -73,10 +71,6 @@ it('activates one ordered Member feed before the first Session and resumes after
   expect((await actor.setMembershipDemand(true, -1)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'actor-membership-demand-invalid' },
-  });
-  expect((await actor.setSessionDemand('', true)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'actor-session-demand-invalid' },
   });
   const registrations = await Effect.runPromise(
     api.getRepoRegistrations({
@@ -224,18 +218,19 @@ it('activates one ordered Member feed before the first Session and resumes after
   const decode = Schema.decodeUnknownSync(
     Schema.fromJsonString(AggregateSocketServerMessageSchema),
   );
-  const openSocket = async (nodeId: string) => {
-    const { result: registration } = await session.registerNode({
+  const openSocket = async (nodeId: string, authorizedSession = session) => {
+    const { result: registration } = await authorizedSession.registerNode({
       args: [{ nodeId, create: true }],
       traceContext: null,
     });
     expect(registration).toEqual({ _tag: 'Success', success: 'registered' });
-    const { result: snapshot } = await session.getSnapshot(snapshotRequest);
+    const { result: snapshot } =
+      await authorizedSession.getSnapshot(snapshotRequest);
     assert(snapshot._tag === 'Success', 'Authorized Member snapshot');
     const { aggregateIndex, dispositionChainHash, resolvedThrough } =
       snapshot.success;
     const { result: issued } =
-      await session.createWebSocketTicket(ticketRequest);
+      await authorizedSession.createWebSocketTicket(ticketRequest);
     assert(issued._tag === 'Success', 'Member socket ticket');
     const response = await SELF.fetch(
       'https://api.team-chatroom.zerospin.localhost/ws-aggregate-session-commands?ticket=' +
@@ -338,28 +333,6 @@ it('activates one ordered Member feed before the first Session and resumes after
     pendingReconnect._tag === 'Success',
     'Pre-revocation reconnect ticket',
   );
-  // Lose Bob's publication reply after the Chain commits Alice's message.
-  const append = AggregateActorChain.prototype.appendExposedCommands;
-  type IPublication = Parameters<typeof append>[0]['commands'][number];
-  const published: IPublication[] = [];
-  using _publication = vi
-    .spyOn(AggregateActorChain.prototype, 'appendExposedCommands')
-    .mockImplementation(async function (this: AggregateActorChain, input) {
-      const reply = await append.call(this, input);
-      if (
-        reply.result._tag === 'Success' &&
-        input.sourceKey.aggregateId === aggregateId &&
-        input.sourceKey.aggregateVersion === teamV2.version &&
-        input.sourceKey.identity.userId === userId
-      ) {
-        const first = !published.some(row => row.aggregateIndex === 8);
-        published.push(...input.commands);
-        if (first && published.some(row => row.aggregateIndex === 8)) {
-          throw new Error('Fixture lost Member publication reply');
-        }
-      }
-      return reply;
-    });
   await evictDurableObject(actor);
   expect(
     (await Effect.runPromise(team.removeTeamMember({ userId })))._tag,
@@ -398,6 +371,9 @@ it('activates one ordered Member feed before the first Session and resumes after
     .toEqual([subscriber('user_alice', 5)]);
   const retained = await materializationHead();
   expect(retained).toMatchObject([{ aggregateIndex: 5 }]);
+  expect(await readRows(actor, 'resourceChangeIndex')).toContainEqual(
+    expect.objectContaining({ lastIndex: 5, modelName: 'memberActivity' }),
+  );
   await evictDurableObject(actor);
   expect(
     (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
@@ -422,6 +398,9 @@ it('activates one ordered Member feed before the first Session and resumes after
   expect(await materializationHead()).toMatchObject([{ aggregateIndex: 7 }]);
   using restored = await openSocket('node_member_last');
   expect(restored.closed()).toBeUndefined();
+  expect(await readRows(actor, 'memberActivity')).toContainEqual(
+    expect.objectContaining({ position: 1, commandName: 'addTeamMember' }),
+  );
   const aliceToken = /^__session[^=]*=([^;]+)/u.exec(
     env.TEST_CLERK_SESSIONS.alice,
   )?.[1];
@@ -444,6 +423,15 @@ it('activates one ordered Member feed before the first Session and resumes after
       )
     )._tag,
   ).toBe('Success');
+  await expect
+    .poll(() => restored.frames, { timeout: 8000 })
+    .toContainEqual(
+      expect.objectContaining({
+        type: 'livePatch',
+        through: expect.objectContaining({ aggregateIndex: 8 }),
+        resolutions: [],
+      }),
+    );
   expect(
     await Effect.runPromise(
       alice.sendMessage({
@@ -459,24 +447,6 @@ it('activates one ordered Member feed before the first Session and resumes after
   await expect
     .poll(materializationHead, { timeout: 8000 })
     .toMatchObject([{ aggregateIndex: 9 }]);
-  await expect
-    .poll(() => published.filter(row => row.aggregateIndex === 8), {
-      timeout: 8000,
-    })
-    .toHaveLength(2);
-  const [first, retry] = published.filter(row => row.aggregateIndex === 8);
-  expect(retry).toEqual(first);
-  expect(published.find(row => row.aggregateIndex === 5)?.delta).toMatchObject({
-    upserted: [],
-    deleted: expect.arrayContaining([
-      expect.objectContaining({ modelName: 'memberActivity' }),
-    ]),
-  });
-  expect(
-    published.find(row => row.aggregateIndex === 7)?.delta.upserted,
-  ).toContainEqual(
-    expect.objectContaining({ modelName: 'memberActivity', position: 1 }),
-  );
   const result = (await session.getSnapshot(snapshotRequest)).result;
   if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
   const liveActivity = result.success.resources.filter(
@@ -560,9 +530,7 @@ it('activates one ordered Member feed before the first Session and resumes after
   );
 
   // Demand after a snapshot starts replay at genesis without rewinding the view.
-  expect(
-    (await branchActor.setSessionDemand('after-snapshot', true)).result._tag,
-  ).toBe('Success');
+  using branchSocket = await openSocket('node_member_branch', branchSession);
   await expect
     .poll(() => branchActor.getInitializationStatus(), { timeout: 8000 })
     .toMatchObject({
@@ -577,9 +545,8 @@ it('activates one ordered Member feed before the first Session and resumes after
       dispositionChainHash: settled.success.dispositionChainHash,
     },
   ]);
-  expect(
-    (await branchActor.setSessionDemand('after-snapshot', false)).result._tag,
-  ).toBe('Success');
+  branchSocket.socket.close();
+  await vi.waitUntil(branchSocket.closed, 8000);
 
   const originalSession = await openSession(
     teamV1.version,

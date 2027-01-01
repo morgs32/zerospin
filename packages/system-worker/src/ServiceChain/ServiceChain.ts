@@ -28,8 +28,6 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
-import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
-import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
 import { admitRecordedCommandFromServiceChain } from '../commandOperations/admitRecordedCommand.js';
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import {
@@ -80,7 +78,6 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
 import {
   prepareServiceReplayInput,
   type IServiceReplayRequest,
@@ -297,31 +294,6 @@ export class ServiceChain
     } & Cloudflare.Env,
   ) {
     super(ctx, env);
-    registerHistoryDelivery({
-      db: this.db,
-      table: this.schema.actorCommandOutbox,
-      recoveryRegistry: this.recoveryRegistry,
-      decodeRow: input =>
-        restoreHistoryOutcomeRow(
-          Schema.decodeUnknownSync(
-            serviceChainDbConfig.tables.actorCommandOutbox.codec,
-          )(input),
-        ),
-      append: ({ identity, command }) =>
-        Effect.gen({ self: this }, function* () {
-          const sourceKey = {
-            ...this.key,
-            actorName: command.actorName,
-            identity,
-          };
-          const destination = yield* getServiceActorChain({
-            key: sourceKey,
-          });
-          yield* Effect.promise(() =>
-            destination.appendOriginalCommand({ sourceKey, command }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-        }),
-    });
     this.recoveryRegistry.register(
       'commandOperationOutbox',
       this.#commandOperationQueue.deliver,

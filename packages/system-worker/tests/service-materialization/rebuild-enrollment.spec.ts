@@ -22,8 +22,7 @@ it.effect(
       const db = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: serviceChainDbConfig,
       });
-      const { replaySubscribers, actorCommandOutbox, commands } =
-        serviceChainDbConfig.schema;
+      const { replaySubscribers, commands } = serviceChainDbConfig.schema;
       const releases = [{ version: 1 }, { version: 2, rebuildFrom: 1 }];
       const key = { systemId: 'test', serviceName: 'reservations' };
       const input = {
@@ -67,10 +66,6 @@ it.effect(
           key,
         );
       }
-      const originals = () => db.select().from(actorCommandOutbox).all();
-      const pending = originals();
-      expect(pending).toHaveLength(2);
-
       // Re-enrollment must not let V1's progress compact command 2 before V2 receives it.
       db.transaction(tx => {
         tx.update(replaySubscribers)
@@ -92,6 +87,5 @@ it.effect(
         lastIndex: 2,
         rows: [{ index: 2, row: { id: suffix.id } }],
       });
-      expect(originals()).toEqual(pending);
     }),
 );

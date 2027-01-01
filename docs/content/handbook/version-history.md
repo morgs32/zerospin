@@ -118,6 +118,12 @@ In `AggregateChain`, the `commandProgress` row tracks the admitted, finalized an
 
 ## Recover delivery
 
+The Aggregate Actor view has no separate evaluation archive.
+`AggregateVersionChain` publishes evaluated commands and the Node-to-Archive
+directory together, so private push recovery sees only published evaluations.
+Selection paging uses the Actor's permanent change index, including tombstones.
+The Service Actor keeps its selected publication path and private resolutions.
+
 A dedicated outbox keeps its payload until acknowledgement. Fanout reads retained history and advances one subscriber cursor per successful page. The page’s reported tip can be ahead of the last row delivered. A subscriber joining live delivery catches up, rereads committed progress, then enrolls that position. Retained history covers the interval between those calls.
 
 `commitWithRecovery` arms the Repo’s single alarm before committing new obligations. The scheduling permit also protects retirement of an idle alarm. An arm failure prevents the write. A rollback can leave a harmless extra alarm.

@@ -56,11 +56,7 @@ const rootRepos = new Set([
   'SystemRepo',
   'AggregateChain',
   'ServiceChain',
-  'AggregateActorChain',
-  'AggregateActorCommandArchive',
-  'AggregateActorExposedArchive',
   'ServiceActorChain',
-  'ServiceActorCommandArchive',
   'ServiceActorExposedArchive',
 ]);
 
@@ -857,24 +853,8 @@ const workerOptions = {
     ZEROSPIN_SECRET_KEY: 'sk_dev',
   },
   durableObjects: {
-    AGGREGATE_ACTOR_CHAIN: {
-      className: 'AggregateActorChain',
-      useSQLite: true,
-    },
-    AGGREGATE_ACTOR_COMMAND_ARCHIVE: {
-      className: 'AggregateActorCommandArchive',
-      useSQLite: true,
-    },
-    AGGREGATE_ACTOR_EXPOSED_ARCHIVE: {
-      className: 'AggregateActorExposedArchive',
-      useSQLite: true,
-    },
     SERVICE_ACTOR_CHAIN: {
       className: 'ServiceActorChain',
-      useSQLite: true,
-    },
-    SERVICE_ACTOR_COMMAND_ARCHIVE: {
-      className: 'ServiceActorCommandArchive',
       useSQLite: true,
     },
     SERVICE_ACTOR_EXPOSED_ARCHIVE: {
@@ -988,7 +968,7 @@ export async function teamBrowserWorkers() {
     {
       contents: [
         setup,
-        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo, AggregateActorChain, AggregateActorCommandArchive, AggregateActorExposedArchive, ServiceActorChain, ServiceActorCommandArchive, ServiceActorExposedArchive } from './packages/system-worker/src/SystemWorker.ts';",
+        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo, ServiceActorChain, ServiceActorExposedArchive } from './packages/system-worker/src/SystemWorker.ts';",
         "export { TeamBrowserWorker as default } from './packages/system-worker/tests/team-chatroom-identity/TeamBrowserWorker.ts';",
       ].join('\n'),
     },
@@ -1100,21 +1080,17 @@ function bindNamespaces(
   );
 }
 
-// Mirror the deployment grants. Only the System Worker can open Actor Archives.
+// Mirror the deployment grants. Only the System Worker can open ServiceActorExposedArchive.
 function bindSystemRepos(scriptName: string, release?: IOwnerRelease) {
-  const actorChain =
-    release === undefined
-      ? undefined
-      : 'aggregateName' in release
-        ? 'AggregateActorChain'
-        : 'ServiceActorChain';
+  const bindsServiceActorChain =
+    release !== undefined && 'serviceName' in release;
   return bindNamespaces(
     selectNamespaces(
       name =>
         name === 'SystemRepo' ||
         name === 'AggregateChain' ||
         name === 'ServiceChain' ||
-        name === actorChain,
+        (bindsServiceActorChain && name === 'ServiceActorChain'),
     ),
     scriptName,
   );
@@ -1296,25 +1272,6 @@ async function makeFixturePlacement(
       ...(project === 'native-system-api'
         ? {
             NATIVE_TEST_SYSTEM_REPO: workerOptions.durableObjects.SYSTEM_REPO,
-            ...bindNamespaces(
-              {
-                NATIVE_LEGACY_ACCOUNT_ACTOR:
-                  workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
-              },
-              ownerBindings[getOwnerReleaseBindingName(nativeAccount.release)]!,
-            ),
-            ...bindNamespaces(
-              {
-                NATIVE_LEGACY_MAILBOX_ACTOR:
-                  workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
-              },
-              ownerBindings[
-                getOwnerReleaseBindingName({
-                  aggregateName: 'mailbox',
-                  aggregateVersion: 1,
-                })
-              ]!,
-            ),
           }
         : {}),
       ...(hostedSelectionConsumer && {
@@ -1678,7 +1635,7 @@ async function makeFixturePlacement(
     {
       contents: [
         setupServingSystem,
-        `export { InstanceRouter, AggregateActorChain, AggregateActorCommandArchive, AggregateActorExposedArchive, ServiceActorChain, ServiceActorCommandArchive, ServiceActorExposedArchive } from ${JSON.stringify(resolve(systemWorker))};`,
+        `export { InstanceRouter, ServiceActorChain, ServiceActorExposedArchive } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,

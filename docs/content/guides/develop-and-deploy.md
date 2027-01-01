@@ -307,9 +307,12 @@ by Actor identity. The earlier `actor-chain-v1` layout lacks the Node lookups
 and used the selection index only during enrollment. A retained projection from
 that layout has no entries for rows already in view.
 
-Check for `AggregateActorChain`, `ServiceActorChain` and their Archives.
-Each owner Chain needs durable pending deliveries for private command history.
-Earlier split Actor Chains lack the combined history tables.
+In the current layout, `AggregateActorVersionRepo` owns the Aggregate Session
+socket and the selection change index. The Node recovers its original
+push outcomes from `AggregateVersionChain`. Service Sessions still use
+`ServiceActorChain` and `ServiceActorExposedArchive` for selected delivery
+and private resolutions. A registered retired Actor history object or a
+fixed Chain layout with a retired history outbox fails read-only preflight.
 
 The layout marker covers the execution tuples in both Chains, publication and
 settlement outboxes, and retained Archives. A pending execution stores three

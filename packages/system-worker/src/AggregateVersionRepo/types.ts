@@ -13,7 +13,7 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
-import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IAggregateActorProjectionSnapshotRequest } from '../aggregateProjection/types.js';
 import type {

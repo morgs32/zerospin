@@ -3,7 +3,6 @@ export const systemWorkerAbbreviations = {
   systemRepo: 'sysrepo',
   aggregateVersionRepo: 'avr',
   aggregateVersionChain: 'avc',
-  aggregateActorVersionArchive: 'aava',
   aggregateVersionArchive: 'ava',
   aggregateActorVersionRepo: 'aavr',
   serviceVersionRepo: 'svr',
@@ -11,10 +10,7 @@ export const systemWorkerAbbreviations = {
   serviceActorVersionArchive: 'sava',
   serviceVersionArchive: 'sva',
   serviceActorVersionRepo: 'savr',
-  aggregateActorChain: 'aac',
   serviceActorChain: 'sac',
-  aggregateActorCommandArchive: 'aaca',
-  serviceActorCommandArchive: 'saca',
   aggregateChain: 'ac',
   serviceChain: 'sc',
 };

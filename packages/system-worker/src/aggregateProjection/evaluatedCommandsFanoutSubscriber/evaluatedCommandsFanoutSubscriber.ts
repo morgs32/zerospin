@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 
-import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import type { AggregateVersionChain } from '../../AggregateVersionChain/AggregateVersionChain.js';
 import type { IFanoutDelivery } from '../../makeFanoutQueue/makeFanoutQueue.js';
 import { makeFanoutSubscriber } from '../../makeFanoutSubscriber/makeFanoutSubscriber.js';

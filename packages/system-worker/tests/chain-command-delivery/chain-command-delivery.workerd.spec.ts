@@ -28,7 +28,6 @@ import {
   accountViewerNode as binding,
   readAdmission,
 } from '../../../../examples/shopping/tests/aggregateAdmission.ts';
-import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
@@ -50,7 +49,6 @@ import {
   getServiceVersionChain,
 } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
-import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
@@ -248,123 +246,6 @@ it('keeps Actor and trusted direct Aggregate grants distinct with fresh IDs and 
   }
   expect((await runInDurableObject(chain, readAdmission)).nodes).toEqual([]);
 });
-
-it('retries a private position after eviction while another identity advances', async () => {
-  const source = await openAccount(receive.aggregateId);
-  const append = AggregateActorChain.prototype.appendOriginalCommand;
-  const attempted: number[] = [];
-  const lost: Parameters<typeof append>[0][] = [];
-  const destination = Effect.runSync(
-    AggregateActorChain.getRepo({
-      key: {
-        systemId: getInstanceSystemId(),
-        aggregateName: receive.aggregateName,
-        aggregateId: receive.aggregateId,
-        actorName: 'viewer',
-        identity: { userId: 'one' },
-      },
-    }),
-  );
-  const dropReply = Promise.withResolvers<void>();
-  let dropped = false;
-  let loseReply = true;
-  vi.spyOn(
-    AggregateActorChain.prototype,
-    'appendOriginalCommand',
-  ).mockImplementation(async function (this: AggregateActorChain, input) {
-    const reply = await append.call(this, input);
-    const { aggregateIndex } = input.command;
-    if (this.key.identity.userId === 'one') attempted.push(aggregateIndex);
-    if (aggregateIndex === 4) lost.push(input);
-    if (loseReply && aggregateIndex === 4 && reply.result._tag === 'Success') {
-      await dropReply.promise;
-      dropped = true;
-      throw new Error('Lost append reply');
-    }
-    return reply;
-  });
-  const pending = () =>
-    runInDurableObject(source, ({ db, schema }) =>
-      db
-        .select({ index: schema.actorCommandOutbox.sourceIndex })
-        .from(schema.actorCommandOutbox)
-        .orderBy(schema.actorCommandOutbox.sourceIndex)
-        .all(),
-    );
-  try {
-    for (const [through, users] of [
-      [4, ['one', 'two', 'two', 'one']],
-      [7, ['two', 'two', 'one']],
-    ] as const) {
-      for (const userId of users) {
-        const admission = await source.admitDirectCommand({
-          command: {
-            ...receive,
-            origin: 'direct',
-            actorName: 'viewer',
-            actorVersion: 1,
-            claims: { identity: { userId }, claims: {} },
-          },
-        });
-        expect(admission.result._tag).toBe('Success');
-      }
-      expect((await source.executeCommandsThrough(through)).result._tag).toBe(
-        'Success',
-      );
-      // Admit positions 5–7 only after 4 has committed and its reply is held.
-      if (through === 4) await expect.poll(() => lost.length).toBe(1);
-    }
-    await expect.poll(pending).toEqual([{ index: 4 }, { index: 7 }]);
-    expect(dropped).toBe(false);
-    expect(attempted).toEqual([1, 4]);
-  } finally {
-    await runInDurableObject(destination, () => dropReply.resolve());
-  }
-  await expect.poll(() => dropped).toBe(true);
-  await evictDurableObject(source);
-  loseReply = false;
-  await runDurableObjectAlarm(source);
-  await expect.poll(pending).toEqual([]);
-  expect(attempted.slice(-2)).toEqual([4, 7]);
-  expect(lost.length).toBeGreaterThanOrEqual(2);
-  for (const retry of lost.slice(1)) expect(retry).toEqual(lost[0]);
-
-  for (const [actor, aggregateId, indices] of [
-    [accountV1.actors.viewer, receive.aggregateId, [7, 4, 1]],
-    [accountV1.actors.viewer, 'acc_other', []],
-    [accountV1.actors.failure, receive.aggregateId, []],
-  ] as const) {
-    const history = Effect.runSync(
-      AggregateActorChain.getRepo({
-        key: {
-          systemId: getInstanceSystemId(),
-          aggregateName: accountV1Address.aggregateName,
-          aggregateId,
-          actorName: actor.name,
-          identity: { userId: 'one' },
-        },
-      }),
-    );
-    const { result } = await history.readPage({ limit: 50 });
-    if (result._tag === 'Failure') expect.fail(result.failure.message);
-    expect(result.success).toMatchObject({
-      hasOlder: false,
-      commands: indices.map((aggregateIndex, index) => ({
-        aggregateIndex,
-        actorCommandIndex: 3 - index,
-        sessionId: null,
-        sessionIndex: null,
-        outcome: { phase: 'execution', _tag: 'Success' },
-      })),
-    });
-    for (const command of result.success.commands) {
-      expect(command).not.toHaveProperty('claims');
-      expect(command).not.toHaveProperty('identity');
-      expect(command).not.toHaveProperty('pushIndex');
-      expect(command).not.toHaveProperty('nodeId');
-    }
-  }
-}, 20000);
 
 it('refuses origin supplied by a recorded destination caller before advancing the source', async () => {
   const chain = await openAccount(receive.aggregateId);
@@ -611,10 +492,6 @@ it.each([
         return execute.call(this, position);
       },
     );
-    const publish = vi.spyOn(
-      ServiceActorChain.prototype,
-      'appendOriginalCommand',
-    );
     const reservationId = 'rsv_continuation';
     const submission = await source.admitDirectCommand({
       command: {
@@ -738,15 +615,6 @@ it.each([
         },
       },
     });
-    // None of these three commands is published to an authenticated Actor’s history.
-    expect(publish).not.toHaveBeenCalled();
-    for (const owner of [source, destination]) {
-      expect(
-        await runInDurableObject(owner, ({ db, schema }) =>
-          db.select().from(schema.actorCommandOutbox).all(),
-        ),
-      ).toEqual([]);
-    }
     if (continuation._tag !== 'Success' || continuation.success === null) {
       throw new Error('Admitted continuation missing');
     }
@@ -879,10 +747,6 @@ async function expectReservationsUnchanged(systemId: string) {
 it('settles a hosted receiver admission refusal with one private Aggregate continuation', async () => {
   useReceiverWithoutReservationGrants();
   const admission = vi.spyOn(ServiceChain.prototype, 'admitFromAggregateChain');
-  const actorHistory = vi.spyOn(
-    AggregateActorChain.prototype,
-    'appendOriginalCommand',
-  );
   const systemId = getInstanceSystemId();
   const address = { ...accountV1Address, aggregateId: 'acc_refusal_source' };
   const reservationId = 'rsv_hosted_refusal';
@@ -977,26 +841,16 @@ it('settles a hosted receiver admission refusal with one private Aggregate conti
     await runInDurableObject(source, chain => ({
       aggregateIndex: aggregateIndex(chain),
       pendingDeliveries: readOperations(chain),
-      pendingActorCommands: chain.db
-        .select()
-        .from(chain.schema.actorCommandOutbox)
-        .all(),
     })),
   ).toEqual({
     aggregateIndex: 3,
     pendingDeliveries: [],
-    pendingActorCommands: [],
   });
-  expect(actorHistory).not.toHaveBeenCalled();
 }, 20_000);
 
 it('settles a hosted receiver admission refusal with one private Service continuation', async () => {
   useReceiverWithoutReservationGrants();
   const admission = vi.spyOn(ServiceChain.prototype, 'admitFromServiceChain');
-  const actorHistory = vi.spyOn(
-    ServiceActorChain.prototype,
-    'appendOriginalCommand',
-  );
   const systemId = getInstanceSystemId();
   const source = serviceChain(dispatcherV1Address.serviceName);
   const reservationId = 'rsv_hosted_refusal';
@@ -1087,17 +941,11 @@ it('settles a hosted receiver admission refusal with one private Service continu
     await runInDurableObject(source, chain => ({
       serviceIndex: serviceIndex(chain),
       pendingDeliveries: readOperations(chain),
-      pendingActorCommands: chain.db
-        .select()
-        .from(chain.schema.actorCommandOutbox)
-        .all(),
     })),
   ).toEqual({
     serviceIndex: 2,
     pendingDeliveries: [],
-    pendingActorCommands: [],
   });
-  expect(actorHistory).not.toHaveBeenCalled();
 }, 20_000);
 
 it.each(['completeReservation', 'completeExtendedReservation'])(

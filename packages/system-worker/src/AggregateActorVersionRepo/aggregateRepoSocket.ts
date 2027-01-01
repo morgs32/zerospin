@@ -27,7 +27,7 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual, mapValues } from 'es-toolkit';
 
-import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
 import {
   registerSessionNode,
@@ -437,6 +437,10 @@ export function aggregateRepoSocket(props: {
             Effect.provideService(AggregateChains, {
               getRepo: getAggregateChain,
             }),
+            Effect.catchIf(
+              error => error.code === 'node-admission-identity-mismatch',
+              () => makeZerospinError('node-identity-mismatch'),
+            ),
           );
           if (!registered) {
             return yield* makeZerospinError('node-producer-not-registered');

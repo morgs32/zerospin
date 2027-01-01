@@ -45,17 +45,9 @@ async function readMailboxState(aggregateId: string, nextIndex: number) {
   const producers = await runInDurableObject(chain, ({ db, schema }) =>
     db.select().from(schema.nodeProducers).all(),
   );
-  const registrations = [];
-  for (const repoType of [
-    'AggregateActorChain',
-    'AggregateActorVersionRepo',
-    'AggregateActorCommandArchive',
-    'AggregateActorExposedArchive',
-  ] as const) {
-    registrations.push(
-      ...(await Effect.runPromise(api.getRepoRegistrations({ repoType }))),
-    );
-  }
+  const registrations = await Effect.runPromise(
+    api.getRepoRegistrations({ repoType: 'AggregateActorVersionRepo' }),
+  );
   const repo = await Effect.runPromise(
     getAggregateVersionRepo({
       key: {
@@ -139,12 +131,7 @@ it('delivers one identity-bound reference from a Worker without an Instance secr
       ],
       nextCommand: null,
       producers: [],
-      registrations: [
-        expect.objectContaining({
-          repoType: 'AggregateActorChain',
-          repoName: `aac_${systemId}/permitted/mailbox/inboundEmail/{"workerId":"inbound"}`,
-        }),
-      ],
+      registrations: [],
     });
   // 3. Only the first delivery and its verified facts belong in history.
   const history = await Effect.runPromise(

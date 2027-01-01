@@ -107,7 +107,6 @@ export function makeActorDemand<R>(props: {
 
   return {
     active,
-    legacySessionActive: hasExplicitSession,
     withdrawalBound,
     setOwnerWide: () =>
       props.recovery.commitWithRecovery(

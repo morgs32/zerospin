@@ -1,12 +1,8 @@
 export { AggregateVersionChain } from './AggregateVersionChain/AggregateVersionChain.js';
 export { AggregateVersionArchive } from './AggregateVersionArchive/AggregateVersionArchive.js';
 export { AggregateActorVersionRepo } from './AggregateActorVersionRepo/AggregateActorVersionRepo.js';
-export { AggregateActorChain } from './AggregateActorChain/AggregateActorChain.js';
-export { AggregateActorExposedArchive } from './AggregateActorExposedArchive/AggregateActorExposedArchive.js';
-export { AggregateActorCommandArchive } from './AggregateActorCommandArchive/AggregateActorCommandArchive.js';
 export { ServiceActorChain } from './ServiceActorChain/ServiceActorChain.js';
 export { ServiceActorExposedArchive } from './ServiceActorExposedArchive/ServiceActorExposedArchive.js';
-export { ServiceActorCommandArchive } from './ServiceActorCommandArchive/ServiceActorCommandArchive.js';
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
 export { ServiceChain } from './ServiceChain/ServiceChain.js';
 export { SystemRepo } from './SystemRepo/SystemRepo.js';

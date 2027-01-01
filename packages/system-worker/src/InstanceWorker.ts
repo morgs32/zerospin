@@ -17,11 +17,7 @@ import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.j
 
 export {
   InstanceRouter,
-  AggregateActorChain,
-  AggregateActorCommandArchive,
-  AggregateActorExposedArchive,
   ServiceActorChain,
-  ServiceActorCommandArchive,
   ServiceActorExposedArchive,
   AggregateChain,
   ServiceChain,

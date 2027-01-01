@@ -4,14 +4,10 @@ import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbCon
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
-import { aggregateHistoryCommandFields } from '../actorCommandHistory/historyOutcomeRow.js';
 import { recordedCommandProducerDbConfig } from '../commandOperations/recordedCommandProducer.js';
 import { selectionAssignmentDbConfig } from '../commandOperations/selectionAssignments.js';
 import { settlementOutcomeShape } from '../commandOperations/settlementStorage.js';
-import {
-  commandOutcomeShape,
-  pendingCommandOutcomeShape,
-} from '../commandOutcomeStorage.js';
+import { pendingCommandOutcomeShape } from '../commandOutcomeStorage.js';
 import { commandProvenanceShape } from '../commandProvenance.js';
 import { scheduledCommandAdmissionsDbConfig } from '../commandSchedule/scheduledCommandAdmissions.js';
 
@@ -70,15 +66,6 @@ export const aggregateChainDbConfig = makeDbConfig({
     }),
     ...recordedCommandProducerDbConfig.tables,
     ...selectionAssignmentDbConfig.tables,
-    actorCommandOutbox: makeTable({
-      name: 'actorCommandOutbox',
-      shape: {
-        sourceIndex: primitives.integer({ primaryKey: true }),
-        identity: primitives.json({ schema: Schema.JsonObject }),
-        command: primitives.json({ schema: aggregateHistoryCommandFields }),
-        ...commandOutcomeShape,
-      },
-    }),
     commandOperationOutbox: makeTable({
       name: 'commandOperationOutbox',
       shape: {

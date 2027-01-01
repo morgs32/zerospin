@@ -1,13 +1,8 @@
-import {
-  ServiceHistoryCommandSchema,
-  type IServiceHistoryCommand,
-} from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { serviceResolutionClaims } from '@zerospin/core/serviceSession/serviceResolutionClaims';
 import type { IZerospinError } from '@zerospin/error';
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { actorCommandHistory } from '../actorCommandHistory/actorCommandHistory.js';
 import {
   actorVersionHistory,
   type IActorStorage,
@@ -22,10 +17,7 @@ import {
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import { ServiceExposedPublicationSchema } from '../serviceProjection/serviceExposedPublication.js';
 
-import {
-  serviceActorChainName,
-  type IServiceActorKey,
-} from './serviceActorChainName.js';
+import type { IServiceActorKey } from './serviceActorChainName.js';
 
 export class ServiceActorStorage {
   readonly initializeCheckpoint;
@@ -36,33 +28,16 @@ export class ServiceActorStorage {
   readonly appendExposedCommands;
   readonly readBrowserPage;
   readonly readExposedCommands;
-  readonly appendOriginalCommand;
-  readonly readPage;
-  readonly readTip;
 
   constructor(
     props: IActorStorage & {
       key: IServiceActorKey;
-      getCommandArchive: Parameters<
-        typeof actorCommandHistory<IServiceActorKey, IServiceHistoryCommand>
-      >[0]['getArchive'];
       getVersionArchive: (props: {
         key: IServiceActorVersionArchiveKey;
       }) => Effect.Effect<IServiceActorVersionArchive, IZerospinError>;
     },
   ) {
-    const { key, getCommandArchive, getVersionArchive, ...storage } = props;
-    const originals = actorCommandHistory({
-      ...storage,
-      key,
-      keySchema: serviceActorChainName.keyCodec,
-      commandSchema: ServiceHistoryCommandSchema,
-      sourceIndex: command => command.serviceIndex,
-      getArchive: getCommandArchive,
-    });
-    this.appendOriginalCommand = originals.append;
-    this.readPage = originals.readPage;
-    this.readTip = originals.readTip;
+    const { key, getVersionArchive, ...storage } = props;
     const versions = actorVersionHistory({
       ...storage,
       key,

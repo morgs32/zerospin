@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { actorCommandIdentity } from '../actorCommandHistory/actorCommandIdentity.js';
+import { actorRepoIdentity } from './actorRepoIdentity.js';
 
 export const ProjectionValues = Schema.Record(Schema.String, Schema.String);
 
@@ -59,7 +59,7 @@ export const validateActorIdentity = Effect.fn('validateActorIdentity')(
     identity,
   }: {
     actor: IProjectionActor;
-    identity: typeof actorCommandIdentity.Type;
+    identity: typeof actorRepoIdentity.Type;
   }) {
     if (actor.ownerWide) {
       if (!isEqual(actor.ownerWide.identity, identity)) {
@@ -89,9 +89,7 @@ export const validateActorIdentity = Effect.fn('validateActorIdentity')(
 export const encodeSubscriberIdentity = Effect.fn('encodeSubscriberIdentity')(
   function* (props: Parameters<typeof validateActorIdentity>[0]) {
     yield* validateActorIdentity(props);
-    return yield* Schema.encodeEffect(actorCommandIdentity)(
-      props.identity,
-    ).pipe(
+    return yield* Schema.encodeEffect(actorRepoIdentity)(props.identity).pipe(
       mapParseError({
         code: 'repo-key-encode-failed',
         prefix: 'Invalid Actor identity',
@@ -101,7 +99,7 @@ export const encodeSubscriberIdentity = Effect.fn('encodeSubscriberIdentity')(
 );
 
 export const decodeSubscriberIdentity = (identityKey: string) =>
-  Schema.decodeUnknownEffect(actorCommandIdentity)(identityKey).pipe(
+  Schema.decodeUnknownEffect(actorRepoIdentity)(identityKey).pipe(
     mapParseError({
       code: 'repo-key-decode-failed',
       prefix: 'Invalid stored Actor identity',

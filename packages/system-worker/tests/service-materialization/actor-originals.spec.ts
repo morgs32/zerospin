@@ -337,15 +337,14 @@ describe('Service original execution', () => {
           (yield* readReplayCommandsPage(chain, key, { afterIndex: 0 })).rows,
         ).toHaveLength(2);
         recordOriginalCommandOutcomeTx(chain, [3], [recovered], key);
-        const actorOutbox = serviceChainDbConfig.schema.actorCommandOutbox;
-        const privateDeliveries = chain.select().from(actorOutbox).all();
-        expect(privateDeliveries.map(row => row.sourceIndex)).toEqual([
-          1, 2, 3,
-        ]);
+        const finalized = yield* readReplayCommandsPage(chain, key, {
+          afterIndex: 0,
+        });
+        expect(finalized.rows).toHaveLength(3);
         recordOriginalCommandOutcomeTx(chain, [3], [recovered], key);
-        expect(chain.select().from(actorOutbox).all()).toEqual(
-          privateDeliveries,
-        );
+        expect(
+          yield* readReplayCommandsPage(chain, key, { afterIndex: 0 }),
+        ).toEqual(finalized);
         const admittedNext = chain.transaction(tx =>
           Effect.runSync(
             appendServiceCommand(tx, {

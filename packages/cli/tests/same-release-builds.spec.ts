@@ -158,7 +158,7 @@ async function packageOwners() {
             : ${JSON.stringify(require.resolve('@zerospin/owner-release-worker/ServiceReleaseWorker'))},
         }),
       })));
-      console.log(JSON.stringify({ systemSpec, workers, instance: stable.name }));
+      console.log(JSON.stringify({ systemSpec, workers, instance: stable.name, stableBindings: stable.durable_objects.bindings }));
     `,
     ],
     { cwd: directory },
@@ -166,14 +166,35 @@ async function packageOwners() {
   const loaded: {
     systemSpec: { hash: string };
     instance: string;
+    stableBindings: { name: string }[];
     workers: {
       loaded: ILoadedOwnerRelease;
       worker: Awaited<ReturnType<typeof prepareOwnerReleaseWranglerConfig>>;
     }[];
   } = JSON.parse(stdout);
+  expect(loaded.stableBindings.map(binding => binding.name)).toEqual([
+    'SYSTEM_REPO',
+    'AGGREGATE_CHAIN',
+    'SERVICE_CHAIN',
+    'SERVICE_ACTOR_CHAIN',
+    'SERVICE_ACTOR_EXPOSED_ARCHIVE',
+  ]);
   const serviceChain = { className: 'ServiceChain', useSQLite: true };
   const owners = [];
-  for (const { worker } of loaded.workers) {
+  for (const {
+    loaded: { release },
+    worker,
+  } of loaded.workers) {
+    expect(
+      worker.durable_objects.bindings
+        .filter(binding => 'script_name' in binding)
+        .map(binding => binding.name),
+    ).toEqual([
+      'SYSTEM_REPO',
+      'AGGREGATE_CHAIN',
+      'SERVICE_CHAIN',
+      ...('serviceName' in release ? ['SERVICE_ACTOR_CHAIN'] : []),
+    ]);
     const script = await compileWorker({
       entrypoint: worker.main,
       projectDirectory: directory,
@@ -208,10 +229,6 @@ async function packageOwners() {
           SYSTEM_REPO: { className: 'SystemRepo', useSQLite: true },
           SERVICE_CHAIN: serviceChain,
           AGGREGATE_CHAIN: { className: 'AggregateChain', useSQLite: true },
-          AGGREGATE_ACTOR_CHAIN: {
-            className: 'AggregateActorChain',
-            useSQLite: true,
-          },
           SERVICE_ACTOR_CHAIN: {
             className: 'ServiceActorChain',
             useSQLite: true,

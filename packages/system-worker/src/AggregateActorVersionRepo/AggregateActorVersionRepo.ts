@@ -19,17 +19,12 @@ import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
-import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
 import { registerSessionNode } from '../AggregateChain/requireSessionAccess.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { applyEvaluatedCommands } from '../aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommands.js';
 import { evaluatedCommandsFanoutSubscriber } from '../aggregateProjection/evaluatedCommandsFanoutSubscriber/evaluatedCommandsFanoutSubscriber.js';
 import { getSnapshot } from '../aggregateProjection/getSnapshot/getSnapshot.js';
-import {
-  makeExposedCommandOutbox,
-  type IExposedCommandOutbox,
-} from '../aggregateProjection/makeExposedCommandOutbox.js';
 import { recordSelectionChanges } from '../aggregateProjection/recordSelectionChanges.js';
 import { resolveAggregateProjectionView } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import type {
@@ -43,17 +38,13 @@ import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegist
 import { makeWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
 import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
-import {
-  setActorMembershipDemand,
-  setActorSessionDemand,
-} from '../projection/actorDemandRpc.js';
+import { setActorMembershipDemand } from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
 import { makeActorDemand } from '../projection/makeActorDemand.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
-import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
 import { registerCommandScheduleWake } from '../projection/registerCommandScheduleWake.js';
 import { AggregateChains } from '../repoServices/AggregateChains.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
@@ -75,7 +66,7 @@ import {
   resolveResourceAdmission,
 } from './readResourceChanges.js';
 
-/** Materialize the exact actor view and durably publish selected deltas to its history Chain. */
+/** Maintain the authorized Actor view and deliver resource changes to its Sessions. */
 export class AggregateActorVersionRepo extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
   {
@@ -110,17 +101,6 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
       ),
     );
   }
-
-  readonly #exposedCommandOutbox: IExposedCommandOutbox =
-    makeExposedCommandOutbox({
-      db: this.db,
-      key: this.key,
-      RpcTarget,
-      managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
-      recoveryRegistry: this.recoveryRegistry,
-      runInvocation: runWorkerInvocation,
-      background: promise => this.ctx.waitUntil(promise),
-    });
 
   readonly #enrollment = makeActorEnrollment({
     db: this.db,
@@ -270,20 +250,6 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
-  async setSessionDemand(
-    ...input: [connectionId: string, wanted: boolean]
-  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      setActorSessionDemand({
-        input,
-        actor: () => this.#declaredActor(),
-        identity: this.key.identity,
-        activate: this.activate,
-        set: this.#demand.setSession,
-      }).pipe(makeWorkerRpcEnvelope),
-    );
-  }
-
   async wakeActorSchedules(): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
@@ -387,10 +353,6 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
       if (this.#declaredActor()?.session) {
         yield* this.#enrollment.start();
       }
-      if (this.#enrollment.status().status !== 'ready') return;
-      if (this.#demand.legacySessionActive()) {
-        yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
-      }
     });
   }
 
@@ -409,28 +371,23 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
         receive: ({ rows }, source) =>
           this.#enrollment.requireReady().pipe(
             Effect.andThen(
-              receiveProjectionPage({
-                apply: this.#demand.applyPage({
-                  rows,
-                  index: row => row.aggregateIndex,
-                  temporary: source === 'pull' && !this.#demand.active(),
-                  apply: demandedRows =>
-                    applyEvaluatedCommands({
-                      rows: demandedRows,
-                      db: this.db,
-                      key: this.key,
-                      publishLegacy: this.#demand.legacySessionActive(),
-                    }).pipe(
-                      Effect.tap(range =>
-                        Effect.sync(() => {
-                          if (range) this.#socket.publish(range, demandedRows);
-                        }),
-                      ),
-                      Effect.asVoid,
+              this.#demand.applyPage({
+                rows,
+                index: row => row.aggregateIndex,
+                temporary: source === 'pull' && !this.#demand.active(),
+                apply: demandedRows =>
+                  applyEvaluatedCommands({
+                    rows: demandedRows,
+                    db: this.db,
+                    key: this.key,
+                  }).pipe(
+                    Effect.tap(range =>
+                      Effect.sync(() => {
+                        if (range) this.#socket.publish(range, demandedRows);
+                      }),
                     ),
-                }),
-                outbox: this.#exposedCommandOutbox,
-                currentIndex: () => this.#materializedIndex(),
+                    Effect.asVoid,
+                  ),
               }),
             ),
           ),

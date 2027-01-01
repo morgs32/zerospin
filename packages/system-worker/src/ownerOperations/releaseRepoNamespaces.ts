@@ -60,8 +60,6 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
   'AGGREGATE_ACTOR_VERSION_REPO',
   (worker, key) =>
     ({
-      setSessionDemand: (...args) =>
-        worker.setAggregateActorSessionDemand(key, ...args),
       wakeActorSchedules: () => worker.wakeAggregateActorSchedules(key),
       getInitializationStatus: () =>
         worker.getAggregateActorInitializationStatus(key),
@@ -73,7 +71,6 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
         worker.getAggregateActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       AggregateActorVersionRepo,
-      | 'setSessionDemand'
       | 'wakeActorSchedules'
       | 'getInitializationStatus'
       | 'getSnapshot'

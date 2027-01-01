@@ -11,15 +11,8 @@ import { getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { actorCommandHistoryDbConfig } from '../actorCommandHistory/actorCommandHistoryDbConfig.js';
 import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js';
 import { actorVersionArchiveDbConfig } from '../actorVersionHistory/actorVersionArchive.js';
-import { aggregateActorChainNameUtils } from '../AggregateActorChain/aggregateActorChainName.js';
-import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
-import { aggregateActorCommandArchiveNameUtils } from '../AggregateActorCommandArchive/aggregateActorCommandArchiveName.js';
-import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive/getAggregateActorCommandArchive.js';
-import { aggregateActorArchiveNameUtils } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
-import { getAggregateActorExposedArchive } from '../AggregateActorExposedArchive/getAggregateActorExposedArchive.js';
 import { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { aggregateChainDbConfig } from '../AggregateChain/aggregateChainDbConfig.js';
 import { aggregateChainNameUtils } from '../AggregateChain/aggregateChainName.js';
@@ -43,8 +36,6 @@ import {
 } from '../ownerOperations/releaseRepoNamespaces.js';
 import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
 import { serviceActorChainNameUtils } from '../ServiceActorChain/serviceActorChainName.js';
-import { getServiceActorCommandArchive } from '../ServiceActorCommandArchive/getServiceActorCommandArchive.js';
-import { serviceActorCommandArchiveNameUtils } from '../ServiceActorCommandArchive/serviceActorCommandArchiveName.js';
 import { getServiceActorExposedArchive } from '../ServiceActorExposedArchive/getServiceActorExposedArchive.js';
 import { serviceActorArchiveNameUtils } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
@@ -146,30 +137,10 @@ export const releaseRepoLayouts = {
 };
 const layouts = {
   ...releaseRepoLayouts,
-  AggregateActorChain: layout({
-    names: aggregateActorChainNameUtils,
-    config: actorChainDbConfig,
-    getRepo: getAggregateActorChain,
-  }),
-  AggregateActorCommandArchive: layout({
-    names: aggregateActorCommandArchiveNameUtils,
-    config: actorCommandHistoryDbConfig,
-    getRepo: getAggregateActorCommandArchive,
-  }),
-  AggregateActorExposedArchive: layout({
-    names: aggregateActorArchiveNameUtils,
-    config: actorVersionArchiveDbConfig,
-    getRepo: getAggregateActorExposedArchive,
-  }),
   ServiceActorChain: layout({
     names: serviceActorChainNameUtils,
     config: actorChainDbConfig,
     getRepo: getServiceActorChain,
-  }),
-  ServiceActorCommandArchive: layout({
-    names: serviceActorCommandArchiveNameUtils,
-    config: actorCommandHistoryDbConfig,
-    getRepo: getServiceActorCommandArchive,
   }),
   ServiceActorExposedArchive: layout({
     names: serviceActorArchiveNameUtils,

@@ -10,8 +10,6 @@ import { eq, gt, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { encodeHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
-import { historySubmission } from '../actorCommandHistory/historySubmission.js';
 import { encodeSettlementColumns } from '../commandOperations/settlementStorage.js';
 
 import { readServiceCommandOccurrence } from './readServiceCommandOccurrence.js';
@@ -162,29 +160,6 @@ export function recordOriginalCommandOutcomeTx(
         set: { lastIndex: through },
       })
       .run();
-    // The root log can compact before private delivery. Freeze the complete row
-    // in this transaction, including an original failure with no operations.
-    if ('actorName' in command && command.origin !== 'initialization') {
-      tx.insert(serviceChainDbConfig.schema.actorCommandOutbox)
-        .values(
-          Schema.encodeSync(
-            serviceChainDbConfig.tables.actorCommandOutbox.codec,
-          )(
-            encodeHistoryOutcomeRow({
-              sourceIndex: command.serviceIndex,
-              identity: Schema.decodeUnknownSync(Schema.JsonObject)(
-                command.claims.identity,
-              ),
-              command: {
-                ...historySubmission(command),
-                serviceIndex: command.serviceIndex,
-                serviceVersion: command.serviceVersion,
-              },
-            }),
-          ),
-        )
-        .run();
-    }
     for (const operation of command.operations) {
       if (operation.operationName === 'command') {
         tx.insert(commandOperationOutbox)
