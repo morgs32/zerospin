@@ -7,6 +7,7 @@ import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSele
 import { ResourceEnvelopeJsonCodec } from '@zerospin/core/models/ResourceEnvelopeJsonCodec';
 import {
   SelectionBindingSchema,
+  selectionStreamKey,
   type ISelectionBinding,
 } from '@zerospin/core/models/selectionBinding';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
@@ -226,17 +227,24 @@ export function reclaimSelectionChanges(tx: ITx, selectionId: number) {
     .run();
 }
 
-type IReadinessCapture = { kv: SyncKvStorage; initializationId: string };
+type IReadinessCapture = {
+  kv: SyncKvStorage;
+  initializationId: string;
+  publisherVersion: number;
+};
 
 function readinessBoundKey(
   binding: ISelectionBinding,
-  initializationId: string,
+  capture: IReadinessCapture,
 ) {
+  // Each family's exact publisher VersionRepo owns its own KV. A different
+  // eligible evaluator can resume this stream under the same initialization ID.
+  const { initializationId, publisherVersion } = capture;
   return (
     'selection-readiness-bound/' +
     JSON.stringify([
       initializationId,
-      ...selectionBindingColumns.map(column => binding[column]),
+      selectionStreamKey(binding, publisherVersion),
     ])
   );
 }
@@ -251,9 +259,7 @@ export function readSelectionReadinessBound(
   binding: ISelectionBinding,
   capture: IReadinessCapture,
 ) {
-  return capture.kv.get<IReadinessBound>(
-    readinessBoundKey(binding, capture.initializationId),
-  );
+  return capture.kv.get<IReadinessBound>(readinessBoundKey(binding, capture));
 }
 
 export const aggregateSelectionBacklogLimit = 64;
@@ -404,7 +410,7 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
       );
     tx.insert(selectionDbConfig.schema.pendingBaselines).values(baseline).run();
   }
-  if (!capture || readSelectionReadinessBound(binding, capture)) return;
+  if (!capture) return;
 
   // Sync KV and SQL share this storage transaction. A lost RPC reply can
   // neither move the captured bound nor create another enrollment baseline.
@@ -427,13 +433,21 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
     )
     .get();
   if (!row) return yield* makeZerospinError('selection-binding-mismatch');
+  const saved = readSelectionReadinessBound(binding, capture);
+  if (saved) {
+    if (saved.subscriberId !== row.subscriberId) {
+      return yield* makeZerospinError('selection-binding-mismatch');
+    }
+    return;
+  }
   const materializedThrough = readSourceIndex(tx);
   const selectedThrough = Math.max(row.enrolledAt, row.tip);
   if (selectedThrough > materializedThrough) {
     return yield* makeZerospinError('selection-predecessor-mismatch');
   }
-  capture.kv.put<IReadinessBound>(
-    readinessBoundKey(binding, capture.initializationId),
-    { materializedThrough, selectedThrough, subscriberId: row.subscriberId },
-  );
+  capture.kv.put<IReadinessBound>(readinessBoundKey(binding, capture), {
+    materializedThrough,
+    selectedThrough,
+    subscriberId: row.subscriberId,
+  });
 });

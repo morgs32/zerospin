@@ -167,10 +167,15 @@ function openPublisher(props: {
           telemetry: { logs: [], spans: [], links: [] },
         };
       },
-      async catchupAggregateSelection(_, subscription) {
+      async catchupAggregateSelection(key, subscription) {
         const { binding } = subscription;
         const selectedThrough = await Effect.runPromise(
-          catchupSelectionReadiness({ kv, binding, subscription }),
+          catchupSelectionReadiness({
+            kv,
+            binding,
+            subscription,
+            publisherVersion: key.aggregateVersion,
+          }),
         );
         await Effect.runPromise(
           queue.catchup(binding, undefined, selectedThrough),

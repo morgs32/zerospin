@@ -616,6 +616,7 @@ export class ServiceVersionRepo
             readSelectionReadinessBound(props.binding, {
               kv: this.ctx.storage.kv,
               initializationId,
+              publisherVersion: this.key.serviceVersion,
             })
             ? this[prepareRepoStartup]()
             : this.activate();
@@ -691,6 +692,7 @@ export class ServiceVersionRepo
               kv: this.ctx.storage.kv,
               subscription: props,
               binding: declared,
+              publisherVersion: this.key.serviceVersion,
             });
             return yield* this.#selectionFanout.catchup(
               declared,

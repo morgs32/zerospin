@@ -85,6 +85,7 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
       readSelectionReadinessBound(binding, {
         kv: storage.kv,
         initializationId,
+        publisherVersion: binding.serviceVersion,
       }),
     );
   // Discard the first successful reply. The publisher already holds both positions.

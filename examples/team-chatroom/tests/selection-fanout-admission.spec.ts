@@ -38,7 +38,11 @@ import {
   aggregateSelectionWhere,
   serviceSelectionWhere,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionBindingColumns.ts';
-import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import {
+  enrollSelectionTx,
+  readSelectionReadinessBound,
+  selectionDbConfig,
+} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import {
@@ -1212,6 +1216,84 @@ function linkedPublisherDeltas(
 
 describe.each(publisherBatchCases)('$name batch recovery', testCase => {
   const { open, publisher, admitSelection, index } = testCase;
+  it.effect('reuses one readiness bound across eligible evaluators', () =>
+    Effect.gen(function* () {
+      const { binding, resource } = yield* open;
+      const { storage, subscriberId, stagePublisherDeltas } =
+        yield* openBatchPublisher({ binding, publisher });
+      const entries = new Map<string, unknown>();
+      const kv: SyncKvStorage = {
+        get<T>(key: string) {
+          return entries.get(key) as T | undefined;
+        },
+        put(key, value) {
+          entries.set(key, value);
+        },
+        delete(key) {
+          return entries.delete(key);
+        },
+        *list() {},
+      };
+      const aggregatePublishes = admitSelection === 'admitAggregateSelection';
+      const streamWhere = aggregatePublishes
+        ? aggregateSelectionWhere
+        : serviceSelectionWhere;
+      const publisherVersion = aggregatePublishes
+        ? binding.aggregateVersion
+        : binding.serviceVersion;
+      const sibling = aggregatePublishes
+        ? { ...binding, serviceVersion: binding.serviceVersion + 1 }
+        : { ...binding, aggregateVersion: binding.aggregateVersion + 1 };
+      const original = { kv, initializationId: 'original', publisherVersion };
+      const fresh = { ...original, initializationId: 'fresh' };
+      yield* enrollSelectionTx(
+        storage.db,
+        binding,
+        publisher,
+        () => 0,
+        streamWhere,
+        original,
+      );
+      yield* stagePublisherDeltas(linkedPublisherDeltas(resource, 1));
+      yield* enrollSelectionTx(
+        storage.db,
+        sibling,
+        publisher,
+        () => 1,
+        streamWhere,
+        original,
+      );
+      expect(readSelectionReadinessBound(sibling, original)).toEqual({
+        materializedThrough: 0,
+        selectedThrough: 0,
+        subscriberId,
+      });
+      yield* enrollSelectionTx(
+        storage.db,
+        sibling,
+        publisher,
+        () => 1,
+        streamWhere,
+        fresh,
+      );
+      expect(readSelectionReadinessBound(sibling, fresh)).toEqual({
+        materializedThrough: 1,
+        selectedThrough: 1,
+        subscriberId,
+      });
+      const independent = { ...binding, aggregateId: 'beacon' };
+      expect(
+        readSelectionReadinessBound(independent, original),
+      ).toBeUndefined();
+      const anotherPublisher = {
+        ...original,
+        publisherVersion: publisherVersion + 1,
+      };
+      expect(
+        readSelectionReadinessBound(sibling, anotherPublisher),
+      ).toBeUndefined();
+    }),
+  );
   it.effect('recovers the committed start when its first reply is lost', () =>
     Effect.gen(function* () {
       const chain = yield* open;
