@@ -23,10 +23,7 @@ const retirement = makeNodeRetirement({
   namespace: makeServiceNodeNamespace,
   journals: serviceJournals,
 });
-const discovery = makeSessionDiscovery(
-  'services',
-  retirement.replaceProducer,
-);
+const discovery = makeSessionDiscovery('services', retirement.replaceProducer);
 export const serviceSessionDiscovery = {
   ...retirement,
   async prepare(
