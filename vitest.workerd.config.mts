@@ -402,6 +402,10 @@ const fixturePlacements: Readonly<
     releases: teamHttpReleases,
     runner: 'system',
   },
+  'invitation-retirement': {
+    releases: teamHttpReleases,
+    runner: 'system',
+  },
   'directory-recovery': {
     releases: [
       ...teamHttpReleases,
