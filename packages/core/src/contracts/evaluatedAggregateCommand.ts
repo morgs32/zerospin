@@ -6,6 +6,7 @@ import { ActorAccessSchema } from '../actor/ActorAccessSchema.ts';
 
 import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
 import {
+  actorSchedulePosition,
   aggregateContinuationPosition,
   EncodedAggregateCommandSchema,
 } from './CommandSchema.ts';
@@ -67,6 +68,7 @@ export const EvaluatedAggregateCommandSchema = Schema.Union([
           )),
     ),
     aggregateContinuationPosition,
+    actorSchedulePosition,
     Schema.makeFilter(
       command =>
         command.origin !== 'continuation' ||

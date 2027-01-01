@@ -312,6 +312,19 @@ const admittedResults = {
   actorAccess: Schema.optionalKey(ActorAccessSchema),
   outcome: Schema.NullOr(CommandOutcomeSchema),
 };
+export const actorSchedulePosition = Schema.makeFilter(
+  (
+    command: ({ aggregateIndex: number } | { serviceIndex: number }) & {
+      schedule?: typeof ActorScheduleSchema.Type;
+    },
+  ) =>
+    command.schedule === undefined ||
+    command.schedule.sourceIndex <
+      ('aggregateIndex' in command
+        ? command.aggregateIndex
+        : command.serviceIndex) ||
+    'A scheduled command must follow the evaluation that scheduled it',
+);
 export const serviceContinuationPosition = Schema.makeFilter(
   (
     command: (
@@ -342,12 +355,13 @@ export const AdmittedServiceOriginalSchema =
         serviceIndex: positiveIndexSchema,
       }),
     ),
-  ).check(serviceContinuationPosition);
+  ).check(serviceContinuationPosition, actorSchedulePosition);
 export const AdmittedServiceCommandSchema = Schema.Union([
   ...AdmittedServiceOriginalSchema.members,
   ...AdmittedServiceSubscriptionCommandSchema.members,
 ]).check(
   serviceContinuationPosition,
+  actorSchedulePosition,
   Schema.makeFilter(
     command =>
       command.origin !== 'subscription' ||
@@ -364,12 +378,13 @@ export const AdmittedAggregateOriginalSchema =
         aggregateIndex: positiveIndexSchema,
       }),
     ),
-  ).check(aggregateContinuationPosition);
+  ).check(aggregateContinuationPosition, actorSchedulePosition);
 export const AdmittedAggregateCommandSchema = Schema.Union([
   ...AdmittedAggregateOriginalSchema.members,
   ...AdmittedAggregateSubscriptionCommandSchema.members,
 ]).check(
   aggregateContinuationPosition,
+  actorSchedulePosition,
   Schema.makeFilter(
     command =>
       command.origin !== 'subscription' ||
@@ -384,11 +399,11 @@ const disposition = {
 export const ServiceChainedCommandSchema =
   AdmittedServiceCommandSchema.mapMembers(
     Tuple.map(Schema.fieldsAssign(disposition)),
-  ).check(serviceContinuationPosition);
+  ).check(serviceContinuationPosition, actorSchedulePosition);
 export const AggregateChainedCommandSchema =
   AdmittedAggregateCommandSchema.mapMembers(
     Tuple.map(Schema.fieldsAssign(disposition)),
-  ).check(aggregateContinuationPosition);
+  ).check(aggregateContinuationPosition, actorSchedulePosition);
 
 /** Nodes supply producer coordinates. Only the Chain can label the admitted origin. */
 export const AggregateNodePushSchema = Schema.Struct(

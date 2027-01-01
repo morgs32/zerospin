@@ -7,6 +7,7 @@ import { ActorAccessSchema } from '../actor/ActorAccessSchema.ts';
 import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
 import {
   EncodedServiceCommandSchema,
+  actorSchedulePosition,
   serviceContinuationPosition,
 } from './CommandSchema.ts';
 import { EncodedOperationSchema } from './encodeOperation.ts';
@@ -67,6 +68,7 @@ export const EvaluatedServiceCommandSchema = Schema.Union([
           )),
     ),
     serviceContinuationPosition,
+    actorSchedulePosition,
     Schema.makeFilter(
       command =>
         command.origin !== 'continuation' ||
