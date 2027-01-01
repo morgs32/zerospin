@@ -10,7 +10,7 @@ import { useSubmissions } from '@zerospin/devtools/useSubmissions';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 
-it('restarts paging after an attachment changes and discards an older in-flight page', async () => {
+it('keeps the cursor through view deliveries and discards an in-flight page when the producer changes', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   const root = createRoot(container);
@@ -20,9 +20,10 @@ it('restarts paging after an attachment changes and discards an older in-flight 
   });
 
   const first = {
-    db: { $client: { subscribeToTableChanges: () => () => {} } },
+    client: { subscribeToTableChanges: () => () => {} },
+    nodeId: 'node_first',
   };
-  const second = { ...first };
+  const second = { ...first, nodeId: 'node_second' };
   let attached = first;
   const oldPage = Promise.withResolvers<readonly ISubmission[]>();
   const subscription = new Set<() => void>();
@@ -53,7 +54,8 @@ it('restarts paging after an attachment changes and discards an older in-flight 
         subscription.delete(listener);
       };
     },
-    getAttachment: () => attached,
+    getClient: () => attached.client,
+    getNodeId: () => attached.nodeId,
     limit: 1,
   };
   function Reader() {
@@ -76,6 +78,12 @@ it('restarts paging after an attachment changes and discards an older in-flight 
     limit: 1,
     beforePushIndex: 100,
   });
+  const readCount = readSubmissions.mock.calls.length;
+  await act(() => {
+    attached = { ...first };
+    for (const notify of subscription) notify();
+  });
+  expect(readSubmissions).toHaveBeenCalledTimes(readCount);
   await act(() => {
     attached = second;
     for (const notify of subscription) notify();
@@ -96,9 +104,7 @@ it('loads once when an inline attachment getter retains its attachment', async (
     vi.unstubAllGlobals();
   });
 
-  const attachment = {
-    db: { $client: { subscribeToTableChanges: () => () => {} } },
-  };
+  const client = { subscribeToTableChanges: () => () => {} };
   const subscribe = () => () => {};
   const laterRead = Promise.withResolvers<readonly ISubmission[]>();
   const readSubmissions = vi
@@ -110,7 +116,8 @@ it('loads once when an inline attachment getter retains its attachment', async (
     useSubmissions({
       readSubmissions,
       subscribe,
-      getAttachment: () => attachment,
+      getClient: () => client,
+      getNodeId: () => 'node_first',
     });
     return null;
   }

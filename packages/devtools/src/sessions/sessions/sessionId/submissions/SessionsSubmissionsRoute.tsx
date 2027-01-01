@@ -34,7 +34,8 @@ function Submissions(props: {
     useSubmissions({
       readSubmissions: session.readSubmissions!,
       subscribe: session.subscribe,
-      getAttachment: session.getInitialized,
+      getClient: () => session.getCommandDb()?.$client ?? null,
+      getNodeId: () => session.getNodeState()?.nodeId ?? null,
     });
   return (
     <section
