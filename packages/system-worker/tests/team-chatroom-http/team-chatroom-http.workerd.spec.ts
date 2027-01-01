@@ -1640,4 +1640,46 @@ it('finishes an admitted invitation refresh after Users closes application admis
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
   });
+  const commands = [];
+  let afterIndex = serviceIndex - 1;
+  while (true) {
+    const history = (await chain.readReplayPage({ afterIndex })).result;
+    if (history._tag !== 'Success') expect.fail(history.failure.code);
+    const { rows, lastIndex } = history.success;
+    commands.push(...rows.filter(command => command.origin !== 'subscription'));
+    const last = rows.at(-1);
+    if (!last || last.serviceIndex === lastIndex) break;
+    afterIndex = last.serviceIndex;
+  }
+  expect(commands).toMatchObject([
+    {
+      id: admitted.success.id,
+      commandName: 'refreshInvitations',
+      serviceIndex,
+      origin: 'direct',
+    },
+    {
+      commandName: 'applyVerifiedEmails',
+      sourceIndex: serviceIndex,
+      origin: 'continuation',
+    },
+  ]);
+  const continuation = commands[1];
+  if (!continuation) expect.fail('Missing continuation command');
+  expect(
+    (
+      await owner.readEvaluatedCommand({
+        serviceIndex: continuation.serviceIndex,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      id: continuation.id,
+      commandName: 'applyVerifiedEmails',
+      sourceIndex: serviceIndex,
+      origin: 'continuation',
+      outcome: { _tag: 'Success' },
+    },
+  });
 }, 20_000);
