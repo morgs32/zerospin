@@ -48,6 +48,7 @@ import { exposed } from './selection/exposedProfileV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { invitationTeamV2 } from './selection/invitationTeamV2.ts';
 import { invitationTeamV3 } from './selection/invitationTeamV3.ts';
+import { makeSelectionKv } from './selection/makeSelectionKv.ts';
 import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { organization } from './selection/organizationV1.ts';
@@ -113,24 +114,7 @@ function openPublisher(props: {
       }),
     );
     const { recoveryRegistry } = yield* openSelectionAlarms;
-    const entries = new Map<string, string>();
-    const kv: SyncKvStorage = {
-      get(key) {
-        const encoded = entries.get(key);
-        return encoded === undefined ? undefined : JSON.parse(encoded);
-      },
-      put(key, value) {
-        entries.set(key, JSON.stringify(value));
-      },
-      delete: key => entries.delete(key),
-      *list<T>({ prefix = '' }: SyncKvListOptions = {}): Generator<
-        [string, T]
-      > {
-        for (const [key, value] of entries) {
-          if (key.startsWith(prefix)) yield [key, JSON.parse(value)];
-        }
-      },
-    };
+    const kv = makeSelectionKv();
     const baselines: {
       binding: ISelectionBinding;
       inputs: readonly ISelectionInput[];

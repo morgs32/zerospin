@@ -67,6 +67,7 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { exposed as profile } from './selection/exposedProfileV1.ts';
+import { makeSelectionKv } from './selection/makeSelectionKv.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { organization } from './selection/organizationV1.ts';
@@ -1218,29 +1219,16 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
   const { open, publisher, admitSelection, index } = testCase;
   it.effect('reuses one readiness bound across eligible evaluators', () =>
     Effect.gen(function* () {
-      const { binding, resource, admitBatch, assignments } = yield* open;
+      const {
+        binding,
+        resource,
+        admitBatch,
+        assignments,
+        history: admittedCommands,
+      } = yield* open;
       const { storage, subscriberId, stagePublisherDeltas } =
         yield* openBatchPublisher({ binding, publisher });
-      const entries = new Map<string, string>();
-      const kv: SyncKvStorage = {
-        get<T>(key: string): T | undefined {
-          const encoded = entries.get(key);
-          return encoded === undefined ? undefined : JSON.parse(encoded);
-        },
-        put(key, value) {
-          entries.set(key, JSON.stringify(value));
-        },
-        delete(key) {
-          return entries.delete(key);
-        },
-        *list<T>({ prefix = '' }: SyncKvListOptions = {}): Generator<
-          [string, T]
-        > {
-          for (const [key, value] of entries) {
-            if (key.startsWith(prefix)) yield [key, JSON.parse(value)];
-          }
-        },
-      };
+      const kv = makeSelectionKv();
       const aggregatePublishes = admitSelection === 'admitAggregateSelection';
       const streamWhere = aggregatePublishes
         ? aggregateSelectionWhere
@@ -1325,9 +1313,13 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         .from(retiredSelectionEvaluators)
         .all();
       const end = assignments().at(-1);
+      expect(admittedCommands().at(-1)).toMatchObject({
+        commandName: 'endSubscription',
+        id: end?.id,
+      });
       expect(closed).toMatchObject([{ subscriberId, endCommandId: end?.id }]);
       expect(storage.db.select().from(pendingBaselines).all()).toEqual([]);
-      const savedEntries = [...entries];
+      const savedEntries = [...kv.list()];
       const stale = yield* Effect.exit(
         enrollSelectionTx(
           storage.db,
@@ -1346,7 +1338,7 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         storage.db.select().from(retiredSelectionEvaluators).all(),
       ).toEqual(tombstones);
       expect(storage.db.select().from(pendingBaselines).all()).toEqual([]);
-      expect([...entries]).toEqual(savedEntries);
+      expect([...kv.list()]).toEqual(savedEntries);
       expect(queue.due()).toEqual([]);
 
       const successor = { ...original, initializationId: 'successor' };
