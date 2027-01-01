@@ -83,6 +83,7 @@ export const admitAggregateAgentCommandTx = makeTx(
     }
     if (
       retained.origin !== 'scheduled' ||
+      !('agentName' in retained) ||
       retained.agentVersion !== agentVersion ||
       retained.agentName !== command.agentName ||
       retained.pushIndex !== pushIndex ||

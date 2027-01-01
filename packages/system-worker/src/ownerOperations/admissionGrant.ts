@@ -22,7 +22,7 @@ export function matchesAgentInvocation(
   command: IAdmission,
   resource: IAgentResource | undefined,
 ) {
-  if (command.origin === 'scheduled') {
+  if (command.origin === 'scheduled' && 'agentName' in command) {
     return resource !== undefined && !('claims' in command);
   }
   return resource === undefined;
@@ -82,7 +82,16 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
       }
     } else if (command.origin === 'direct' || command.origin === 'operation') {
       grant = release.trustedContracts[command.commandName];
-    } else if (command.origin === 'scheduled') {
+    } else if (command.origin === 'scheduled' && 'schedule' in command) {
+      const { actorName, actorVersion } = command.schedule;
+      if (owner.scheduleDispatchers?.[actorName] !== version) {
+        return yield* makeZerospinError('actor-schedule-dispatcher-inactive');
+      }
+      if (release.actors[actorName] === actorVersion) {
+        const actor = owner.actorVersions[actorName]?.[actorVersion];
+        grant = actor?.scheduledContracts?.[command.commandName];
+      }
+    } else if (command.origin === 'scheduled' && 'agentName' in command) {
       const agent =
         owner.agentVersions[command.agentName]?.[command.agentVersion];
       const installed = aggregate

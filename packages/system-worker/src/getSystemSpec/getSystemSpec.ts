@@ -51,6 +51,19 @@ export function findExecutableOwnerSpec(props: IExecutableOwner) {
   );
 }
 
+/** Dispatch authority follows the current catalog, including when an old release remains listed. */
+export const getCurrentAcceptedSystemSpec = Effect.fn(
+  'getCurrentAcceptedSystemSpec',
+)(function* () {
+  const spec = yield* readCatalogSystemSpec(() =>
+    env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(),
+  );
+  if (spec === null) {
+    return yield* makeZerospinError('system-spec-not-accepted');
+  }
+  return spec;
+});
+
 export const getAcceptedAgentSpec = Effect.fn('getAcceptedAgentSpec')(
   function* (selection: IAgentCatalogSelection) {
     const spec = yield* readCatalogSystemSpec(() =>

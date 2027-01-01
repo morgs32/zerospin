@@ -112,9 +112,8 @@ export const finalizeCommand = Effect.fn(
     });
   }
 
-  // 3 — The declaration identifies the program. Only the admitted child
-  // proves which operation supplied its frozen input.
-  if (command.origin === 'continuation') {
+  // 3 — The Chain retains the frozen input and authority of an internal producer.
+  if (command.origin === 'continuation' || 'schedule' in command) {
     const chain = yield* (yield* AggregateChains).getRepo({ key });
     const admitted = yield* Effect.promise(() =>
       chain.getAggregateCommand({ aggregateIndex: command.aggregateIndex }),

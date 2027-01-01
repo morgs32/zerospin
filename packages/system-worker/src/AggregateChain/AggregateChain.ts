@@ -2,6 +2,7 @@ import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessi
 import {
   AgentAggregateSubmissionSchema,
   AggregateInitializationInputSchema,
+  ScheduledActorAggregateAdmissionSchema,
   DirectAggregateCommandSchema,
   RecordedAggregateInputSchema,
   type AggregateNodePushSchema,
@@ -23,10 +24,12 @@ import { asc, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
 import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
+import { readScheduledActorAdmission } from '../actorSchedule/scheduledActorAdmissions.js';
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
   AgentNodeVersionSchema,
@@ -63,6 +66,7 @@ import {
 import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
 import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
+import { getCurrentAcceptedSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
   makeFanoutQueue,
   type IFanoutQueue,
@@ -122,6 +126,7 @@ import {
 import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggregateNode.js';
 import { validateAggregateSubmission } from './admitFromAggregateNode/validateAggregateSubmission.js';
 import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.js';
+import { admitScheduledAggregateCommandTx } from './admitScheduledAggregateCommandTx.js';
 import {
   admitServiceSelectionBatch,
   requireServiceSelection,
@@ -162,6 +167,7 @@ export class AggregateChain
   implements IFanoutRepo<'replayCommandsFanout', IAggregateVersionRepo>
 {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+  readonly #scheduledAdmission = Semaphore.makeUnsafe(1);
   readonly #releaseWork = makeChainReleaseWork({
     repoType: 'AggregateChain',
     repoName: this.name,
@@ -1439,6 +1445,7 @@ export class AggregateChain
           readPage: page => this.#readReplayPage(page),
           matches: row =>
             row.origin === 'scheduled' &&
+            'agentName' in row &&
             row.agentName === command.agentName &&
             row.agentVersion === command.agentVersion &&
             row.pushIndex === submission.pushIndex,
@@ -1464,6 +1471,50 @@ export class AggregateChain
     return runWorkerPromise(
       this.#admitDirectCommand(props.command).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  async admitScheduledAggregateCommand(
+    input: typeof ScheduledActorAggregateAdmissionSchema.Type,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const command = yield* Schema.decodeUnknownEffect(
+          ScheduledActorAggregateAdmissionSchema,
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'system-command-input-invalid',
+            prefix: 'Invalid scheduled Actor command',
+          }),
+        );
+        if (!this.#isThisAggregate(command)) {
+          return yield* makeZerospinError('aggregate-command-scope-mismatch');
+        }
+        yield* Effect.promise(this.activate);
+        const admitted = yield* readScheduledActorAdmission(
+          this.db,
+          command,
+          command.aggregateVersion,
+        );
+        if (admitted)
+          return { id: admitted.id, aggregateIndex: admitted.ownerIndex };
+
+        yield* this.#validateFreshCommand(command);
+        // Keep the catalog check and append in the same admission gate so a
+        // successor cannot append before an in-flight predecessor releases it.
+        return yield* Effect.gen({ self: this }, function* () {
+          const registered = yield* getCurrentAcceptedSystemSpec();
+          return yield* admitScheduledAggregateCommandTx(
+            this.db,
+            command,
+            registered,
+          );
+        }).pipe(this.repoAlarms.commitWithRecovery);
+      }).pipe(
+        Effect.scoped,
+        this.#scheduledAdmission.withPermits(1),
+        makeWorkerRpcEnvelope,
       ),
     );
   }
