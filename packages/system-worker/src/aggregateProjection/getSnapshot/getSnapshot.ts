@@ -90,7 +90,9 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     const { materializationHead } = aggregateProjectionDbConfig.schema;
     const { checkpoint, resources } = yield* readSelectedResourcesAndCheckpoint(
       Effect.sync(() => {
-        if ('readOwnerHead' in props) return props.readOwnerHead(db);
+        if ('readOwnerHead' in props) {
+          return { ...props.readOwnerHead(db), selectionDenied: false };
+        }
         const head = db
           .select()
           .from(materializationHead)
@@ -100,9 +102,10 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
           aggregateIndex: head?.aggregateIndex ?? 0,
           dispositionChainHash:
             head?.dispositionChainHash ?? genesisDispositionChainHash(),
+          selectionDenied: head?.selectionDenied ?? false,
         };
       }),
-      () => readResources(db),
+      head => (head.selectionDenied ? Effect.succeed([]) : readResources(db)),
     );
 
     // 3 — A stateless read has no Actor history or Node prefix to recover.
@@ -157,7 +160,8 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       aggregateId: key.aggregateId,
       aggregateName: key.aggregateName,
       aggregateVersion: key.aggregateVersion,
-      ...checkpoint,
+      aggregateIndex: checkpoint.aggregateIndex,
+      dispositionChainHash: checkpoint.dispositionChainHash,
       resources,
       sessionName: requested.sessionName,
       actorName: requested.actorName,

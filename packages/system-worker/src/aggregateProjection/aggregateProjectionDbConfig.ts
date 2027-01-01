@@ -12,6 +12,7 @@ const materializationHead = makeTable({
     singletonId: primitives.integer({ primaryKey: true }),
     aggregateIndex: primitives.integer(),
     dispositionChainHash: primitives.text(),
+    selectionDenied: primitives.boolean({ defaultValue: false }),
   },
 });
 

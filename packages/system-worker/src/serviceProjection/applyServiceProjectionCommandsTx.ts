@@ -39,7 +39,9 @@ export function applyServiceProjectionCommandsTx<E, R>(
     rows: readonly IEvaluatedServiceCommand[];
     serviceRelease: IAnyServiceRelease;
     key: { serviceName: string; serviceVersion: number };
-    observe?: (command: IEvaluatedServiceCommand) => Effect.Effect<void, E, R>;
+    observe?: (
+      command: IEvaluatedServiceCommand,
+    ) => Effect.Effect<boolean, E, R>;
     readResources: () => Effect.Effect<IEncodedResourceShape[], E, R>;
     publish: (
       output: IServiceSelectedPublication,
@@ -83,7 +85,7 @@ export function applyServiceProjectionCommandsTx<E, R>(
     }
     let dispositionChainHash =
       head?.dispositionChainHash ?? genesisDispositionChainHash();
-    let graph = yield* readResources();
+    let graph = head?.selectionDenied ? [] : yield* readResources();
     tx.run(sql.raw('PRAGMA defer_foreign_keys = ON;'));
 
     // 2 — Preparation preserves model order while leaving outgoing work to the owner.
@@ -119,10 +121,11 @@ export function applyServiceProjectionCommandsTx<E, R>(
         });
       }
 
-      if (props.observe) yield* props.observe(command);
+      const authorized = props.observe ? yield* props.observe(command) : true;
 
-      // 3 — A changed relation can expose untouched rows. Compare the full selection.
-      const nextGraph = yield* readResources();
+      // 3 — Denial clears the selection while keeping all materialized rows.
+      // Regrant compares the full selection against the empty graph.
+      const nextGraph = authorized ? yield* readResources() : [];
       const identities = new Set(
         nextGraph.map(resource => `${resource.modelName}\0${resource.id}`),
       );
@@ -149,12 +152,14 @@ export function applyServiceProjectionCommandsTx<E, R>(
           singletonId: 1,
           serviceIndex: input.serviceIndex,
           dispositionChainHash: nextHash,
+          selectionDenied: !authorized,
         })
         .onConflictDoUpdate({
           target: materializationHead.singletonId,
           set: {
             serviceIndex: input.serviceIndex,
             dispositionChainHash: nextHash,
+            selectionDenied: !authorized,
           },
         })
         .run();

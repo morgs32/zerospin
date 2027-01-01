@@ -11,14 +11,16 @@ export function readSelectedResourcesAndCheckpoint<
   R,
 >(
   readCheckpoint: Effect.Effect<Checkpoint, CE, CR>,
-  readResources: () => Effect.Effect<readonly Resource[], E, R>,
+  readResources: (
+    checkpoint: Checkpoint,
+  ) => Effect.Effect<readonly Resource[], E, R>,
 ) {
   return Effect.gen(function* () {
     const context = yield* Effect.context<CR | R>();
     return yield* runSynchronousExit(
       Effect.gen(function* () {
         const checkpoint = yield* readCheckpoint;
-        const resources = yield* readResources();
+        const resources = yield* readResources(checkpoint);
         return { checkpoint, resources };
       }),
       Effect.runSyncExitWith(context),

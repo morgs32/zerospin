@@ -21,6 +21,8 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { beforeEach, expect, vi } from 'vitest';
 
+// oxlint-disable-next-line eslint/no-restricted-imports -- Inspect the selected publications offered to Service sockets.
+import { getServiceActorChain } from '../../../../packages/system-worker/src/ServiceActorChain/getServiceActorChain.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the normal native Service Session admission.
 import { ServiceApi } from '../../../../packages/system-worker/src/ServiceApi/ServiceApi.ts';
 import { testIn } from '../../../../packages/system-worker/tests/workerdProject.ts';
@@ -382,6 +384,48 @@ testIn('shopping-owner-wide-activation-service')(
       releaseWestWithdrawal.resolve();
     }
     expect(await activity()).toMatchObject([{ position: 2 }]);
+    const westKey = { ...actorKey, identity: { userId, region: 'west' } };
+    const westHistory = Effect.runSync(getServiceActorChain({ key: westKey }));
+    await expect
+      .poll(
+        () =>
+          westHistory.readExposedCommands({
+            sourceKey: westKey,
+            afterIndex: 0,
+            throughIndex: 3,
+            limit: 3,
+          }),
+        { timeout: 8000 },
+      )
+      .toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: [
+            { serviceIndex: 1, delta: { upserted: [], deleted: [] } },
+            {
+              serviceIndex: 2,
+              delta: {
+                upserted: expect.arrayContaining([
+                  expect.objectContaining({
+                    modelName: 'catalogActivity',
+                    position: 2,
+                  }),
+                ]),
+              },
+            },
+            {
+              serviceIndex: 3,
+              delta: {
+                upserted: [],
+                deleted: expect.arrayContaining([
+                  expect.objectContaining({ modelName: 'catalogActivity' }),
+                ]),
+              },
+            },
+          ],
+        },
+      });
+
     await expect
       .poll(
         () =>
@@ -577,6 +621,40 @@ testIn('shopping-owner-wide-activation-service')(
           expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
             'Success',
           );
+          const eastKey = { ...actorKey, identity: { userId, region: 'east' } };
+          const eastHistory = Effect.runSync(
+            getServiceActorChain({ key: eastKey }),
+          );
+          await expect
+            .poll(
+              () =>
+                eastHistory.readExposedCommands({
+                  sourceKey: eastKey,
+                  afterIndex: 4,
+                  throughIndex: 6,
+                  limit: 2,
+                }),
+              { timeout: 8000 },
+            )
+            .toMatchObject({
+              result: {
+                _tag: 'Success',
+                success: [
+                  { serviceIndex: 5, delta: { upserted: [], deleted: [] } },
+                  {
+                    serviceIndex: 6,
+                    delta: {
+                      upserted: expect.arrayContaining([
+                        expect.objectContaining({
+                          modelName: 'catalogActivity',
+                          position: 1,
+                        }),
+                      ]),
+                    },
+                  },
+                ],
+              },
+            });
         }
       }
       await expect

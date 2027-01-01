@@ -29,7 +29,9 @@ export function runEvaluatedCommandHook(
 ) {
   const { actor, release, command, tx, identity: portableIdentity } = props;
   const hook = actor.onEvaluatedCommand;
-  if (!hook) return Effect.succeed(false);
+  if (!hook) {
+    return Effect.succeed({ _tag: 'Authorized' as const, changed: false });
+  }
   const program = Effect.gen(function* () {
     const shape =
       actor.ownerWide?.identityShape ?? actor.authentication?.identity;
@@ -40,7 +42,7 @@ export function runEvaluatedCommandHook(
     const result = actor.ownerWide
       ? { _tag: 'Authorized' as const, access: {} }
       : yield* authorizeActorAtEvaluation({ ...props, db: tx, identity });
-    if (result._tag === 'ActorAccessDenied') return false;
+    if (result._tag === 'ActorAccessDenied') return result;
 
     const { models: _ownerModels, ...sources } = resolveModels(release);
     const recorded: IContractOutput[] = [];
@@ -72,7 +74,7 @@ export function runEvaluatedCommandHook(
         appliedAt: command.outcome.finalizedAt,
       });
     }
-    return recorded.length > 0;
+    return { _tag: 'Authorized' as const, changed: recorded.length > 0 };
   });
   return withCommandEvaluationClock(program, command.outcome.finalizedAt);
 }

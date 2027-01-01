@@ -39,7 +39,7 @@ export const applyEvaluatedCommandsTx = makeTx(
         actor,
         command,
         identity: key.identity,
-      }).pipe(Effect.asVoid),
+      }).pipe(Effect.map(result => result._tag === 'Authorized')),
     readResources: () =>
       readServiceResources(tx, serviceRelease, actor, key.identity),
     publish: (output, command) =>

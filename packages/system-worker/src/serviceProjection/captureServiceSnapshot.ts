@@ -85,22 +85,27 @@ export const captureServiceSnapshot = Effect.fn(
   // 2 — Filter to admitted models inside the same read as the head.
   const captured = yield* makeTx('ServiceProjection.captureSnapshotTx')(
     function* (tx: ITx) {
-      const resources = (yield* readServiceResources(
-        tx,
-        admitted.serviceRelease,
-        admitted.actor,
-        key.identity,
-      )).filter(resource =>
-        Object.hasOwn(admitted.serviceSessionLock.models, resource.modelName),
-      );
-      if ('readOwnerHead' in props)
-        return { ...props.readOwnerHead(tx), resources };
+      const ownerHead =
+        'readOwnerHead' in props ? props.readOwnerHead(tx) : undefined;
       const table = serviceProjectionDbConfig.schema.materializationHead;
-      const state = tx
-        .select()
-        .from(table)
-        .where(eq(table.singletonId, 1))
-        .get();
+      const state =
+        ownerHead === undefined
+          ? tx.select().from(table).where(eq(table.singletonId, 1)).get()
+          : undefined;
+      const resources = state?.selectionDenied
+        ? []
+        : (yield* readServiceResources(
+            tx,
+            admitted.serviceRelease,
+            admitted.actor,
+            key.identity,
+          )).filter(resource =>
+            Object.hasOwn(
+              admitted.serviceSessionLock.models,
+              resource.modelName,
+            ),
+          );
+      if (ownerHead !== undefined) return { ...ownerHead, resources };
       const materializationHead = {
         serviceIndex: state?.serviceIndex ?? 0,
         dispositionChainHash:

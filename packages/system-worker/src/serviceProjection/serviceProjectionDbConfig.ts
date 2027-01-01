@@ -17,6 +17,7 @@ export const serviceProjectionDbConfig = makeDbConfig({
         singletonId: primitives.integer({ primaryKey: true }),
         serviceIndex: primitives.integer(),
         dispositionChainHash: primitives.text(),
+        selectionDenied: primitives.boolean({ defaultValue: false }),
       },
     }),
     exposedCommandOutbox: makeTable({
