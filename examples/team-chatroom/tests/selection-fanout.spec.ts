@@ -1052,6 +1052,18 @@ describe('Whole Actor selection delivery', () => {
       mismatch,
     ],
     [
+      'a batch whose first Service position reuses committed progress',
+      40,
+      [{ ...first, destinationIndex: baseline.destinationIndex }, second],
+      mismatch,
+    ],
+    [
+      'a batch whose first command ID reuses the admitted start',
+      40,
+      [{ ...first, id: baseline.id }, second],
+      mismatch,
+    ],
+    [
       'a delta after progress changed in flight',
       40,
       [first, second],
@@ -1075,7 +1087,15 @@ describe('Whole Actor selection delivery', () => {
           db.update(selections).set({ tip: 44 }).run();
           const before = db
             .update(subscriptions)
-            .set({ enrolledAt: 40, acknowledgedIndex })
+            .set({
+              enrolledAt: 40,
+              acknowledgedIndex,
+              destinationIndex:
+                acknowledgedIndex === null ? 0 : baseline.destinationIndex,
+              acknowledgedCommandId:
+                acknowledgedIndex === null ? null : baseline.id,
+              startCommandId: acknowledgedIndex === null ? null : baseline.id,
+            })
             .returning()
             .get()!;
           for (const sourceIndex of [42, 44]) {
