@@ -4,7 +4,6 @@
   "implicitDependencies": ["@zerospin/core"],
   "targets": {
     "lib": {
-      "inputs": ["default", "^default", "{projectRoot}/tsconfig.json"],
       "outputs": ["{projectRoot}/dist"]
     },
     "watch": {

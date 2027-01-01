@@ -4,7 +4,6 @@
   "tags": ["npm:public"],
   "targets": {
     "lib": {
-      "inputs": ["default", "^default", "{projectRoot}/tsconfig.json"],
       "outputs": ["{projectRoot}/dist"]
     }
   }

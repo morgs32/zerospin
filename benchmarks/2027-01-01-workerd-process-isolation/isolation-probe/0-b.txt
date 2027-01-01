@@ -1,0 +1,24 @@
+
+ RUN  v5.0.5 <experiment checkout>
+
+probe-workerd-pid 93143
+probe-workerd-pid 93144
+workerd-start ["b"]
+workerd-start ["a"]
+ ✓ |b| .workerd-isolation-probe/b.spec.ts > keeps file state isolated across a Workerd process boundary 26ms
+probe-file-end b passed
+probe-workerd-exit 93143 null SIGKILL
+probe-project-released b
+stdout | .workerd-isolation-probe/a.spec.ts > keeps file state isolated across a Workerd process boundary
+probe-outstanding-survived false
+
+ ✓ |a| .workerd-isolation-probe/a.spec.ts > keeps file state isolated across a Workerd process boundary 657ms
+probe-file-end a passed
+
+ Test Files  2 passed (2)
+      Tests  2 passed (2)
+   Start at  07:27:55
+   Duration  1.08s (tests 86%, transform 9%, worker 3%, import 2%)
+
+probe-workerd-exit 93144 null SIGKILL
+probe-project-released a

@@ -1,0 +1,13 @@
+pair,arm,run,attempt,conclusion,wall_s,runner_s,last_job,url
+1,control,53147675325,1,success,287,2071,Vitest · Examples and remaining packages,https://github.com/morgs32/zerospin/actions/runs/53147675325/attempts/1
+1,split,53147699495,1,success,247,2163,Browser 1/3,https://github.com/morgs32/zerospin/actions/runs/53147699495/attempts/1
+2,control,53147771799,1,success,369,2143,Vitest · Examples and remaining packages,https://github.com/morgs32/zerospin/actions/runs/53147771799/attempts/1
+2,split,53147746868,1,failure,228,2080,Vitest · System Worker · Aggregate,https://github.com/morgs32/zerospin/actions/runs/53147746868/attempts/1
+2,split,53147746868,2,success,722,203,Browser 1/3,https://github.com/morgs32/zerospin/actions/runs/53147746868/attempts/2
+3,control,53147817923,1,success,481,2211,Vitest · Examples and remaining packages,https://github.com/morgs32/zerospin/actions/runs/53147817923/attempts/1
+3,split,53147844811,1,success,486,2157,Vitest · Examples and remaining packages,https://github.com/morgs32/zerospin/actions/runs/53147844811/attempts/1
+4,control,53147915556,1,failure,444,2024,Vitest · Examples and remaining packages,https://github.com/morgs32/zerospin/actions/runs/53147915556/attempts/1
+4,control,53147915556,2,success,669,211,Browser 3/3,https://github.com/morgs32/zerospin/actions/runs/53147915556/attempts/2
+4,split,53147891403,1,success,558,2220,Vitest · Examples and remaining packages,https://github.com/morgs32/zerospin/actions/runs/53147891403/attempts/1
+5,control,53147962262,1,success,571,2061,Vitest · Examples and remaining packages,https://github.com/morgs32/zerospin/actions/runs/53147962262/attempts/1
+5,split,53147986845,1,success,545,2041,Vitest · Examples and remaining packages,https://github.com/morgs32/zerospin/actions/runs/53147986845/attempts/1
