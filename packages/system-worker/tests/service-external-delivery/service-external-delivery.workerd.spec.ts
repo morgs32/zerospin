@@ -862,6 +862,7 @@ it('recovers the durable phase and resends the exact continuation after a lost a
   const repo = await getRepo();
   const control = getRepoControl();
   const reservationId = 'rsv_repeat_write';
+  await env.PINNED_PROVIDER.put('control/' + reservationId, 'idempotent');
   const rows = () => getRepoRows(repo, 'externalInvocations');
 
   // 1. Wait for each trigger before inspecting the rolled-back state.
@@ -912,6 +913,11 @@ it('recovers the durable phase and resends the exact continuation after a lost a
   });
   expect(await control.readInvocationAlarm()).not.toBeNull();
   expect(await control.getActivationId()).toBe(activationId);
+  const effectKey = 'reservation/' + reservationId;
+  const firstEffect = await env.PINNED_PROVIDER.head(effectKey);
+  expect(firstEffect?.customMetadata?.attempt).toEqual(
+    expect.stringMatching(/^provider\/rsv_repeat_write\/1\//),
+  );
   await control.setInvocationFault('submission');
   await control.runInvocationAlarm();
   await expect
@@ -941,11 +947,10 @@ it('recovers the durable phase and resends the exact continuation after a lost a
     expect(key).toMatch(/^provider\/rsv_repeat_write\/1\//);
     expect(await (await env.PINNED_PROVIDER.get(key))?.json()).toEqual(payload);
   }
-  expect(
-    await (
-      await env.PINNED_PROVIDER.get('reservation/rsv_repeat_write')
-    )?.json(),
-  ).toEqual(payload);
+  const effect = await env.PINNED_PROVIDER.get(effectKey);
+  expect(effect?.customMetadata).toEqual(firstEffect?.customMetadata);
+  expect(calls).toContain(firstEffect?.customMetadata?.attempt);
+  expect(await effect?.json()).toEqual(payload);
 
   // 2. Keep the exact submission when ServiceChain is unavailable.
   const admit = ServiceChain.prototype.admitExternalContinuation;

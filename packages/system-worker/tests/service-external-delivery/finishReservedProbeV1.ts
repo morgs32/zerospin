@@ -2,7 +2,8 @@ import { defineServiceContract } from '@zerospin/core/contracts/defineServiceCon
 import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 import * as Effect from 'effect/Effect';
 
-import { ExternalProbe } from './externalProbeControls.ts';
+import { ExternalProbe } from '../../../../tests/support/controlledExternalProbe.ts';
+
 import { probeReservedUserDefinitionV1 } from './probeReservedUserDefinitionV1.ts';
 import { reservationSettlementV1 } from './reservationSettlementV1.ts';
 

@@ -5,7 +5,8 @@ import * as Effect from 'effect/Effect';
 import {
   ExternalProbe,
   requestExternalProbe,
-} from './externalProbeControls.ts';
+} from '../../../../tests/support/controlledExternalProbe.ts';
+
 import { failingProbeDefinition } from './failingProbeDefinitionV1.ts';
 import { finishFailingProbeV1 } from './finishFailingProbeV1.ts';
 

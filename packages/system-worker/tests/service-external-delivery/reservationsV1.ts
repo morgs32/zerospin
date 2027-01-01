@@ -2,6 +2,7 @@ import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 
+import { externalProbeLayer } from '../../../../tests/support/controlledExternalProbe.ts';
 import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
 import { recordReservationWorkDefinitionV1 } from '../declarations/contracts/recordReservationWorkDefinitionV1.ts';
@@ -12,7 +13,6 @@ import { reservationService } from '../declarations/services/reservationService.
 
 import { dispatchReservationProbeExtensionV1 } from './dispatchReservationProbeExtensionV1.ts';
 import { dispatchReservationProbeV1 } from './dispatchReservationProbeV1.ts';
-import { externalProbeLayer } from './externalProbeControls.ts';
 import { failingProbeDefinition } from './failingProbeDefinitionV1.ts';
 import { failingProbeV1 } from './failingProbeV1.ts';
 import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';

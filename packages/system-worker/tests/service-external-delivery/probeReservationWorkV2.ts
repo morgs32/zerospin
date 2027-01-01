@@ -3,11 +3,12 @@ import type { IInferCommandPayload } from '@zerospin/core/models/types';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { completePinnedProbeV1 } from './completePinnedProbeV1.ts';
 import {
   ExternalProbe,
   requestExternalProbe,
-} from './externalProbeControls.ts';
+} from '../../../../tests/support/controlledExternalProbe.ts';
+
+import { completePinnedProbeV1 } from './completePinnedProbeV1.ts';
 import { probeReservationWorkDefinitionV2 } from './probeReservationWorkDefinitionV2.ts';
 
 export const probeReservationWorkV2 = makeExternalContract({
