@@ -1030,34 +1030,18 @@ it('withholds a retained Users Session during a post-grant Team update', async (
     dispositionChainHash: checkpoint.success.dispositionChainHash,
   });
 
-  const connectSocket = async () => {
-    const { result } = await session.createWebSocketTicket({
-      args: [{ serviceVersion: 2 }],
-      traceContext: null,
-    });
-    assert(
-      result._tag === 'Success',
-      result._tag === 'Failure' ? result.failure.code : undefined,
-    );
-    const response = await catalog().fetch(
-      new Request(
-        `https://system/ws-service-session-commands?ticket=${result.success.ticket}`,
-        { headers: { Upgrade: 'websocket' } },
-      ),
-    );
-    expect(response.status).toBe(101);
-    const observed = observeSessionSocket(
-      response,
-      Schema.decodeUnknownSync(
-        Schema.fromJsonString(ServiceSocketServerMessageSchema),
-        {
-          onExcessProperty: 'error',
-        },
-      ),
-    );
-    await expect.poll(() => observed.frames.at(-1)?.type).toBe('ready');
-    return observed;
+  const ticketRequest = {
+    args: [{ serviceVersion: 2 }] as [{ serviceVersion: number }],
+    traceContext: null,
   };
+  const upgradeRequest = (ticket: string) =>
+    new Request(`https://system/ws-service-session-commands?ticket=${ticket}`, {
+      headers: { Upgrade: 'websocket' },
+    });
+  const decodeFrame = Schema.decodeUnknownSync(
+    Schema.fromJsonString(ServiceSocketServerMessageSchema),
+    { onExcessProperty: 'error' },
+  );
 
   const browserPage = {
     args: [{ serviceVersion: 2, afterServiceIndex: 4 }] as [
@@ -1072,7 +1056,18 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   );
   expect(initialPage.success.serviceIndex).toBe(4);
 
-  const retainedSocket = await connectSocket();
+  const { result: retainedTicket } =
+    await session.createWebSocketTicket(ticketRequest);
+  assert(
+    retainedTicket._tag === 'Success',
+    retainedTicket._tag === 'Failure' ? retainedTicket.failure.code : undefined,
+  );
+  const retainedUpgrade = await catalog().fetch(
+    upgradeRequest(retainedTicket.success.ticket),
+  );
+  expect(retainedUpgrade.status).toBe(101);
+  using retainedSocket = observeSessionSocket(retainedUpgrade, decodeFrame);
+  await expect.poll(() => retainedSocket.frames.at(-1)?.type).toBe('ready');
   const readyFrames = retainedSocket.frames.slice();
   await local.holdMaterialization([5]);
   const command = Effect.runSync(
@@ -1097,16 +1092,10 @@ it('withholds a retained Users Session during a post-grant Team update', async (
     );
   expect((await chain.executeCommandsThrough(5)).result._tag).toBe('Success');
   retainedSocket.socket.send(resume);
-  try {
-    await expect
-      .poll(() => retainedSocket.closed)
-      .toEqual([{ code: 1011, reason: 'session-access-unavailable' }]);
-    expect(retainedSocket.frames).toEqual(readyFrames);
-  } finally {
-    if (retainedSocket.socket.readyState === WebSocket.OPEN) {
-      retainedSocket.socket.close();
-    }
-  }
+  await expect
+    .poll(() => retainedSocket.closed)
+    .toEqual([{ code: 1011, reason: 'session-access-unavailable' }]);
+  expect(retainedSocket.frames).toEqual(readyFrames);
   const unavailable = {
     _tag: 'Failure',
     failure: { code: 'session-access-unavailable' },
@@ -1163,35 +1152,44 @@ it('withholds a retained Users Session during a post-grant Team update', async (
     serviceIndex: 5,
     commands: [{ id: assignment.id, serviceIndex: 5 }],
   });
-  const recoveredSocket = await connectSocket();
+  const { result: recoveredTicket } =
+    await session.createWebSocketTicket(ticketRequest);
+  assert(
+    recoveredTicket._tag === 'Success',
+    recoveredTicket._tag === 'Failure'
+      ? recoveredTicket.failure.code
+      : undefined,
+  );
+  const recoveredUpgrade = await catalog().fetch(
+    upgradeRequest(recoveredTicket.success.ticket),
+  );
+  expect(recoveredUpgrade.status).toBe(101);
+  using recoveredSocket = observeSessionSocket(recoveredUpgrade, decodeFrame);
+  await expect.poll(() => recoveredSocket.frames.at(-1)?.type).toBe('ready');
   const readyCount = recoveredSocket.frames.length;
-  try {
-    recoveredSocket.socket.send(resume);
-    await expect
-      .poll(() => recoveredSocket.frames.at(-1))
-      .toMatchObject({
-        type: 'replay-complete',
-        serviceIndex: 5,
-        outcomeIndex: 0,
-      });
-    const { result: freshCheckpoint } = await session.getSnapshot(snapshot);
-    assert(
-      freshCheckpoint._tag === 'Success',
-      freshCheckpoint._tag === 'Failure'
-        ? freshCheckpoint.failure.code
-        : undefined,
-    );
-    expect(recoveredSocket.frames.slice(readyCount)).toEqual([
-      { type: 'commands', commands: recoveredPage.success.commands },
-      {
-        type: 'replay-complete',
-        serviceIndex: 5,
-        dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
-        outcomeIndex: 0,
-      },
-    ]);
-  } finally {
-    recoveredSocket.socket.close();
-  }
+  recoveredSocket.socket.send(resume);
+  await expect
+    .poll(() => recoveredSocket.frames.at(-1))
+    .toMatchObject({
+      type: 'replay-complete',
+      serviceIndex: 5,
+      outcomeIndex: 0,
+    });
+  const { result: freshCheckpoint } = await session.getSnapshot(snapshot);
+  assert(
+    freshCheckpoint._tag === 'Success',
+    freshCheckpoint._tag === 'Failure'
+      ? freshCheckpoint.failure.code
+      : undefined,
+  );
+  expect(recoveredSocket.frames.slice(readyCount)).toEqual([
+    { type: 'commands', commands: recoveredPage.success.commands },
+    {
+      type: 'replay-complete',
+      serviceIndex: 5,
+      dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
+      outcomeIndex: 0,
+    },
+  ]);
   expect(await fencing()).toEqual({ pins: [], tickets: [] });
 }, 30_000);

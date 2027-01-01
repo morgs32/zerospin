@@ -15,5 +15,12 @@ export function observeSessionSocket<Message>(
     closed.push({ code: event.code, reason: event.reason });
   });
   socket.accept();
-  return { socket, frames, closed };
+  return {
+    socket,
+    frames,
+    closed,
+    [Symbol.dispose]() {
+      if (socket.readyState === WebSocket.OPEN) socket.close();
+    },
+  };
 }
