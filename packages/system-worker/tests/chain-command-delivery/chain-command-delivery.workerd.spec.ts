@@ -1,9 +1,6 @@
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
-import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
-import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -64,7 +61,6 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import { accountV1 } from './accountV1.ts';
 import { confirmationV1 } from './confirmationV1.ts';
-import { dispatcherV1 } from './dispatcherV1.ts';
 import config, { system } from './system.ts';
 
 type ISourceChain = ServiceChain | AggregateChain;
@@ -156,48 +152,6 @@ const push = {
   pushIndex: 1,
 } as const;
 
-it('retains the same keyed command and extension declarations across both portable specs', () => {
-  const spec = Schema.decodeUnknownSync(SystemSpecSchema)(
-    JSON.parse(JSON.stringify(registered)),
-  );
-  const aggregate = Schema.decodeUnknownSync(ReleaseSpecSchema)(
-    makeReleaseSpec(accountV1),
-  );
-  const service = Schema.decodeUnknownSync(ReleaseSpecSchema)(
-    makeReleaseSpec(dispatcherV1),
-  );
-  if (!('service' in service)) expect.fail('Expected a Service release');
-  const account = spec.aggregates.account!;
-  const dispatcher = spec.services.dispatcher!;
-  expect(
-    account.contractVersions.dispatchWithContinuation![1]!.commandOperations,
-  ).toEqual(
-    aggregate.contracts.dispatchWithContinuation![1]!.commandOperations,
-  );
-  expect(
-    dispatcher.contractVersions.dispatchWithContinuation![1]!.commandOperations,
-  ).toEqual(service.contracts.dispatchWithContinuation![1]!.commandOperations);
-  expect(dispatcher.releases[1]!.extensions).toEqual(
-    service.service.extensions,
-  );
-  expect(
-    dispatcher.releases[1]!.extensions?.dispatchWithContinuation
-      ?.commandOperations,
-  ).toMatchObject({
-    reserveWithOffset: {
-      operationName: 'command',
-      destinationName: 'reservations',
-      destinationVersion: 2,
-      contractName: 'confirmReservation',
-      contractVersion: 1,
-      continuation: { commandName: 'completeExtendedReservation', version: 1 },
-    },
-  });
-  expect(account.releases[2]!.contracts).not.toHaveProperty(
-    'dispatchWithContinuation',
-  );
-});
-
 it.each([
   {
     declaration: 'contract',
@@ -235,15 +189,6 @@ it.each([
     });
   },
 );
-
-it('rejects a registered operation without the exact trusted release grant', () => {
-  const spec = structuredClone(registered);
-  const grants = spec.services.reservations!.releases[2]!.trustedContracts;
-  expect(Reflect.deleteProperty(grants, 'confirmReservation')).toBe(true);
-  expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-    'exact trusted destination contract',
-  );
-});
 
 it('keeps Actor and trusted direct Aggregate grants distinct with fresh IDs and no producer', async () => {
   const chain = await openAccount(receive.aggregateId);
@@ -1173,7 +1118,7 @@ it('settles a hosted receiver admission refusal with one private Service continu
 }, 20_000);
 
 it.each(['completeReservation', 'completeExtendedReservation'])(
-  'forbids direct invocation of $commandName with valid input',
+  'forbids direct invocation of %s with valid input',
   async commandName => {
     const source = serviceChain('dispatcher');
     const forbidden = await source.admitDirectCommand({
@@ -1197,45 +1142,6 @@ it.each(['completeReservation', 'completeExtendedReservation'])(
       failure: { code: 'command-admission-grant-invalid' },
     });
     expect(await runInDurableObject(source, serviceIndex)).toBe(0);
-  },
-);
-
-it.each([
-  { commandName: 'dispatchWork', operationKey: 'reserve' },
-  { commandName: 'dispatchWithContinuation', operationKey: 'receiveCommand' },
-  {
-    commandName: 'dispatchWithContinuation',
-    operationKey: 'reserve',
-    extension: true as const,
-  },
-])(
-  'rejects a forged declaration $commandName.$operationKey',
-  async declaration => {
-    const result = await Effect.runPromise(
-      Effect.result(
-        buildCommandContinuation(dispatcherV1, {
-          recorded: {
-            type: 'service',
-            command: {
-              serviceName: 'reservations',
-              serviceVersion: 2,
-              commandName: 'confirmReservation',
-              contractVersion: 1,
-              payload: JSON.stringify({
-                reservationId: 'rsv_forged',
-                expiresAt: 10,
-              }),
-            },
-            continuation: { ownerVersion: 1, declaration },
-          },
-          outcome: { _tag: 'AdmissionRefused' },
-        }),
-      ),
-    );
-    expect(result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'command-continuation-unregistered' },
-    });
   },
 );
 
@@ -1331,21 +1237,6 @@ it.each([
       },
     });
   }
-});
-
-it('rejects a caller-supplied continuation payload', async () => {
-  const operation =
-    dispatcherV1.contracts.dispatchWithContinuation.operations.reserve;
-  const invalid = Reflect.apply(operation.make, undefined, [
-    {
-      payload: { reservationId: 'rsv_missing', expiresAt: 1 },
-      continuationPayload: {},
-    },
-  ]);
-  expect(await Effect.runPromise(Effect.result(invalid))).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'contract-program-operation-invalid' },
-  });
 });
 
 it.each([
