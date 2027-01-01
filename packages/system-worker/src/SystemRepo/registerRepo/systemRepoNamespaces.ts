@@ -61,6 +61,7 @@ declare global {
           | 'getHostedSystemSpec'
           | 'registerRepo'
           | 'registerReleaseUse'
+          | 'registerChainDrain'
           | 'releaseReleaseUse'
           | 'reconcileReleaseUse'
           | 'retireRelease'

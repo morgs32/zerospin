@@ -120,7 +120,10 @@ import {
   hasAcceptedSystemSpec,
   readCurrentSystemSpecHash,
 } from './requireAcceptedSystemSpec.js';
-import { isReleaseClosed } from './retireRelease/retiredRelease.js';
+import {
+  isReleaseClosed,
+  isReleaseRetired,
+} from './retireRelease/retiredRelease.js';
 import {
   recoverReleaseRetirements,
   retireRelease,
@@ -871,6 +874,35 @@ export class SystemRepo extends SystemRepoBase {
           return Effect.void;
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Retain the Chain's inspection generation for work already proved by its private drain. */
+  async registerChainDrain(input: IReleaseUseRegistration) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const registration = yield* decodeReleaseUseRegistration(input);
+        if (
+          (registration.repoType !== 'AggregateChain' &&
+            registration.repoType !== 'ServiceChain') ||
+          !(yield* resolveReleaseUseOwner({
+            env: this.env,
+            systemId: this.key.systemId,
+            registration,
+          }))
+        ) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        yield* Effect.promise(this.activate);
+        const { storage } = this.ctx;
+        return yield* storage.transactionSync(() => {
+          if (isReleaseRetired(storage.kv, registration.release)) {
+            return Effect.fail(makeZerospinError('owner-release-retired'));
+          }
+          storage.kv.put(releaseUseKey(registration), registration);
+          return Effect.void;
+        });
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
