@@ -185,6 +185,7 @@ async function verifyHostedRecovery({
 }: {
   waitForAlarm: boolean;
 }) {
+  // 1 — Activate the incumbent while retaining the original Gateway capabilities.
   await manualCatalogAlarm();
   const systemId = getInstanceSystemId();
   const initial = await acceptInitialHostedCatalog(
@@ -505,6 +506,7 @@ async function verifyHostedRecovery({
     observeAtlasOwner(atlasPredecessorOwner),
   );
   try {
+    // 2 — Interrupt Acme after Atlas finishes and observe pending access and admission refusals.
     const interrupted = deploy(commit).then(
       value => ({ value }),
       (error: unknown) => ({ error }),
@@ -709,6 +711,8 @@ async function verifyHostedRecovery({
       rows: allRows,
     });
     const frozenAssignments = await assignments();
+
+    // 3 — Resume the fixed obligation after eviction through the scheduled alarm and commit.
     await evictDurableObject(local());
     expect((await local().materializationFaultState()).incarnation).not.toBe(
       fault.incarnation,
@@ -894,6 +898,8 @@ async function verifyHostedRecovery({
       _tag: 'Failure',
       failure: { code: 'aggregate-committed-result-missing' },
     });
+
+    // 4 — Admit position 4 while position 3 remains held, and inspect the real Session use pin.
     const deliveryTime = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(deliveryTime);
     const authored = api
@@ -1040,6 +1046,7 @@ async function verifyHostedRecovery({
       finalizedThroughIndex: 3,
     });
 
+    // 5 — Recover the finalized prefix, then finalize the original admitted command.
     await local().holdMaterialization([]);
     const retainedSession = await viewer.access.openSession(
       viewer.sessionRequest,
@@ -1145,6 +1152,13 @@ async function verifyHostedRecovery({
   }
 }
 
+/*
+ * 1. Start with the incumbent and retain its application capabilities.
+ * 2. Interrupt Acme after Atlas finishes and verify pending refusals.
+ * 3. Recover the original bound through the chosen alarm/commit schedule.
+ * 4. Admit position 4 while Session freshness still owes position 3.
+ * 5. Recover the finalized prefix and execute the original command exactly once.
+ */
 it.each([
   { schedule: 'overlapping alarm and commit', waitForAlarm: false },
   { schedule: 'alarm completes before commit retry', waitForAlarm: true },
@@ -1154,9 +1168,17 @@ it.each([
   30_000,
 );
 
+/*
+ * 1. Activate existing Organizations and record cold enrollment.
+ * 2. Hold an owner reply from the original Beacon first use.
+ * 3. Advance the hosted generation and overlap Beacon requests.
+ * 4. Recover the interrupted work and verify the required V2 evaluation gates access.
+ * 5. Complete Beacon and verify independent propagation to Acme and Beacon.
+ */
 it.each(['publisher catch-up', 'release evaluation'] as const)(
   'refuses an obsolete %s reply after hosted reuse advances the serving order',
   async window => {
+    // 1 — Activate the existing Organizations and observe their cold enrollment.
     await manualCatalogAlarm();
     const systemId = getInstanceSystemId();
     const incumbent = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
@@ -1492,6 +1514,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
     Reflect.set(env, bindingName, routing);
     Reflect.set(env, consumerBindingName, evaluationRouting);
     try {
+      // 2 — Hold the successful owner reply for the obsolete Beacon generation.
       const obsolete = api.executeAggregateQuery({
         args: [{ ...beacon, ...read.request }],
         traceContext: null,
@@ -1521,6 +1544,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       expect(otherEnrollments).toEqual([]);
       expect(await instanceGrant()).toBeUndefined();
 
+      // 3 — Advance the hosted generation and overlap first-use requests for Beacon.
       const replacement = {
         attemptId: crypto.randomUUID(),
         acceptanceOrder: 3,
@@ -1726,6 +1750,8 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
         { id: 'pro_alice-independent', username: 'Alice' },
         { id: 'pro_bob-independent', username: 'Bob' },
       ]);
+
+      // 4 — Recover enrollment and keep Beacon V2 closed while its required evaluation is held.
       await evictDurableObject(beaconRepo);
       await evictDurableObject(catalog());
       await manualCatalogAlarm();
@@ -1855,6 +1881,8 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
           })
         ).result._tag,
       ).toBe('Success');
+
+      // 5 — Finish both Beacon releases through their fixed bounds, then verify ordinary propagation.
       await beaconRepo.holdMaterialization([3]);
       const [v2, v1] = await Promise.all([
         api.executeAggregateQuery({
@@ -2024,6 +2052,11 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
 // 1. Accept both releases and establish a connected checkpoint.
 // 2. Hold the next subscription update and check the retained Session.
 // 3. Resume the Session and verify that a private command cannot append.
+/*
+ * 1. Establish a connected checkpoint on the granted release.
+ * 2. Withhold Session operations while a later subscription update is held.
+ * 3. Recover protected delivery and verify the private command refusal.
+ */
 it('withholds a retained Organization Session during a post-grant Users update', async () => {
   // 1 — Accept both releases and establish a connected checkpoint.
   await manualCatalogAlarm();
@@ -2315,6 +2348,11 @@ it('withholds a retained Organization Session during a post-grant Users update',
 // 1. Establish the predecessor evaluation through position 79.
 // 2. Branch at 79 and apply the next update at 80.
 // 3. Refuse the private command and admit authored work at 81.
+/*
+ * 1. Establish the predecessor through evaluation 79.
+ * 2. Branch at 79 and deliver the next subscription update at 80.
+ * 3. Refuse private submission and verify the authorized command at 81.
+ */
 it('branches Acme through its evaluation at 79 and applies the next Users update at 80', async () => {
   const aggregateId = 'acme';
 
