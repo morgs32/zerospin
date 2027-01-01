@@ -23,8 +23,6 @@ it.for([false, true])(
     expect(output?.exports.toSorted()).toEqual([
       'AggregateChain',
       'InstanceRouter',
-      'ServiceActorChain',
-      'ServiceActorExposedArchive',
       'ServiceChain',
       'SystemRepo',
       'default',

@@ -8,6 +8,12 @@ export const serviceVersionArchiveDbConfig = makeDbConfig({
     commands: makeTable({
       name: 'commands',
       shape: evaluatedServiceCommandShape,
+      indexes: [
+        {
+          name: 'service_archive_node_push',
+          columns: ['nodeId', 'serviceVersion', 'pushIndex'],
+        },
+      ],
     }),
   },
 });

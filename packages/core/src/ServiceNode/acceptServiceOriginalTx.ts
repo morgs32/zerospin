@@ -32,6 +32,7 @@ export async function acceptServiceOriginalTx(props: {
   release: IContractRelease | undefined;
   blockedWork(): boolean;
   expectedNodeId?: string;
+  paged?: boolean;
 }) {
   const nodeTables = props.nodeTables ?? serviceNodeTables;
   const serviceNodeCommands = nodeTables.commands;
@@ -99,7 +100,7 @@ export async function acceptServiceOriginalTx(props: {
   assertNodeCommandPayload(release, command);
 
   // 3 — Finals also consume nodeIndex. Only originals advance pushIndex.
-  const indexes = await readServiceNodeIndexes(db, nodeTables);
+  const indexes = await readServiceNodeIndexes(db, nodeTables, props.paged);
   const nodeIndex = indexes.nodeIndex + 1;
   const pushIndex = indexes.pushIndex + 1;
   if (

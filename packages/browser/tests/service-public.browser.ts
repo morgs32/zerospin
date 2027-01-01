@@ -561,11 +561,9 @@ export async function verifyServicePublicRecovery(
       if (!failed || first.store.getState().status !== 'failed') {
         throw new Error('Exhausted Service recovery did not become terminal');
       }
-      const firstResumes = await observed.waitForResumes(3);
-      if (firstResumes !== 3) {
-        throw new Error(
-          'Service recovery exceeded one preserving and one fresh attempt',
-        );
+      const firstResumes = await observed.waitForResumes(2);
+      if (firstResumes !== 2) {
+        throw new Error('Service recovery exceeded one preserving attempt');
       }
       await first.dispose();
       second = makePublicService(prepared, workerUrl);
@@ -574,7 +572,7 @@ export async function verifyServicePublicRecovery(
         () => false,
       );
       // Only the retry backend accepts the next owner on its first connection.
-      const expectedAdditionalResumes = mode === 'retry' ? 1 : 3;
+      const expectedAdditionalResumes = mode === 'retry' ? 1 : 2;
       const resumes = await observed.waitForResumes(
         firstResumes + expectedAdditionalResumes,
       );
@@ -701,7 +699,7 @@ export async function verifyServicePublicRecovery(
   }
 }
 
-/** Verify that Service authenticates each attachment and fetches its snapshot only on fresh startup. */
+/** Verify that Service authenticates each attachment and reads authorized resources through its shared socket. */
 export async function verifyServicePublicDiscovery(
   prepared: IServiceHostPrepared,
   workerUrl: string,
@@ -731,10 +729,11 @@ export async function verifyServicePublicDiscovery(
   const retained = makePublicService(selected, workerUrl, credentials);
   const requests = () => ({
     pageSnapshots: observed.allEvents.filter(
-      event => event.type === 'snapshot' && !event.worker,
+      event => event.type === 'resource-page' && !event.worker,
     ).length,
-    workerSnapshots: observed.events.filter(event => event.type === 'snapshot')
-      .length,
+    workerSnapshots: observed.events.filter(
+      event => event.type === 'resource-page',
+    ).length,
     tickets: observed.events.filter(event => event.type === 'ticket').length,
     credentialCalls,
   });
@@ -782,7 +781,7 @@ export async function verifyServicePublicDiscovery(
     const total = requests();
     if (
       total.pageSnapshots !== 0 ||
-      total.workerSnapshots !== 1 ||
+      total.workerSnapshots !== 2 ||
       total.tickets !== 2 ||
       total.credentialCalls !== 2
     ) {

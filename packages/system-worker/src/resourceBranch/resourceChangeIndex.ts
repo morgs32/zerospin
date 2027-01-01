@@ -23,7 +23,7 @@ const changes = {
 
 export const resourceChangeIndex = makeTable(changes);
 
-/** Fresh Aggregate Actor reads skip retained exits through the first page's head. */
+/** Fresh Actor reads skip retained exits through the first page's head. */
 export const actorResourceChangeIndex = makeTable({
   ...changes,
   indexes: [

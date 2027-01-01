@@ -52,13 +52,7 @@ const aggregateOwnerMain =
 const serviceOwnerMain =
   './packages/owner-release-worker/src/ServiceReleaseWorker.ts';
 
-const rootRepos = new Set([
-  'SystemRepo',
-  'AggregateChain',
-  'ServiceChain',
-  'ServiceActorChain',
-  'ServiceActorExposedArchive',
-]);
+const rootRepos = new Set(['SystemRepo', 'AggregateChain', 'ServiceChain']);
 
 interface IFixtureRelease {
   retained?: true;
@@ -853,14 +847,6 @@ const workerOptions = {
     ZEROSPIN_SECRET_KEY: 'sk_dev',
   },
   durableObjects: {
-    SERVICE_ACTOR_CHAIN: {
-      className: 'ServiceActorChain',
-      useSQLite: true,
-    },
-    SERVICE_ACTOR_EXPOSED_ARCHIVE: {
-      className: 'ServiceActorExposedArchive',
-      useSQLite: true,
-    },
     AGGREGATE_CHAIN: { className: 'AggregateChain', useSQLite: true },
     AGGREGATE_ACTOR_VERSION_REPO: {
       className: 'AggregateActorVersionRepo',
@@ -968,7 +954,7 @@ export async function teamBrowserWorkers() {
     {
       contents: [
         setup,
-        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo, ServiceActorChain, ServiceActorExposedArchive } from './packages/system-worker/src/SystemWorker.ts';",
+        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo } from './packages/system-worker/src/SystemWorker.ts';",
         "export { TeamBrowserWorker as default } from './packages/system-worker/tests/team-chatroom-identity/TeamBrowserWorker.ts';",
       ].join('\n'),
     },
@@ -1080,17 +1066,13 @@ function bindNamespaces(
   );
 }
 
-// Mirror the deployment grants. Only the System Worker can open ServiceActorExposedArchive.
-function bindSystemRepos(scriptName: string, release?: IOwnerRelease) {
-  const bindsServiceActorChain =
-    release !== undefined && 'serviceName' in release;
+function bindSystemRepos(scriptName: string) {
   return bindNamespaces(
     selectNamespaces(
       name =>
         name === 'SystemRepo' ||
         name === 'AggregateChain' ||
-        name === 'ServiceChain' ||
-        (bindsServiceActorChain && name === 'ServiceActorChain'),
+        name === 'ServiceChain',
     ),
     scriptName,
   );
@@ -1409,7 +1391,7 @@ async function makeFixturePlacement(
                 workerOptions.durableObjects.SERVICE_VERSION_REPO,
             }
           : {}),
-        ...bindSystemRepos(systemName, owner.release),
+        ...bindSystemRepos(systemName),
       },
       serviceBindings: {
         ...(predecessorBinding === undefined || predecessorName === undefined
@@ -1635,7 +1617,7 @@ async function makeFixturePlacement(
     {
       contents: [
         setupServingSystem,
-        `export { InstanceRouter, ServiceActorChain, ServiceActorExposedArchive } from ${JSON.stringify(resolve(systemWorker))};`,
+        `export { InstanceRouter } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,
@@ -1955,7 +1937,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         ZEROSPIN_SYSTEM_SPEC_HASH: specHash,
       },
       durableObjects: {
-        ...bindSystemRepos(stable, release),
+        ...bindSystemRepos(stable),
         ...selectNamespaces(className => classes.has(className)),
       },
       serviceBindings: {
@@ -2108,7 +2090,7 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       ZEROSPIN_SYSTEM_SPEC_HASH: specHash,
     },
     durableObjects: {
-      ...bindSystemRepos(stable, release),
+      ...bindSystemRepos(stable),
       ...ownedNamespaces,
     },
     serviceBindings: {

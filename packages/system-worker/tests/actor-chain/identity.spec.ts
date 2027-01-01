@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 
 import { aggregateActorVersionRepoNameUtils as aggregate } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
-import { serviceActorChainNameUtils as service } from '../../src/ServiceActorChain/serviceActorChainName.js';
+import { serviceActorVersionRepoNameUtils as service } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 
 describe('Actor addresses', () => {
   it.effect(
@@ -45,7 +45,14 @@ describe('Actor addresses', () => {
             actorVersion: key.actorVersion,
           }),
         ).toBe(a);
-        expect(yield* service.makeName(renewed)).toBe(s);
+        expect(yield* service.makeName(renewed)).not.toBe(s);
+        expect(
+          yield* service.makeName({
+            ...renewed,
+            serviceVersion: key.serviceVersion,
+            actorVersion: key.actorVersion,
+          }),
+        ).toBe(s);
         expect(yield* aggregate.parseName(a)).toEqual({
           systemId: key.systemId,
           actorName: key.actorName,
@@ -60,6 +67,8 @@ describe('Actor addresses', () => {
           actorName: key.actorName,
           identity: key.identity,
           serviceName: key.serviceName,
+          serviceVersion: key.serviceVersion,
+          actorVersion: key.actorVersion,
         });
         const distinctActors = [
           { systemId: 'other' },

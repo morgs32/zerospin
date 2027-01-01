@@ -176,25 +176,15 @@ async function packageOwners() {
     'SYSTEM_REPO',
     'AGGREGATE_CHAIN',
     'SERVICE_CHAIN',
-    'SERVICE_ACTOR_CHAIN',
-    'SERVICE_ACTOR_EXPOSED_ARCHIVE',
   ]);
   const serviceChain = { className: 'ServiceChain', useSQLite: true };
   const owners = [];
-  for (const {
-    loaded: { release },
-    worker,
-  } of loaded.workers) {
+  for (const { worker } of loaded.workers) {
     expect(
       worker.durable_objects.bindings
         .filter(binding => 'script_name' in binding)
         .map(binding => binding.name),
-    ).toEqual([
-      'SYSTEM_REPO',
-      'AGGREGATE_CHAIN',
-      'SERVICE_CHAIN',
-      ...('serviceName' in release ? ['SERVICE_ACTOR_CHAIN'] : []),
-    ]);
+    ).toEqual(['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN']);
     const script = await compileWorker({
       entrypoint: worker.main,
       projectDirectory: directory,
@@ -229,10 +219,6 @@ async function packageOwners() {
           SYSTEM_REPO: { className: 'SystemRepo', useSQLite: true },
           SERVICE_CHAIN: serviceChain,
           AGGREGATE_CHAIN: { className: 'AggregateChain', useSQLite: true },
-          SERVICE_ACTOR_CHAIN: {
-            className: 'ServiceActorChain',
-            useSQLite: true,
-          },
         },
         script: await readFile(join(resolveDir, 'probe.mjs'), 'utf8'),
         serviceBindings: {

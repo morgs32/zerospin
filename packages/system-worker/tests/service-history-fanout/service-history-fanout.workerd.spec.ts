@@ -1,4 +1,5 @@
 import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
+import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeZerospinError } from '@zerospin/error';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
@@ -87,6 +88,56 @@ function interceptActorDelivery(
   });
 }
 
+const sockets: WebSocket[] = [];
+async function startActor(actorName: 'operator' | 'auditor') {
+  const declaration =
+    system.services.reservations.releases[1].actors[actorName];
+  const root = env.SYSTEM_REPO.getByName('system');
+  const { result: ticket } = await root.createSessionWebSocketTicket({
+    admission: {
+      kind: 'serviceActor',
+      serviceName: release.serviceName,
+      serviceVersion: release.serviceVersion,
+      nodeId: null,
+      claims: { identity: actor.identity, claims: { department: 'billing' } },
+      projection: {},
+      serviceSessionLock: makeServiceSessionLock({
+        kind: 'service',
+        serviceName: release.serviceName,
+        serviceVersion: release.serviceVersion,
+        actorName,
+        actorVersion: declaration.version,
+        identity: declaration.authentication.identity,
+        sessionName: actorName,
+        claimsSchema: declaration.claimsSchema,
+        contracts: {},
+        models: { reservation },
+        modelNames: ['reservation'],
+      }),
+    },
+  });
+  if (ticket._tag === 'Failure') expect.fail(JSON.stringify(ticket.failure));
+  const { webSocket } = await root.fetch(
+    new Request(
+      `https://system/ws-service-session-commands?ticket=${ticket.success}`,
+      { headers: { Upgrade: 'websocket' } },
+    ),
+  );
+  if (!webSocket) expect.fail('Expected Service Session socket');
+  webSocket.accept();
+  sockets.push(webSocket);
+  const repo = actorFor(actorName);
+  await runDurableObjectAlarm(repo);
+  await expect
+    .poll(async () => (await repo.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
+  await runDurableObjectAlarm(repo);
+  await expect
+    .poll(cursors)
+    .toEqual(expect.arrayContaining([expect.objectContaining({ actorName })]));
+  return repo;
+}
+
 beforeEach(async () => {
   await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
@@ -101,6 +152,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  for (const socket of sockets.splice(0)) socket.close();
   vi.restoreAllMocks();
   await reset();
 });
@@ -187,15 +239,8 @@ it('enrolls an imported actor ahead of publication without advancing the publish
 });
 
 it('retains history while subscribers acknowledge independently and a committed projection reply is lost', async () => {
-  const slow = actorFor('operator');
-  const healthy = actorFor('auditor');
-  for (const repo of [slow, healthy]) {
-    await repo.getInitializationStatus();
-    await runDurableObjectAlarm(repo);
-    await expect
-      .poll(async () => (await repo.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
-  }
+  const slow = await startActor('operator');
+  const healthy = await startActor('auditor');
   const healthyReply = Promise.withResolvers<void>();
   let fault: 'before commit' | 'after commit' | null = 'before commit';
   const attempts: { actorName: string; delivery: IDelivery }[] = [];
@@ -352,13 +397,7 @@ it('retains history while subscribers acknowledge independently and a committed 
 }, 20_000);
 
 it('publishes full Archive pages across lost replies, eviction and range rollover', async () => {
-  const slow = actorFor('operator');
-  const late = actorFor('auditor');
-  await slow.getInitializationStatus();
-  await runDurableObjectAlarm(slow);
-  await expect
-    .poll(async () => (await slow.getInitializationStatus()).result)
-    .toMatchObject({ success: { status: 'ready' } });
+  await startActor('operator');
   const commands: Extract<IEvaluatedServiceCommand, { origin: 'direct' }>[] =
     [];
   let previousDispositionChainHash = genesisDispositionChainHash();
@@ -545,11 +584,7 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     }
     return enroll.call(this, props);
   });
-  await late.getInitializationStatus();
-  await runDurableObjectAlarm(late);
-  await expect
-    .poll(async () => (await late.getInitializationStatus()).result)
-    .toMatchObject({ success: { status: 'ready' } });
+  const late = await startActor('auditor');
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
   );

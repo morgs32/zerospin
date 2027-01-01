@@ -33,6 +33,7 @@ import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { INodeStream, INodeSubscriber } from '@zerospin/core/Node/types';
+import { serviceCheckpointView } from '@zerospin/core/serviceSession/serviceCheckpointView';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { isZerospinError } from '@zerospin/error';
@@ -956,54 +957,30 @@ export function installHostRecoveryTransport(props: {
       );
     }
 
-    private checkpointConflict(message: IHostRecoveryMessage) {
-      if (message.serviceIndex !== undefined) {
-        return {
-          type: 'state-required',
-          reason: 'checkpoint-conflict',
-          requested: {
-            serviceIndex: message.serviceIndex,
-            dispositionChainHash: message.dispositionChainHash,
-          },
-          retainedDispositionChainHash: '1'.repeat(64),
-          current: { serviceIndex: 0, dispositionChainHash: '0'.repeat(64) },
-        };
-      }
-      return {
-        type: 'state-required',
-        reason: 'checkpoint-conflict',
-        requested: {
-          aggregateIndex: message.aggregateIndex ?? 0,
-          dispositionChainHash: message.dispositionChainHash,
-        },
-        retainedDispositionChainHash: '1'.repeat(64),
-        current: { aggregateIndex: 0, dispositionChainHash: '0'.repeat(64) },
-      };
-    }
-
     invalidate() {
-      if (
-        new URL(this.url).pathname.endsWith('/ws-aggregate-session-commands')
-      ) {
-        this.rejectResourcePage = true;
-        this.dispatchEvent(
-          new MessageEvent('message', {
-            data: JSON.stringify({ type: 'recovery-required' }),
-          }),
-        );
-        return;
-      }
-      const message = this.lastResume;
-      if (message === undefined || this.readyState !== 1) return;
-      queueMicrotask(() => {
-        if (this.readyState === 1) {
-          this.dispatchEvent(
-            new MessageEvent('message', {
-              data: JSON.stringify(this.checkpointConflict(message)),
-            }),
-          );
-        }
-      });
+      if (this.lastResume === undefined || this.readyState !== 1) return;
+      const url = new URL(this.url);
+      const aggregate = url.pathname.endsWith('/ws-aggregate-session-commands');
+      const label =
+        url.hostname === 'zerospin.qrk.localhost'
+          ? (url.pathname.split('/')[2] ?? '')
+          : url.hostname;
+      const checkpoint =
+        aggregateHistory.get(label)?.checkpoint ?? initialCheckpoint;
+      this.rejectResourcePage = true;
+      this.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify(
+            aggregate
+              ? { type: 'recovery-required' }
+              : {
+                  type: 'recovery-required',
+                  serviceIndex: checkpoint.aggregateIndex,
+                  dispositionChainHash: checkpoint.dispositionChainHash,
+                },
+          ),
+        }),
+      );
     }
 
     matrixFrame(label: string, step: string) {
@@ -1129,7 +1106,10 @@ export function installHostRecoveryTransport(props: {
         history = {
           checkpoint: initialCheckpoint,
           rows: new Map(
-            (props.aggregateSeed ?? []).map(row => [
+            (aggregate
+              ? (props.aggregateSeed ?? [])
+              : counterDeliveryFields(true, 'cnt_shared', 0).delta.upserted
+            ).map(row => [
               JSON.stringify([row.modelName, row.id]),
               {
                 modelName: row.modelName,
@@ -1153,10 +1133,30 @@ export function installHostRecoveryTransport(props: {
             );
           }
         });
-      if (aggregate && message.type === 'readResourceChanges') {
+      const serviceHead = () => ({
+        serviceIndex: history.checkpoint.aggregateIndex,
+        dispositionChainHash: history.checkpoint.dispositionChainHash,
+      });
+      if (message.type === 'readResourceChanges') {
+        if (!aggregate && label.includes('deny-successor-')) {
+          return this.close(4003, 'session-access-revoked');
+        }
         if (this.rejectResourcePage) {
           this.rejectResourcePage = false;
-          emit({ type: 'recovery-required' });
+          emit(
+            aggregate
+              ? { type: 'recovery-required' }
+              : {
+                  type: 'recovery-failed',
+                  failure: {
+                    _tag: 'ZerospinError',
+                    code: 'node-checkpoint-conflict',
+                    message: 'Checkpoint conflict',
+                    status: null,
+                    extra: null,
+                  },
+                },
+          );
           return;
         }
         record(url, { type: 'resource-page', nodeId: this.lastResume?.nodeId });
@@ -1172,10 +1172,13 @@ export function installHostRecoveryTransport(props: {
         emit({
           type: 'resourcePage',
           page: {
-            checkpoint: history.checkpoint,
+            checkpoint: aggregate ? history.checkpoint : serviceHead(),
             rows,
             cursor: null,
-            view: aggregateCheckpointView(viewBinding, history.checkpoint),
+            view: aggregate
+              ? aggregateCheckpointView(viewBinding, history.checkpoint)
+              : serviceCheckpointView(viewBinding, serviceHead()) +
+                '0'.repeat(64),
           },
         });
         if (this.advanceAfterCapture) {
@@ -1197,7 +1200,7 @@ export function installHostRecoveryTransport(props: {
         }
         return;
       }
-      if (aggregate && message.type === 'readPushResolutions') {
+      if (message.type === 'readPushResolutions') {
         if (this.dropPushPage) {
           this.dropPushPage = false;
           record(url, {
@@ -1213,20 +1216,41 @@ export function installHostRecoveryTransport(props: {
           nodeId: this.lastResume?.nodeId,
           outcomeIndex: message.afterPushIndex,
         });
-        emit({
-          type: 'pushResolutions',
-          resolutions: history.resolutions.filter(
-            row =>
-              row.nodeId === this.lastResume?.nodeId &&
-              Number(row.pushIndex) > (message.afterPushIndex ?? 0) &&
-              Number(row.aggregateIndex) <= (message.through ?? 0),
-          ),
+        const resolutions = history.resolutions.filter(
+          row =>
+            row.nodeId === this.lastResume?.nodeId &&
+            Number(row.pushIndex) > (message.afterPushIndex ?? 0) &&
+            Number(row.aggregateIndex ?? row.serviceIndex) <=
+              (message.through ?? 0),
+        );
+        const page = {
+          resolutions: resolutions.slice(0, 64),
           through: Math.min(
             message.through ?? 0,
             history.checkpoint.aggregateIndex,
           ),
-          hasMore: false,
-        });
+          hasMore: resolutions.length > 64,
+        };
+        if (!aggregate) {
+          const missing = unobservedOutcomes.get(label);
+          if (
+            missing &&
+            page.resolutions.some(row => row.id === missing.commandId)
+          ) {
+            record(url, {
+              type: 'replayed-outcome',
+              nodeId: missing.nodeId,
+              outcomeIndex: message.afterPushIndex,
+              pushIndex: missing.pushIndex,
+              commandId: missing.commandId,
+            });
+          }
+        }
+        emit(
+          aggregate
+            ? { type: 'pushResolutions', ...page }
+            : { type: 'pushResolutions', page },
+        );
         return;
       }
       if (aggregate && message.type === 'follow') {
@@ -1259,22 +1283,26 @@ export function installHostRecoveryTransport(props: {
         const reject =
           (new URL(globalThis.location.href).searchParams.get('restart') ===
             'replace' &&
-            count <= (aggregate ? 1 : 2)) ||
+            count <= 1) ||
           (label.startsWith('plan283-production-access-recovery-') &&
             count === 2) ||
           (label.startsWith('plan283-production-live-access-') &&
             count === 2) ||
           mode === 'bounded' ||
-          (mode === 'retry' && count <= 3) ||
-          (mode === 'preserve' && count === 1);
+          (mode === 'retry' && count <= (aggregate ? 3 : 2)) ||
+          (mode === 'preserve' && count === 1) ||
+          (!aggregate &&
+            label.includes('repair-deny-after-repair-') &&
+            count === 1);
         this.lastResume = message;
         if (aggregate) {
           this.rejectResourcePage = reject;
           response = [];
         } else {
-          response = reject ? this.checkpointConflict(message) : reply(message);
+          this.rejectResourcePage = reject;
+          response = { type: 'recovery-required', ...serviceHead() };
         }
-        if (label.startsWith('plan283-production-incomplete-')) {
+        if (label.startsWith('plan283-production-incomplete-') && aggregate) {
           const field = label.includes('-hash-')
             ? 'dispositionChainHash'
             : label.includes('-outcome-')
@@ -1391,7 +1419,7 @@ export function installHostRecoveryTransport(props: {
           matrixSockets.set(label, this);
         }
         let liveFrame: unknown;
-        if (aggregate && Array.isArray(response)) {
+        if (Array.isArray(response)) {
           const final = response.find(frame => frame.type === 'commands')
             ?.commands[0];
           const original = JSON.parse(String(data)).command;
@@ -1399,14 +1427,18 @@ export function installHostRecoveryTransport(props: {
             const { claims, ...push } = original;
             const from = history.checkpoint;
             const through = {
-              aggregateIndex: final.aggregateIndex,
+              aggregateIndex: final.aggregateIndex ?? final.serviceIndex,
               dispositionChainHash: final.dispositionChainHash,
             };
             const resolution = {
               ...push,
               id: final.id,
               identity: claims.identity,
-              aggregateIndex: final.aggregateIndex,
+              ...(aggregate
+                ? { aggregateIndex: final.aggregateIndex }
+                : {
+                    serviceIndex: final.serviceIndex,
+                  }),
               dispositionChainHash: final.dispositionChainHash,
               outcome:
                 final.outcome ??
@@ -1441,15 +1473,22 @@ export function installHostRecoveryTransport(props: {
               });
             }
             history.checkpoint = through;
-            history.resolutions.push(resolution);
-            liveFrame = {
-              type: 'livePatch',
-              from,
-              through,
-              view: aggregateCheckpointView(viewBinding, through),
-              delta: final.delta,
-              resolutions: [resolution],
-            };
+            if (
+              aggregate ||
+              !history.resolutions.some(row => row.id === resolution.id)
+            ) {
+              history.resolutions.push(resolution);
+            }
+            liveFrame = aggregate
+              ? {
+                  type: 'livePatch',
+                  from,
+                  through,
+                  view: aggregateCheckpointView(viewBinding, through),
+                  delta: final.delta,
+                  resolutions: [resolution],
+                }
+              : { type: 'recovery-required', ...serviceHead() };
           }
         }
         if (
@@ -1496,7 +1535,7 @@ export function installHostRecoveryTransport(props: {
             pushIndex: message.command.pushIndex,
           });
         }
-        if (aggregate && Array.isArray(response) && liveFrame) {
+        if (Array.isArray(response) && liveFrame) {
           response = response.map(frame =>
             frame.type === 'commands' ? liveFrame : frame,
           );

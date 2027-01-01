@@ -78,14 +78,6 @@ export const systemWorkerBindings = [
   { name: 'SYSTEM_REPO', class_name: 'SystemRepo' },
   { name: 'AGGREGATE_CHAIN', class_name: 'AggregateChain' },
   { name: 'SERVICE_CHAIN', class_name: 'ServiceChain' },
-  {
-    name: 'SERVICE_ACTOR_CHAIN',
-    class_name: 'ServiceActorChain',
-  },
-  {
-    name: 'SERVICE_ACTOR_EXPOSED_ARCHIVE',
-    class_name: 'ServiceActorExposedArchive',
-  },
 ];
 
 export function makeWranglerConfig(
@@ -274,7 +266,6 @@ export function makeOwnerReleaseWranglerConfig(props: {
     }),
   );
   const rootBindingNames = ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN'];
-  if ('serviceName' in release) rootBindingNames.push('SERVICE_ACTOR_CHAIN');
   const rootBindings = stable.durable_objects.bindings
     .filter(binding => rootBindingNames.includes(binding.name))
     .map(binding => ({ ...binding, script_name: stable.name }));

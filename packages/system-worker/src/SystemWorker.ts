@@ -15,8 +15,6 @@ if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
 }
 
 export { InstanceRouter } from './InstanceRouter.js';
-export { ServiceActorChain } from './ServiceActorChain/ServiceActorChain.js';
-export { ServiceActorExposedArchive } from './ServiceActorExposedArchive/ServiceActorExposedArchive.js';
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
 export { ServiceChain } from './ServiceChain/ServiceChain.js';
 export { SystemRepo } from './SystemRepo/SystemRepo.js';

@@ -66,3 +66,12 @@ export const serviceNodeTables = {
   commands: serviceNodeCommands,
 };
 export type IServiceNodeTables = typeof serviceNodeTables;
+
+/** The selected view can advance without appending a command. */
+export const serviceView = sqliteTable('serviceView', {
+  slot: integer().primaryKey(),
+  nodeId: text().notNull(),
+  nodeIndex: integer().notNull(),
+  declarations: text(),
+  view: text(),
+});

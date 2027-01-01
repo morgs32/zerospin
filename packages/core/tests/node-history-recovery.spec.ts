@@ -46,21 +46,16 @@ import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
-import {
-  readServiceFinalCommand,
-  readServiceNodeCommand,
-} from '@zerospin/core/ServiceNode/readServiceNodeRecord';
+import { readServiceNodeCommand } from '@zerospin/core/ServiceNode/readServiceNodeRecord';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
-import {
-  serviceNodeDatabase,
-  serviceOutcomeMigration,
-} from '@zerospin/core/ServiceNode/serviceNodeDatabase';
+import { serviceOutcomeMigration } from '@zerospin/core/ServiceNode/serviceNodeDatabase';
 import {
   serviceNodeCommands,
   serviceNodeMetadata,
 } from '@zerospin/core/ServiceNode/serviceNodeTables';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { serviceCheckpointView } from '@zerospin/core/serviceSession/serviceCheckpointView';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { executeStandaloneNext } from '@zerospin/core/StandaloneNode/executeStandaloneNext';
 import type { ISystem } from '@zerospin/core/system/types';
@@ -97,6 +92,9 @@ import {
   counterV1,
   models,
 } from './fixtures/recovery/counter.ts';
+import { readServiceFinalCommand } from './fixtures/recovery/legacyServiceFinal.ts';
+import { LegacyServiceNode } from './fixtures/recovery/LegacyServiceNode.ts';
+import { legacyServiceNodeDatabase } from './fixtures/recovery/legacyServiceNodeDatabase.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 
@@ -248,8 +246,9 @@ function openAggregate(
   });
 }
 
-function openService(
+function openServiceNode<N extends ServiceNode>(
   db: ReturnType<typeof nodeDb>,
+  Node: new (...args: ConstructorParameters<typeof ServiceNode>) => N,
   definitionHash = serviceIdentity.definitionHash,
 ) {
   return Effect.gen(function* () {
@@ -261,7 +260,7 @@ function openService(
         runSync: Effect.runSyncWith(context),
       }),
     );
-    const node = new ServiceNode(
+    const node = new Node(
       db,
       { identity: { ...serviceIdentity, definitionHash }, lock: serviceLock },
       view,
@@ -270,6 +269,13 @@ function openService(
     yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
     return node;
   });
+}
+
+function openService(
+  db: ReturnType<typeof nodeDb>,
+  definitionHash = serviceIdentity.definitionHash,
+) {
+  return openServiceNode(db, LegacyServiceNode, definitionHash);
 }
 
 const aggregateHistory = Effect.gen(function* () {
@@ -846,18 +852,17 @@ const refusedOpens = [
 
 type IHistoryNode = IRecoveryNode &
   Pick<
-    AggregateNode | ServiceNode,
+    AggregateNode | LegacyServiceNode,
     | 'admissionRejected'
     | 'history'
     | 'nextPush'
     | 'prepareReset'
     | 'setPushPaused'
-    | 'readConnectedRecoveryIdentity'
     | 'setConnectedRecoveryHandler'
   > & {
     repairConnectedBaseline(
       input: Parameters<
-        (AggregateNode | ServiceNode)['repairConnectedBaseline']
+        (AggregateNode | LegacyServiceNode)['repairConnectedBaseline']
       >[0],
     ): Promise<void>;
   };
@@ -892,7 +897,7 @@ const histories = [
   {
     name: 'ServiceNode',
     history: serviceHistory,
-    database: serviceNodeDatabase,
+    database: legacyServiceNodeDatabase,
     baselineVersion: 23,
     open: openService,
     input: serviceInput,
@@ -1625,9 +1630,11 @@ describe.each(histories)('$name immutable history', setup => {
 
           // 2 — The repaired resource already includes the historical successes.
           const release = await node.prepareReset(undefined, true);
-          expect(await node.readConnectedRecoveryIdentity()).toBe(
-            retainedA.nodeId,
-          );
+          if (node instanceof AggregateNode) {
+            expect(await node.readConnectedRecoveryIdentity()).toBe(
+              retainedA.nodeId,
+            );
+          }
           await node.repairConnectedBaseline({
             ...position3,
             dispositionChainHash: foreign.dispositionChainHash,
@@ -4365,6 +4372,309 @@ describe('Paged AggregateNode recovery', () => {
           ).rejects.toMatchObject({ code: 'node-storage-upgrade-invalid' });
           expect(readResourceChanges).not.toHaveBeenCalled();
           expect(await readUpgradeState(db)).toEqual(before);
+        });
+      }),
+  );
+});
+
+describe('Paged ServiceNode recovery', () => {
+  it.effect(
+    'refreshes the intermediate selected view from a previous format without losing originals',
+    () =>
+      Effect.gen(function* () {
+        const { db, node } = yield* serviceHistory;
+        const first = { ...serviceInput, sessionIndex: 1 };
+        const second = { ...serviceInput, ...secondInput };
+        const outcome = {
+          _tag: 'Success' as const,
+          success: 'old result',
+          finalizedAt: new Date('2027-01-01T00:00:00.000Z'),
+        };
+        const intermediate = { ...baselineResource, id: 'cnt_transient' };
+        const nodeId = yield* Effect.promise(async () => {
+          const { nodeId } = await node.accept(first);
+          await node.receiveCommand({
+            ...success,
+            serviceIndex: 1,
+            pushIndex: 1,
+            outcome,
+            delta: { upserted: [], deleted: [] },
+          });
+          await node.receiveCommand({
+            ...foreign,
+            serviceIndex: 2,
+            delta: { upserted: [intermediate], deleted: [] },
+          });
+          await node.accept(second);
+          await node.close();
+          return nodeId;
+        });
+        const reopened = yield* openServiceNode(db, ServiceNode);
+        yield* Effect.promise(async () => {
+          await reopened.initializePagedStorage(false);
+          const checkpoint = {
+            serviceIndex: 3,
+            dispositionChainHash: 'f'.repeat(64),
+          };
+          const before = await reopened.snapshot({ authoritative: true });
+          expect(before).toMatchObject({
+            metadata: { nodeId, serviceIndex: 2, admittedThroughPushIndex: 1 },
+            pushIndex: 2,
+            outcomeIndex: 1,
+          });
+          expect(before.resources).toEqual(
+            expect.arrayContaining([baselineResource, intermediate]),
+          );
+
+          await reopened.authenticated(serviceIdentity);
+          await reopened.reconcile({
+            ...reopened.definition,
+            nodeId,
+            assertCurrent: vi.fn(),
+            async readResourceChanges(request) {
+              expect(request).toEqual({ afterIndex: null });
+              return {
+                rows: [
+                  {
+                    lastIndex: 0,
+                    resourceId: baselineResource.id,
+                    modelName: baselineResource.modelName,
+                    deleted: false,
+                    resource: JSON.stringify(baselineResource),
+                  },
+                ],
+                cursor: null,
+                checkpoint,
+                view:
+                  serviceCheckpointView('a'.repeat(64), checkpoint) +
+                  '0'.repeat(64),
+              };
+            },
+            async readPushResolutions(request) {
+              expect(request).toEqual({ afterPushIndex: 1, through: 3 });
+              return { through: 3, hasMore: false, resolutions: [] };
+            },
+          });
+          expect(await reopened.snapshot()).toMatchObject({
+            resources: [
+              { id: baselineResource.id, amount: baselineResource.amount + 1 },
+            ],
+            metadata: { ...checkpoint, nodeId, admittedThroughPushIndex: 1 },
+            pushIndex: 2,
+            outcomeIndex: 1,
+          });
+          expect(await reopened.readSubmissions({ limit: 2 })).toMatchObject([
+            { pushIndex: 2, outcome: null },
+            { pushIndex: 1, outcome },
+          ]);
+        });
+      }),
+  );
+
+  it.effect(
+    'keeps pending originals through migration and installs only complete recovery',
+    () =>
+      Effect.gen(function* () {
+        const { db, node } = yield* serviceHistory;
+        const first = { ...serviceInput, sessionIndex: 1 };
+        const second = { ...serviceInput, ...secondInput };
+        const retained = yield* Effect.promise(async () => {
+          const submission = await node.accept(first);
+          await node.accept(second);
+          await node.close();
+          return submission;
+        });
+        const reopened = yield* openServiceNode(db, ServiceNode);
+        yield* Effect.promise(async () => {
+          await expect(reopened.initializePagedStorage(false)).resolves.toEqual(
+            {
+              created: false,
+              needsSnapshot: false,
+              nodeId: retained.nodeId,
+            },
+          );
+          expect(await reopened.snapshot()).toMatchObject({
+            metadata: { nodeId: retained.nodeId, serviceIndex: 0 },
+            resources: [{ amount: baselineResource.amount + 2 }],
+          });
+          await reopened.requireFreshConfirmedView(() => true);
+          await reopened.authenticated(serviceIdentity);
+          const base = {
+            ...reopened.definition,
+            nodeId: retained.nodeId,
+            assertCurrent: vi.fn(),
+          };
+          const binding = 'b'.repeat(64);
+          const checkpoint = {
+            serviceIndex: 9,
+            dispositionChainHash: 'a'.repeat(64),
+          };
+          const view =
+            serviceCheckpointView(binding, checkpoint) + '0'.repeat(64);
+          const row = {
+            modelName: baselineResource.modelName,
+            resourceId: baselineResource.id,
+            lastIndex: 9,
+            deleted: false as const,
+            resource: JSON.stringify(baselineResource),
+          };
+          await expect(
+            reopened.reconcile({
+              ...base,
+              async readResourceChanges(request) {
+                if ('cursor' in request) throw new Error('interrupted');
+                expect(request).toEqual({ afterIndex: null });
+                return {
+                  rows: [row],
+                  cursor: {
+                    lastIndex: row.lastIndex,
+                    modelName: row.modelName,
+                    resourceId: row.resourceId,
+                    startedAtIndex: 9,
+                    binding,
+                  },
+                  checkpoint: null,
+                  view: null,
+                };
+              },
+              async readPushResolutions() {
+                throw new Error('unfinished resource transfer');
+              },
+            }),
+          ).rejects.toThrow('interrupted');
+          expect(await reopened.snapshot()).toMatchObject({
+            metadata: { nodeId: retained.nodeId, serviceIndex: null },
+            pushIndex: 2,
+            outcomeIndex: 0,
+            resources: [],
+          });
+          await reopened.reconcile({
+            ...base,
+            async readResourceChanges(request) {
+              expect(request).toEqual({ afterIndex: null });
+              return { rows: [row], cursor: null, checkpoint, view };
+            },
+            async readPushResolutions(request) {
+              expect(request).toEqual({ afterPushIndex: 0, through: 9 });
+              return { through: 9, resolutions: [], hasMore: false };
+            },
+          });
+          const installed = await reopened.snapshot();
+          expect(installed).toMatchObject({
+            metadata: { ...checkpoint, admittedThroughPushIndex: 0 },
+            pushIndex: 2,
+            outcomeIndex: 0,
+            resources: [{ amount: baselineResource.amount + 2 }],
+          });
+
+          const next = {
+            serviceIndex: 11,
+            dispositionChainHash: 'c'.repeat(64),
+          };
+          const resolution = {
+            nodeId: retained.nodeId,
+            identity: serviceIdentity.claims.identity,
+            sessionId: first.sessionId,
+            sessionName: first.sessionName,
+            commandName: first.commandName,
+            contractVersion: first.contractVersion,
+            serviceName: first.serviceName,
+            serviceVersion: serviceIdentity.serviceVersion,
+            actorName: first.actorName,
+            actorVersion: first.actorVersion,
+          };
+          const successOutcome = {
+            _tag: 'Success' as const,
+            success: 'no-op',
+            finalizedAt: new Date('2027-01-01T00:00:00.000Z'),
+          };
+          const failedOutcome = {
+            _tag: 'Failure' as const,
+            failure: privateFailure,
+            finalizedAt: new Date('2027-01-01T00:00:01.000Z'),
+          };
+          const update: Parameters<ServiceNode['reconcile']>[0] = {
+            ...base,
+            async readResourceChanges(request) {
+              expect(request).toEqual({
+                afterIndex: 9,
+                dispositionChainHash: checkpoint.dispositionChainHash,
+                view,
+              });
+              return {
+                rows: [],
+                cursor: null,
+                checkpoint: next,
+                view: serviceCheckpointView(binding, next) + '0'.repeat(64),
+              };
+            },
+            async readPushResolutions(request) {
+              expect(request).toEqual({ afterPushIndex: 0, through: 11 });
+              return {
+                through: 11,
+                hasMore: false,
+                resolutions: [
+                  {
+                    ...resolution,
+                    payload: first.payload,
+                    id: assignedA,
+                    pushIndex: 1,
+                    sessionIndex: 1,
+                    serviceIndex: 10,
+                    dispositionChainHash: 'e'.repeat(64),
+                    outcome: successOutcome,
+                  },
+                  {
+                    ...resolution,
+                    payload: second.payload,
+                    id: assignedB,
+                    pushIndex: 2,
+                    sessionIndex: 2,
+                    serviceIndex: 11,
+                    dispositionChainHash: next.dispositionChainHash,
+                    outcome: failedOutcome,
+                  },
+                ],
+              };
+            },
+          };
+          await expect(
+            reopened.reconcile(update, {
+              ...next,
+              dispositionChainHash: 'f'.repeat(64),
+            }),
+          ).rejects.toMatchObject({
+            code: 'node-execution-checkpoint-invalid',
+          });
+          expect(await reopened.snapshot()).toEqual(installed);
+          const received = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<void>();
+          const stale = reopened.reconcile({
+            ...update,
+            async readPushResolutions(request) {
+              const page = await update.readPushResolutions(request);
+              received.resolve();
+              await release.promise;
+              return page;
+            },
+          });
+          const staleResult = expect(stale).rejects.toMatchObject({
+            code: 'node-execution-checkpoint-invalid',
+          });
+          await received.promise;
+          await reopened.reconcile(update, next);
+          release.resolve();
+          await staleResult;
+          expect(await reopened.snapshot()).toMatchObject({
+            metadata: { ...next, admittedThroughPushIndex: 2 },
+            pushIndex: 2,
+            outcomeIndex: 2,
+            resources: [baselineResource],
+          });
+          expect(await reopened.readSubmissions({ limit: 2 })).toMatchObject([
+            { pushIndex: 2, serviceIndex: 11, outcome: failedOutcome },
+            { pushIndex: 1, serviceIndex: 10, outcome: successOutcome },
+          ]);
         });
       }),
   );

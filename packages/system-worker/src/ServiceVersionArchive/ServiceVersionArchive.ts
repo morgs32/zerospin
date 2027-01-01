@@ -24,6 +24,7 @@ import {
 import { encodeServiceEvaluatedCommandRow } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
 
+import { NodePushPageRequest, readNodePushPage } from './readNodePushPage.js';
 import {
   decodeServiceHistoryCommand,
   readServiceCommandPage,
@@ -158,6 +159,39 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
                 }),
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Internal lookup. ServiceVersionChain supplies both published bounds. */
+  async getNodePushPage(
+    props: typeof NodePushPageRequest.Type,
+  ): Promise<
+    IRpcEnvelope<ReturnType<typeof readNodePushPage>, IZerospinErrorJson>
+  > {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Effect.fn('ServiceVersionArchive.getNodePushPage')(
+        { self: this },
+        function* () {
+          const request = yield* Schema.decodeUnknownEffect(
+            NodePushPageRequest,
+          )(props, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'service-version-archive-read-failed',
+              prefix: 'Invalid Node push page',
+            }),
+          );
+          yield* Effect.promise(this.activate);
+          return yield* Effect.try({
+            try: () =>
+              readNodePushPage(this.db, this.key.serviceVersion, request),
+            catch: error =>
+              ensureZerospinError({
+                code: 'service-version-archive-read-failed',
+                error,
+              }),
+          });
+        },
+      )().pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

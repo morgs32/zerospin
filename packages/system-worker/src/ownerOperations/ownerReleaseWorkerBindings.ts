@@ -262,10 +262,6 @@ export interface IServiceOperations {
     typeof serviceVersionChainNameUtils.makeName,
     ServiceVersionChain['getEvaluatedCommandPage']
   >;
-  setServiceActorSessionDemand: IAddressed<
-    typeof serviceActorVersionRepoNameUtils.makeName,
-    ServiceActorVersionRepo['setSessionDemand']
-  >;
   getServiceActorInitializationStatus: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,
     ServiceActorVersionRepo['getInitializationStatus']

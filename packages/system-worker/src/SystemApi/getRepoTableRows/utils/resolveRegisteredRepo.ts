@@ -17,10 +17,6 @@ import { ServiceChains } from '../../../repoServices/ServiceChains.js';
 import { ServiceVersionArchives } from '../../../repoServices/ServiceVersionArchives.js';
 import { ServiceVersionChains } from '../../../repoServices/ServiceVersionChains.js';
 import { ServiceVersionRepos } from '../../../repoServices/ServiceVersionRepos.js';
-import { getServiceActorChain } from '../../../ServiceActorChain/getServiceActorChain.js';
-import { serviceActorChainNameUtils } from '../../../ServiceActorChain/serviceActorChainName.js';
-import { getServiceActorExposedArchive } from '../../../ServiceActorExposedArchive/getServiceActorExposedArchive.js';
-import { serviceActorArchiveNameUtils } from '../../../ServiceActorExposedArchive/serviceActorArchive.js';
 import { serviceActorVersionRepoNameUtils } from '../../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { serviceChainNameUtils } from '../../../ServiceChain/serviceChainName.js';
 import { serviceVersionArchiveNameUtils } from '../../../ServiceVersionArchive/serviceVersionArchiveName.js';
@@ -40,20 +36,6 @@ export const resolveRegisteredRepo = makeFn('SystemApi.resolveRegisteredRepo')(
     switch (repoType) {
       case 'SystemRepo':
         return systemRepo;
-      case 'ServiceActorChain':
-        return yield* getServiceActorChain({
-          key: {
-            ...(yield* serviceActorChainNameUtils.parseName(repoName)),
-            systemId,
-          },
-        });
-      case 'ServiceActorExposedArchive':
-        return yield* getServiceActorExposedArchive({
-          key: {
-            ...(yield* serviceActorArchiveNameUtils.parseName(repoName)),
-            systemId,
-          },
-        });
       case 'AggregateChain':
         return yield* (yield* AggregateChains).getRepo({
           key: {

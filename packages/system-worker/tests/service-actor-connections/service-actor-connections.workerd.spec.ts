@@ -1,5 +1,5 @@
 import { it } from '@effect/vitest';
-import { hashDispositionChain } from '@zerospin/core/contracts/dispositionChainHash';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import {
@@ -28,15 +28,15 @@ import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
+import { getLocalServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import type { IServiceActorSessionAdmission } from '../../src/ownerOperations/validateNativeActorSession.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { validateServiceSessionLock } from '../../src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts';
-import { serviceActorChainNameUtils } from '../../src/ServiceActorChain/serviceActorChainName.ts';
-import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import { genesisDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
+import { applyEvaluatedCommands } from '../../src/serviceProjection/applyEvaluatedCommands.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
@@ -89,6 +89,19 @@ const locks = ([1, 2] as const).map(version => {
   });
 });
 const lock = locks[0]!;
+const recoveryActor =
+  system.services.reservations.releases[1].actors.capabilityViewer;
+const recoveryLock = makeServiceSessionLock({
+  ...release,
+  ...actorIdentity,
+  kind: 'service',
+  identity: recoveryActor.authentication.identity,
+  sessionName: 'viewer',
+  claimsSchema: recoveryActor.claimsSchema,
+  contracts: recoveryActor.contracts,
+  models: recoveryActor.exposedModels,
+  modelNames: ['reservation'],
+});
 const secondLock = locks[1]!;
 const emptyLock = { ...lock, contracts: {}, models: {} };
 const viewer = {
@@ -105,8 +118,6 @@ const genesis = {
 const resume = {
   type: 'resume',
   nodeId: viewer.nodeId,
-  outcomeIndex: 0,
-  ...genesis,
 };
 const snapshotRequest: { args: [{ nodeId: null }]; traceContext: null } = {
   args: [{ nodeId: null }],
@@ -175,7 +186,6 @@ async function readTickets() {
   if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
   return result.success.rows;
 }
-let chain: ReturnType<typeof env.SERVICE_ACTOR_CHAIN.getByName>;
 let source: ReturnType<typeof env.SERVICE_CHAIN.getByName>;
 let systemRepo: ReturnType<
   typeof env.ACTOR_CONNECTION_TEST_SYSTEM_REPO.getByName
@@ -190,9 +200,6 @@ const repoName = Effect.runSync(
 
 beforeEach(async () => {
   await reset();
-  chain = env.SERVICE_ACTOR_CHAIN.getByName(
-    Effect.runSync(serviceActorChainNameUtils.makeName(sourceKey)),
-  );
   source = Effect.runSync(
     getServiceChain({
       key: { systemId: key.systemId, serviceName: key.serviceName },
@@ -206,13 +213,6 @@ beforeEach(async () => {
   expect((await catalog.initialize()).result._tag).toBe('Success');
   repo = env.SERVICE_ACTOR_VERSION_REPO.getByName(repoName);
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
-  await runDurableObjectAlarm(repo);
-  await expect
-    .poll(async () => (await repo.getInitializationStatus()).result)
-    .toEqual({
-      _tag: 'Success',
-      success: { status: 'ready' },
-    });
 });
 afterEach(async () => {
   for (const socket of sockets) {
@@ -532,62 +532,29 @@ function serviceApi() {
   return new ServiceApi({ systemName: system.name, ...release });
 }
 
-it('holds a Service session snapshot through its history reply and refuses another read on the issued handle after retirement', async () => {
-  const api = serviceApi();
-  const access = await api.admit({
-    actorName: key.actorName,
-    actorVersion: key.actorVersion,
-    credentials: { token: 'reader' },
-  });
-  const session = await access.authorize({
-    sessionName: lock.sessionName,
-    serviceSessionLock: lock,
-  });
+it('pins a Service resource page during delivery and refuses another read after retirement', async () => {
   const catalog = env.SYSTEM_REPO.getByName('system');
   const durableObjectId =
     env.SERVICE_ACTOR_VERSION_REPO.idFromName(repoName).toString();
-  const historyReply = Promise.withResolvers<void>();
-  const lookup = env.SERVICE_ACTOR_CHAIN.getByName.bind(
-    env.SERVICE_ACTOR_CHAIN,
-  );
-  const history = vi.fn();
-  vi.spyOn(env.SERVICE_ACTOR_CHAIN, 'getByName').mockImplementation(
-    name =>
-      new Proxy(lookup(name), {
-        get(stub, method) {
-          if (method === 'getCheckpoint') {
-            return async (
-              request: Parameters<typeof chain.getCheckpoint>[0],
-            ) => {
-              const reply = await stub.getCheckpoint(request);
-              history();
-              await historyReply.promise;
-              return reply;
-            };
-          }
-          return Reflect.get(stub, method);
-        },
-      }),
-  );
-  const nodeId = 'node_retirement';
-  expect(
-    (
-      await source.registerNode({
-        nodeId,
-        serviceVersion: release.serviceVersion,
-        ...actorIdentity,
-        sessionName: lock.sessionName,
-        claims,
-        create: true,
-      })
-    ).result._tag,
-  ).toBe('Success');
-  const snapshot = session.getSnapshot({
-    args: [{ nodeId }],
-    traceContext: null,
-  });
+  const client = await openSocket();
+  await expect
+    .poll(() => client.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
+  client.socket.send(JSON.stringify(resume));
+  await expect.poll(() => client.frames.at(-1)?.type).toBe('recovery-required');
+
+  const authorization = Promise.withResolvers<void>();
+  const check = ServiceVersionRepo.prototype.checkSessionAccess;
+  const paused = vi
+    .spyOn(ServiceVersionRepo.prototype, 'checkSessionAccess')
+    .mockImplementationOnce(async function (this: ServiceVersionRepo, request) {
+      const decision = await check.call(this, request);
+      await authorization.promise;
+      return decision;
+    });
+  const page = readResources(client);
   try {
-    await expect.poll(() => history.mock.calls.length).toBe(1);
+    await expect.poll(() => paused.mock.calls.length).toBe(1);
     expect((await catalog.retireRelease(release)).result).toMatchObject({
       _tag: 'Success',
       success: {
@@ -599,49 +566,46 @@ it('holds a Service session snapshot through its history reply and refuses anoth
             repoName,
             durableObjectId,
             repoType: 'ServiceActorVersionRepo',
-            reads: [{ method: 'getSnapshot', count: 1 }],
+            reads: [{ method: 'serviceSocket', count: 1 }],
           },
         ],
       },
     });
   } finally {
-    historyReply.resolve();
+    authorization.resolve();
   }
-  expect((await snapshot).result).toMatchObject({
-    _tag: 'Success',
-    success: { serviceIndex: 0, resources: [] },
-  });
-  expect((await catalog.retireRelease(release)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release },
-  });
-  expect((await session.getSnapshot(snapshotRequest)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'owner-release-retired' },
-  });
+  expect(await page).toMatchObject({ checkpoint: genesis, rows: [] });
+  await expect
+    .poll(async () => (await catalog.retireRelease(release)).result)
+    .toMatchObject({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
+  client.socket.send(
+    JSON.stringify({
+      type: 'readResourceChanges',
+      request: { afterIndex: null },
+    }),
+  );
+  await expect.poll(() => client.closeReason).toBe('session-access-revoked');
+  expect(
+    client.frames.filter(frame => frame.type === 'resourcePage'),
+  ).toHaveLength(1);
 });
 
-it('delivers initializing before a pending status read and retries through a fresh socket after transport failure', async () => {
-  const interruptStatusRead = Promise.withResolvers<void>();
-  const interrupted = vi
-    .spyOn(ServiceActorVersionRepo.prototype, 'getInitializationStatus')
-    .mockImplementationOnce(async () => {
-      await interruptStatusRead.promise;
-      throw new Error('Interrupted actor Repo status read');
-    });
-  const state = await openSocket();
-  try {
-    await expect.poll(() => state.frames).toEqual([{ type: 'initializing' }]);
-    await expect.poll(() => interrupted.mock.calls.length).toBe(1);
-  } finally {
-    interruptStatusRead.resolve();
-  }
-  await expect.poll(() => state.closeCode).toBe(1011);
-  interrupted.mockRestore();
-  const next = await openSocket();
+it('resumes a hibernated Service socket at its durable checkpoint', async () => {
+  const client = await openSocket();
   await expect
-    .poll(() => next.frames)
+    .poll(() => client.frames, { timeout: 6000 })
     .toEqual([{ type: 'initializing' }, { type: 'ready' }]);
+  await evictDurableObject(repo, { webSockets: 'hibernate' });
+  client.socket.send(JSON.stringify(resume));
+  await expect
+    .poll(() => client.frames.at(-1))
+    .toEqual({
+      type: 'recovery-required',
+      ...genesis,
+    });
 });
 
 it.each([1, 2] as const)(
@@ -680,19 +644,11 @@ it.each([1, 2] as const)(
         .poll(() => peer.frames.at(-1)?.type, { timeout: 5000 })
         .toBe('ready');
       peer.socket.send(JSON.stringify(resume));
-      await expect.poll(() => peer.frames.at(-1)?.type).toBe('replay-complete');
+      await expect
+        .poll(() => peer.frames.at(-1)?.type)
+        .toBe('recovery-required');
     }
 
-    const owningChain = env.SERVICE_ACTOR_CHAIN.getByName(
-      Effect.runSync(
-        serviceActorChainNameUtils.makeName({
-          systemId: key.systemId,
-          ...address,
-          actorName: actor.name,
-          identity: memberClaims.identity,
-        }),
-      ),
-    );
     const memberRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
       Effect.runSync(
         serviceActorVersionRepoNameUtils.makeName({
@@ -708,45 +664,36 @@ it.each([1, 2] as const)(
       runInDurableObject(memberRepo, (_, state) =>
         state.storage.kv.get('actor-demand/membership'),
       );
-    const connectionLocks = () =>
-      runInDurableObject(owningChain, ({ db, schema }) =>
-        db.select().from(schema.connectionLocks).all(),
-      );
-    const sessionDemand = () =>
-      runInDurableObject(memberRepo, (_, { storage }) => {
-        const prefix = 'actor-demand/session/';
-        return Array.from(storage.kv.list({ prefix }), ([entry]) =>
-          entry.slice(prefix.length),
-        ).sort();
-      });
-    const locks = await connectionLocks();
-    expect(locks).toHaveLength(2);
-    expect(locks).toEqual(
-      expect.arrayContaining(
-        [[], ['reservation']].map(modelNames =>
-          expect.objectContaining({
-            connectionId: expect.any(String),
-            ownerVersion: serviceVersion,
-            actorVersion: actor.version,
-            modelNames: JSON.stringify(modelNames),
-            contractVersions: '{}',
+    const socketLocks = () =>
+      runInDurableObject(memberRepo, (_, { storage }) =>
+        Array.from(
+          storage.kv.list<{ serviceSessionLock: typeof memberLock }>({
+            prefix: 'service-session/',
+          }),
+          ([, { serviceSessionLock }]) => ({
+            modelNames: Object.keys(serviceSessionLock.models),
+            contractNames: Object.keys(serviceSessionLock.contracts),
+            actorVersion: serviceSessionLock.actorVersion,
+            serviceVersion: serviceSessionLock.serviceVersion,
           }),
         ),
-      ),
-    );
-    const fullLock = locks.find(lock => lock.modelNames === '["reservation"]');
-    if (!fullLock) expect.fail('Expected the reservation Session lock');
-    if (serviceVersion === 1) {
-      expect(await sessionDemand()).toEqual(
-        locks.map(lock => lock.connectionId).sort(),
       );
-    }
-
-    await evictDurableObject(owningChain, { webSockets: 'hibernate' });
-    first.socket.close();
-    await expect.poll(connectionLocks, { timeout: 5000 }).toEqual([fullLock]);
+    const fullLock = {
+      modelNames: ['reservation'],
+      contractNames: [],
+      actorVersion: actor.version,
+      serviceVersion,
+    };
     if (serviceVersion === 1) {
-      expect(await sessionDemand()).toEqual([fullLock.connectionId]);
+      expect(await socketLocks()).toEqual(
+        expect.arrayContaining([fullLock, { ...fullLock, modelNames: [] }]),
+      );
+      expect(await socketLocks()).toHaveLength(2);
+      await evictDurableObject(memberRepo, { webSockets: 'hibernate' });
+    }
+    first.socket.close();
+    if (serviceVersion === 1) {
+      await expect.poll(socketLocks, { timeout: 5000 }).toEqual([fullLock]);
     }
 
     const granted = await source.executeDirectCommand({
@@ -791,10 +738,8 @@ it.each([1, 2] as const)(
     await expect
       .poll(() => second.frames.at(-1))
       .toMatchObject({
-        type: 'commands',
-        commands: expect.arrayContaining([
-          expect.objectContaining({ serviceIndex: 2 }),
-        ]),
+        type: 'recovery-required',
+        serviceIndex: 2,
       });
 
     const later = await source.executeDirectCommand({
@@ -816,8 +761,8 @@ it.each([1, 2] as const)(
     await expect
       .poll(() => second.frames.at(-1))
       .toMatchObject({
-        type: 'commands',
-        commands: [expect.objectContaining({ serviceIndex: 3 })],
+        type: 'recovery-required',
+        serviceIndex: 3,
       });
 
     const subscriptions = () =>
@@ -830,9 +775,8 @@ it.each([1, 2] as const)(
     expect(await subscriptions()).toBe(1);
     second.socket.close();
     await expect.poll(subscriptions, { timeout: 5000 }).toBe(0);
-    await expect.poll(connectionLocks, { timeout: 5000 }).toEqual([]);
     if (serviceVersion === 1) {
-      expect(await sessionDemand()).toEqual([]);
+      await expect.poll(socketLocks, { timeout: 5000 }).toEqual([]);
     }
   },
 );
@@ -842,9 +786,11 @@ it.each([
   { type: 'unsubscribeHistory' },
 ])('rejects the retired Service socket frame $type', async request => {
   const client = await openSocket();
-  await expect.poll(() => client.frames.at(-1)?.type).toBe('ready');
+  await expect
+    .poll(() => client.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
   client.socket.send(JSON.stringify(resume));
-  await expect.poll(() => client.frames.at(-1)?.type).toBe('replay-complete');
+  await expect.poll(() => client.frames.at(-1)?.type).toBe('recovery-required');
   const frameCount = client.frames.length;
   client.socket.send(JSON.stringify(request));
   await expect.poll(() => client.closeCode).toBe(4003);
@@ -856,7 +802,9 @@ it.each([
 
 it('rejects a resume for a different Node than the spent ticket', async () => {
   const state = await openSocket();
-  await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
+  await expect
+    .poll(() => state.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
   state.socket.send(JSON.stringify({ ...resume, nodeId: 'node_other' }));
   await expect.poll(() => state.closeCode).toBe(4003);
   expect(state.frames.slice(2)).toEqual([
@@ -864,96 +812,191 @@ it('rejects a resume for a different Node than the spent ticket', async () => {
   ]);
 });
 
-it.each([
-  {
-    serviceIndex: 0,
-    dispositionChainHash: 'f'.repeat(64),
-    retained: resume.dispositionChainHash,
-  },
-  {
-    serviceIndex: 1,
-    dispositionChainHash: resume.dispositionChainHash,
-    retained: null,
-  },
-])(
-  'rejects a conflicting checkpoint at $serviceIndex before replay',
-  async ({ retained, ...requested }) => {
-    const state = await openSocket();
-    await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
-    state.socket.send(JSON.stringify({ ...resume, ...requested }));
-    await expect.poll(() => state.closeCode).toBe(4003);
-    expect(state.frames.slice(2)).toEqual([
+it('recovers a committed add-and-remove batch after a lost socket wake', async () => {
+  const actor =
+    system.services.reservations.releases[1].actors.socketBatchViewer;
+  const batchKey = {
+    ...sourceKey,
+    actorName: actor.name,
+    actorVersion: actor.version,
+  };
+  const batchRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(batchKey)),
+  );
+  const batchLock = makeServiceSessionLock({
+    ...release,
+    actorName: actor.name,
+    actorVersion: actor.version,
+    kind: 'service',
+    identity: actor.authentication.identity,
+    sessionName: 'viewer',
+    claimsSchema: actor.claimsSchema,
+    contracts: actor.contracts,
+    models: actor.exposedModels,
+    modelNames: ['reservation'],
+  });
+  const client = await openSocket({ serviceSessionLock: batchLock });
+  await expect
+    .poll(() => client.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
+  client.socket.send(JSON.stringify(resume));
+  await expect
+    .poll(() => client.frames.at(-1))
+    .toEqual({
+      type: 'recovery-required',
+      ...genesis,
+    });
+  client.socket.send(
+    JSON.stringify({
+      type: 'readResourceChanges',
+      request: { afterIndex: null },
+    }),
+  );
+  await expect.poll(() => client.frames.at(-1)?.type).toBe('resourcePage');
+  const base = client.frames.at(-1);
+  if (base?.type !== 'resourcePage' || base.page.checkpoint === null) {
+    expect.fail('Expected the complete initial checkpoint');
+  }
+
+  const chain = Effect.runSync(getLocalServiceVersionChain({ key: sourceKey }));
+  await expect
+    .poll(
+      () =>
+        systemRepo.countServiceActorSubscriptions({
+          systemId: key.systemId,
+          ...release,
+          actorName: actor.name,
+          identityKey: JSON.stringify(claims.identity),
+        }),
+      { timeout: 6000 },
+    )
+    .toBe(1);
+  // The test delivers the two archived evaluations together and omits the fast wake.
+  expect(
+    (
+      await chain.withdrawActorSubscription({
+        actorName: actor.name,
+        actorVersion: actor.version,
+        identity: claims.identity,
+      })
+    ).result._tag,
+  ).toBe('Success');
+
+  const commands = [
+    {
+      commandName: 'createReservation',
+      payload: { reservationId: claims.identity.userId, expiresAt: 2000 },
+    },
+    {
+      commandName: 'removeReservation',
+      payload: { reservationId: claims.identity.userId },
+    },
+  ];
+  const admittedIds: string[] = [];
+  for (const [offset, { commandName, payload }] of commands.entries()) {
+    const pushIndex = offset + 1;
+    client.socket.send(
+      JSON.stringify({
+        type: 'pushServiceCommand',
+        command: {
+          ...viewer,
+          actorName: actor.name,
+          actorVersion: actor.version,
+          commandName,
+          contractVersion: 1,
+          payload: JSON.stringify(payload),
+          sessionId: 'sesn_batch',
+          sessionIndex: pushIndex,
+          pushIndex,
+        },
+      }),
+    );
+    const admission = () => {
+      const frame = client.frames.find(
+        frame =>
+          frame.type === 'serviceCommandAdmission' &&
+          frame.pushIndex === pushIndex,
+      );
+      return frame?.type === 'serviceCommandAdmission'
+        ? frame.admission
+        : undefined;
+    };
+    await expect
+      .poll(admission, { timeout: 6000 })
+      .toMatchObject({ _tag: 'Admitted' });
+    const admitted = admission();
+    if (admitted?._tag !== 'Admitted') {
+      expect.fail('Missing successful admission');
+    }
+    admittedIds.push(admitted.id);
+  }
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
+  const rows: IEvaluatedServiceCommand[] = [];
+  for (const serviceIndex of [1, 2]) {
+    const { result } = await chain.getEvaluatedCommand({ serviceIndex });
+    if (result._tag !== 'Success' || result.success?.origin !== 'session') {
+      expect.fail('Expected the archived Session evaluation');
+    }
+    expect(result.success.outcome._tag).toBe('Success');
+    expect(result.success.operations).toMatchObject([
       {
-        type: 'state-required',
-        reason: 'checkpoint-conflict',
-        requested,
-        retainedDispositionChainHash: retained,
-        current: genesis,
+        operationName: serviceIndex === 1 ? 'create' : 'delete',
+        resourceId: claims.identity.userId,
       },
     ]);
-  },
-);
-
-it('acknowledges an exposed append and freezes the batch while the addressed release checks access', async () => {
-  const client = await openSocket();
-  await expect.poll(() => client.frames.at(-1)?.type).toBe('ready');
-  client.socket.send(JSON.stringify(resume));
-  await expect.poll(() => client.frames.at(-1)?.type).toBe('replay-complete');
-
-  const releaseCheck = Promise.withResolvers<void>();
-  const check = ServiceVersionRepo.prototype.checkSessionAccess;
-  const authorization = vi
-    .spyOn(ServiceVersionRepo.prototype, 'checkSessionAccess')
-    .mockImplementationOnce(async function (this: ServiceVersionRepo, request) {
-      await releaseCheck.promise;
-      return check.call(this, request);
-    });
-  const first = {
-    serviceIndex: 1,
-    id: 'cmd_append_1' as const,
-    commandName: 'renewSelectedReservation',
-    dispositionChainHash: '1'.repeat(64),
-    delta: { upserted: [], deleted: [] },
-    commandResolution: null,
-  };
-  let acknowledged = false;
-  const reply = chain
-    .appendExposedCommands({ sourceKey, commands: [first] })
-    .then(({ result }) => {
-      acknowledged = result._tag === 'Success';
-    });
-  try {
-    await expect.poll(() => authorization.mock.calls.length).toBe(1);
-    await expect.poll(() => acknowledged).toBe(true);
-    const next = await chain.appendExposedCommands({
-      sourceKey,
-      commands: [
-        {
-          ...first,
-          serviceIndex: 2,
-          id: 'cmd_append_2',
-          dispositionChainHash: '2'.repeat(64),
-        },
-      ],
-    });
-    expect(next.result._tag).toBe('Success');
-    expect(authorization).toHaveBeenCalledTimes(1);
-    expect(delivered(client)).toEqual([]);
-  } finally {
-    releaseCheck.resolve();
-    await reply;
+    rows.push(result.success);
   }
+  const finalHash = rows[1]!.dispositionChainHash;
+  const afterResume = client.frames.length;
+
+  // Commit without the live wake, then let alarm recovery inspect the
+  // retained projection head against the hibernating socket attachment.
+  await runInDurableObject(batchRepo, instance =>
+    config.managedRuntime.runPromise(
+      instance.repoAlarms.commitWithRecovery(
+        applyEvaluatedCommands({ key: batchKey, db: instance.db, rows }),
+      ),
+    ),
+  );
+  await evictDurableObject(batchRepo, { webSockets: 'hibernate' });
+  await runDurableObjectAlarm(batchRepo);
+  const checkpoint = { serviceIndex: 2, dispositionChainHash: finalHash };
   await expect
-    .poll(() => delivered(client).map(row => row.serviceIndex))
-    .toEqual([1, 2]);
-  expect(authorization).toHaveBeenCalledTimes(2);
-});
+    .poll(() => client.frames.slice(afterResume))
+    .toEqual([{ type: 'recovery-required', ...checkpoint }]);
+  client.socket.send(
+    JSON.stringify({
+      type: 'readResourceChanges',
+      request: {
+        afterIndex: 0,
+        dispositionChainHash: genesis.dispositionChainHash,
+        view: base.page.view,
+      },
+    }),
+  );
+  await expect
+    .poll(() => client.frames.at(-1))
+    .toMatchObject({
+      type: 'resourcePage',
+      page: { checkpoint, rows: [], cursor: null },
+    });
+  expect((await readOutcomes(client, 2)).resolutions).toMatchObject(
+    rows.map(({ outcome }, index) => ({
+      id: admittedIds[index],
+      pushIndex: index + 1,
+      serviceIndex: index + 1,
+      outcome,
+    })),
+  );
+}, 20_000);
 
 it('keeps the same Service push retryable while application access is pending', async () => {
   const live = await openSocket();
-  await expect.poll(() => live.frames.at(-1)?.type).toBe('ready');
+  await expect
+    .poll(() => live.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
   live.socket.send(JSON.stringify(resume));
-  await expect.poll(() => live.frames.at(-1)?.type).toBe('replay-complete');
+  await expect.poll(() => live.frames.at(-1)?.type).toBe('recovery-required');
   const upgrade = await issueUpgrade();
   const pending = vi
     .spyOn(ServiceVersionRepo.prototype, 'checkSessionAccess')
@@ -979,7 +1022,7 @@ it('keeps the same Service push retryable while application access is pending', 
   expect((await systemRepo.fetch(upgrade)).status).toBe(401);
   await expect.poll(() => live.closeCode).toBe(1011);
   expect(live.closeReason).toBe('session-access-unavailable');
-  expect(live.frames.at(-1)?.type).toBe('replay-complete');
+  expect(live.frames.at(-1)?.type).toBe('recovery-required');
 
   expect((await source.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
     _tag: 'Success',
@@ -987,9 +1030,11 @@ it('keeps the same Service push retryable while application access is pending', 
   });
   pending.mockRestore();
   const retry = await openSocket();
-  await expect.poll(() => retry.frames.at(-1)?.type).toBe('ready');
+  await expect
+    .poll(() => retry.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
   retry.socket.send(JSON.stringify(resume));
-  await expect.poll(() => retry.frames.at(-1)?.type).toBe('replay-complete');
+  await expect.poll(() => retry.frames.at(-1)?.type).toBe('recovery-required');
   retry.socket.send(push);
   await expect
     .poll(() =>
@@ -1013,10 +1058,12 @@ it('withholds protected Service operations, fresh admissions and live frames aft
   const live = await openSocket();
   const waiting = await openSocket();
   for (const socket of [live, waiting]) {
-    await expect.poll(() => socket.frames.at(-1)?.type).toBe('ready');
+    await expect
+      .poll(() => socket.frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
   }
   live.socket.send(JSON.stringify(resume));
-  await expect.poll(() => live.frames.at(-1)?.type).toBe('replay-complete');
+  await expect.poll(() => live.frames.at(-1)?.type).toBe('recovery-required');
   const upgrade = await issueUpgrade();
   const revoked = await source.executeDirectCommand({
     command: {
@@ -1065,14 +1112,6 @@ it('withholds protected Service operations, fresh admissions and live frames aft
   );
   expect(
     (
-      await session.getBrowserCommands({
-        args: [{ serviceVersion: 1, afterServiceIndex: 0 }],
-        traceContext: null,
-      })
-    ).result,
-  ).toMatchObject(denied);
-  expect(
-    (
       await source.registerNode({
         nodeId: viewer.nodeId,
         serviceVersion: 1,
@@ -1118,27 +1157,15 @@ it('withholds protected Service operations, fresh admissions and live frames aft
   for (const socket of [waiting, live]) {
     await expect.poll(() => socket.closeCode).toBe(4003);
     expect(socket.closeReason).toBe('session-access-revoked');
-    expect(delivered(socket)).toEqual([]);
+    expect(notifications(socket).slice(1)).toEqual([]);
   }
 });
 
-it('replays a Service command published between ready and resume before the first socket push', async () => {
-  const { socket, frames } = await openSocket();
-  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
-  const { result } = await runInDurableObject(repo, instance =>
-    instance.getSnapshot({
-      serviceSessionLock: lock,
-      claims,
-      sessionName: 'viewer',
-      nodeId: null,
-    }),
-  );
-  if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
-  const { serviceIndex, dispositionChainHash, resolvedThrough } =
-    result.success;
-  expect(serviceIndex).toBe(0);
-
-  const admitted = await source.admitDirectCommand({
+it('announces the checkpoint committed between ready and resume before the first socket push', async () => {
+  const client = await openSocket();
+  const { socket, frames } = client;
+  await expect.poll(() => frames.at(-1)?.type, { timeout: 6000 }).toBe('ready');
+  const admitted = await source.executeDirectCommand({
     command: {
       ...release,
       origin: 'direct',
@@ -1150,40 +1177,26 @@ it('replays a Service command published between ready and resume before the firs
       }),
     },
   });
-  if (admitted.result._tag !== 'Success') {
-    expect.fail(JSON.stringify(admitted));
-  }
-  const concurrentId = admitted.result.success.id;
-  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  expect(admitted.result._tag).toBe('Success');
   await expect
-    .poll(
-      async () => (await chain.getCheckpoint({ sourceKey, index: 1 })).result,
+    .poll(() =>
+      runInDurableObject(
+        repo,
+        instance =>
+          instance.db.select().from(instance.schema.materializationHead).get()
+            ?.serviceIndex,
+      ),
     )
-    .toMatchObject({ _tag: 'Success', success: { ownerIndex: 1 } });
+    .toBe(1);
   expect(frames.map(frame => frame.type)).toEqual(['initializing', 'ready']);
-  socket.send(
-    JSON.stringify({
-      ...resume,
-      serviceIndex,
-      dispositionChainHash,
-      outcomeIndex: resolvedThrough,
-    }),
-  );
+  socket.send(JSON.stringify(resume));
   await expect
-    .poll(() => frames.slice(2))
-    .toMatchObject([
-      {
-        type: 'commands',
-        commands: [
-          {
-            id: concurrentId,
-            serviceIndex: 1,
-            delta: { upserted: [{ id: claims.identity.userId }] },
-          },
-        ],
-      },
-      { type: 'replay-complete', serviceIndex: 1, outcomeIndex: 0 },
-    ]);
+    .poll(() => notifications(client))
+    .toMatchObject([{ serviceIndex: 1 }]);
+  expect(await readResources(client)).toMatchObject({
+    checkpoint: { serviceIndex: 1 },
+    rows: [{ resourceId: claims.identity.userId, deleted: false }],
+  });
   socket.send(
     JSON.stringify({
       type: 'pushServiceCommand',
@@ -1469,7 +1482,9 @@ it('authenticates a notes-only Service Session and restores its socket without t
   );
   await expect.poll(() => connection.frames[0]?.type).toBe('initializing');
   await runDurableObjectAlarm(authenticatedRepo);
-  await expect.poll(() => connection.frames.at(-1)?.type).toBe('ready');
+  await expect
+    .poll(() => connection.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
   expect((await session.getSnapshot(snapshotRequest)).result).toMatchObject({
     _tag: 'Success',
     success: {
@@ -1479,21 +1494,13 @@ it('authenticates a notes-only Service Session and restores its socket without t
       resources: [],
     },
   });
-  const authenticatedChain = env.SERVICE_ACTOR_CHAIN.getByName(
-    Effect.runSync(
-      serviceActorChainNameUtils.makeName({
-        ...authenticatedKey,
-        identity: authenticatedClaims.identity,
-      }),
-    ),
-  );
-  await evictDurableObject(authenticatedChain, { webSockets: 'hibernate' });
+  await evictDurableObject(authenticatedRepo, { webSockets: 'hibernate' });
   connection.socket.send(
     JSON.stringify({ ...resume, nodeId: 'node_authenticated' }),
   );
   await expect
     .poll(() => connection.frames.at(-1)?.type)
-    .toBe('replay-complete');
+    .toBe('recovery-required');
   expect(await readTickets()).toEqual([]);
   expect((await systemRepo.fetch(request)).status).toBe(401);
 });
@@ -1697,9 +1704,11 @@ it.each([
   'rejects a mismatched %s before notifying ServiceChain',
   async (_, change) => {
     const { socket, frames } = await openSocket();
-    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+    await expect
+      .poll(() => frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
     socket.send(JSON.stringify(resume));
-    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+    await expect.poll(() => frames.at(-1)?.type).toBe('recovery-required');
     const command = {
       ...viewer,
       commandName: 'renewSelectedReservation',
@@ -1764,9 +1773,9 @@ it('retains exact release selections across hibernation and rejects historical c
     );
     await expect
       .poll(() => connection.frames.at(-1)?.type)
-      .toBe('replay-complete');
+      .toBe('recovery-required');
   }
-  await evictDurableObject(chain, { webSockets: 'hibernate' });
+  await evictDurableObject(repo, { webSockets: 'hibernate' });
   const command = {
     commandName: 'renewSelectedReservation',
     sessionId: 'sesn_writer',
@@ -1843,22 +1852,69 @@ it('retains exact release selections across hibernation and rejects historical c
     [peer, 3],
   ] as const) {
     await expect
-      .poll(() =>
-        delivered(client)
-          .filter(command => command.pushIndex !== undefined)
-          .map(command => command.serviceIndex),
-      )
-      .toEqual([index]);
+      .poll(() => notifications(client).at(-1)?.serviceIndex, { timeout: 6000 })
+      .toBe(3);
+    expect(
+      (await readOutcomes(client, 3)).resolutions.map(row => row.serviceIndex),
+    ).toEqual([index]);
   }
 });
 
-function delivered({ frames }: IJoinedSocket) {
-  return frames.flatMap(frame =>
-    frame.type === 'commands' ? frame.commands : [],
-  );
+function notifications({ frames }: IJoinedSocket) {
+  return frames.filter(frame => frame.type === 'recovery-required');
 }
 
-it('recovers private Service outcomes after Chain compaction across sparse owner positions', async () => {
+async function readResources({ socket, frames }: IJoinedSocket) {
+  const offset = frames.length;
+  socket.send(
+    JSON.stringify({
+      type: 'readResourceChanges',
+      request: { afterIndex: null },
+    }),
+  );
+  const reply = () =>
+    frames
+      .slice(offset)
+      .find(
+        frame =>
+          frame.type === 'resourcePage' || frame.type === 'recovery-failed',
+      );
+  await expect
+    .poll(reply, { timeout: 6000 })
+    .toMatchObject({ type: 'resourcePage' });
+  const frame = reply();
+  if (frame?.type !== 'resourcePage') {
+    expect.fail('Expected Service resource page');
+  }
+  return frame.page;
+}
+
+async function readOutcomes(
+  { socket, frames }: IJoinedSocket,
+  through: number,
+) {
+  const offset = frames.length;
+  socket.send(
+    JSON.stringify({ type: 'readPushResolutions', afterPushIndex: 0, through }),
+  );
+  const reply = () =>
+    frames
+      .slice(offset)
+      .find(
+        frame =>
+          frame.type === 'pushResolutions' || frame.type === 'recovery-failed',
+      );
+  await expect
+    .poll(reply, { timeout: 6000 })
+    .toMatchObject({ type: 'pushResolutions' });
+  const frame = reply();
+  if (frame?.type !== 'pushResolutions') {
+    expect.fail('Expected Service push resolutions');
+  }
+  return frame.page;
+}
+
+it('retains original Service submissions after compaction across sparse owner positions', async () => {
   const registration = {
     nodeId: viewer.nodeId,
     sessionName: viewer.sessionName,
@@ -1877,7 +1933,7 @@ it('recovers private Service outcomes after Chain compaction across sparse owner
   } as const;
   const success = { mode: 'noop', reservationId: 'rsv_selected', expiresAt: 7 };
   const failure = { ...success, mode: 'failure' };
-  const push = [success, failure].map((payload, index) => ({
+  const commands = [success, failure].map((payload, index) => ({
     ...viewer,
     ...work,
     sessionId: 'sesn_writer' as const,
@@ -1885,15 +1941,21 @@ it('recovers private Service outcomes after Chain compaction across sparse owner
     pushIndex: index + 1,
     payload: JSON.stringify(payload),
   }));
-  expect(
-    (await source.admitFromServiceNode({ commands: [push[0]!] })).result,
-  ).toMatchObject({ _tag: 'Success', success: [{ _tag: 'Admitted' }] });
   const bob = { ...claims, identity: { userId: 'rsv_bob' } };
-  for (const [facts, payload] of [
-    [claims, success],
-    [bob, success],
-    [claims, failure],
+  for (const [index, facts, payload] of [
+    [0, claims, success],
+    [1, bob, success],
+    [null, claims, failure],
   ] as const) {
+    if (index !== null) {
+      const admitted = await source.admitFromServiceNode({
+        commands: [commands[index]!],
+      });
+      expect(admitted.result).toMatchObject({
+        _tag: 'Success',
+        success: [{ _tag: 'Admitted' }],
+      });
+    }
     const direct = await source.admitDirectCommand({
       command: {
         ...work,
@@ -1904,9 +1966,6 @@ it('recovers private Service outcomes after Chain compaction across sparse owner
     });
     expect(direct.result._tag).toBe('Success');
   }
-  expect(
-    (await source.admitFromServiceNode({ commands: [push[1]!] })).result,
-  ).toMatchObject({ _tag: 'Success', success: [{ _tag: 'Admitted' }] });
   expect((await source.executeCommandsThrough(5)).result._tag).toBe('Success');
   await expect
     .poll(() => source.getRepoTableRows({ tableName: 'finalizedPosition' }))
@@ -1920,7 +1979,7 @@ it('recovers private Service outcomes after Chain compaction across sparse owner
   const expected = [];
   for (const [serviceIndex, pushIndex, tag] of [
     [1, 1, 'Success'],
-    [5, 2, 'Failure'],
+    [3, 2, 'Failure'],
   ] as const) {
     const { result } = await source.getServiceCommand({ serviceIndex });
     if (
@@ -1928,7 +1987,7 @@ it('recovers private Service outcomes after Chain compaction across sparse owner
       result.success?.origin !== 'session' ||
       !result.success.outcome
     ) {
-      expect.fail('Missing original outcome');
+      expect.fail('Missing original Service outcome');
     }
     expect(result.success.outcome._tag).toBe(tag);
     expected.push({
@@ -1936,68 +1995,60 @@ it('recovers private Service outcomes after Chain compaction across sparse owner
       serviceIndex,
       pushIndex,
       outcome: result.success.outcome,
-      delta: { upserted: [], deleted: [] },
     });
   }
 
-  const checkpoint = () => chain.getCheckpoint({ sourceKey, index: 5 });
-  await expect.poll(checkpoint).toMatchObject({
-    result: { _tag: 'Success', success: { ownerIndex: 5 } },
-  });
-  const { result } = await checkpoint();
-  if (result._tag !== 'Success') expect.fail('Missing Service checkpoint');
-  const { dispositionChainHash } = result.success;
-  await evictDurableObject(chain);
-
+  const client = await openSocket({ serviceSessionLock: recoveryLock });
   const peerNode = 'node_peer';
-  const owner = await openSocket();
   const peer = await openSocket({ nodeId: peerNode });
-  for (const [client, nodeId, outcomeIndex] of [
-    [owner, viewer.nodeId, 2],
-    [peer, peerNode, 0],
+  await evictDurableObject(repo, { webSockets: 'hibernate' });
+  for (const [connection, nodeId] of [
+    [client, viewer.nodeId],
+    [peer, peerNode],
   ] as const) {
-    await expect.poll(() => client.frames.at(-1)?.type).toBe('ready');
-    client.socket.send(
-      JSON.stringify({
-        ...resume,
-        nodeId,
-        serviceIndex: 5,
-        dispositionChainHash,
-      }),
-    );
     await expect
-      .poll(() => client.frames.at(-1))
-      .toEqual({
-        type: 'replay-complete',
-        serviceIndex: 5,
-        dispositionChainHash,
-        outcomeIndex,
-      });
+      .poll(() => connection.frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
+    connection.socket.send(JSON.stringify({ ...resume, nodeId }));
+    await expect
+      .poll(() => notifications(connection).at(-1)?.serviceIndex, {
+        timeout: 6000,
+      })
+      .toBe(5);
   }
-  expect(delivered(owner)).toMatchObject(expected);
-  expect(delivered(peer)).toEqual([]);
-});
+  expect(await readOutcomes(client, 5)).toMatchObject({
+    hasMore: false,
+    resolutions: expected,
+  });
+  expect((await readOutcomes(peer, 5)).resolutions).toEqual([]);
+}, 20000);
 
-it('filters real Service deltas by model lock and sends resolutions only to the pushing Session and Node', async () => {
-  const reader = await openSocket();
+it('filters Service resource pages by model lock and resolves only the pushing Node', async () => {
+  const reader = await openSocket({ serviceSessionLock: recoveryLock });
   const editor = await openSocket({
     claims: { ...claims, claims: { role: 'editor' } },
-  });
-  const otherSession = await openSocket({
-    serviceSessionLock: { ...lock, sessionName: 'another' },
+    serviceSessionLock: recoveryLock,
   });
   const otherNode = await openSocket({ nodeId: 'node_other' });
-  const peers = [otherSession, otherNode];
-  const empty = await openSocket({ serviceSessionLock: emptyLock });
-  for (const client of [reader, editor, ...peers, empty]) {
+  const empty = await openSocket({
+    serviceSessionLock: emptyLock,
+    nodeId: 'node_empty',
+  });
+  for (const client of [reader, editor, otherNode, empty]) {
     const { socket, frames } = client;
-    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+    await expect
+      .poll(() => frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
     socket.send(
       JSON.stringify(
-        client === otherNode ? { ...resume, nodeId: 'node_other' } : resume,
+        client === otherNode
+          ? { ...resume, nodeId: 'node_other' }
+          : client === empty
+            ? { ...resume, nodeId: 'node_empty' }
+            : resume,
       ),
     );
-    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+    await expect.poll(() => frames.at(-1)?.type).toBe('recovery-required');
   }
   const commands = [
     { commandName: 'createReservation', reservationId: 'rsv_selected' },
@@ -2043,81 +2094,44 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
     _tag: 'Success',
     success: { origin: 'direct', outcome: { _tag: 'Success' } },
   });
-  for (const client of [reader, editor, ...peers, empty]) {
+  for (const client of [reader, editor, otherNode, empty]) {
     await expect
-      .poll(() => delivered(client).map(command => command.serviceIndex))
-      .toEqual([1, 2, 3, 4]);
+      .poll(() => notifications(client).at(-1)?.serviceIndex, { timeout: 6000 })
+      .toBe(4);
   }
-  const readerCommands = delivered(reader);
-  const emptyCommands = delivered(empty);
-  const originalOutcomes = await Promise.all(
-    [1, 2, 3].map(async serviceIndex => {
-      const { result } = await source.getServiceCommand({ serviceIndex });
-      if (
-        result._tag !== 'Success' ||
-        !result.success ||
-        !('outcome' in result.success) ||
-        !result.success.outcome
-      ) {
-        expect.fail('Expected original Service outcome');
-      }
-      return result.success.outcome;
-    }),
-  );
-  expect(originalOutcomes[0]).toMatchObject({
-    _tag: 'Success',
-    success: null,
-    finalizedAt: expect.any(Date),
+  expect(await readResources(reader)).toMatchObject({
+    checkpoint: { serviceIndex: 4 },
+    rows: [
+      { modelName: 'reservation', resourceId: 'rsv_selected', deleted: false },
+    ],
   });
-
-  expect(
-    readerCommands.map(command => command.delta.upserted.map(row => row.id)),
-  ).toEqual([['rsv_selected'], [], [], []]);
-  for (const peer of peers) {
-    const commands = delivered(peer);
-    expect(commands.map(command => command.delta)).toEqual(
-      readerCommands.map(command => command.delta),
-    );
-    expect(
-      commands.every(
-        command =>
-          command.failure === null &&
-          command.pushIndex === undefined &&
-          command.outcome === undefined,
-      ),
-    ).toBe(true);
-  }
-  expect(emptyCommands.map(command => command.delta)).toEqual(
-    Array(4).fill({ upserted: [], deleted: [] }),
-  );
-  for (const own of [readerCommands, delivered(editor), emptyCommands]) {
-    expect(own.map(command => command.outcome)).toEqual([
-      ...originalOutcomes,
-      undefined,
+  expect(await readResources(empty)).toMatchObject({
+    checkpoint: { serviceIndex: 4 },
+    rows: [],
+  });
+  for (const own of [reader, editor]) {
+    const page = await readOutcomes(own, 4);
+    expect(page.resolutions).toMatchObject([
+      { pushIndex: 1, outcome: { _tag: 'Success' } },
+      {
+        pushIndex: 2,
+        outcome: {
+          _tag: 'Failure',
+          failure: { code: 'operation-row-not-found' },
+        },
+      },
+      {
+        pushIndex: 3,
+        outcome: {
+          _tag: 'Failure',
+          failure: { code: 'reservation-work-refused' },
+        },
+      },
     ]);
-    expect(own.map(command => command.pushIndex)).toEqual([1, 2, 3, undefined]);
-    expect(own[1]?.failure).toMatchObject({ code: 'operation-row-not-found' });
-    expect(own[2]?.failure).toMatchObject({
-      code: 'reservation-work-refused',
-    });
   }
-  const snapshot = await runInDurableObject(repo, instance =>
-    instance.getSnapshot({
-      serviceSessionLock: lock,
-      claims,
-      sessionName: 'viewer',
-      nodeId: 'node_capability',
-    }),
-  );
-  expect(snapshot.result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      serviceIndex: 4,
-      resolvedThrough: 3,
-      resources: [{ id: 'rsv_selected' }],
-    },
-  });
-});
+  expect((await readOutcomes(otherNode, 4)).resolutions).toEqual([]);
+  expect((await readOutcomes(empty, 4)).resolutions).toEqual([]);
+}, 20000);
 
 const employeeActor = system.services.reservations.releases[1].actors.employee;
 const employeeSelection = {
@@ -2257,11 +2271,15 @@ it('keeps separate Service projections for employees in the same organization', 
       ),
     );
     await runDurableObjectAlarm(view);
-    await expect.poll(() => socket.frames.at(-1)?.type).toBe('ready');
+    await expect
+      .poll(() => socket.frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
     socket.socket.send(
       JSON.stringify({ ...resume, nodeId: 'node_' + employee }),
     );
-    await expect.poll(() => socket.frames.at(-1)?.type).toBe('replay-complete');
+    await expect
+      .poll(() => socket.frames.at(-1)?.type)
+      .toBe('recovery-required');
     readers.push({
       employee,
       session,
@@ -2290,36 +2308,51 @@ it('keeps separate Service projections for employees in the same organization', 
       },
     }),
   );
+  await expect
+    .poll(
+      () =>
+        alice.socket.frames.find(
+          frame => frame.type === 'serviceCommandAdmission',
+        ),
+      { timeout: 6000 },
+    )
+    .toBeDefined();
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   for (const { employee, session, socket } of readers) {
-    await expect.poll(() => delivered(socket).length).toBe(1);
+    await expect
+      .poll(() => notifications(socket).at(-1)?.serviceIndex, { timeout: 6000 })
+      .toBe(1);
     const own = employee === 'alice';
-    const [first] = delivered(socket);
-    expect(first?.pushIndex).toBe(own ? 1 : undefined);
-    expect(first?.failure?.code ?? null).toBe(
-      own ? 'fixture-continuation-failed' : null,
+    const { resolutions } = await readOutcomes(socket, 1);
+    expect(resolutions).toMatchObject(
+      own
+        ? [
+            {
+              pushIndex: 1,
+              outcome: {
+                _tag: 'Failure',
+                failure: { code: 'fixture-continuation-failed' },
+              },
+            },
+          ]
+        : [],
     );
-    const snapshot = await session.getSnapshot({
-      args: [{ nodeId: 'node_' + employee }],
-      traceContext: null,
-    });
-    expect(snapshot.result).toMatchObject({
-      _tag: 'Success',
-      success: { resolvedThrough: own ? 1 : 0, resources: [] },
-    });
     const { result } = await session.createWebSocketTicket({
       args: [{ serviceVersion: 1 }],
       traceContext: null,
     });
     if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
     const replay = await openEmployeeSocket(result.success.ticket);
-    await expect.poll(() => replay.frames.at(-1)?.type).toBe('ready');
+    await expect
+      .poll(() => replay.frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
     replay.socket.send(
       JSON.stringify({ ...resume, nodeId: 'node_' + employee }),
     );
     await expect
-      .poll(() => replay.frames.at(-1))
-      .toMatchObject({ type: 'replay-complete', outcomeIndex: own ? 1 : 0 });
-    expect(delivered(replay)).toEqual(delivered(socket));
+      .poll(() => notifications(replay).at(-1)?.serviceIndex, { timeout: 6000 })
+      .toBe(1);
+    expect((await readOutcomes(replay, 1)).resolutions).toEqual(resolutions);
     replay.socket.close();
   }
   const bobTicket = await bob.session.createWebSocketTicket({
@@ -2332,7 +2365,9 @@ it('keeps separate Service projections for employees in the same organization', 
   const borrowedSocket = await openEmployeeSocket(
     bobTicket.result.success.ticket,
   );
-  await expect.poll(() => borrowedSocket.frames.at(-1)?.type).toBe('ready');
+  await expect
+    .poll(() => borrowedSocket.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
   borrowedSocket.socket.send(
     JSON.stringify({ ...resume, nodeId: 'node_alice' }),
   );
@@ -2340,15 +2375,6 @@ it('keeps separate Service projections for employees in the same organization', 
   expect(borrowedSocket.frames.slice(2)).toEqual([
     { type: 'state-required', reason: 'node-identity-mismatch' },
   ]);
-  const borrowed = await bob.session.getSnapshot({
-    args: [{ nodeId: 'node_alice' }],
-    traceContext: null,
-  });
-  expect(borrowed.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'node-recovery-caller-mismatch' },
-  });
-
   const created = await source.executeDirectCommand({
     command: {
       ...release,
@@ -2362,47 +2388,25 @@ it('keeps separate Service projections for employees in the same organization', 
     _tag: 'Success',
     success: { _tag: 'Success' },
   });
-  for (const { employee, session, socket } of readers) {
-    if (employee !== 'bob') {
-      await expect.poll(() => delivered(socket).length).toBe(2);
-    }
-    const { result } = await session.getSnapshot(snapshotRequest);
-    const history = await session.getBrowserCommands({
-      args: [{ serviceVersion: 1, afterServiceIndex: 1 }],
-      traceContext: null,
-    });
+  for (const { employee, socket } of readers) {
     if (employee === 'bob') {
-      const denied = {
-        _tag: 'Failure',
-        failure: { code: 'session-access-revoked' },
-      };
-      expect(result).toMatchObject(denied);
-      expect(history.result).toMatchObject(denied);
       await expect.poll(() => socket.closeCode).toBe(4003);
       expect(socket.closeReason).toBe('session-access-revoked');
-      expect(delivered(socket)).toHaveLength(1);
+      expect(notifications(socket).at(-1)?.serviceIndex).toBe(1);
       continue;
     }
-    const rows = employee === 'alice' ? [{ id: 'rsv_red' }] : [];
-    expect(result).toMatchObject({
-      _tag: 'Success',
-      success: { resources: rows, resolvedThrough: 0 },
-    });
-    const commands = [
-      { delta: { upserted: rows, deleted: [] }, failure: null },
-    ];
-    expect(delivered(socket).slice(1)).toMatchObject(commands);
-    expect(history.result).toMatchObject({
-      _tag: 'Success',
-      success: { commands },
-    });
-    expect(
-      JSON.stringify([result, history.result, delivered(socket).slice(1)]),
-    ).not.toMatch(
+    await expect
+      .poll(() => notifications(socket).at(-1)?.serviceIndex, { timeout: 6000 })
+      .toBe(2);
+    const page = await readResources(socket);
+    expect(page.rows).toMatchObject(
+      employee === 'alice' ? [{ resourceId: 'rsv_red', deleted: false }] : [],
+    );
+    expect(JSON.stringify(page)).not.toMatch(
       /expiresAt|private-role|permission|reservationNote|pushIndex/,
     );
   }
-});
+}, 20000);
 
 async function reservationReader(
   serviceVersion: 1 | 2,
@@ -2479,7 +2483,7 @@ async function reservationReader(
 }
 
 it.each([false, true])(
-  'keeps release selections and Node outcomes isolated with Bob interleaved: %s',
+  'recovers release-and-Node-specific reservation outcomes with Bob interleaved: %s',
   async interleave => {
     routeServiceHttp();
     const alice = 'rsv_alice';
@@ -2508,7 +2512,6 @@ it.each([false, true])(
         aliceV2 = await reservationReader(2, 'node_b', alice);
         expect(aliceV2.snapshot).toMatchObject({
           serviceIndex: 3,
-          resolvedThrough: 0,
           resources: [{ id: alice, expiresAt: 3 }],
         });
         readers.push(aliceV2);
@@ -2517,17 +2520,12 @@ it.each([false, true])(
         if (snapshot.serviceIndex !== index) continue;
         const { serviceIndex, dispositionChainHash } = snapshot;
         client.socket.send(
-          JSON.stringify({
-            ...resume,
-            nodeId: address.nodeId,
-            serviceIndex,
-            dispositionChainHash,
-          }),
+          JSON.stringify({ ...resume, nodeId: address.nodeId }),
         );
         await expect
           .poll(() => client.frames.at(-1))
           .toMatchObject({
-            type: 'replay-complete',
+            type: 'recovery-required',
             serviceIndex,
             dispositionChainHash,
           });
@@ -2548,14 +2546,22 @@ it.each([false, true])(
         JSON.stringify({ type: 'pushServiceCommand', command }),
       );
       const serviceIndex = index + 1;
+      const findAdmission = () =>
+        reader.client.frames.find(
+          frame =>
+            frame.type === 'serviceCommandAdmission' &&
+            frame.pushIndex === pushIndex,
+        );
+      await expect.poll(findAdmission, { timeout: 6000 }).toBeDefined();
+      const admission = findAdmission();
+      expect(
+        (await source.executeCommandsThrough(serviceIndex)).result._tag,
+      ).toBe('Success');
       await expect
-        .poll(() => delivered(reader.client).at(-1)?.serviceIndex)
+        .poll(() => notifications(reader.client).at(-1)?.serviceIndex, {
+          timeout: 6000,
+        })
         .toBe(serviceIndex);
-      const admission = reader.client.frames.find(
-        frame =>
-          frame.type === 'serviceCommandAdmission' &&
-          frame.pushIndex === pushIndex,
-      );
       if (
         admission?.type !== 'serviceCommandAdmission' ||
         admission.admission._tag !== 'Admitted'
@@ -2578,81 +2584,44 @@ it.each([false, true])(
       });
     }
 
-    for (const reader of readers) {
-      const { client, address, snapshot, authorize, reservationId } = reader;
-      const { serviceVersion } = address;
+    for (const { client, address, reservationId } of readers) {
       await expect
-        .poll(() => delivered(client).at(-1)?.serviceIndex)
+        .poll(() => notifications(client).at(-1)?.serviceIndex, {
+          timeout: 6000,
+        })
         .toBe(steps.length);
-      using gateway = newSyncRpcSession<GatewayApi>(url);
-      const session = authorize(gateway);
-      const replay = await session.getBrowserCommands({
-        args: [{ serviceVersion, afterServiceIndex: snapshot.serviceIndex }],
-        traceContext: null,
-      });
-      let hash = genesis.dispositionChainHash;
-      const expected = [];
-      for (const command of commands) {
-        const { serviceIndex, id, payload } = command;
-        // v1 refuses the long extension that v2 accepted.
-        const failed =
-          command.outcome._tag === 'Failure' ||
-          (command.serviceVersion === 2 && serviceVersion === 1);
-        hash = await hashDispositionChain(
-          JSON.stringify([
-            hash,
-            serviceIndex,
-            id,
-            failed ? 'Failure' : 'Success',
-          ]),
-        );
-        if (serviceIndex === snapshot.serviceIndex) {
-          expect(snapshot.dispositionChainHash).toBe(hash);
-        }
-        if (serviceIndex <= snapshot.serviceIndex) continue;
-        const selected = payload.reservationId === reservationId;
-        const own = selected && command.serviceVersion === serviceVersion;
-        expected.push({
-          serviceIndex,
-          id,
-          dispositionChainHash: hash,
-          delta: {
-            deleted: [],
-            upserted:
-              failed || !selected
-                ? []
-                : [{ id: reservationId, expiresAt: payload.expiresAt }],
-          },
-          pushIndex: own ? command.sessionIndex : undefined,
-          failure: own && serviceIndex === 2 ? refusal : null,
-        });
-      }
-      expect(
-        delivered(client).map(row => ({ ...row, pushIndex: row.pushIndex })),
-      ).toMatchObject(expected);
-      expect(replay.result).toMatchObject({
-        _tag: 'Success',
-        success: {
-          serviceIndex: steps.length,
-          dispositionChainHash: hash,
-          commands: expected.map(({ pushIndex: _pushIndex, ...row }) => ({
-            ...row,
-            failure: null,
-          })),
-        },
-      });
+      const { resolutions } = await readOutcomes(client, steps.length);
+      const own = commands.filter(
+        command =>
+          command.payload.reservationId === reservationId &&
+          command.serviceVersion === address.serviceVersion,
+      );
+      expect(resolutions).toMatchObject(
+        own.map(command => ({
+          id: command.id,
+          serviceIndex: command.serviceIndex,
+          pushIndex: command.sessionIndex,
+          outcome: command.outcome,
+        })),
+      );
+      expect((await readResources(client)).rows).toMatchObject([
+        { resourceId: reservationId, deleted: false },
+      ]);
     }
   },
+  25_000,
 );
 
-it('keeps v2 live when v1 cannot authorize delivery on the same Service Actor Chain', async () => {
+it('keeps v2 live when v1 cannot authorize delivery for the same Service Actor identity', async () => {
   routeServiceHttp();
   const reservationId = 'rsv_alice';
   const aliceV1 = await reservationReader(1, 'node_a', reservationId);
   const aliceV2 = await reservationReader(2, 'node_b', reservationId);
   for (const { client, address } of [aliceV1, aliceV2]) {
     client.socket.send(JSON.stringify({ ...resume, nodeId: address.nodeId }));
-    await expect.poll(() => client.frames.at(-1)?.type).toBe('replay-complete');
+    await expect
+      .poll(() => client.frames.at(-1)?.type)
+      .toBe('recovery-required');
   }
   // The test runner hosts v1. The v2 Worker checks its own policy.
   vi.spyOn(
@@ -2678,17 +2647,25 @@ it('keeps v2 live when v1 cannot authorize delivery on the same Service Actor Ch
       },
     }),
   );
+  await expect
+    .poll(
+      () =>
+        client.frames.find(frame => frame.type === 'serviceCommandAdmission'),
+      { timeout: 6000 },
+    )
+    .toBeDefined();
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   await expect.poll(() => aliceV1.client.closeCode).toBe(1011);
   expect(aliceV1.client.closeReason).toBe('session-access-unavailable');
-  expect(aliceV1.client.frames.at(-1)?.type).toBe('replay-complete');
+  expect(aliceV1.client.frames.at(-1)?.type).toBe('recovery-required');
   await expect
-    .poll(() => delivered(client))
-    .toMatchObject([
-      {
-        serviceIndex: 1,
-        pushIndex: 1,
-        delta: { upserted: [{ id: reservationId }] },
-      },
-    ]);
+    .poll(() => notifications(client).at(-1)?.serviceIndex, { timeout: 6000 })
+    .toBe(1);
+  expect((await readOutcomes(client, 1)).resolutions).toMatchObject([
+    { serviceIndex: 1, pushIndex: 1 },
+  ]);
+  expect((await readResources(client)).rows).toMatchObject([
+    { resourceId: reservationId },
+  ]);
   expect(client.socket.readyState).toBe(WebSocket.OPEN);
-});
+}, 20000);

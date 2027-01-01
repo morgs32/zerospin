@@ -82,7 +82,7 @@ export const getSnapshot = rpcMethod({
         : readExecutingSystemSpec().services[owner.serviceName]?.actorVersions[
             actor.actorName
           ]?.[actor.actorVersion]?.onEvaluatedCommand;
-      if (nodeId === null && !hooked) {
+      if (!hooked) {
         const repo = yield* getServiceVersionRepo({ key: owner });
         return yield* Effect.promise(() =>
           repo.readStatelessActorSnapshot(actor, request),

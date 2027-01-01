@@ -519,8 +519,8 @@ it('protects reads and authorization on an issued Service access handle through 
   const refused = await access.authorize(authorization);
   expect(
     (
-      await refused.getBrowserCommands({
-        args: [{ serviceVersion: 1, afterServiceIndex: 0 }],
+      await refused.createWebSocketTicket({
+        args: [{ serviceVersion: 1 }],
         traceContext: null,
       })
     ).result,

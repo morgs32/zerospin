@@ -11,8 +11,6 @@ import { getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js';
-import { actorVersionArchiveDbConfig } from '../actorVersionHistory/actorVersionArchive.js';
 import { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { aggregateChainDbConfig } from '../AggregateChain/aggregateChainDbConfig.js';
 import { aggregateChainNameUtils } from '../AggregateChain/aggregateChainName.js';
@@ -34,10 +32,6 @@ import {
   getServiceVersionArchive,
   getServiceVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
-import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
-import { serviceActorChainNameUtils } from '../ServiceActorChain/serviceActorChainName.js';
-import { getServiceActorExposedArchive } from '../ServiceActorExposedArchive/getServiceActorExposedArchive.js';
-import { serviceActorArchiveNameUtils } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { getServiceChain } from '../ServiceChain/getServiceChain.js';
 import { serviceChainDbConfig } from '../ServiceChain/serviceChainDbConfig.js';
@@ -137,16 +131,6 @@ export const releaseRepoLayouts = {
 };
 const layouts = {
   ...releaseRepoLayouts,
-  ServiceActorChain: layout({
-    names: serviceActorChainNameUtils,
-    config: actorChainDbConfig,
-    getRepo: getServiceActorChain,
-  }),
-  ServiceActorExposedArchive: layout({
-    names: serviceActorArchiveNameUtils,
-    config: actorVersionArchiveDbConfig,
-    getRepo: getServiceActorExposedArchive,
-  }),
 
   AggregateChain: layout({
     names: aggregateChainNameUtils,

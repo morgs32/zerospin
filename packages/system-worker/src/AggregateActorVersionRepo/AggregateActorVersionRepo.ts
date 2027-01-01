@@ -132,7 +132,6 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
         },
       };
     }),
-    actor: this.key,
     ownerRepo: getAggregateVersionRepo({ key: this.key }),
   });
 
@@ -221,7 +220,6 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     storage: this.ctx.storage,
     recovery: this.recoveryRegistry,
     sessionSockets: this.#socket.active,
-    declaresMembership: () => this.#declaredActor()?.membership !== undefined,
     actor: this.key,
     enrollment: this.#enrollment,
     versionChain: getLocalAggregateVersionChain({ key: this.key }),

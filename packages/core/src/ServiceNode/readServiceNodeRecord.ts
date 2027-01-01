@@ -1,11 +1,8 @@
 import { makeZerospinError, PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
-import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import { decodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
-import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import { assertNodePayloadBinding } from '../Node/assertNodeCommandPayload.ts';
-import type { IServiceExposedCommand } from '../serviceSession/types.ts';
 
 import type { IServiceNodeCommandRow } from './ServiceNode.ts';
 import { ServiceNodeCommandSchema } from './ServiceNodeCommandSchema.ts';
@@ -100,40 +97,4 @@ export function readServiceNodeCommand(
     nodeIndex: row.nodeIndex,
     pushIndex: row.pushIndex,
   });
-}
-
-export function readServiceFinalCommand(
-  row: IServiceNodeCommandRow,
-  nodeId: string,
-): IServiceExposedCommand & Readonly<{ nodeId: string; nodeIndex: number }> {
-  if (
-    row.id === null ||
-    row.sessionId !== null ||
-    row.sessionIndex !== null ||
-    !Number.isSafeInteger(row.nodeIndex) ||
-    row.nodeIndex < 1 ||
-    row.serviceIndex === null ||
-    !Number.isSafeInteger(row.serviceIndex) ||
-    row.serviceIndex < 1 ||
-    row.dispositionChainHash === null ||
-    row.exposedDelta === null ||
-    row.pushIndex !== null ||
-    row.payload !== null ||
-    row.stagingOutcome !== null ||
-    readServiceExecution(row) !== null
-  ) {
-    throw makeZerospinError({ code: 'node-command-final-missing' });
-  }
-  return {
-    nodeId,
-    nodeIndex: row.nodeIndex,
-    id: row.id,
-    commandName: row.commandName,
-    delta: Schema.decodeUnknownSync(ActorDeltaSchema)(row.exposedDelta),
-    failure: Schema.decodeUnknownSync(BrowserCommandSchema.fields.failure)(
-      row.failure,
-    ),
-    serviceIndex: row.serviceIndex,
-    dispositionChainHash: row.dispositionChainHash,
-  };
 }

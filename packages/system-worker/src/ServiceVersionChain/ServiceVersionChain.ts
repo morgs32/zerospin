@@ -47,7 +47,7 @@ import {
 import {
   ServiceActorVersionKeySchema,
   type IServiceActorVersionKey,
-} from '../ServiceActorExposedArchive/serviceActorArchive.js';
+} from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { getServiceChain } from '../ServiceChain/getServiceChain.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import {
@@ -56,8 +56,16 @@ import {
 } from '../workerConfiguration/workerConfiguration.js';
 
 import { adoptBranchCheckpoint } from './adoptBranchCheckpoint.js';
-import { appendEvaluatedCommandsTx } from './appendEvaluatedCommandsTx.js';
+import {
+  appendEvaluatedCommandsTx,
+  type IServiceArchiveAppend,
+} from './appendEvaluatedCommandsTx.js';
 import type { IServiceCommandCheckpoint } from './evaluatedServiceCommand.js';
+import {
+  readPushResolutions,
+  type IPushResolutionPage,
+} from './readPushResolutions.js';
+import type { PushResolutionRequest } from './resolveServicePushes.js';
 import { serviceVersionChainDbConfig } from './serviceVersionChainDbConfig.js';
 import { serviceVersionChainName } from './serviceVersionChainName.js';
 import { validateEvaluatedCommandPublication } from './validateEvaluatedCommandPublication.js';
@@ -283,8 +291,9 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   /** Store each range before publishing the logical head. */
   #appendToArchives(
     rows: readonly IEvaluatedServiceCommand[],
-  ): Effect.Effect<void, IServiceHistoryError> {
+  ): Effect.Effect<IServiceArchiveAppend[], IServiceHistoryError> {
     return Effect.gen({ self: this }, function* () {
+      const appends: IServiceArchiveAppend[] = [];
       let offset = 0;
       while (offset < rows.length) {
         // 1 — A previous attempt may already have committed a successor route.
@@ -352,8 +361,13 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         // 3 — An uncertain reply leaves this batch eligible for exact redelivery.
         // A new route here could give one position two physical owners.
         if (result._tag === 'Failure') return yield* Effect.fail(result.error);
+        appends.push({
+          firstServiceIndex: range.firstServiceIndex,
+          commands: chunk,
+        });
         offset += chunk.length;
       }
+      return appends;
     });
   }
 
@@ -597,11 +611,29 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             head,
             serviceRelease,
           });
-          yield* this.#appendToArchives(fresh);
-          yield* appendEvaluatedCommandsTx(this.db, last).pipe(
-            this.repoAlarms.commitWithRecovery,
-          );
+          const appends = yield* this.#appendToArchives(fresh);
+          yield* appendEvaluatedCommandsTx(this.db, {
+            serviceVersion: this.key.serviceVersion,
+            appends,
+            last,
+          }).pipe(this.repoAlarms.commitWithRecovery);
         }).pipe(this.#appendSemaphore.withPermits(1));
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Read only published original evaluations that belong to the authenticated Node. */
+  async readPushResolutions(
+    request: typeof PushResolutionRequest.Type,
+  ): Promise<IRpcEnvelope<IPushResolutionPage, IZerospinErrorJson>> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      readPushResolutions({
+        key: this.key,
+        db: this.db,
+        activate: this.activate,
+        archiveEnd: serviceIndex =>
+          this.#archiveRange(serviceIndex).lastServiceIndex,
+        request,
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

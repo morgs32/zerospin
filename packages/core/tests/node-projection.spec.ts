@@ -19,6 +19,7 @@ import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelRef } from '@zerospin/core/models/modelRef';
+import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type { INodeOptimisticView } from '@zerospin/core/Node/makeNodeOptimisticView';
 import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
 import type {
@@ -33,6 +34,8 @@ import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { serviceCheckpointView } from '@zerospin/core/serviceSession/serviceCheckpointView';
+import type { IServicePushResolution } from '@zerospin/core/serviceSession/ServicePushResolutionSchema';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import type { IServiceSessionDefinition } from '@zerospin/core/serviceSession/types';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
@@ -53,6 +56,7 @@ import {
   models,
 } from './fixtures/recovery/counter.ts';
 import { observeInstallation } from './fixtures/recovery/installation.ts';
+import { LegacyServiceNode } from './fixtures/recovery/LegacyServiceNode.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 
@@ -210,7 +214,10 @@ function openAggregate(definition: IAggregateSessionDefinition) {
     return { node, statements, runSync: projection.runSync };
   });
 }
-function openService(definition: IServiceSessionDefinition) {
+function openServiceNode<N extends ServiceNode>(
+  definition: IServiceSessionDefinition,
+  Node: new (...args: ConstructorParameters<typeof ServiceNode>) => N,
+) {
   return Effect.gen(function* () {
     const { db, statements, projection } = yield* projectionStorage;
     const view = yield* Effect.promise(() =>
@@ -219,7 +226,7 @@ function openService(definition: IServiceSessionDefinition) {
         ...projection,
       }),
     );
-    const node = new ServiceNode(
+    const node = new Node(
       db,
       {
         identity: { ...identity, ...service, serviceVersion: 1 },
@@ -231,6 +238,10 @@ function openService(definition: IServiceSessionDefinition) {
     yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
     return { node, statements, runSync: projection.runSync };
   });
+}
+
+function openService(definition: IServiceSessionDefinition) {
+  return openServiceNode(definition, LegacyServiceNode);
 }
 
 const projections = {
@@ -289,25 +300,80 @@ const aggregateCounter = Effect.gen(function* () {
   });
   return { ...opened, definition, replay };
 });
-const serviceCounter = Effect.gen(function* () {
-  const replay = { evaluations: 0, interrupt: false };
+function serviceCounterDefinition(replay: {
+  evaluations: number;
+  interrupt: boolean;
+}) {
   const serviceIncrement = makeContract({
     definition: defineServiceContract('increment'),
     ...increment(replay),
     payload: {},
   });
-  const definition = makeServiceSessionDefinition({
+  return makeServiceSessionDefinition({
     identity: makeIdentity({ userId: primitives.text() }),
     ...serviceSession,
     models,
     contracts: { increment: serviceIncrement },
   });
+}
+
+const serviceCounter = Effect.gen(function* () {
+  const replay = { evaluations: 0, interrupt: false };
+  const definition = serviceCounterDefinition(replay);
   const opened = yield* openService(definition);
   yield* Effect.promise(async () => {
     await opened.node.initialize();
     await opened.node.initializeBaseline({ ...baseline, serviceIndex: 3 });
   });
   return { ...opened, definition, replay };
+});
+
+const pagedServiceCounter = Effect.gen(function* () {
+  const replay = { evaluations: 0, interrupt: false };
+  const definition = serviceCounterDefinition(replay);
+  const { node } = yield* openServiceNode(definition, ServiceNode);
+  const { nodeId } = yield* Effect.promise(() => node.initializePagedStorage());
+  const install = (
+    serviceIndex: number,
+    dispositionChainHash: string,
+    resources: readonly IEncodedResourceShape[],
+    resolutions: readonly IServicePushResolution[] = [],
+  ) => {
+    const checkpoint = { serviceIndex, dispositionChainHash };
+    const rows = resources
+      .map(resource => ({
+        modelName: resource.modelName,
+        resourceId: resource.id,
+        lastIndex: serviceIndex,
+        deleted: false as const,
+        resource: JSON.stringify(resource),
+      }))
+      .sort((left, right) => (left.resourceId < right.resourceId ? -1 : 1));
+    return node.reconcile({
+      ...node.definition,
+      nodeId,
+      assertCurrent() {
+        // These pages all belong to the fixture's authenticated Node.
+      },
+      async readResourceChanges() {
+        return {
+          rows,
+          cursor: null,
+          checkpoint,
+          view:
+            serviceCheckpointView('a'.repeat(64), checkpoint) + '0'.repeat(64),
+        };
+      },
+      async readPushResolutions() {
+        return { through: serviceIndex, hasMore: false, resolutions };
+      },
+    });
+  };
+  yield* Effect.promise(async () => {
+    await node.authenticated(node.definition.identity);
+    await install(3, baseline.dispositionChainHash, baseline.resources);
+  });
+  return { node, nodeId, replay, install };
 });
 
 type IProjectionNode = IRecoveryNode & {
@@ -917,7 +983,7 @@ describe('Service projection recovery', () => {
     'Service replaces a failed projection from committed rows without repairing storage',
     () =>
       Effect.gen(function* () {
-        const { node, replay } = yield* serviceCounter;
+        const { node, nodeId, replay, install } = yield* pagedServiceCounter;
         const resolved = { ...serviceInput, sessionIndex: 1 };
         const pending = { ...serviceInput, sessionIndex: 2 };
         const pendingCommands = [resolved, pending];
@@ -933,14 +999,43 @@ describe('Service projection recovery', () => {
             sessionId: pending.sessionId,
             requests: () => pendingCommands,
             async view(delivery) {
-              if (delivery.nodeIndex === 4) recovered.resolve(delivery);
+              if (delivery.nodeIndex === 5) recovered.resolve(delivery);
             },
           });
           const first = await node.accept(resolved);
-          await node.receiveCommand(serviceRejection);
+          await install(
+            3,
+            baseline.dispositionChainHash,
+            [],
+            [
+              {
+                nodeId,
+                id: assignedA,
+                identity: service.claims.identity,
+                serviceName: service.serviceName,
+                serviceVersion: 1,
+                actorName: resolved.actorName,
+                actorVersion: resolved.actorVersion,
+                sessionName: resolved.sessionName,
+                sessionId: resolved.sessionId,
+                sessionIndex: resolved.sessionIndex,
+                pushIndex: 1,
+                commandName: resolved.commandName,
+                contractVersion: resolved.contractVersion,
+                payload: resolved.payload,
+                serviceIndex: serviceRejection.serviceIndex,
+                dispositionChainHash: serviceRejection.dispositionChainHash,
+                outcome: serviceRejection.outcome,
+              },
+            ],
+          );
           const allocation = await node.accept(pending);
           replay.interrupt = true;
-          await node.receiveCommand({ ...foreign, serviceIndex: 4 });
+          await install(
+            4,
+            foreign.dispositionChainHash,
+            foreign.delta.upserted,
+          );
           expect(storageRepairs).toBe(0);
           // 2 — Compare committed evidence with the rebuilt projection.
           const coverage = [
@@ -959,7 +1054,7 @@ describe('Service projection recovery', () => {
             pendingCommands,
           });
           expect(durable).toMatchObject({
-            nodeIndex: 4,
+            nodeIndex: 5,
             pushIndex: 2,
             outcomeIndex: 1,
             metadata: {
@@ -986,7 +1081,7 @@ describe('Service projection recovery', () => {
             ]),
           );
           expect(replacement).toMatchObject({
-            nodeIndex: 4,
+            nodeIndex: 5,
             outcomeIndex: 1,
             commandCoverage: coverage,
           });
@@ -1231,7 +1326,7 @@ describe('Node unique label transfers', () => {
   type ILabels = IRecoveryNode & {
     initializeBaseline(
       baseline: Parameters<
-        (AggregateNode | ServiceNode)['initializeBaseline']
+        (AggregateNode | LegacyServiceNode)['initializeBaseline']
       >[0],
     ): Promise<void>;
   };

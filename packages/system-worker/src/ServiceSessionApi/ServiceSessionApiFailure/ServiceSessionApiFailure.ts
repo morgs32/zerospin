@@ -31,15 +31,6 @@ export class ServiceSessionApiFailure<
     };
   }
 
-  async getBrowserCommands(
-    _request: Parameters<ServiceSessionApi['getBrowserCommands']>[0],
-  ) {
-    return {
-      result: sessionFailure(this.#error),
-      link: null,
-    };
-  }
-
   async createWebSocketTicket(
     _request: Parameters<ServiceSessionApi['createWebSocketTicket']>[0],
   ) {

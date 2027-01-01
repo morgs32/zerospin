@@ -23,7 +23,6 @@ import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
-import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
   serviceNodeCommands,
   serviceNodeMetadata,
@@ -45,6 +44,7 @@ import {
 import { nodeDb, openReplica } from '../../nodeDb.ts';
 
 import { baselineResource, counterV1, models } from './counter.ts';
+import { LegacyServiceNode } from './LegacyServiceNode.ts';
 
 export const first = { ...baselineResource, id: 'cnt_first' } as const;
 export const second = { ...baselineResource, id: 'cnt_second' } as const;
@@ -254,7 +254,7 @@ export const openServicePair = Effect.gen(function* () {
   const projection = yield* Effect.promise(() =>
     makeServiceNodeOptimisticView({ ...view, sessionDefinition: definition }),
   );
-  const node = new ServiceNode(
+  const node = new LegacyServiceNode(
     db,
     { identity, lock: makeServiceSessionLock(definition) },
     projection,

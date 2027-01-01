@@ -3,6 +3,7 @@ import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 
 import {
   serviceNodeTables,
+  serviceView,
   type IServiceNodeTables,
 } from './serviceNodeTables.ts';
 
@@ -10,6 +11,7 @@ import {
 export async function readServiceNodeIndexes(
   db: SqliteRemoteDatabase,
   nodeTables: IServiceNodeTables = serviceNodeTables,
+  paged = false,
 ) {
   const serviceNodeCommands = nodeTables.commands;
   // SQLite can use each maximum's own index when the queries are independent.
@@ -19,8 +21,11 @@ export async function readServiceNodeIndexes(
   const [producer] = await db
     .select({ pushIndex: max(serviceNodeCommands.pushIndex) })
     .from(serviceNodeCommands);
+  const [view] = paged
+    ? await db.select({ nodeIndex: serviceView.nodeIndex }).from(serviceView)
+    : [];
   return {
-    nodeIndex: tail?.nodeIndex ?? 0,
+    nodeIndex: Math.max(tail?.nodeIndex ?? 0, view?.nodeIndex ?? 0),
     pushIndex: producer?.pushIndex ?? 0,
   };
 }

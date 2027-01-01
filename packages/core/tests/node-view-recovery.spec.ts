@@ -48,10 +48,7 @@ import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
-import {
-  ServiceNode,
-  type IServiceNodeSnapshot,
-} from '@zerospin/core/ServiceNode/ServiceNode';
+import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import {
   serviceNodeCommands,
@@ -90,6 +87,7 @@ import {
 } from './fixtures/recovery/counter.ts';
 import { createDraftV1 } from './fixtures/recovery/createDraftV1.ts';
 import { editDraftV1 } from './fixtures/recovery/editDraftV1.ts';
+import { LegacyServiceNode } from './fixtures/recovery/LegacyServiceNode.ts';
 import { openDraftReplica } from './fixtures/recovery/openDraftReplica.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
@@ -376,7 +374,7 @@ function serviceStorage() {
             runSync: Effect.runSyncWith(context),
           }),
         );
-        const node = new ServiceNode(
+        const node = new LegacyServiceNode(
           db,
           {
             identity: serviceIdentity,

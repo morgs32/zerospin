@@ -121,12 +121,11 @@ resource page. An original with a failed execution or unchanged selection
 still has a result. A live `AggregateActorVersionRepo` patch takes the
 original result from the same evaluated batch.
 
-For a Service Node, `ServiceActorVersionRepo` includes the original
-outcome and finalization time in its selected delivery to
-`ServiceActorChain`. The resolution is private to the original release,
-verified Actor identity, Node and Session. Standalone execution retains
-the result in the local Node transaction. In all modes, DevTools reads
-the journal from the attached Node. See [local submissions](/handbook/sessions-and-synchronization#read-local-submissions).
+A Service Node reads original outcomes from `ServiceVersionChain` through
+the final Service resource checkpoint. Both connected paths bind results to
+the originating release, verified Actor identity, Node and Session. Standalone
+execution retains the result in the local Node transaction. DevTools reads
+the attached Node's journal. See [local submissions](/handbook/sessions-and-synchronization#read-local-submissions).
 
 ## Follow a result or a recorded command
 

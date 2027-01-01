@@ -3,26 +3,12 @@ import {
   mapParseError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
-import {
-  makeAbbreviationIdSchema,
-  makeIdFromAbbreviation,
-  makeShapeCodecs,
-} from '@zerospin/shapes';
-import {
-  and,
-  desc,
-  eq,
-  gt,
-  isNotNull,
-  isNull,
-  lt,
-  not,
-  sql,
-} from 'drizzle-orm';
+import { makeIdFromAbbreviation } from '@zerospin/shapes';
+import { and, desc, eq, gt, isNotNull, isNull, lt } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { isEqual, mapValues } from 'es-toolkit';
 
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
@@ -33,7 +19,6 @@ import {
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
 import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
-import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
 import { localSubmission } from '../Node/localSubmission.ts';
 import type { INodeOptimisticView } from '../Node/makeNodeOptimisticView.ts';
 import { makeNodePublisher } from '../Node/makeNodePublisher.ts';
@@ -43,16 +28,7 @@ import { makeNodeSubscriptions } from '../Node/makeNodeSubscriptions.ts';
 import type { INodeRetention } from '../Node/NodeCommandCoverage.ts';
 import type { INodePushAdmission } from '../Node/NodePushAdmissionSchema.ts';
 import { nodeStorageUpgradeError } from '../Node/nodeStorageUpgradeError.ts';
-import {
-  connectedReadDeclarations,
-  readBaselineResolvedThrough,
-  rebuildConnectedReadTablesTx,
-  retainConnectedReadBaselineTx,
-} from '../Node/rebuildConnectedReadTables.ts';
-import {
-  makeEncodedRowFromResource,
-  makeResourceFromEncodedRow,
-} from '../Node/resourceEnvelope.ts';
+import { makeResourceFromEncodedRow } from '../Node/resourceEnvelope.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
 import { sessionSubmissionKey } from '../Node/sessionSubmissionKey.ts';
 import type {
@@ -60,45 +36,41 @@ import type {
   INodeSubscriber,
   IServiceNodeStream,
 } from '../Node/types.ts';
-import { validateNodeStorageSchema } from '../Node/validateNodeStorageSchema.ts';
-import type {
-  IServiceExposedCommand,
-  IServiceSessionDefinition,
-} from '../serviceSession/types.ts';
+import type { IServiceCheckpoint } from '../serviceSession/ServiceResourceChangesSchema.ts';
+import type { IServiceSessionDefinition } from '../serviceSession/types.ts';
 import type { ISubmission, ISubmissionRequest } from '../submission/types.ts';
 import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
 
 import { acceptServiceOriginalTx } from './acceptServiceOriginalTx.ts';
 import { hasServiceNodeCheckpoint } from './hasServiceNodeCheckpoint.ts';
+import {
+  installConfirmedServiceChangesTx,
+  readConfirmedServiceBase,
+} from './installConfirmedServiceChangesTx.ts';
+import { openPagedServiceStorage } from './openPagedServiceStorage.ts';
 import { readServiceNodeIndexes } from './readServiceNodeIndexes.ts';
 import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
-import { readServiceNodeOutcomeIndex } from './readServiceNodeOutcomeIndex.ts';
+import { readPagedServiceOutcomeIndex } from './readServiceNodeOutcomeIndex.ts';
 import {
   readServiceExecution,
-  readServiceFinalCommand,
   readServiceNodeCommand,
 } from './readServiceNodeRecord.ts';
-import { retainServiceFinalTx } from './retainServiceFinalTx.ts';
 import {
   ServiceNodeCommandSchema,
   type ServiceNodeCommandCoverageSchema,
 } from './ServiceNodeCommandSchema.ts';
-import {
-  serviceNodeDatabase,
-  verifyServiceOutcomeUpgrade,
-} from './serviceNodeDatabase.ts';
 import {
   serviceNodeTables,
   type IServiceNodeTables,
   type serviceNodeCommands,
   type serviceNodeMetadata,
 } from './serviceNodeTables.ts';
-import type {
-  IServiceNodeBaseline,
-  IServiceNodeCommand,
-  IServiceNodeDefinition,
-} from './types.ts';
+import {
+  stageConfirmedServiceChanges,
+  type IServiceAttachment,
+} from './stageConfirmedServiceChanges.ts';
+import type { IServiceNodeCommand, IServiceNodeDefinition } from './types.ts';
 
 export type IServiceNodeCommandRow = typeof serviceNodeCommands.$inferSelect;
 export type IServiceNodeSnapshot = Readonly<{
@@ -122,31 +94,31 @@ export type IServiceNodeState = INodeStatus &
   }>;
 /** Owns immutable service command records, resources, and delivery progress. */
 export class ServiceNode {
-  private readonly gate;
+  protected readonly gate;
   private readonly subscriptions;
-  private readonly publisher;
+  protected readonly publisher;
   private closing: Promise<void> | undefined;
   private readonly tables;
   private readonly readTableDefinitions;
   private persistenceFailure: unknown = null;
-  private connected = false;
+  private pagedStorage: 'blocked' | 'needsSnapshot' | 'ready' | undefined;
   private connectedRecoveryHandler: ((failure: unknown) => boolean) | undefined;
   private resetInProgress = false;
   private mutationGeneration = 0;
-  private checkpointConflict: unknown = null;
+  protected checkpointConflict: unknown = null;
   private authenticationRejected = false;
   private authenticationState = 'remembered';
   private suspended = false;
   private synchronization = 'offline';
   private connectionFailure: IZerospinErrorJson | null = null;
-  private admissionRejection: INodeStatus['admissionRejection'] = null;
+  protected admissionRejection: INodeStatus['admissionRejection'] = null;
 
   private readonly nodeTables: IServiceNodeTables = serviceNodeTables;
 
   constructor(
     readonly db: SqliteRemoteDatabase,
     readonly definition: IServiceNodeDefinition,
-    private readonly optimisticView: INodeOptimisticView<
+    protected readonly optimisticView: INodeOptimisticView<
       Extract<IServiceNodeCommand, { nodeId: string }>
     >,
     private readonly sessionDefinition: IServiceSessionDefinition,
@@ -191,63 +163,129 @@ export class ServiceNode {
     return this.closing;
   }
 
-  async initializeConnectedStorage(
-    create = true,
-    readBaseline?: IServiceNodeBaseline,
-  ): Promise<{ created: boolean }> {
-    this.connected = true;
+  protected get confirmedStorage() {
+    return {
+      db: this.db,
+      definition: this.definition,
+      sessionDefinition: this.sessionDefinition,
+      tables: this.tables,
+      readTableDefinitions: this.readTableDefinitions,
+    };
+  }
+
+  async initializePagedStorage(create = true) {
     return this.gate
       .run(async () => {
-        const retainedSessionKey = await sessionKey(this.definition.identity);
-        connectedReadDeclarations(
-          this.readTableDefinitions,
-          this.sessionDefinition.models,
-        );
-        const opened = await serviceNodeDatabase.initializeSchema(this.db, {
-          transaction: this.gate.transaction,
+        this.pagedStorage = 'blocked';
+        const { created, ready, metadata } = await openPagedServiceStorage({
+          storage: this.confirmedStorage,
+          gate: this.gate,
           create,
-          readTables: this.readTableDefinitions,
-          verifyBinding: async () => {
-            // These binding columns identify the file before a pending step changes any other column.
-            const bindings = await this.db.all<{ sessionKey: string }>(
-              sql`SELECT sessionKey FROM nodeMetadata LIMIT 2`,
-            );
-            const [stored] = bindings;
-            if (
-              bindings.length !== 1 ||
-              !stored ||
-              stored.sessionKey !== retainedSessionKey
-            ) {
-              throw makeZerospinError('node-storage-identity-mismatch');
-            }
-            await verifyServiceOutcomeUpgrade(this.db);
-          },
-          initializeProducer: () => this.insertProducer(retainedSessionKey),
+          insertProducer: key => this.insertProducer(key),
+          readResources: () => this.readAuthoritativeResources(),
         });
-        this.admissionRejection = await this.gate.transaction(async () => {
-          const metadata = await readServiceNodeMetadata(
-            this.db,
-            this.nodeTables,
-          );
-          if (!create && !hasServiceNodeCheckpoint(metadata)) {
-            throw makeZerospinError('node-storage-incomplete');
-          }
-          await this.openConnectedReadTables(metadata, readBaseline);
-          return readAdmissionRejection(
-            this.db,
-            this.nodeTables.commands,
-            metadata.admittedThroughPushIndex,
-          );
-        });
+        this.admissionRejection = await readAdmissionRejection(
+          this.db,
+          this.nodeTables.commands,
+          metadata.admittedThroughPushIndex,
+        );
         if (this.admissionRejection) this.connectionState('blocked');
-        return opened;
+        this.pagedStorage = ready ? 'ready' : 'needsSnapshot';
+        return { created, needsSnapshot: !ready, nodeId: metadata.nodeId };
       })
       .catch(failure => {
         throw nodeStorageUpgradeError(failure);
       });
   }
 
-  private clearConnectedRecoveryState() {
+  /** A complete transfer is installed only while its authenticated attachment and exact base still hold. */
+  async reconcile(
+    attachment: IServiceAttachment,
+    checkpoint?: IServiceCheckpoint,
+  ) {
+    const { nodeId } = attachment;
+    const generation = this.mutationGeneration;
+    const identityKey = await sessionKey(attachment.identity);
+    const expectedKey = await sessionKey(this.definition.identity);
+    const assertCurrent = () => {
+      this.gate.assertOpen();
+      attachment.assertCurrent();
+      if (
+        !this.pagedStorage ||
+        this.pagedStorage === 'blocked' ||
+        this.authenticationState !== 'verified' ||
+        this.authenticationRejected ||
+        this.suspended ||
+        (this.resetInProgress && this.pagedStorage !== 'needsSnapshot') ||
+        generation !== this.mutationGeneration ||
+        attachment.nodeId !== nodeId ||
+        identityKey !== expectedKey ||
+        !isEqual(attachment.lock, this.definition.lock)
+      ) {
+        throw makeZerospinError('node-authentication-identity-mismatch');
+      }
+    };
+    const storage = this.confirmedStorage;
+    const { base } = await this.gate.run(async () => {
+      assertCurrent();
+      return readConfirmedServiceBase(
+        storage,
+        nodeId,
+        this.pagedStorage !== 'ready',
+      );
+    });
+    const changes = await stageConfirmedServiceChanges(
+      attachment,
+      base,
+      assertCurrent,
+    );
+    if (
+      checkpoint &&
+      (changes.checkpoint.serviceIndex < checkpoint.serviceIndex ||
+        (changes.checkpoint.serviceIndex === checkpoint.serviceIndex &&
+          changes.checkpoint.dispositionChainHash !==
+            checkpoint.dispositionChainHash))
+    ) {
+      throw makeZerospinError('node-execution-checkpoint-invalid');
+    }
+    await this.gate.run(async () => {
+      const batch = await this.gate.transaction(() =>
+        installConfirmedServiceChangesTx({
+          storage,
+          nodeId,
+          base,
+          changes,
+          needsSnapshot: this.pagedStorage !== 'ready',
+          assertCurrent,
+        }),
+      );
+      if (!batch) return;
+      this.pagedStorage = 'ready';
+      if (changes.replace) {
+        this.publisher.reset();
+        this.subscriptions.resnapshot();
+      } else if (this.publisher.progress) {
+        await this.publisher.reconcile(this.optimisticView, batch);
+      }
+    });
+  }
+
+  protected readOutcomeIndex(_afterPushIndex = 0) {
+    return readPagedServiceOutcomeIndex(this.db);
+  }
+
+  requireFreshConfirmedView(isCurrent: () => boolean) {
+    return this.gate.run(async () => {
+      if (!isCurrent()) throw makeZerospinError('node-tab-detached');
+      if (!this.pagedStorage || this.pagedStorage === 'blocked') {
+        throw makeZerospinError('node-storage-upgrade-invalid');
+      }
+      this.pagedStorage = 'needsSnapshot';
+      this.clearConnectedRecoveryState();
+    });
+  }
+
+  protected clearConnectedRecoveryState() {
     this.persistenceFailure = null;
     this.publisher.reset();
     this.checkpointConflict = null;
@@ -255,59 +293,7 @@ export class ServiceNode {
     this.connectionFailure = null;
   }
 
-  async initialize(create = true): Promise<boolean> {
-    return this.gate.run(() =>
-      this.gate.transaction(async () => {
-        const [version] = await this.db.values<[number]>(
-          sql`PRAGMA user_version`,
-        );
-        const tables = await this.db.all<{ name: string }>(
-          sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
-        );
-        const resources = this.readTableDefinitions;
-        const currentTables = [
-          serviceNodeTables.metadata,
-          serviceNodeTables.commands,
-        ].map(table => compileSqliteTableDefinition(table));
-        if (tables.length > 0) {
-          if (version?.[0] !== 24) {
-            throw makeZerospinError({ code: 'node-storage-reset-required' });
-          }
-          await validateNodeStorageSchema(this.db, [
-            ...currentTables,
-            ...resources,
-          ]);
-          const metadata = await readServiceNodeMetadata(
-            this.db,
-            this.nodeTables,
-          );
-          if (
-            metadata.sessionKey !== (await sessionKey(this.definition.identity))
-          ) {
-            throw makeZerospinError({ code: 'node-storage-identity-mismatch' });
-          }
-          if (!create && !hasServiceNodeCheckpoint(metadata)) {
-            throw makeZerospinError({ code: 'node-storage-incomplete' });
-          }
-          return false;
-        }
-        if (!create) throw makeZerospinError({ code: 'node-storage-missing' });
-        for (const physicalDefinition of [...currentTables, ...resources]) {
-          for (const statement of [
-            physicalDefinition.createTable,
-            ...physicalDefinition.indexes.map(index => index.sql),
-          ]) {
-            await this.db.run(sql.raw(statement));
-          }
-        }
-        await this.insertProducer(await sessionKey(this.definition.identity));
-        await this.db.run(sql`PRAGMA user_version = 24`);
-        return true;
-      }),
-    );
-  }
-
-  private async insertProducer(retainedSessionKey: string) {
+  protected async insertProducer(retainedSessionKey: string) {
     await this.db.insert(this.nodeTables.metadata).values({
       nodeId: await Effect.runPromise(
         makeIdFromAbbreviation({
@@ -320,104 +306,6 @@ export class ServiceNode {
       dispositionChainHash: null,
       pushPaused: false,
     });
-  }
-
-  private async openConnectedReadTables(
-    metadata: typeof this.nodeTables.metadata.$inferSelect,
-    fresh?: IServiceNodeBaseline,
-  ) {
-    const restored = await rebuildConnectedReadTablesTx({
-      db: this.db,
-      tables: this.tables,
-      sessionDefinition: this.sessionDefinition,
-      definitions: this.readTableDefinitions,
-      nodeId: metadata.nodeId,
-      positionColumn: 'serviceIndex',
-      position: metadata.serviceIndex,
-      dispositionChainHash: metadata.dispositionChainHash,
-      fresh:
-        fresh === undefined
-          ? undefined
-          : { ...fresh, position: fresh.serviceIndex },
-      readOriginalProgress: async () => ({
-        pushIndex: (await readServiceNodeIndexes(this.db, this.nodeTables))
-          .pushIndex,
-        outcomeIndex: await readServiceNodeOutcomeIndex(
-          this.db,
-          this.nodeTables,
-        ),
-      }),
-      readResources: () => this.readAuthoritativeResources(),
-    });
-    if (restored.position !== metadata.serviceIndex) {
-      await this.db.update(this.nodeTables.metadata).set({
-        serviceIndex: restored.position,
-        dispositionChainHash: restored.dispositionChainHash,
-      });
-    }
-  }
-
-  private async retainReadBaseline(
-    nodeId: string,
-    baseline: IServiceNodeBaseline,
-  ) {
-    if (!this.connected) return;
-    const declarations = connectedReadDeclarations(
-      this.readTableDefinitions,
-      this.sessionDefinition.models,
-    );
-    await retainConnectedReadBaselineTx(this.db, nodeId, declarations, {
-      ...baseline,
-      position: baseline.serviceIndex,
-    });
-  }
-
-  /** A baseline is installed exactly once; reconnect always resumes committed commands. */
-  async initializeBaseline(baseline: IServiceNodeBaseline): Promise<void> {
-    await this.gate.run(() =>
-      this.gate.transaction(async () => {
-        const metadata = await readServiceNodeMetadata(
-          this.db,
-          this.nodeTables,
-        );
-        if (hasServiceNodeCheckpoint(metadata)) {
-          throw makeZerospinError({
-            code: 'node-baseline-already-initialized',
-          });
-        }
-        const indexes = await readServiceNodeIndexes(this.db, this.nodeTables);
-        if (
-          indexes.nodeIndex !== 0 ||
-          indexes.pushIndex !== 0 ||
-          metadata.admittedThroughPushIndex !== 0 ||
-          baseline.resolvedThrough !== 0 ||
-          !Number.isSafeInteger(baseline.serviceIndex) ||
-          baseline.serviceIndex < 0 ||
-          !/^[a-f0-9]{64}$/u.test(baseline.dispositionChainHash)
-        ) {
-          throw makeZerospinError({ code: 'node-baseline-checkpoint-invalid' });
-        }
-        for (const resource of baseline.resources) {
-          const table = this.tables[resource.modelName];
-          const model = this.sessionDefinition.models[resource.modelName];
-          if (
-            table === undefined ||
-            model === undefined ||
-            resource.version !== model.version
-          ) {
-            throw makeZerospinError({ code: 'node-resource-model-invalid' });
-          }
-          await this.db
-            .insert(table)
-            .values(makeEncodedRowFromResource(resource, model));
-        }
-        await this.retainReadBaseline(metadata.nodeId, baseline);
-        await this.db.update(this.nodeTables.metadata).set({
-          serviceIndex: baseline.serviceIndex,
-          dispositionChainHash: baseline.dispositionChainHash,
-        });
-      }),
-    );
   }
 
   snapshot(
@@ -444,25 +332,28 @@ export class ServiceNode {
       ) {
         throw makeZerospinError('node-snapshot-pending-ids-invalid');
       }
-      const metadata = await readServiceNodeMetadata(this.db, this.nodeTables);
-      const indexes = await readServiceNodeIndexes(this.db, this.nodeTables);
-      const outcomeIndex = await readServiceNodeOutcomeIndex(
+      const metadata = await this.readVisibleMetadata();
+      const indexes = await readServiceNodeIndexes(
         this.db,
         this.nodeTables,
+        this.pagedStorage !== undefined,
       );
+      const outcomeIndex = await this.readOutcomeIndex();
       const commandCoverage = await this.readCommandCoverage(
         pendingCommands,
         metadata,
         indexes.nodeIndex,
       );
       const viewResources =
-        authoritative || !hasServiceNodeCheckpoint(metadata)
-          ? await this.readAuthoritativeResources()
-          : await this.readOptimisticResources({
-              metadata,
-              ...indexes,
-              outcomeIndex,
-            });
+        this.pagedStorage === 'needsSnapshot'
+          ? []
+          : authoritative || !hasServiceNodeCheckpoint(metadata)
+            ? await this.readAuthoritativeResources()
+            : await this.readOptimisticResources({
+                metadata,
+                ...indexes,
+                outcomeIndex,
+              });
       return {
         identity: this.definition.identity,
         state: this.status(),
@@ -478,7 +369,9 @@ export class ServiceNode {
     }
   }
 
-  private async readAuthoritativeResources(): Promise<IEncodedResourceShape[]> {
+  protected async readAuthoritativeResources(): Promise<
+    IEncodedResourceShape[]
+  > {
     const resources: IEncodedResourceShape[] = [];
     await Promise.all(
       Object.values(
@@ -562,7 +455,7 @@ export class ServiceNode {
     return commandCoverage;
   }
 
-  private async readResolution(
+  protected async readResolution(
     original: Extract<IServiceNodeCommand, { nodeId: string }>,
     metadata: IServiceNodeSnapshot['metadata'],
     capturedNodeIndex?: number,
@@ -572,21 +465,31 @@ export class ServiceNode {
     const [row] = await this.db
       .select()
       .from(journal)
-      .where(and(eq(journal.id, original.id), isNotNull(journal.serviceIndex)))
-      .limit(1);
-    if (!row) return null;
-    const exposed = readServiceFinalCommand(row, metadata.nodeId);
+      .where(eq(journal.pushIndex, original.pushIndex));
+    const outcome = row && readServiceExecution(row);
     if (
-      exposed.commandName !== original.commandName ||
-      (capturedNodeIndex !== undefined &&
-        exposed.nodeIndex > capturedNodeIndex) ||
-      metadata.serviceIndex === null ||
-      exposed.serviceIndex > metadata.serviceIndex
+      !outcome ||
+      !row ||
+      row.executedServiceIndex === null ||
+      metadata.serviceIndex === null
+    ) {
+      return null;
+    }
+    if (
+      row.id !== original.id ||
+      row.nodeIndex > (capturedNodeIndex ?? Number.MAX_SAFE_INTEGER) ||
+      row.executedServiceIndex > metadata.serviceIndex ||
+      (row.executedServiceIndex === metadata.serviceIndex &&
+        row.executedDispositionChainHash !== metadata.dispositionChainHash)
     ) {
       throw makeZerospinError('session-snapshot-receipt-invalid');
     }
-    const { id, commandName, serviceIndex, failure } = exposed;
-    return { id, commandName, serviceIndex, failure };
+    return {
+      id: original.id,
+      commandName: original.commandName,
+      serviceIndex: row.executedServiceIndex,
+      failure: outcome._tag === 'Failure' ? outcome.failure : null,
+    };
   }
 
   private async readOptimisticResources(
@@ -615,28 +518,15 @@ export class ServiceNode {
     });
   }
 
-  private readUnresolvedOriginals() {
+  protected readUnresolvedOriginals() {
+    const journal = this.nodeTables.commands;
     return this.db
       .select()
-      .from(this.nodeTables.commands)
+      .from(journal)
       .where(
-        and(
-          isNotNull(this.nodeTables.commands.pushIndex),
-          !this.connected
-            ? undefined
-            : gt(
-                this.nodeTables.commands.pushIndex,
-                readBaselineResolvedThrough,
-              ),
-          not(
-            hasNodeCommandFinal({
-              journal: this.nodeTables.commands,
-              finalIndex: this.nodeTables.commands.serviceIndex,
-            }),
-          ),
-        ),
+        and(isNotNull(journal.pushIndex), isNull(journal.executedServiceIndex)),
       )
-      .orderBy(this.nodeTables.commands.nodeIndex);
+      .orderBy(journal.nodeIndex);
   }
 
   /** Local producer order survives offline reopen and selected-view replacement. */
@@ -721,7 +611,9 @@ export class ServiceNode {
           definition: this.definition,
           command,
           release: this.sessionDefinition.contracts[command.commandName],
-          blockedWork: () => this.status().blockedWork,
+          paged: this.pagedStorage !== undefined,
+          blockedWork: () =>
+            this.status().blockedWork || this.pagedStorage === 'needsSnapshot',
           ...(expectedNodeId === undefined ? {} : { expectedNodeId }),
         });
       });
@@ -741,32 +633,6 @@ export class ServiceNode {
       }
       return { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex };
     });
-  }
-
-  history(input: {
-    afterNodeIndex: number;
-    limit: number;
-  }): Promise<readonly IServiceNodeCommandRow[]> {
-    this.gate.assertOpen();
-    if (
-      !Number.isSafeInteger(input.afterNodeIndex) ||
-      input.afterNodeIndex < 0 ||
-      !Number.isSafeInteger(input.limit) ||
-      input.limit < 1 ||
-      input.limit > 200
-    ) {
-      return Promise.reject(
-        makeZerospinError({ code: 'node-history-page-invalid' }),
-      );
-    }
-    return this.gate.run(() =>
-      this.db
-        .select()
-        .from(this.nodeTables.commands)
-        .where(gt(this.nodeTables.commands.nodeIndex, input.afterNodeIndex))
-        .orderBy(this.nodeTables.commands.nodeIndex)
-        .limit(input.limit),
-    );
   }
 
   async setPushPaused(pushPaused: boolean): Promise<void> {
@@ -789,7 +655,7 @@ export class ServiceNode {
   ): Promise<Extract<IServiceNodeCommand, { nodeId: string }> | null> {
     return this.gate.run(async () => {
       const metadata = await readServiceNodeMetadata(this.db, this.nodeTables);
-      if (this.status().blockedWork) {
+      if (this.status().blockedWork || this.pagedStorage === 'needsSnapshot') {
         throw makeZerospinError({ code: 'node-push-blocked' });
       }
       if (!manual && metadata.pushPaused) return null;
@@ -813,14 +679,22 @@ export class ServiceNode {
   /** Socket resume and duplicate admission checks require only the two durable progress markers. */
   synchronizationProgress() {
     return this.gate.run(async () => {
-      const metadata = await readServiceNodeMetadata(this.db, this.nodeTables);
-      const outcomeIndex = await readServiceNodeOutcomeIndex(
-        this.db,
-        this.nodeTables,
+      const metadata = await this.readVisibleMetadata();
+      const outcomeIndex = await this.readOutcomeIndex(
         this.publisher.progress?.outcomeIndex,
       );
       return { metadata, outcomeIndex };
     });
+  }
+
+  private async readVisibleMetadata() {
+    const metadata = await readServiceNodeMetadata(this.db, this.nodeTables);
+    if (this.pagedStorage === 'blocked') {
+      throw makeZerospinError('node-storage-upgrade-invalid');
+    }
+    return this.pagedStorage === 'needsSnapshot'
+      ? { ...metadata, serviceIndex: null, dispositionChainHash: null }
+      : metadata;
   }
 
   async admitted(
@@ -883,74 +757,12 @@ export class ServiceNode {
           return;
         }
         const outcomeIndex = matched
-          ? await readServiceNodeOutcomeIndex(
-              this.db,
-              this.nodeTables,
-              this.publisher.progress?.outcomeIndex,
-            )
+          ? await this.readOutcomeIndex(this.publisher.progress?.outcomeIndex)
           : this.publisher.progress?.outcomeIndex;
         return { metadata, matched, outcomeIndex };
       });
       const view = this.optimisticView;
       if (admission) await this.publisher.admitted(view, admission);
-    });
-  }
-
-  /** One transaction orders every selected final in the batch. Reconcile only after durable commit. */
-  async receiveCommand(...commands: IServiceExposedCommand[]): Promise<void> {
-    await this.gate.run(async () => {
-      if (this.checkpointConflict !== null) {
-        throw makeZerospinError('node-synchronization-blocked');
-      }
-      const batch = await this.gate
-        .transaction(async () => {
-          const deltas = [];
-          const evidence = [];
-          let changed = false;
-          for (const command of commands) {
-            const retained = await retainServiceFinalTx({
-              nodeTables: this.nodeTables,
-              db: this.db,
-              definition: this.definition,
-              sessionDefinition: this.sessionDefinition,
-              tables: this.tables,
-              command,
-            });
-            if (!retained) continue;
-            changed = true;
-            if (retained.delta) deltas.push(retained.delta);
-            if (retained.evidence) evidence.push(retained.evidence);
-          }
-          if (!changed || !this.publisher.progress) return;
-          const metadata = await readServiceNodeMetadata(
-            this.db,
-            this.nodeTables,
-          );
-          const indexes = await readServiceNodeIndexes(
-            this.db,
-            this.nodeTables,
-          );
-          const outcomeIndex = await readServiceNodeOutcomeIndex(
-            this.db,
-            this.nodeTables,
-            this.publisher.progress.outcomeIndex,
-          );
-          return {
-            deltas,
-            evidence,
-            progress: { metadata, ...indexes, outcomeIndex },
-          };
-        })
-        .catch(error => {
-          if (!this.gate.closed) {
-            this.checkpointConflict = error;
-            this.connectionState('blocked', error);
-          }
-          throw error;
-        });
-      const view = this.optimisticView;
-      if (!batch) return;
-      await this.publisher.reconcile(view, batch);
     });
   }
 
@@ -1004,192 +816,6 @@ export class ServiceNode {
     this.resetInProgress = true;
     this.subscriptions.suspend();
     return true;
-  }
-
-  /** Read producer identity without traversing damaged resources or derived projections. */
-  async readConnectedRecoveryIdentity(): Promise<string> {
-    return this.gate.run(
-      async () => (await this.readConnectedRecoveryMetadata()).nodeId,
-    );
-  }
-
-  private async readConnectedRecoveryMetadata() {
-    const [version] = await this.db.values<[number]>(sql`PRAGMA user_version`);
-    if (!this.connected) {
-      if (version?.[0] !== 24) {
-        throw makeZerospinError('node-storage-reset-required');
-      }
-    } else {
-      await serviceNodeDatabase.assertCurrentSchema(this.db);
-    }
-    const rows = await this.db.select().from(this.nodeTables.metadata).limit(2);
-    if (rows.length !== 1) throw makeZerospinError('node-metadata-ambiguous');
-    const metadata = rows[0]!;
-    if (metadata.sessionKey !== (await sessionKey(this.definition.identity))) {
-      throw makeZerospinError('node-storage-identity-mismatch');
-    }
-    Schema.decodeUnknownSync(makeAbbreviationIdSchema(coreAbbreviations.node))(
-      metadata.nodeId,
-    );
-    return metadata;
-  }
-
-  /** Replace derived state while retaining every original producer allocation for authenticated replay. */
-  async repairConnectedBaseline(
-    baseline: IServiceNodeBaseline,
-    assertCurrent: () => void = () => {},
-  ): Promise<void> {
-    await this.gate.run(async () => {
-      assertCurrent();
-      if (
-        !Number.isSafeInteger(baseline.resolvedThrough) ||
-        baseline.resolvedThrough < 0 ||
-        !Number.isSafeInteger(baseline.serviceIndex) ||
-        baseline.serviceIndex < 0 ||
-        baseline.resolvedThrough > baseline.serviceIndex ||
-        !/^[a-f0-9]{64}$/u.test(baseline.dispositionChainHash)
-      ) {
-        throw makeZerospinError('node-baseline-checkpoint-invalid');
-      }
-      const resources = baseline.resources.map(resource => {
-        const table = this.tables[resource.modelName];
-        const model = this.sessionDefinition.models[resource.modelName];
-        if (
-          table === undefined ||
-          model === undefined ||
-          resource.version !== model.version
-        ) {
-          throw makeZerospinError('node-resource-model-invalid');
-        }
-        return { table, value: makeEncodedRowFromResource(resource, model) };
-      });
-      await this.gate.transaction(async () => {
-        this.gate.assertOpen();
-        assertCurrent();
-        const metadata = await this.readConnectedRecoveryMetadata();
-        const originals = await this.db
-          .select()
-          .from(this.nodeTables.commands)
-          .where(isNotNull(this.nodeTables.commands.pushIndex))
-          .orderBy(this.nodeTables.commands.pushIndex);
-        let pushIndex = 0;
-        let nodeIndex = 0;
-        for (const row of originals) {
-          const command = readServiceNodeCommand(
-            row,
-            metadata.nodeId,
-            this.definition,
-          );
-          if (
-            command.pushIndex !== ++pushIndex ||
-            command.nodeIndex <= nodeIndex
-          ) {
-            throw makeZerospinError('node-command-input-missing');
-          }
-          nodeIndex = command.nodeIndex;
-          const contract =
-            this.sessionDefinition.contracts[command.commandName];
-          if (contract === undefined) {
-            throw makeZerospinError('node-command-contract-mismatch');
-          }
-          Schema.decodeUnknownSync(
-            Schema.fromJsonString(
-              makeShapeCodecs(contract.payload).portableCompleteCodec,
-            ),
-            { onExcessProperty: 'error' },
-          )(command.payload);
-        }
-        if (
-          !Number.isSafeInteger(metadata.admittedThroughPushIndex) ||
-          metadata.admittedThroughPushIndex < 0 ||
-          metadata.admittedThroughPushIndex > pushIndex ||
-          baseline.resolvedThrough > pushIndex
-        ) {
-          throw makeZerospinError('node-command-input-missing');
-        }
-        await this.db.run(sql`PRAGMA defer_foreign_keys = ON`);
-        // Finals are derived evidence; replay authenticates them again against the replacement checkpoint.
-        await this.db
-          .delete(this.nodeTables.commands)
-          .where(isNull(this.nodeTables.commands.pushIndex));
-        for (const table of Object.values(this.tables)) {
-          await this.db.delete(table);
-        }
-        for (const { table, value } of resources) {
-          await this.db.insert(table).values(value);
-        }
-        await this.retainReadBaseline(metadata.nodeId, baseline);
-        await this.db.update(this.nodeTables.metadata).set({
-          admittedThroughPushIndex: 0,
-          serviceIndex: baseline.serviceIndex,
-          dispositionChainHash: baseline.dispositionChainHash,
-        });
-        assertCurrent();
-      });
-      this.clearConnectedRecoveryState();
-    });
-  }
-
-  /** Replace all connected storage in one rollback-safe transaction. */
-  async resetConnectedBaseline(
-    baseline: IServiceNodeBaseline,
-    assertCurrent: () => void = () => {},
-  ): Promise<void> {
-    await this.gate.run(async () => {
-      assertCurrent();
-      if (
-        baseline.resolvedThrough !== 0 ||
-        !Number.isSafeInteger(baseline.serviceIndex) ||
-        baseline.serviceIndex < 0 ||
-        !/^[a-f0-9]{64}$/u.test(baseline.dispositionChainHash)
-      ) {
-        throw makeZerospinError('node-baseline-checkpoint-invalid');
-      }
-      const resources = baseline.resources.map(resource => {
-        const table = this.tables[resource.modelName];
-        const model = this.sessionDefinition.models[resource.modelName];
-        if (
-          table === undefined ||
-          model === undefined ||
-          resource.version !== model.version
-        ) {
-          throw makeZerospinError('node-resource-model-invalid');
-        }
-        return {
-          table,
-          value: makeEncodedRowFromResource(resource, model),
-        };
-      });
-      const nodeId = await Effect.runPromise(
-        makeIdFromAbbreviation({
-          abbreviation: coreAbbreviations.node,
-        }).pipe(Effect.provide(NanoIdFactory)),
-      );
-      await this.gate.transaction(async () => {
-        this.gate.assertOpen();
-        await readServiceNodeMetadata(this.db, this.nodeTables);
-        await this.db.run(sql`PRAGMA defer_foreign_keys = ON`);
-        assertCurrent();
-        await this.db.delete(this.nodeTables.commands);
-        for (const table of Object.values(this.tables)) {
-          await this.db.delete(table);
-        }
-        for (const { table, value } of resources) {
-          await this.db.insert(table).values(value);
-        }
-        await this.retainReadBaseline(nodeId, baseline);
-        await this.db.update(this.nodeTables.metadata).set({
-          nodeId,
-          admittedThroughPushIndex: 0,
-          serviceIndex: baseline.serviceIndex,
-          dispositionChainHash: baseline.dispositionChainHash,
-          pushPaused: false,
-        });
-        assertCurrent();
-      });
-      this.admissionRejection = null;
-      this.clearConnectedRecoveryState();
-    });
   }
 
   async admissionRejected(

@@ -1,7 +1,6 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
-import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
@@ -10,8 +9,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { validateServiceSessionLock } from '../ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.js';
-import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
-import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
+import type { IServiceActorVersionKey } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 
 import { readServiceResources } from './readServiceResources.js';
@@ -30,32 +28,20 @@ export type IServiceSnapshotRequest = Readonly<{
  *
  * 1. Verify the session selection and claims.
  * 2. Capture the committed resources and checkpoint.
- * 3. Verify publication through the captured index.
- * 4. Read private progress through that index.
  */
 export const captureServiceSnapshot = Effect.fn(
   'ServiceProjection.captureSnapshot',
-)(function* (
-  props: {
-    db: IDb;
-    key: IServiceActorVersionKey;
-    request: IServiceSnapshotRequest;
-  } & (
-    | {
-        publishThrough?: never;
-        readOwnerHead: (db: IDb) => {
-          serviceIndex: number;
-          dispositionChainHash: string;
-        };
-      }
-    | {
-        readOwnerHead?: never;
-        publishThrough: (serviceIndex: number) => Effect.Effect<void, unknown>;
-      }
-  ),
-) {
+)(function* (props: {
+  db: IDb;
+  key: IServiceActorVersionKey;
+  request: IServiceSnapshotRequest;
+  readOwnerHead?: (db: IDb) => {
+    serviceIndex: number;
+    dispositionChainHash: string;
+  };
+}) {
   // 1 — Check the exact Session lock independently of the Repo identity.
-  const { key, db, request, readOwnerHead, publishThrough } = props;
+  const { key, db, request, readOwnerHead } = props;
   if (
     request.serviceSessionLock.actorName !== key.actorName ||
     request.serviceSessionLock.actorVersion !== key.actorVersion ||
@@ -118,45 +104,9 @@ export const captureServiceSnapshot = Effect.fn(
     },
   )(db);
 
-  // 3 — A stateless read has no Actor history or Node prefix to recover.
-  let resolvedThrough = 0;
-  if (publishThrough) {
-    yield* publishThrough(captured.serviceIndex).pipe(
-      Effect.mapError(error =>
-        makeZerospinError({
-          code: 'projection-history-publication-failed',
-          cause: String(error),
-        }),
-      ),
-    );
-    const history = yield* getServiceActorChain({ key });
-    const published = yield* Effect.promise(() =>
-      history.getCheckpoint({ sourceKey: key, index: captured.serviceIndex }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-    if (
-      published.ownerIndex !== captured.serviceIndex ||
-      published.dispositionChainHash !== captured.dispositionChainHash
-    ) {
-      return yield* makeZerospinError('projection-history-checkpoint-conflict');
-    }
-
-    // 4 — Only consecutive pushes for this Session and its full verified identity count.
-    const { nodeId } = request;
-    if (nodeId !== null) {
-      resolvedThrough = yield* Effect.promise(() =>
-        history.getResolvedThrough({
-          sourceKey: key,
-          nodeId,
-          sessionName: request.sessionName,
-          throughIndex: captured.serviceIndex,
-        }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-    }
-  }
   return {
     environment: env.ZEROSPIN_ENVIRONMENT,
     ...captured,
-    resolvedThrough,
     actorName: key.actorName,
     actorVersion: key.actorVersion,
     serviceName: key.serviceName,

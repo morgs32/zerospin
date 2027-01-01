@@ -1266,10 +1266,7 @@ export async function serviceAfterRepair(
     scope,
   );
   return {
-    session: makePublicService(
-      prepared,
-      serviceWorker.default + (mode === 'corrupt-producer' ? '?repair' : ''),
-    ),
+    session: makePublicService(prepared, serviceWorker.default),
     denyOriginal: () =>
       serviceSessionDiscovery.clean(subject, scope, undefined, {
         key,

@@ -29,11 +29,6 @@
       "import": "./dist/createAggregateSessionWebSocketTicket.js",
       "default": "./dist/createAggregateSessionWebSocketTicket.js"
     },
-    "./fetchServiceSessionSnapshot": {
-      "types": "./dist/fetchServiceSessionSnapshot.d.ts",
-      "import": "./dist/fetchServiceSessionSnapshot.js",
-      "default": "./dist/fetchServiceSessionSnapshot.js"
-    },
     "./createServiceSessionWebSocketTicket": {
       "types": "./dist/createServiceSessionWebSocketTicket.d.ts",
       "import": "./dist/createServiceSessionWebSocketTicket.js",

@@ -107,6 +107,7 @@ export const validateServiceSessionLock = Effect.fn(
   });
   return {
     serviceRelease,
+    models: selection.models,
     serviceSessionLock: sessionSpec.serviceSessionLock,
     sessionSpec,
     actor,

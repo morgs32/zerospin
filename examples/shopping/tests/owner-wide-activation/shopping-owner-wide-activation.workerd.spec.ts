@@ -21,8 +21,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { beforeEach, expect, vi } from 'vitest';
 
-// oxlint-disable-next-line eslint/no-restricted-imports -- Inspect the selected publications offered to Service sockets.
-import { getServiceActorChain } from '../../../../packages/system-worker/src/ServiceActorChain/getServiceActorChain.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the normal native Service Session admission.
 import { ServiceApi } from '../../../../packages/system-worker/src/ServiceApi/ServiceApi.ts';
 import { testIn } from '../../../../packages/system-worker/tests/workerdProject.ts';
@@ -384,48 +382,6 @@ testIn('shopping-owner-wide-activation-service')(
       releaseWestWithdrawal.resolve();
     }
     expect(await activity()).toMatchObject([{ position: 2 }]);
-    const westKey = { ...actorKey, identity: { userId, region: 'west' } };
-    const westHistory = Effect.runSync(getServiceActorChain({ key: westKey }));
-    await expect
-      .poll(
-        () =>
-          westHistory.readExposedCommands({
-            sourceKey: westKey,
-            afterIndex: 0,
-            throughIndex: 3,
-            limit: 3,
-          }),
-        { timeout: 8000 },
-      )
-      .toMatchObject({
-        result: {
-          _tag: 'Success',
-          success: [
-            { serviceIndex: 1, delta: { upserted: [], deleted: [] } },
-            {
-              serviceIndex: 2,
-              delta: {
-                upserted: expect.arrayContaining([
-                  expect.objectContaining({
-                    modelName: 'catalogActivity',
-                    position: 2,
-                  }),
-                ]),
-              },
-            },
-            {
-              serviceIndex: 3,
-              delta: {
-                upserted: [],
-                deleted: expect.arrayContaining([
-                  expect.objectContaining({ modelName: 'catalogActivity' }),
-                ]),
-              },
-            },
-          ],
-        },
-      });
-
     await expect
       .poll(
         () =>
@@ -435,7 +391,10 @@ testIn('shopping-owner-wide-activation-service')(
         { timeout: 8000 },
       )
       .toMatchObject({
-        result: { _tag: 'Success', success: { rows: [{ serviceIndex: 3 }] } },
+        result: {
+          _tag: 'Success',
+          success: { rows: [{ serviceIndex: 3, selectionDenied: true }] },
+        },
       });
     await expect
       .poll(subscribers, { timeout: 8000 })
@@ -448,7 +407,7 @@ testIn('shopping-owner-wide-activation-service')(
       actorName: catalogMemberV1.name,
       actorVersion: catalogMemberV1.version,
     };
-    const openSession = async (region: 'east' | 'visitor') => {
+    const openSession = async (region: 'east' | 'west' | 'visitor') => {
       const access = await new ServiceApi({
         systemName: system.name,
         ...owner,
@@ -487,6 +446,13 @@ testIn('shopping-owner-wide-activation-service')(
           }),
         ]),
       },
+    });
+    const westSession = await openSession('west');
+    expect(
+      (await westSession.getSnapshot(snapshotRequest)).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'session-access-revoked' },
     });
     const openSocket = async (connection: typeof session) => {
       const { result: ticket } = await connection.createWebSocketTicket({
@@ -570,26 +536,21 @@ testIn('shopping-owner-wide-activation-service')(
     await expect
       .poll(subscribers, { timeout: 8000 })
       .toEqual([subscriber('east', 5)]);
-    const setSessionDemand = ServiceActorVersionRepo.prototype.setSessionDemand;
+    const withdraw = ServiceVersionChain.prototype.withdrawActorSubscription;
     let droppedCloseReply = false;
     using withdrawDemand = vi
-      .spyOn(ServiceActorVersionRepo.prototype, 'setSessionDemand')
+      .spyOn(ServiceVersionChain.prototype, 'withdrawActorSubscription')
       .mockImplementationOnce(
-        async function (this: ServiceActorVersionRepo, connectionId, wanted) {
-          expect(wanted).toBe(false);
-          await setSessionDemand.call(this, connectionId, wanted);
+        async function (this: ServiceVersionChain, actor) {
+          expect(actor.identity).toEqual({ userId, region: 'east' });
+          await withdraw.call(this, actor);
           droppedCloseReply = true;
-          throw new Error('Fixture lost the Session close acknowledgement');
+          throw new Error('Fixture lost the Actor withdrawal acknowledgement');
         },
       );
     socket.close(1000);
     await expect.poll(() => droppedCloseReply, { timeout: 8000 }).toBe(true);
-    const transport = Effect.runSync(
-      getServiceActorChain({
-        key: { ...actorKey, identity: { userId, region: 'east' } },
-      }),
-    );
-    await evictDurableObject(transport);
+    await evictDurableObject(east);
     await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
     await expect
       .poll(() => withdrawDemand.mock.calls.length, { timeout: 8000 })
@@ -662,43 +623,20 @@ testIn('shopping-owner-wide-activation-service')(
           await expect
             .poll(subscribers, { timeout: 8000 })
             .toEqual([subscriber('east', 6)]);
-          expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
-            'Success',
-          );
-          const eastKey = { ...actorKey, identity: { userId, region: 'east' } };
-          const eastHistory = Effect.runSync(
-            getServiceActorChain({ key: eastKey }),
-          );
-          await expect
-            .poll(
-              () =>
-                eastHistory.readExposedCommands({
-                  sourceKey: eastKey,
-                  afterIndex: 4,
-                  throughIndex: 6,
-                  limit: 2,
+          expect(
+            (await session.getSnapshot(snapshotRequest)).result,
+          ).toMatchObject({
+            _tag: 'Success',
+            success: {
+              serviceIndex: 6,
+              resources: expect.arrayContaining([
+                expect.objectContaining({
+                  modelName: 'catalogActivity',
+                  position: 1,
                 }),
-              { timeout: 8000 },
-            )
-            .toMatchObject({
-              result: {
-                _tag: 'Success',
-                success: [
-                  { serviceIndex: 5, delta: { upserted: [], deleted: [] } },
-                  {
-                    serviceIndex: 6,
-                    delta: {
-                      upserted: expect.arrayContaining([
-                        expect.objectContaining({
-                          modelName: 'catalogActivity',
-                          position: 1,
-                        }),
-                      ]),
-                    },
-                  },
-                ],
-              },
-            });
+              ]),
+            },
+          });
         }
       }
       await expect

@@ -42,7 +42,6 @@ import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
-import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.ts';
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
@@ -60,10 +59,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
-import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
-import { serviceActorChainNameUtils } from '../../src/ServiceActorChain/serviceActorChainName.ts';
-import { serviceActorArchiveNameUtils } from '../../src/ServiceActorExposedArchive/serviceActorArchive.ts';
-import { ServiceActorExposedArchive } from '../../src/ServiceActorExposedArchive/ServiceActorExposedArchive.ts';
+import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
@@ -1578,85 +1574,6 @@ it('requires an idle Chain inspection to release a Chain registration', async ()
   expect(inspect).toHaveBeenCalledTimes(1);
 });
 
-it('dispatches the PartyServer Actor alarm once after schema and activation', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (
-      await systemRepo.registerSystemSpec({
-        spec: makeSystemSpec({ system }),
-      })
-    ).result._tag,
-  ).toBe('Success');
-
-  const partyEvents: string[] = [];
-  const partyActivation = ServiceActorChain.prototype.onRepoStartup;
-  vi.spyOn(ServiceActorChain.prototype, 'onRepoStartup').mockImplementation(
-    function (this: ServiceActorChain) {
-      return Effect.sync(() => {
-        expect(
-          this.db.select().from(this.schema.connectionLocks).all(),
-        ).toEqual([]);
-        partyEvents.push('activation');
-      }).pipe(Effect.andThen(partyActivation.call(this)));
-    },
-  );
-  const partyStart = ServiceActorChain.prototype.onStart;
-  vi.spyOn(ServiceActorChain.prototype, 'onStart').mockImplementation(
-    function (this: ServiceActorChain, props) {
-      expect(partyEvents).toEqual(['activation']);
-      partyEvents.push('start');
-      return partyStart.call(this, props);
-    },
-  );
-  const partyAlarm = ServiceActorChain.prototype.onAlarm;
-  vi.spyOn(ServiceActorChain.prototype, 'onAlarm').mockImplementation(
-    async function (this: ServiceActorChain) {
-      expect(partyEvents).toEqual(['activation', 'start']);
-      partyEvents.push('alarm');
-      await partyAlarm.call(this);
-    },
-  );
-  const chainName = Effect.runSync(
-    serviceActorChainNameUtils.makeName({
-      systemId,
-      serviceName: 'reservations',
-      actorName: 'operator',
-      identity: { userId: 'alice' },
-    }),
-  );
-  const chain = env.SERVICE_ACTOR_CHAIN.getByName(chainName);
-  await runInDurableObject(chain, (_, { storage }) =>
-    storage.setAlarm(Date.now() + 60_000),
-  );
-  expect(partyEvents).toEqual([]);
-  expect(await runDurableObjectAlarm(chain)).toBe(true);
-  expect((await chain.awaitStartup()).result._tag).toBe('Success');
-  expect(partyEvents).toEqual(['activation', 'start', 'alarm']);
-
-  expect(
-    (
-      await systemRepo.getRepoRegistrations({
-        repoType: 'ServiceActorChain',
-      })
-    ).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: expect.arrayContaining([
-      {
-        repoType: 'ServiceActorChain',
-        repoName: chainName,
-        tableNames: [
-          'exposedCommands',
-          'commandResolutions',
-          'resolutionPositions',
-          'historyHeads',
-          'connectionLocks',
-        ],
-      },
-    ]),
-  });
-});
-
 // Leave the registration current so only inspection of the physical Repo
 // can detect the tables absent from the previous layout.
 const missingSelectionQueue = {
@@ -1677,24 +1594,32 @@ const missingSelectionPredecessor = {
 };
 const physicalLayouts = [
   {
-    test: it,
-    layout: 'ServiceActorChain selected history',
-    binding: 'SERVICE_ACTOR_CHAIN',
-    name: `sac_${systemId}/reservations/operator/{"userId":"alice"}`,
-    Repo: ServiceActorChain,
-    change: 'DROP TABLE historyHeads',
-    conflict:
-      /Database tables differ from their declaration: expected .*historyHeads.*found /,
+    test: serviceTest,
+    layout: 'Service Actor live selection index',
+    binding: 'SERVICE_ACTOR_VERSION_REPO',
+    name: `savr_${systemId}/reservations/1/operator/1/{"userId":"alice"}`,
+    Repo: ServiceActorVersionRepo,
+    change: 'DROP INDEX resource_change_live',
+    conflict: /declared index is missing/,
   },
   {
-    test: it,
-    layout: 'ServiceActorExposedArchive version pair',
-    binding: 'SERVICE_ACTOR_EXPOSED_ARCHIVE',
-    name: `sava_${systemId}/reservations/1/operator/1/{"userId":"alice"}/1`,
-    Repo: ServiceActorExposedArchive,
-    change:
-      'ALTER TABLE exposedCommands RENAME COLUMN ownerVersion TO previousVersion',
-    conflict: /column "ownerVersion" differs/,
+    test: serviceTest,
+    layout: 'Service VersionChain Node push directory',
+    binding: 'SERVICE_VERSION_CHAIN',
+    name: `svc_${systemId}/reservations/1`,
+    Repo: ServiceVersionChain,
+    change: 'DROP TABLE nodePushArchives',
+    conflict:
+      /Database tables differ from their declaration: expected .*nodePushArchives.*found /,
+  },
+  {
+    test: serviceTest,
+    layout: 'Service VersionArchive Node push index',
+    binding: 'SERVICE_VERSION_ARCHIVE',
+    name: `sva_${systemId}/reservations/1/1`,
+    Repo: ServiceVersionArchive,
+    change: 'DROP INDEX service_archive_node_push',
+    conflict: /declared index is missing/,
   },
   {
     test: aggregateTest,
@@ -2428,57 +2353,35 @@ it('requires branch checkpoints for a registered Aggregate before its first Chai
   });
 });
 
-it.each(['registered Aggregate', 'retained Actor archive'])(
-  'refuses the previous Actor layout for a %s without an accepted owner declaration',
-  async retained => {
-    const repo = await openCatalog(emptySpec);
-    await runInDurableObject(repo, async (instance, { storage }) => {
-      if (retained === 'registered Aggregate') {
-        await instance.registerAggregate({
-          aggregateName: 'account',
-          aggregateId: 'acc_first',
-        });
-      } else {
-        storage.sql.exec(
-          'INSERT INTO repos(repoType, repoName, tableNames) VALUES (?, ?, ?)',
-          'ServiceActorExposedArchive',
-          Effect.runSync(
-            serviceActorArchiveNameUtils.makeName({
-              systemId,
-              serviceName: 'reservations',
-              serviceVersion: 1,
-              actorName: 'operator',
-              actorVersion: 1,
-              identity: { userId: 'alice' },
-              firstServiceIndex: 1,
-            }),
-          ),
-          JSON.stringify(['exposedCommands', 'commandResolutions']),
-        );
-      }
-      expect(
-        (await instance.preflightDeployment(catalogSpec)).result._tag,
-      ).toBe('Success');
-      storage.kv.put(
-        SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
-        'actor-execution-access-v1',
-      );
-      const before = readPreflightState(storage);
-      expect(
-        (await instance.preflightDeployment(catalogSpec)).result,
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: {
-          code: 'system-worker-storage-layout-incompatible',
-          message: expect.stringContaining(
-            'SystemRepo reported actor-execution-access-v1',
-          ),
-        },
-      });
-      expect(readPreflightState(storage)).toEqual(before);
+it('refuses the previous Actor layout for a registered Aggregate without an accepted owner declaration', async () => {
+  const repo = await openCatalog(emptySpec);
+  await runInDurableObject(repo, async (instance, { storage }) => {
+    await instance.registerAggregate({
+      aggregateName: 'account',
+      aggregateId: 'acc_first',
     });
-  },
-);
+    expect((await instance.preflightDeployment(catalogSpec)).result._tag).toBe(
+      'Success',
+    );
+    storage.kv.put(
+      SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
+      'actor-execution-access-v1',
+    );
+    const before = readPreflightState(storage);
+    expect(
+      (await instance.preflightDeployment(catalogSpec)).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        code: 'system-worker-storage-layout-incompatible',
+        message: expect.stringContaining(
+          'SystemRepo reported actor-execution-access-v1',
+        ),
+      },
+    });
+    expect(readPreflightState(storage)).toEqual(before);
+  });
+});
 
 it.each([
   ['authorize', { authorize: { aggregateApis: {} } }],
@@ -2972,57 +2875,6 @@ it('inspects a cold ordinary SystemRepo without provisioning or activating it', 
   });
 });
 
-it.each(['compatible', 'incompatible'])(
-  'checks %s Actor Chain storage registered after physical inspection before writing the catalog',
-  async layout => {
-    // Keep the serving catalog's recovery alarm outside the write measurement.
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
-    const repo = await openCatalog(emptySpec);
-    clock.mockRestore();
-    const repoName = `sac_${systemId}/reservations/operator/{"userId":"alice"}`;
-    const chain = env.SERVICE_ACTOR_CHAIN.getByName(repoName);
-    if (layout === 'incompatible') {
-      await runInDurableObject(chain, (_, state) => {
-        state.storage.sql.exec('CREATE TABLE commands (previousAccess TEXT)');
-      });
-    }
-    const startup = vi.spyOn(ServiceActorChain.prototype, 'onRepoStartup');
-    const inspect = vi.spyOn(ServiceActorChain.prototype, 'preflightStorage');
-    await runInDurableObject(repo, async (instance, state) => {
-      const guard = state.blockConcurrencyWhile.bind(state);
-      let changed: ReturnType<typeof readPreflightState> | undefined;
-      vi.spyOn(state, 'blockConcurrencyWhile').mockImplementationOnce(
-        callback => {
-          state.storage.sql.exec(
-            'INSERT INTO repos(repoType, repoName, tableNames) VALUES (?, ?, ?)',
-            'ServiceActorChain',
-            repoName,
-            JSON.stringify(
-              Object.values(actorChainDbConfig.schema).map(getTableName),
-            ),
-          );
-          changed = readPreflightState(state.storage);
-          return guard(callback);
-        },
-      );
-      const { result } = await instance.registerSystemSpec({
-        spec: catalogSpec,
-      });
-      if (layout === 'compatible') {
-        expect(result).toMatchObject({ _tag: 'Success' });
-      } else {
-        expect(result).toMatchObject({
-          _tag: 'Failure',
-          failure: { code: 'system-worker-storage-layout-incompatible' },
-        });
-        expect(readPreflightState(state.storage)).toEqual(changed);
-      }
-      expect(inspect).toHaveBeenCalledTimes(1);
-      expect(startup).not.toHaveBeenCalled();
-    });
-  },
-);
-
 it('attests an unmarked Service-only catalog without changing its Aggregate storage marker', async () => {
   const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({
@@ -3102,9 +2954,9 @@ it.each([
     tables: ['exposedCommands', 'commandResolutions'],
   },
   {
-    fault: 'Service Actor archive keyed by user instead of full identity',
+    fault: 'retired Service Actor ExposedArchive',
     repoType: 'ServiceActorExposedArchive',
-    name: `sava_${systemId}/reservations/1/operator/1/alice/1`,
+    name: `sava_${systemId}/reservations/1/operator/1/{"userId":"alice"}/1`,
     tables: ['exposedCommands', 'commandResolutions'],
   },
   {

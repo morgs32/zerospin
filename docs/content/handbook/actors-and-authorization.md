@@ -257,10 +257,10 @@ the selected models and grants. It cannot prove continuing membership.
    checks the current release and access again, then confirms the same
    attachment and progress. Each connected Node resumes from its own
    installed checkpoint.
-4. `ServiceActorChain` checks the addressed release before each replay
-   page, before switching to live delivery and once per nonempty live
-   batch. A delayed result applies only to the same socket, attachment,
-   lock and delivery cursors.
+4. `ServiceReleaseWorker` forwards a Service Session upgrade to the addressed
+   `ServiceActorVersionRepo`. That Repo checks the current release, access and
+   attachment before announcing a checkpoint and around page reads. The same
+   attachment authorizes private outcome reads for its bound Node.
 
 ### Handle revocation and outages
 

@@ -22,17 +22,14 @@ type ISource = {
 type IMembershipDemand = { wanted: boolean; through: number };
 
 const membership = 'actor-demand/membership';
-const explicitSessions = 'actor-demand/sessions';
 const ownerWide = 'actor-demand/owner-wide';
-const sessionPrefix = 'actor-demand/session/';
 const applied = 'actor-demand/applied';
 
 /** Each trusted connection owns one demand record. The Actor checkpoint outlives them all. */
 export function makeActorDemand<R>(props: {
   storage: Pick<DurableObjectStorage, 'kv'>;
   recovery: IRecoveryRegistry<R>;
-  declaresMembership(): boolean;
-  sessionSockets?: () => boolean;
+  sessionSockets(): boolean;
   actor: IActor;
   enrollment: {
     status(): IActorInitializationStatus;
@@ -45,11 +42,7 @@ export function makeActorDemand<R>(props: {
   const { kv } = props.storage;
   const { actorName, actorVersion, identity } = props.actor;
   const actor = { actorName, actorVersion, identity };
-  const hasExplicitSession = () =>
-    !kv.list({ prefix: sessionPrefix, limit: 1 })[Symbol.iterator]().next()
-      .done;
-  const hasSession = () =>
-    props.sessionSockets?.() === true || hasExplicitSession();
+  const hasSession = props.sessionSockets;
   const hasIndependentDemand = () => kv.get(ownerWide) === true;
   const hasDemand = () => {
     const member = kv.get<IMembershipDemand>(membership);
@@ -66,12 +59,6 @@ export function makeActorDemand<R>(props: {
       ? member.through
       : undefined;
   };
-  const managed = () =>
-    props.sessionSockets !== undefined ||
-    props.declaresMembership() ||
-    kv.get(explicitSessions) === true;
-  const active = () => !managed() || hasDemand();
-
   props.recovery.register(
     'reconcileActorDemand',
     Effect.gen(function* () {
@@ -98,7 +85,6 @@ export function makeActorDemand<R>(props: {
       kv.put(applied, desired);
     }),
     () =>
-      managed() &&
       props.enrollment.status().status !== 'failed' &&
       (props.enrollment.status().status === 'ready'
         ? kv.get(applied) !== hasDemand()
@@ -106,7 +92,7 @@ export function makeActorDemand<R>(props: {
   );
 
   return {
-    active,
+    active: hasDemand,
     withdrawalBound,
     setOwnerWide: () =>
       props.recovery.commitWithRecovery(
@@ -120,7 +106,7 @@ export function makeActorDemand<R>(props: {
     }) {
       const complete = yield* props.recovery.commitWithRecovery(
         Effect.gen(function* () {
-          if (!active() && !page.temporary) {
+          if (!hasDemand() && !page.temporary) {
             return yield* makeZerospinError('actor-demand-inactive');
           }
           const through = page.temporary ? undefined : withdrawalBound();
@@ -143,14 +129,6 @@ export function makeActorDemand<R>(props: {
           if (previous === undefined || previous.through < through) {
             kv.put(membership, { wanted, through } satisfies IMembershipDemand);
           }
-        }),
-      ),
-    setSession: (connectionId: string, wanted: boolean) =>
-      props.recovery.commitWithRecovery(
-        Effect.sync(() => {
-          kv.put(explicitSessions, true);
-          if (wanted) kv.put(sessionPrefix + connectionId, true);
-          else kv.delete(sessionPrefix + connectionId);
         }),
       ),
   };

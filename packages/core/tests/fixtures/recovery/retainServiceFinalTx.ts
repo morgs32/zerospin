@@ -1,3 +1,21 @@
+import { BrowserCommandSchema } from '@zerospin/core/contracts/BrowserCommandSchema';
+import { encodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
+import { ActorDeltaSchema } from '@zerospin/core/models/ActorDeltaSchema';
+import { applyNodeResourceDeltaTx } from '@zerospin/core/Node/applyNodeResourceDeltaTx';
+import { bindNodeCommandIdTx } from '@zerospin/core/Node/bindNodeCommandIdTx';
+import type { INodeSessionModels } from '@zerospin/core/Node/types';
+import { hasServiceNodeCheckpoint } from '@zerospin/core/ServiceNode/hasServiceNodeCheckpoint';
+import { readServiceNodeIndexes } from '@zerospin/core/ServiceNode/readServiceNodeIndexes';
+import { readServiceNodeMetadata } from '@zerospin/core/ServiceNode/readServiceNodeMetadata';
+import {
+  readServiceExecution,
+  readServiceNodeCommand,
+} from '@zerospin/core/ServiceNode/readServiceNodeRecord';
+import {
+  serviceNodeTables,
+  type IServiceNodeTables,
+} from '@zerospin/core/ServiceNode/serviceNodeTables';
+import type { IServiceNodeDefinition } from '@zerospin/core/ServiceNode/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -5,28 +23,11 @@ import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
-import { encodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
-import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
-import { applyNodeResourceDeltaTx } from '../Node/applyNodeResourceDeltaTx.ts';
-import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
-import type { INodeSessionModels } from '../Node/types.ts';
-import { ServiceExposedCommandSchema } from '../serviceSession/ServiceSessionWireSchema.ts';
-import type { IServiceExposedCommand } from '../serviceSession/types.ts';
-
-import { hasServiceNodeCheckpoint } from './hasServiceNodeCheckpoint.ts';
-import { readServiceNodeIndexes } from './readServiceNodeIndexes.ts';
-import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
 import {
-  readServiceExecution,
   readServiceFinalCommand,
-  readServiceNodeCommand,
-} from './readServiceNodeRecord.ts';
-import {
-  serviceNodeTables,
-  type IServiceNodeTables,
-} from './serviceNodeTables.ts';
-import type { IServiceNodeDefinition } from './types.ts';
+  type IServiceExposedCommand,
+  ServiceExposedCommandSchema,
+} from './legacyServiceFinal.ts';
 
 /*
  * ServiceNode commits selected history and producer progress together.

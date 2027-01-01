@@ -1,9 +1,10 @@
 import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
 import type { INodeStream } from '@zerospin/core/Node/types';
-import type { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 
-type INode = AggregateNode | ServiceNode;
+import type { LegacyServiceNode } from './LegacyServiceNode.ts';
+
+type INode = AggregateNode | LegacyServiceNode;
 type IFinal = Parameters<INode['receiveCommand']>[number];
 
 /** The shared cases call each real Node with the inputs from its own table row. */

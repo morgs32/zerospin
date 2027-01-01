@@ -25,6 +25,27 @@ export const serviceVersionChainDbConfig = makeDbConfig({
       name: 'archives',
       shape: { firstServiceIndex: primitives.integer({ primaryKey: true }) },
     }),
+    nodePushArchives: makeTable({
+      name: 'nodePushArchives',
+      shape: {
+        nodeId: primitives.text(),
+        firstServiceIndex: primitives.integer(),
+        firstPushIndex: primitives.integer(),
+        lastPushIndex: primitives.integer(),
+      },
+      indexes: [
+        {
+          name: 'node_push_archive',
+          columns: ['nodeId', 'firstServiceIndex'],
+          unique: true,
+        },
+        {
+          name: 'node_push_resume',
+          columns: ['nodeId', 'lastPushIndex'],
+          unique: true,
+        },
+      ],
+    }),
     actorVersionRepoFanoutSubscribers: makeTable({
       name: 'actorVersionRepoFanoutSubscribers',
       shape: {
