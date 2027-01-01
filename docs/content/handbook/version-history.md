@@ -23,14 +23,14 @@ also catches disagreements in payloads, finalization times and operations.
 
 ## Start a release
 
-`branchFrom` and `rebuildFrom` name an earlier registered release of the same owner. A branch needs the same model names and versions. Use a rebuild when those bindings change.
+`branchFrom` and `rebuildFrom` name an earlier registered release of the same owner. A branch requires the same model names and versions and the exact same set of subscription declarations. Each subscription must keep the publisher name and release version, Actor name and version, and exposed model projections. Use a rebuild to add, remove, re-add or repin a subscription, even when both pins expose identical models.
 
 ### Import resources with branchFrom
 
 1. The Chain reserves the current compaction boundary in `pendingBranchFloor`. This keeps later input available while the child imports. Even a branch removed from ordinary delivery retains this reservation until acknowledgement.
 2. The child VersionRepo asks the Chain for predecessor resource pages. If the predecessor stopped receiving ordinary pushes, it can still pull through the required floor. Each page reads current resources, deletions and the materialization head in one transaction. The cursor orders changes by `lastIndex`, model name and resource ID. If a row changes again during import, its newer position lets the child replace the staged copy.
 3. Before returning the final page, the predecessor publishes through its checkpoint. `importBranchPage` saves staged values with the cursor. A command or a foreign key relationship can span pages. The child installs the resources together only when it receives the inclusive checkpoint on the final page. Even an empty page can carry that checkpoint.
-4. The child’s `initializeBranchHistory` verifies the predecessor’s published position and hash before adopting the boundary. Reads through the checkpoint follow the predecessor. The first local Archive starts one position later.
+4. The child’s `initializeBranchHistory` verifies the predecessor’s published position and hash before adopting the boundary. Reads through the checkpoint follow the predecessor. The first local evaluation and Archive start one position later. A checkpoint at Acme position 79 includes evaluation 79, so the first new evaluation is 80.
 5. `acknowledgeAggregateBranch` or `acknowledgeServiceBranch` releases the reservation and records the inherited prefix. A lost acknowledgement can be repeated against the same checkpoint. Ordinary replay starts after it. Startup keeps the child from serving a partially imported view.
 
 ### Evaluate inputs with rebuildFrom

@@ -28,6 +28,7 @@ import {
   getFreshOperationContractNames,
   hasVersionedSupport,
 } from '../declaration/ReleaseSpecSchemas.ts';
+import { sameBranchSubscriptions } from '../declaration/subscriptionSpecs.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { isPrivateSubscriptionCommandName } from '../models/selectionInput.ts';
@@ -322,7 +323,6 @@ function validateOwner(
       }
     }
   }
-  const subscriptionWriters = new Map<number, ReadonlyMap<string, string>>();
   mapValues(owner.releases, (release, version) => {
     for (const grant of release.aggregateApiGrants ?? []) {
       const api =
@@ -504,7 +504,6 @@ function validateOwner(
       reject(writers);
       return;
     }
-    subscriptionWriters.set(release.version, writers);
     mapValues(release.models, (modelVersion, modelName) => {
       const context = `Release ${ownerName}@${version}`;
       const model = requireModel(modelName, modelVersion, context);
@@ -550,22 +549,6 @@ function validateOwner(
     if (transition !== true) reject(transition);
     const checked = checkTrustedContractGrants(release, owner.contractVersions);
     if (checked !== true) reject(checked);
-  });
-  // Branches inherit physical rows. Names and versions alone cannot distinguish
-  // owned rows from the same declaration supplied by a subscription.
-  mapValues(owner.releases, release => {
-    if (
-      release.branchFrom !== undefined &&
-      subscriptionWriters.has(release.branchFrom) &&
-      !isEqual(
-        subscriptionWriters.get(release.version),
-        subscriptionWriters.get(release.branchFrom),
-      )
-    ) {
-      reject(
-        `${ownerName}@${release.version} requires rebuildFrom to change subscribed models`,
-      );
-    }
   });
   return failure;
 }
@@ -706,6 +689,15 @@ function validateReferences(spec: typeof bodySchema.Type) {
       }
       if (
         release.branchFrom !== undefined &&
+        !sameBranchSubscriptions(
+          release.subscriptions,
+          owner.releases[release.branchFrom]?.subscriptions,
+        )
+      ) {
+        failure ??= `Aggregate ${ownerName}@${release.version} requires rebuildFrom to change subscriptions`;
+      }
+      if (
+        release.branchFrom !== undefined &&
         !isEqual(release.models, owner.releases[release.branchFrom]?.models)
       ) {
         failure ??= `Aggregate ${ownerName}@${release.version} must bind the same model names and versions as its branchFrom predecessor`;
@@ -721,13 +713,6 @@ function validateReferences(spec: typeof bodySchema.Type) {
     mapValues(owner.releases, release => {
       const predecessor = release.branchFrom ?? release.rebuildFrom;
       mapValues(release.subscriptions ?? {}, (source, name) => {
-        if (
-          release.branchFrom !== undefined &&
-          owner.releases[release.branchFrom]?.subscriptions?.[name]
-            ?.aggregateName !== source.aggregateName
-        ) {
-          failure ??= `Service subscription ${name} requires rebuildFrom to change Aggregate`;
-        }
         if (
           !matchesSubscription({
             consumer: release,
@@ -752,6 +737,15 @@ function validateReferences(spec: typeof bodySchema.Type) {
           !Object.hasOwn(owner.releases, predecessor))
       ) {
         failure ??= `Service ${ownerName}@${release.version} must name a registered earlier release of the same Service as its predecessor`;
+      }
+      if (
+        release.branchFrom !== undefined &&
+        !sameBranchSubscriptions(
+          release.subscriptions,
+          owner.releases[release.branchFrom]?.subscriptions,
+        )
+      ) {
+        failure ??= `Service ${ownerName}@${release.version} requires rebuildFrom to change subscriptions`;
       }
       if (
         release.branchFrom !== undefined &&

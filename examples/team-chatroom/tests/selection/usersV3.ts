@@ -7,7 +7,7 @@ import { teamV3 } from './teamV3.ts';
 import { usersV2 } from './usersV2.ts';
 
 export const usersV3 = upgradeService({
-  branchFrom: usersV2,
+  rebuildFrom: usersV2,
   version: 3,
   subscriptions: {
     invitationPublisher: {

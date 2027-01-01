@@ -8,7 +8,7 @@ import { usersV1 } from '../../src/zerospin/usersV1.ts';
 import { invitationPublisherV2 } from './invitationPublisherV2.ts';
 
 export const pendingUsersV2 = upgradeService({
-  branchFrom: usersV1,
+  rebuildFrom: usersV1,
   version: 2,
   subscriptions: {
     invitationPublisher: {

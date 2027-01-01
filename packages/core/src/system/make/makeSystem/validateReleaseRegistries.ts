@@ -1,19 +1,13 @@
 import { isEqual, mapValues } from 'es-toolkit';
 
 import { checkDistinctAuthoredNames } from '../../../declaration/AuthoredNameSchema.ts';
-import type { IPublisher } from '../../../declaration/subscriptions.ts';
+import {
+  projectAggregateSubscriptions,
+  projectServiceSubscriptions,
+  sameBranchSubscriptions,
+} from '../../../declaration/subscriptionSpecs.ts';
 import { visibleModels } from '../../../models/selectionModels.ts';
 import type { ISystem } from '../../types.ts';
-
-// Branches inherit physical rows. A rebuild is required before a table
-// changes between an owned model and a selection, or between source Actors.
-function subscriptionBindings(
-  subscriptions: Readonly<Record<string, { actor: IPublisher }>>,
-) {
-  return mapValues(subscriptions, ({ actor }) =>
-    Object.keys(actor.exposedModels).sort(),
-  );
-}
 
 /** Validate owner registry keys against the authored release identities. */
 export function validateReleaseRegistries(system: ISystem): void {
@@ -65,13 +59,13 @@ export function validateReleaseRegistries(system: ISystem): void {
         branchFrom && serviceRegistry.releases[branchFrom.version];
       if (
         branchRelease &&
-        !isEqual(
-          subscriptionBindings(serviceRelease.subscriptions),
-          subscriptionBindings(branchRelease.subscriptions),
+        !sameBranchSubscriptions(
+          projectServiceSubscriptions(serviceRelease.subscriptions),
+          projectServiceSubscriptions(branchRelease.subscriptions),
         )
       ) {
         throw new Error(
-          `Service ${serviceName}@${serviceVersion} requires rebuildFrom to change subscribed models`,
+          `Service ${serviceName}@${serviceVersion} requires rebuildFrom to change subscriptions`,
         );
       }
       if (
@@ -135,13 +129,13 @@ export function validateReleaseRegistries(system: ISystem): void {
           branchFrom && aggregateRegistry.releases[branchFrom.version];
         if (
           branchRelease &&
-          !isEqual(
-            subscriptionBindings(aggregateRelease.subscriptions),
-            subscriptionBindings(branchRelease.subscriptions),
+          !sameBranchSubscriptions(
+            projectAggregateSubscriptions(aggregateRelease.subscriptions),
+            projectAggregateSubscriptions(branchRelease.subscriptions),
           )
         ) {
           throw new Error(
-            `Aggregate ${aggregateName}@${aggregateVersion} requires rebuildFrom to change subscribed models`,
+            `Aggregate ${aggregateName}@${aggregateVersion} requires rebuildFrom to change subscriptions`,
           );
         }
         if (

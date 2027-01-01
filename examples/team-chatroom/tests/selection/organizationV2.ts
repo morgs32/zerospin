@@ -5,7 +5,7 @@ import { organization } from './organizationV1.ts';
 import { users } from './profileServiceV1.ts';
 
 export const organizationV2 = upgradeAggregate({
-  branchFrom: organization,
+  rebuildFrom: organization,
   version: 2,
   subscriptions: {
     memberProfilePublisher: {
