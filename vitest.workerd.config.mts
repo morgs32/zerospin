@@ -1342,6 +1342,17 @@ async function makeFixturePlacement(
             aggregateVersion: 2,
           }),
         )),
+      ...(project === 'member-activation' &&
+        bindNamespaces(
+          {
+            TEAM_BRANCH_ACTOR_REPO:
+              workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
+          },
+          getOwnerReleaseWorkerName('test-system', {
+            aggregateName: 'team',
+            aggregateVersion: 3,
+          }),
+        )),
       ...(aggregateRestoreOwner === undefined
         ? {}
         : {

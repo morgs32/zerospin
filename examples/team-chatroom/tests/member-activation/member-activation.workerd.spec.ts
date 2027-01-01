@@ -3,10 +3,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
 import type { AggregateActorVersionRepo } from '@zerospin/system-worker/AggregateActorVersionRepo/AggregateActorVersionRepo';
 import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
-import {
-  getAggregateActorVersionRepo,
-  getAggregateVersionChain,
-} from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -15,6 +12,7 @@ import * as Schema from 'effect/Schema';
 import { beforeAll, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Use the real Worker Session and the test-only Actor Repo binding. */
+import { AggregateActorChain } from '../../../../packages/system-worker/src/AggregateActorChain/AggregateActorChain.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../../../packages/system-worker/src/AggregateApi/AggregateApi.ts';
 
@@ -25,6 +23,7 @@ declare global {
   namespace Cloudflare {
     interface Env {
       TEAM_MEMBER_ACTOR_REPO: DurableObjectNamespace<AggregateActorVersionRepo>;
+      TEAM_BRANCH_ACTOR_REPO: DurableObjectNamespace<AggregateActorVersionRepo>;
       TEST_CLERK_SESSIONS: { alice: string; bob: string; expired: string };
     }
   }
@@ -94,14 +93,14 @@ it('activates one ordered Member feed before the first Session and resumes after
     identityKey: JSON.stringify({ userId }),
     acknowledgedAggregateIndex,
   });
-  const materializationHead = async () => {
-    const result = await actor.getRepoTableRows({
-      tableName: 'materializationHead',
-    });
-    return Schema.decodeUnknownSync(
-      Schema.Struct({ rows: Schema.Array(Schema.Unknown) }),
-    )(await Effect.runPromise(readRpcEnvelope(result))).rows;
+  const rowsSchema = Schema.Struct({ rows: Schema.Array(Schema.Unknown) });
+  const readRows = async (repo: typeof actor, tableName: string) => {
+    const result = await repo.getRepoTableRows({ tableName });
+    return Schema.decodeUnknownSync(rowsSchema)(
+      await Effect.runPromise(readRpcEnvelope(result)),
+    ).rows;
   };
+  const materializationHead = () => readRows(actor, 'materializationHead');
 
   for (let index = 1; index <= 2; index++) {
     expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
@@ -241,6 +240,28 @@ it('activates one ordered Member feed before the first Session and resumes after
   expect((await actor.setSessionDemand('reopened', true)).result._tag).toBe(
     'Success',
   );
+  // Lose Bob's publication reply after the Chain commits Alice's message.
+  const append = AggregateActorChain.prototype.appendExposedCommands;
+  type IPublication = Parameters<typeof append>[0]['commands'][number];
+  const published: IPublication[] = [];
+  using _publication = vi
+    .spyOn(AggregateActorChain.prototype, 'appendExposedCommands')
+    .mockImplementation(async function (this: AggregateActorChain, input) {
+      const reply = await append.call(this, input);
+      if (
+        reply.result._tag === 'Success' &&
+        input.sourceKey.aggregateId === aggregateId &&
+        input.sourceKey.aggregateVersion === teamV2.version &&
+        input.sourceKey.identity.userId === userId
+      ) {
+        const first = !published.some(row => row.aggregateIndex === 8);
+        published.push(...input.commands);
+        if (first && published.some(row => row.aggregateIndex === 8)) {
+          throw new Error('Fixture lost Member publication reply');
+        }
+      }
+      return reply;
+    });
   await evictDurableObject(actor);
   expect(
     (await Effect.runPromise(team.removeTeamMember({ userId })))._tag,
@@ -331,6 +352,24 @@ it('activates one ordered Member feed before the first Session and resumes after
   await expect
     .poll(materializationHead, { timeout: 8000 })
     .toMatchObject([{ aggregateIndex: 9 }]);
+  await expect
+    .poll(() => published.filter(row => row.aggregateIndex === 8), {
+      timeout: 8000,
+    })
+    .toHaveLength(2);
+  const [first, retry] = published.filter(row => row.aggregateIndex === 8);
+  expect(retry).toEqual(first);
+  expect(published.find(row => row.aggregateIndex === 5)?.delta).toMatchObject({
+    upserted: [],
+    deleted: expect.arrayContaining([
+      expect.objectContaining({ modelName: 'memberActivity' }),
+    ]),
+  });
+  expect(
+    published.find(row => row.aggregateIndex === 7)?.delta.upserted,
+  ).toContainEqual(
+    expect.objectContaining({ modelName: 'memberActivity', position: 1 }),
+  );
   const result = (await session.getSnapshot(snapshotRequest)).result;
   if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
   const liveActivity = result.success.resources.filter(
@@ -381,10 +420,13 @@ it('activates one ordered Member feed before the first Session and resumes after
       tableName: 'actorVersionRepoFanoutSubscribers',
     }),
   ).toMatchObject({ result: { _tag: 'Success', success: { rows: [] } } });
-  const branchActor = await Effect.runPromise(
-    getAggregateActorVersionRepo({
-      key: { ...branchKey, identity: { userId } },
-    }),
+  const branchActor = env.TEAM_BRANCH_ACTOR_REPO.getByName(
+    Effect.runSync(
+      aggregateActorVersionRepoNameUtils.makeName({
+        ...branchKey,
+        identity: { userId },
+      }),
+    ),
   );
   expect(
     (await Effect.runPromise(branch.setTeamAdmin({ userId, admin: true })))
@@ -398,25 +440,39 @@ it('activates one ordered Member feed before the first Session and resumes after
   if (settled._tag !== 'Success') expect.fail(JSON.stringify(settled));
   expect(settled.success.aggregateIndex).toBe(12);
   expect(settled.success.resources).toEqual(rebuilt.success.resources);
-  const { rows: changes } = await Effect.runPromise(
-    readRpcEnvelope(
-      await branchActor.getRepoTableRows({ tableName: 'resourceChangeIndex' }),
-    ),
-  );
+  const changes = await readRows(branchActor, 'resourceChangeIndex');
   expect(changes).not.toContainEqual(
     expect.objectContaining({ lastIndex: 12 }),
   );
-  const { rows: branchActivity } = await Effect.runPromise(
-    readRpcEnvelope(
-      await branchActor.getRepoTableRows({ tableName: 'memberActivity' }),
-    ),
-  );
+  const branchActivity = await readRows(branchActor, 'memberActivity');
   expect(branchActivity).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ position: 11, commandName: 'setTeamAdmin' }),
       expect.objectContaining({ position: 12, commandName: 'setTeamAdmin' }),
     ]),
   );
+
+  // Demand after a snapshot starts replay at genesis without rewinding the view.
+  expect(
+    (await branchActor.setSessionDemand('after-snapshot', true)).result._tag,
+  ).toBe('Success');
+  await expect
+    .poll(() => branchActor.getInitializationStatus(), { timeout: 8000 })
+    .toMatchObject({
+      result: { _tag: 'Success', success: { status: 'ready' } },
+    });
+  expect(await readRows(branchActor, 'actorEnrollment')).toMatchObject([
+    { caughtUpThrough: 0 },
+  ]);
+  expect(await readRows(branchActor, 'materializationHead')).toMatchObject([
+    {
+      aggregateIndex: 12,
+      dispositionChainHash: settled.success.dispositionChainHash,
+    },
+  ]);
+  expect(
+    (await branchActor.setSessionDemand('after-snapshot', false)).result._tag,
+  ).toBe('Success');
 
   const originalSession = await openSession(
     teamV1.version,
