@@ -57,6 +57,27 @@
       }
     },
     {
+      "files": ["tests/aggregate-chain-admission.spec.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/src/**",
+                  "!../src/**",
+                  "!../../src/**",
+                  "!../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts"
+                ],
+                "message": "Use the AggregateChain admission transaction directly in this suite and package entrypoints elsewhere."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": [
         "tests/compact-settlement.spec.ts",
         "tests/executable-release-grants.spec.ts"
