@@ -102,6 +102,66 @@ const offer = {
 
 describe('Whole Actor selection delivery', () => {
   it.effect(
+    'freezes the stop above an enrolled baseline ahead of the selection tip',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { recoveryRegistry } = yield* openSelectionAlarms;
+        const seen: unknown[] = [];
+        const queue = makeSelectionFanoutQueue({
+          db,
+          recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) => {
+            seen.push(...inputs);
+            return Effect.succeed([
+              {
+                binding,
+                id: seen.length === 1 ? 'cmd_start' : 'cmd_end',
+                destinationIndex: seen.length,
+                sourceIndex: inputs[0]!.sourceIndex,
+              },
+            ]);
+          },
+        });
+        let materializedThrough = 5;
+        const readSourceIndex = () => materializedThrough;
+        yield* enrollFixtureSelection(db, users, teamV2, readSourceIndex);
+        yield* queue.deliver(queue.due()[0]!);
+        materializedThrough = 7;
+        expect(
+          yield* queue.stop(
+            { binding: users, keepStream: false },
+            readSourceIndex,
+          ),
+        ).toBe(false);
+        materializedThrough = 10;
+        expect(
+          yield* queue.stop(
+            { binding: users, keepStream: false },
+            readSourceIndex,
+          ),
+        ).toBe(false);
+        yield* queue.deliver(queue.due()[0]!);
+        expect(
+          yield* queue.stop(
+            { binding: users, keepStream: false },
+            readSourceIndex,
+          ),
+        ).toBe(true);
+        expect(seen).toEqual([
+          {
+            _tag: 'Initial',
+            sourceIndex: 5,
+            previousEndCommandId: null,
+            changes: { upserted: [], deleted: [] },
+          },
+          { _tag: 'End', sourceIndex: 7, startCommandId: 'cmd_start' },
+        ]);
+        expect(queue.due()).toEqual([]);
+      }),
+  );
+
+  it.effect(
     'delivers the dormant Team’s entire selection and acknowledges the initial position at zero',
     () =>
       Effect.gen(function* () {
@@ -133,6 +193,7 @@ describe('Whole Actor selection delivery', () => {
         expect(received).toMatchObject([
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 0,
             changes: {
               upserted: [offer],
@@ -287,6 +348,7 @@ describe('Whole Actor selection delivery', () => {
           serviceName: 'search',
           input: {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 9,
             changes: {
               upserted: expect.arrayContaining([
@@ -471,6 +533,7 @@ describe('Whole Actor selection delivery', () => {
         expect(observed.slice(1)).toMatchObject([
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 0,
             changes: {
               upserted: expect.arrayContaining(
@@ -671,11 +734,13 @@ describe('Whole Actor selection delivery', () => {
         expect(searchOffers).toMatchObject([
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 42,
             changes: { upserted: [{ status: 'pending' }] },
           },
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 42,
             changes: { upserted: [{ status: 'pending' }] },
           },
@@ -963,12 +1028,12 @@ describe('Whole Actor selection delivery', () => {
               })),
             );
             return Effect.succeed(
-              inputs.slice(0, 1).map((input, index) => ({
+              inputs.slice(0, 1).map(input => ({
                 binding: forge
                   ? { ...binding, aggregateId: 'beacon' }
                   : binding,
                 id: 'cmd_profile_' + input.sourceIndex,
-                destinationIndex: index + 1,
+                destinationIndex: input.sourceIndex + 1,
                 sourceIndex: input.sourceIndex,
               })),
             );

@@ -9,12 +9,24 @@ import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeTable, primitives } from '@zerospin/shapes';
-import { and, countDistinct, eq, sql } from 'drizzle-orm';
+import {
+  and,
+  countDistinct,
+  desc,
+  eq,
+  gt,
+  isNull,
+  lte,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
 import {
   selectionBindingColumns,
   selectionBindingShape,
+  subscriptionWhere,
   type ISelectionStreamWhere,
 } from './selectionBindingColumns.js';
 
@@ -45,14 +57,36 @@ export const selectionDbConfig = makeDbConfig({
         ...selectionBindingShape,
         enrolledAt: primitives.integer(),
         acknowledgedIndex: primitives.integer({ nullable: true }),
+        destinationIndex: primitives.integer(),
+        previousEndCommandId: primitives.id({
+          abbreviation: 'cmd',
+          nullable: true,
+        }),
+        startCommandId: primitives.id({ abbreviation: 'cmd', nullable: true }),
+        stopSourceIndex: primitives.integer({ nullable: true }),
+        stopSelectedThrough: primitives.integer({ nullable: true }),
+        endCommandId: primitives.id({ abbreviation: 'cmd', nullable: true }),
       },
       indexes: [
         {
           name: 'subscription_identity',
+          columns: [...selectionBindingColumns, 'subscriberId'],
+        },
+        { name: 'subscriptions_by_selection', columns: ['selectionId'] },
+      ],
+    }),
+    retiredSelectionEvaluators: makeTable({
+      name: 'retiredSelectionEvaluators',
+      shape: {
+        ...selectionBindingShape,
+        stoppedSubscriberId: primitives.integer({ nullable: true }),
+      },
+      indexes: [
+        {
+          name: 'retired_selection_evaluator_identity',
           columns: [...selectionBindingColumns],
           unique: true,
         },
-        { name: 'subscriptions_by_selection', columns: ['selectionId'] },
       ],
     }),
     pendingChanges: makeTable({
@@ -83,7 +117,107 @@ export const selectionDbConfig = makeDbConfig({
   },
 });
 
-const { selections, subscriptions, pendingChanges } = selectionDbConfig.schema;
+const {
+  selections,
+  subscriptions,
+  pendingChanges,
+  retiredSelectionEvaluators,
+} = selectionDbConfig.schema;
+
+export type ISelectionStop = {
+  binding: ISelectionBinding;
+  keepStream: boolean;
+};
+
+/** The stop and evaluator closure commit together. A repeat can only observe
+ * its original interval, even after a different evaluator starts a successor. */
+export const stopSelectionTx = makeTx('SelectionFanout.stop')(function* (
+  tx: ITx,
+  props: ISelectionStop,
+  readSourceIndex: (tx: ITx) => number,
+  streamWhere: ISelectionStreamWhere,
+) {
+  const { binding, keepStream } = props;
+  const prior = tx
+    .select()
+    .from(retiredSelectionEvaluators)
+    .where(subscriptionWhere(retiredSelectionEvaluators, binding))
+    .get();
+  if (prior) {
+    if (prior.stoppedSubscriberId === null) return true;
+    const stopped = tx
+      .select({ endCommandId: subscriptions.endCommandId })
+      .from(subscriptions)
+      .where(eq(subscriptions.subscriberId, prior.stoppedSubscriberId))
+      .get();
+    if (!stopped) return yield* makeZerospinError('selection-binding-mismatch');
+    return stopped.endCommandId !== null;
+  }
+
+  const active = keepStream
+    ? undefined
+    : tx
+        .select({ subscription: subscriptions, tip: selections.tip })
+        .from(subscriptions)
+        .innerJoin(
+          selections,
+          eq(selections.selectionId, subscriptions.selectionId),
+        )
+        .where(
+          and(
+            streamWhere(subscriptions, binding),
+            isNull(subscriptions.endCommandId),
+          ),
+        )
+        .get();
+  const stoppedSubscriberId = active?.subscription.subscriberId ?? null;
+  if (active && active.subscription.stopSourceIndex === null) {
+    const stopSourceIndex = readSourceIndex(tx);
+    // A destination enrolled after the last selected change still owes its
+    // baseline. Freeze its last owed update separately from the source stop.
+    const stopSelectedThrough = Math.max(
+      active.subscription.enrolledAt,
+      active.tip,
+    );
+    if (stopSelectedThrough > stopSourceIndex) {
+      return yield* makeZerospinError('selection-predecessor-mismatch');
+    }
+    tx.update(subscriptions)
+      .set({ stopSourceIndex, stopSelectedThrough })
+      .where(eq(subscriptions.subscriberId, active.subscription.subscriberId))
+      .run();
+  }
+  tx.insert(retiredSelectionEvaluators)
+    .values({ ...binding, stoppedSubscriberId })
+    .run();
+  return !active;
+});
+
+/** Reclaim only changes that no live or draining destination still owes. */
+export function reclaimSelectionChanges(tx: ITx, selectionId: number) {
+  const owesChange = tx
+    .select({ id: subscriptions.subscriberId })
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.selectionId, pendingChanges.selectionId),
+        isNull(subscriptions.endCommandId),
+        gt(
+          pendingChanges.sourceIndex,
+          sql<number>`coalesce(${subscriptions.acknowledgedIndex}, ${subscriptions.enrolledAt})`,
+        ),
+        or(
+          isNull(subscriptions.stopSelectedThrough),
+          lte(pendingChanges.sourceIndex, subscriptions.stopSelectedThrough),
+        ),
+      ),
+    );
+  tx.delete(pendingChanges)
+    .where(
+      and(eq(pendingChanges.selectionId, selectionId), notExists(owesChange)),
+    )
+    .run();
+}
 
 type IReadinessCapture = { kv: SyncKvStorage; initializationId: string };
 
@@ -103,6 +237,7 @@ function readinessBoundKey(
 type IReadinessBound = {
   materializedThrough: number;
   selectedThrough: number;
+  subscriberId: number;
 };
 
 export function readSelectionReadinessBound(
@@ -132,16 +267,32 @@ function* enrollSelection(
   readSourceIndex: (tx: ITx) => number,
   streamWhere: ISelectionStreamWhere,
 ) {
-  // The first enrollment owns the delivery binding and frozen snapshot.
-  // A verified equivalent consumer can share that progress even if its
-  // catalog never included the release that supplied the delivery binding.
+  // Authorization can finish before the stop RPC reaches this Repo. The
+  // durable exact evaluator closure rejects that delayed enrollment locally.
   if (
     tx
-      .select({ subscriberId: subscriptions.subscriberId })
-      .from(subscriptions)
-      .where(streamWhere(subscriptions, binding))
+      .select({ systemId: retiredSelectionEvaluators.systemId })
+      .from(retiredSelectionEvaluators)
+      .where(subscriptionWhere(retiredSelectionEvaluators, binding))
       .get()
   ) {
+    return yield* makeZerospinError('owner-release-retired');
+  }
+  const previous = tx
+    .select()
+    .from(subscriptions)
+    .where(streamWhere(subscriptions, binding))
+    .orderBy(desc(subscriptions.subscriberId))
+    .get();
+  // Keep the first enrollment's immutable delivery binding while its interval
+  // is live. Only a durably acknowledged End makes a new baseline possible.
+  if (previous && previous.endCommandId === null) {
+    if (previous.stopSourceIndex !== null) {
+      return yield* makeZerospinError({
+        code: 'selection-enrollment-stop-pending',
+        extra: { retryable: true },
+      });
+    }
     return undefined;
   }
 
@@ -173,7 +324,7 @@ function* enrollSelection(
       .get();
 
   const enrolledAt = readSourceIndex(tx);
-  if (enrolledAt < selection.tip) {
+  if (enrolledAt < Math.max(selection.tip, previous?.stopSourceIndex ?? 0)) {
     return yield* makeZerospinError('selection-predecessor-mismatch');
   }
   return tx
@@ -184,8 +335,13 @@ function* enrollSelection(
       subscriberId: sql`NULL`,
       enrolledAt,
       acknowledgedIndex: null,
+      destinationIndex: previous?.destinationIndex ?? 0,
+      previousEndCommandId: previous?.endCommandId ?? null,
+      startCommandId: null,
+      stopSourceIndex: null,
+      stopSelectedThrough: null,
+      endCommandId: null,
     })
-    .onConflictDoNothing()
     .returning({ subscriberId: subscriptions.subscriberId })
     .get();
 }
@@ -227,13 +383,22 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
   // Sync KV and SQL share this storage transaction. A lost RPC reply can
   // neither move the captured bound nor create another enrollment baseline.
   const row = tx
-    .select({ enrolledAt: subscriptions.enrolledAt, tip: selections.tip })
+    .select({
+      enrolledAt: subscriptions.enrolledAt,
+      tip: selections.tip,
+      subscriberId: subscriptions.subscriberId,
+    })
     .from(subscriptions)
     .innerJoin(
       selections,
       eq(subscriptions.selectionId, selections.selectionId),
     )
-    .where(streamWhere(subscriptions, binding))
+    .where(
+      and(
+        streamWhere(subscriptions, binding),
+        isNull(subscriptions.stopSourceIndex),
+      ),
+    )
     .get();
   if (!row) return yield* makeZerospinError('selection-binding-mismatch');
   const materializedThrough = readSourceIndex(tx);
@@ -243,6 +408,6 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
   }
   capture.kv.put<IReadinessBound>(
     readinessBoundKey(binding, capture.initializationId),
-    { materializedThrough, selectedThrough },
+    { materializedThrough, selectedThrough, subscriberId: row.subscriberId },
   );
 });

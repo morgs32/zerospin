@@ -3,11 +3,14 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { and, asc, eq, gt, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, isNull, lt, lte, or } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { pick } from 'es-toolkit';
 
-import { validateAdmittedSelectionPrefix } from '../commandOperations/selectionAssignments.js';
+import {
+  type AssignmentSchema,
+  validateAdmittedSelectionPrefix,
+} from '../commandOperations/selectionAssignments.js';
 import {
   selectionBatchLimit,
   type AggregateSelectionBatchSchema,
@@ -22,7 +25,12 @@ import {
   serviceSelectionWhere,
   subscriptionWhere,
 } from './selectionBindingColumns.js';
-import { selectionDbConfig } from './selectionStorage.js';
+import {
+  reclaimSelectionChanges,
+  selectionDbConfig,
+  stopSelectionTx,
+  type ISelectionStop,
+} from './selectionStorage.js';
 
 const { subscriptions, selections, pendingChanges, pendingBaselines } =
   selectionDbConfig.schema;
@@ -50,11 +58,10 @@ function makeSelectionDelivery(
     limit: selectionBatchLimit,
     send: Effect.fn('SelectionFanout.send')(function* (props: IOffer) {
       const reply = yield* send(props);
-      const admitted = yield* validateAdmittedSelectionPrefix({
+      return yield* validateAdmittedSelectionPrefix({
         ...props,
         reply,
       });
-      return admitted.sourceIndex;
     }),
   };
 }
@@ -85,9 +92,23 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   ) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }
-  const { acknowledgedIndex, selectionId } = subscription;
+  const { acknowledgedIndex, selectionId, destinationIndex } = subscription;
+  const { stopSelectedThrough, stopSourceIndex, startCommandId, endCommandId } =
+    subscription;
   if (acknowledgedIndex !== null) {
-    if (acknowledgedIndex >= selection.tip) return { acknowledgedIndex };
+    const through = stopSelectedThrough ?? selection.tip;
+    if (acknowledgedIndex >= through) {
+      if (stopSourceIndex === null || endCommandId !== null)
+        return { acknowledgedIndex };
+      if (startCommandId === null)
+        return yield* makeZerospinError('selection-predecessor-mismatch');
+      const input: ISelectionInput = {
+        _tag: 'End',
+        sourceIndex: stopSourceIndex,
+        startCommandId,
+      };
+      return { binding, inputs: [input], destinationIndex };
+    }
     const rows = tx
       .select()
       .from(pendingChanges)
@@ -95,6 +116,7 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
         and(
           eq(pendingChanges.selectionId, selectionId),
           gt(pendingChanges.sourceIndex, acknowledgedIndex),
+          lte(pendingChanges.sourceIndex, through),
         ),
       )
       .orderBy(asc(pendingChanges.sourceIndex))
@@ -108,12 +130,11 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
     let previousSourceIndex = acknowledgedIndex;
     for (const change of rows) {
       if (
-        change.sourceIndex > selection.tip ||
-        (change.previousSourceIndex !== previousSourceIndex &&
-          !(
-            previousSourceIndex === subscription.enrolledAt &&
-            change.previousSourceIndex < subscription.enrolledAt
-          ))
+        change.previousSourceIndex !== previousSourceIndex &&
+        !(
+          previousSourceIndex === subscription.enrolledAt &&
+          change.previousSourceIndex < subscription.enrolledAt
+        )
       ) {
         // Deliver the linked prefix first. The next turn reports the gap.
         break;
@@ -131,7 +152,7 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
     if (!inputs.length) {
       return yield* makeZerospinError('selection-predecessor-mismatch');
     }
-    return { binding, inputs };
+    return { binding, inputs, destinationIndex };
   }
   const baseline = tx
     .select()
@@ -150,21 +171,32 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   const input: ISelectionInput = {
     _tag: 'Initial',
     sourceIndex: subscription.enrolledAt,
+    previousEndCommandId: subscription.previousEndCommandId,
     changes: { upserted: resources, deleted: [] },
   };
-  return { binding, inputs: [input] };
+  return { binding, inputs: [input], destinationIndex };
 });
 
+// Keep the admitted assignment and its pending-work transition in the same
+// transaction. Numeric source positions can repeat across start, end and
+// successor start, so the same binding and position alone cannot acknowledge.
 const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
   tx: ITx,
   props: {
     subscriberId: number;
     binding: ISelectionBinding;
     firstInput: ISelectionInput;
-    sourceIndex: number;
+    expectedDestinationIndex: number;
+    admitted: typeof AssignmentSchema.Type;
   },
 ) {
-  const { subscriberId, binding, firstInput, sourceIndex } = props;
+  const {
+    subscriberId,
+    binding,
+    firstInput,
+    expectedDestinationIndex,
+    admitted,
+  } = props;
   const row = tx
     .select({ subscription: subscriptions, tip: selections.tip })
     .from(subscriptions)
@@ -179,44 +211,74 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
       ),
     )
     .get();
-  if (!row || (firstInput._tag === 'Delta' && sourceIndex > row.tip)) {
+  if (
+    !row ||
+    row.subscription.endCommandId !== null ||
+    row.subscription.destinationIndex !== expectedDestinationIndex ||
+    admitted.destinationIndex <= expectedDestinationIndex
+  ) {
     return yield* makeZerospinError('selection-acknowledgement-mismatch');
   }
   const { subscription } = row;
-  const { selectionId, acknowledgedIndex } = subscription;
-  if (firstInput._tag === 'Initial') {
-    if (acknowledgedIndex !== null || sourceIndex !== subscription.enrolledAt) {
+  const {
+    acknowledgedIndex,
+    selectionId,
+    previousEndCommandId,
+    startCommandId,
+    stopSourceIndex,
+    stopSelectedThrough,
+  } = subscription;
+  const { id, sourceIndex, destinationIndex } = admitted;
+  if (firstInput._tag === 'End') {
+    if (
+      startCommandId !== firstInput.startCommandId ||
+      sourceIndex !== stopSourceIndex ||
+      acknowledgedIndex !== stopSelectedThrough ||
+      id === startCommandId ||
+      id === previousEndCommandId
+    ) {
       return yield* makeZerospinError('selection-acknowledgement-mismatch');
     }
+    tx.update(subscriptions)
+      .set({ endCommandId: id, destinationIndex })
+      .where(eq(subscriptions.subscriberId, subscriberId))
+      .run();
+  } else if (firstInput._tag === 'Initial') {
+    if (
+      acknowledgedIndex !== null ||
+      sourceIndex !== subscription.enrolledAt ||
+      firstInput.previousEndCommandId !== previousEndCommandId ||
+      id === previousEndCommandId
+    ) {
+      return yield* makeZerospinError('selection-acknowledgement-mismatch');
+    }
+    tx.update(subscriptions)
+      .set({
+        startCommandId: id,
+        acknowledgedIndex: sourceIndex,
+        destinationIndex,
+      })
+      .where(eq(subscriptions.subscriberId, subscriberId))
+      .run();
     tx.delete(pendingBaselines)
       .where(eq(pendingBaselines.subscriberId, subscriberId))
       .run();
-  } else if (acknowledgedIndex !== firstInput.previousSourceIndex) {
-    // The first predecessor must still match after the RPC.
-    return yield* makeZerospinError('selection-acknowledgement-mismatch');
+  } else {
+    if (
+      acknowledgedIndex !== firstInput.previousSourceIndex ||
+      sourceIndex > (stopSelectedThrough ?? row.tip) ||
+      id === startCommandId ||
+      id === previousEndCommandId
+    ) {
+      return yield* makeZerospinError('selection-acknowledgement-mismatch');
+    }
+    tx.update(subscriptions)
+      .set({ acknowledgedIndex: sourceIndex, destinationIndex })
+      .where(eq(subscriptions.subscriberId, subscriberId))
+      .run();
   }
-  tx.update(subscriptions)
-    .set({ acknowledgedIndex: sourceIndex })
-    .where(eq(subscriptions.subscriberId, subscriberId))
-    .run();
-
-  // Discard changes only through the slowest destination's durable admission.
-  // A subscriber awaiting its baseline still needs every change after enrollment.
-  // Committing deletion without the cursor would strand it on a missing link.
-  const through = tx
-    .select({
-      index: sql<number>`min(coalesce(${subscriptions.acknowledgedIndex}, ${subscriptions.enrolledAt}))`,
-    })
-    .from(subscriptions)
-    .where(eq(subscriptions.selectionId, selectionId));
-  tx.delete(pendingChanges)
-    .where(
-      and(
-        eq(pendingChanges.selectionId, selectionId),
-        lte(pendingChanges.sourceIndex, through),
-      ),
-    )
-    .run();
+  reclaimSelectionChanges(tx, selectionId);
+  return firstInput._tag === 'End' ? acknowledgedIndex! : sourceIndex;
 });
 
 export function makeSelectionFanoutQueue(
@@ -245,9 +307,13 @@ export function makeSelectionFanoutQueue(
         eq(selections.selectionId, subscriptions.selectionId),
       )
       .where(
-        or(
-          isNull(subscriptions.acknowledgedIndex),
-          lt(subscriptions.acknowledgedIndex, selections.tip),
+        and(
+          isNull(subscriptions.endCommandId),
+          or(
+            isNull(subscriptions.acknowledgedIndex),
+            lt(subscriptions.acknowledgedIndex, selections.tip),
+            isNotNull(subscriptions.stopSourceIndex),
+          ),
         ),
       )
       .orderBy(subscriptions.subscriberId)
@@ -259,24 +325,24 @@ export function makeSelectionFanoutQueue(
   ) {
     const offer = yield* readDeliveryTx(db, { subscriberId, delivery });
     if ('acknowledgedIndex' in offer) return offer.acknowledgedIndex;
-    const { binding, inputs } = offer;
+    const { binding, inputs, destinationIndex } = offer;
     // One stalled Chain can occupy every slot through different subscriptions.
     // Treat a missing reply like a lost reply. The durable assignment makes
     // retry safe even if the Chain commits after this local deadline.
-    const sourceIndex = yield* delivery.send(offer).pipe(
+    const admitted = yield* delivery.send(offer).pipe(
       Effect.timeoutOrElse({
         duration: '30 seconds',
         orElse: () =>
           Effect.fail(makeZerospinError('selection-admission-timeout')),
       }),
     );
-    yield* acknowledgeTx(db, {
+    return yield* acknowledgeTx(db, {
       subscriberId,
       binding,
       firstInput: inputs[0]!,
-      sourceIndex,
+      expectedDestinationIndex: destinationIndex,
+      admitted,
     });
-    return sourceIndex;
   });
   const { catchup, drainBacklog } = makeSelectionDeliveryDrain({
     db,
@@ -285,5 +351,12 @@ export function makeSelectionFanoutQueue(
     due,
     deliver,
   });
-  return { due, deliver, catchup, drainBacklog };
+  const stop = (
+    request: ISelectionStop,
+    readSourceIndex: (tx: ITx) => number,
+  ) =>
+    recoveryRegistry.commitWithRecovery(
+      stopSelectionTx(db, request, readSourceIndex, streamWhere),
+    );
+  return { due, deliver, catchup, drainBacklog, stop };
 }

@@ -53,6 +53,11 @@ const ServiceSubscription = Schema.Struct({
 });
 export type IAggregateSelectionSubscription = typeof AggregateSubscription.Type;
 export type IServiceSelectionSubscription = typeof ServiceSubscription.Type;
+export const SelectionStopSchema = Schema.Struct({
+  binding: SelectionBindingSchema,
+  keepStream: Schema.Boolean,
+});
+
 type ISubscriptionLookup = {
   getSystemSpec: typeof getSystemSpec;
   activate: () => Promise<void>;
@@ -90,7 +95,7 @@ export const catchupSelectionReadiness = Effect.fn('catchupSelectionReadiness')(
     if (!bound || bound.selectedThrough > bound.materializedThrough) {
       return yield* makeZerospinError('selection-outcome-missing');
     }
-    return bound.selectedThrough;
+    return bound;
   },
 );
 
