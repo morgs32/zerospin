@@ -557,6 +557,8 @@ it('refuses a local first-use reply from before an A to B to A catalog change', 
       const reply = await evaluate.call(this, input);
       if (
         !blocked &&
+        this.key.aggregateName === key.aggregateName &&
+        this.key.aggregateVersion === key.aggregateVersion &&
         this.key.aggregateId === key.aggregateId &&
         input.aggregateIndex === 1 &&
         reply.result._tag === 'Success'
@@ -635,6 +637,15 @@ it('refuses a local first-use reply from before an A to B to A catalog change', 
         { sourceIndex: 1 },
         { sourceIndex: 2, destinationIndex: 3 },
       ]);
+    // The production binding narrows the RPC surface. Workerd still owns the stub.
+    await evictDurableObject(catalog as typeof catalog & DurableObjectStub);
+    const afterEviction = await repo.readReleaseApi('profiles', 'all').then(
+      value => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    expect(afterEviction).toMatchObject({
+      error: { cause: { message: 'test selection application held' } },
+    });
     expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
