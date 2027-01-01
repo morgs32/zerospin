@@ -382,7 +382,7 @@ Both families reuse an inherited capture as long as its original database models
 
 ## Provision through an owner command during authorization
 
-Use `authorize` for read-only checks against the declared database, verified identity. Aggregate policies also receive the bound address. Declare one optional `session.initialize` with a versioned `command` and a read-only `payload` callback. Return `undefined` to skip initialization. Name the command for the domain action or observation, such as `createWorkspace`, not for Session startup.
+Use `authorize` to check the verified identity against the declared database. Aggregate policies also receive the bound address. Declare one optional `session.initialize` with a versioned `command` and a read-only `payload` callback. Return `undefined` to skip initialization. Name the command for the domain action or observation, such as `createWorkspace`.
 
 After a fresh authorized open, the declaration grants that command on its exact owner release with origin `initialization` and the declaring Actor. It does not grant a direct or Session submission. The first connected snapshot includes at least the command's committed position within the authorized selection; the open need not wait for descendants. A failed initializer outcome refuses the open. Renewal does not initialize again, and reopening offline does not promise a fresh snapshot.
 

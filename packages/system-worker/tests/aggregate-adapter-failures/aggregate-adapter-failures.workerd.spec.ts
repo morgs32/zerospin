@@ -3680,7 +3680,11 @@ testAccountV2.each([
           { resourceId: `rpl_message_${sender}`, body: expect.any(String) },
         ],
       });
-      expect(JSON.parse(evaluated?.operations[0]?.body ?? '{}')).toEqual({
+      const operation = evaluated?.operations[0];
+      if (operation?.operationName !== 'create' || !('body' in operation)) {
+        throw new Error('Expected replay to record a message');
+      }
+      expect(JSON.parse(operation.body)).toEqual({
         attributes: {
           observation: JSON.stringify({ sender: display, submittedBy }),
         },

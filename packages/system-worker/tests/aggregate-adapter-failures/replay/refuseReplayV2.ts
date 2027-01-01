@@ -5,10 +5,12 @@ import * as Effect from 'effect/Effect';
 import { refuseReplayV1 } from './refuseReplayV1.ts';
 
 // Emulate a declaration from untyped code that omitted the required adapter.
-const upgradeWithoutDown: typeof upgradeContract = input => {
-  Reflect.deleteProperty(input, 'down');
-  return Reflect.apply(upgradeContract, undefined, [input]);
-};
+const upgradeWithoutDown = new Proxy(upgradeContract, {
+  apply(upgrade, receiver, [input]) {
+    Reflect.deleteProperty(input, 'down');
+    return Reflect.apply(upgrade, receiver, [input]);
+  },
+});
 
 export const refuseReplayV2 = upgradeWithoutDown({
   from: refuseReplayV1,
