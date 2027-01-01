@@ -974,7 +974,7 @@ describe('Whole Actor selection delivery', () => {
     id: 'cmd_initial',
     destinationIndex: 1,
     sourceIndex: 40,
-  };
+  } as const;
   const first = {
     ...baseline,
     sourceIndex: 42,

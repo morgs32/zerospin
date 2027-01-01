@@ -316,7 +316,14 @@ it.each([
     ]);
     const initialSubscriptions = await subscriptions();
     expect(initialSubscriptions).toMatchObject([
-      { ...subscription, enrolledAt: 0, acknowledgedIndex: 0 },
+      {
+        ...subscription,
+        enrolledAt: 0,
+        acknowledgedIndex: 0,
+        acknowledgedCommandId: initialAssignments[0]!.id,
+        destinationIndex: initialAssignments[0]!.destinationIndex,
+        startCommandId: initialAssignments[0]!.id,
+      },
     ]);
     expect(await pendingChanges()).toEqual([]);
     expect(await queryService(users, incumbentQuery)).toEqual({
@@ -483,7 +490,12 @@ it.each([
         },
       ]);
       expect(await subscriptions()).toMatchObject([
-        { ...initialSubscriptions[0], acknowledgedIndex: 1 },
+        {
+          ...initialSubscriptions[0],
+          acknowledgedIndex: 1,
+          acknowledgedCommandId: requiredAssignments[1]!.id,
+          destinationIndex: requiredAssignments[1]!.destinationIndex,
+        },
       ]);
       expect(await pendingChanges()).toEqual([]);
       expect(
@@ -585,9 +597,14 @@ it.each([
       expect(await evaluated(3)).toMatchObject(missing);
       const laterAssignments = await assignments();
       await expect.poll(pendingChanges).toEqual([]);
-      await expect
-        .poll(subscriptions)
-        .toMatchObject([{ ...initialSubscriptions[0], acknowledgedIndex: 2 }]);
+      await expect.poll(subscriptions).toMatchObject([
+        {
+          ...initialSubscriptions[0],
+          acknowledgedIndex: 2,
+          acknowledgedCommandId: laterAssignments[2]!.id,
+          destinationIndex: laterAssignments[2]!.destinationIndex,
+        },
+      ]);
       const laterSubscriptions = await subscriptions();
       // The ordinary replay RPC can advance the incumbent without touching Users V2.
       expect((await incumbent.catchupCommands(3)).result._tag).toBe('Success');
