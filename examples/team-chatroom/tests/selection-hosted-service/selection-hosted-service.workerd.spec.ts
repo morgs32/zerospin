@@ -1078,6 +1078,18 @@ it('withholds a retained Users Session during a post-grant Team update', async (
     args: [{ nodeId: 'node_readiness_viewer' }] as [{ nodeId: string }],
     traceContext: null,
   };
+  // Open the retained socket only after enrollment has published the starting view.
+  await expect
+    .poll(async () => (await session.getSnapshot(snapshot)).result, {
+      timeout: 10_000,
+    })
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        serviceIndex: 4,
+        claims: { identity: { userId: 'fixture-reader' } },
+      },
+    });
   const resume = JSON.stringify({
     type: 'resume',
     nodeId: snapshot.args[0].nodeId,

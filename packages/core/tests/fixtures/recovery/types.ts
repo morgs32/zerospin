@@ -1,6 +1,7 @@
 import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
 import type { INodeStream } from '@zerospin/core/Node/types';
+import type { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 
 type INode = AggregateNode | ServiceNode;
 

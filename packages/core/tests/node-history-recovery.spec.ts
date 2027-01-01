@@ -1686,9 +1686,9 @@ describe.each(histories)('$name immutable history', setup => {
 
             // 2 — The repaired resource already includes the historical successes.
             const release = await node.prepareReset(undefined, true);
-            expect(await node.readConnectedRecoveryIdentity()).toBe(
-              retainedA.nodeId,
-            );
+            expect(
+              await db.select({ nodeId: metadata.nodeId }).from(metadata),
+            ).toEqual([{ nodeId: retainedA.nodeId }]);
             await node.repairConnectedBaseline({
               serviceIndex: 3,
               dispositionChainHash: foreign.dispositionChainHash,

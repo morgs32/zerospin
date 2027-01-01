@@ -148,14 +148,7 @@ for (const domain of ['Aggregate', 'Service']) {
         await peer.evaluate(
           `driver.retainedPositions(${JSON.stringify(prepared.namespace)}, "${domain}")`,
         ),
-      ).toEqual(
-        domain === 'Aggregate'
-          ? [[base + 1, 1, 1]]
-          : [
-              [1, 1],
-              [2, null],
-            ],
-      );
+      ).toEqual(domain === 'Aggregate' ? [[base + 1, 1, 1]] : [[base + 1, 1]]);
       expect(await writer.evaluate('edits.failures')).toEqual(
         lifetime === 'live' ? ['operation-unique-conflict'] : [],
       );
@@ -176,8 +169,8 @@ for (const domain of ['Aggregate', 'Service']) {
     const offline =
       'void Object.defineProperty(navigator,"onLine",{value:false,configurable:true})';
     for (const view of [writer, peer]) await view.evaluate(offline);
-    const prepared = await writer.evaluate(
-      `driver.${open}("cross-tab").then(edits=>{globalThis.edits=edits;return edits.prepared})`,
+    const { prepared, base } = await writer.evaluate(
+      `driver.${open}("cross-tab").then(edits=>{globalThis.edits=edits;return {prepared:edits.prepared,base:edits.session.store.getState().nodeState.nodeIndex}})`,
     );
 
     // 1 — Install the first allocation, keeping its transport return on hold.
@@ -193,7 +186,7 @@ for (const domain of ['Aggregate', 'Service']) {
     }
     expect(await writer.evaluate('edits.read()')).toMatchObject({
       positions: [
-        [prepared.nodeId, 1, 1],
+        [prepared.nodeId, base + 1, 1],
         [null, null, null],
       ],
       journal: [2],
@@ -208,8 +201,8 @@ for (const domain of ['Aggregate', 'Service']) {
     expect(await writer.evaluate('edits.read()')).toMatchObject({
       amount: 2,
       positions: [
-        [prepared.nodeId, 1, 1],
-        [prepared.nodeId, 2, 2],
+        [prepared.nodeId, base + 1, 1],
+        [prepared.nodeId, base + 2, 2],
       ],
       journal: [],
       handoffs: [1, 2],
@@ -239,8 +232,8 @@ for (const domain of ['Aggregate', 'Service']) {
       status: 'ready',
       amount: 3,
       positions: [
-        [prepared.nodeId, 1, 1],
-        [prepared.nodeId, 2, 2],
+        [prepared.nodeId, base + 1, 1],
+        [prepared.nodeId, base + 2, 2],
       ],
       uncertainHandoffs: 0,
     });
@@ -254,9 +247,9 @@ for (const domain of ['Aggregate', 'Service']) {
         `driver.retainedPositions(${JSON.stringify(prepared.namespace)})`,
       ),
     ).toEqual([
-      [1, 1],
-      [2, 2],
-      [3, 3],
+      [base + 1, 1],
+      [base + 2, 2],
+      [base + 3, 3],
     ]);
     await reopened.evaluate(
       `driver.${open}("cross-tab",${JSON.stringify(prepared)}).then(edits=>{globalThis.edits=edits;return edits.install()})`,

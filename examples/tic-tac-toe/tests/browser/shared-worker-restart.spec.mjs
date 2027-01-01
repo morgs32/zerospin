@@ -79,20 +79,6 @@ for (const domain of ['Aggregate', 'Service']) {
       );
       expect(snapshot.workerId).not.toBe(workerId);
       expect(await next.evaluate('edits.journal.read()')).toEqual(original);
-      if (restart === 'replace' && domain === 'Service') {
-        expect(snapshot.nodeId).not.toBe(prepared.nodeId);
-        expect(snapshot.positions).toEqual([]);
-        await next.evaluate('edits.install()');
-        expect(await next.evaluate('edits.read()')).toMatchObject({
-          amount: 0,
-          handoffs: [],
-          journal: [1],
-        });
-        expect(await next.evaluate('edits.journal.read()')).toEqual(original);
-        await next.evaluate('edits.close()');
-        expect(await next.evaluate(positions)).toEqual([]);
-        return;
-      }
       expect(snapshot.nodeId).toBe(prepared.nodeId);
       expect(snapshot.positions.map(([, pushIndex]) => pushIndex)).toEqual([1]);
       if (restart === 'resident') await next.evaluate('edits.pushed()');

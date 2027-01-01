@@ -1596,7 +1596,9 @@ describe.each(connectedNodes)('$name', setup => {
               ],
             });
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.rejected);
           }
           const retainedB = await replica.accept(b);
@@ -1619,7 +1621,9 @@ describe.each(connectedNodes)('$name', setup => {
               resolutions: [],
             });
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.foreign);
           }
           await expect(
@@ -1685,7 +1689,7 @@ describe.each(connectedNodes)('$name', setup => {
             });
             await reopened.authenticated(reopened.definition.identity);
           } else {
-            assert(reopened instanceof ServiceNode);
+            assert(reopened instanceof LegacyServiceNode);
             expect(await reopened.initializeConnectedStorage(false)).toEqual({
               created: false,
             });
@@ -1762,7 +1766,9 @@ describe.each(connectedNodes)('$name', setup => {
               ],
             });
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.rejected);
           }
           await replica.accept(b);
@@ -1783,7 +1789,9 @@ describe.each(connectedNodes)('$name', setup => {
             assert(attachment);
             await node.receiveRange(attachment, patch);
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.foreign);
           }
           await node.admitted({
@@ -1836,7 +1844,9 @@ describe.each(connectedNodes)('$name', setup => {
               resolutions: [],
             });
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.foreign);
             final = node.receiveCommand({
               ...setup.foreign,

@@ -220,20 +220,20 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
               return subscriber.view(delivery);
             }
             if (delivery._tag === 'Snapshot') {
-              if (delivery.nodeIndex === 0) return subscriber.view(delivery);
+              if (delivery.pushIndex === 0) return subscriber.view(delivery);
               try {
                 return await subscriber.view(delivery);
               } finally {
                 channel.postMessage('writerSnapshotReturned');
               }
             }
-            if (delivery.nodeIndex === 3 && delivery.delta.upserted.length) {
+            if (delivery.pushIndex === 3 && delivery.delta.upserted.length) {
               return subscriber.view({ ...delivery, afterNodeIndex: 0 });
             }
             const result = await subscriber.view(delivery);
             if (delivery.commandCoverage.length) {
               channel.postMessage(
-                delivery.nodeIndex === 1
+                delivery.pushIndex === 1
                   ? 'writerFirstInstalled'
                   : 'peerOriginalInstalled',
               );
