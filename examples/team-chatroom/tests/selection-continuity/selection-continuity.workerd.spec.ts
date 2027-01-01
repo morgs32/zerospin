@@ -1,9 +1,10 @@
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
-/* oxlint-disable eslint/no-restricted-imports -- Read admitted commands and their exact VersionRepo evaluations. */
+/* oxlint-disable eslint/no-restricted-imports -- Exercise application calls, admitted commands and exact VersionRepo evaluations. */
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
@@ -13,6 +14,7 @@ import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
+import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import {
   subscribeAggregateSelection,
@@ -522,4 +524,118 @@ it('registers a new Organization for its ready omitted sibling when the earlier 
       },
     ]);
   });
+});
+
+it('keeps Team open for the omitted Users V3 that re-adds its exact subscription', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const team = { aggregateName: 'team', aggregateVersion: 2 };
+  const aggregateId = 'acme';
+  const usersV1 = { serviceName: 'users', serviceVersion: 1 };
+  const usersV3 = { serviceName: 'users', serviceVersion: 3 };
+  const { releases } = system.services.users;
+  const publisherOnly = {
+    name: system.name,
+    aggregates: { team: system.aggregates.team },
+    services: {},
+  };
+  const dependency = {
+    status: 'dependency',
+    caller: 'directoryPublisher',
+    binding: 'subscription',
+    release: team,
+  };
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    deferCatalogAlarm(storage);
+    const gap = makeSystemSpec({
+      system: makeSystem({
+        ...publisherOnly,
+        services: { users: { releases: { 1: releases[1], 2: releases[2] } } },
+      }),
+    });
+    expect((await repo.registerSystemSpec({ spec: gap })).result._tag).toBe(
+      'Success',
+    );
+    expect((await repo.retireRelease(team)).result).toEqual({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        release: team,
+        blockers: [{ ...dependency, source: usersV1 }],
+      },
+    });
+    // Team's release Worker resolves its build against this compiled declaration.
+    const restored = makeSystemSpec({ system });
+    expect(
+      (await repo.registerSystemSpec({ spec: restored })).result._tag,
+    ).toBe('Success');
+    expect((await repo.getExecutableOwnerSpec(usersV3)).result).toMatchObject({
+      _tag: 'Success',
+      success: { hash: restored.hash },
+    });
+    const omitted = makeSystemSpec({ system: makeSystem(publisherOnly) });
+    expect((await repo.registerSystemSpec({ spec: omitted })).result._tag).toBe(
+      'Success',
+    );
+    expect((await repo.getAcceptedSystemSpec()).result).toMatchObject({
+      _tag: 'Success',
+      success: { hash: omitted.hash, services: {} },
+    });
+    // Retire the Organizations that pin Users V1 before retiring Users V1.
+    for (const release of [
+      ...[1, 3, 7].map(aggregateVersion => ({
+        aggregateName: 'organization',
+        aggregateVersion,
+      })),
+      usersV1,
+    ]) {
+      expect((await repo.retireRelease(release)).result).toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', release },
+      });
+    }
+    expect(
+      (
+        await repo.hasAggregate({
+          aggregateName: team.aggregateName,
+          aggregateId,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: false });
+    expect(Array.from(storage.kv.list({ prefix: 'releaseUse/' }))).toEqual([]);
+    expect((await repo.retireRelease(team)).result).toEqual({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        release: team,
+        blockers: [{ ...dependency, source: usersV3 }],
+      },
+    });
+  });
+  const publisher = system.aggregates.team.releases[2];
+  const api = getNativeSystemApi(getInstanceSystemId());
+  const read = api.executeAggregateQuery({
+    ...team,
+    aggregateId,
+    query: makeQueryDbVersion(publisher).findMany(publisher.models.membership),
+  });
+  expect(await Effect.runPromise(read)).toEqual([]);
+  expect(
+    await Effect.runPromise(
+      api.executeSystemAggregateCommand(publisher, {
+        aggregateId,
+        contractName: 'addMembers',
+        payload: { suffix: '' },
+      }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  expect(await Effect.runPromise(read)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ userId: 'alice' })]),
+  );
+
+  for (const release of [usersV3, team]) {
+    expect((await catalog.retireRelease(release)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
+  }
 });

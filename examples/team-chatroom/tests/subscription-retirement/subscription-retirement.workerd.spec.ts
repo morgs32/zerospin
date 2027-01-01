@@ -1,5 +1,6 @@
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
+import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
@@ -9,7 +10,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the real Workerd catalog and publisher. */
 import type { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
 import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts';
-import { getServiceChain } from '../../../../packages/system-worker/src/ServiceChain/getServiceChain.ts';
 import {
   decodeHostedDeployment,
   hostedDeployment,
@@ -18,6 +18,7 @@ import { SystemRepo } from '../../../../packages/system-worker/src/SystemRepo/Sy
 import { getInstanceSystemId } from '../../../../packages/system-worker/src/workerConfiguration/getInstanceSystemId.ts';
 import { readRepoStorage } from '../../../../packages/system-worker/tests/repo-lifecycle/readRepoStorage.ts';
 /* oxlint-enable eslint/no-restricted-imports */
+import { profileServiceV2 } from '../selection/profileServiceV2.ts';
 
 import { system } from './system.ts';
 
@@ -79,13 +80,35 @@ function hostedFixture(state: DurableObjectState) {
   return { routing, repo: new SystemRepo(state, routing) };
 }
 
-it('keeps Users readable and writable before the first Organization enrollment', async () => {
+it('keeps Users open before first enrollment when its consumers are omitted', async () => {
   const catalog = exports.SystemRepo.getByName('system');
+  const publisher = system.services.users.releases[1];
+  const services = {
+    users: { releases: { 1: publisher, 2: profileServiceV2 } },
+  };
+  const publisherOnly = makeSystemSpec({
+    system: makeSystem({ name: system.name, services, aggregates: {} }),
+  });
   await runInDurableObject(catalog, async (repo, { storage }) => {
     deferCatalogAlarm(storage);
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
+    for (const consumer of [organization, branch]) {
+      expect(
+        (await repo.getExecutableOwnerSpec(consumer)).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { hash: spec.hash },
+      });
+    }
+    expect(
+      (await repo.registerSystemSpec({ spec: publisherOnly })).result._tag,
+    ).toBe('Success');
+    expect((await repo.getAcceptedSystemSpec()).result).toMatchObject({
+      _tag: 'Success',
+      success: { hash: publisherOnly.hash, aggregates: {} },
+    });
     expect(
       Array.from(storage.kv.list({ prefix: 'pending-selection-enrollment/' })),
     ).toEqual([]);
@@ -100,7 +123,13 @@ it('keeps Users readable and writable before the first Organization enrollment',
       _tag: 'Success',
       success: false,
     });
-    expect((await repo.retireRelease(users)).result).toMatchObject({
+    expect(Array.from(storage.kv.list({ prefix: 'releaseUse/' }))).toEqual([]);
+    const unpinned = { ...users, serviceVersion: 2 };
+    expect((await repo.retireRelease(unpinned)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release: unpinned },
+    });
+    expect((await repo.retireRelease(users)).result).toEqual({
       _tag: 'Success',
       success: {
         status: 'blocked',
@@ -115,36 +144,23 @@ it('keeps Users readable and writable before the first Organization enrollment',
       },
     });
   });
-  const chain = Effect.runSync(
-    getServiceChain({ key: { systemId, ...users } }),
-  );
+  const api = getNativeSystemApi(systemId);
+  const read = api.executeServiceQuery({
+    ...users,
+    query: makeQueryDbVersion(publisher).findMany(publisher.models.profile),
+  });
+  expect(await Effect.runPromise(read)).toEqual([]);
   expect(
-    (
-      await chain.executeDirectCommand({
-        command: {
-          ...users,
-          origin: 'direct',
-          commandName: 'saveProfile',
-          contractVersion: 1,
-          payload: JSON.stringify({
-            userId: 'alice',
-            organizationId: 'acme',
-            username: 'Alice',
-          }),
-        },
-      })
-    ).result,
-  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
-  const rows = await Effect.runPromise(
-    getNativeSystemApi(systemId).executeServiceQuery({
-      ...users,
-      query: makeQueryDbVersion(system.services.users.releases[1]).findMany(
-        system.services.users.releases[1].models.profile,
-      ),
-    }),
-  );
-  expect(rows).toMatchObject([{ username: 'Alice' }]);
-  for (const release of [branch, organization]) {
+    await Effect.runPromise(
+      api.executeServiceCommand(publisher, {
+        contractName: 'saveProfile',
+        payload: { userId: 'alice', organizationId: 'acme', username: 'Alice' },
+      }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  expect(await Effect.runPromise(read)).toMatchObject([{ username: 'Alice' }]);
+
+  for (const release of [branch, organization, users]) {
     expect((await catalog.retireRelease(release)).result).toEqual({
       _tag: 'Success',
       success: { status: 'retired', release },
