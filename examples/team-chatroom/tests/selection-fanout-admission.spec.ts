@@ -275,7 +275,12 @@ const openOrganizationAt = Effect.fnUntraced(function* (aggregateId: string) {
 const openOrganization = openOrganizationAt('acme');
 
 const changes = { upserted: [], deleted: [] };
-const initial = { _tag: 'Initial', sourceIndex: 42, changes } as const;
+const initial = {
+  _tag: 'Initial',
+  previousEndCommandId: null,
+  sourceIndex: 42,
+  changes,
+} as const;
 
 const add = {
   _tag: 'Delta',
@@ -1378,7 +1383,12 @@ describe.each(publisherBatchCases)(
           let queue = connect(registry);
           expect(yield* queue.deliver(subscriberId)).toBe(0);
           expect(offers[0]).toEqual([
-            { _tag: 'Initial', sourceIndex: 0, changes },
+            {
+              _tag: 'Initial',
+              previousEndCommandId: null,
+              sourceIndex: 0,
+              changes,
+            },
           ]);
 
           // Seed linked publisher payload at the queue seam. Every destination

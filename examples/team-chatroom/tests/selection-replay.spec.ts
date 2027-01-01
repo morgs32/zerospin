@@ -13,8 +13,10 @@ import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessD
 import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { sql } from 'drizzle-orm';
+import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Fiber from 'effect/Fiber';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import * as Semaphore from 'effect/Semaphore';
@@ -52,8 +54,10 @@ import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
+import { invitationUsersV3 } from './selection/invitationUsersV3.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
+import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { usersV2 } from './selection/usersV2.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -103,7 +107,9 @@ const openInheritedSubscription = Effect.gen(function* () {
   const registered = makeSystemSpec({
     system: makeSystem({
       ...system,
-      services: { users: { releases: { 1: usersV1, 2: usersV2 } } },
+      services: {
+        users: { releases: { 1: usersV1, 2: usersV2, 3: invitationUsersV3 } },
+      },
     }),
   });
   const db = yield* openHarnessDb(serviceChainDbConfig);
@@ -124,6 +130,7 @@ const openInheritedSubscription = Effect.gen(function* () {
   };
   const input = {
     _tag: 'Initial',
+    previousEndCommandId: null,
     sourceIndex: 0,
     changes: { upserted: [], deleted: [] },
   } as const;
@@ -235,6 +242,144 @@ describe('Invitation selection during replay', () => {
         }),
       ),
   );
+  it.effect(
+    'recovers start and end replies at source 5 before a fresh interval at the same position',
+    () =>
+      Effect.gen(function* () {
+        const { props, source, inherited, db, commands, selectionAssignments } =
+          yield* openInheritedSubscription;
+        const store = yield* openSelectionStorage(
+          makeResourceDbConfig({
+            models,
+            otherTables: aggregateVersionRepoDbConfig.tables,
+          }),
+        );
+        const successor = { ...invitations, serviceVersion: 3 };
+        const readIndex = () => 5;
+        const started = yield* Deferred.make<void>();
+        const ended = yield* Deferred.make<void>();
+        const lateReply = yield* Deferred.make<void>();
+        const firstRuntime = yield* openSelectionAlarms;
+        const firstQueue = makeSelectionFanoutQueue({
+          db: store.db,
+          recoveryRegistry: firstRuntime.recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) =>
+            Effect.gen(function* () {
+              const assigned = yield* admitAggregateSelectionBatch({
+                ...props,
+                delivery: { source, binding, inputs },
+              });
+              if (inputs[0]?._tag === 'Initial') {
+                yield* Deferred.succeed(started, undefined);
+              } else {
+                yield* Deferred.succeed(ended, undefined);
+              }
+              yield* Deferred.await(lateReply);
+              return assigned;
+            }).pipe(
+              Effect.provideService(ServiceVersionChains, {
+                getRepo: () => Effect.die('Unexpected history read'),
+              }),
+            ),
+        });
+        yield* enrollFixtureSelection(store.db, invitations, teamV2, readIndex);
+        yield* enrollFixtureSelection(store.db, inherited, teamV2, readIndex);
+        const [original] = firstQueue.due();
+        const staleStart = yield* Effect.forkChild(
+          firstQueue.deliver(original!),
+        );
+        yield* Deferred.await(started);
+        const [start] = db.select().from(selectionAssignments).all();
+        expect(start).toMatchObject({
+          serviceVersion: 1,
+          sourceIndex: 5,
+          destinationIndex: 1,
+        });
+
+        expect(
+          yield* firstQueue.stop(
+            { binding: invitations, keepStream: true },
+            readIndex,
+          ),
+        ).toBe(true);
+        const staleEnrolment = yield* Effect.exit(
+          enrollFixtureSelection(store.db, invitations, teamV2, readIndex),
+        );
+        expect(Exit.findErrorOption(staleEnrolment)).toMatchObject({
+          value: { code: 'owner-release-retired' },
+        });
+        const reopened = yield* openSelectionAlarms;
+        const queue = makeSelectionFanoutQueue({
+          db: store.db,
+          recoveryRegistry: reopened.recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) =>
+            admitAggregateSelectionBatch({
+              ...props,
+              delivery: { source, binding, inputs },
+            }).pipe(
+              Effect.provideService(ServiceVersionChains, {
+                getRepo: () => Effect.die('Unexpected history read'),
+              }),
+            ),
+        });
+        yield* reopened.alarms.run();
+        yield* reopened.settled;
+        expect(queue.due()).toEqual([]);
+        expect(db.select().from(commands).all()).toHaveLength(1);
+        const stop = { binding: inherited, keepStream: false };
+        expect(yield* firstQueue.stop(stop, readIndex)).toBe(false);
+        const pending = yield* Effect.exit(
+          enrollFixtureSelection(store.db, successor, teamV2, readIndex),
+        );
+        expect(Exit.findErrorOption(pending)).toMatchObject({
+          value: { code: 'selection-enrollment-stop-pending' },
+        });
+        const staleEnd = yield* Effect.forkChild(firstQueue.deliver(original!));
+        yield* Deferred.await(ended);
+        const [, end] = db.select().from(selectionAssignments).all();
+        expect(end).toMatchObject({
+          serviceVersion: 1,
+          sourceIndex: 5,
+          destinationIndex: 2,
+        });
+        expect(end?.id).not.toBe(start?.id);
+        expect(yield* queue.stop(stop, readIndex)).toBe(false);
+        yield* reopened.alarms.run();
+        yield* reopened.settled;
+        expect(yield* queue.stop(stop, readIndex)).toBe(true);
+        expect(db.select().from(commands).all()).toHaveLength(2);
+
+        // The next enrollment uses the acknowledged End of the old interval.
+        // The Chain verifies that predecessor, even though the source did not move.
+        yield* enrollFixtureSelection(store.db, successor, teamV2, readIndex);
+        const [next] = queue.due();
+        expect(next).not.toBe(original);
+        yield* queue.deliver(next!);
+        const [, , fresh] = db.select().from(selectionAssignments).all();
+        expect(fresh).toMatchObject({
+          serviceVersion: 3,
+          sourceIndex: 5,
+          destinationIndex: 3,
+        });
+        expect(fresh?.id).not.toBe(end?.id);
+        yield* Deferred.succeed(lateReply, undefined);
+        for (const stale of [staleStart, staleEnd]) {
+          expect(Exit.findErrorOption(yield* Fiber.await(stale))).toMatchObject(
+            {
+              value: { code: 'selection-acknowledgement-mismatch' },
+            },
+          );
+        }
+        expect(yield* queue.stop(stop, readIndex)).toBe(true);
+        expect(yield* queue.catchup(successor)).toBe(5);
+        expect(db.select().from(commands).all()).toMatchObject([
+          { id: start?.id, commandName: 'startSubscription' },
+          { id: end?.id, commandName: 'endSubscription' },
+          { id: fresh?.id, commandName: 'startSubscription' },
+        ]);
+      }),
+  );
+
   it.effect('captures the inherited branch rows in the pending baseline', () =>
     Effect.gen(function* () {
       const db = yield* openEmpty;
@@ -555,6 +700,7 @@ describe('Search directory replay after repinning Team', () => {
         ) => [
           {
             _tag: 'Initial' as const,
+            previousEndCommandId: null,
             sourceIndex,
             changes: { upserted, deleted: [] },
           },

@@ -1,7 +1,7 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import { makeZerospinError } from '@zerospin/error';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -114,7 +114,10 @@ export function makeSelectionDeliveryDrain(props: {
 
   // Install the waiter in the same synchronous turn as reading admission progress.
   // Cancelling it only detaches the caller. The Repo owns all delivery work.
-  const wait = (binding: ISelectionBinding, selectedThrough?: number) =>
+  const wait = (
+    binding: ISelectionBinding,
+    bound?: { selectedThrough: number; subscriberId: number },
+  ) =>
     Effect.callback<number, unknown>(resume => {
       const row = db
         .select({
@@ -131,6 +134,10 @@ export function makeSelectionDeliveryDrain(props: {
         .where(
           and(
             streamWhere(subscriptions, binding),
+            isNull(subscriptions.stopSourceIndex),
+            bound
+              ? eq(subscriptions.subscriberId, bound.subscriberId)
+              : undefined,
             eq(selections.actorName, binding.actorName),
             eq(selections.actorVersion, binding.actorVersion),
             eq(selections.aggregateId, binding.aggregateId),
@@ -142,7 +149,8 @@ export function makeSelectionDeliveryDrain(props: {
         return;
       }
       const { subscriberId, acknowledgedIndex } = row;
-      const through = selectedThrough ?? Math.max(row.enrolledAt, row.tip);
+      const through =
+        bound?.selectedThrough ?? Math.max(row.enrolledAt, row.tip);
       if (
         through < row.enrolledAt ||
         through > Math.max(row.enrolledAt, row.tip)
@@ -185,8 +193,8 @@ export function makeSelectionDeliveryDrain(props: {
     (
       binding: ISelectionBinding,
       callerLifetime?: ReadableStream<Uint8Array>,
-      selectedThrough?: number,
-    ) => withCallerLifetime(wait(binding, selectedThrough), callerLifetime),
+      bound?: { selectedThrough: number; subscriberId: number },
+    ) => withCallerLifetime(wait(binding, bound), callerLifetime),
   );
   return { catchup, drainBacklog };
 }
