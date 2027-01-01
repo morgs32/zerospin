@@ -1,9 +1,17 @@
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  prepareReadQuery,
+  type ReadDescription,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
+import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
+import { prepareSystemAggregateCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemAggregateCommand';
+import { prepareSystemServiceCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemServiceCommand';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
+import { registeredReleaseUses } from '@zerospin/system-worker/SystemRepo/releaseUse/releaseUse';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -13,13 +21,15 @@ import {
 } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
+import * as Layer from 'effect/Layer';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
-/* oxlint-disable eslint/no-restricted-imports -- Inspect exact-release evidence and the hosted catalog in the owning System Worker. */
+/* oxlint-disable eslint/no-restricted-imports -- Exercise the gateway and inspect exact-release evidence in the owning System Worker. */
 import { getAggregateVersionRepo } from '../../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts';
-import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts';
+import { GatewayApi } from '../../../../packages/system-worker/src/GatewayApi/GatewayApi.ts';
+import { GatewayRequest } from '../../../../packages/system-worker/src/GatewayApi/GatewayRequest.ts';
 import { getHostedReleases } from '../../../../packages/system-worker/src/hostedBundleManifest.ts';
+import { ServiceApi } from '../../../../packages/system-worker/src/ServiceApi/ServiceApi.ts';
 import { readServiceEnrollment } from '../../../../packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { serviceVersionRepoNameUtils } from '../../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoName.ts';
@@ -29,6 +39,7 @@ import {
   ownerStartupCheckpointPrefix,
   selectionReadinessKey,
 } from '../../../../packages/system-worker/src/SystemRepo/selectionReadiness.ts';
+import { SystemRepo } from '../../../../packages/system-worker/src/SystemRepo/SystemRepo.ts';
 import {
   PENDING_OWNER_INITIALIZATION,
   type IOwnerInitialization,
@@ -165,24 +176,144 @@ it.each([
     );
     const local = () =>
       env.HOSTED_SELECTION_SERVICE_CONSUMER.getByName(consumerName);
-    const api = getNativeSystemApi(systemId);
+    const gateway = new GatewayApi(
+      Layer.succeed(GatewayRequest, { signal: undefined }),
+    );
+    const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
+    assert(zerospinSecretKey);
+    const api = await gateway.getSystemApi({
+      zerospinSecretKey,
+    });
     const runtime = system.services.users.releases[2];
+    const incumbentNamed = await gateway.getServiceApi({
+      ...users,
+      zerospinSecretKey,
+    });
+    const candidateAddress = { ...successor, zerospinSecretKey };
+    const appPins = () =>
+      runInDurableObject(catalog(), (_, { storage: { kv } }) =>
+        registeredReleaseUses(kv, successor).filter(
+          use =>
+            use.repoType === 'ServiceVersionRepo' &&
+            use.repoName === consumerName,
+        ),
+      );
+    async function openViewer(release: typeof users | typeof successor) {
+      const actor =
+        system.services.users.releases[release.serviceVersion].actors
+          .readinessViewer;
+      const actorAddress = {
+        ...release,
+        actorName: actor.name,
+        actorVersion: actor.version,
+      };
+      const sessionName = 'readinessViewer';
+      const lock = makeServiceSessionLock({
+        ...actorAddress,
+        kind: 'service',
+        sessionName,
+        identity: actor.authentication.identity,
+        claimsSchema: actor.claimsSchema,
+        models: actor.exposedModels,
+        modelNames: Object.keys(actor.exposedModels),
+        contracts: actor.contracts,
+      });
+      const access = await new ServiceApi({
+        systemName: system.name,
+        ...actorAddress,
+      }).admit({
+        credentials: { token: 'fixture-readiness-token' },
+        actorName: actor.name,
+        actorVersion: actor.version,
+      });
+      return access.authorize({ sessionName, serviceSessionLock: lock });
+    }
+    const snapshot = {
+      args: [{ nodeId: null }] as [{ nodeId: null }],
+      traceContext: null,
+    };
+    const unavailable = {
+      _tag: 'Failure',
+      failure: { code: 'session-access-unavailable' },
+    };
+    const incumbentSession = await openViewer(users);
+    expect((await incumbentSession.getSnapshot(snapshot)).result).toMatchObject(
+      { _tag: 'Success', success: { serviceIndex: 1 } },
+    );
+    async function expectNamedRefusal() {
+      await expect(gateway.getServiceApi(candidateAddress)).rejects.toThrow(
+        'owner-release-not-ready',
+      );
+      const attempts: unknown[] = [];
+      const register = SystemRepo.prototype.registerReleaseUse;
+      const registrationSpy = vi
+        .spyOn(SystemRepo.prototype, 'registerReleaseUse')
+        .mockImplementation(
+          async function (this: SystemRepo, registration, hosted) {
+            const reply = await register.call(this, registration, hosted);
+            if (
+              registration.repoType === 'ServiceVersionRepo' &&
+              registration.repoName === consumerName
+            ) {
+              attempts.push({ registration, result: reply.result });
+            }
+            return reply;
+          },
+        );
+      try {
+        await expect(
+          async () => await consumer.readReleaseApi('memberships', 'all'),
+        ).rejects.toThrow('owner-release-not-ready');
+      } finally {
+        registrationSpy.mockRestore();
+      }
+      expect(attempts).toMatchObject([
+        {
+          registration: {
+            release: successor,
+            repoType: 'ServiceVersionRepo',
+            repoName: consumerName,
+            durableObjectId: local().id.toString(),
+          },
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'owner-release-not-ready' },
+          },
+        },
+      ]);
+      expect(await appPins()).toEqual([]);
+    }
+    expect(await incumbentNamed.memberships!('all')).toEqual({
+      _tag: 'Success',
+      success: [],
+    });
+    async function queryService<TResult>(
+      release: typeof users | typeof successor,
+      query: ReadDescription<TResult>,
+    ) {
+      const read = prepareReadQuery(query);
+      const { result } = await api.executeServiceQuery({
+        args: [{ ...release, ...read.request }],
+        traceContext: null,
+      });
+      if (result._tag === 'Failure') return result;
+      expect(result.success.compilerVersion).toBe(read.compilerVersion);
+      expect(result.success.layout).toEqual(read.layout);
+      return { _tag: 'Success', rows: read.mapRows(result.success.rows) };
+    }
     const orderBy = { id: 'asc' } as const;
     const query = makeQueryDbVersion(runtime).findMany(membershipV1, {
       orderBy,
     });
-    const read = api.executeServiceQuery({ ...key, query });
-    const incumbentRead = api.executeServiceQuery({
-      ...users,
-      query: makeQueryDbVersion(system.services.users.releases[1]).findMany(
-        membershipV1,
-        { orderBy },
-      ),
-    });
-    const blockedWrite = api.executeServiceCommand(runtime, {
-      contractName: 'saveProfiles',
-      payload: { organizationId: 'acme', suffix: 'must-not-admit' },
-    });
+    const incumbentQuery = makeQueryDbVersion(
+      system.services.users.releases[1],
+    ).findMany(membershipV1, { orderBy });
+    const blockedCommand = Effect.runSync(
+      prepareSystemServiceCommand(runtime, {
+        contractName: 'saveProfiles',
+        payload: { organizationId: 'acme', suffix: 'must-not-admit' },
+      }),
+    );
     const assignments = () => rows(chain, 'selectionAssignments');
     const subscriptions = () => rows(publisher, 'subscriptions');
     const pendingChanges = () => rows(publisher, 'pendingChanges');
@@ -220,7 +351,10 @@ it.each([
       { ...subscription, enrolledAt: 0, acknowledgedIndex: 0 },
     ]);
     expect(await pendingChanges()).toEqual([]);
-    expect(await Effect.runPromise(incumbentRead)).toEqual([]);
+    expect(await queryService(users, incumbentQuery)).toEqual({
+      _tag: 'Success',
+      rows: [],
+    });
 
     const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     expect(
@@ -394,31 +528,49 @@ it.each([
           outcome: { _tag: 'Success' },
         },
       });
-      expect(await Effect.runPromise(incumbentRead)).toMatchObject(
-        requiredRows,
+      expect(await queryService(users, incumbentQuery)).toMatchObject({
+        _tag: 'Success',
+        rows: requiredRows,
+      });
+      const refused = {
+        _tag: 'Failure',
+        failure: { code: 'owner-release-not-ready' },
+      };
+      expect(await queryService(successor, query)).toMatchObject(refused);
+      const pendingSession = await openViewer(successor);
+      expect((await pendingSession.getSnapshot(snapshot)).result).toMatchObject(
+        unavailable,
       );
-      const refused = { value: { code: 'owner-release-not-ready' } };
+      await expectNamedRefusal();
+      expect(await incumbentNamed.memberships!('all')).toMatchObject({
+        _tag: 'Success',
+        success: requiredRows,
+      });
       const progressBeforeRefusal = await progress();
       expect(progressBeforeRefusal).toEqual({ admitted: 2, finalized: 2 });
       expect(
-        Exit.findErrorOption(await Effect.runPromiseExit(read)),
-      ).toMatchObject(refused);
-      expect(
-        Exit.findErrorOption(await Effect.runPromiseExit(blockedWrite)),
+        (
+          await api.executeServiceCommand({
+            args: [{ command: blockedCommand }],
+            traceContext: null,
+          })
+        ).result,
       ).toMatchObject(refused);
       expect(await progress()).toEqual(progressBeforeRefusal);
       expect(await evaluated(2)).toMatchObject(missing);
 
+      const laterCommand = Effect.runSync(
+        prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
+          aggregateId: team.aggregateId,
+          contractName: 'addMembers',
+          payload: { suffix: 'later' },
+        }),
+      );
       expect(
         (
-          await source.executeDirectCommand({
-            command: {
-              ...team,
-              origin: 'direct',
-              commandName: 'addMembers',
-              contractVersion: 1,
-              payload: JSON.stringify({ suffix: 'later' }),
-            },
+          await api.executeSystemAggregateCommand({
+            args: [{ command: laterCommand }],
+            traceContext: null,
           })
         ).result,
       ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
@@ -444,7 +596,10 @@ it.each([
       const laterSubscriptions = await subscriptions();
       // The ordinary replay RPC can advance the incumbent without touching Users V2.
       expect((await incumbent.catchupCommands(3)).result._tag).toBe('Success');
-      expect(await Effect.runPromise(incumbentRead)).toMatchObject(allRows);
+      expect(await queryService(users, incumbentQuery)).toMatchObject({
+        _tag: 'Success',
+        rows: allRows,
+      });
       expect(await evaluated(3)).toMatchObject(missing);
 
       await evictDurableObject(local());
@@ -510,14 +665,27 @@ it.each([
           },
         });
         expect(await evaluated(3)).toMatchObject(missing);
+        expect(await queryService(successor, query)).toMatchObject(refused);
+        await expectNamedRefusal();
+        expect(await incumbentNamed.memberships!('all')).toMatchObject({
+          _tag: 'Success',
+          success: allRows,
+        });
+        const beforeAlarmRefusal = await progress();
+        expect(beforeAlarmRefusal).toEqual({ admitted: 3, finalized: 3 });
         expect(
-          Exit.findErrorOption(await Effect.runPromiseExit(read)),
+          (
+            await api.executeServiceCommand({
+              args: [{ command: blockedCommand }],
+              traceContext: null,
+            })
+          ).result,
         ).toMatchObject(refused);
-        expect(
-          Exit.findErrorOption(await Effect.runPromiseExit(blockedWrite)),
-        ).toMatchObject(refused);
-        expect(await progress()).toEqual({ admitted: 3, finalized: 3 });
-        expect(await Effect.runPromise(incumbentRead)).toMatchObject(allRows);
+        expect(await progress()).toEqual(beforeAlarmRefusal);
+        expect(await queryService(users, incumbentQuery)).toMatchObject({
+          _tag: 'Success',
+          rows: allRows,
+        });
       }
       expect(await (retried ?? deploy(commit))).toMatchObject({
         status: 'complete',
@@ -540,7 +708,66 @@ it.each([
         },
       });
       expect(await evaluated(3)).toMatchObject(missing);
-      expect(await Effect.runPromise(read)).toMatchObject(requiredRows);
+      expect(await queryService(successor, query)).toMatchObject({
+        _tag: 'Success',
+        rows: requiredRows,
+      });
+      const candidateNamed = await gateway.getServiceApi(candidateAddress);
+      const sessionWhileHeld = await openViewer(successor);
+      expect(
+        (await sessionWhileHeld.getSnapshot(snapshot)).result,
+      ).toMatchObject(unavailable);
+      expect(
+        (
+          await sessionWhileHeld.createWebSocketTicket({
+            args: [{ serviceVersion: successor.serviceVersion }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject(unavailable);
+      expect(
+        await runInDurableObject(catalog(), ({ db, schema }) =>
+          db.select().from(schema.sessionWebSocketTickets).all(),
+        ),
+      ).toEqual([]);
+      const namedPins: ReturnType<typeof registeredReleaseUses> = [];
+      await runInDurableObject(catalog(), (_, { storage: { kv } }) => {
+        const put = kv.put.bind(kv);
+        vi.spyOn(kv, 'put').mockImplementation((key, value) => {
+          put(key, value);
+          if (key.startsWith('releaseUse/')) {
+            namedPins.push(
+              ...registeredReleaseUses(kv, successor).filter(
+                use =>
+                  use.repoType === 'ServiceVersionRepo' &&
+                  use.repoName === consumerName,
+              ),
+            );
+          }
+        });
+      });
+      expect(await candidateNamed.memberships!('all')).toMatchObject({
+        _tag: 'Success',
+        success: requiredRows,
+      });
+      expect(await consumer.readReleaseApi('memberships', 'all')).toMatchObject(
+        { _tag: 'Success', success: requiredRows },
+      );
+      const pin = {
+        release: successor,
+        repoType: 'ServiceVersionRepo',
+        repoName: consumerName,
+        durableObjectId: local().id.toString(),
+      };
+      expect(namedPins).toMatchObject([pin, pin]);
+      expect(namedPins[0]?.registrationId).not.toBe(
+        namedPins[1]?.registrationId,
+      );
+      expect(await appPins()).toEqual([]);
+      expect(await queryService(users, incumbentQuery)).toMatchObject({
+        _tag: 'Success',
+        rows: allRows,
+      });
       expect(await evaluated(3)).toMatchObject(missing);
 
       const payload = {
@@ -549,12 +776,21 @@ it.each([
       };
       const deliveryTime = Date.now();
       const clock = vi.spyOn(Date, 'now').mockReturnValue(deliveryTime);
-      const authored = Effect.runPromiseExit(
-        api.executeServiceCommand(runtime, {
+      const command = Effect.runSync(
+        prepareSystemServiceCommand(runtime, {
           contractName: 'saveProfiles',
           payload,
         }),
       );
+      const authored = api
+        .executeServiceCommand({
+          args: [{ command }],
+          traceContext: null,
+        })
+        .then(
+          ({ result }) => result,
+          (error: unknown) => ({ _tag: 'InvocationRejected' as const, error }),
+        );
       await expect.poll(progress).toEqual({ admitted: 4, finalized: 3 });
       const admitted = await runInDurableObject(chain, ({ db, schema }) =>
         db
@@ -574,7 +810,12 @@ it.each([
       });
       assert(admitted);
       expect(await evaluated(4)).toMatchObject(missing);
-      expect(Exit.isFailure(await authored)).toBe(true);
+      expect(await authored).toMatchObject({
+        _tag: 'InvocationRejected',
+        error: {
+          message: expect.stringContaining('insert into "materializationHead"'),
+        },
+      });
       expect(await progress()).toEqual({ admitted: 4, finalized: 3 });
       expect((await local().materializationFaultState()).refused).toContain(3);
       expect(await evaluated(3)).toMatchObject(missing);
@@ -607,29 +848,78 @@ it.each([
           outcome: { _tag: 'Success' },
         },
       });
-      expect(await Effect.runPromise(read)).toMatchObject(allRows);
+      expect(await queryService(successor, query)).toMatchObject({
+        _tag: 'Success',
+        rows: allRows,
+      });
+      expect(await candidateNamed.memberships!('all')).toMatchObject({
+        _tag: 'Success',
+        success: allRows,
+      });
+      const recoveredSession = await openViewer(successor);
       expect(
-        await Effect.runPromise(
-          api.executeServiceQuery({
-            ...key,
-            query: makeQueryDbVersion(runtime).findMany(profile),
-          }),
+        (await recoveredSession.getSnapshot(snapshot)).result,
+      ).toMatchObject({ _tag: 'Success', success: { serviceIndex: 4 } });
+      expect(await consumer.readReleaseApi('memberships', 'all')).toMatchObject(
+        { _tag: 'Success', success: allRows },
+      );
+      expect(await appPins()).toEqual([]);
+      expect(
+        await queryService(
+          successor,
+          makeQueryDbVersion(runtime).findMany(profile),
         ),
-      ).toMatchObject([
-        {
-          id: 'pro_alice-after-grant',
-          organizationId: payload.organizationId,
-          username: 'Alice',
-        },
-        {
-          id: 'pro_bob-after-grant',
-          organizationId: payload.organizationId,
-          username: 'Bob',
-        },
-      ]);
+      ).toMatchObject({
+        _tag: 'Success',
+        rows: [
+          {
+            id: 'pro_alice-after-grant',
+            organizationId: payload.organizationId,
+            username: 'Alice',
+          },
+          {
+            id: 'pro_bob-after-grant',
+            organizationId: payload.organizationId,
+            username: 'Bob',
+          },
+        ],
+      });
       expect(await assignments()).toEqual(laterAssignments);
       expect(await subscriptions()).toEqual(laterSubscriptions);
       expect(await pendingChanges()).toEqual([]);
+      await local().holdMaterialization([5]);
+      const nextMembers = Effect.runSync(
+        prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
+          aggregateId: team.aggregateId,
+          contractName: 'addMembers',
+          payload: { suffix: 'session-refresh' },
+        }),
+      );
+      expect(
+        (
+          await api.executeSystemAggregateCommand({
+            args: [{ command: nextMembers }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+      await expect
+        .poll(assignments)
+        .toContainEqual(
+          expect.objectContaining({ sourceIndex: 3, destinationIndex: 5 }),
+        );
+      expect((await chain.executeCommandsThrough(5)).result._tag).toBe(
+        'Success',
+      );
+      expect(
+        (await recoveredSession.getSnapshot(snapshot)).result,
+      ).toMatchObject(unavailable);
+      expect((await local().materializationFaultState()).refused).toContain(5);
+      expect(await evaluated(5)).toMatchObject(missing);
+      await local().holdMaterialization([]);
+      expect(
+        (await recoveredSession.getSnapshot(snapshot)).result,
+      ).toMatchObject({ _tag: 'Success', success: { serviceIndex: 5 } });
     } finally {
       publishRequired.resolve();
       resumeRecovery.resolve();

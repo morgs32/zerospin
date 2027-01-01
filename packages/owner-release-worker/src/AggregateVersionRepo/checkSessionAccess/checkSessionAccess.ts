@@ -86,12 +86,13 @@ type IMaterialization = Parameters<typeof catchupMaterialization>[0];
 /** A replay failure withholds access. It cannot reject a staged command. */
 export function prepareSessionAccess(props: IMaterialization) {
   return catchupMaterialization(props).pipe(
-    Effect.mapError(error =>
-      makeZerospinError({
-        code: 'session-access-unavailable',
-        message: 'Unable to bring the Actor membership view up to date.',
-        cause: error.code,
-      }),
+    Effect.catchCause(() =>
+      Effect.fail(
+        makeZerospinError({
+          code: 'session-access-unavailable',
+          message: 'Unable to bring the Actor membership view up to date.',
+        }),
+      ),
     ),
   );
 }

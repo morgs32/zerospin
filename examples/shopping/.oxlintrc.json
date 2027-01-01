@@ -6,7 +6,9 @@
     {
       "files": ["src/components/**/*.tsx", "src/routes/**/*.tsx"],
       "excludeFiles": ["src/components/ui/**"],
-      "rules": { "shadcn/no-raw-colors": "error" }
+      "rules": {
+        "shadcn/no-raw-colors": "error"
+      }
     },
     {
       "files": ["**/*"],
@@ -50,6 +52,61 @@
               {
                 "group": ["**/src/**", "!../src/**", "!../../src/**"],
                 "message": "Shopping tests may import local source. Use package entrypoints for other packages."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["tests/aggregate-chain-admission.spec.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/src/**",
+                  "!../src/**",
+                  "!../../src/**",
+                  "!../../../packages/system-worker/src/agentNodeProducer/transitionAgentNodeProducerTx.ts",
+                  "!../../../packages/system-worker/src/AggregateChain/admitAggregateAgentCommandTx.ts",
+                  "!../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts",
+                  "!../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts",
+                  "!../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/validateAggregateSubmission.ts",
+                  "!../../../packages/system-worker/src/AggregateChain/admitRecordedAggregateCommand.ts",
+                  "!../../../packages/system-worker/src/commandOperations/recordedCommandProducer.ts",
+                  "!../../../packages/system-worker/src/ownerOperations/admissionGrant.ts"
+                ],
+                "message": "Use the listed AggregateChain admission functions directly in this suite and package entrypoints elsewhere."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["tests/dispatch-refusal.spec.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/src/**",
+                  "!../src/**",
+                  "!../../src/**",
+                  "!../../../packages/system-worker/src/AggregateChain/readAggregateCommand.ts",
+                  "!../../../packages/system-worker/src/commandOperations/makeCommandDeliveryQueue.ts",
+                  "!../../../packages/system-worker/src/commandOperations/settlementStorage.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/admitDirectServiceCommandTx.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/readServiceCommand.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts",
+                  "!../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts"
+                ],
+                "message": "Use the listed command storage and delivery functions directly in this suite and package entrypoints elsewhere."
               }
             ]
           }
