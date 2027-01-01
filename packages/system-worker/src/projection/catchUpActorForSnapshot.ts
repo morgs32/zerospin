@@ -4,14 +4,7 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 
 /** Replay a fixed retained prefix without enrolling a continuing subscriber. */
-export function catchUpActorForSnapshot<ROW, E, R>({
-  checkpoint,
-  minimumIndex,
-  readPage,
-  initializeHistory,
-  apply,
-  publish,
-}: {
+export function catchUpActorForSnapshot<ROW, E, R>(props: {
   checkpoint(): number;
   minimumIndex: number;
   readPage(page: {
@@ -27,6 +20,14 @@ export function catchUpActorForSnapshot<ROW, E, R>({
   apply(rows: readonly ROW[]): Effect.Effect<unknown, E, R>;
   publish(index: number): Effect.Effect<void, E, R>;
 }) {
+  const {
+    checkpoint,
+    minimumIndex,
+    readPage,
+    initializeHistory,
+    apply,
+    publish,
+  } = props;
   return Effect.gen(function* () {
     yield* Effect.promise(initializeHistory).pipe(
       Effect.flatMap(readRpcEnvelope),
