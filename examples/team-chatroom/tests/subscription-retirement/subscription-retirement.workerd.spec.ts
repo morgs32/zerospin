@@ -605,11 +605,13 @@ it('refuses a pure subscription cycle on a cold SystemRepo before provisioning s
         releases: {
           1: {
             ...incumbent.releases[1]!,
-            aggregateApiGrants: [{ ...branch, methods: ['profiles'] }],
+            aggregateApiGrants: [{ ...branch, methods: ['profiles'] as const }],
           },
           2: {
             ...incumbent.releases[2]!,
-            aggregateApiGrants: [{ ...organization, methods: ['profiles'] }],
+            aggregateApiGrants: [
+              { ...organization, methods: ['profiles'] as const },
+            ],
           },
         },
       },
