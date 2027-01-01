@@ -23,7 +23,7 @@ const failures = {
 const models = { profile: { model: profile, fields: ['username'] } } as const;
 const operations = { createMessage: messageV1.operations.create };
 
-export const requireUsername = Effect.fn('sendMessage.guard')(function* (
+export const requireUsername = Effect.fn('requireUsername')(function* (
   props: IContractInput<
     typeof payload,
     IProjectedReadModels<typeof models>,
@@ -41,7 +41,7 @@ export const requireUsername = Effect.fn('sendMessage.guard')(function* (
   }
 });
 
-export const createMessage = Effect.fn('sendMessage')(function* (props: {
+export const createMessage = Effect.fn('createMessage')(function* (props: {
   payload: IContractInput<typeof payload>['payload'];
   operations: IRecordingOperations<typeof operations>;
 }) {

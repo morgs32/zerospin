@@ -9,5 +9,7 @@ export const usersV3 = upgradeService({
   rebuildFrom: usersV2,
   version: 3,
   contracts: { recordProfiles: recordProfilesV1 },
-  subscriptions: usersV1.subscriptions,
+  subscriptions: {
+    directoryPublisher: usersV1.subscriptions.directoryPublisher,
+  },
 });

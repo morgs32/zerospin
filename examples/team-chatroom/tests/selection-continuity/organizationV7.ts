@@ -14,5 +14,7 @@ export const organizationV7 = upgradeAggregate({
     writeOrdinaryMessage: writeOrdinaryMessageV1,
   },
   actors: { member: organization.actors.member },
-  subscriptions: organization.subscriptions,
+  subscriptions: {
+    memberProfilePublisher: organization.subscriptions.memberProfilePublisher,
+  },
 });

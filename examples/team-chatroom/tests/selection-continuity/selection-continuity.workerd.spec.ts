@@ -670,6 +670,41 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
   expect((await chain.executeCommandsThrough(serviceIndex)).result._tag).toBe(
     'Success',
   );
+  // Inspect the committed parent operation before running its normal delivery alarm.
+  const pending = await runInDurableObject(chain, (_, { storage }) =>
+    storage.sql
+      .exec(
+        'SELECT parentCommandId, finalizedAt FROM commandOperationOutbox WHERE serviceIndex = ? AND operationIndex = 0',
+        serviceIndex,
+      )
+      .toArray(),
+  );
+  expect(pending).toEqual([
+    { parentCommandId: admitted.success.id, finalizedAt: null },
+  ]);
+  expect(
+    (
+      await chain.admitFromServiceChain({
+        source: {
+          systemId: getInstanceSystemId(),
+          serviceName: release.serviceName,
+        },
+        position: { sourceIndex: serviceIndex, operationIndex: 0 },
+        command: {
+          ...release,
+          commandName: 'saveProfiles',
+          contractVersion: 1,
+          payload: '{"organizationId":"wrong","suffix":""}',
+        },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+  expect(
+    (await chain.getServiceCommand({ serviceIndex: serviceIndex + 1 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
   expect(await runDurableObjectAlarm(chain)).toBe(true);
   await expect
     .poll(
@@ -773,6 +808,54 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
   expect((await chain.executeCommandsThrough(aggregateIndex)).result._tag).toBe(
     'Success',
   );
+  const peerDelivery = {
+    position: { sourceIndex: aggregateIndex, operationIndex: 1 },
+    command: {
+      ...release,
+      aggregateId: 'beacon',
+      commandName: 'writeOrdinaryMessage',
+      contractVersion: 1,
+      payload: '{"suffix":"peer","body":"Peer Organization"}',
+    },
+  };
+  // The source verifies the genuine pending operation at this position.
+  // A different payload must not let the peer use that retirement authority.
+  expect(
+    (await chain.inspectAggregateRetirementDrain(peerDelivery)).result,
+  ).toEqual({ _tag: 'Success', success: true });
+  const peerOwner = await Effect.runPromise(
+    getAggregateVersionRepo({
+      key: { ...release, systemId, aggregateId: 'beacon' },
+    }),
+  );
+  expect(
+    (
+      await peer.admitFromAggregateChain({
+        ...peerDelivery,
+        source: {
+          systemId,
+          aggregateName: release.aggregateName,
+          aggregateId: 'acme',
+        },
+        command: {
+          ...peerDelivery.command,
+          payload: '{"suffix":"peer","body":"Wrong payload"}',
+        },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+  const peerOperations = await runInDurableObject(peer, (_, { storage }) =>
+    storage.sql
+      .exec("SELECT id FROM commands WHERE origin = 'operation'")
+      .toArray(),
+  );
+  expect(peerOperations).toEqual([]);
+  expect(
+    (await peerOwner.getRepoTableRows({ tableName: 'message' })).result,
+  ).toMatchObject({ _tag: 'Success', success: { rows: [] } });
   expect(await runDurableObjectAlarm(chain)).toBe(true);
   for (const { repo, aggregateId, operationIndex } of [
     { repo: chain, aggregateId: 'acme', operationIndex: 0 },
