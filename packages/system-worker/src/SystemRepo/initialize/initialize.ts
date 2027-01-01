@@ -31,6 +31,7 @@ import {
   clearOwnerStartupCheckpoints,
   ownerInitializationId,
   ownerStartupCheckpointPrefix,
+  recordSelectionReadiness,
   selectionReadinessKey,
 } from '../selectionReadiness.js';
 import {
@@ -207,7 +208,6 @@ const initializeAggregateReleases = Effect.fn(
                   ),
                 );
                 if (
-                  hosted &&
                   isAggregateEligible(release.version) &&
                   Object.keys(release.subscriptions ?? {}).length > 0
                 ) {
@@ -422,13 +422,11 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
                 pending,
               })
             : undefined;
-          if (hosted?.owners && initialized) {
-            // A reply can be lost anywhere in Agent initialization. Retain the
-            // attempt for alarm recovery, but never reopen completed owners.
+          if (initialized) {
             yield* requireOwnerAttempt(kv, pending);
             yield* requireCurrentSystemSpec(db, system.hash);
-            // Grants and owner-phase completion move together, under the same
-            // attempt fence. Newly installed releases remain closed until activation.
+            // All callers share the grant transaction. A superseded owner
+            // reply cannot grant access to a replacement at the same hash.
             return yield* db.transaction(() => {
               if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
                 return Effect.fail(
@@ -438,6 +436,13 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
               for (const [key, release] of initialized) {
                 if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
               }
+              // Local applications can open after owner readiness. Hosted
+              // applications wait for the matching deployment to activate.
+              if (!hosted) {
+                recordSelectionReadiness(kv, system, 'ready');
+                return Effect.succeed(pending);
+              }
+              // Agent recovery retains the attempt without reopening owners.
               clearOwnerStartupCheckpoints(kv, pending);
               const completed = {
                 hash: system.hash,

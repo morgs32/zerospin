@@ -17,6 +17,7 @@ import {
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { isPrivateSubscriptionCommandName } from '@zerospin/core/models/selectionInput';
+import { getDeclaredOwnerRelease } from '@zerospin/core/system/getReleaseDependencies';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -207,6 +208,24 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           serviceName: command.serviceName,
           serviceVersion: command.serviceVersion,
         };
+    const application =
+      command.origin === 'direct' ||
+      command.origin === 'session' ||
+      command.origin === 'initialization';
+    const hostedApplication =
+      application &&
+      (env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+        env.ZEROSPIN_HOSTED_INSTANCE_ROUTING ||
+        env.ZEROSPIN_HOSTED_SERVICE_DISPATCH);
+    const executable = findExecutableOwnerSpec({
+      release,
+      aggregateId: aggregate ? command.aggregateId : undefined,
+    }).pipe(
+      Effect.filterOrFail(
+        (spec): spec is ISystemSpec => spec !== null,
+        () => makeZerospinError('system-spec-not-accepted'),
+      ),
+    );
     let registered: ISystemSpec;
     if (command.origin === 'scheduled') {
       // The Chain rechecks this Agent's active producer inside the append transaction.
@@ -215,30 +234,26 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
         agentName: command.agentName,
         agentVersion: command.agentVersion,
       });
-    } else if (
-      (command.origin === 'direct' ||
-        command.origin === 'session' ||
-        command.origin === 'initialization') &&
-      (env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
-        env.ZEROSPIN_HOSTED_INSTANCE_ROUTING ||
-        env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
-    ) {
-      const spec = yield* findExecutableOwnerSpec({
-        release,
-        aggregateId: aggregate ? command.aggregateId : undefined,
-      });
-      if (spec === null) {
-        return yield* makeZerospinError('system-spec-not-accepted');
-      }
-      registered = spec;
+    } else if (hostedApplication) {
+      registered = yield* executable;
     } else {
       registered = yield* getEmittingSystemSpec(release);
+    }
+    // Validate the exact grant before a local readiness lookup can initialize an instance.
+    yield* resolveAdmissionGrant({ command, systemSpec: registered });
+    if (
+      application &&
+      !hostedApplication &&
+      Object.keys(
+        getDeclaredOwnerRelease(registered, release).declared.subscriptions ??
+          {},
+      ).length
+    ) {
+      yield* executable;
     }
     const hosted = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
     const worker = hosted ?? env[getOwnerReleaseBindingName(release)];
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? worker;
-    // Check the grant against the accepted SystemSpec before calling the owner Worker.
-    yield* resolveAdmissionGrant({ command, systemSpec: registered });
     const validate = aggregate
       ? worker &&
         (() =>
