@@ -402,7 +402,8 @@ export function serviceRepoSocket<R>(props: {
         socket.close(code, reason);
       }
     } else {
-      wake();
+      // A ready Actor can finish this handshake even if the background wake is delayed.
+      yield* refresh(socket);
     }
     return new Response(null, { status: 101, webSocket: client });
   });
