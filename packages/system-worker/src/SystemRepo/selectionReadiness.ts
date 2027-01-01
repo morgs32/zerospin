@@ -16,6 +16,9 @@ import {
   type IOwnerInitialization,
 } from './systemRepoDbConfig.js';
 
+export const LOCAL_SELECTION_REGISTRATION_ID =
+  'local-selection-registration-id';
+
 /** Reject ambiguous retained work without changing the serving catalog. */
 export function pendingOwnerInitializationConflict(
   kv: SyncKvStorage,

@@ -15,6 +15,7 @@ import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
 import {
   clearOwnerStartupCheckpoints,
+  LOCAL_SELECTION_REGISTRATION_ID,
   pendingOwnerInitializationConflict,
   recordSelectionReadiness,
 } from '../selectionReadiness.js';
@@ -176,10 +177,8 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
       retained,
       kv,
     });
-    const pendingConflict = pendingOwnerInitializationConflict(
-      kv,
-      readCurrentSystemSpecHash(tx),
-    );
+    const currentHash = readCurrentSystemSpecHash(tx);
+    const pendingConflict = pendingOwnerInitializationConflict(kv, currentHash);
     if (pendingConflict) return yield* pendingConflict;
     const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
     yield* writeSystemSpecRegistration(tx, kv, registration);
@@ -188,9 +187,15 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
     // Only SystemRepo's superseded startup checkpoints belong to this transaction.
     // Publishers retain their bounds so a delayed request cannot recapture them.
     if (pending) clearOwnerStartupCheckpoints(kv, pending);
+    const localAttemptId = crypto.randomUUID();
+    if (currentHash !== registration.spec.hash) {
+      // First-use readiness belongs to the serving selection. Its discriminator
+      // survives clearing the pending startup marker and stays stable on a no-op.
+      kv.put(LOCAL_SELECTION_REGISTRATION_ID, localAttemptId);
+    }
     kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
       hash: registration.spec.hash,
-      localAttemptId: crypto.randomUUID(),
+      localAttemptId,
     });
     requestAgentImportAttempt(kv, registration.spec);
   },
