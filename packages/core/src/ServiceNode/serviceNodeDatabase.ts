@@ -7,6 +7,7 @@ import { makeMigratableNodeDatabase } from '../Node/makeMigratableNodeDatabase.t
 import {
   serviceNodeCommands,
   serviceNodeMetadata,
+  serviceView,
 } from './serviceNodeTables.ts';
 import { publishedServiceNodeTables } from './storage/publishedServiceNodeTables.ts';
 
@@ -28,8 +29,20 @@ export const serviceNodeDatabase = makeMigratableNodeDatabase({
     publishedServiceNodeTables.metadata,
     publishedServiceNodeTables.commands,
   ],
-  tables: [serviceNodeMetadata, serviceNodeCommands],
-  migrations: [serviceOutcomeMigration],
+  tables: [serviceNodeMetadata, serviceNodeCommands, serviceView],
+  migrations: [
+    serviceOutcomeMigration,
+    {
+      id: 2,
+      name: 'install-confirmed-service-resources',
+      sql: [
+        'CREATE TABLE "serviceView" ("slot" integer PRIMARY KEY NOT NULL, "nodeId" text NOT NULL, "nodeIndex" integer NOT NULL, "declarations" text, "view" text)',
+        'INSERT INTO serviceView (slot, nodeId, nodeIndex) SELECT 1, nodeId, (SELECT COALESCE(MAX(nodeIndex), 0) FROM commands) FROM nodeMetadata',
+        'DELETE FROM commands WHERE pushIndex IS NULL',
+        'DROP TABLE IF EXISTS nodeReadTableBaseline',
+      ],
+    },
+  ],
 });
 
 /** A selected final never proves a result or finalization time. Do not upgrade it into a pending original. */

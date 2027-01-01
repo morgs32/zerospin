@@ -107,13 +107,11 @@ synchronization whether or not DevTools is open.
    on first admission. `Admitted` returns that ID for a fresh push or a retry
    of the latest position. `AlreadyAdmitted` covers an earlier position without
    an ID. See [command admission and execution](/handbook/command-lifecycle).
-4. **Receive the selected final.** The [Actor Chain](/handbook/selected-views)
-   can deliver the selected command before the admission reply. Only the
-   originating Node gets its private `pushIndex`. The Node associates the ID
-   with the original and retains the final, changes to confirmed resources and
-   progress in one transaction. A historical final can resolve a missing push
-   without reapplying old changes. An empty delta can still resolve a command.
-   A null `failure` by itself proves neither resolution nor canonical success.
+4. **Install changes and original outcomes.** A VersionChain can publish an
+   execution before the admission reply arrives. The originating Node uses
+   the matching original to recover the canonical ID and outcome. The Node
+   installs its confirmed changes, checkpoint and proven outcomes together.
+   An empty resource page can still resolve a command.
 5. **Refresh attached sessions.** `AggregateNode` and `ServiceNode` each keep one
    optimistic projection. After retaining an original, the Node applies its
    prediction once. To reconcile a batch of finals, it undoes predictions in
@@ -160,20 +158,20 @@ disposable SQL transaction, then rolls back all writes. Direct
 Session validation substitutes disposable IDs and does not stage a command
 or invoke the journal callback.
 
-### Install paged Aggregate changes
+### Install paged changes
 
 A host with authenticated resource and push reads opens
-`AggregateNode.initializePagedStorage` under its Node lease. The
+`AggregateNode.initializePagedStorage` or `ServiceNode.initializePagedStorage`
+under its Node lease. The
 [storage checks](/reference/browser#connected-browser-storage-upgrades)
-run before the host exposes any confirmed rows. The selected-command socket
-uses its own delivery protocol and cannot supply the proof required here.
+run before the host exposes confirmed rows.
 
 `AggregateNode.authenticated` records the latest verified identity for paged
 reads and live ranges. A renewed expiry preserves the producer and its pending
 commands. Each authentication invalidates reads still in flight, even when the
 claims stay the same.
 
-1. After authentication, `AggregateNode.reconcile` calls
+1. After authentication, the Node calls
    `readResourceChanges` with the installed index, hash and view binding.
    A fresh view starts with `afterIndex: null`. Later pages replace earlier
    values and deletions by model and resource ID. Only the last page fixes
@@ -187,6 +185,9 @@ claims stay the same.
    execution outcome together. A crash before commit leaves the previous
    view and submissions intact. Reopening offline reads those rows and
    replays pending originals once in push order.
+
+`ServiceNode` uses the same paged recovery after a live checkpoint notification.
+It checks that the starting confirmed view still matches at install.
 
 For a live range, `AggregateNode.receiveRange` applies the net changes only
 when the installed index and hash match the start. A gap or overlap calls

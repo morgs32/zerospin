@@ -41,7 +41,7 @@ import {
   resetRecordReservationWork,
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
-import { observeSessionCommands } from '../observeSessionCommands.ts';
+import { observeServiceRecovery } from '../observeServiceRecovery.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { resetBookingClerkPolicy } from './bookingClerkV1.ts';
@@ -561,7 +561,7 @@ async function observeOperator(nodeId: string, serviceVersion = 2) {
     modelNames: ['reservation'],
     contracts,
   });
-  return observeSessionCommands(
+  return observeServiceRecovery(
     await runtime.runPromise(
       forwardSessionSocket({
         request: new Request('https://actor/ws-service-session-commands', {
@@ -579,11 +579,7 @@ async function observeOperator(nodeId: string, serviceVersion = 2) {
         },
       }),
     ),
-    {
-      nodeId,
-      serviceIndex: 0,
-      dispositionChainHash: genesisDispositionChainHash(),
-    },
+    nodeId,
   );
 }
 
@@ -839,23 +835,25 @@ historical(
       _tag: 'Success',
       success: { outcome: { _tag: 'Success' } },
     });
-    for (const session of [first, second]) {
-      await expect.poll(() => session.commands.length).toBe(3);
-    }
-    expect(
-      losingSession.commands.filter(row => row.id === loser.id),
-    ).toMatchObject([
-      {
+    expect(await losingSession.readPushResolutions(3)).toContainEqual(
+      expect.objectContaining({
+        id: loser.id,
         pushIndex: 1,
-        failure: conflict,
-        delta: { upserted: [], deleted: [] },
-      },
-    ]);
-    expect(winningSession.commands[1]).toMatchObject({
-      id: loser.id,
-      failure: null,
-    });
-    expect(winningSession.commands[1]).not.toHaveProperty('pushIndex');
+        outcome: expect.objectContaining({
+          _tag: 'Failure',
+          failure: expect.objectContaining(conflict),
+        }),
+      }),
+    );
+    const winningResolutions = await winningSession.readPushResolutions(3);
+    expect(winningResolutions).toContainEqual(
+      expect.objectContaining({
+        id: winner.id,
+        pushIndex: 1,
+        outcome: winner.outcome,
+      }),
+    );
+    expect(winningResolutions.some(row => row.id === loser.id)).toBe(false);
   },
   20_000,
 );
@@ -870,7 +868,7 @@ historical(
   async () => {
     const { source, repo } = await openServiceReservations();
     using origin = await observeOperator(actor.nodeId, 1);
-    using receiving = await observeOperator(actor.nodeId);
+    using receiving = await observeOperator('node_receiving');
     // 1 — V1 allows both reservations.
     const command = { ...performReservationWorkInput, serviceVersion: 1 };
     const admissions = await source.admitFromServiceNode({
@@ -919,18 +917,11 @@ historical(
       _tag: 'Success',
       success: original,
     });
-    await expect.poll(() => receiving.commands.length).toBe(2);
-    await expect.poll(() => origin.commands.length).toBe(2);
-    expect(origin.commands).toMatchObject([
-      { pushIndex: 1, failure: null },
-      { id: original?.id, pushIndex: 2, failure: null },
+    expect(await origin.readPushResolutions(2)).toMatchObject([
+      { pushIndex: 1, outcome: { _tag: 'Success' } },
+      { id: original.id, pushIndex: 2, outcome: { _tag: 'Success' } },
     ]);
-    expect(receiving.commands.map(row => [row.pushIndex, row.failure])).toEqual(
-      [
-        [undefined, null],
-        [undefined, null],
-      ],
-    );
+    expect(await receiving.readPushResolutions(2)).toEqual([]);
   },
   20_000,
 );

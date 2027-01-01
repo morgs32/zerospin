@@ -7,8 +7,6 @@ import type { StoreApi } from 'zustand';
 
 import type { INodeState } from '../aggregateSession/NodeState.ts';
 import type { ISessionId } from '../aggregateSession/types.ts';
-import type { IBrowserCommand } from '../contracts/BrowserCommandSchema.ts';
-import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IFailure } from '../contracts/failureCodec.ts';
 import type {
   IInferContractResult,
@@ -75,17 +73,9 @@ export type IServiceSessionSqliteDb<
   MODELS extends IAnyModels = IAnyModels,
   RELATIONS extends AnyRelations = AnyRelations,
 > = ISqliteDrizzleDb<IDbConfig<IServiceSessionSchema<MODELS>, RELATIONS>>;
-export type IServiceExposedCommand = IBrowserCommand &
-  Readonly<{
-    outcome?: ICommandOutcome;
-    serviceIndex: number;
-    dispositionChainHash: string;
-  }>;
-
 export type IServiceSessionSnapshot = Readonly<{
   developmentHistory?: IDevelopmentHistory;
   environment: ISystemEnvironmentId;
-  resolvedThrough: number;
   serviceIndex: number;
   actorName: string;
   actorVersion: number;

@@ -47,8 +47,6 @@ import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 
-import { connectionLocks } from '../../src/actorSocket/connectionLocks.ts';
-import type { IState } from '../../src/actorSocket/types.ts';
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
@@ -63,8 +61,6 @@ import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { callActorRelease } from '../../src/ownerOperations/callActorRelease.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
-import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
-import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
@@ -1026,7 +1022,7 @@ describeSystem?.('Native typed SystemApi', () => {
     );
   });
 
-  it('routes the Service upgrade directly to the verified Actor identity', async () => {
+  it('routes the Service upgrade to its addressed owner release with verified admission', async () => {
     const systemId = getInstanceSystemId();
     const admission = {
       ...release,
@@ -1036,44 +1032,41 @@ describeSystem?.('Native typed SystemApi', () => {
       claims: operatorClaims,
       serviceSessionLock: operatorLock,
     };
-    const fetch = vi
-      .spyOn(ServiceActorChain.prototype, 'fetch')
-      .mockImplementation(async function (
-        this: ServiceActorChain,
-        request: Request,
-      ) {
-        expect(this.key).toEqual({
-          systemId,
-          serviceName: release.serviceName,
-          actorName: operator.name,
-          identity: operatorClaims.identity,
-        });
-        expect(new URL(request.url).search).toBe('');
-        expect(
-          JSON.parse(request.headers.get('x-zerospin-admission')!),
-        ).toEqual(admission);
-        expect(request.headers.has('x-zerospin-owner-release')).toBe(false);
-        expect(request.headers.has('x-zerospin-actor-chain')).toBe(false);
-        return new Response('forwarded');
-      });
-    const response = await Effect.runPromise(
-      forwardSessionSocket({
-        request: new Request(
-          'https://system.test/ws-service-session-commands?ticket=spent',
-          {
-            headers: {
-              Upgrade: 'websocket',
-              'x-zerospin-owner-release': 'forged',
-              'x-zerospin-actor-chain': 'forged',
-              'x-zerospin-admission': 'forged',
-            },
-          },
-        ),
-        systemId,
+    const fetch = vi.fn(async (request: Request) => {
+      expect(new URL(request.url).search).toBe('');
+      expect(JSON.parse(request.headers.get('x-zerospin-admission')!)).toEqual(
         admission,
-      }),
+      );
+      expect(
+        JSON.parse(request.headers.get('x-zerospin-owner-release')!),
+      ).toEqual(release);
+      expect(request.headers.get('x-zerospin-system-id')).toBe(systemId);
+      expect(request.headers.has('x-zerospin-actor-chain')).toBe(false);
+      return new Response('forwarded');
+    });
+    await withEnv(
+      { ...env, ZEROSPIN_HOSTED_INSTANCE_ROUTING: { fetch } },
+      async () => {
+        const response = await Effect.runPromise(
+          forwardSessionSocket({
+            request: new Request(
+              'https://system.test/ws-service-session-commands?ticket=spent',
+              {
+                headers: {
+                  Upgrade: 'websocket',
+                  'x-zerospin-owner-release': 'forged',
+                  'x-zerospin-actor-chain': 'forged',
+                  'x-zerospin-admission': 'forged',
+                },
+              },
+            ),
+            systemId,
+            admission,
+          }),
+        );
+        expect(await response.text()).toBe('forwarded');
+      },
     );
-    expect(await response.text()).toBe('forwarded');
     expect(fetch).toHaveBeenCalledOnce();
   });
 
@@ -3050,56 +3043,22 @@ const operatorIdentity = {
   credentials: { passcode: '2468' },
 };
 
-function readSessionAdmission(chain: ServiceActorChain) {
-  const [connection, extra] = chain.getConnections<IState>();
-  if (extra) throw new Error('Unexpected second Actor socket');
-  const state = connection?.state;
-  if (!connection || !state) return;
-  return {
-    ...state,
-    lock: connectionLocks(chain.db).read(connection.id, state),
-  };
-}
-
-ticketTest.each([
-  {
-    path: '/ws-service-session-commands',
-    modelNames: ['reservation'],
-    claims: operatorClaims,
-    sessionName: operatorRequest.sessionName,
-    readState() {
-      const chain = Effect.runSync(
-        getServiceActorChain({
-          key: {
-            systemId: getInstanceSystemId(),
-            serviceName: reservations.serviceName,
-            actorName: operator.name,
-            identity: operatorClaims.identity,
-          },
-        }),
-      );
-      return runInDurableObject(chain, readSessionAdmission);
-    },
-    async issue() {
-      const api = new ServiceApi({ systemName: system.name, ...reservations });
-      const actor = await api.admit(operatorIdentity);
-      const session = await actor.authorize({
-        ...operatorRequest,
-        serviceSessionLock: { ...operatorLock, contracts: {} },
-      });
-      return session.createWebSocketTicket({
-        args: [{ serviceVersion: 1 }],
-        traceContext: null,
-      });
-    },
-  },
-])(
-  'opens $path once despite forged routing headers',
-  async ({ path, issue, readState, modelNames, claims, sessionName }) => {
+ticketTest.each([{}])(
+  'opens the Service socket once despite forged routing headers',
+  async () => {
     await initializeApi();
-    const { result } = await issue();
+    const api = new ServiceApi({ systemName: system.name, ...reservations });
+    const actor = await api.admit(operatorIdentity);
+    const session = await actor.authorize({
+      ...operatorRequest,
+      serviceSessionLock: { ...operatorLock, contracts: {} },
+    });
+    const { result } = await session.createWebSocketTicket({
+      args: [{ serviceVersion: 1 }],
+      traceContext: null,
+    });
     if (result._tag === 'Failure') throw result.failure;
-    const url = `https://tickets.example${path}?ticket=${result.success.ticket}`;
+    const url = `https://tickets.example/ws-service-session-commands?ticket=${result.success.ticket}`;
     const headers = {
       Upgrade: 'websocket',
       'x-zerospin-admission': 'forged',
@@ -3108,25 +3067,21 @@ ticketTest.each([
     };
     const response = await SELF.fetch(url, { headers });
     expect(response.status).toBe(101);
+    expect(response.webSocket).not.toBeNull();
     const socket = response.webSocket!;
-    socket.accept();
-    await expect.poll(readState).toEqual({
-      binding: expect.any(String),
-      phase: 'awaiting-resume',
-      lock: { modelNames, contractVersions: {} },
-      claims: expect.objectContaining(claims),
-      sessionName,
-      ownerVersion: 1,
-      actorVersion: 1,
-      issuedNodeId: null,
+    const messages: unknown[] = [];
+    socket.addEventListener('message', event => {
+      messages.push(JSON.parse(event.data));
     });
-    const admitted = await readState();
+    socket.accept();
+    await expect
+      .poll(() => messages, { timeout: 6000 })
+      .toEqual([{ type: 'initializing' }, { type: 'ready' }]);
     const reused = await SELF.fetch(url, { headers });
     expect(reused.status).toBe(401);
     expect(await reused.json()).toEqual({
       message: 'WebSocket ticket is invalid or expired',
     });
-    expect(await readState()).toEqual(admitted);
     socket.close();
   },
 );
@@ -3249,7 +3204,6 @@ serviceTest(
         sessionName: 'operator',
         claims: { identity: operatorClaims.identity, identityBindings: {} },
         serviceIndex: 1,
-        resolvedThrough: 0,
         resources: [{ id: reservationId, expiresAt: 100 }],
       },
     });

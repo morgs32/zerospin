@@ -5,8 +5,8 @@ import {
   acceptAggregateSessionSocket,
   SESSION_SOCKET_SYSTEM_ID_HEADER,
 } from '../../ownerOperations/acceptAggregateSessionSocket.js';
+import { acceptServiceSessionSocket } from '../../ownerOperations/acceptServiceSessionSocket.js';
 import { ownerReleaseFetch } from '../../ownerOperations/ownerReleaseFetch.js';
-import { getServiceActorChain } from '../../ServiceActorChain/getServiceActorChain.js';
 import type { ISessionAdmission } from '../sessionWebSocketTickets/SessionAdmissionSchema.js';
 
 /** Headers carry bytes; escape UTF-16 code units so every verified claim survives the upgrade. */
@@ -17,7 +17,7 @@ function encodeAdmissionHeader(claims: Readonly<Record<string, unknown>>) {
   );
 }
 
-/** Forward a spent ticket's admission over the private release or Service Actor binding. */
+/** Forward a spent ticket's admission over the private owner release binding. */
 export const forwardSessionSocket = Effect.fn(
   'SystemRepo.forwardSessionSocket',
 )(function* (props: {
@@ -38,20 +38,24 @@ export const forwardSessionSocket = Effect.fn(
   }
 
   request.headers.set('x-zerospin-admission', encodeAdmissionHeader(admission));
-  if (admission.kind === 'serviceActor') {
-    const chain = yield* getServiceActorChain({
-      key: {
-        systemId,
-        serviceName: admission.serviceName,
-        actorName: admission.serviceSessionLock.actorName,
-        identity: admission.claims.identity,
-      },
-    });
-    return yield* forwardUpgrade(() => chain.fetch(request));
-  }
-
   request.headers.set(SESSION_SOCKET_SYSTEM_ID_HEADER, systemId);
   const releaseWorker = ownerReleaseFetch(env, admission, request.headers);
+  if (admission.kind === 'serviceActor') {
+    if (releaseWorker === undefined && env.SERVICE_ACTOR_VERSION_REPO) {
+      // Development co-locates the authored release and its Repo namespace.
+      return yield* forwardUpgrade(() =>
+        acceptServiceSessionSocket(request, systemId),
+      );
+    }
+    if (!releaseWorker) {
+      return Response.json(
+        { message: 'Service release is unavailable' },
+        { status: 503 },
+      );
+    }
+    return yield* forwardUpgrade(() => releaseWorker.fetch(request));
+  }
+
   if (releaseWorker === undefined && env.AGGREGATE_ACTOR_VERSION_REPO) {
     // Development co-locates the authored release and its Repo namespace.
     return yield* forwardUpgrade(() =>

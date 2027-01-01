@@ -8,7 +8,6 @@ import * as Effect from 'effect/Effect';
 
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
 import { createServiceSessionWebSocketTicketForAdmission } from '../createServiceSessionWebSocketTicket.ts';
-import { fetchServiceSessionSnapshot } from '../fetchServiceSessionSnapshot.ts';
 import { getServiceSessionApi } from '../getServiceSessionApi.ts';
 import { nodeNetworkProgram, runNodeNetwork } from '../Node/runNodeNetwork.ts';
 import { isLocalNodeEndpoint } from '../Node/selectDevelopmentStorage.ts';
@@ -72,31 +71,6 @@ export const serviceNodeNetwork = (
         }
         throw error;
       });
-    },
-    snapshot: async (nodeId: string | null) => {
-      const snapshot = await runNodeNetwork(
-        fetchServiceSessionSnapshot({
-          ...common,
-          getAdmission: async () => ({
-            _tag: 'Success' as const,
-            success: admission,
-          }),
-          nodeId,
-        }),
-        { endpoint: request.apiUrl, operation: 'getSnapshot' },
-      );
-      if (
-        snapshot.serviceName !== request.serviceName ||
-        snapshot.serviceVersion !== request.serviceVersion ||
-        snapshot.actorName !== request.lock.actorName ||
-        snapshot.actorVersion !== request.lock.actorVersion ||
-        snapshot.sessionName !== request.sessionName
-      ) {
-        throw makeZerospinError({
-          code: 'node-authentication-identity-mismatch',
-        });
-      }
-      return snapshot;
     },
     ticketProgram: () =>
       nodeNetworkProgram(

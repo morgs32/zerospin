@@ -16,22 +16,10 @@ export function catchUpActorForSnapshot<ROW, E, R>(props: {
       IZerospinErrorJson
     >
   >;
-  initializeHistory(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   apply(rows: readonly ROW[]): Effect.Effect<unknown, E, R>;
-  publish(index: number): Effect.Effect<void, E, R>;
 }) {
-  const {
-    checkpoint,
-    minimumIndex,
-    readPage,
-    initializeHistory,
-    apply,
-    publish,
-  } = props;
+  const { checkpoint, minimumIndex, readPage, apply } = props;
   return Effect.gen(function* () {
-    yield* Effect.promise(initializeHistory).pipe(
-      Effect.flatMap(readRpcEnvelope),
-    );
     const head = yield* Effect.promise(() =>
       readPage({ afterIndex: 0, maxIndex: 0 }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
@@ -46,7 +34,6 @@ export function catchUpActorForSnapshot<ROW, E, R>(props: {
           maxIndex: Math.min(head.lastIndex, afterIndex + 64),
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      yield* publish(checkpoint());
       yield* apply(page.rows);
       if (checkpoint() <= afterIndex) {
         return yield* makeZerospinError('actor-initializing');

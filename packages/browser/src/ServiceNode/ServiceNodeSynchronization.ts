@@ -1,7 +1,7 @@
 import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadinessSchema';
-import { hasServiceNodeCheckpoint } from '@zerospin/core/ServiceNode/hasServiceNodeCheckpoint';
 import type { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
+import type { IServiceCheckpoint } from '@zerospin/core/serviceSession/ServiceResourceChangesSchema';
 import { ServiceSocketServerMessageSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import {
   isZerospinError,
@@ -31,6 +31,7 @@ import { SessionRenewal } from '../Node/SessionRenewal.ts';
 import { shouldResetConnectedNode } from '../Node/shouldResetConnectedNode.ts';
 import { isDevelopmentSystemStarting } from '../Node/waitForDevelopmentSystem.ts';
 
+import { makeServiceRecoveryTransport } from './makeServiceRecoveryTransport.ts';
 import { serviceNodeNetwork } from './serviceNodeNetwork.ts';
 import type { IServiceNodeRequest } from './serviceNodeRequest.ts';
 import type {
@@ -129,7 +130,7 @@ export class ServiceNodeSynchronization {
       | 'nextPush'
       | 'admitted'
       | 'admissionRejected'
-      | 'receiveCommand'
+      | 'reconcile'
     >,
     readonly request: IServiceNodeRequest,
     readonly authentication: IServiceNodeAuthentication,
@@ -414,7 +415,13 @@ export class ServiceNodeSynchronization {
         : undefined;
       yield* Effect.tryPromise({
         try: () =>
-          this.openSocket(attempt, onAccessRevoked, before, socketOrTicket),
+          this.openSocket(
+            attempt,
+            onAccessRevoked,
+            before,
+            socketOrTicket,
+            verified,
+          ),
         catch: connectionFailure,
       });
     });
@@ -429,25 +436,14 @@ export class ServiceNodeSynchronization {
     }
   }
 
-  /*
-   * Restore the ServiceNode's selected history before allowing more pushes.
-   * 1. Tie the socket and its listeners to the current attempt.
-   * 2. Send the public checkpoint and private completion prefix together.
-   * 3. Process selected commands and admission replies in arrival order.
-   * 4. Verify replay completion against committed Node state.
-   * 5. Handle closure after all earlier frames.
-   */
+  /** Recover the authorized view and original outcomes before making the socket available for pushes. */
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
     onAccessRevoked: (() => void) | undefined,
     before: Awaited<ReturnType<ServiceNode['synchronizationProgress']>>,
     socketOrTicket: WebSocket | string,
+    verified: IVerifiedServiceAdmission,
   ) {
-    // 1 — Reject an uninitialized baseline before opening the command stream.
-    const checkpoint = before.metadata;
-    if (!hasServiceNodeCheckpoint(checkpoint)) {
-      throw makeZerospinError('node-execution-checkpoint-invalid');
-    }
     const generation = this.generation;
     const url = new URL(this.request.apiUrl);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -460,6 +456,21 @@ export class ServiceNodeSynchronization {
     const socket =
       typeof socketOrTicket === 'string' ? new WebSocket(url) : socketOrTicket;
     this.socket = socket;
+    const recovery = makeServiceRecoveryTransport(socket);
+    const attachment = {
+      nodeId: before.metadata.nodeId,
+      identity: verified.identity,
+      lock: this.request.lock,
+      ...recovery,
+      assertCurrent: () => {
+        if (!attempt.active() || this.socket !== socket) {
+          throw makeZerospinError('node-authentication-cancelled');
+        }
+        if (this.renewal?.checkDeadline()) {
+          throw makeZerospinError('session-access-expired');
+        }
+      },
+    };
     attempt.own(() => {
       if (this.socket === socket) {
         this.socket = null;
@@ -482,6 +493,8 @@ export class ServiceNodeSynchronization {
         if (failed || !attempt.active()) return;
         failed = true;
         clearTimeout(timeout);
+        clearTimeout(retryPublication);
+        recovery.close(error);
         socket.close();
         const pending = this.pending;
         this.pending = null;
@@ -506,6 +519,8 @@ export class ServiceNodeSynchronization {
             if (
               isZerospinError(error) &&
               (error.code === 'node-admission-uncertain' ||
+                error.code === 'node-subscription-closed' ||
+                error.code === 'node-subscription-timeout' ||
                 error.code === 'session-access-unavailable' ||
                 error.code === 'session-access-expired')
             ) {
@@ -535,12 +550,52 @@ export class ServiceNodeSynchronization {
         fail(makeZerospinError('node-subscription-timeout'));
       let timeout = setTimeout(onTimeout, 15000);
       let resumed = false;
+      let retryPublication: ReturnType<typeof setTimeout> | undefined;
+      const reconcile = async (
+        checkpoint: IServiceCheckpoint,
+        restartDeadline = true,
+      ) => {
+        clearTimeout(retryPublication);
+        if (restartDeadline && !live) {
+          clearTimeout(timeout);
+          timeout = setTimeout(onTimeout, 15000);
+        }
+        try {
+          await attempt.wait(this.node.reconcile(attachment, checkpoint));
+        } catch (error) {
+          if (
+            isZerospinError(error) &&
+            (error.code === 'node-push-publication-pending' ||
+              error.code === 'actor-initializing')
+          ) {
+            retryPublication = setTimeout(
+              () =>
+                void attempt
+                  .enqueue(() => reconcile(checkpoint, false))
+                  .catch(fail),
+              250,
+            );
+            return;
+          }
+          throw error;
+        }
+        attachment.assertCurrent();
+        clearTimeout(timeout);
+        if (!live) {
+          live = true;
+          this.node.connectionState('online');
+          resolve();
+          void this.push().catch(() => undefined);
+        }
+      };
       attempt.own(() => {
         clearTimeout(timeout);
-        reject(makeZerospinError('node-authentication-cancelled'));
+        clearTimeout(retryPublication);
+        const cancelled = makeZerospinError('node-authentication-cancelled');
+        recovery.close(cancelled);
+        reject(cancelled);
       });
 
-      // 2 — A current serviceIndex can coexist with a missing private final.
       const sendResume = () => {
         if (resumed || !attempt.active()) return;
         resumed = true;
@@ -550,9 +605,6 @@ export class ServiceNodeSynchronization {
           JSON.stringify({
             type: 'resume',
             nodeId: before.metadata.nodeId,
-            outcomeIndex: before.outcomeIndex,
-            serviceIndex: checkpoint.serviceIndex,
-            dispositionChainHash: checkpoint.dispositionChainHash,
           }),
         );
       };
@@ -565,9 +617,32 @@ export class ServiceNodeSynchronization {
         sendResume();
       }
 
-      // 3 — A selected command can identify a push first. Only the matching
-      // admission reply releases the outstanding socket request.
       listen('message', event => {
+        if (!attempt.active() || failed) return;
+        let message;
+        try {
+          message = Schema.decodeUnknownSync(
+            Schema.fromJsonString(ServiceSocketServerMessageSchema),
+          )(event.data, { onExcessProperty: 'error' });
+          if (
+            message.type === 'resourcePage' ||
+            message.type === 'pushResolutions'
+          ) {
+            recovery.receive(message);
+            if (!live) {
+              clearTimeout(timeout);
+              timeout = setTimeout(onTimeout, 15000);
+            }
+            return;
+          }
+          if (message.type === 'recovery-failed') {
+            recovery.reject(makeZerospinError(message.failure));
+            return;
+          }
+        } catch (error) {
+          fail(error);
+          return;
+        }
         void attempt
           .enqueue(async () => {
             if (
@@ -579,9 +654,6 @@ export class ServiceNodeSynchronization {
               return;
             }
             try {
-              const message = Schema.decodeUnknownSync(
-                Schema.fromJsonString(ServiceSocketServerMessageSchema),
-              )(event.data, { onExcessProperty: 'error' });
               if (message.type === 'initializing') {
                 if (!resumed) clearTimeout(timeout);
                 return;
@@ -596,16 +668,9 @@ export class ServiceNodeSynchronization {
                   extra: { code: message.code },
                 });
               }
-              if (message.type === 'commands') {
-                if (!attempt.active() || message.commands.length === 0) return;
-                // An earlier delivery can hold this frame past its deadline.
-                if (this.renewal?.checkDeadline()) {
-                  throw makeZerospinError('session-access-expired');
-                }
-                // Reconcile the whole message once. Only the admission reply releases the push.
-                await attempt.wait(
-                  this.node.receiveCommand(...message.commands),
-                );
+              if (message.type === 'recovery-required') {
+                const { type: _type, ...checkpoint } = message;
+                await reconcile(checkpoint);
                 return;
               }
               if (message.type === 'state-required') {
@@ -626,20 +691,13 @@ export class ServiceNodeSynchronization {
                 }
                 const { type: _type, ...details } = message;
                 throw makeZerospinError({
-                  code:
-                    message.reason === 'checkpoint-conflict'
-                      ? 'node-checkpoint-conflict'
-                      : 'node-state-required',
-                  ...(message.reason === 'checkpoint-conflict'
-                    ? {}
-                    : {
-                        message:
-                          message.reason === 'node-identity-mismatch'
-                            ? 'The socket ticket belongs to a different node identity.'
-                            : message.reason === 'connection-state-invalid'
-                              ? 'The server no longer has the admitted connection state for this node.'
-                              : 'The server failed while resuming this node. See the backend diagnostics.',
-                      }),
+                  code: 'node-state-required',
+                  message:
+                    message.reason === 'node-identity-mismatch'
+                      ? 'The socket ticket belongs to a different node identity.'
+                      : message.reason === 'connection-state-invalid'
+                        ? 'The server no longer has the admitted connection state for this node.'
+                        : 'The server failed while resuming this node. See the backend diagnostics.',
                   extra: details,
                 });
               }
@@ -733,26 +791,6 @@ export class ServiceNodeSynchronization {
                   this.pending = null;
                   pending.resolve('admitted');
                 }
-              } else if (message.type === 'replay-complete') {
-                // 4 — Both cursors and the hash must agree before push() resumes.
-                const progress = await attempt.wait(
-                  this.node.synchronizationProgress(),
-                );
-                if (!attempt.active()) return;
-                if (
-                  !hasServiceNodeCheckpoint(progress.metadata) ||
-                  progress.metadata.serviceIndex !== message.serviceIndex ||
-                  progress.metadata.dispositionChainHash !==
-                    message.dispositionChainHash ||
-                  progress.outcomeIndex !== message.outcomeIndex
-                ) {
-                  throw makeZerospinError({ code: 'node-replay-incomplete' });
-                }
-                clearTimeout(timeout);
-                live = true;
-                this.node.connectionState('online');
-                resolve();
-                void this.push().catch(() => undefined);
               } else {
                 throw makeZerospinError({
                   code: 'node-subscription-message-invalid',
@@ -768,6 +806,10 @@ export class ServiceNodeSynchronization {
       // 5 — Preserve the command when the socket cannot confirm admission.
       listen('error', () => socket.close());
       listen('close', event => {
+        recovery.close(
+          actorSocketAccessFailure(event) ??
+            makeZerospinError('node-subscription-closed'),
+        );
         // Earlier frames determine the protocol failure before transport closure.
         void attempt
           .enqueue(async () => {

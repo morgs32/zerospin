@@ -1078,8 +1078,7 @@ it('withholds a retained Users Session during a post-grant Team update', async (
     args: [{ nodeId: 'node_readiness_viewer' }] as [{ nodeId: string }],
     traceContext: null,
   };
-  // The first connected snapshot starts real Actor enrollment. Wait for
-  // its published checkpoint before making the retained replay request.
+  // Open the retained socket only after enrollment has published the starting view.
   await expect
     .poll(async () => (await session.getSnapshot(snapshot)).result, {
       timeout: 10_000,
@@ -1091,18 +1090,9 @@ it('withholds a retained Users Session during a post-grant Team update', async (
         claims: { identity: { userId: 'fixture-reader' } },
       },
     });
-
-  const { result: checkpoint } = await session.getSnapshot(snapshot);
-  assert(
-    checkpoint._tag === 'Success',
-    checkpoint._tag === 'Failure' ? checkpoint.failure.code : undefined,
-  );
   const resume = JSON.stringify({
     type: 'resume',
     nodeId: snapshot.args[0].nodeId,
-    outcomeIndex: 0,
-    serviceIndex: checkpoint.success.serviceIndex,
-    dispositionChainHash: checkpoint.success.dispositionChainHash,
   });
 
   const ticketRequest = {
@@ -1118,19 +1108,6 @@ it('withholds a retained Users Session during a post-grant Team update', async (
     { onExcessProperty: 'error' },
   );
 
-  const browserPage = {
-    args: [{ serviceVersion: 2, afterServiceIndex: 4 }] as [
-      { serviceVersion: number; afterServiceIndex: number },
-    ],
-    traceContext: null,
-  };
-  const initialPage = (await session.getBrowserCommands(browserPage)).result;
-  assert(
-    initialPage._tag === 'Success',
-    initialPage._tag === 'Failure' ? initialPage.failure.code : undefined,
-  );
-  expect(initialPage.success.serviceIndex).toBe(4);
-
   const { result: retainedTicket } =
     await session.createWebSocketTicket(ticketRequest);
   assert(
@@ -1143,6 +1120,35 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   expect(retainedUpgrade.status).toBe(101);
   using retainedSocket = observeSessionSocket(retainedUpgrade, decodeFrame);
   await expect.poll(() => retainedSocket.frames.at(-1)?.type).toBe('ready');
+  retainedSocket.socket.send(resume);
+  await expect
+    .poll(() => retainedSocket.frames.at(-1))
+    .toMatchObject({
+      type: 'recovery-required',
+      serviceIndex: 4,
+    });
+  retainedSocket.socket.send(
+    JSON.stringify({
+      type: 'readResourceChanges',
+      request: { afterIndex: null },
+    }),
+  );
+  await expect
+    .poll(() => retainedSocket.frames.at(-1))
+    .toMatchObject({
+      type: 'resourcePage',
+      page: { cursor: null, checkpoint: { serviceIndex: 4 } },
+    });
+  const initial = retainedSocket.frames.at(-1);
+  assert(initial?.type === 'resourcePage' && initial.page.checkpoint);
+  const incremental = JSON.stringify({
+    type: 'readResourceChanges',
+    request: {
+      afterIndex: initial.page.checkpoint.serviceIndex,
+      dispositionChainHash: initial.page.checkpoint.dispositionChainHash,
+      view: initial.page.view,
+    },
+  });
   const readyFrames = retainedSocket.frames.slice();
 
   // 2 — Hold the next subscription update and check the retained Session.
@@ -1168,7 +1174,7 @@ it('withholds a retained Users Session during a post-grant Team update', async (
       expect.objectContaining({ sourceIndex: 4, destinationIndex: 5 }),
     );
   expect((await chain.executeCommandsThrough(5)).result._tag).toBe('Success');
-  retainedSocket.socket.send(resume);
+  retainedSocket.socket.send(incremental);
   await expect
     .poll(() => retainedSocket.closed)
     .toEqual([{ code: 1011, reason: 'session-access-unavailable' }]);
@@ -1188,9 +1194,6 @@ it('withholds a retained Users Session during a post-grant Team update', async (
       })
     ).result,
   ).toMatchObject(unavailable);
-  expect((await session.getBrowserCommands(browserPage)).result).toMatchObject(
-    unavailable,
-  );
   const held = await local.materializationFaultState();
   expect(held.refused).toContain(5);
   expect(
@@ -1218,25 +1221,6 @@ it('withholds a retained Users Session during a post-grant Team update', async (
         claims: { identity: { userId: 'fixture-reader' } },
       },
     });
-  const recoveredPage = (await session.getBrowserCommands(browserPage)).result;
-  assert(
-    recoveredPage._tag === 'Success',
-    recoveredPage._tag === 'Failure' ? recoveredPage.failure.code : undefined,
-  );
-  const assignment = (await rows(chain, 'selectionAssignments')).find(
-    row => row.destinationIndex === 5,
-  );
-  assert(assignment);
-  expect(recoveredPage.success).toMatchObject({
-    serviceIndex: 5,
-    commands: [
-      {
-        id: assignment.id,
-        serviceIndex: 5,
-        delta: { upserted: [], deleted: [] },
-      },
-    ],
-  });
   const { result: recoveredTicket } =
     await session.createWebSocketTicket(ticketRequest);
   assert(
@@ -1251,37 +1235,35 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   expect(recoveredUpgrade.status).toBe(101);
   using recoveredSocket = observeSessionSocket(recoveredUpgrade, decodeFrame);
   await expect.poll(() => recoveredSocket.frames.at(-1)?.type).toBe('ready');
-  const readyCount = recoveredSocket.frames.length;
   recoveredSocket.socket.send(resume);
   await expect
     .poll(() => recoveredSocket.frames.at(-1))
     .toMatchObject({
-      type: 'replay-complete',
+      type: 'recovery-required',
       serviceIndex: 5,
-      outcomeIndex: 0,
+    });
+  recoveredSocket.socket.send(incremental);
+  await expect
+    .poll(() => recoveredSocket.frames.at(-1))
+    .toMatchObject({
+      type: 'resourcePage',
+      page: { cursor: null, rows: [], checkpoint: { serviceIndex: 5 } },
     });
   const { result: freshCheckpoint } = await session.getSnapshot(snapshot);
-  assert(
-    freshCheckpoint._tag === 'Success',
-    freshCheckpoint._tag === 'Failure'
-      ? freshCheckpoint.failure.code
-      : undefined,
-  );
-  expect(recoveredSocket.frames.slice(readyCount)).toEqual([
-    { type: 'commands', commands: recoveredPage.success.commands },
-    {
-      type: 'replay-complete',
-      serviceIndex: 5,
-      dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
-      outcomeIndex: 0,
+  assert(freshCheckpoint._tag === 'Success');
+  expect(recoveredSocket.frames.at(-1)).toMatchObject({
+    page: {
+      checkpoint: {
+        dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
+      },
     },
-  ]);
+  });
   expect(viewer.sessionRequest.serviceSessionLock.contracts).toEqual({});
   expect(freshCheckpoint.success).toMatchObject({
     actorName: 'readinessViewer',
     actorVersion: 1,
     sessionName: viewer.sessionRequest.sessionName,
-    claims: checkpoint.success.claims,
+    claims: { identity: { userId: 'fixture-reader' } },
   });
   recoveredSocket.socket.send(
     JSON.stringify({

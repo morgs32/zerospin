@@ -24,6 +24,7 @@ import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelRef } from '@zerospin/core/models/modelRef';
+import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type {
   IAggregateNodeDelivery,
   IServiceNodeDelivery,
@@ -34,6 +35,8 @@ import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { serviceCheckpointView } from '@zerospin/core/serviceSession/serviceCheckpointView';
+import type { IServicePushResolution } from '@zerospin/core/serviceSession/ServicePushResolutionSchema';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
@@ -643,12 +646,52 @@ describe('Subscription cost', () => {
               installServiceNodeView({ db, definition, sessionId, ...input }),
             ),
           );
-          yield* Effect.promise(async () => {
-            await node.initializeConnectedStorage();
-            await node.initializeBaseline({
-              ...baseline(count),
-              serviceIndex: 0,
+          const { nodeId } = yield* Effect.promise(() =>
+            node.initializePagedStorage(),
+          );
+          const install = (
+            serviceIndex: number,
+            dispositionChainHash: string,
+            resources: readonly IEncodedResourceShape[],
+            resolutions: readonly IServicePushResolution[] = [],
+          ) => {
+            const checkpoint = { serviceIndex, dispositionChainHash };
+            const rows = resources
+              .map(resource => ({
+                modelName: resource.modelName,
+                resourceId: resource.id,
+                lastIndex: serviceIndex,
+                deleted: false as const,
+                resource: JSON.stringify(resource),
+              }))
+              .sort((left, right) =>
+                left.resourceId < right.resourceId ? -1 : 1,
+              );
+            return node.reconcile({
+              ...node.definition,
+              nodeId,
+              assertCurrent() {
+                // The fixture retains the same authenticated Node for every page.
+              },
+              async readResourceChanges() {
+                return {
+                  rows,
+                  cursor: null,
+                  checkpoint,
+                  view:
+                    serviceCheckpointView('a'.repeat(64), checkpoint) +
+                    '0'.repeat(64),
+                };
+              },
+              async readPushResolutions() {
+                return { through: serviceIndex, hasMore: false, resolutions };
+              },
             });
+          };
+          yield* Effect.promise(async () => {
+            await node.authenticated(bound);
+            const initial = baseline(count);
+            await install(0, initial.dispositionChainHash, initial.resources);
             const { view } = stream;
             await node.subscribe({ sessionId, requests: () => [], view });
           });
@@ -682,7 +725,11 @@ describe('Subscription cost', () => {
           }
           yield* Effect.promise(async () => {
             // 2 — A peer changes another draft before either allocation.
-            await node.receiveCommand({ ...peerFinal, serviceIndex: 1 });
+            await install(
+              1,
+              peerFinal.dispositionChainHash,
+              peerFinal.delta.upserted,
+            );
             phases.push(record(await stream.next()));
             for (const command of commands) {
               await node.accept(command);
@@ -698,27 +745,43 @@ describe('Subscription cost', () => {
             phases.push(record(await stream.next()));
             const createdAt = new Date(commands[0]!.stagingOutcome.completedAt);
             const updatedAt = new Date(commands[1]!.stagingOutcome.completedAt);
-            await node.receiveCommand({
-              ...firstFinal,
-              delta: draftDelta(createdAt, createdAt, 'A'),
-              serviceIndex: 2,
-              outcome: {
-                _tag: 'Success',
-                success: null,
-                finalizedAt: createdAt,
-              },
+            const resolved = (
+              command: IServiceNodeCommand,
+              final: typeof firstFinal | typeof secondFinal,
+              serviceIndex: number,
+              finalizedAt: Date,
+            ): IServicePushResolution => ({
+              id: final.id,
+              nodeId,
+              serviceName: bound.serviceName,
+              serviceVersion: bound.serviceVersion,
+              actorName: command.actorName,
+              actorVersion: command.actorVersion,
+              identity: bound.claims.identity,
+              sessionName: command.sessionName,
+              sessionId: command.sessionId,
+              sessionIndex: command.sessionIndex,
+              pushIndex: final.pushIndex,
+              commandName: command.commandName,
+              contractVersion: command.contractVersion,
+              payload: command.payload,
+              serviceIndex,
+              dispositionChainHash: final.dispositionChainHash,
+              outcome: { _tag: 'Success', success: null, finalizedAt },
             });
+            await install(
+              2,
+              firstFinal.dispositionChainHash,
+              draftDelta(createdAt, createdAt, 'A').upserted,
+              [resolved(commands[0]!, firstFinal, 2, createdAt)],
+            );
             phases.push(record(await stream.next()));
-            await node.receiveCommand({
-              ...secondFinal,
-              delta: draftDelta(createdAt, updatedAt, 'B!'),
-              serviceIndex: 3,
-              outcome: {
-                _tag: 'Success',
-                success: null,
-                finalizedAt: updatedAt,
-              },
-            });
+            await install(
+              3,
+              secondFinal.dispositionChainHash,
+              draftDelta(createdAt, updatedAt, 'B!').upserted,
+              [resolved(commands[1]!, secondFinal, 3, updatedAt)],
+            );
             phases.push(record(await stream.next()));
           });
           costs.push(phases);

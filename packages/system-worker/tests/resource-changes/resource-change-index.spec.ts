@@ -11,40 +11,44 @@ import { serviceVersionRepoDbConfig } from '../../src/ServiceVersionRepo/service
 
 const liveIndex = sql`SELECT sql FROM sqlite_master WHERE name = 'resource_change_live'`;
 
-describe('Aggregate Actor selection indexes', () => {
+describe('Actor selection indexes', () => {
   it.effect(
-    'provisions the live-row index only on Aggregate Actors and rejects predicate drift',
+    'provisions the live-row index only on Actor projections and rejects predicate drift',
     () =>
       Effect.gen(function* () {
         for (const config of [
           aggregateVersionRepoDbConfig,
           serviceVersionRepoDbConfig,
-          serviceProjectionDbConfig,
         ]) {
           const db = yield* openHarnessDb(config);
           expect(db.all(liveIndex)).toEqual([]);
         }
 
-        const db = yield* openHarnessDb(aggregateProjectionDbConfig);
-        yield* validateDbSchema(db, aggregateProjectionDbConfig);
-        expect(db.all(liveIndex)).toEqual([
-          {
-            sql: 'CREATE INDEX "resource_change_live" ON "resourceChangeIndex" ("lastIndex", "modelName", "resourceId") WHERE "deleted" = 0',
-          },
-        ]);
+        for (const config of [
+          aggregateProjectionDbConfig,
+          serviceProjectionDbConfig,
+        ]) {
+          const db = yield* openHarnessDb(config);
+          yield* validateDbSchema(db, config);
+          expect(db.all(liveIndex)).toEqual([
+            {
+              sql: 'CREATE INDEX "resource_change_live" ON "resourceChangeIndex" ("lastIndex", "modelName", "resourceId") WHERE "deleted" = 0',
+            },
+          ]);
 
-        db.run(sql`DROP INDEX resource_change_live`);
-        db.run(
-          sql`CREATE INDEX resource_change_live ON resourceChangeIndex(lastIndex, modelName, resourceId) WHERE deleted = 1`,
-        );
-        const exit = yield* Effect.exit(
-          validateDbSchema(db, aggregateProjectionDbConfig),
-        );
-        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
-          code: 'db-schema-mismatch',
-          message:
-            'Database table "resourceChangeIndex" differs from its declaration: index "resource_change_live" predicate differs',
-        });
+          db.run(sql`DROP INDEX resource_change_live`);
+          db.run(
+            sql`CREATE INDEX resource_change_live ON resourceChangeIndex(lastIndex, modelName, resourceId) WHERE deleted = 1`,
+          );
+          const exit = yield* Effect.exit(validateDbSchema(db, config));
+          expect(
+            Exit.isFailure(exit) && Cause.squash(exit.cause),
+          ).toMatchObject({
+            code: 'db-schema-mismatch',
+            message:
+              'Database table "resourceChangeIndex" differs from its declaration: index "resource_change_live" predicate differs',
+          });
+        }
       }),
   );
 });

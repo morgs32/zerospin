@@ -139,13 +139,7 @@ describe('Worker bindings', () => {
     AGGREGATE_CHAIN: 'AggregateChain',
     SERVICE_CHAIN: 'ServiceChain',
   });
-  const roots = [
-    ...shared,
-    ...namespaces({
-      SERVICE_ACTOR_CHAIN: 'ServiceActorChain',
-      SERVICE_ACTOR_EXPOSED_ARCHIVE: 'ServiceActorExposedArchive',
-    }),
-  ];
+  const roots = shared;
   const aggregate = namespaces({
     AGGREGATE_VERSION_REPO: 'AggregateVersionRepo',
     AGGREGATE_VERSION_CHAIN: 'AggregateVersionChain',
@@ -213,19 +207,7 @@ describe('Worker bindings', () => {
       main: 'owner.js',
       application: undefined,
     });
-    const bindings = [
-      ...local,
-      ...remote,
-      ...('serviceName' in release
-        ? [
-            {
-              name: 'SERVICE_ACTOR_CHAIN',
-              class_name: 'ServiceActorChain',
-              script_name: stable.name,
-            },
-          ]
-        : []),
-    ];
+    const bindings = [...local, ...remote];
     expect(owner.durable_objects.bindings).toHaveLength(bindings.length);
     expect(owner.durable_objects.bindings).toEqual(
       expect.arrayContaining(bindings),

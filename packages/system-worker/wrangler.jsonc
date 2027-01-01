@@ -6,15 +6,6 @@
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "durable_objects": {
     "bindings": [
-      {
-        "name": "SERVICE_ACTOR_CHAIN",
-        "class_name": "ServiceActorChain",
-      },
-      {
-        "name": "SERVICE_ACTOR_EXPOSED_ARCHIVE",
-        "class_name": "ServiceActorExposedArchive",
-      },
-
       { "name": "SYSTEM_REPO", "class_name": "SystemRepo" },
       {
         "name": "AGGREGATE_VERSION_CHAIN",
@@ -48,15 +39,6 @@
     ],
   },
   "exports": {
-    "ServiceActorChain": {
-      "type": "durable-object",
-      "storage": "sqlite",
-    },
-    "ServiceActorExposedArchive": {
-      "type": "durable-object",
-      "storage": "sqlite",
-    },
-
     "SystemRepo": { "type": "durable-object", "storage": "sqlite" },
     "AggregateVersionChain": { "type": "durable-object", "storage": "sqlite" },
     "AggregateVersionArchive": {

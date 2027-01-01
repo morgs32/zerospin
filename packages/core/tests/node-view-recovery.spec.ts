@@ -50,10 +50,7 @@ import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
-import {
-  ServiceNode,
-  type IServiceNodeSnapshot,
-} from '@zerospin/core/ServiceNode/ServiceNode';
+import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import {
   serviceNodeCommands,
@@ -92,6 +89,7 @@ import {
 } from './fixtures/recovery/counter.ts';
 import { createDraftV1 } from './fixtures/recovery/createDraftV1.ts';
 import { editDraftV1 } from './fixtures/recovery/editDraftV1.ts';
+import { LegacyServiceNode } from './fixtures/recovery/LegacyServiceNode.ts';
 import { openDraftReplica } from './fixtures/recovery/openDraftReplica.ts';
 import {
   fixtureView,
@@ -381,7 +379,7 @@ function serviceStorage() {
             runSync: Effect.runSyncWith(context),
           }),
         );
-        const node = new ServiceNode(
+        const node = new LegacyServiceNode(
           db,
           {
             identity: serviceIdentity,
@@ -1598,7 +1596,9 @@ describe.each(connectedNodes)('$name', setup => {
               ],
             });
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.rejected);
           }
           const retainedB = await replica.accept(b);
@@ -1621,7 +1621,9 @@ describe.each(connectedNodes)('$name', setup => {
               resolutions: [],
             });
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.foreign);
           }
           await expect(
@@ -1687,7 +1689,7 @@ describe.each(connectedNodes)('$name', setup => {
             });
             await reopened.authenticated(reopened.definition.identity);
           } else {
-            assert(reopened instanceof ServiceNode);
+            assert(reopened instanceof LegacyServiceNode);
             expect(await reopened.initializeConnectedStorage(false)).toEqual({
               created: false,
             });
@@ -1764,7 +1766,9 @@ describe.each(connectedNodes)('$name', setup => {
               ],
             });
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.rejected);
           }
           await replica.accept(b);
@@ -1785,7 +1789,9 @@ describe.each(connectedNodes)('$name', setup => {
             assert(attachment);
             await node.receiveRange(attachment, patch);
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.foreign);
           }
           await node.admitted({
@@ -1838,7 +1844,9 @@ describe.each(connectedNodes)('$name', setup => {
               resolutions: [],
             });
           } else {
-            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            assert(
+              node instanceof LegacyServiceNode && setup.name === 'ServiceNode',
+            );
             await node.receiveCommand(setup.foreign);
             final = node.receiveCommand({
               ...setup.foreign,

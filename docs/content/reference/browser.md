@@ -481,14 +481,12 @@ If an earlier cleanup record lacks that generation, opening reports
 `node-discovery-incomplete` and preserves the record. Finish that pending
 deletion with the runtime that started it before switching builds.
 
-Connected Aggregate and Service Nodes keep original commands, producer identity
-and admission progress in SQLite. An Aggregate Node opens its confirmed
-tables at the last committed checkpoint and reapplies pending originals in
-producer order. The Service Node uses its retained snapshot and contiguous
-selected finals to rebuild read tables under the Node lease. In both cases
-a pending offline move stays visible once.
+Connected Aggregate and Service Nodes keep the confirmed view, original
+commands, producer identity and admission progress in SQLite. Each Node opens
+its confirmed tables at the last committed checkpoint and reapplies pending
+originals once in producer order.
 
-For [paged Aggregate delivery](/handbook/sessions-and-synchronization#install-paged-aggregate-changes),
+For [paged Aggregate delivery](/handbook/sessions-and-synchronization#install-paged-changes),
 `AggregateNode.initializePagedStorage` opens the confirmed tables directly.
 It upgrades a compatible version 25 journal under the Node lease and preserves
 the original producer, Session pairs, push order, staging outcomes and pause
@@ -519,7 +517,12 @@ authors edit the current Drizzle tables and append
 `{ id, name, sql }` to the family’s `aggregateNodeDatabase` or
 `serviceNodeDatabase` declaration. Existing applications use the same worker entry.
 
-ServiceNode version 24 records the addressed Service position, its
+ServiceNode version 25 installs paged resources and recovers private outcomes
+independently. Upgrading a compatible version 24 database preserves an
+installed offline view and its originals. The first authenticated recovery
+refreshes that view and establishes the signed Service checkpoint.
+
+The Node retains the addressed Service position, its
 `dispositionChainHash` and the complete execution outcome on the originating
 submission. A pending command has SQL NULL for `disposition`, `result` and
 `finalizedAt`. A completed JSON null is stored as the text `null`.

@@ -1,4 +1,5 @@
 import { EvaluatedServiceCommandSchema } from '@zerospin/core/contracts/evaluatedServiceCommand';
+import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -13,16 +14,14 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
-import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
-import type { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
+import { serviceChainNameUtils } from '../../src/ServiceChain/serviceChainName.ts';
 import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
-import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 import { testIn } from '../workerdProject.ts';
@@ -48,6 +47,10 @@ const outcome = {
   success: null,
   finalizedAt: new Date('2026-10-22T12:00:00Z'),
 } as const;
+const originalClaims = {
+  identity: { userId: 'one' },
+  claims: { department: 'billing' },
+};
 const command = Schema.decodeUnknownSync(
   Schema.toType(EvaluatedServiceCommandSchema),
 )({
@@ -64,7 +67,7 @@ const command = Schema.decodeUnknownSync(
   origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
+  claims: originalClaims,
   nodeId: 'node_actor_binding',
   sessionName: 'operator',
   sessionId: 'sesn_actor_binding',
@@ -117,7 +120,6 @@ const projection = (actor: ReturnType<typeof actorFor>) =>
     key,
     resources: db.select().from(resources).all(),
     head: db.select().from(schema.materializationHead).all(),
-    outbox: db.select().from(schema.exposedCommandOutbox).all(),
   }));
 const subscribers = (history: ReturnType<typeof historyFor>) =>
   runInDurableObject(history, ({ db, schema }) => {
@@ -129,14 +131,73 @@ const subscribers = (history: ReturnType<typeof historyFor>) =>
       .all();
   });
 
+const sockets: WebSocket[] = [];
+function sessionLock(key: typeof actorKey) {
+  const actor = [
+    releases[1].actors.operator,
+    releases[1].actors.auditor,
+    releases[2].actors.operator,
+  ].find(
+    actor => actor.name === key.actorName && actor.version === key.actorVersion,
+  );
+  if (!actor) throw new Error('Missing actor fixture release');
+  return makeServiceSessionLock({
+    kind: 'service',
+    serviceName: key.serviceName,
+    serviceVersion: key.serviceVersion,
+    actorName: key.actorName,
+    actorVersion: key.actorVersion,
+    identity: actor.authentication.identity,
+    sessionName: 'operator',
+    claimsSchema: actor.claimsSchema,
+    contracts: {},
+    models: { reservation },
+    modelNames: ['reservation'],
+  });
+}
+
 async function startActor(key: typeof actorKey) {
   const actor = actorFor(key);
-  await actor.awaitStartup();
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
+  const { result: ticket } = await systemRepo.createSessionWebSocketTicket({
+    admission: {
+      kind: 'serviceActor',
+      serviceName: key.serviceName,
+      serviceVersion: key.serviceVersion,
+      projection: {},
+      nodeId: null,
+      claims: { identity: key.identity, claims: { department: 'billing' } },
+      serviceSessionLock: sessionLock(key),
+    },
+  });
+  if (ticket._tag === 'Failure') expect.fail(JSON.stringify(ticket.failure));
+  const socket = (
+    await systemRepo.fetch(
+      new Request(
+        `https://system/ws-service-session-commands?ticket=${ticket.success}`,
+        { headers: { Upgrade: 'websocket' } },
+      ),
+    )
+  ).webSocket;
+  if (!socket) expect.fail('Expected a Service Session socket');
+  socket.accept();
+  sockets.push(socket);
   await runDurableObjectAlarm(actor);
   await vi.waitUntil(async () => {
     const { result } = await actor.getInitializationStatus();
     return result._tag === 'Success' && result.success.status === 'ready';
   });
+  await runDurableObjectAlarm(actor);
+  await expect
+    .poll(() => subscribers(historyFor(key.serviceVersion)))
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          actorName: key.actorName,
+          identityKey: JSON.stringify(key.identity),
+        }),
+      ]),
+    );
   return actor;
 }
 
@@ -151,60 +212,24 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  for (const socket of sockets.splice(0)) socket.close();
   vi.restoreAllMocks();
   await reset();
 });
 
-async function published(sourceKey: typeof actorKey) {
-  const chain: Pick<ServiceActorChain, 'readExposedCommands'> = Effect.runSync(
-    getServiceActorChain({ key: sourceKey }),
-  );
-  return (
-    await chain.readExposedCommands({
-      sourceKey,
-      afterIndex: 0,
-      throughIndex: 1,
-      limit: 1,
-    })
-  ).result;
-}
-
-it('sends the private resolution only to the issuing Actor projection with its original identity', async () => {
+it('advances distinct Actor projections and subscriber cursors for the same evaluation', async () => {
   const history = historyFor(1);
+  const bob = { ...actorKey, identity: { userId: 'two' } };
+  const auditor = { ...actorKey, actorName: 'auditor' };
+  const members = [actorKey, bob, auditor];
+  expect(actorFor(actorKey).id.equals(actorFor({ ...actorKey }).id)).toBe(true);
+  expect(actorFor(actorKey).id.equals(actorFor(bob).id)).toBe(false);
+  expect(actorFor(parallelKey).id.equals(actorFor(actorKey).id)).toBe(false);
+  for (const key of members) await startActor(key);
   expect(
     (await history.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
-  if (command.origin !== 'session') {
-    expect.fail('Expected the Actor command');
-  }
-  const resolution = {
-    nodeId: command.nodeId,
-    sessionName: command.sessionName,
-    pushIndex: command.pushIndex,
-    claims: { identity: { userId: 'one' } },
-    outcome,
-  };
-  const members = [
-    { key: actorKey, expected: resolution },
-    { key: { ...actorKey, identity: { userId: 'two' } }, expected: null },
-    { key: { ...actorKey, actorName: 'auditor' }, expected: null },
-  ];
-  const owner = env.SERVICE_VERSION_REPO.getByName(
-    Effect.runSync(serviceVersionRepoNameUtils.makeName(sourceKey)),
-  );
-  await runInDurableObject(owner, instance => {
-    vi.spyOn(instance, 'checkSessionAccess');
-  });
-  const bob = members[1]!.key;
-  expect(actorFor(actorKey).id.equals(actorFor({ ...actorKey }).id)).toBe(true);
-  expect(actorFor(actorKey).id.equals(actorFor(bob).id)).toBe(false);
-  expect(
-    Effect.runSync(getServiceActorChain({ key: actorKey })).id.equals(
-      Effect.runSync(getServiceActorChain({ key: bob })).id,
-    ),
-  ).toBe(false);
-  for (const { key } of members) await startActor(key);
   await runInDurableObject(history, instance =>
     requireAuthoredWorkerConfig().managedRuntime.runPromise(
       instance.actorVersionRepoFanout.drain(),
@@ -227,27 +252,13 @@ it('sends the private resolution only to the issuing Actor projection with its o
       acknowledgedServiceIndex: 1,
     },
   ]);
-  for (const { key, expected } of members) {
-    const view = await projection(actorFor(key));
-    expect(view.key).toEqual(key);
-    expect(view.resources).toEqual(expectedResources);
-    expect(view.head).toMatchObject([{ serviceIndex: 1 }]);
-    await expect
-      .poll(() => published(key))
-      .toMatchObject({
-        _tag: 'Success',
-        success: [
-          { id: command.id, serviceIndex: 1, commandResolution: expected },
-        ],
-      });
-    await expect
-      .poll(async () => (await projection(actorFor(key))).outbox)
-      .toEqual([]);
+  for (const key of members) {
+    expect(await projection(actorFor(key))).toMatchObject({
+      key,
+      resources: expectedResources,
+      head: [{ serviceIndex: 1 }],
+    });
   }
-  await runInDurableObject(owner, instance => {
-    expect(instance.checkSessionAccess).not.toHaveBeenCalled();
-  });
-  expect(actorFor(parallelKey).id.equals(actorFor(actorKey).id)).toBe(false);
 });
 
 testV2(
@@ -269,12 +280,53 @@ testV2(
       resources: expectedResources,
       head: [{ serviceIndex: 1 }],
     });
-    await expect
-      .poll(() => published(parallelKey))
-      .toMatchObject({
-        _tag: 'Success',
-        success: [{ id: command.id, commandResolution: null }],
-      });
+    if (command.origin !== 'session')
+      expect.fail('Expected the original Session command');
+    const service = env.SERVICE_CHAIN.getByName(
+      Effect.runSync(serviceChainNameUtils.makeName(sourceKey)),
+    );
+    const registration = {
+      ...parallelKey,
+      nodeId: command.nodeId,
+      sessionName: command.sessionName,
+      claims: originalClaims,
+    };
+    const {
+      actorName,
+      actorVersion,
+      serviceVersion,
+      nodeId,
+      sessionName,
+      claims,
+    } = registration;
+    expect(
+      (
+        await service.registerNode({
+          serviceVersion,
+          nodeId,
+          sessionName,
+          actorName,
+          actorVersion,
+          claims,
+          create: true,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: true });
+    expect(
+      (
+        await history.readPushResolutions({
+          systemId: parallelKey.systemId,
+          nodeId,
+          claims,
+          serviceSessionLock: sessionLock(parallelKey),
+          afterPushIndex: 0,
+          through: 1,
+        })
+      ).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: { resolutions: [], through: 1, hasMore: false },
+    });
   },
 );
 
@@ -285,7 +337,6 @@ testV2(
     expect(await projection(actor)).toMatchObject({
       resources: [],
       head: [{ serviceIndex: 0 }],
-      outbox: [],
     });
   },
 );
@@ -342,8 +393,6 @@ it.each(wrongOwner)(
         instance.actorVersionRepoFanout.drain(),
       ),
     );
-    // The valid publication can finish independently of the rejected request.
-    await expect.poll(async () => (await projection(actor)).outbox).toEqual([]);
     const before = await subscribers(history);
     const view = await projection(actor);
     await runInDurableObject(actor, instance => {
@@ -414,7 +463,6 @@ it.each([
     expect(empty).toMatchObject({
       resources: [],
       head: [{ serviceIndex: 0 }],
-      outbox: [],
     });
 
     // 2. Keep the enrolled cursor while its definition is absent.
@@ -478,8 +526,5 @@ it.each([
       resources: expectedResources,
       head: [{ serviceIndex: 1 }],
     });
-    await expect
-      .poll(() => published(actorKey))
-      .toMatchObject({ _tag: 'Success', success: [{ id: command.id }] });
   },
 );

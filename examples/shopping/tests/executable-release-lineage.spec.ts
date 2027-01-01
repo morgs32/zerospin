@@ -10,7 +10,6 @@ import { makeServiceFinishV1 } from './isolated-lineage/serviceFinishV1.ts';
 import { makeServiceShopV1 } from './isolated-lineage/serviceShopV1.ts';
 import { makeServiceShopV2 } from './isolated-lineage/serviceShopV2.ts';
 
-vi.mock('partyserver', () => ({ Server: class {} }));
 vi.mock('cloudflare:workers', () => ({
   env: {},
   DurableObject: class {},

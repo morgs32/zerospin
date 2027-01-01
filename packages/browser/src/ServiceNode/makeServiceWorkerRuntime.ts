@@ -1,5 +1,4 @@
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
-import { makeEncodedRowFromResource } from '@zerospin/core/Node/resourceEnvelope';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { hasServiceNodeCheckpoint } from '@zerospin/core/ServiceNode/hasServiceNodeCheckpoint';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
@@ -41,7 +40,6 @@ import {
 import { shouldResetConnectedNode } from '../Node/shouldResetConnectedNode.ts';
 import { waitForDevelopmentSystem } from '../Node/waitForDevelopmentSystem.ts';
 
-import { makeServiceNodeBaseline } from './makeServiceNodeBaseline.ts';
 import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
 import {
   recoverServiceTabJournal,
@@ -213,63 +211,6 @@ export function makeServiceWorkerRuntime(props: {
           await serviceSessionDiscovery.producerGeneration(storageScope);
       }
       assertCurrent();
-      const readReplacement = async (
-        admission: ICredentialsAdmission,
-        recoverySignal: AbortSignal,
-        nodeId: string | null = null,
-        openProof = renewal.openProof,
-      ) => {
-        const snapshot = await awaitConnectionStep(
-          serviceNodeNetwork(request, {
-            admission,
-            boundClaims: claims,
-            openProof,
-          }).snapshot(nodeId),
-          recoverySignal,
-        );
-        const verified = await makeServiceNodeDefinition(
-          request,
-          snapshot.claims,
-        );
-        if (
-          recoverySignal.aborted ||
-          (await sessionKey(verified.identity)) !== storageSessionKey
-        ) {
-          throw makeZerospinError('node-authentication-identity-mismatch');
-        }
-        const baseline = makeServiceNodeBaseline(snapshot);
-        if (
-          (nodeId === null && baseline.resolvedThrough !== 0) ||
-          !Number.isSafeInteger(baseline.resolvedThrough) ||
-          baseline.resolvedThrough < 0 ||
-          !Number.isSafeInteger(baseline.serviceIndex) ||
-          baseline.serviceIndex < 0 ||
-          !/^[a-f0-9]{64}$/u.test(baseline.dispositionChainHash)
-        ) {
-          throw makeZerospinError('node-baseline-checkpoint-invalid');
-        }
-        const retained = new Set<string>();
-        for (const resource of baseline.resources) {
-          const model =
-            inputExecution.sessionDefinition.models[resource.modelName];
-          if (model === undefined || model.version !== resource.version) {
-            throw makeZerospinError('node-resource-model-invalid');
-          }
-          makeEncodedRowFromResource(resource, model);
-          const key = JSON.stringify([resource.modelName, resource.id]);
-          if (retained.has(key)) {
-            throw makeZerospinError('node-resource-invalid');
-          }
-          retained.add(key);
-        }
-        return {
-          baseline,
-          developmentHistory: localDevelopmentHistory(request.apiUrl, snapshot),
-          environment: snapshot.environment,
-          identity: verified.identity,
-        };
-      };
-
       const historyProof = input.online
         ? input.verified.developmentHistory
         : undefined;
@@ -360,137 +301,10 @@ export function makeServiceWorkerRuntime(props: {
             inputExecution.sessionDefinition,
           );
           openingNode = node;
-          const storageIdentity = {
-            scope: storageScope,
-            key: storageSessionKey,
-            revision,
-            storageGeneration,
-          };
-          async function installFreshProducer(
-            baseline: ReturnType<typeof makeServiceNodeBaseline>,
-            assertInstalling: () => void,
-          ) {
-            // Mark both ends of replacement so a denial started during repair cannot retire its successor.
-            await serviceSessionDiscovery.advanceProducer(storageIdentity);
-            await storage.recreate(assertInstalling);
-            await node.initializeConnectedStorage(true);
-            await node.resetConnectedBaseline(baseline, assertInstalling);
-            await serviceSessionDiscovery.advanceProducer(storageIdentity);
-          }
-          try {
-            await awaitConnectionStep(
-              node.initializeConnectedStorage(online).catch(async error => {
-                if (
-                  !online ||
-                  !isZerospinError(error) ||
-                  error.code !== 'node-read-tables-snapshot-required'
-                ) {
-                  throw error;
-                }
-                const details = error.extra;
-                if (
-                  typeof details !== 'object' ||
-                  details === null ||
-                  !('nodeId' in details) ||
-                  typeof details.nodeId !== 'string'
-                ) {
-                  throw error;
-                }
-                const nodeId = details.nodeId;
-                const fresh = await readReplacement(
-                  await getAdmission(),
-                  signal,
-                  nodeId,
-                );
-                await check();
-                if (fresh.developmentHistory?.id !== historyProof?.id) {
-                  throw makeZerospinError('node-development-history-mismatch');
-                }
-                return node.initializeConnectedStorage(true, fresh.baseline);
-              }),
-              signal,
-            );
-          } catch (error) {
-            if (
-              !online ||
-              !shouldResetConnectedNode({
-                failure: error,
-                attempted: recoveryAttempted,
-              })
-            ) {
-              throw error;
-            }
-            recoveryAttempted = true;
-            recoveredDuringPreparation = true;
-            const admission = await awaitConnectionStep(getAdmission(), signal);
-            let nodeId: string | undefined;
-            try {
-              nodeId = await node.readConnectedRecoveryIdentity();
-            } catch (readFailure) {
-              if (
-                !shouldResetConnectedNode({
-                  failure: readFailure,
-                  attempted: false,
-                })
-              ) {
-                throw readFailure;
-              }
-            }
-            // Validate the authenticated baseline before touching any retained rows.
-            const replacement = await readReplacement(
-              admission,
-              signal,
-              nodeId ?? null,
-            );
-            await check();
-            if (replacement.developmentHistory?.id !== historyProof?.id) {
-              throw makeZerospinError('node-development-history-mismatch');
-            }
-            console.info(
-              'Connected Node recovery: repairing retained startup',
-              error,
-            );
-            let preserved = false;
-            if (nodeId !== undefined) {
-              try {
-                await node.repairConnectedBaseline(
-                  replacement.baseline,
-                  assertCurrent,
-                );
-                preserved = true;
-                console.info(
-                  'Connected Node recovery: original command identities preserved',
-                );
-              } catch (repairFailure) {
-                console.warn(
-                  'Connected Node recovery: original stream unavailable',
-                  repairFailure,
-                );
-                if (
-                  !shouldResetConnectedNode({
-                    failure: repairFailure,
-                    attempted: false,
-                  })
-                ) {
-                  throw repairFailure;
-                }
-              }
-            }
-            if (!preserved) {
-              if (replacement.environment !== 'production') throw error;
-              const fresh =
-                nodeId === undefined
-                  ? replacement
-                  : await readReplacement(admission, signal);
-              await check();
-              if (fresh.environment !== 'production') throw error;
-              await installFreshProducer(fresh.baseline, assertCurrent);
-              lossWarningPending = true;
-              console.warn(
-                'Connected Node recovery: fresh producer installed; local work may be unconfirmed',
-              );
-            }
-          }
+          await awaitConnectionStep(
+            node.initializePagedStorage(online),
+            signal,
+          );
           assertCurrent();
           const authentication = makeNodeAuthentication<
             IServiceNodeAdmission,
@@ -616,9 +430,8 @@ export function makeServiceWorkerRuntime(props: {
              * Repair a live ServiceNode while its owner still holds the namespace lease.
              * 1. Stop delivery and obtain fresh proof for the same identity.
              * 2. Distinguish a verified history replacement from a missing producer.
-             * 3. Fence attachments and request a baseline for the retained producer.
-             * 4. Reconcile originals first and bound any lossy fallback.
-             * 5. Release publication after synchronization or unwind the reset.
+             * 3. Fence attachments and page resources and outcomes for the retained producer.
+             * 4. Resume publication after the atomic install.
              */
             let retireDeniedNode: (() => void) | undefined;
             const recover = async () => {
@@ -652,7 +465,6 @@ export function makeServiceWorkerRuntime(props: {
                 },
                 { verifiedHistoryId: selectedStorage?.id },
               );
-              const admission = authenticated.admission;
               const selected = await serviceSessionDiscovery.resolveDatabase(
                 storageScope,
                 storageSessionKey,
@@ -693,106 +505,24 @@ export function makeServiceWorkerRuntime(props: {
               if (missingProducer) throw failure;
 
               // 3 — Revoke in-flight views and await the attached replicas before repair.
-              let releaseReset = await node.prepareReset(lifetime.signal, true);
+              const releaseReset = await node.prepareReset(
+                lifetime.signal,
+                true,
+              );
               try {
-                let retainedNodeId: string | undefined;
+                await node.requireFreshConfirmedView(() => {
+                  assertRecovering();
+                  return true;
+                });
+                await synchronization.enable();
+                recoveringSynchronization = true;
                 try {
-                  retainedNodeId = await node.readConnectedRecoveryIdentity();
-                } catch (readFailure) {
-                  if (
-                    !shouldResetConnectedNode({
-                      failure: readFailure,
-                      attempted: false,
-                    })
-                  ) {
-                    throw readFailure;
-                  }
-                }
-                const replacement = await readReplacement(
-                  admission,
-                  lifetime.signal,
-                  retainedNodeId ?? null,
-                  authenticated.openProof,
-                );
-                if (
-                  replacement.developmentHistory?.id !==
-                  authenticated.developmentHistory?.id
-                ) {
-                  throw makeZerospinError('node-development-history-mismatch');
+                  await synchronization.resume(authenticated);
+                } finally {
+                  recoveringSynchronization = false;
                 }
                 assertRecovering();
-                const synchronizeReplacement = async (
-                  identity: typeof replacement.identity,
-                ) => {
-                  await authentication.resume(identity);
-                  await node.authenticated(
-                    identity,
-                    () =>
-                      !closing &&
-                      recoveryGeneration === generation &&
-                      onlineAttachments > 0,
-                  );
-                  await synchronization.enable();
-                  recoveringSynchronization = true;
-                  try {
-                    await synchronization.resume();
-                  } finally {
-                    recoveringSynchronization = false;
-                  }
-                  assertRecovering();
-                  const state = node.status();
-                  if (state.blockedWork) {
-                    throw makeZerospinError(
-                      state.failure ?? {
-                        code: 'node-synchronization-blocked',
-                      },
-                    );
-                  }
-                };
-                try {
-                  // 4 — Reuse the producer and push order whenever possible. Only eligible
-                  // production failures allow a fresh producer after another reset fence.
-                  if (retainedNodeId === undefined) {
-                    throw makeZerospinError('node-metadata-missing');
-                  }
-                  await node.repairConnectedBaseline(
-                    replacement.baseline,
-                    assertRecovering,
-                  );
-                  await synchronizeReplacement(replacement.identity);
-                } catch (repairFailure) {
-                  if (
-                    replacement.environment !== 'production' ||
-                    (isZerospinError(repairFailure) &&
-                      repairFailure.code === 'node-producer-not-registered') ||
-                    !shouldResetConnectedNode({
-                      failure: repairFailure,
-                      attempted: false,
-                    })
-                  ) {
-                    throw repairFailure;
-                  }
-                  await synchronization.stop();
-                  assertRecovering();
-                  const fresh = await readReplacement(
-                    admission,
-                    lifetime.signal,
-                    null,
-                    authenticated.openProof,
-                  );
-                  if (fresh.environment !== 'production') throw repairFailure;
-                  releaseReset = await node.prepareReset(
-                    lifetime.signal,
-                    false,
-                  );
-                  assertRecovering();
-                  await installFreshProducer(fresh.baseline, assertRecovering);
-                  lossWarningPending = true;
-                  await synchronizeReplacement(fresh.identity);
-                }
-
-                // 5 — A successful restart lets subscribers install the replacement view.
-                // The finally path also releases a failed attempt's pause.
+                if (node.status().blockedWork) throw failure;
                 await releaseReset(true);
                 console.info('Connected Node recovery: ready');
                 notifyRecovery();
@@ -1019,7 +749,7 @@ export function makeServiceWorkerRuntime(props: {
             ),
             signal,
           );
-          let snapshot = await readAttachedSnapshot();
+          const snapshot = await readAttachedSnapshot();
           if (recoveredDuringPreparation) {
             verified = await awaitConnectionStep(authenticate(), signal);
             recoveredDuringPreparation = false;
@@ -1051,26 +781,7 @@ export function makeServiceWorkerRuntime(props: {
               }
               assertCurrent();
               verified = await awaitConnectionStep(authenticate(), signal);
-              snapshot = await readAttachedSnapshot();
             }
-          }
-          if (!hasServiceNodeCheckpoint(snapshot.metadata)) {
-            const fresh = await readReplacement(
-              verified.admission,
-              signal,
-              null,
-              verified.openProof,
-            );
-            if (
-              fresh.developmentHistory?.id !== verified.developmentHistory?.id
-            ) {
-              throw makeZerospinError('node-development-history-replaced');
-            }
-            const baseline = fresh.baseline;
-            await awaitConnectionStep(
-              current.node.initializeBaseline(baseline),
-              signal,
-            );
           }
           await check();
         } else if (onlineAttachments === 0) {

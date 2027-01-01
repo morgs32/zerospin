@@ -875,18 +875,15 @@ describe('Actor selections during command execution', () => {
             actorVersion: 1,
           },
         });
-        const outbox = serviceProjectionDbConfig.schema.exposedCommandOutbox;
-        const publication = projection
-          .select()
-          .from(outbox)
-          .orderBy(outbox.serviceIndex)
-          .all()
-          .at(-1);
-        const { delta } =
-          yield* serviceProjectionDbConfig.tables.exposedCommandOutbox.decodeRow(
-            publication!,
-          );
-        expect(delta).toEqual(transferDelta);
+        const changes = serviceProjectionDbConfig.schema.resourceChangeIndex;
+        expect(projection.select().from(changes).all()).toMatchObject([
+          {
+            modelName: 'repository',
+            resourceId: 'rep_one',
+            deleted: true,
+            lastIndex: 2,
+          },
+        ]);
       }).pipe(Effect.provide(runtime)),
   );
 

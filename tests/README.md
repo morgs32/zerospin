@@ -185,11 +185,12 @@ and fixtures when judging whether the suite got smaller.
   refusal and compares command rows, metadata and resources. Exercise every
   independent identity, authorization and integrity guard, including interacting
   inputs. Check that a denial prevents the forbidden write, disclosure or dispatch.
-- Keep a [recovery sequence](../packages/core/tests/node-history-recovery.spec.ts#L588)
-  together when a later step depends on earlier state. After a gap in
-  `node.receiveCommand`, inspect durable state, reopen the same SQLite storage
-  and retry. Check the selected position and the originating Session’s private
-  outcome separately. Give unrelated failures their own runnable cases.
+- Keep a [recovery sequence](../packages/core/tests/node-history-recovery.spec.ts#L4522)
+  together when a later step depends on earlier state. Interrupt resource or
+  outcome recovery during `node.reconcile`, inspect the installed checkpoint,
+  reopen the same SQLite storage and retry. Check the selected resources and
+  the originating Session’s outcome separately. Give unrelated failures their
+  own runnable cases.
 
 Use the smallest real environment that exercises the behavior. The
 [SQLite opener](support/openTestDb.ts) closes disposable storage with the test’s

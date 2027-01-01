@@ -27,7 +27,7 @@ import type {
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
-import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
+import type { IServiceActorVersionKey } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
 import type { IServiceSnapshotRequest } from '../serviceProjection/captureServiceSnapshot.js';
 import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';

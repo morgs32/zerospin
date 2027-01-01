@@ -1,6 +1,10 @@
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { PREPARE_SERVICE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  acceptServiceSessionSocket,
+  SERVICE_SESSION_SOCKET_PATH,
+} from '@zerospin/system-worker/ownerOperations/acceptServiceSessionSocket';
 import type {
   IOriginalDeliveryWorker,
   IServiceOperations,
@@ -118,13 +122,27 @@ export function makeServiceReleaseWorker(
     }
 
     override async fetch(request: Request) {
+      const identity = readOwnerReleaseIdentity(
+        config,
+        expectedRelease,
+        await resolveReleaseSystemId(),
+      );
+      if (new URL(request.url).pathname === SERVICE_SESSION_SOCKET_PATH) {
+        if (identity === undefined) {
+          return Response.json(
+            { code: 'owner-release-worker-identity-invalid' },
+            { status: 503 },
+          );
+        }
+        return acceptServiceSessionSocket(
+          request,
+          identity.systemId,
+          expectedRelease,
+        );
+      }
       return handleOwnerReleaseRequest(
         request,
-        readOwnerReleaseIdentity(
-          config,
-          expectedRelease,
-          await resolveReleaseSystemId(),
-        ),
+        identity,
         release,
         runtime,
         async (request, pathname) => {
@@ -394,15 +412,6 @@ export function makeServiceReleaseWorker(
     ): ReturnType<IServiceOperations['getServiceEvaluatedCommandPage']> {
       const repo = await this.#getServiceVersionChain(key);
       return ownerReply(repo.getEvaluatedCommandPage(...args));
-    }
-
-    async setServiceActorSessionDemand(
-      ...[key, ...args]: Parameters<
-        IServiceOperations['setServiceActorSessionDemand']
-      >
-    ): ReturnType<IServiceOperations['setServiceActorSessionDemand']> {
-      const repo = await this.#getServiceActorVersionRepo(key);
-      return ownerReply(repo.setSessionDemand(...args));
     }
 
     async getServiceActorInitializationStatus(

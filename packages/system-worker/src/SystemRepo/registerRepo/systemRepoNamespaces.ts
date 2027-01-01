@@ -3,8 +3,6 @@ import type { AggregateChain } from '../../AggregateChain/AggregateChain.js';
 import type { AggregateVersionArchive } from '../../AggregateVersionArchive/AggregateVersionArchive.js';
 import type { AggregateVersionChain } from '../../AggregateVersionChain/AggregateVersionChain.js';
 import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js';
-import type { ServiceActorChain } from '../../ServiceActorChain/ServiceActorChain.js';
-import type { ServiceActorExposedArchive } from '../../ServiceActorExposedArchive/ServiceActorExposedArchive.js';
 import type { ServiceActorVersionRepo } from '../../ServiceActorVersionRepo/ServiceActorVersionRepo.js';
 import type { ServiceChain } from '../../ServiceChain/ServiceChain.js';
 import type { ServiceVersionArchive } from '../../ServiceVersionArchive/ServiceVersionArchive.js';
@@ -78,12 +76,6 @@ declare global {
       >;
       SERVICE_VERSION_REPO: DurableObjectNamespace<
         Rpc.DurableObjectBranded & IServiceVersionRepo
-      >;
-      SERVICE_ACTOR_CHAIN: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & ServiceActorChain
-      >;
-      SERVICE_ACTOR_EXPOSED_ARCHIVE: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & ServiceActorExposedArchive
       >;
       AGGREGATE_CHAIN: DurableObjectNamespace<
         Rpc.DurableObjectBranded & AggregateChain

@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema';
 
 import { requireRegisteredSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
 import { AGGREGATE_SESSION_SOCKET_PATH } from '../../ownerOperations/acceptAggregateSessionSocket.js';
+import { SERVICE_SESSION_SOCKET_PATH } from '../../ownerOperations/acceptServiceSessionSocket.js';
 import { getEmittingSystemSpec } from '../../ownerOperations/getEmittingSystemSpec.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { consumeSessionWebSocketTicket } from '../sessionWebSocketTickets/consumeSessionWebSocketTicket.js';
@@ -13,7 +14,7 @@ import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 import { forwardSessionSocket } from './forwardSessionSocket.js';
 
 const SocketPathSchema = Schema.Literals([
-  '/ws-service-session-commands',
+  SERVICE_SESSION_SOCKET_PATH,
   AGGREGATE_SESSION_SOCKET_PATH,
 ]);
 const TicketParamsSchema = Schema.Struct({
@@ -76,9 +77,7 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
       db,
       ticket: params.success.ticket,
       sessionFamily:
-        url.pathname === '/ws-service-session-commands'
-          ? 'service'
-          : 'aggregate',
+        url.pathname === SERVICE_SESSION_SOCKET_PATH ? 'service' : 'aggregate',
     }).pipe(Effect.result);
     if (Result.isFailure(admission)) {
       const invalid = admission.failure.code.endsWith(

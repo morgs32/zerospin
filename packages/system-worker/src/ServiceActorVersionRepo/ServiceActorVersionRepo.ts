@@ -1,4 +1,6 @@
+import type { ITx } from '@zerospin/core/drizzle/types';
 import { visibleModels } from '@zerospin/core/models/selectionModels';
+import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';
 import type { IServiceSessionSnapshot } from '@zerospin/core/serviceSession/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -18,10 +20,7 @@ import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORe
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { makeWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
 import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
-import {
-  setActorMembershipDemand,
-  setActorSessionDemand,
-} from '../projection/actorDemandRpc.js';
+import { setActorMembershipDemand } from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
 import { catchUpActorForSnapshot } from '../projection/catchUpActorForSnapshot.js';
 import { makeActorDemand } from '../projection/makeActorDemand.js';
@@ -29,13 +28,11 @@ import {
   makeActorEnrollment,
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
-import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
 import { registerCommandScheduleWake } from '../projection/registerCommandScheduleWake.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
 import { getServiceChain } from '../ServiceChain/getServiceChain.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
@@ -45,10 +42,8 @@ import {
   type IServiceSnapshotRequest,
 } from '../serviceProjection/captureServiceSnapshot.js';
 import { evaluatedCommandsFanoutSubscriber } from '../serviceProjection/evaluatedCommandsFanoutSubscriber.js';
-import {
-  makeExposedCommandOutbox,
-  type IExposedCommandOutbox,
-} from '../serviceProjection/makeExposedCommandOutbox.js';
+import { readServiceResources } from '../serviceProjection/readServiceResources.js';
+import { recordServiceSelectionChanges } from '../serviceProjection/recordServiceSelectionChanges.js';
 import type { IServiceProjectionSubscriber } from '../serviceProjection/types.js';
 import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
@@ -58,9 +53,11 @@ import {
   requireAuthoredWorkerConfig,
 } from '../workerConfiguration/workerConfiguration.js';
 
+import { readResourceChanges } from './readResourceChanges.js';
 import { serviceActorVersionRepoMigratableDORepoConfig } from './serviceActorVersionRepoMigratableDORepoConfig.js';
+import { serviceRepoSocket } from './serviceRepoSocket.js';
 
-/** Own one service actor's resources, projection checkpoint and complete pending selected publication. */
+/** Own the Service Actor's materialized selection, checkpoint and connected sockets. */
 export class ServiceActorVersionRepo extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
   {
@@ -96,17 +93,6 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
-  readonly #exposedCommandOutbox: IExposedCommandOutbox =
-    makeExposedCommandOutbox({
-      db: this.db,
-      key: this.key,
-      RpcTarget,
-      managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
-      recoveryRegistry: this.recoveryRegistry,
-      runInvocation: runWorkerInvocation,
-      background: promise => this.ctx.waitUntil(promise),
-    });
-
   readonly #enrollment = makeActorEnrollment({
     db: this.db,
     recoveryRegistry: this.recoveryRegistry,
@@ -123,14 +109,24 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
         key: this.key.serviceVersion,
         recordKind: 'service versions',
       });
-      return { models: visibleModels(release) };
+      const key = this.key;
+      const actor = yield* resolveServiceActorVersion(
+        { [release.version]: release },
+        key,
+      );
+      return {
+        models: visibleModels(release),
+        seedSelection(tx: ITx, index: number) {
+          recordServiceSelectionChanges(tx, index, {
+            upserted: Effect.runSync(
+              readServiceResources(tx, release, actor, key.identity),
+            ),
+            deleted: [],
+          });
+        },
+      };
     }),
-    actor: this.key,
     ownerRepo: getServiceVersionRepo({ key: this.key }),
-    serviceDelivery: {
-      actorChain: getServiceActorChain({ key: this.key }),
-      versionChain: getLocalServiceVersionChain({ key: this.key }),
-    },
   });
 
   readonly #scheduleWake = registerCommandScheduleWake({
@@ -177,10 +173,56 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
       }),
   });
 
+  readonly #socket = serviceRepoSocket({
+    ctx: this.ctx,
+    key: this.key,
+    activate: this.activate,
+    status: () => this.#enrollment.status(),
+    startEnrollment: () => this.#enrollment.start(),
+    head: () => this.#materializedCheckpoint(),
+    recovery: this.recoveryRegistry,
+    alarms: this.repoAlarms,
+    pinnedReads: this.#pinnedReads,
+    readResourceChanges: input =>
+      Effect.suspend(() => {
+        const storage = this.ctx.storage.kv;
+        const name = 'service-resource-view-signing-key';
+        let signingKey = storage.get<Uint8Array>(name);
+        if (!signingKey) {
+          signingKey = crypto.getRandomValues(new Uint8Array(32));
+          storage.put(name, signingKey);
+        }
+        return readResourceChanges({
+          db: this.db,
+          key: this.key,
+          input,
+          signingKey,
+        }).pipe(
+          Effect.provideService(System, requireAuthoredWorkerConfig().system),
+        );
+      }),
+  });
+
+  override fetch(request: Request) {
+    return this.#socket.fetch(request);
+  }
+
+  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+    return this.#socket.message(socket, message);
+  }
+
+  override webSocketClose(socket: WebSocket, code: number, reason: string) {
+    return this.#socket.close(socket, code, reason);
+  }
+
+  override webSocketError(socket: WebSocket) {
+    return this.#socket.close(socket, 1011, 'service-session-connection-error');
+  }
+
   readonly #demand = makeActorDemand({
     storage: this.ctx.storage,
     recovery: this.recoveryRegistry,
-    declaresMembership: () => this.#declaredActor()?.membership !== undefined,
+    sessionSockets: this.#socket.active,
     actor: this.key,
     enrollment: this.#enrollment,
     versionChain: getLocalServiceVersionChain({ key: this.key }),
@@ -205,20 +247,6 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
         identity: this.key.identity,
         activate: this.activate,
         set: this.#demand.setMembership,
-      }).pipe(makeWorkerRpcEnvelope),
-    );
-  }
-
-  async setSessionDemand(
-    ...input: [connectionId: string, wanted: boolean]
-  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      setActorSessionDemand({
-        input,
-        actor: () => this.#declaredActor(),
-        identity: this.key.identity,
-        activate: this.activate,
-        set: this.#demand.setSession,
       }).pipe(makeWorkerRpcEnvelope),
     );
   }
@@ -268,6 +296,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
           }
           yield* validateActorIdentity({ actor, identity: this.key.identity });
           yield* Effect.promise(this.activate);
+          yield* this.#demand.setOwnerWide();
           yield* this.#enrollment.start();
         }),
       ),
@@ -275,8 +304,18 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
   }
 
   #materializedIndex() {
+    return this.#materializedCheckpoint()?.serviceIndex ?? 0;
+  }
+
+  #materializedCheckpoint() {
     const table = this.schema.materializationHead;
-    return this.db.select().from(table).get()?.serviceIndex ?? 0;
+    const head = this.db.select().from(table).get();
+    return head
+      ? {
+          serviceIndex: head.serviceIndex,
+          dispositionChainHash: head.dispositionChainHash,
+        }
+      : null;
   }
 
   override onRepoStartup(): Effect.Effect<
@@ -284,15 +323,12 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     IZerospinError | IZerospinErrorJson
   > {
     return Effect.gen({ self: this }, function* () {
+      this.#socket.discardDetachedAdmissions();
       if (!this.#demand.active()) return;
-      if (
-        this.#declaredActor()?.session &&
-        !this.#declaredActor()?.onEvaluatedCommand
-      ) {
+      if (this.#declaredActor()?.session) {
         yield* this.#enrollment.start();
       }
       if (this.#enrollment.status().status !== 'ready') return;
-      yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>
         this.actorVersionRepoFanoutSubscriber(this.key).catchup(
           this.#demand.withdrawalBound(),
@@ -316,21 +352,18 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
         receive: ({ rows }) =>
           this.#enrollment.requireReady().pipe(
             Effect.andThen(
-              receiveProjectionPage({
-                apply: this.#demand.applyPage({
-                  rows,
-                  index: row => row.serviceIndex,
-                  apply: demandedRows =>
-                    applyEvaluatedCommands({
-                      rows: demandedRows,
-                      db: this.db,
-                      key: this.key,
-                    }).pipe(Effect.asVoid),
-                }),
-                outbox: this.#exposedCommandOutbox,
-                currentIndex: () => this.#materializedIndex(),
+              this.#demand.applyPage({
+                rows,
+                index: row => row.serviceIndex,
+                apply: demandedRows =>
+                  applyEvaluatedCommands({
+                    rows: demandedRows,
+                    db: this.db,
+                    key: this.key,
+                  }),
               }),
             ),
+            Effect.tap(() => Effect.sync(() => this.#socket.wake())),
           ),
       }),
     );
@@ -353,34 +386,19 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         Effect.gen({ self: this }, function* () {
           if (this.#declaredActor()?.onEvaluatedCommand) {
-            if (request.nodeId === null) {
-              const chain = yield* getLocalServiceVersionChain({
-                key: this.key,
-              });
-              const history = yield* getServiceActorChain({ key: this.key });
-              yield* catchUpActorForSnapshot({
-                checkpoint: () => this.#materializedIndex(),
-                minimumIndex: request.initializedThrough ?? 0,
-                readPage: page => chain.getEvaluatedCommandPage(page),
-                initializeHistory: () =>
-                  history.initializeCheckpoint({
-                    sourceKey: this.key,
-                    checkpoint: {
-                      caughtUpThrough: 0,
-                      dispositionChainHash: genesisDispositionChainHash(),
-                    },
-                  }),
-                apply: rows =>
-                  applyEvaluatedCommands({
-                    db: this.db,
-                    key: this.key,
-                    rows,
-                  }).pipe(this.recoveryRegistry.commitWithRecovery),
-                publish: index => this.#exposedCommandOutbox.drain(index),
-              });
-              return;
-            }
-            if (this.#demand.active()) yield* this.#enrollment.start();
+            const chain = yield* getLocalServiceVersionChain({ key: this.key });
+            yield* catchUpActorForSnapshot({
+              checkpoint: () => this.#materializedIndex(),
+              minimumIndex: request.initializedThrough ?? 0,
+              readPage: page => chain.getEvaluatedCommandPage(page),
+              apply: rows =>
+                applyEvaluatedCommands({
+                  db: this.db,
+                  key: this.key,
+                  rows,
+                }).pipe(this.recoveryRegistry.commitWithRecovery),
+            });
+            return;
           }
           yield* this.#enrollment.requireReady();
           const through = request.initializedThrough;
@@ -396,8 +414,6 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
               db: this.db,
               key: this.key,
               request,
-              publishThrough: serviceIndex =>
-                this.#exposedCommandOutbox.drain(serviceIndex),
             }),
           ),
           effect => makeWorkerRpcEnvelope(effect),

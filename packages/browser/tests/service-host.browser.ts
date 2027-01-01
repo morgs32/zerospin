@@ -29,6 +29,7 @@ import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNode
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { serviceCheckpointView } from '@zerospin/core/serviceSession/serviceCheckpointView';
 import { primitives } from '@zerospin/shapes';
 import { newMessagePortRpcSession, RpcStub, RpcTarget } from 'capnweb';
 import { sql } from 'drizzle-orm';
@@ -182,25 +183,42 @@ export async function prepareServiceHost(
       execution.view,
       serviceHostDefinition,
     );
-    await node.initializeConnectedStorage(true);
-    await node.initializeBaseline({
+    ({ nodeId } = await node.initializePagedStorage());
+    await node.authenticated(definition.identity);
+    const checkpoint = {
       serviceIndex: 0,
       dispositionChainHash: '0'.repeat(64),
-      resolvedThrough: 0,
-      resources: seedCounter
-        ? [
-            {
-              modelName: 'counter',
-              version: 1,
-              id: 'cnt_shared',
-              createdAt: new Date('2026-10-27T00:00:00.000Z'),
-              updatedAt: new Date('2026-10-27T00:00:00.000Z'),
-              amount: 0,
-            },
-          ]
-        : [],
+    };
+    const rows = seedCounter
+      ? counterDeliveryFields(true, 'cnt_shared', 0).delta.upserted.map(
+          resource => ({
+            modelName: resource.modelName,
+            resourceId: resource.id,
+            lastIndex: 0,
+            deleted: false as const,
+            resource: JSON.stringify(resource),
+          }),
+        )
+      : [];
+    await node.reconcile({
+      ...definition,
+      nodeId,
+      assertCurrent() {
+        // The fixture owns the Node lease for the entire seed transfer.
+      },
+      async readResourceChanges() {
+        return {
+          checkpoint,
+          rows,
+          cursor: null,
+          view:
+            serviceCheckpointView('a'.repeat(64), checkpoint) + '0'.repeat(64),
+        };
+      },
+      async readPushResolutions() {
+        return { through: 0, hasMore: false, resolutions: [] };
+      },
     });
-    nodeId = (await node.snapshot()).metadata.nodeId;
   } finally {
     await closeNodeStorageOwner({
       ...(node === undefined ? {} : { node }),
@@ -364,7 +382,6 @@ export function installServiceRecoveryBackend(
   submissions = false,
 ) {
   const history = makeHostHistory();
-  const repaired = new Set<string>();
   const renewedDeadline = 4102444860000;
   class Session extends RpcTarget {
     constructor(
@@ -384,111 +401,9 @@ export function installServiceRecoveryBackend(
       return history.register(this, input.args[0]);
     }
 
-    async getSnapshot(input: { args: readonly [{ nodeId: string | null }] }) {
-      if (!this.renewed) {
-        throw new Error('Service snapshot repeated provisioning');
-      }
-      if (this.claims.identity.memberId.startsWith('deny-successor-')) {
-        return {
-          link: null,
-          result: {
-            _tag: 'Failure',
-            failure: {
-              _tag: 'ZerospinError',
-              code: 'session-access-revoked',
-              message: 'session-access-revoked',
-              status: null,
-              cause: null,
-              extra: null,
-            },
-          },
-        };
-      }
-      repaired.add(this.claims.identity.memberId);
-      this.observation.record({
-        type: 'snapshot',
-        nodeId: input.args[0].nodeId,
-      });
-      return {
-        link: null,
-        result: {
-          _tag: 'Success',
-          success: {
-            environment: this.environment,
-            ...history.metadata(this),
-            serviceName: serviceHostDefinition.serviceName,
-            serviceVersion: serviceHostDefinition.serviceVersion,
-            actorName: serviceHostDefinition.actorName,
-            actorVersion: serviceHostDefinition.actorVersion,
-            sessionName: serviceHostDefinition.sessionName,
-            claims: this.claims,
-            serviceIndex: 0,
-            dispositionChainHash: '0'.repeat(64),
-            resolvedThrough: 0,
-            resources: [
-              {
-                modelName: 'counter',
-                version: 1,
-                id: 'cnt_shared',
-                amount: 0,
-                createdAt: new Date('2026-10-27T00:00:00.000Z'),
-                updatedAt: new Date('2026-10-27T00:00:00.000Z'),
-              },
-            ],
-          },
-        },
-      };
-    }
-
-    async getCommandHistory(input: {
-      args: readonly [{ limit: number; beforeActorCommandIndex?: number }];
-    }) {
-      if (this.claims.identity.organizationId === 'history') {
-        const { limit, beforeActorCommandIndex = 3 } = input.args[0];
-        this.observation.record({
-          type: 'history-page',
-          payload: String(beforeActorCommandIndex),
-        });
-        // The other tab can commit a live row before this captured page returns.
-        await navigator.locks.request('service-history-page', () => undefined);
-        const rows = [2, 1].filter(index => index < beforeActorCommandIndex);
-        const commands = rows.slice(0, limit).map(actorCommandIndex => ({
-          id: 'cmd_page' + actorCommandIndex,
-          commandName: 'increment',
-          contractVersion: 1,
-          actorName: 'member',
-          actorVersion: 1,
-          serviceVersion: 1,
-          serviceIndex: actorCommandIndex,
-          actorCommandIndex,
-          payload: {},
-          sessionId: null,
-          sessionIndex: null,
-          outcome: {
-            phase: 'execution',
-            _tag: 'Success',
-            success: 1,
-            finalizedAt: new Date(100),
-          },
-        }));
-        return {
-          link: null,
-          result: {
-            _tag: 'Success',
-            success: { commands, hasOlder: rows.length > limit },
-          },
-        };
-      }
-      return {
-        link: null,
-        result: { _tag: 'Success', success: { commands: [], hasOlder: false } },
-      };
-    }
-
     async createWebSocketTicket() {
       const refusal =
         this.renewed &&
-        repaired.has(this.claims.identity.memberId) &&
         this.claims.identity.memberId.startsWith('deny-after-repair-')
           ? 'session-access-revoked'
           : await this.observation.accessFailure?.();
@@ -639,16 +554,6 @@ export function installServiceRecoveryBackend(
           url.pathname.startsWith('/__zerospin-test__/plan283-dev-reset-'),
       ),
     reply: message => {
-      if (message.type === 'resume') {
-        return {
-          type: 'replay-complete',
-          serviceIndex: finalize ? (message.serviceIndex ?? 0) : 0,
-          dispositionChainHash: finalize
-            ? message.dispositionChainHash
-            : '0'.repeat(64),
-          outcomeIndex: finalize ? (message.outcomeIndex ?? 0) : 0,
-        };
-      }
       const command = message.command;
       if (command === undefined) {
         throw new Error('Fixture push omitted its command');
@@ -745,7 +650,7 @@ export async function prepareServiceRecovery(
       execution.view,
       serviceHostDefinition,
     );
-    await node.initializeConnectedStorage(false);
+    await node.initializePagedStorage(false);
     await node.setPushPaused(false);
     const original: IServiceNodeCommand = {
       ...incrementInput,

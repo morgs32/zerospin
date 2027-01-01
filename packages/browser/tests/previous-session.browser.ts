@@ -15,10 +15,11 @@ import { aggregateNodeTables } from '@zerospin/core/AggregateNode/aggregateNodeT
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
-import { serviceNodeDatabase } from '@zerospin/core/ServiceNode/serviceNodeDatabase';
 import { serviceNodeTables } from '@zerospin/core/ServiceNode/serviceNodeTables';
 import { sql } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
+
+import { legacyServiceNodeDatabase } from '../../core/tests/fixtures/recovery/legacyServiceNodeDatabase.ts';
 
 import { definition, sqliteWasmUrl } from './aggregate-host.browser.ts';
 
@@ -61,7 +62,7 @@ async function previousProducer(props: {
     localAccountId?: string;
     storageGeneration?: number;
   };
-  database: typeof serviceNodeDatabase;
+  database: typeof legacyServiceNodeDatabase;
   seed(db: SqliteRemoteDatabase): Promise<void>;
 }) {
   const { store, userId, namespace, key, entry, database, seed } = props;
@@ -156,7 +157,7 @@ export async function previousService(apiUrl: string, userId: string) {
     namespace: makeServiceNodeNamespace(key),
     journalKey: 'service:' + key,
     entry: { reference: await hashNodeValue({ ...address, lock }), claims },
-    database: serviceNodeDatabase,
+    database: legacyServiceNodeDatabase,
     async seed(db) {
       await db
         .insert(serviceNodeTables.metadata)

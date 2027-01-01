@@ -4,7 +4,7 @@ import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import * as Effect from 'effect/Effect';
 
-import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
+import type { IServiceActorVersionKey } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 
 import { applyEvaluatedCommandsTx } from './applyEvaluatedCommandsTx.js';
 

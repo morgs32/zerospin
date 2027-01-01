@@ -43,6 +43,8 @@ import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggrega
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
+import { serviceCheckpointView } from '@zerospin/core/serviceSession/serviceCheckpointView';
+import type { IServiceCheckpoint } from '@zerospin/core/serviceSession/ServiceResourceChangesSchema';
 import {
   encodeError,
   makeZerospinError,
@@ -234,7 +236,13 @@ function selectedFrame(
   family: 'aggregate' | 'service',
   commands: readonly object[],
 ) {
-  if (family === 'service') return { type: 'commands', commands };
+  if (family === 'service') {
+    return {
+      type: 'recovery-required',
+      serviceIndex: commands.length,
+      dispositionChainHash: '1'.repeat(64),
+    };
+  }
   const through = {
     aggregateIndex: commands.length,
     dispositionChainHash: '1'.repeat(64),
@@ -256,11 +264,16 @@ function socketFixture(
   const { indexField } = props;
   const sent: unknown[] = [];
   const checkpoint = { [indexField]: 0, dispositionChainHash: hash };
-  const replay = { type: 'replay-complete', ...checkpoint, outcomeIndex: 0 };
+  let serviceHead = { serviceIndex: 0, dispositionChainHash: hash };
+  let installedServiceIndex = 0;
   const resume = vi.fn((socket: TestSocket) => {
     // Repeat readiness during replay to detect duplicate resumes.
     socket.dispatchEvent(frame({ type: 'ready' }));
-    if (props.family === 'service') socket.dispatchEvent(frame(replay));
+    if (props.family === 'service') {
+      socket.dispatchEvent(
+        frame({ type: 'recovery-required', ...serviceHead }),
+      );
+    }
   });
   const opened = Promise.withResolvers<TestSocket>();
   class TestSocket extends EventTarget {
@@ -268,6 +281,7 @@ function socketFixture(
     static current: TestSocket;
     readyState = 0;
     rejectResourcePage = false;
+    dropResourcePage = false;
 
     constructor(url: URL) {
       super();
@@ -292,10 +306,29 @@ function socketFixture(
       if (message.type === 'resume') {
         queueMicrotask(() => resume(this));
       } else if (message.type === 'readResourceChanges') {
+        if (this.dropResourcePage) {
+          this.dropResourcePage = false;
+          return;
+        }
         if (this.rejectResourcePage) {
           this.rejectResourcePage = false;
           queueMicrotask(() =>
-            this.dispatchEvent(frame({ type: 'recovery-required' })),
+            this.dispatchEvent(
+              frame(
+                props.family === 'aggregate'
+                  ? { type: 'recovery-required' }
+                  : {
+                      type: 'recovery-failed',
+                      failure: {
+                        _tag: 'ZerospinError',
+                        code: 'node-checkpoint-conflict',
+                        message: 'Checkpoint conflict',
+                        status: null,
+                        extra: null,
+                      },
+                    },
+              ),
+            ),
           );
           return;
         }
@@ -308,9 +341,15 @@ function socketFixture(
             frame({
               type: 'resourcePage',
               page: {
-                checkpoint: aggregateCheckpoint,
+                checkpoint:
+                  props.family === 'aggregate'
+                    ? aggregateCheckpoint
+                    : serviceHead,
                 cursor: null,
-                view: aggregateCheckpointView(hash, aggregateCheckpoint),
+                view:
+                  props.family === 'aggregate'
+                    ? aggregateCheckpointView(hash, aggregateCheckpoint)
+                    : serviceCheckpointView(hash, serviceHead) + '0'.repeat(64),
                 rows: [],
               },
             }),
@@ -321,9 +360,19 @@ function socketFixture(
           this.dispatchEvent(
             frame({
               type: 'pushResolutions',
-              resolutions: [],
-              through: message.through,
-              hasMore: false,
+              ...(props.family === 'aggregate'
+                ? {
+                    resolutions: [],
+                    through: message.through,
+                    hasMore: false,
+                  }
+                : {
+                    page: {
+                      resolutions: [],
+                      through: message.through,
+                      hasMore: false,
+                    },
+                  }),
             }),
           ),
         );
@@ -366,12 +415,25 @@ function socketFixture(
       attachment: Parameters<
         AggregateNodeSynchronization['node']['reconcile']
       >[0],
+      serviceCheckpoint?: IServiceCheckpoint,
     ) => {
+      if (serviceCheckpoint) serviceHead = serviceCheckpoint;
       const page = await attachment.readResourceChanges({ afterIndex: null });
       await attachment.readPushResolutions({
         afterPushIndex: 0,
-        through: page.checkpoint?.aggregateIndex ?? 0,
+        through:
+          serviceCheckpoint?.serviceIndex ??
+          page.checkpoint?.aggregateIndex ??
+          0,
       });
+      if (
+        serviceCheckpoint &&
+        serviceCheckpoint.serviceIndex > installedServiceIndex
+      ) {
+        await receiveCommand(serviceCheckpoint);
+        installedServiceIndex = serviceCheckpoint.serviceIndex;
+        Object.assign(metadata, serviceCheckpoint);
+      }
       installedPage(page);
       requiresConfirmedSnapshot.mockReturnValue(false);
     },
@@ -739,13 +801,42 @@ describe('Node network errors', () => {
     }
   });
 
+  it('reconnects ServiceNode from its installed view after losing a live page reply', async () => {
+    const { driver, TestSocket, state, receiveCommand, recover, resume } =
+      socketFixture(serviceSocket, { pushPaused: true });
+    try {
+      await driver.resume();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const first = TestSocket.current;
+      first.dropResourcePage = true;
+      first.dispatchEvent(
+        frame({
+          type: 'recovery-required',
+          serviceIndex: 1,
+          dispositionChainHash: '1'.repeat(64),
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(state.synchronization).toBe('offline');
+      expect(receiveCommand).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(TestSocket.current).not.toBe(first);
+      expect(resume).toHaveBeenCalledTimes(2);
+      expect(receiveCommand).toHaveBeenCalledOnce();
+      expect(state.synchronization).toBe('online');
+      expect(recover).not.toHaveBeenCalled();
+    } finally {
+      await driver.stop();
+    }
+  });
+
   // 1. Reuse the refreshed socket. 2. Receive a batch before admission. 3. Force repair after a duplicate.
   it.each([aggregateSocket, serviceSocket])(
     'orders $family pushes across a batch, duplicate admission and checkpoint conflict',
     async props => {
       const { family, indexField, pushType } = props;
       const setup = socketFixture(props);
-      const { driver, sent, checkpoint, admitted } = setup;
+      const { driver, sent, admitted } = setup;
       try {
         const ticket = vi.fn(async () => 'ticket');
         const opening = openActorSocket(
@@ -798,7 +889,7 @@ describe('Node network errors', () => {
           expect(setup.receiveCommand).toHaveBeenCalledExactlyOnceWith(
             ...(family === 'aggregate'
               ? [expect.objectContaining({ range: expect.any(Object) })]
-              : commands),
+              : [{ serviceIndex: 2, dispositionChainHash: '1'.repeat(64) }]),
           ),
         );
         expect(admitted).not.toHaveBeenCalled();
@@ -823,20 +914,18 @@ describe('Node network errors', () => {
         expect(sent).toHaveLength(2);
         expect(setup.state.synchronization).toBe('online');
         // 3 — A failed recovery leaves the next push uncertain.
-        if (family === 'aggregate') {
-          first.rejectResourcePage = true;
-          first.dispatchEvent(frame({ type: 'recovery-required' }));
-        } else {
-          first.dispatchEvent(
-            frame({
-              type: 'state-required',
-              reason: 'checkpoint-conflict',
-              requested: checkpoint,
-              retainedDispositionChainHash: hash,
-              current: checkpoint,
-            }),
-          );
-        }
+        first.rejectResourcePage = true;
+        first.dispatchEvent(
+          frame(
+            family === 'aggregate'
+              ? { type: 'recovery-required' }
+              : {
+                  type: 'recovery-required',
+                  serviceIndex: 2,
+                  dispositionChainHash: '1'.repeat(64),
+                },
+          ),
+        );
         await vi.waitFor(() =>
           expect(setup.recover).toHaveBeenCalledWith(
             expect.objectContaining({ code: 'node-checkpoint-conflict' }),
@@ -905,7 +994,7 @@ describe('Node network errors', () => {
         expect(receiveCommand).toHaveBeenCalledExactlyOnceWith(
           socket.family === 'aggregate'
             ? expect.objectContaining({ range: expect.any(Object) })
-            : selected,
+            : { serviceIndex: 1, dispositionChainHash: '1'.repeat(64) },
         );
 
         // The second frame arrives in time but cannot be applied until expiry.
@@ -1164,7 +1253,6 @@ describe('Node network errors', () => {
         sent,
         resume,
         receiveCommand,
-        checkpoint,
         selected,
       } = socketFixture(socket, { pushPaused: true });
       authenticate
@@ -1186,15 +1274,6 @@ describe('Node network errors', () => {
               selectedFrame(socket.family, [{ ...selected, pushIndex: 2 }]),
             ),
           );
-          if (socket.family === 'service') {
-            connection.dispatchEvent(
-              frame({
-                type: 'replay-complete',
-                ...checkpoint,
-                outcomeIndex: 0,
-              }),
-            );
-          }
         });
 
         // 2 — The next eligible manual position is three. It needs its own request.

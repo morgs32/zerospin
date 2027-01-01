@@ -1,13 +1,13 @@
 ---
 title: Selected views and session delivery
-description: Trace an evaluated command through projection, publication, snapshot capture and the handoff from replay to a live socket.
+description: Trace evaluated commands through Actor projection, authorized resource paging and private outcome recovery.
 order: 12
 ---
 
 Suppose an order becomes visible to a shopper at `serviceIndex` 42. The
 order itself may be unchanged. A command that changed a membership row
 can change the result of the Actor's selection. The projection must compare
-the selected rows before and after the command to discover that difference.
+the selected rows before and after the committed batch to discover that difference.
 
 ## Who owns the view
 
@@ -22,11 +22,11 @@ even when both employees select the same rows. For example, `bindProjection`
 might supply only `organization` and `department` to an exposed query.
 The verified `employee` field still distinguishes the two identities.
 
-The first Aggregate Session socket or an independent Actor activation
-starts one ordered subscription to `AggregateVersionChain`. A second
+The first Session socket or an independent Actor activation starts one
+ordered subscription to the release’s VersionChain. A second
 socket shares the subscription. Closing the last socket leaves a
 membership-activated Actor current. When all demand ends,
-`AggregateVersionChain` drops its subscriber progress and the Actor
+the VersionChain drops its subscriber progress and the Actor
 Repo retains its view and checkpoint for the next activation. A
 one-off snapshot creates no continuing subscription.
 
@@ -36,7 +36,7 @@ The owner and Actor projections calculate [pending schedules](/handbook/actors-a
 | -------------------------- | --------------------------- | ------------------------- |
 | Publish evaluated commands | `AggregateVersionChain`     | `ServiceVersionChain`     |
 | Materialize the Actor view | `AggregateActorVersionRepo` | `ServiceActorVersionRepo` |
-| Own the Session socket     | `AggregateActorVersionRepo` | `ServiceActorChain`       |
+| Own the Session socket     | `AggregateActorVersionRepo` | `ServiceActorVersionRepo` |
 
 The owner release Worker hosts the Actor projection so it can run authored
 queries and codecs in the same transaction as the row changes. The Repo
@@ -61,40 +61,32 @@ can require the row to be visible before a command proceeds.
 On first activation, `makeActorEnrollment` imports pages from the same
 owner release's VersionRepo. Each page commits staged changes and its
 cursor together. Only the last page installs the resources and the inclusive
-checkpoint. If that checkpoint is 41, the Actor Chain can resume at
-41 and the owner VersionChain owes the projection evaluated commands
-starting at 42. The owner can have committed resources through 41 while
+checkpoint. If that checkpoint is 41, the Actor VersionRepo resumes at 41
+and the owner VersionChain sends evaluated commands starting at 42. The owner can have committed resources through 41 while
 publication is still at 40. First enrollment can use 41 because the
 import already includes its changes.
 
-`AggregateActorVersionRepo` can serve a bounded read from its imported
-checkpoint. If a socket or independent activation needs ongoing updates,
-the Repo calls `enrollActorFromImportedCheckpoint` with its committed
-checkpoint. After an idle interval it uses the last applied checkpoint.
-The subscription continues in order from the next position.
+The Actor VersionRepo can serve a bounded read from its imported checkpoint.
+When ongoing demand begins, `enrollActorFromImportedCheckpoint` sets the
+start of the ordered subscription. An alarm resumes interrupted enrollment.
+A conflicting first checkpoint or invalid imported resource leaves the
+projection in a failed state.
 
-`ServiceActorVersionRepo` calls `initializeCheckpoint` on
-`ServiceActorChain`, then `enrollActorFromImportedCheckpoint` on
-`ServiceVersionChain` at the same boundary. An alarm resumes
-interrupted enrollment and the final readiness notification. A conflicting
-first checkpoint or invalid imported resource leaves the projection in a
-failed state.
-
-## Page an Aggregate Actor selection
+## Page an Actor selection
 
 The owner records which resources its commands changed. The Actor Repo
 records which rows entered or left the selection and which exposed values
 changed. For example, a new message can displace the oldest of the latest
 100 messages without deleting it from the Aggregate.
 
-`AggregateActorVersionRepo` seeds the selected rows at enrollment. For each
+Each Actor VersionRepo seeds the selected rows at enrollment. For each
 batch it compares the selection before and after applying the ordered model
 operations. It commits resources, the latest change per model and resource ID,
 and the inclusive checkpoint together. A row leaving the selection gets a
 tombstone. It stays in the index until that row re-enters and replaces it.
 There is currently no pruning or expiry.
 
-`readResourceChanges(admission, { afterIndex: null })` starts a fresh snapshot.
+`readResourceChanges` with `{ afterIndex: null }` starts a fresh snapshot.
 The first page captures the starting position. A partial index finds live
 rows through that position without scanning older tombstones. The next range
 includes **all** later changes, including a deletion of a row already staged.
@@ -108,13 +100,14 @@ absent row is harmless. Only the final page supplies the checkpoint and
 `dispositionChainHash`, even when that page is empty. A busy view can take
 more pages to catch up because the Repo keeps accepting changes.
 
-Pass `{ cursor }` to continue each partial page. Pages carry up to 64 rows
-and 1 MiB, including the cursor or final checkpoint. A single row that
-cannot fit fails the read with `projection-resource-too-large`.
+Pass `{ cursor }` to continue each partial page. Pages target up to 64 rows
+and 1 MiB, including the cursor or final checkpoint. Service recovery returns
+an indivisible larger row by itself. Aggregate recovery reports
+`projection-resource-too-large` when a single row cannot fit.
 
 Keep the final page’s `view` with the checkpoint. To resume, pass its
-`aggregateIndex` as `afterIndex` alongside `dispositionChainHash` and
-`view`. The Repo checks access again before returning the page. Two Sessions can
+`aggregateIndex` or `serviceIndex` as `afterIndex` alongside
+`dispositionChainHash` and `view`. The Repo checks access again before returning the page. Two Sessions can
 share a release checkpoint while exposing different models. For example,
 a Session that adds repositories to an organization-only view needs a
 fresh snapshot to receive existing repositories. An incremental read
@@ -134,19 +127,14 @@ would miss any repository that had stayed unchanged since that checkpoint.
 3. **Deliver selected changes.** `AggregateActorVersionRepo` sends the net
    range to authorized live sockets after the commit. It derives private
    resolutions directly from the evaluated batch. `ServiceActorVersionRepo`
-   saves a pending publication for each fresh position in the same
-   transaction, then drains `exposedCommandOutbox` to `ServiceActorChain`.
-   The Actor Chain's durable acknowledgement lets the projection delete
-   those outbox rows.
+   announces its committed checkpoint. `ServiceNode` uses the same resource
+   and outcome reads for recovery and subsequent updates.
 
-A failed execution or an unchanged selection can still advance the view
-with an empty delta. The owner VersionChain retains the complete
-evaluated command and its `outcome`.
-
-A Service projection can hold 64 pending publications. When the next page would
-fit an empty outbox but exceeds the remaining space, `receiveProjectionPage`
-drains the committed prefix and retries once. The refused transaction leaves
-resources and progress unchanged. A second refusal leaves retry to the source.
+A hooked Service Actor applies owner operations, checks local authorization
+and runs `onEvaluatedCommand` for each authorized evaluation, including
+failures. The Session sees the net change at the end of the batch. When a
+row enters and leaves in one commit, the Session can advance with an empty
+resource page while both original outcomes remain recoverable.
 
 ## Recover a private result
 
@@ -157,28 +145,12 @@ Actor identity, Session and Node binding. The result includes the original
 execution outcome even when the command changed no selected rows.
 Replayed and direct commands do not resolve a Node push.
 
-### Service results
-
-Only the originating Service release and Actor identity publish a private
-`commandResolution` for a Session command. Direct commands and replay
-on another release publish no resolution.
-Delivery checks the full verified identity, Session name and Node ID before
-returning the push index or failure. Two employees who share rows keep
-separate results. Renewing policy claims preserves the same identity’s
-private progress.
-
-The first insert fixes the public record and the presence or absence of
-the private resolution. If the reply is lost, the Repo retries the same
-frozen publication without running a new selection query. The Actor Chain
-checks covered positions against retained rows, including archived rows.
-It acknowledges an exact retry and rejects a contradiction.
-
-An Actor Archive stores both parts together. Physical append checks repeated
-pairs for equality. Only an Archive acknowledgement permits removal of the
-local copies. A read captures the local suffix and archived ranges before
-awaiting remote pages so that relocation cannot skip or count a position
-twice. Fixed history remains readable after release removal, while new
-connections still need current authority.
+`ServiceVersionChain.readPushResolutions` uses the same ownership boundary.
+It looks up the attached Node's push indexes in `ServiceVersionArchive` and
+checks the verified identity, Actor, Session lock and originating release
+before returning outcomes. The published head bounds the read. Power loss,
+reconnect and an unchanged selection can all leave a confirmed view missing
+an outcome that the Node can retrieve independently.
 
 ## Capture a snapshot
 
@@ -194,11 +166,9 @@ for the read and capture the selected resources and checkpoint together.
 The snapshot binds private progress to that checkpoint using the
 originating Node's recorded push results.
 
-`ServiceProjection.captureSnapshot` reads the selected resources and
-checkpoint together. Suppose the Repo captures 42 while publication is
-still at 41. It drains through 42 and verifies the hash retained at 42,
-even if publication reaches 43 during the call. `getResolvedThrough`
-checks this Node's private Service resolutions through the same boundary.
+`ServiceProjection.captureSnapshot` reads one coherent selection and exact
+checkpoint. A hooked Service Actor can catch up for this one-off read. The
+connected Node recovers its own original outcomes separately.
 
 ## Join live delivery without losing an update
 
@@ -227,46 +197,30 @@ checks this Node's private Service resolutions through the same boundary.
 
 ### Service Sessions
 
-1. The authorized session requests a single-use WebSocket ticket.
-   `SystemRepo` spends a matching ticket before forwarding the upgrade to
-   the Actor Chain. It strips caller-supplied Zerospin headers and
-   derives the destination and verified identity from the stored admission.
-   A failed downstream upgrade requires a fresh ticket. The Chain retains
-   the exact model names and contract versions validated by the release
-   for this Session. The connection lock binds them to both versions.
-   A first browser ticket can precede Node registration. On resume the Chain
-   checks any Node ID bound to the ticket and verifies any existing producer
-   binding. A production Service Node can bind on its first push.
-2. On resume the Chain verifies the Node, checkpoint hash and private
-   `outcomeIndex`. It captures one exposed head. If the Node has applied
-   resource changes through 42 but missed its own earlier push result,
-   the Chain sends that result with an empty delta. It then replays any
-   later changes through the captured head in bounded pages.
-3. Each replay page requires current access. The Chain rechecks access
-   before going live even when replay was empty. Once the recovery alarm
-   is armed, the Chain rechecks the attachment, sends `replay-complete` and marks the connection
-   live in one synchronous turn.
-   If the captured head was 42 and command 43 arrived during replay, the
-   completion still names 42. The first live flush picks up 43.
-4. A live connection tracks `deliveredThrough`. `ServiceActorChain`
-   freezes a bounded selected batch and checks current access. Before
-   sending it checks the same socket, attachment, lock and cursor.
-   The originating Node's private resolution carries the complete
-   original outcome.
+1. `SystemRepo.forwardSessionSocket` spends the single-use ticket and
+   forwards its stored admission to `ServiceReleaseWorker`. The release
+   Worker forwards the WebSocket upgrade to the addressed
+   `ServiceActorVersionRepo`. The Repo owns the socket and its attachment
+   through hibernation.
+2. On resume the Repo verifies the Node binding and announces the current
+   committed `serviceIndex` and `dispositionChainHash`. It rechecks current
+   access, the attachment and the Session declaration around both recovery
+   reads. A production Service Node can bind on its first push.
+3. After a projection commit the Repo compares each socket's last announced
+   checkpoint with its committed head. A recovery alarm repeats this check
+   after interruption. A notification prompts a read and does not advance
+   the Node's durable checkpoint.
+4. `ServiceNode` stages resource pages through the final checkpoint, then
+   reads its own missing outcomes through that position. A Service view
+   token binds paging to a committed checkpoint issued for the exact view.
+   A stored intermediate or incompatible view needs a fresh snapshot.
 
-The Chain acknowledges producers once their rows are durable. A slow
-access check or failed send affects only that connection. After hibernation
-the alarm compares surviving attachments with retained history. Closing a
-socket discards its progress. A reconnect starts from what the Node applied,
-which can be earlier than what the previous socket sent.
-
-## From selected history to a Session
+## Install the confirmed view
 
 `AggregateNode` applies a live range only when its exact installed base
 matches, including the hash. A gap or overlap resumes paging from the
-installed checkpoint. It commits recovered rows and private evidence
-together, then rebases pending originals once. `ServiceNode` continues
-to apply selected command delivery in order with its private results.
+installed checkpoint. Both Nodes commit resource changes, the covering
+checkpoint and private evidence together, then rebase pending originals once.
 
 Within a delta, the order of `upserted` rows does not determine who owns
 a unique value. For example, folder A can take folder B's label even if A

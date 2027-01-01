@@ -7,10 +7,8 @@ export const systemWorkerAbbreviations = {
   aggregateActorVersionRepo: 'aavr',
   serviceVersionRepo: 'svr',
   serviceVersionChain: 'svc',
-  serviceActorVersionArchive: 'sava',
   serviceVersionArchive: 'sva',
   serviceActorVersionRepo: 'savr',
-  serviceActorChain: 'sac',
   aggregateChain: 'ac',
   serviceChain: 'sc',
 };

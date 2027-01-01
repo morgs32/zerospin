@@ -21,7 +21,6 @@ import { accountV1 } from '../declarations/aggregates/accountV1.ts';
 
 import { reservationsV1 } from './reservationsV1.ts';
 
-vi.mock('partyserver', () => ({ Server: class {} }));
 vi.mock('cloudflare:workers', () => ({
   env: {},
   DurableObject: class {},
