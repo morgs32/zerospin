@@ -1,7 +1,7 @@
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 
-import { reservationsV1 } from '../service-publication/reservationsV1.ts';
+import { reservationsV1 } from '../../../../packages/system-worker/tests/service-publication/reservationsV1.ts';
 
 import { reservationsV2 } from './reservationsV2.ts';
 

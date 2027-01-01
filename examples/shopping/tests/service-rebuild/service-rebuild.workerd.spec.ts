@@ -3,22 +3,22 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
+import { getServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
+import { ServiceChain } from '@zerospin/system-worker/ServiceChain/ServiceChain';
+import { getServiceVersionRepo } from '@zerospin/system-worker/ServiceVersionRepo/getServiceVersionRepo';
+import { serviceVersionRepoNameUtils } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoName';
+import { SystemRepo } from '@zerospin/system-worker/SystemRepo/SystemRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import { listPinnedOwnerReleases } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
-import { env, exports } from 'cloudflare:workers';
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
-import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
-import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
-import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
-import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
-import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
-import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
-import { listPinnedOwnerReleases } from '../../src/workerConfiguration/workerConfiguration.ts';
-import { reservationV1 } from '../declarations/models/reservationV1.ts';
-import { reservationsV1 } from '../service-publication/reservationsV1.ts';
+import { reservationV1 } from '../../../../packages/system-worker/tests/declarations/models/reservationV1.ts';
+import { reservationsV1 } from '../../../../packages/system-worker/tests/service-publication/reservationsV1.ts';
 
 import { reservationsV2 } from './reservationsV2.ts';
 import { pinnedOlderConfig, system } from './system.ts';
@@ -31,6 +31,7 @@ const holdPublication = 'pause-service-publication';
 declare global {
   namespace Cloudflare {
     interface Env {
+      REBUILD_TEST_CATALOG: DurableObjectNamespace<SystemRepo>;
       REBUILD_TEST_REPO: Env['SERVICE_VERSION_REPO'];
     }
   }
@@ -92,7 +93,7 @@ async function withV1(
   const next = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
 
   return runInDurableObject(
-    exports.SystemRepo.getByName('system'),
+    env.REBUILD_TEST_CATALOG.getByName('system'),
     async (_, state) => {
       const source = await Effect.runPromise(getServiceChain({ key }));
       const history = (serviceVersion: number) =>
@@ -272,9 +273,18 @@ it('publishes exactly the enrolled rebuild prefix after interrupted materializat
       const predecessorPending =
         /predecessor has not published|service-predecessor-history-missing/;
       await expect(commit()).rejects.toThrow(predecessorPending);
-      await expect(rebuiltRepo.catchupCommands(watermark)).rejects.toThrow(
-        predecessorPending,
+      const v2Repo = await Effect.runPromise(
+        getServiceVersionRepo({ key: { ...key, serviceVersion: 2 } }),
       );
+      const earlyPull = await Effect.runPromise(
+        Effect.tryPromise(() => v2Repo.catchupCommands(watermark)).pipe(
+          Effect.result,
+        ),
+      );
+      expect(earlyPull._tag).toBe('Failure');
+      if (earlyPull._tag === 'Success')
+        expect.fail('The early pull bypassed rebuild initialization');
+      expect(String(earlyPull.failure.cause)).toMatch(predecessorPending);
       expect(await deploy({ action: 'read' })).toMatchObject({
         servingOrder: 1,
       });

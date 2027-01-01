@@ -3,8 +3,8 @@ import { upgradeService } from '@zerospin/core/service/make/makeService';
 import { ContractError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import { createReservationV1 } from '../service-publication/createReservationV1.ts';
-import { reservationsV1 } from '../service-publication/reservationsV1.ts';
+import { createReservationV1 } from '../../../../packages/system-worker/tests/service-publication/createReservationV1.ts';
+import { reservationsV1 } from '../../../../packages/system-worker/tests/service-publication/reservationsV1.ts';
 
 const createReservationV2 = upgradeContract({
   from: createReservationV1,

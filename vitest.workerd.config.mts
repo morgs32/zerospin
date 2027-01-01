@@ -700,7 +700,9 @@ const fixturePlacements: Readonly<
     releases: [
       {
         ...queryRelease,
-        source: '../service-publication/reservationsV1.ts',
+        source: resolve(
+          'packages/system-worker/tests/service-publication/reservationsV1.ts',
+        ),
         retained: true,
       },
       serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
@@ -1318,16 +1320,19 @@ async function makeFixturePlacement(
           }
         : {}),
       ...(project === 'service-rebuild'
-        ? bindNamespaces(
-            {
-              REBUILD_TEST_REPO:
-                workerOptions.durableObjects.SERVICE_VERSION_REPO,
-            },
-            getOwnerReleaseWorkerName('test-system', {
-              serviceName: 'reservations',
-              serviceVersion: 2,
-            }),
-          )
+        ? {
+            REBUILD_TEST_CATALOG: workerOptions.durableObjects.SYSTEM_REPO,
+            ...bindNamespaces(
+              {
+                REBUILD_TEST_REPO:
+                  workerOptions.durableObjects.SERVICE_VERSION_REPO,
+              },
+              getOwnerReleaseWorkerName('test-system', {
+                serviceName: 'reservations',
+                serviceVersion: 2,
+              }),
+            ),
+          }
         : {}),
       ...(project === 'service-publication'
         ? bindNamespaces(
