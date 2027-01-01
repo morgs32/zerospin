@@ -30,6 +30,7 @@ import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll, vi } from 'vitest';
 
+/* oxlint-disable eslint/no-restricted-imports -- Drive AggregateChain and AggregateVersionRepo with the same admitted command. */
 import {
   authorizeAggregateSession,
   decodeAggregateSession,
@@ -37,7 +38,6 @@ import {
 import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
 import { readReplayPage } from '../../../packages/system-worker/src/AggregateChain/readReplayPage.ts';
 import { resolveAggregateProjectionView } from '../../../packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts';
-/* oxlint-disable eslint/no-restricted-imports -- Drive AggregateChain and AggregateVersionRepo with the same admitted command. */
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import { serviceSelectionWhere } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionBindingColumns.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
@@ -190,7 +190,15 @@ describe('Organization profile history', () => {
     'keeps exact retry assignments across a same-position end and restart',
     () =>
       Effect.gen(function* () {
-        const { chain: db, binding, admission } = yield* openHistory(0);
+        const { chain: db, binding, admission: base } = yield* openHistory(0);
+        const armRecovery = vi.fn();
+        const commitWithRecovery = <A, E, R>(
+          transaction: Effect.Effect<A, E, R>,
+        ) => {
+          armRecovery();
+          return transaction;
+        };
+        const admission = { ...base, commitWithRecovery };
         const delivery = { source, binding };
         const initial = {
           _tag: 'Initial',
@@ -294,6 +302,7 @@ describe('Organization profile history', () => {
           stopped.destinationIndex,
           resumed.destinationIndex,
         ]).toEqual([1, 2, 3]);
+        const beforeRetries = armRecovery.mock.calls.length;
         // Let both pre-admission requests run after the successor commits.
         yield* Deferred.succeed(releaseOriginals, undefined);
         expect(yield* Fiber.join(delayedInitial)).toEqual(first);
@@ -304,6 +313,7 @@ describe('Organization profile history', () => {
             delivery: { ...delivery, input: successor },
           }),
         ).toEqual(resumed);
+        expect(armRecovery.mock.calls).toHaveLength(beforeRetries);
 
         const conflictingEnd = yield* Effect.exit(
           admitServiceSelection({

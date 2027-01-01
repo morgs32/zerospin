@@ -34,9 +34,9 @@ import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll, vi } from 'vitest';
 
+/* oxlint-disable eslint/no-restricted-imports -- Drive ServiceChain and ServiceVersionRepo with the Team release. */
 import { materializeCommandTx } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
 import { readPage } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readPage.ts';
-/* oxlint-disable eslint/no-restricted-imports -- Drive ServiceChain and ServiceVersionRepo with the Team release. */
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import { aggregateSelectionWhere } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionBindingColumns.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
@@ -124,7 +124,14 @@ describe('Users directory history', () => {
           source,
         );
         assert.isDefined(binding);
-        const admission = { db, registered, key, commitWithRecovery: identity };
+        const armRecovery = vi.fn();
+        const commitWithRecovery = <A, E, R>(
+          transaction: Effect.Effect<A, E, R>,
+        ) => {
+          armRecovery();
+          return transaction;
+        };
+        const admission = { db, registered, key, commitWithRecovery };
         const delivery = { source, binding };
         const initial = {
           _tag: 'Initial',
@@ -228,6 +235,7 @@ describe('Users directory history', () => {
           stopped.destinationIndex,
           resumed.destinationIndex,
         ]).toEqual([1, 2, 3]);
+        const beforeRetries = armRecovery.mock.calls.length;
         // Let both pre-admission requests run after the successor commits.
         yield* Deferred.succeed(releaseOriginals, undefined);
         expect(yield* Fiber.join(delayedInitial)).toEqual(first);
@@ -238,6 +246,7 @@ describe('Users directory history', () => {
             delivery: { ...delivery, input: successor },
           }),
         ).toEqual(resumed);
+        expect(armRecovery.mock.calls).toHaveLength(beforeRetries);
 
         const conflictingEnd = yield* Effect.exit(
           admitAggregateSelection({
@@ -286,6 +295,10 @@ describe('Users directory history', () => {
           blue,
         );
         assert.isDefined(blueBinding);
+        const blueStart = yield* admitAggregateSelection({
+          ...admission,
+          delivery: { source: blue, binding: blueBinding, input: initial },
+        });
         const wrongTeam = yield* Effect.exit(
           admitAggregateSelection({
             ...admission,
@@ -295,10 +308,6 @@ describe('Users directory history', () => {
         expect(Exit.findErrorOption(wrongTeam)).toMatchObject({
           _tag: 'Some',
           value: { code: 'selection-predecessor-mismatch' },
-        });
-        const blueStart = yield* admitAggregateSelection({
-          ...admission,
-          delivery: { source: blue, binding: blueBinding, input: initial },
         });
         const redEnd = yield* admitAggregateSelection({
           ...admission,

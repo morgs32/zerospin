@@ -102,63 +102,176 @@ const offer = {
 
 describe('Whole Actor selection delivery', () => {
   it.effect(
-    'freezes the stop above an enrolled baseline ahead of the selection tip',
+    'closes a never-enrolled evaluator without ending a later interval',
     () =>
       Effect.gen(function* () {
         const db = yield* openTeam;
         const { recoveryRegistry } = yield* openSelectionAlarms;
-        const seen: unknown[] = [];
+        const seen: {
+          serviceVersion: number;
+          inputs: readonly ISelectionInput[];
+        }[] = [];
         const queue = makeSelectionFanoutQueue({
           db,
           recoveryRegistry,
           admitAggregateSelection: ({ binding, inputs }) => {
-            seen.push(...inputs);
-            return Effect.succeed([
-              {
-                binding,
-                id: seen.length === 1 ? 'cmd_start' : 'cmd_end',
-                destinationIndex: seen.length,
-                sourceIndex: inputs[0]!.sourceIndex,
-              },
-            ]);
+            seen.push({ serviceVersion: binding.serviceVersion, inputs });
+            return Effect.succeed(admittedAssignments({ binding, inputs }));
           },
         });
-        let materializedThrough = 5;
-        const readSourceIndex = () => materializedThrough;
-        yield* enrollFixtureSelection(db, users, teamV2, readSourceIndex);
-        yield* queue.deliver(queue.due()[0]!);
-        materializedThrough = 7;
-        expect(
-          yield* queue.stop(
-            { binding: users, keepStream: false },
-            readSourceIndex,
-          ),
-        ).toBe(false);
-        materializedThrough = 10;
-        expect(
-          yield* queue.stop(
-            { binding: users, keepStream: false },
-            readSourceIndex,
-          ),
-        ).toBe(false);
-        yield* queue.deliver(queue.due()[0]!);
-        expect(
-          yield* queue.stop(
-            { binding: users, keepStream: false },
-            readSourceIndex,
-          ),
-        ).toBe(true);
+        const stop = { binding: users, keepStream: false };
+        const readSourceIndex = () => {
+          throw new Error('No interval requires a materialization stop');
+        };
+        expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
+        expect(queue.due()).toEqual([]);
+        const delayed = yield* Effect.exit(
+          enrollFixtureSelection(db, users, teamV2),
+        );
+        expect(Exit.findErrorOption(delayed)).toMatchObject({
+          value: { code: 'owner-release-retired' },
+        });
+        const successor = { ...users, serviceVersion: 2 };
+        yield* enrollFixtureSelection(db, successor, teamV2, () => 5);
+        expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
+        expect(yield* queue.catchup(successor)).toBe(5);
         expect(seen).toEqual([
           {
-            _tag: 'Initial',
-            sourceIndex: 5,
-            previousEndCommandId: null,
-            changes: { upserted: [], deleted: [] },
+            serviceVersion: 2,
+            inputs: [
+              {
+                _tag: 'Initial',
+                sourceIndex: 5,
+                previousEndCommandId: null,
+                changes: { upserted: [], deleted: [] },
+              },
+            ],
           },
-          { _tag: 'End', sourceIndex: 7, startCommandId: 'cmd_start' },
         ]);
         expect(queue.due()).toEqual([]);
       }),
+  );
+
+  it.effect(
+    'freezes the stop above its baseline while a different destination receives later changes',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { recoveryRegistry } = yield* openSelectionAlarms;
+        const search = { ...users, serviceName: 'search' };
+        const seen: {
+          serviceName: string;
+          inputs: readonly ISelectionInput[];
+        }[] = [];
+        const queue = makeSelectionFanoutQueue({
+          db,
+          recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) => {
+            seen.push({ serviceName: binding.serviceName, inputs });
+            return Effect.succeed(
+              inputs.map(({ _tag, sourceIndex }) => ({
+                binding,
+                id: `cmd_${binding.serviceName}_${_tag}_${sourceIndex}`,
+                destinationIndex: sourceIndex + 1,
+                sourceIndex,
+              })),
+            );
+          },
+        });
+        for (const userId of ['bob', 'cyd']) {
+          db.insert(teamInvitationV1.drizzleSchema)
+            .values(
+              yield* teamInvitationV1.table.encodeRow({
+                ...offer,
+                id: `inv_${userId}`,
+                targetUserId: userId,
+              }),
+            )
+            .run();
+        }
+        const { materializationHead } = aggregateVersionRepoDbConfig.schema;
+        const readSourceIndex = (
+          tx: Parameters<
+            NonNullable<Parameters<typeof enrollFixtureSelection>[3]>
+          >[0],
+        ) => tx.select().from(materializationHead).get()?.aggregateIndex ?? 0;
+        yield* enrollFixtureSelection(db, search, teamV2, readSourceIndex);
+        const [searchId] = queue.due();
+        yield* queue.deliver(searchId!);
+        const stop = { binding: users, keepStream: false };
+        for (let aggregateIndex = 1; aggregateIndex <= 10; aggregateIndex++) {
+          const invitee =
+            aggregateIndex === 3 ? 'bob' : aggregateIndex === 9 ? 'cyd' : null;
+          const command =
+            invitee === null
+              ? {
+                  origin: 'direct' as const,
+                  commandName: 'addTeamMember',
+                  payload: { userId: `unrelated_${aggregateIndex}` },
+                }
+              : {
+                  ...inviteeSession(source.aggregateId, invitee),
+                  commandName: 'acceptInvitation',
+                  payload: { invitationId: `inv_${invitee}`, userId: invitee },
+                };
+          const committed = yield* materializeCommandTx(db, {
+            key: source,
+            aggregateRelease: teamV2,
+            mode: 'original',
+            commitWithRecovery: identity,
+            row: {
+              aggregateName: source.aggregateName,
+              aggregateId: source.aggregateId,
+              aggregateVersion: source.aggregateVersion,
+              ...command,
+              id: `cmd_${aggregateIndex}`,
+              aggregateIndex,
+              contractVersion: 1,
+              payload: JSON.stringify(command.payload),
+              outcome: null,
+            },
+          });
+          expect(committed?.outcome._tag).toBe('Success');
+          if (aggregateIndex === 5) {
+            expect(yield* queue.deliver(searchId!)).toBe(3);
+            yield* enrollFixtureSelection(db, users, teamV2, readSourceIndex);
+            const [usersId] = queue.due();
+            expect(yield* queue.deliver(usersId!)).toBe(5);
+          }
+          if (aggregateIndex === 7) {
+            expect(yield* queue.stop(stop, readSourceIndex)).toBe(false);
+          }
+        }
+        expect(yield* queue.stop(stop, readSourceIndex)).toBe(false);
+        const [stillLive, usersId] = queue.due();
+        expect(stillLive).toBe(searchId);
+        yield* queue.deliver(usersId!);
+        expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
+        expect(
+          seen
+            .filter(({ serviceName }) => serviceName === users.serviceName)
+            .flatMap(({ inputs }) => inputs),
+        ).toMatchObject([
+          { _tag: 'Initial', sourceIndex: 5, previousEndCommandId: null },
+          {
+            _tag: 'End',
+            sourceIndex: 7,
+            startCommandId: 'cmd_users_Initial_5',
+          },
+        ]);
+        expect(db.select().from(pendingChanges).all()).toMatchObject([
+          { sourceIndex: 9 },
+        ]);
+        expect(yield* queue.deliver(searchId!)).toBe(9);
+        expect(seen.at(-1)).toMatchObject({
+          serviceName: 'search',
+          inputs: [{ _tag: 'Delta', sourceIndex: 9, previousSourceIndex: 3 }],
+        });
+        expect(db.select().from(pendingChanges).all()).toEqual([]);
+        expect(queue.due()).toEqual([]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
   );
 
   it.effect(
@@ -529,7 +642,9 @@ describe('Whole Actor selection delivery', () => {
         ).toEqual([[0], [0], [1, 3]]);
         const observed = batches.flat();
         expect(observed[1]).toEqual(observed[0]);
-        expect(observed[0]?.changes.upserted).toHaveLength(2);
+        const baseline = observed[0];
+        assert(baseline?._tag === 'Initial');
+        expect(baseline.changes.upserted).toHaveLength(2);
         expect(observed.slice(1)).toMatchObject([
           {
             _tag: 'Initial',
