@@ -15,6 +15,8 @@ import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import type { IAggregatePushResolution } from '../aggregateSession/AggregatePushResolutionSchema.ts';
+import type { IAggregateCheckpoint } from '../aggregateSession/AggregateResourceChangesSchema.ts';
 import { SessionIdentityClaimsSchema } from '../aggregateSession/sessionIdentityBindings.ts';
 import type {
   IAggregateExposedCommand,
@@ -258,25 +260,32 @@ export class AggregateNode {
     frame: ILiveAggregateRange,
   ) {
     const captured = await this.captureAttachment(attachment);
+    const live = confirmLiveRange(captured.base, frame);
     const changes =
-      confirmLiveRange(captured.base, frame) ??
+      live.changes ??
       (await stageConfirmedChanges(
         attachment,
         captured.base,
         captured.assertCurrent,
       ));
-    await this.installChanges(captured, changes);
+    await this.installChanges(captured, changes, live);
   }
 
   private async installChanges(
     captured: { nodeId: string; base: IConfirmedBase; assertCurrent(): void },
     changes: IConfirmedChanges,
+    live: {
+      liveRangeEndpoints?: readonly IAggregateCheckpoint[];
+      discardedResolutions?: readonly IAggregatePushResolution[];
+    } = {},
   ) {
     await this.gate.run(async () => {
       const batch = await this.gate.transaction(() =>
         installConfirmedChangesTx({
           ...captured,
           changes,
+          liveRangeEndpoints: live.liveRangeEndpoints ?? [],
+          discardedResolutions: live.discardedResolutions ?? [],
           storage: this.storage,
           needsSnapshot: this.needsSnapshot,
         }),

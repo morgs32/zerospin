@@ -187,6 +187,46 @@ it.each([
     fault: 'ALTER TABLE standaloneCommandOutcomes DROP COLUMN result',
   },
   {
+    name: 'a malformed stored execution outcome',
+    code: 'node-command-outcome-invalid',
+    configuration,
+    fault:
+      "UPDATE standaloneCommandOutcomes SET result = 'not JSON' WHERE aggregateIndex = 2",
+  },
+  {
+    name: 'an execution result the authored contract rejects',
+    code: 'node-command-outcome-invalid',
+    configuration,
+    fault:
+      "UPDATE standaloneCommandOutcomes SET result = '42' WHERE aggregateIndex = 2",
+  },
+  {
+    name: 'an execution failure that disagrees with its selected final',
+    code: 'node-command-outcome-invalid',
+    configuration,
+    fault: `
+      UPDATE standaloneCommandOutcomes
+      SET disposition = 'Failure', result = '{"_tag":"ZerospinError","code":"execution-refused","message":"Refused","status":null,"extra":null}'
+      WHERE aggregateIndex = 2;
+      UPDATE commands
+      SET failure = '{"_tag":"ZerospinError","code":"different-refusal","message":"Refused","status":null,"extra":null}'
+      WHERE aggregateIndex = 2;
+    `,
+  },
+  {
+    name: 'a selected final without a stored execution outcome',
+    code: 'node-command-outcome-invalid',
+    configuration,
+    fault: 'DELETE FROM standaloneCommandOutcomes WHERE aggregateIndex = 2',
+  },
+  {
+    name: 'stored execution outcomes linked to the wrong originals',
+    code: 'node-command-outcome-invalid',
+    configuration,
+    fault:
+      'UPDATE standaloneCommandOutcomes SET pushIndex = pushIndex + 10; UPDATE standaloneCommandOutcomes SET pushIndex = 13 - pushIndex',
+  },
+  {
     name: 'a missing replica index',
     code: 'native-session-storage-reset-required',
     configuration,

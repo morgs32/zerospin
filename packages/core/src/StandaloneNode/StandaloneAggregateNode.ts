@@ -11,6 +11,8 @@ import {
   sql,
 } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
+import * as Effect from 'effect/Effect';
+import { isEqual } from 'es-toolkit';
 
 import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import { AggregateNodeStorage } from '../AggregateNode/AggregateNodeStorage.ts';
@@ -39,6 +41,7 @@ import type { IHistoryRequest } from '../commandHistory/CommandHistorySchema.ts'
 import type { ICommandHistoryEntry } from '../commandHistory/types.ts';
 import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { decodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
+import { resolveContractResult } from '../contracts/resultCodec.ts';
 import { sameSessionIdentity } from '../identity/sameSessionIdentity.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
@@ -453,6 +456,11 @@ export class StandaloneAggregateNode {
       this.gate.transaction(async () => {
         const metadata = await readAggregateNodeMetadata(this.db, nodeTables);
         const rows = await this.db.select().from(nodeTables.commands);
+        const originals = new Map<
+          number,
+          ReturnType<typeof readAggregateNodeCommand>
+        >();
+        const finals = new Map<number, IAggregateExposedCommand>();
         for (const row of rows) {
           if (row.pushIndex !== null) {
             const original = readAggregateNodeCommand(
@@ -462,8 +470,50 @@ export class StandaloneAggregateNode {
               true,
             );
             await this.binding.validate(original);
+            originals.set(original.pushIndex, original);
           } else {
-            readAggregateFinalCommand(row, metadata.nodeId);
+            const final = readAggregateFinalCommand(row, metadata.nodeId);
+            finals.set(final.aggregateIndex, final);
+          }
+        }
+        const outcomes = await this.db.select().from(standaloneCommandOutcomes);
+        // Pending originals have no selected final. Every final and outcome
+        // must agree on the Aggregate position and belong to the same original.
+        if (outcomes.length !== finals.size) {
+          throw makeZerospinError('node-command-outcome-invalid');
+        }
+        for (const row of outcomes) {
+          const original = originals.get(row.pushIndex);
+          const final = finals.get(row.aggregateIndex);
+          if (!original || !final || final.id !== original.id) {
+            throw makeZerospinError('node-command-outcome-invalid');
+          }
+          try {
+            const outcome = decodeCommandOutcomeColumns(row);
+            if (
+              !outcome ||
+              !isEqual(
+                final.failure,
+                outcome._tag === 'Failure' ? outcome.failure : null,
+              )
+            ) {
+              throw makeZerospinError('node-command-outcome-invalid');
+            }
+            if (outcome._tag === 'Success') {
+              const contract =
+                this.execution.sessionDefinition.contracts[
+                  original.commandName
+                ];
+              Effect.runSync(
+                resolveContractResult(contract!, {
+                  commandName: original.commandName,
+                  contractVersion: original.contractVersion,
+                  result: outcome.success,
+                }),
+              );
+            }
+          } catch {
+            throw makeZerospinError('node-command-outcome-invalid');
           }
         }
       }),

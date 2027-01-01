@@ -2,6 +2,8 @@ import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import { isEqual } from 'es-toolkit';
 
+import type { IAggregatePushResolution } from '../aggregateSession/AggregatePushResolutionSchema.ts';
+import type { IAggregateCheckpoint } from '../aggregateSession/AggregateResourceChangesSchema.ts';
 import { encodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
 import { quoteSqliteIdentifier } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import { applyNodeResourceDeltaTx } from '../Node/applyNodeResourceDeltaTx.ts';
@@ -61,23 +63,78 @@ export async function readConfirmedBase(
   return { metadata, base: { checkpoint, view, outcomeIndex, needsSnapshot } };
 }
 
+async function readBoundOriginal(
+  storage: AggregateNodeStorage,
+  nodeId: string,
+  resolution: IAggregatePushResolution,
+) {
+  const {
+    pushIndex,
+    aggregateIndex: _position,
+    dispositionChainHash: _hash,
+    id,
+    outcome: _outcome,
+    identity,
+    ...addressed
+  } = resolution;
+  const [row] = await storage.db
+    .select()
+    .from(commands)
+    .where(eq(commands.pushIndex, pushIndex));
+  if (!row || row.failure !== null || (row.id !== null && row.id !== id)) {
+    throw makeZerospinError('node-outcome-conflict');
+  }
+  const { definition } = storage;
+  const original = readAggregateNodeCommand({ ...row, id }, nodeId, definition);
+  const {
+    claims,
+    stagingOutcome: _staged,
+    nodeIndex: _index,
+    pushIndex: _push,
+    id: _id,
+    ...expected
+  } = original;
+  if (!isEqual(addressed, expected) || !isEqual(identity, claims.identity)) {
+    throw makeZerospinError('node-outcome-conflict');
+  }
+  return { row, original };
+}
+
+function matchesRetainedResolution(
+  retained: ReturnType<typeof readAggregateSubmission>,
+  resolution: IAggregatePushResolution,
+) {
+  return (
+    retained.aggregateIndex === resolution.aggregateIndex &&
+    retained.dispositionChainHash === resolution.dispositionChainHash &&
+    isEqual(retained.outcome, resolution.outcome)
+  );
+}
+
 async function installOriginalOutcomes(
   storage: AggregateNodeStorage,
   nodeId: string,
   base: IConfirmedBase,
   changes: IConfirmedChanges,
+  liveRangeEndpoints: readonly IAggregateCheckpoint[],
 ) {
-  const { db, definition } = storage;
-  const { checkpoint, resolutions, coveredBounds } = changes;
-  // A covered range can omit a push whose retained outcome still pins an endpoint.
-  for (const bound of coveredBounds ?? []) {
+  const { db } = storage;
+  const { checkpoint, resolutions } = changes;
+  // Paging can replace the live delta, but corroborated endpoints still have to agree.
+  for (const endpoint of liveRangeEndpoints) {
+    if (
+      checkpoint.aggregateIndex === endpoint.aggregateIndex &&
+      checkpoint.dispositionChainHash !== endpoint.dispositionChainHash
+    ) {
+      throw makeZerospinError('node-execution-checkpoint-invalid');
+    }
     const [retained] = await db
       .select({ dispositionChainHash: commands.dispositionChainHash })
       .from(commands)
-      .where(eq(commands.aggregateIndex, bound.aggregateIndex));
+      .where(eq(commands.aggregateIndex, endpoint.aggregateIndex));
     if (
       retained &&
-      retained.dispositionChainHash !== bound.dispositionChainHash
+      retained.dispositionChainHash !== endpoint.dispositionChainHash
     ) {
       throw makeZerospinError('node-outcome-conflict');
     }
@@ -87,27 +144,18 @@ async function installOriginalOutcomes(
   let previous = 0;
   let previousPush = 0;
   for (const resolution of resolutions) {
-    const {
-      pushIndex,
-      aggregateIndex,
-      dispositionChainHash,
-      id,
-      outcome,
-      identity,
-      ...addressed
-    } = resolution;
-    const [row] = await db
-      .select()
-      .from(commands)
-      .where(eq(commands.pushIndex, pushIndex));
+    const { pushIndex, aggregateIndex, dispositionChainHash, id, outcome } =
+      resolution;
     if (
-      !row ||
-      row.failure !== null ||
-      (row.id && row.id !== id) ||
       (previousPush && pushIndex !== previousPush + 1) ||
       pushIndex > outcomeIndex + 1 ||
       aggregateIndex <= previous ||
       aggregateIndex > checkpoint.aggregateIndex ||
+      liveRangeEndpoints.some(
+        endpoint =>
+          endpoint.aggregateIndex === aggregateIndex &&
+          endpoint.dispositionChainHash !== dispositionChainHash,
+      ) ||
       (aggregateIndex === checkpoint.aggregateIndex &&
         dispositionChainHash !== checkpoint.dispositionChainHash) ||
       (aggregateIndex === base.checkpoint?.aggregateIndex &&
@@ -117,29 +165,14 @@ async function installOriginalOutcomes(
     }
     previous = aggregateIndex;
     previousPush = pushIndex;
-    const original = readAggregateNodeCommand(
-      { ...row, id },
+    const { row, original } = await readBoundOriginal(
+      storage,
       nodeId,
-      definition,
+      resolution,
     );
-    const {
-      claims,
-      stagingOutcome: _staged,
-      nodeIndex: _index,
-      pushIndex: _push,
-      id: _id,
-      ...expected
-    } = original;
-    if (!isEqual(addressed, expected) || !isEqual(identity, claims.identity)) {
-      throw makeZerospinError('node-outcome-conflict');
-    }
     const retained = readAggregateSubmission(storage, row, nodeId);
     if (pushIndex <= outcomeIndex) {
-      if (
-        retained.aggregateIndex !== aggregateIndex ||
-        retained.dispositionChainHash !== dispositionChainHash ||
-        !isEqual(retained.outcome, outcome)
-      ) {
+      if (!matchesRetainedResolution(retained, resolution)) {
         throw makeZerospinError('node-outcome-conflict');
       }
       continue;
@@ -194,11 +227,21 @@ export async function installConfirmedChangesTx(props: {
   nodeId: string;
   base: IConfirmedBase;
   changes: IConfirmedChanges;
+  liveRangeEndpoints: readonly IAggregateCheckpoint[];
+  discardedResolutions: readonly IAggregatePushResolution[];
   needsSnapshot: boolean;
   assertCurrent(): void;
 }) {
-  const { storage, nodeId, base, changes, needsSnapshot, assertCurrent } =
-    props;
+  const {
+    storage,
+    nodeId,
+    base,
+    changes,
+    liveRangeEndpoints,
+    discardedResolutions,
+    needsSnapshot,
+    assertCurrent,
+  } = props;
   const { db, readTableDefinitions, sessionDefinition, tables } = storage;
   assertCurrent();
   const current = await readConfirmedBase(storage, nodeId, needsSnapshot);
@@ -213,7 +256,20 @@ export async function installConfirmedChangesTx(props: {
     nodeId,
     base,
     changes,
+    liveRangeEndpoints,
   );
+  // Compare the discarded frame with durable and newly staged outcomes in this transaction.
+  for (const resolution of discardedResolutions) {
+    const { row } = await readBoundOriginal(storage, nodeId, resolution);
+    const retained = readAggregateSubmission(storage, row, nodeId);
+    if (
+      retained.outcome === null
+        ? resolution.aggregateIndex <= checkpoint.aggregateIndex
+        : !matchesRetainedResolution(retained, resolution)
+    ) {
+      throw makeZerospinError('node-outcome-conflict');
+    }
+  }
   if (!replace && !evidence.length && isEqual(base.checkpoint, checkpoint)) {
     return;
   }
