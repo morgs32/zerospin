@@ -649,6 +649,26 @@ it.each([1, 2] as const)(
         .toBe('recovery-required');
     }
 
+    const locks = [];
+    for (const peer of [first, second]) {
+      peer.socket.send(
+        JSON.stringify({
+          type: 'readResourceChanges',
+          request: { afterIndex: null },
+        }),
+      );
+      await expect.poll(() => peer.frames.at(-1)?.type).toBe('resourcePage');
+      const response = peer.frames.at(-1);
+      if (response?.type !== 'resourcePage' || !response.page.checkpoint) {
+        expect.fail(
+          'Expected the completed view for the attached Session lock',
+        );
+      }
+      expect(response.page.checkpoint).toEqual(genesis);
+      locks.push(response.page.view);
+    }
+    expect(locks[0]).not.toBe(locks[1]);
+
     const memberRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
       Effect.runSync(
         serviceActorVersionRepoNameUtils.makeName({
