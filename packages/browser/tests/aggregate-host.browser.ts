@@ -9,16 +9,19 @@ import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { assertWorkerArtifact } from '@zerospin/browser/Node/assertWorkerArtifact';
 import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOwner';
 import { makeNodeNamespaceLease } from '@zerospin/browser/Node/makeNodeNamespaceLease';
-import { openAggregateNodeExecution } from '@zerospin/browser/Node/nodeExecution';
 import { makeAggregateNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
 import { openWaSqliteNodeStorage } from '@zerospin/browser/Node/openWaSqliteNodeStorage';
 import { makeAggregateSharedWorkerName } from '@zerospin/browser/sharedWorkerNames';
 import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
 import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
 import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
-import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
+import { acceptAggregateOriginalTx } from '@zerospin/core/AggregateNode/acceptAggregateOriginalTx';
+import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
-import { aggregateNodeMetadata } from '@zerospin/core/AggregateNode/aggregateNodeTables';
+import {
+  aggregateNodeMetadata,
+  aggregateNodeTables,
+} from '@zerospin/core/AggregateNode/aggregateNodeTables';
 import { readAggregateNodeMetadata } from '@zerospin/core/AggregateNode/readAggregateNodeMetadata';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
@@ -31,6 +34,7 @@ import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
+import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { INodeStream, INodeSubscriber } from '@zerospin/core/Node/types';
 import { serviceCheckpointView } from '@zerospin/core/serviceSession/serviceCheckpointView';
@@ -48,6 +52,8 @@ import { sql } from 'drizzle-orm';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+
+import { seedAggregateNodeVersion25 } from '../../core/tests/fixtures/recovery/seedAggregateNodeVersion25.ts';
 
 export const counter = makeModel({
   definition: defineModel({ name: 'counter', abbreviation: 'cnt' }),
@@ -324,15 +330,7 @@ export async function prepare(
   );
   const lease = makeNodeNamespaceLease(namespace);
   await lease.ready;
-  const execution = await openAggregateNodeExecution(
-    { sessionDefinition: definition },
-    nodeDefinition,
-  ).catch(async error => {
-    await lease.close();
-    throw error;
-  });
   let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
-  let node: AggregateNode | undefined;
   let nodeId: string;
   try {
     if ((await indexedDB.databases()).some(db => db.name === namespace)) {
@@ -343,32 +341,29 @@ export async function prepare(
       sqliteWasmUrl,
       create: true,
     });
-    node = new AggregateNode(
-      storage.db,
-      nodeDefinition,
-      execution.view,
-      definition,
-    );
-    await node.initializeConnectedStorage(true);
-    await node.initializeBaseline({
-      aggregateIndex: 0,
-      dispositionChainHash: '0'.repeat(64),
-      resolvedThrough: 0,
-      resources: seedCounter
-        ? [
-            {
-              modelName: 'counter',
-              version: 1,
-              id: 'cnt_host',
-              amount: 0,
-              createdAt: new Date('2026-10-27T00:00:00.000Z'),
-              updatedAt: new Date('2026-10-27T00:00:00.000Z'),
-            },
-          ]
-        : [],
+    nodeId = await seedAggregateNodeVersion25({
+      db: storage.db,
+      definition: nodeDefinition,
+      session: definition,
+      baseline: {
+        aggregateIndex: 0,
+        dispositionChainHash: '0'.repeat(64),
+        resolvedThrough: 0,
+        resources: seedCounter
+          ? [
+              {
+                modelName: 'counter',
+                version: 1,
+                id: 'cnt_host',
+                amount: 0,
+                createdAt: new Date('2026-10-27T00:00:00.000Z'),
+                updatedAt: new Date('2026-10-27T00:00:00.000Z'),
+              },
+            ]
+          : [],
+      },
+      pushPaused,
     });
-    await node.setPushPaused(pushPaused);
-    nodeId = (await node.snapshot()).metadata.nodeId;
     await aggregateSessionDiscovery.remember(
       request,
       claims,
@@ -378,8 +373,6 @@ export async function prepare(
     );
   } finally {
     await closeNodeStorageOwner({
-      ...(node === undefined ? {} : { node }),
-      runtime: { dispose: execution.close },
       ...(storage === undefined ? {} : { storage }),
       namespace: lease,
     });
@@ -591,7 +584,6 @@ const HostRecoveryMessageSchema = Schema.Struct({
   type: Schema.String,
   view: Schema.optional(Schema.String),
   nodeId: Schema.optional(Schema.String),
-  aggregateIndex: Schema.optional(Schema.Number),
   serviceIndex: Schema.optional(Schema.Number),
   outcomeIndex: Schema.optional(Schema.Number),
   dispositionChainHash: Schema.optional(Schema.String),
@@ -1231,12 +1223,13 @@ export function installHostRecoveryTransport(props: {
           ),
           hasMore: resolutions.length > 64,
         };
-        if (!aggregate) {
+        {
           const missing = unobservedOutcomes.get(label);
           if (
             missing &&
             page.resolutions.some(row => row.id === missing.commandId)
           ) {
+            unobservedOutcomes.delete(label);
             record(url, {
               type: 'replayed-outcome',
               nodeId: missing.nodeId,
@@ -1295,61 +1288,9 @@ export function installHostRecoveryTransport(props: {
             label.includes('repair-deny-after-repair-') &&
             count === 1);
         this.lastResume = message;
-        if (aggregate) {
-          this.rejectResourcePage = reject;
-          response = [];
-        } else {
-          this.rejectResourcePage = reject;
-          response = { type: 'recovery-required', ...serviceHead() };
-        }
-        if (label.startsWith('plan283-production-incomplete-') && aggregate) {
-          const field = label.includes('-hash-')
-            ? 'dispositionChainHash'
-            : label.includes('-outcome-')
-              ? 'outcomeIndex'
-              : message.serviceIndex === undefined
-                ? 'aggregateIndex'
-                : 'serviceIndex';
-          response = {
-            type: 'replay-complete',
-            ...(message.serviceIndex === undefined
-              ? { aggregateIndex: 0 }
-              : { serviceIndex: 0 }),
-            dispositionChainHash: '0'.repeat(64),
-            outcomeIndex: 0,
-            [field]: field === 'dispositionChainHash' ? '1'.repeat(64) : 1,
-          };
-        }
-        const missing = unobservedOutcomes.get(label);
-        if (
-          missing &&
-          missing.nodeId === message.nodeId &&
-          message.outcomeIndex !== undefined &&
-          message.outcomeIndex < missing.pushIndex
-        ) {
-          const indexName =
-            message.serviceIndex === undefined
-              ? 'aggregateIndex'
-              : 'serviceIndex';
-          response = [
-            missing.frame,
-            {
-              type: 'replay-complete',
-              [indexName]: missing.index,
-              dispositionChainHash: missing.index
-                .toString(16)
-                .padStart(64, '0'),
-              outcomeIndex: missing.index,
-            },
-          ];
-          record(url, {
-            type: 'replayed-outcome',
-            nodeId: message.nodeId,
-            outcomeIndex: message.outcomeIndex,
-            pushIndex: missing.pushIndex,
-            commandId: missing.commandId,
-          });
-        }
+        this.rejectResourcePage = reject;
+        if (aggregate) return;
+        response = { type: 'recovery-required', ...serviceHead() };
       } else {
         if (message.command !== undefined) {
           record(url, {
@@ -1540,13 +1481,6 @@ export function installHostRecoveryTransport(props: {
             frame.type === 'commands' ? liveFrame : frame,
           );
         }
-      }
-      if (aggregate && message.type === 'resume') {
-        const responses = Array.isArray(response) ? response : [response];
-        response = responses.filter(
-          frame =>
-            frame.type !== 'replay-complete' && frame.type !== 'commands',
-        );
       }
       emit(response);
     }
@@ -1813,6 +1747,7 @@ export function counterDeliveryFields(
 export function installAggregateRecoveryBackend(
   finalize: boolean | 'conflict' = false,
   seedCounter = true,
+  { submissions = false } = {},
 ) {
   const history = makeHostHistory();
   let firstSnapshot = true;
@@ -2034,16 +1969,6 @@ export function installAggregateRecoveryBackend(
           url.pathname.startsWith('/__zerospin-test__/plan283-dev-reset-'),
       ),
     reply(message) {
-      if (message.type === 'resume') {
-        return {
-          type: 'replay-complete',
-          aggregateIndex: finalize ? (message.aggregateIndex ?? 0) : 0,
-          dispositionChainHash: finalize
-            ? message.dispositionChainHash
-            : '0'.repeat(64),
-          outcomeIndex: finalize ? (message.outcomeIndex ?? 0) : 0,
-        };
-      }
       const command = message.command;
       if (command === undefined) {
         throw new Error('Fixture push omitted its command');
@@ -2057,11 +1982,25 @@ export function installAggregateRecoveryBackend(
         };
       }
       const { id, index } = assignment;
+      const finalization =
+        submissions && command.pushIndex === 2 ? 'conflict' : finalize;
+      const amount =
+        submissions && command.pushIndex > 2
+          ? command.pushIndex - 1
+          : command.pushIndex;
+      const delivery = counterDeliveryFields(finalization, 'cnt_host', amount);
+      const finalizedAt = '2026-10-27T01:00:00.000Z';
       const final = {
         id,
         aggregateIndex: index,
         dispositionChainHash: index.toString(16).padStart(64, '0'),
-        ...counterDeliveryFields(finalize, 'cnt_host', command.pushIndex),
+        ...delivery,
+        ...(submissions && {
+          commandName: 'increment',
+          outcome: delivery.failure
+            ? { _tag: 'Failure', failure: delivery.failure, finalizedAt }
+            : { _tag: 'Success', success: amount, finalizedAt },
+        }),
       };
       return [
         {
@@ -2114,27 +2053,29 @@ export async function prepareAggregateRecovery(
     prepared.claims,
     prepared.aggregateId,
   );
-  const execution = await openAggregateNodeExecution(
-    { sessionDefinition: definition },
-    nodeDefinition,
-  );
   let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
-  let node: AggregateNode | undefined;
   try {
     storage = await openWaSqliteNodeStorage({
       namespace: prepared.namespace,
       sqliteWasmUrl,
       create: false,
     });
-    node = new AggregateNode(
-      storage.db,
-      nodeDefinition,
-      execution.view,
-      definition,
-    );
-    await node.initializeConnectedStorage(false);
-    await node.setPushPaused(false);
-    await node.accept(input(prepared));
+    const { db } = storage;
+    const gate = makeNodeSqlGate(db, error => {
+      throw error;
+    });
+    await gate.transaction(async () => {
+      await db.update(aggregateNodeMetadata).set({ pushPaused: false });
+      const command = input(prepared);
+      await acceptAggregateOriginalTx({
+        db,
+        nodeTables: aggregateNodeTables,
+        command,
+        definition: nodeDefinition,
+        release: definition.contracts.increment,
+        blockedWork: () => false,
+      });
+    });
     if (mode === 'reset' || mode === 'unreadable' || mode === 'fallback') {
       makeStagedCommandJournal({
         prefix: 'aggregate',
@@ -2167,8 +2108,6 @@ export async function prepareAggregateRecovery(
     }
   } finally {
     await closeNodeStorageOwner({
-      ...(node === undefined ? {} : { node }),
-      runtime: { dispose: execution.close },
       ...(storage === undefined ? {} : { storage }),
       namespace: lease,
     });

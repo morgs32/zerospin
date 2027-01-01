@@ -1398,6 +1398,7 @@ export async function openAggregateCounter(
   apiUrl: string,
   userId: string,
   offline: boolean,
+  { submissions = false } = {},
 ) {
   const { revision } = await selectConnectedUser(userId);
   const aggregateId = 'red';
@@ -1419,14 +1420,28 @@ export async function openAggregateCounter(
               }),
             }),
         },
-    sharedWorkerUrl: bundledWorker.default,
+    sharedWorkerUrl:
+      bundledWorker.default + (submissions ? '?finalize&submissions' : ''),
     layer: Layer.merge(
       Layer.succeed(ZerospinApiUrl, apiUrl),
       Layer.succeed(PublishableKey, Redacted.make('pub_host')),
     ),
   });
   await session.initialize();
-  return { session };
+  return {
+    session,
+    stage: stageAggregateSessionCommand,
+    waitForOutcome: (outcomeIndex: number) =>
+      waitForReplica(
+        session,
+        () => session.store.getState().nodeState?.outcomeIndex === outcomeIndex,
+      ),
+    waitForRetention: (pushIndex: number) =>
+      waitForReplica(
+        session,
+        () => session.store.getState().nodeState?.pushIndex === pushIndex,
+      ),
+  };
 }
 
 export async function openAggregateMatrix(url: string) {

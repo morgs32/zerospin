@@ -2,8 +2,8 @@ import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import {
-  aggregateNodeCommands,
   aggregateNodeMetadata,
+  aggregateSubmissions,
 } from '@zerospin/core/AggregateNode/aggregateNodeTables';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
@@ -45,6 +45,7 @@ import { nodeDb, openReplica } from '../../nodeDb.ts';
 
 import { baselineResource, counterV1, models } from './counter.ts';
 import { LegacyServiceNode } from './LegacyServiceNode.ts';
+import { seedPagedAggregateNode } from './seedPagedAggregateNode.ts';
 
 export const first = { ...baselineResource, id: 'cnt_first' } as const;
 export const second = { ...baselineResource, id: 'cnt_second' } as const;
@@ -192,22 +193,21 @@ export const openAggregatePair = Effect.gen(function* () {
     definition,
   );
   yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
-  yield* Effect.promise(() => node.initialize());
-  yield* Effect.promise(() =>
-    node.initializeBaseline({ ...baseline, aggregateIndex: 0 }),
+  const attachment = yield* Effect.promise(() =>
+    seedPagedAggregateNode(node, baseline.resources),
   );
   const readNode = async () => ({
     commands: await db
       .select()
-      .from(aggregateNodeCommands)
-      .orderBy(aggregateNodeCommands.nodeIndex),
+      .from(aggregateSubmissions)
+      .orderBy(aggregateSubmissions.nodeIndex),
     metadata: await db.select().from(aggregateNodeMetadata),
     resources: await db
       .select()
       .from(counterV1.drizzleSchema)
       .orderBy(counterV1.drizzleSchema.id),
   });
-  return { node, definition, readNode, readProjection };
+  return { node, definition, attachment, readNode, readProjection };
 });
 
 export const openAggregateOrigin = Effect.gen(function* () {

@@ -953,6 +953,16 @@ it('recovers a committed add-and-remove batch after a lost socket wake', async (
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
   const rows: IEvaluatedServiceCommand[] = [];
   for (const serviceIndex of [1, 2]) {
+    await expect
+      .poll(() => chain.getEvaluatedCommand({ serviceIndex }), {
+        timeout: 8000,
+      })
+      .toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: { id: admittedIds[serviceIndex - 1], origin: 'session' },
+        },
+      });
     const { result } = await chain.getEvaluatedCommand({ serviceIndex });
     if (result._tag !== 'Success' || result.success?.origin !== 'session') {
       expect.fail('Expected the archived Session evaluation');

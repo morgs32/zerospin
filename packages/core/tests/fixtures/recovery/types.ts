@@ -2,20 +2,16 @@ import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
 import type { INodeStream } from '@zerospin/core/Node/types';
 
-import type { LegacyServiceNode } from './LegacyServiceNode.ts';
-
-type INode = AggregateNode | LegacyServiceNode;
-type IFinal = Parameters<INode['receiveCommand']>[number];
+type INode = AggregateNode | ServiceNode;
 
 /** The shared cases call each real Node with the inputs from its own table row. */
 export type IRecoveryNode = Pick<
   INode,
-  'db' | 'admitted' | 'status' | 'close' | 'initializeConnectedStorage'
+  'db' | 'admitted' | 'status' | 'close'
 > & {
   accept(command: INodeStream['command']): Promise<INodeRetention>;
   snapshot(options?: {
     pendingCommands?: readonly INodeStream['command'][];
     authoritative?: boolean;
   }): Promise<INodeStream['snapshot']>;
-  receiveCommand(...commands: IFinal[]): Promise<void>;
 };

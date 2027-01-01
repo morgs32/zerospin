@@ -44,6 +44,10 @@ export interface IConfirmedBase {
   view: string | null;
   outcomeIndex: number;
   needsSnapshot: boolean;
+  damagedCheckpoint?: {
+    aggregateIndex: number | null;
+    dispositionChainHash: string | null;
+  };
 }
 
 export interface IConfirmedChanges {

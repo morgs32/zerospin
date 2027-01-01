@@ -258,7 +258,9 @@ function ReadyOffers(props: ITeamOffers & { session: IInviteeSession }) {
       async readSubmissions(
         request: Parameters<NonNullable<IInviteeSession['readSubmissions']>>[0],
       ) {
-        const attachment = session.store.getState().initialized;
+        const { initialized, nodeState } = session.store.getState();
+        const client = initialized?.db.$client;
+        const nodeId = nodeState?.nodeId;
         const visible = new Set<string>(
           invitations.map(invitation => invitation.id),
         );
@@ -267,7 +269,13 @@ function ReadyOffers(props: ITeamOffers & { session: IInviteeSession }) {
         let page = request;
         while (visible.size > 0 || awaiting.size > 0) {
           const rows = (await session.readSubmissions?.(page)) ?? [];
-          if (session.store.getState().initialized !== attachment) return [];
+          const current = session.store.getState();
+          if (
+            current.initialized?.db.$client !== client ||
+            current.nodeState?.nodeId !== nodeId
+          ) {
+            return [];
+          }
           for (const row of rows) {
             const invitationId = invitationResponseId(row);
             if (invitationId === undefined) continue;
@@ -288,7 +296,8 @@ function ReadyOffers(props: ITeamOffers & { session: IInviteeSession }) {
         return matches;
       },
       subscribe: session.store.subscribe,
-      getAttachment: () => session.store.getState().initialized,
+      getClient: () => session.store.getState().initialized?.db.$client ?? null,
+      getNodeId: () => session.store.getState().nodeState?.nodeId ?? null,
     }),
     [invitations, pending, session],
   );

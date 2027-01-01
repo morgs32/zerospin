@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { installAggregateNodeView } from '@zerospin/core/aggregateSession/installAggregateNodeView';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
@@ -16,6 +17,7 @@ import { encodeError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Option from 'effect/Option';
+import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
 
 import { authorV1 } from './fixtures/recovery/authorV1.ts';
@@ -37,6 +39,7 @@ import {
 } from './fixtures/recovery/editWithDefectV1.ts';
 import { mailboxV1 } from './fixtures/recovery/mailboxV1.ts';
 import { openDraftReplica } from './fixtures/recovery/openDraftReplica.ts';
+import { fixtureView } from './fixtures/recovery/seedPagedAggregateNode.ts';
 
 const deletion = {
   upserted: [],
@@ -97,6 +100,7 @@ describe('Expected replay refusal preserves pending originals', () => {
       Effect.gen(function* () {
         const {
           node,
+          attachment,
           replica,
           installed,
           staging,
@@ -170,14 +174,20 @@ describe('Expected replay refusal preserves pending originals', () => {
           payload: { id: 'fld_bob', ownerId: 'bob' },
         });
         // The folder consumes a position but is private to the owner.
+        const genesis = {
+          aggregateIndex: 0,
+          dispositionChainHash: '0'.repeat(64),
+        };
+        const folder = {
+          aggregateIndex: 1,
+          dispositionChainHash: '1'.repeat(64),
+        };
+        const empty = { upserted: [], deleted: [] };
         yield* Effect.promise(() =>
-          node.receiveCommand({
-            id: 'cmd_folder',
-            commandName: 'createFolder',
-            aggregateIndex: 1,
-            failure: null,
-            dispositionChainHash: '1'.repeat(64),
-            delta: { upserted: [], deleted: [] },
+          node.receiveRange(attachment, {
+            range: { from: genesis, through: folder, delta: empty },
+            view: aggregateCheckpointView(fixtureView, folder),
+            resolutions: [],
           }),
         );
         const { stagingOutcome: _prediction, ...createInput } = created;
@@ -203,15 +213,33 @@ describe('Expected replay refusal preserves pending originals', () => {
         expect(drafts).toEqual([]);
 
         // 3 — The edit guard now refuses without consuming its position.
+        const through = {
+          aggregateIndex: 2,
+          dispositionChainHash: '2'.repeat(64),
+        };
+        const {
+          claims,
+          nodeIndex: _nodeIndex,
+          stagingOutcome: _staging,
+          ...originalCreate
+        } = staged[0]!;
         yield* Effect.promise(() =>
-          node.receiveCommand({
-            id: 'cmd_create',
-            aggregateIndex: 2,
-            pushIndex: retained.pushIndex,
-            commandName: 'createDraft',
-            failure,
-            dispositionChainHash: '2'.repeat(64),
-            delta: { upserted: [], deleted: [] },
+          node.receiveRange(attachment, {
+            range: { from: folder, through, delta: empty },
+            view: aggregateCheckpointView(fixtureView, through),
+            resolutions: [
+              {
+                ...originalCreate,
+                ...through,
+                id: 'cmd_create',
+                nodeId: retained.nodeId,
+                pushIndex: retained.pushIndex,
+                identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+                  claims.identity,
+                ),
+                outcome: { _tag: 'Failure', failure, finalizedAt: new Date(1) },
+              },
+            ],
           }),
         );
         const rejected = yield* Effect.promise(() =>
@@ -272,7 +300,7 @@ describe('Expected replay refusal preserves pending originals', () => {
               admittedThroughPushIndex: 1,
               dispositionChainHash: removeSecond.dispositionChainHash,
             },
-            nodeIndex: 5,
+            nodeIndex: initial.nodeIndex + 5,
             pushIndex: 4,
             outcomeIndex: 1,
             commandCoverage: originals.map(({ sessionIndex, commandName }) => ({
@@ -280,7 +308,7 @@ describe('Expected replay refusal preserves pending originals', () => {
               sessionIndex,
               commandName,
               nodeId: initial.metadata.nodeId,
-              nodeIndex: sessionIndex + 2,
+              nodeIndex: initial.nodeIndex + sessionIndex + 2,
               pushIndex: sessionIndex + 2,
               resolution: null,
             })),
@@ -292,7 +320,7 @@ describe('Expected replay refusal preserves pending originals', () => {
             ...row,
             inverseOperations: null,
             nodeId: initial.metadata.nodeId,
-            nodeIndex: row.sessionIndex + 2,
+            nodeIndex: initial.nodeIndex + row.sessionIndex + 2,
             pushIndex: row.sessionIndex + 2,
           })),
         );
@@ -304,8 +332,8 @@ describe('Expected replay refusal preserves pending originals', () => {
           delivery: {
             ...initial,
             ...delta,
-            afterNodeIndex: 5,
-            nodeIndex: 6,
+            afterNodeIndex: initial.nodeIndex + 5,
+            nodeIndex: initial.nodeIndex + 6,
             pushIndex: 4,
             outcomeIndex: 2,
             metadata: {
@@ -452,6 +480,8 @@ describe('Expected replay refusal preserves pending originals', () => {
           node,
           replica,
           incrementPair,
+          attachment,
+          initial,
           installed,
           readReplica,
           readNode,
@@ -488,15 +518,27 @@ describe('Expected replay refusal preserves pending originals', () => {
         ]);
 
         // 2 — The second update refuses after the first write in each savepoint.
+        const deleted = {
+          aggregateIndex: 1,
+          dispositionChainHash: removeSecond.dispositionChainHash,
+        };
         yield* Effect.promise(() =>
-          node.receiveCommand({ ...removeSecond, aggregateIndex: 1 }),
+          node.receiveRange(attachment, {
+            range: {
+              from: { aggregateIndex: 0, dispositionChainHash: '0'.repeat(64) },
+              through: deleted,
+              delta: removeSecond.delta,
+            },
+            view: aggregateCheckpointView(fixtureView, deleted),
+            resolutions: [],
+          }),
         );
         const before = yield* Effect.promise(readNode);
         const refused = yield* Effect.promise(() =>
           node.snapshot({ pendingCommands }),
         );
         expect(refused).toMatchObject({
-          nodeIndex: 2,
+          nodeIndex: nodeIndex + 1,
           pushIndex: 1,
           outcomeIndex: 0,
           state,
@@ -514,7 +556,7 @@ describe('Expected replay refusal preserves pending originals', () => {
           delivery: {
             ...refused,
             ...delta,
-            afterNodeIndex: 0,
+            afterNodeIndex: initial.nodeIndex,
             delta: deletion,
           },
         });
@@ -534,14 +576,26 @@ describe('Expected replay refusal preserves pending originals', () => {
         expect(yield* Effect.promise(readNode)).toEqual(before);
 
         // 3 — The Node replays A on 10. The Session replays only B on 11.
+        const restored = {
+          aggregateIndex: 2,
+          dispositionChainHash: restoreSecond.dispositionChainHash,
+        };
         yield* Effect.promise(() =>
-          node.receiveCommand({ ...restoreSecond, aggregateIndex: 2 }),
+          node.receiveRange(attachment, {
+            range: {
+              from: deleted,
+              through: restored,
+              delta: restoreSecond.delta,
+            },
+            view: aggregateCheckpointView(fixtureView, restored),
+            resolutions: [],
+          }),
         );
         const resumed = yield* Effect.promise(() =>
           node.snapshot({ pendingCommands }),
         );
         expect(resumed).toMatchObject({
-          nodeIndex: 3,
+          nodeIndex: nodeIndex + 2,
           pushIndex: 1,
           outcomeIndex: 0,
           state,
@@ -557,7 +611,7 @@ describe('Expected replay refusal preserves pending originals', () => {
           delivery: {
             ...resumed,
             ...delta,
-            afterNodeIndex: 2,
+            afterNodeIndex: refused.nodeIndex,
             delta: { upserted: resumed.resources, deleted: [] },
             commandCoverage: [],
           },
@@ -566,7 +620,7 @@ describe('Expected replay refusal preserves pending originals', () => {
         const visible = readReplica();
         expect(visible.metadata).toMatchObject([
           {
-            afterNodeIndex: 3,
+            afterNodeIndex: resumed.nodeIndex,
             aggregateIndex: 2,
             dispositionChainHash: restoreSecond.dispositionChainHash,
           },
@@ -585,7 +639,7 @@ describe('Expected replay refusal preserves pending originals', () => {
         expect(row.updatedAt).toEqual(decoded.stagingOutcome.completedAt);
 
         const durable = yield* Effect.promise(readNode);
-        expect(durable.commands).toHaveLength(3);
+        expect(durable.commands).toHaveLength(1);
         expect(
           durable.commands.filter(row => row.sessionIndex === a.sessionIndex),
         ).toEqual([before.commands[0]]);
@@ -598,7 +652,7 @@ describe('Expected replay refusal preserves pending originals', () => {
           sessionId,
           sessionIndex: 2,
           nodeId,
-          nodeIndex: 4,
+          nodeIndex: nodeIndex + 3,
           pushIndex: 2,
         });
         const covered = yield* Effect.promise(() =>
@@ -610,17 +664,22 @@ describe('Expected replay refusal preserves pending originals', () => {
           delivery: {
             ...covered,
             ...delta,
-            afterNodeIndex: 3,
+            afterNodeIndex: resumed.nodeIndex,
             delta: { upserted: covered.resources, deleted: [] },
           },
         });
         expect(readReplica()).toMatchObject({
           commands: [
             local.commands[0],
-            { ...local.commands[1], nodeId, nodeIndex: 4, pushIndex: 2 },
+            {
+              ...local.commands[1],
+              nodeId,
+              nodeIndex: retainedB.nodeIndex,
+              pushIndex: 2,
+            },
           ],
           resources: visible.resources,
-          metadata: [{ afterNodeIndex: 4 }],
+          metadata: [{ afterNodeIndex: retainedB.nodeIndex }],
         });
       }).pipe(withIds),
   );
@@ -919,7 +978,11 @@ describe('Replay integrity', () => {
             ...replica.definition,
             contracts: { [key]: otherAggregate },
           },
-          delivery: { ...initial, nodeIndex: 1, resources: [first] },
+          delivery: {
+            ...initial,
+            nodeIndex: initial.nodeIndex + 1,
+            resources: [first],
+          },
         }).pipe(Effect.exit);
         expect(Exit.findErrorOption(refused)).toMatchObject({
           value: { code: 'pending-command-contract-missing' },
