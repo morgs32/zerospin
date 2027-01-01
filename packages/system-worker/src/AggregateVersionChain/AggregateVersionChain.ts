@@ -74,6 +74,7 @@ import { readArchiveEnd } from './readArchiveEnd.js';
 import { readBranchHistoryPage } from './readBranchHistoryPage.js';
 import {
   readPushResolutions,
+  readSnapshotPushProgress,
   type IPushResolutionPage,
 } from './readPushResolutions.js';
 import type { PushResolutionRequest } from './resolveAggregatePushes.js';
@@ -630,6 +631,19 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       }).pipe(this.#append.withPermits(1), effect =>
         makeWorkerRpcEnvelope(effect),
       ),
+    );
+  }
+
+  async readSnapshotPushProgress(
+    request: Omit<typeof PushResolutionRequest.Type, 'afterPushIndex'>,
+  ): Promise<IRpcEnvelope<number, IZerospinErrorJson>> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      readSnapshotPushProgress({
+        key: this.key,
+        db: this.db,
+        activate: this.activate,
+        request,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

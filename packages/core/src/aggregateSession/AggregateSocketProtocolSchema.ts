@@ -10,6 +10,13 @@ import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.t
 import { NodePushAdmissionSchema } from '../Node/NodePushAdmissionSchema.ts';
 
 import { AggregateExposedCommandSchema } from './AggregateActorCommandSchema/AggregateActorCommandSchema.ts';
+import { AggregatePushResolutionSchema } from './AggregatePushResolutionSchema.ts';
+import {
+  AggregateCheckpointSchema,
+  AggregateResourcePageSchema,
+  AggregateResourceRangeSchema,
+  AggregateResourceRequestSchema,
+} from './AggregateResourceChangesSchema.ts';
 
 const nonNegativeIndex = Schema.Number.check(
   Schema.isInt(),
@@ -23,9 +30,7 @@ const dispositionChainHash = Schema.String.check(
   Schema.isPattern(/^[a-f0-9]{64}$/u),
 );
 
-/** Both aggregate socket implementations use this exact client wire contract. */
-export const AggregateSocketClientMessageSchema = Schema.Union([
-  ...HistorySubscriptionSchema.members,
+const AggregateNodeSocketInput = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('resume'),
     nodeId: Schema.NonEmptyString,
@@ -37,6 +42,30 @@ export const AggregateSocketClientMessageSchema = Schema.Union([
     type: Schema.Literal('pushAggregateCommand'),
     command: AggregateNodePushSchema,
   }),
+]);
+
+export const AggregateRepoSocketClientMessageSchema = Schema.Union([
+  ...AggregateNodeSocketInput.members,
+  Schema.Struct({
+    type: Schema.Literal('readResourceChanges'),
+    request: AggregateResourceRequestSchema,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('readPushResolutions'),
+    afterPushIndex: nonNegativeIndex,
+    through: nonNegativeIndex,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('follow'),
+    checkpoint: AggregateCheckpointSchema,
+    view: dispositionChainHash,
+    outcomeIndex: nonNegativeIndex,
+  }),
+]);
+
+export const AggregateLegacySocketClientMessageSchema = Schema.Union([
+  ...AggregateNodeSocketInput.members,
+  ...HistorySubscriptionSchema.members,
 ]);
 
 /** Public execution progress and the private outcome prefix remain independent. */
@@ -87,7 +116,33 @@ export const AggregateSocketServerMessageSchema = Schema.Union([
       'server-failure',
     ]),
   }),
+  Schema.Struct({
+    type: Schema.Literal('resourcePage'),
+    page: AggregateResourcePageSchema,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('pushResolutions'),
+    resolutions: Schema.Array(AggregatePushResolutionSchema),
+    through: nonNegativeIndex,
+    hasMore: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('livePatch'),
+    ...AggregateResourceRangeSchema.fields,
+    resolutions: Schema.Array(AggregatePushResolutionSchema),
+  }).check(
+    Schema.makeFilter(
+      range => range.through.aggregateIndex > range.from.aggregateIndex,
+    ),
+  ),
+  Schema.Struct({ type: Schema.Literal('recovery-required') }),
+  Schema.Struct({ type: Schema.Literal('following') }),
   ...ActorSocketReadinessSchema.members,
+]);
+
+export const AggregateSocketClientMessageSchema = Schema.Union([
+  ...AggregateRepoSocketClientMessageSchema.members,
+  ...HistorySubscriptionSchema.members,
 ]);
 
 export type IAggregateSocketClientMessage =

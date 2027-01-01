@@ -1,3 +1,4 @@
+import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { decodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
@@ -74,7 +75,6 @@ import { prepareAggregateExternalOperation } from '../../src/externalOperations/
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
-import { observeSessionCommands } from '../observeSessionCommands.ts';
 import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
 import { accountV2 } from './accountV2.ts';
@@ -1750,30 +1750,86 @@ async function observeBooker(
     modelNames: ['reservation'],
     contracts,
   });
-  return observeSessionCommands(
-    await Effect.runPromise(
-      forwardSessionSocket({
-        request: new Request('https://actor/ws-aggregate-session-commands', {
-          headers: { Upgrade: 'websocket' },
-        }),
-        systemId: key.systemId,
-        admission: {
-          kind: 'aggregateActor',
-          aggregateName: key.aggregateName,
-          aggregateId: key.aggregateId,
-          aggregateVersion,
-          nodeId: null,
-          claims,
-          aggregateSessionLock: lock,
-        },
+  const response = await Effect.runPromise(
+    forwardSessionSocket({
+      request: new Request('https://actor/ws-aggregate-session-commands', {
+        headers: { Upgrade: 'websocket' },
       }),
-    ),
-    {
-      nodeId,
-      aggregateIndex: 0,
-      dispositionChainHash: genesisDispositionChainHash(),
-    },
+      systemId: key.systemId,
+      admission: {
+        kind: 'aggregateActor',
+        aggregateName: key.aggregateName,
+        aggregateId: key.aggregateId,
+        aggregateVersion,
+        nodeId,
+        claims,
+        aggregateSessionLock: lock,
+      },
+    }),
   );
+  const socket = response.webSocket;
+  if (!socket) expect.fail('Expected Aggregate Session upgrade');
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(AggregateSocketServerMessageSchema),
+    { onExcessProperty: 'error' },
+  );
+  const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
+  socket.addEventListener('message', event => {
+    frames.push(decode(event.data));
+  });
+  socket.accept();
+  try {
+    await vi.waitUntil(
+      () => frames.some(frame => frame.type === 'ready'),
+      8000,
+    );
+    socket.send(
+      JSON.stringify({
+        type: 'resume',
+        nodeId,
+        aggregateIndex: 0,
+        dispositionChainHash: genesisDispositionChainHash(),
+        outcomeIndex: 0,
+      }),
+    );
+    socket.send(
+      JSON.stringify({
+        type: 'readResourceChanges',
+        request: { afterIndex: null },
+      }),
+    );
+    const { page } = await vi.waitUntil(
+      () => frames.find(frame => frame.type === 'resourcePage'),
+      8000,
+    );
+    assert(page.checkpoint && page.view);
+    socket.send(
+      JSON.stringify({
+        type: 'follow',
+        checkpoint: page.checkpoint,
+        view: page.view,
+        outcomeIndex: 0,
+      }),
+    );
+    await vi.waitUntil(
+      () => frames.some(frame => frame.type === 'following'),
+      8000,
+    );
+  } catch (error) {
+    socket.close(1000);
+    throw error;
+  }
+  return {
+    get patches() {
+      return frames.filter(frame => frame.type === 'livePatch');
+    },
+    get resolutions() {
+      return frames.flatMap(frame =>
+        frame.type === 'livePatch' ? frame.resolutions : [],
+      );
+    },
+    [Symbol.dispose]: () => socket.close(1000),
+  };
 }
 const { origin: _origin, ...bookerInput } = booker;
 const reserveInput = {
@@ -2039,22 +2095,21 @@ testAccountV2(
       success: { outcome: { _tag: 'Success' } },
     });
     for (const session of [first, second]) {
-      await expect.poll(() => session.commands.length).toBe(3);
+      await expect
+        .poll(() => session.patches.at(-1)?.through.aggregateIndex)
+        .toBe(3);
     }
     expect(
-      losingSession.commands.filter(row => row.id === loser.id),
+      losingSession.resolutions.filter(row => row.id === loser.id),
     ).toMatchObject([
       {
         pushIndex: 1,
-        failure: conflict,
-        delta: { upserted: [], deleted: [] },
+        outcome: { _tag: 'Failure', failure: conflict },
       },
     ]);
-    expect(winningSession.commands[1]).toMatchObject({
-      id: loser.id,
-      failure: null,
-    });
-    expect(winningSession.commands[1]).not.toHaveProperty('pushIndex');
+    expect(winningSession.resolutions.some(row => row.id === loser.id)).toBe(
+      false,
+    );
   },
   20_000,
 );
@@ -2118,18 +2173,16 @@ testAccountV2(
       _tag: 'Success',
       success: original,
     });
-    await expect.poll(() => receiving.commands.length).toBe(2);
-    await expect.poll(() => origin.commands.length).toBe(2);
-    expect(origin.commands).toMatchObject([
-      { pushIndex: 1, failure: null },
-      { id: original.id, pushIndex: 2, failure: null },
+    for (const session of [origin, receiving]) {
+      await expect
+        .poll(() => session.patches.at(-1)?.through.aggregateIndex)
+        .toBe(2);
+    }
+    expect(origin.resolutions).toMatchObject([
+      { pushIndex: 1, outcome: { _tag: 'Success' } },
+      { id: original.id, pushIndex: 2, outcome: { _tag: 'Success' } },
     ]);
-    expect(receiving.commands.map(row => [row.pushIndex, row.failure])).toEqual(
-      [
-        [undefined, null],
-        [undefined, null],
-      ],
-    );
+    expect(receiving.resolutions).toEqual([]);
   },
   20_000,
 );

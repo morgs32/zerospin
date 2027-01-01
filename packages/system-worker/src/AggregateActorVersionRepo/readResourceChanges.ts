@@ -36,15 +36,11 @@ import { SessionAdmissionSchema } from '../SystemRepo/sessionWebSocketTickets/Se
 const { materializationHead, resourceChangeIndex, actorEnrollment } =
   aggregateProjectionDbConfig.schema;
 
-/** Decode and bind the entire request before activation or release registration. */
-export const authorizeResourceRead = Effect.fn(
-  'AggregateActorVersionRepo.authorizeResourceRead',
-)(function* (props: {
-  key: IAggregateActorVersionKey;
-  admission: unknown;
-  request: unknown;
-}) {
-  const { key, admission: input, request: requested } = props;
+/** Bind trusted admission to this exact Actor Repo and Session declaration. */
+export const resolveResourceAdmission = Effect.fn(
+  'AggregateActorVersionRepo.resolveResourceAdmission',
+)(function* (props: { key: IAggregateActorVersionKey; admission: unknown }) {
+  const { key, admission: input } = props;
   const admission = yield* Schema.decodeUnknownEffect(SessionAdmissionSchema)(
     input,
     { onExcessProperty: 'error' },
@@ -68,9 +64,28 @@ export const authorizeResourceRead = Effect.fn(
     return yield* makeZerospinError('projection-state-identity-mismatch');
   }
   const models = yield* resolveAggregateSessionModels(admission);
-  const view = sha256(
+  return { admission, models, view: aggregateResourceView(key, admission) };
+});
+
+export function aggregateResourceView(
+  key: IAggregateActorVersionKey,
+  admission: typeof SessionAdmissionSchema.Type & { kind: 'aggregateActor' },
+) {
+  return sha256(
     canonicalSessionIdentity([key, admission.aggregateSessionLock]),
   );
+}
+
+/** Decode and bind the entire request before activation. */
+export const authorizeResourceRead = Effect.fn(
+  'AggregateActorVersionRepo.authorizeResourceRead',
+)(function* (props: {
+  key: IAggregateActorVersionKey;
+  admission: unknown;
+  request: unknown;
+}) {
+  const { key, request: requested } = props;
+  const { admission, models, view } = yield* resolveResourceAdmission(props);
   const request = yield* Schema.decodeUnknownEffect(
     AggregateResourceRequestSchema,
   )(requested, { onExcessProperty: 'error' }).pipe(

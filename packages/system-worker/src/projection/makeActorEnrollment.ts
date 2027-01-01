@@ -107,7 +107,7 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
     IEnrollmentError,
     R
   >;
-  actorChain: Effect.Effect<
+  actorChain?: Effect.Effect<
     {
       initializeCheckpoint(input: {
         sourceKey: KEY;
@@ -122,7 +122,7 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
     IEnrollmentError,
     R
   >;
-  versionChain: Effect.Effect<
+  versionChain?: Effect.Effect<
     {
       enrollActorFromImportedCheckpoint(
         props: IEnrollingActor & { checkpoint: IResourceBranchCheckpoint },
@@ -235,20 +235,24 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
     if (checkpoint === null) return;
 
     // 2 — Use the same inclusive position even if more commands have since arrived.
-    const history = yield* props.actorChain;
-    yield* Effect.promise(() =>
-      history.initializeCheckpoint({ sourceKey: props.actor, checkpoint }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-    const source = yield* props.versionChain;
-    const { actorName, actorVersion, identity } = props.actor;
-    yield* Effect.promise(() =>
-      source.enrollActorFromImportedCheckpoint({
-        actorName,
-        actorVersion,
-        identity,
-        checkpoint,
-      }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (props.actorChain) {
+      const history = yield* props.actorChain;
+      yield* Effect.promise(() =>
+        history.initializeCheckpoint({ sourceKey: props.actor, checkpoint }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+    }
+    if (props.versionChain) {
+      const source = yield* props.versionChain;
+      const { actorName, actorVersion, identity } = props.actor;
+      yield* Effect.promise(() =>
+        source.enrollActorFromImportedCheckpoint({
+          actorName,
+          actorVersion,
+          identity,
+          checkpoint,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+    }
 
     // 3 — The separate notified flag keeps a lost notification retryable.
     db.update(actorEnrollment).set({ ready: true }).run();
@@ -269,15 +273,17 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
       );
       const status = initializationStatus(db);
       if (status.status === 'initializing') return;
-      const history = yield* props.actorChain;
-      yield* Effect.promise(() =>
-        status.status === 'failed'
-          ? history.notifyInitializationFailed({
-              sourceKey: props.actor,
-              code: status.code,
-            })
-          : history.notifyReady({ sourceKey: props.actor }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
+      if (props.actorChain) {
+        const history = yield* props.actorChain;
+        yield* Effect.promise(() =>
+          status.status === 'failed'
+            ? history.notifyInitializationFailed({
+                sourceKey: props.actor,
+                code: status.code,
+              })
+            : history.notifyReady({ sourceKey: props.actor }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }
       db.update(actorEnrollment).set({ notified: true }).run();
     }),
     () => progress()?.notified === false,

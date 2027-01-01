@@ -227,20 +227,18 @@ the selected models and grants. It cannot prove continuing membership.
    reach at least that materialized index. A lagging projection reports
    `actor-initializing`. For a protected snapshot with a `nodeId`,
    `AggregateChain.registerNode` checks current access and binds that Node
-   to the Aggregate release, Actor, session and verified claims. Resume
-   verifies the same binding before reading history.
-3. `AggregateActorChain.initializeCheckpoint` records the first imported
-   position and `dispositionChainHash`. This checkpoint is the earliest
-   replay position on every device for this user, Actor and Aggregate
-   release. A later snapshot on another device cannot move it.
-4. `SystemRepo` checks the user again when spending the WebSocket ticket.
-   `AggregateActorChain` and `ServiceActorChain` check the addressed
-   release before each replay page, before switching to live delivery
-   and once per nonempty live batch. Each [snapshot, catch-up page or live batch](/handbook/selected-views)
-   is fixed before its release check. A delayed result applies only to
-   the same socket, attachment, lock and delivery cursors. Closing the last
-   history reader during the check invalidates that batch. A subsequent
-   flush can still deliver selected changes on the open Session.
+   to the Aggregate release, Actor, Session and verified identity.
+3. `SystemRepo` checks the user again when spending the WebSocket ticket.
+   `AggregateReleaseWorker` forwards the upgrade to the addressed
+   `AggregateActorVersionRepo`. The Repo verifies the stored Node binding
+   and Session lock. Before sending a recovery page or live patch, it
+   checks the current release and access again, then confirms the same
+   attachment and progress. Each connected Node resumes from its own
+   installed checkpoint.
+4. `ServiceActorChain` checks the addressed release before each replay
+   page, before switching to live delivery and once per nonempty live
+   batch. A delayed result applies only to the same socket, attachment,
+   lock and delivery cursors.
 
 ### Handle revocation and outages
 
