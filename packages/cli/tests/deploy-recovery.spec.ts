@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { layer } from '@effect/vitest';
+import { it, layer } from '@effect/vitest';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
