@@ -1,3 +1,4 @@
+import { validateScheduledActorAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   adaptActorFacts,
@@ -106,6 +107,10 @@ export const prepareAggregateReplayInput = Effect.fn(
         return yield* makeZerospinError('actor-version-unsupported');
       }
       yield* decodeScheduledActorIdentity(actor, command.schedule);
+      yield* validateScheduledActorAccess(
+        actor.accessSchema,
+        command.actorAccess,
+      );
     }
     // The stable AggregateChain already validated the Agent grant at admission.
     const contract =

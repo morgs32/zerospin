@@ -1,3 +1,4 @@
+import { validateScheduledActorAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   DownFactsSchema,
   prepareDownFacts,
@@ -82,6 +83,10 @@ export function prepareServiceReplaySource(
         return yield* makeZerospinError('actor-version-unsupported');
       }
       yield* decodeScheduledActorIdentity(actor, command.schedule);
+      yield* validateScheduledActorAccess(
+        actor.accessSchema,
+        command.actorAccess,
+      );
       scheduledContract = actor.scheduledContracts?.[command.commandName];
       if (!scheduledContract) {
         return yield* makeZerospinError('service-command-actor-forbidden');
