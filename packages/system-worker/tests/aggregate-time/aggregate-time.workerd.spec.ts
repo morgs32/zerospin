@@ -74,6 +74,7 @@ declare global {
         selectAggregateTimeSpec(spec: ISystemSpec): Promise<void>;
       };
       AGGREGATE_TIME_V1_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
+      AGGREGATE_TIME_V7_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
       AGGREGATE_TIME_RESTORE_REPO: Env['AGGREGATE_VERSION_REPO'];
       AGGREGATE_TIME_CHAIN: DurableObjectNamespace<IAggregateTimeFixtureChain>;
     }
@@ -1147,9 +1148,9 @@ testV2.each([{ caughtUpThrough: 1 }, { dispositionChainHash: 'f'.repeat(64) }])(
 );
 
 testV2(
-  'publishes an inherited Aggregate checkpoint once and serves it to both fanouts after eviction',
+  'publishes the inclusive Aggregate checkpoint at 500 and reads both history branches after eviction',
   async () => {
-    await acceptAccountReleases(1, 2);
+    await acceptAccountReleases(1, 2, 7);
     const aggregateId = 'acc_inherit';
     const predecessor = env.AGGREGATE_TIME_V1_HISTORY.getByName(
       Effect.runSync(
@@ -1158,34 +1159,49 @@ testV2(
     );
     const child = localV2History(aggregateId);
     expect((await child.awaitStartup()).result._tag).toBe('Success');
-    const id = 'cmd_inherit';
-    const outcome = {
-      _tag: 'Success' as const,
-      success: 1,
-      finalizedAt: new Date(1234),
+    const branchIndex = 500;
+    let dispositionChainHash = genesisDispositionChainHash();
+    const predecessorCommands = Array.from(
+      { length: branchIndex + 1 },
+      (_, offset) => {
+        const aggregateIndex = offset + 1;
+        const id = `cmd_inherit_${aggregateIndex}` as const;
+        const outcome = {
+          _tag: 'Success' as const,
+          success: aggregateIndex,
+          finalizedAt: new Date(1234),
+        };
+        dispositionChainHash = advanceDispositionChainHash({
+          previousDispositionChainHash: dispositionChainHash,
+          aggregateIndex,
+          commandId: id,
+          outcome,
+        });
+        return {
+          ...accountInput,
+          id,
+          aggregateId,
+          aggregateIndex,
+          commandName: 'observeTime',
+          dispositionChainHash,
+          outcome,
+          operations: [],
+        } as const;
+      },
+    );
+    const inherited = predecessorCommands[branchIndex - 1]!;
+    const predecessorSuffix = predecessorCommands[branchIndex]!;
+    const localSuffix = {
+      ...predecessorSuffix,
+      outcome: { ...predecessorSuffix.outcome, success: 'V2 local evaluation' },
     };
     const checkpoint = {
-      caughtUpThrough: 1,
-      dispositionChainHash: advanceDispositionChainHash({
-        previousDispositionChainHash: genesisDispositionChainHash(),
-        aggregateIndex: 1,
-        commandId: id,
-        outcome,
-      }),
+      caughtUpThrough: inherited.aggregateIndex,
+      dispositionChainHash: inherited.dispositionChainHash,
     };
-    const command = {
-      ...accountInput,
-      id,
-      aggregateId,
-      aggregateIndex: 1,
-      commandName: 'observeTime',
-      dispositionChainHash: checkpoint.dispositionChainHash,
-      outcome,
-      operations: [],
-    } as const;
     const before = await readPublication(child);
     expect(
-      (await child.appendEvaluatedCommands({ commands: [command] })).result,
+      (await child.appendEvaluatedCommands({ commands: [localSuffix] })).result,
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'aggregate-branch-history-uninitialized' },
@@ -1200,10 +1216,15 @@ testV2(
       },
     });
     expect(await readPublication(child)).toEqual(before);
-    expect(
-      (await predecessor.appendEvaluatedCommands({ commands: [command] }))
-        .result._tag,
-    ).toBe('Success');
+    for (let offset = 0; offset < predecessorCommands.length; offset += 64) {
+      expect(
+        (
+          await predecessor.appendEvaluatedCommands({
+            commands: predecessorCommands.slice(offset, offset + 64),
+          })
+        ).result._tag,
+      ).toBe('Success');
+    }
     expect(
       (
         await child.initializeBranchHistory({
@@ -1223,18 +1244,66 @@ testV2(
     expect((await child.initializeBranchHistory(checkpoint)).result._tag).toBe(
       'Success',
     );
-    using actor = await child.actorVersionRepoFanout;
-    const expected = {
-      _tag: 'Success',
-      success: { rows: [command], lastIndex: 1 },
-    };
-    expect((await actor.getPage({ afterIndex: 0 })).result).toEqual(expected);
     expect(
-      (await child.getEvaluatedCommandPage({ afterIndex: 0 })).result,
-    ).toEqual(expected);
+      (await child.appendEvaluatedCommands({ commands: [localSuffix] })).result,
+    ).toMatchObject({ _tag: 'Success' });
+    using actor = await child.actorVersionRepoFanout;
+    const inheritedPage = {
+      _tag: 'Success',
+      success: { rows: [inherited], lastIndex: branchIndex + 1 },
+    };
+    const suffixPage = {
+      _tag: 'Success',
+      success: { rows: [localSuffix], lastIndex: branchIndex + 1 },
+    };
+    expect(
+      (await actor.getPage({ afterIndex: branchIndex - 1 })).result,
+    ).toEqual(inheritedPage);
+    expect((await actor.getPage({ afterIndex: branchIndex })).result).toEqual(
+      suffixPage,
+    );
+    expect(
+      (await child.getEvaluatedCommandPage({ afterIndex: branchIndex - 1 }))
+        .result,
+    ).toEqual(inheritedPage);
+    expect(
+      (await child.getEvaluatedCommandPage({ afterIndex: branchIndex })).result,
+    ).toEqual(suffixPage);
+    expect(
+      (await child.getEvaluatedCommand({ aggregateIndex: branchIndex })).result,
+    ).toEqual({ _tag: 'Success', success: inherited });
+    expect(
+      (
+        await predecessor.getEvaluatedCommand({
+          aggregateIndex: branchIndex + 1,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: predecessorSuffix });
     expect((await readPublication(child)).archives).toEqual([
-      { firstAggregateIndex: 2 },
+      { firstAggregateIndex: branchIndex + 1 },
     ]);
+
+    const nested = env.AGGREGATE_TIME_V7_HISTORY.getByName(
+      Effect.runSync(
+        aggregateVersionChainNameUtils.makeName(aggregateKey(aggregateId, 7)),
+      ),
+    );
+    expect(
+      (
+        await nested.initializeBranchHistory({
+          caughtUpThrough: localSuffix.aggregateIndex,
+          dispositionChainHash: localSuffix.dispositionChainHash,
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success' });
+    expect(
+      (await nested.getEvaluatedCommandPage({ afterIndex: branchIndex - 1 }))
+        .result,
+    ).toEqual(inheritedPage);
+    expect(
+      (await nested.getEvaluatedCommandPage({ afterIndex: branchIndex }))
+        .result,
+    ).toEqual(suffixPage);
   },
 );
 

@@ -1722,6 +1722,16 @@ async function makeFixturePlacement(
           aggregateTimeRelease(1).release,
         ),
       ),
+      bindNamespaces(
+        {
+          AGGREGATE_TIME_V7_HISTORY:
+            workerOptions.durableObjects.AGGREGATE_VERSION_CHAIN,
+        },
+        getOwnerReleaseWorkerName(
+          'test-system',
+          aggregateTimeRelease(7).release,
+        ),
+      ),
     );
   }
   if (project === 'native-system-api-aggregate') {

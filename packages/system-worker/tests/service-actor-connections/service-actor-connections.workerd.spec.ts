@@ -27,6 +27,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
+import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.ts';
 import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import type { IServiceActorSessionAdmission } from '../../src/ownerOperations/validateNativeActorSession.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
@@ -708,10 +709,18 @@ it.each([1, 2] as const)(
       runInDurableObject(memberRepo, (_, state) =>
         state.storage.kv.get('actor-demand/membership'),
       );
-    const connectionLocks = () =>
-      runInDurableObject(owningChain, ({ db, schema }) =>
-        db.select().from(schema.connectionLocks).all(),
-      );
+    const decodeLocks = Schema.decodeUnknownSync(
+      Schema.Struct({
+        rows: Schema.Array(actorChainDbConfig.tables.connectionLocks.codec),
+      }),
+    );
+    const connectionLocks = async () => {
+      const { result } = await owningChain.getRepoTableRows({
+        tableName: 'connectionLocks',
+      });
+      if (result._tag !== 'Success') expect.fail(result.failure.code);
+      return decodeLocks(result.success).rows;
+    };
     const sessionDemand = () =>
       runInDurableObject(memberRepo, (_, { storage }) => {
         const prefix = 'actor-demand/session/';
@@ -728,13 +737,15 @@ it.each([1, 2] as const)(
             connectionId: expect.any(String),
             ownerVersion: serviceVersion,
             actorVersion: actor.version,
-            modelNames: JSON.stringify(modelNames),
-            contractVersions: '{}',
+            modelNames,
+            contractVersions: {},
           }),
         ),
       ),
     );
-    const fullLock = locks.find(lock => lock.modelNames === '["reservation"]');
+    const fullLock = locks.find(lock =>
+      lock.modelNames.includes('reservation'),
+    );
     if (!fullLock) expect.fail('Expected the reservation Session lock');
     if (serviceVersion === 1) {
       expect(await sessionDemand()).toEqual(
