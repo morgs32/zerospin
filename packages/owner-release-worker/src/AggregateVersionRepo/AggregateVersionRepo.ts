@@ -765,7 +765,7 @@ export class AggregateVersionRepo
   ): ReturnType<IAggregateVersionRepo['checkSessionAccess']> {
     return runSessionRead({
       method: 'checkSessionAccess',
-      activate: this.activate,
+      prepare: this[prepareRepoStartup],
       pinnedReads: this.#pinnedReads,
       decode: decodeSessionAccess({
         aggregateRelease: this.#getRelease(),
@@ -782,7 +782,7 @@ export class AggregateVersionRepo
   ): ReturnType<IAggregateVersionRepo['authorizeAggregateSession']> {
     return runSessionRead({
       method: 'authorizeAggregateSession',
-      activate: this.activate,
+      prepare: this[prepareRepoStartup],
       pinnedReads: this.#pinnedReads,
       decode: decodeAggregateSession({ ...this.key, request: props }),
       read: session =>

@@ -712,7 +712,7 @@ export class ServiceVersionRepo
   ): ReturnType<IServiceVersionRepo['checkSessionAccess']> {
     return runSessionRead({
       method: 'checkSessionAccess',
-      activate: this.activate,
+      prepare: this[prepareRepoStartup],
       pinnedReads: this.#pinnedReads,
       decode: decodeServiceAccess({
         release: this.#getRelease(),
@@ -732,7 +732,7 @@ export class ServiceVersionRepo
   ): ReturnType<IServiceVersionRepo['authorizeServiceSession']> {
     return runSessionRead({
       method: 'authorizeServiceSession',
-      activate: this.activate,
+      prepare: this[prepareRepoStartup],
       pinnedReads: this.#pinnedReads,
       decode: decodeServiceSession({ ...this.key, request: props }),
       read: session =>
