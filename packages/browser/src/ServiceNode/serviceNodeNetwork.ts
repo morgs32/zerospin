@@ -1,4 +1,3 @@
-import type { IHistoryRequest } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import type { ISessionOpenProof } from '@zerospin/core/identity/SessionOpenProofSchema';
 import {
   isZerospinError,
@@ -38,17 +37,6 @@ export const serviceNodeNetwork = (
     openProof,
   };
   return {
-    getCommandHistory: (page: IHistoryRequest) =>
-      runNodeNetwork(
-        Effect.gen(function* () {
-          const sessionApi = yield* getServiceSessionApi({
-            ...common,
-            admission,
-          });
-          return yield* sessionApi.getCommandHistory(page);
-        }),
-        { endpoint: request.apiUrl, operation: 'getCommandHistory' },
-      ),
     register: (
       nodeId: string,
       create: boolean,

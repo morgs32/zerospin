@@ -105,12 +105,12 @@ export function confirmLiveRange(
         endpoint =>
           endpoint.aggregateIndex === installed.aggregateIndex &&
           endpoint.dispositionChainHash !== installed.dispositionChainHash,
-      )) ||
-    (installed?.aggregateIndex === through.aggregateIndex &&
-      base.view &&
-      view !== base.view)
+      ))
   ) {
     throw makeZerospinError('node-execution-checkpoint-invalid');
+  }
+  if (base.view && !base.needsSnapshot && view !== base.view) {
+    throw makeZerospinError('node-resource-view-mismatch');
   }
   if (
     resolutions.some(
@@ -129,8 +129,9 @@ export function confirmLiveRange(
   ) {
     throw makeZerospinError('node-outcome-conflict');
   }
-  if (!installed || base.needsSnapshot || !base.view)
+  if (!installed || base.needsSnapshot || !base.view) {
     return { liveRangeEndpoints, discardedResolutions: resolutions };
+  }
   const covered = through.aggregateIndex <= installed.aggregateIndex;
   if (!covered && installed.aggregateIndex !== from.aggregateIndex) {
     return { liveRangeEndpoints, discardedResolutions: resolutions };
@@ -278,14 +279,16 @@ export async function stageConfirmedChanges(
       continue;
     }
     const through = page.checkpoint.aggregateIndex;
+    if (!replace && page.view !== view) {
+      throw makeZerospinError('node-resource-view-mismatch');
+    }
     if (
       through < (previous?.lastIndex ?? 0) ||
       through < (startedAtIndex ?? 0) ||
       through < (checkpoint?.aggregateIndex ?? 0) ||
       (through === checkpoint?.aggregateIndex &&
-        (page.checkpoint.dispositionChainHash !==
-          checkpoint.dispositionChainHash ||
-          (!replace && page.view !== view)))
+        page.checkpoint.dispositionChainHash !==
+          checkpoint.dispositionChainHash)
     ) {
       throw makeZerospinError('node-execution-checkpoint-invalid');
     }

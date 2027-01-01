@@ -7,6 +7,7 @@ import type {
 } from '@zerospin/core/aggregateSession/types';
 import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IAggregateSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
+import type { ISubmissionRequest } from '@zerospin/core/submission/types';
 import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
 import { encodeRpcOutcome } from '@zerospin/core/utils/encodeRpcOutcome';
 import { zerospinDevtoolsStore } from '@zerospin/devtools/zerospinDevtoolsStore';
@@ -21,7 +22,6 @@ import { applicationLayer as getApplicationLayer } from './browserSession/applic
 import { captureLocalAggregateInputs } from './browserSession/decodeSessionInputs.ts';
 import { encodeSeedResources } from './browserSession/encodeSeedResources.ts';
 import type { IStandaloneSessionInitialization } from './browserSession/types.ts';
-import { makeAggregateCommandHistory } from './commandHistory/makeAggregateCommandHistory.ts';
 import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
 import { openAggregateSessionReplica } from './sessionReplica/openAggregateSessionReplica.ts';
 import type { ISessionRuntimeServices } from './sessionRuntime.ts';
@@ -241,10 +241,10 @@ export function makeStandaloneAggregateSession<
     return resetting;
   };
   return Object.assign(session, {
-    commandHistory: makeAggregateCommandHistory(
-      session,
-      () => activeConnection,
-    ),
+    readSubmissions(request: ISubmissionRequest) {
+      if (!activeConnection) throw makeZerospinError('node-tab-detached');
+      return activeConnection.readSubmissions(request);
+    },
     claimsSchema: definition.claimsSchema,
     systemName: definition.systemName,
     initialize,

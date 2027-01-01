@@ -60,10 +60,8 @@ export async function open(actor: 'member' | 'moderator') {
     const { initialized, nodeState, aggregateIndex } = state();
     if (!initialized || !nodeState) throw new Error('Missing Team snapshot');
     const { db } = initialized;
-    const message = db.query.message
-      .findMany()
-      .sync()
-      .find(row => row.id === 'msg_shared');
+    const messages = db.query.message.findMany().sync();
+    const message = messages.find(row => row.id === 'msg_shared');
     const commands = db
       .select()
       .from(aggregateSessionRepoDbConfig.schema.commands)
@@ -74,8 +72,9 @@ export async function open(actor: 'member' | 'moderator') {
         );
         return { aggregateIndex, pushIndex, payload, failure };
       });
-    return { ...nodeState, aggregateIndex, message, commands };
+    return { ...nodeState, aggregateIndex, message, messages, commands };
   };
+  let droppedPatch: Promise<void> | undefined;
   return {
     session,
     stageAggregateSessionCommand,
@@ -92,23 +91,49 @@ export async function open(actor: 'member' | 'moderator') {
         () => state().nodeState?.synchronization === synchronization,
       );
     },
+    async dropNextLivePatch({ interruptRecovery = false } = {}) {
+      if (!channel) throw new Error('Only the moderator can drop a test frame');
+      const waitForMessage = (message: string) =>
+        new Promise<void>(resolve => {
+          const listener = (event: MessageEvent) => {
+            if (event.data !== message) return;
+            channel.removeEventListener('message', listener);
+            resolve();
+          };
+          channel.addEventListener('message', listener);
+        });
+      droppedPatch = waitForMessage('dropped-live-patch');
+      const armed = waitForMessage('drop-next-patch-armed');
+      channel.postMessage(
+        interruptRecovery ? 'interrupt-next-recovery' : 'drop-next-patch',
+      );
+      await armed;
+    },
+    waitForDroppedPatch: () => droppedPatch,
     async renewAndResume() {
       assertion = 'bob-renewed';
       await pause(false);
     },
     async readWhen(ready: (snapshot: ReturnType<typeof read>) => boolean) {
-      await waitForReplica(session, () => ready(read()));
-      if (!channel) return read();
+      await waitForReplica(
+        session,
+        () => state().initialized !== null && ready(read()),
+      );
+      const snapshot = read();
+      if (!channel) return snapshot;
       // Read the socket trace after SQLite reaches the requested position.
       const observed = new Promise<{ expired: number; pushes: unknown[] }>(
         resolve => {
-          channel.addEventListener('message', event => resolve(event.data), {
-            once: true,
-          });
+          const listener = (event: MessageEvent) => {
+            if (!Array.isArray(event.data?.pushes)) return;
+            channel.removeEventListener('message', listener);
+            resolve(event.data);
+          };
+          channel.addEventListener('message', listener);
         },
       );
       channel.postMessage('observations');
-      return { ...read(), ...(await observed) };
+      return { ...snapshot, ...(await observed) };
     },
   };
 }

@@ -733,7 +733,12 @@ it('binds Session and direct Team senders and copies only from the verified owne
       sessionName,
       aggregateSessionLock: lock,
     });
-    readers.push({ session, nodeId, messageId });
+    const history = Effect.runSync(
+      getAggregateActorChain({
+        key: { systemId, aggregateName, aggregateId, actorName, identity },
+      }),
+    );
+    readers.push({ session, nodeId, messageId, history });
     const snapshot = await readTeamSnapshot(session, nodeId);
     const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
       snapshot;
@@ -1075,17 +1080,9 @@ it('binds Session and direct Team senders and copies only from the verified owne
   for (const snapshot of snapshots) expect(snapshot.resolvedThrough).toBe(1);
   // Private history includes both kinds of authenticated original. A System
   // send with the same senderUserId and the attachment continuations stay out.
-  for (const { session, messageId } of readers) {
+  for (const { history, messageId } of readers) {
     await expect
-      .poll(
-        async () =>
-          (
-            await session.getCommandHistory({
-              args: [{ limit: 50 }],
-              traceContext: null,
-            })
-          ).result,
-      )
+      .poll(async () => (await history.readPage({ limit: 50 })).result)
       .toMatchObject({
         _tag: 'Success',
         success: {
@@ -2069,10 +2066,18 @@ async function openRoomReader(
       sessionId: 'sesn_' + nodeId,
     },
     history: async () => {
-      const { result } = await session.getCommandHistory({
-        args: [{ limit: 10 }],
-        traceContext: null,
-      });
+      const history = Effect.runSync(
+        getAggregateActorChain({
+          key: {
+            systemId,
+            aggregateName: owner.aggregateName,
+            aggregateId,
+            actorName: owner.actorName,
+            identity: claims.identity,
+          },
+        }),
+      );
+      const { result } = await history.readPage({ limit: 10 });
       if (result._tag === 'Failure') expect.fail(result.failure.message);
       expect(result.success.hasOlder).toBe(false);
       return result.success.commands.toReversed();

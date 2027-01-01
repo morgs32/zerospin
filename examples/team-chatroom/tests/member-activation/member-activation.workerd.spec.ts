@@ -204,11 +204,13 @@ it('activates one ordered Member feed before the first Session and resumes after
     Schema.fromJsonString(AggregateSocketServerMessageSchema),
   );
   const openSocket = async (nodeId: string) => {
-    const { result: snapshot } = await session.getSnapshot({
-      ...snapshotRequest,
-      args: [{ nodeId }],
+    const { result: registration } = await session.registerNode({
+      args: [{ nodeId, create: true }],
+      traceContext: null,
     });
-    assert(snapshot._tag === 'Success', 'Registered Member snapshot');
+    expect(registration).toEqual({ _tag: 'Success', success: 'registered' });
+    const { result: snapshot } = await session.getSnapshot(snapshotRequest);
+    assert(snapshot._tag === 'Success', 'Authorized Member snapshot');
     const { aggregateIndex, dispositionChainHash, resolvedThrough } =
       snapshot.success;
     const { result: issued } =
@@ -336,6 +338,10 @@ it('activates one ordered Member feed before the first Session and resumes after
   for (const { result } of [
     await session.getSnapshot(snapshotRequest),
     await session.createWebSocketTicket(ticketRequest),
+    await session.registerNode({
+      args: [{ nodeId: 'node_member_revoked', create: true }],
+      traceContext: null,
+    }),
   ]) {
     expect(result).toMatchObject({
       _tag: 'Failure',

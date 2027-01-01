@@ -31,15 +31,6 @@ export class ServiceSessionApiFailure<
     };
   }
 
-  async getCommandHistory(
-    _request: Parameters<ServiceSessionApi['getCommandHistory']>[0],
-  ) {
-    return {
-      result: sessionFailure(this.#error),
-      link: null,
-    };
-  }
-
   async getBrowserCommands(
     _request: Parameters<ServiceSessionApi['getBrowserCommands']>[0],
   ) {

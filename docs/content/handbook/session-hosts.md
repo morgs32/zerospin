@@ -40,16 +40,15 @@ can execute System commands directly on the device.
    [current access](/handbook/actors-and-authorization#check-ongoing-actor-access).
 3. **Acquire storage.** The worker uses the verified identity to join a live
    Node or open its database under an exclusive lease. An online Node opening
-   a socket waits for Actor readiness. A new producer has a `nodeId` before
-   it has a checkpoint. A new AggregateNode sends that same ID to
-   `AggregateSessionApi.getSnapshot` and in its first socket `resume`.
-   Local development also checks `registerNode` against the verified development
-   history. The first authenticated snapshot commits the resources,
-   position and `dispositionChainHash` together. Position zero with a hash is a
-   valid baseline. A missing position and hash mean initialization is incomplete.
-4. **Retry pending work.** Online synchronization resumes the
-   [selected command stream](/handbook/selected-views) from the Node's public
-   checkpoint and private completion prefix. It can replace the producer.
+   a socket waits for Actor readiness. `AggregateNode` registers its
+   `nodeId` through the authorized Session and uses it to resume the
+   socket. Local development also verifies the development history.
+   A fresh Node pages the authenticated selection and installs the
+   checkpoint with its hash and private push results.
+4. **Retry pending work.** An Aggregate Node pages from its installed
+   checkpoint and then follows the [live Aggregate patches](/handbook/selected-views).
+   A Service Node resumes its selected command stream with separate
+   resource and private progress.
    After synchronization, online attachment records an offline resume reference
    under the same login revision. `recoverAggregateTabJournal` or
    `recoverServiceTabJournal` pages a fixed list of originals from the tab.
@@ -153,8 +152,9 @@ On reconnect, `makeNodeAuthentication` races credential providers from live
 online attachments. A frozen provider cannot hold up another valid response.
 Only a current provider proving the same complete identity can resume this
 Node. Once the socket is ready, the Node sends `nodeId`, the resource position
-and hash, and `outcomeIndex`. It checks all three progress values against the
-committed local state at `replay-complete` before resuming pushes.
+and hash, and `outcomeIndex`. An Aggregate Node installs the paged
+selection and its missing push results before following live delivery.
+A Service Node checks committed progress at `replay-complete`.
 
 After expiry the user can still read the cached view and stage edits. Protected
 delivery and new submissions wait for renewal. A challenge retries the same

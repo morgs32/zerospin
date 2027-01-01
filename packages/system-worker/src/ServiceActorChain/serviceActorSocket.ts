@@ -69,6 +69,7 @@ export function serviceActorSocket<R>(
   >({
     ...options,
     indexField: 'serviceIndex',
+    deliverOriginalHistory: false,
     toRow: toServiceActorRow,
     admit(ticket) {
       if (ticket.kind !== 'serviceActor') return null;

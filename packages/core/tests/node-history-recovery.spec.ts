@@ -629,7 +629,7 @@ it.effect(
         serviceIndex: 1,
         outcome: {
           _tag: 'Success' as const,
-          success: null,
+          success: { reservation: 'retained', seats: [1, 2] },
           finalizedAt: new Date(42),
         },
       };
@@ -710,13 +710,13 @@ it.effect(
             pushIndex: 2,
             id: assignedB,
             serviceIndex: 2,
-            outcome: { phase: 'execution', ...failed.outcome },
+            outcome: failed.outcome,
           },
           {
             pushIndex: 1,
             id: assignedA,
             serviceIndex: 1,
-            outcome: { phase: 'execution', ...completed.outcome },
+            outcome: completed.outcome,
           },
         ]);
         const before = await readStorage(db);
@@ -847,7 +847,6 @@ type IHistoryNode = IRecoveryNode &
   Pick<
     AggregateNode | ServiceNode,
     | 'admissionRejected'
-    | 'readHistorySubmissions'
     | 'history'
     | 'nextPush'
     | 'prepareReset'
@@ -1089,7 +1088,7 @@ describe.each(histories)('$name immutable history', setup => {
         const entry = {
           actorName: member.actorName,
           actorVersion: member.actorVersion,
-          actorCommandIndex: null,
+          pushIndex: 1,
           [index]: null,
           [index === 'aggregateIndex' ? 'aggregateVersion' : 'serviceVersion']:
             1,
@@ -1108,19 +1107,27 @@ describe.each(histories)('$name immutable history', setup => {
         yield* Effect.promise(async () => {
           await node.accept(first);
           await node.accept(first);
-          expect(await node.readHistorySubmissions()).toEqual([entry]);
+          if (node instanceof ServiceNode) {
+            expect(await node.readSubmissions({ limit: 1 })).toEqual([entry]);
+          }
           await node.admitted({
             admission: { _tag: 'Admitted', id: assignedA },
             pushIndex: 1,
           });
-          expect(await node.readHistorySubmissions()).toEqual([
-            { ...entry, id: assignedA },
-          ]);
+          if (node instanceof ServiceNode) {
+            expect(await node.readSubmissions({ limit: 1 })).toEqual([
+              { ...entry, id: assignedA },
+            ]);
+          }
           await expect(
             node.admissionRejected({ ...refused, sessionIndex: 1 }),
           ).rejects.toMatchObject({ code: 'node-admission-conflict' });
           await node.receiveCommand({ ...finalA, ...position1 });
-          expect(await node.readHistorySubmissions()).toEqual([]);
+          if (node instanceof ServiceNode) {
+            expect(await node.readSubmissions({ limit: 1 })).toMatchObject([
+              { pushIndex: 1, id: assignedA },
+            ]);
+          }
           await node.accept({ ...input, ...secondInput });
           await node.admissionRejected(refused);
           await node.close();
@@ -1133,34 +1140,28 @@ describe.each(histories)('$name immutable history', setup => {
             blockedWork: true,
             admissionRejection: refused,
           });
-          expect(
-            await resumed.readHistorySubmissions({ ids: [], after: 0 }),
-          ).toEqual([{ ...entry, id: assignedA }]);
-          expect(
-            await resumed.readHistorySubmissions({
-              ids: [assignedA],
-              after: 1,
-            }),
-          ).toEqual([{ ...entry, id: assignedA }]);
-          expect(
-            await resumed.readHistorySubmissions({ ids: [], after: 1 }),
-          ).toEqual([]);
-          expect(await resumed.readHistorySubmissions()).toEqual([
-            {
-              ...entry,
-              sessionIndex: 2,
-              payload: { authorId: 'member', label: 'B' },
-              stagingOutcome: {
-                result: 'staged B',
-                completedAt: new Date(secondInput.stagingOutcome.completedAt),
+          if (resumed instanceof ServiceNode) {
+            expect(
+              await resumed.readSubmissions({ limit: 1, beforePushIndex: 2 }),
+            ).toMatchObject([{ pushIndex: 1, id: assignedA }]);
+            expect(await resumed.readSubmissions({ limit: 1 })).toEqual([
+              {
+                ...entry,
+                pushIndex: 2,
+                sessionIndex: 2,
+                payload: { authorId: 'member', label: 'B' },
+                stagingOutcome: {
+                  result: 'staged B',
+                  completedAt: new Date(secondInput.stagingOutcome.completedAt),
+                },
+                outcome: {
+                  phase: 'admission',
+                  _tag: 'Failure',
+                  failure: privateFailure,
+                },
               },
-              outcome: {
-                phase: 'admission',
-                _tag: 'Failure',
-                failure: privateFailure,
-              },
-            },
-          ]);
+            ]);
+          }
           await expect(resumed.nextPush(true)).rejects.toMatchObject({
             code: 'node-push-blocked',
           });
@@ -2384,18 +2385,16 @@ describe('Standalone authoritative execution controls', () => {
             claims: { ...gameRequest.claims, identity: { userId: 'another' } },
           });
           await attachment.node.accept({ ...input, sessionIndex: 3 });
-          const pending = await attachment.node.readHistory({
+          const pending = await attachment.node.readSubmissions({
             expectedNodeId: attachment.boundNodeId,
             claims: gameRequest.claims,
+            page: { limit: 2 },
           });
-          expect(pending.commands.map(command => command.outcome)).toEqual([
-            null,
-            null,
-          ]);
+          expect(pending.map(command => command.outcome)).toEqual([null, null]);
         });
         yield* first.drainProgram();
         const originalPage = yield* Effect.promise(() =>
-          attachment.node.readHistory({
+          attachment.node.readSubmissions({
             expectedNodeId: attachment.boundNodeId,
             claims: gameRequest.claims,
             page: { limit: 2 },
@@ -2410,44 +2409,36 @@ describe('Standalone authoritative execution controls', () => {
         );
         const { api } = yield* openBrowserSession(reopened, second);
         yield* Effect.promise(async () => {
-          const latest = await api.readHistoryPage({ limit: 1 });
-          expect(latest).toMatchObject({
-            hasOlder: true,
-            commands: [
-              {
-                sessionIndex: 3,
-                outcome: {
-                  phase: 'execution',
-                  _tag: 'Failure',
-                  finalizedAt: expect.any(Date),
-                  failure: { code: 'invalid-move' },
-                },
+          const latest = await api.readSubmissions({ limit: 1 });
+          expect(latest).toMatchObject([
+            {
+              sessionIndex: 3,
+              outcome: {
+                _tag: 'Failure',
+                finalizedAt: expect.any(Date),
+                failure: { code: 'invalid-move' },
               },
-            ],
-          });
-          const older = await api.readHistoryPage({
+            },
+          ]);
+          const older = await api.readSubmissions({
             limit: 1,
-            beforeActorCommandIndex: 3,
+            beforePushIndex: 3,
           });
-          expect(older).toMatchObject({
-            hasOlder: false,
-            commands: [
-              {
-                sessionIndex: 1,
-                outcome: {
-                  phase: 'execution',
-                  _tag: 'Success',
-                  success: null,
-                  finalizedAt: expect.any(Date),
-                },
+          expect(older).toMatchObject([
+            {
+              sessionIndex: 1,
+              outcome: {
+                _tag: 'Success',
+                success: null,
+                finalizedAt: expect.any(Date),
               },
-            ],
-          });
-          expect([...latest.commands, ...older.commands]).toEqual(
-            originalPage.commands,
-          );
-          expect(older.commands[0]).not.toHaveProperty('claims');
-          expect(await api.readHistorySubmissions()).toEqual([]);
+            },
+          ]);
+          expect([...latest, ...older]).toEqual(originalPage);
+          expect(older[0]).not.toHaveProperty('claims');
+          expect(
+            await api.readSubmissions({ limit: 1, beforePushIndex: 1 }),
+          ).toEqual([]);
         });
       }),
   );
@@ -3659,7 +3650,7 @@ describe('Paged AggregateNode recovery', () => {
           const frame = {
             range: { from, through, delta: { upserted: [], deleted: [] } },
             resolutions: [],
-            view: 'd'.repeat(64),
+            view: 'b'.repeat(64),
           };
           await expect(
             node.receiveRange(previous, frame),
@@ -3723,7 +3714,7 @@ describe('Paged AggregateNode recovery', () => {
           } as const;
           const frame = {
             range: { from, through, delta },
-            view: 'e'.repeat(64),
+            view: 'b'.repeat(64),
             resolutions: [proof],
           };
           await node.receiveRange(attachment, frame);
@@ -3832,7 +3823,7 @@ describe('Paged AggregateNode recovery', () => {
                     return {
                       checkpoint: newer,
                       cursor: null,
-                      view: '8'.repeat(64),
+                      view: 'b'.repeat(64),
                       rows: [],
                     };
                   },
@@ -3915,7 +3906,7 @@ describe('Paged AggregateNode recovery', () => {
           })
           .mockResolvedValueOnce({
             checkpoint: middle,
-            view: 'b'.repeat(64),
+            view: 'a'.repeat(64),
             cursor: null,
             rows: [
               {
@@ -3929,7 +3920,7 @@ describe('Paged AggregateNode recovery', () => {
           })
           .mockResolvedValueOnce({
             checkpoint: end,
-            view: 'c'.repeat(64),
+            view: 'a'.repeat(64),
             cursor: null,
             rows: [
               {
@@ -3955,7 +3946,7 @@ describe('Paged AggregateNode recovery', () => {
           through: end,
           delta: { upserted: [], deleted: [] },
         };
-        const patch = { range, view: 'c'.repeat(64), resolutions: [] };
+        const patch = { range, view: 'a'.repeat(64), resolutions: [] };
         const deliveries: IAggregateNodeDelivery[] = [];
         const sessionId = 'sesn_observer' as const;
         const lease = yield* Effect.promise(async () => {
@@ -3983,6 +3974,10 @@ describe('Paged AggregateNode recovery', () => {
             code: 'node-execution-checkpoint-invalid',
           });
           expect(await node.snapshot()).toEqual(before);
+          await expect(
+            node.receiveRange(attachment, { ...patch, view: 'f'.repeat(64) }),
+          ).rejects.toMatchObject({ code: 'node-resource-view-mismatch' });
+          expect(await node.snapshot()).toEqual(before);
           await node.receiveRange(attachment, {
             ...patch,
             range: { ...range, from: { ...start, aggregateIndex: 120 } },
@@ -3999,7 +3994,7 @@ describe('Paged AggregateNode recovery', () => {
           expect(read).toHaveBeenLastCalledWith({
             afterIndex: 130,
             dispositionChainHash: middle.dispositionChainHash,
-            view: 'b'.repeat(64),
+            view: 'a'.repeat(64),
           });
           const installed = await node.snapshot();
           expect(installed).toMatchObject({
@@ -4029,12 +4024,12 @@ describe('Paged AggregateNode recovery', () => {
               async readResourceChanges() {
                 await node.receiveRange(attachment, {
                   ...patch,
-                  view: 'd'.repeat(64),
+                  view: 'a'.repeat(64),
                   range: { ...range, from: end, through: newer },
                 });
                 return {
                   checkpoint: end,
-                  view: 'c'.repeat(64),
+                  view: 'a'.repeat(64),
                   cursor: null,
                   rows: [],
                 };
@@ -4206,7 +4201,7 @@ describe('Paged AggregateNode recovery', () => {
             dispositionChainHash: 'b'.repeat(64),
           };
           const patch = {
-            view: 'c'.repeat(64),
+            view: 'e'.repeat(64),
             range: { from: checkpoint, through, delta: empty },
             resolutions: proofs,
           };
@@ -4265,7 +4260,7 @@ describe('Paged AggregateNode recovery', () => {
             ...fresh,
             async readResourceChanges(request: unknown) {
               const page = await fresh.readResourceChanges(request);
-              return { ...page, checkpoint: resolved, view: 'c'.repeat(64) };
+              return { ...page, checkpoint: resolved, view: 'e'.repeat(64) };
             },
           };
           await repair.authenticated(attachment.identity);
@@ -4286,7 +4281,7 @@ describe('Paged AggregateNode recovery', () => {
                   },
                   delta: empty,
                 },
-                view: 'f'.repeat(64),
+                view: 'e'.repeat(64),
                 resolutions: [],
               },
             ),

@@ -247,13 +247,11 @@ checks this Node's private Service resolutions through the same boundary.
    live in one synchronous turn.
    If the captured head was 42 and command 43 arrived during replay, the
    completion still names 42. The first live flush picks up 43.
-4. A live connection tracks `deliveredThrough` and, while a reader
-   subscribes to [private history](/handbook/sessions-and-synchronization#read-private-command-history),
-   `historyDeliveredThrough`. The Chain freezes a bounded batch from either
-   or both streams. One call to the addressed release's `checkSessionAccess`
-   covers that batch. Before sending, the Chain checks the same socket,
-   attachment, lock, subscription and cursors again. A later batch needs
-   its own check.
+4. A live connection tracks `deliveredThrough`. `ServiceActorChain`
+   freezes a bounded selected batch and checks current access. Before
+   sending it checks the same socket, attachment, lock and cursor.
+   The originating Node's private resolution carries the complete
+   original outcome.
 
 The Chain acknowledges producers once their rows are durable. A slow
 access check or failed send affects only that connection. After hibernation
@@ -263,12 +261,11 @@ which can be earlier than what the previous socket sent.
 
 ## From selected history to a Session
 
-The Actor Chain sends selected commands to AggregateNode or
-ServiceNode. Each call to `receiveCommand` retains the batch, applies only
-fresh selected changes and advances the checkpoint in one transaction.
-An older final can fill a private gap without applying its rows again or
-rewinding the checkpoint. The Node then reconciles outstanding predictions
-once for the whole batch.
+`AggregateNode` applies a live range only when its exact installed base
+matches, including the hash. A gap or overlap resumes paging from the
+installed checkpoint. It commits recovered rows and private evidence
+together, then rebases pending originals once. `ServiceNode` continues
+to apply selected command delivery in order with its private results.
 
 Within a delta, the order of `upserted` rows does not determine who owns
 a unique value. For example, folder A can take folder B's label even if A
@@ -285,7 +282,7 @@ Other Sessions see the shared rows. Private command evidence goes only
 to the originating Session or an attachment recovering an exact original.
 A recovering attachment uses that evidence to reconcile the command. Only
 the live Session that staged it reports a refusal, once. If that Session
-has closed, the refusal stays in command history without a new notification.
+has closed, the refusal stays in the Node's journal without a new notification.
 
 If a subscriber falls behind, the Node can capture another local snapshot
 from its current projection and retained command evidence. It needs no

@@ -7,16 +7,18 @@ import {
   aggregateView,
 } from './aggregateNodeTables.ts';
 
+export const aggregateNodeBaselineVersion = 25;
+
 /** The selected-command socket cannot supply complete original execution outcomes. */
 export const aggregateNodeDatabase = makeMigratableNodeDatabase({
-  baselineVersion: 25,
+  baselineVersion: aggregateNodeBaselineVersion,
   tables: [aggregateNodeMetadata, aggregateNodeCommands],
   migrations: [],
 });
 
 /** Only a host with authenticated resource and original-push reads can open this journal. */
 export const pagedAggregateNodeDatabase = makeMigratableNodeDatabase({
-  baselineVersion: 25,
+  baselineVersion: aggregateNodeBaselineVersion,
   publishedBaselineTables: [aggregateNodeMetadata, aggregateNodeCommands],
   tables: [aggregateNodeMetadata, aggregateSubmissions, aggregateView],
   migrations: [

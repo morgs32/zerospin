@@ -24,7 +24,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import type { ICommandHistoryEntry } from '../commandHistory/types.ts';
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
 import {
@@ -35,10 +34,7 @@ import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
 import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
-import {
-  historyOriginals,
-  historySubmission,
-} from '../Node/historySubmission.ts';
+import { localSubmission } from '../Node/localSubmission.ts';
 import type { INodeOptimisticView } from '../Node/makeNodeOptimisticView.ts';
 import { makeNodePublisher } from '../Node/makeNodePublisher.ts';
 import { makeNodeResourceTables } from '../Node/makeNodeResourceTables.ts';
@@ -69,6 +65,7 @@ import type {
   IServiceExposedCommand,
   IServiceSessionDefinition,
 } from '../serviceSession/types.ts';
+import type { ISubmission, ISubmissionRequest } from '../submission/types.ts';
 import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
 
@@ -78,8 +75,8 @@ import { readServiceNodeIndexes } from './readServiceNodeIndexes.ts';
 import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
 import { readServiceNodeOutcomeIndex } from './readServiceNodeOutcomeIndex.ts';
 import {
-  readServiceFinalCommand,
   readServiceExecution,
+  readServiceFinalCommand,
   readServiceNodeCommand,
 } from './readServiceNodeRecord.ts';
 import { retainServiceFinalTx } from './retainServiceFinalTx.ts';
@@ -643,10 +640,7 @@ export class ServiceNode {
   }
 
   /** Local producer order survives offline reopen and selected-view replacement. */
-  readSubmissions(page: {
-    beforePushIndex?: number;
-    limit: number;
-  }): Promise<readonly (ICommandHistoryEntry & { pushIndex: number })[]> {
+  readSubmissions(page: ISubmissionRequest): Promise<readonly ISubmission[]> {
     return this.gate.run(async () => {
       if (this.suspended || this.authenticationRejected) return [];
       if (
@@ -679,47 +673,14 @@ export class ServiceNode {
         .limit(page.limit);
       return rows.map(row => {
         const original = readServiceNodeCommand(row, nodeId, this.definition);
-        const submission = historySubmission(original, row.failure);
+        const submission = localSubmission(original, row.failure);
         const outcome = readServiceExecution(row);
         return {
           ...submission,
           pushIndex: original.pushIndex,
           serviceVersion: this.definition.identity.serviceVersion,
           serviceIndex: row.executedServiceIndex,
-          outcome: outcome
-            ? { phase: 'execution' as const, ...outcome }
-            : submission.outcome,
-        };
-      });
-    });
-  }
-
-  readHistorySubmissions(page?: {
-    ids: readonly string[];
-    after?: number;
-  }): Promise<readonly ICommandHistoryEntry[]> {
-    return this.gate.run(async () => {
-      if (this.suspended || this.authenticationRejected) return [];
-      const { nodeId } = await readServiceNodeMetadata(
-        this.db,
-        this.nodeTables,
-      );
-      const journal = this.nodeTables.commands;
-      const rows = page
-        ? await this.db
-            .select()
-            .from(journal)
-            .where(
-              historyOriginals(this.db, journal, journal.serviceIndex, page),
-            )
-            .orderBy(journal.nodeIndex)
-        : await this.readUnresolvedOriginals();
-      return rows.reverse().map(row => {
-        const original = readServiceNodeCommand(row, nodeId, this.definition);
-        return {
-          ...historySubmission(original, row.failure),
-          serviceVersion: this.definition.identity.serviceVersion,
-          serviceIndex: null,
+          outcome: outcome ?? submission.outcome,
         };
       });
     });

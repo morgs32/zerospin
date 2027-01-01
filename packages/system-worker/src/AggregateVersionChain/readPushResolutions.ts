@@ -172,7 +172,7 @@ const readPublishedPushPage = Effect.fn(
   const { historyHead, nodePushArchives } =
     aggregateVersionChainDbConfig.schema;
   const head = db.select().from(historyHead).get();
-  if (!head) return yield* makeZerospinError('aggregate-history-missing');
+  if (!head) return { resolutions: [], through: 0, hasMore: false };
   const through = Math.min(request.through, head.aggregateIndex);
   const [range, next] = db
     .select()

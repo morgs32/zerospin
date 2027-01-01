@@ -9,7 +9,8 @@ import { makeMockAggregateSession } from '@zerospin/browser';
 import type * as ZerospinReact from '@zerospin/react';
 import {
   stageServiceSessionCommand,
-  type ICommandHistoryEntry,
+  type ISubmission,
+  type ISubmissionRequest,
 } from '@zerospin/react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -20,22 +21,18 @@ import { InvitationInbox } from '../src/InvitationInbox.tsx';
 import { inviteeSession } from '../src/zerospin/inviteeSession.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-const {
-  useLiveQuery,
-  useConnectedAggregateSession,
-  useCommandHistory,
-  staged,
-} = vi.hoisted(() => ({
-  useLiveQuery: vi.fn(),
-  useConnectedAggregateSession: vi.fn(),
-  useCommandHistory: vi.fn(),
-  staged: [] as {
-    session: Parameters<
-      typeof ZerospinReact.stageAggregateSessionCommand
-    >[0]['session'];
-    result: ReturnType<typeof ZerospinReact.stageAggregateSessionCommand>;
-  }[],
-}));
+const { useLiveQuery, useConnectedAggregateSession, staged } = vi.hoisted(
+  () => ({
+    useLiveQuery: vi.fn(),
+    useConnectedAggregateSession: vi.fn(),
+    staged: [] as {
+      session: Parameters<
+        typeof ZerospinReact.stageAggregateSessionCommand
+      >[0]['session'];
+      result: ReturnType<typeof ZerospinReact.stageAggregateSessionCommand>;
+    }[],
+  }),
+);
 
 vi.mock('@zerospin/react', async importOriginal => {
   const react = await importOriginal<typeof ZerospinReact>();
@@ -44,7 +41,6 @@ vi.mock('@zerospin/react', async importOriginal => {
     useSession: vi.fn(),
     useLiveQuery,
     useConnectedAggregateSession,
-    useCommandHistory,
     stageAggregateSessionCommand: (
       props: Parameters<typeof react.stageAggregateSessionCommand>[0],
     ) => {
@@ -62,7 +58,7 @@ vi.mock('../src/zerospin/invitee.worker?sharedworker&url', () => ({
 
 // 1. Offline, stage Red's acceptance while Blue's Session is unavailable.
 // 2. Prepare Blue's Session and stage its decline for the same invitation ID.
-// 3. Hide both offers, then settle each response through its Team's history.
+// 3. Hide both offers, then settle each response through its Team's submissions.
 it('queues and settles responses to equal invitation IDs independently by Team', async () => {
   vi.stubGlobal('crypto', webcrypto);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -99,10 +95,24 @@ it('queues and settles responses to equal invitation IDs independently by Team',
     { aggregateId: 'blue', resource: { ...offer, role: 'admin' } },
   ];
   const prepared = new Map<string, typeof red>([['red', red]]);
-  const history = new Map<
-    typeof red,
-    Pick<ICommandHistoryEntry, 'sessionId' | 'sessionIndex' | 'outcome'>[]
-  >();
+  const submissions = new Map<typeof red, ISubmission[]>();
+  const reader = (session: typeof red) =>
+    vi.fn(async ({ limit, beforePushIndex = Infinity }: ISubmissionRequest) =>
+      (submissions.get(session) ?? [])
+        .filter(row => row.pushIndex < beforePushIndex)
+        .slice(0, limit),
+    );
+  const readBlue = reader(blue);
+  Object.assign(red, { readSubmissions: reader(red) });
+  Object.assign(blue, { readSubmissions: readBlue });
+  const original = {
+    id: null,
+    contractVersion: 1,
+    actorName: 'invitee',
+    actorVersion: 1,
+    stagingOutcome: null,
+    pushIndex: 1,
+  } as const;
   useLiveQuery.mockImplementation(({ query }) => ({
     data: query({
       findFirst: () => undefined,
@@ -114,9 +124,6 @@ it('queues and settles responses to equal invitation IDs independently by Team',
       session: definition === inviteeSession ? prepared.get(aggregateId) : null,
     }),
   );
-  useCommandHistory.mockImplementation(({ session }) => ({
-    data: history.get(session) ?? [],
-  }));
   await red.initialize();
 
   const props = { onOpenTeam: vi.fn(), clearError: vi.fn() };
@@ -181,11 +188,20 @@ it('queues and settles responses to equal invitation IDs independently by Team',
   await render();
   expect(row('red')?.textContent).toContain('Waiting for the team…');
   expect(row('blue')?.textContent).toContain('Waiting for the team…');
-  history.set(blue, [
+  submissions.set(blue, [
+    ...Array.from({ length: 50 }, (_, index) => ({
+      ...decline,
+      ...original,
+      payload: { invitationId: offer.id, userId: 'bob' },
+      pushIndex: 51 - index,
+      commandName: 'sendMessage',
+      outcome: null,
+    })),
     {
       ...decline,
+      ...original,
+      payload: { invitationId: offer.id, userId: 'bob' },
       outcome: {
-        phase: 'execution',
         _tag: 'Success',
         finalizedAt: new Date(),
         success: null,
@@ -193,14 +209,16 @@ it('queues and settles responses to equal invitation IDs independently by Team',
     },
   ]);
   await render();
+  expect(readBlue).toHaveBeenCalledWith({ limit: 50, beforePushIndex: 2 });
   expect(row('blue')).toBeUndefined();
   expect(row('red')?.textContent).toContain('Waiting for the team…');
 
-  history.set(red, [
+  submissions.set(red, [
     {
       ...accept,
+      ...original,
+      payload: { invitationId: offer.id, userId: 'bob' },
       outcome: {
-        phase: 'execution',
         _tag: 'Failure',
         finalizedAt: new Date(),
         failure: {

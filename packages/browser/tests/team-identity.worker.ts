@@ -43,6 +43,15 @@ const claims = {
 const authenticated = { aggregateId: 'red', environment: 'production', claims };
 const now = new Date('2026-10-27T00:00:00.000Z');
 
+const memberships = ['user_alice', 'user_bob'].map(userId => ({
+  modelName: 'membership',
+  version: 1,
+  id: 'mem_' + userId,
+  userId,
+  createdAt: now,
+  updatedAt: now,
+}));
+
 class TeamGateway extends RpcTarget {
   private response = authenticated;
   private assertion: string | undefined;
@@ -104,13 +113,6 @@ class TeamGateway extends RpcTarget {
     return this;
   }
 
-  async getCommandHistory() {
-    return {
-      link: null,
-      result: { _tag: 'Success', success: { commands: [], hasOlder: false } },
-    };
-  }
-
   createWebSocketTicket() {
     if (this.renewing && this.assertion === 'expiring') {
       const code = 'session-access-expired';
@@ -153,6 +155,19 @@ class TeamGateway extends RpcTarget {
     };
   }
 
+  registerNode(input: {
+    args: readonly [{ nodeId: string; create: boolean }];
+  }) {
+    this.observation.record({
+      type: 'registration',
+      nodeId: input.args[0].nodeId,
+    });
+    return {
+      link: null,
+      result: { _tag: 'Success' as const, success: 'registered' as const },
+    };
+  }
+
   getSnapshot() {
     this.observation.record({ type: 'snapshot' });
     const {
@@ -176,14 +191,7 @@ class TeamGateway extends RpcTarget {
           aggregateIndex: 0,
           dispositionChainHash: '0'.repeat(64),
           resolvedThrough: 0,
-          resources: ['user_alice', 'user_bob'].map(userId => ({
-            modelName: 'membership',
-            version: 1,
-            id: 'mem_' + userId,
-            userId,
-            createdAt: now,
-            updatedAt: now,
-          })),
+          resources: memberships,
         },
       },
     };
@@ -193,6 +201,7 @@ class TeamGateway extends RpcTarget {
 const assignment = hostCommandAssignments('team');
 installHostRecoveryTransport({
   gateway: (_, observation) => new TeamGateway(observation),
+  aggregateSeed: memberships,
   reply(message) {
     if (message.type === 'resume') {
       return {

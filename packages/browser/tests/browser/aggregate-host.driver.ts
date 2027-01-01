@@ -1,3 +1,4 @@
+import { RoutePattern } from '@remix-run/route-pattern';
 import { makeAggregateSharedWorkerRoutingKey } from '@zerospin/browser/AggregateNode/aggregateNodeRequest';
 import {
   aggregateSessionDiscovery,
@@ -10,6 +11,7 @@ import {
 } from '@zerospin/browser/connectedUser';
 import { makeConnectedAggregateSession } from '@zerospin/browser/makeConnectedAggregateSession';
 import { makeConnectedServiceSession } from '@zerospin/browser/makeConnectedServiceSession';
+import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
 import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOwner';
 import {
   discoveryTransaction,
@@ -59,6 +61,7 @@ import {
   prepareAggregateRecovery,
   setHostTicketsHeld,
   sqliteWasmUrl,
+  standaloneDefinition,
   type IAggregateHostPrepared,
 } from '../aggregate-host.browser';
 import * as bundledWorker from '../aggregate-host.worker?sharedworker&url';
@@ -367,6 +370,16 @@ export async function setAccess(
   const { apiUrl } = prepared.request;
   if (failure) await cache.put(apiUrl, new Response(failure));
   else await cache.delete(apiUrl);
+}
+
+export function revokeHostSocket(apiUrl: string) {
+  const { hostname } = new URL(apiUrl);
+  if (!hostname.startsWith('plan283-')) {
+    throw new Error('Socket controls require a disposable backend origin');
+  }
+  const channel = new BroadcastChannel('zerospin-plan283:' + hostname);
+  channel.postMessage({ type: 'revoke-socket', worker: false });
+  channel.close();
 }
 
 async function retained(prepared: IAggregateHostPrepared) {
@@ -1272,6 +1285,39 @@ export async function serviceAfterRepair(
   };
 }
 
+export async function openStandaloneSubmissions(aggregateId: string) {
+  const seededAt = new Date('2026-11-02T00:00:00.000Z');
+  const session = makeStandaloneAggregateSession({
+    definition: standaloneDefinition,
+    sharedWorkerUrl: bundledWorker.default,
+    aggregateId,
+    identity: { userId: 'guest' },
+    backupPath: RoutePattern.parse('/' + aggregateId),
+    resources: {
+      counter: [
+        {
+          modelName: 'counter',
+          id: 'cnt_host',
+          version: 1,
+          amount: 7,
+          createdAt: seededAt,
+          updatedAt: seededAt,
+        },
+      ],
+    },
+  });
+  await session.initialize();
+  return {
+    session,
+    stage: stageAggregateSessionCommand,
+    waitForOutcome: (index: number) =>
+      waitForReplica(
+        session,
+        () => session.store.getState().nodeState?.outcomeIndex === index,
+      ),
+  };
+}
+
 export async function openServiceCounter(
   apiUrl: string,
   userId: string,
@@ -1299,7 +1345,9 @@ export async function openServiceCounter(
         },
     sharedWorkerUrl:
       serviceWorker.default +
-      '?finalize' +
+      (apiUrl.includes('plan283-production-submissions-')
+        ? '?finalize&submissions'
+        : '?finalize') +
       (clockChannel ? '&clock=' + clockChannel : ''),
     layer: Layer.merge(
       Layer.succeed(ZerospinApiUrl, apiUrl),
@@ -1333,10 +1381,10 @@ export async function openServiceCounter(
         session,
         () => session.store.getState().nodeState?.pushIndex === pushIndex,
       ),
-    waitForOutcome: () =>
+    waitForOutcome: (index = 1) =>
       waitForReplica(
         session,
-        () => session.store.getState().nodeState?.outcomeIndex === 1,
+        () => session.store.getState().nodeState?.outcomeIndex === index,
       ),
     read() {
       const { nodeState } = session.store.getState();
@@ -1382,6 +1430,61 @@ export async function openAggregateCounter(
   });
   await session.initialize();
   return { session };
+}
+
+export async function openAggregateMatrix(url: string) {
+  const { session } = await openAggregateCounter(url, 'matrix', false);
+  const observation = observeHostRecovery(url);
+  const channel = new BroadcastChannel(
+    'zerospin-plan283:' + new URL(url).hostname,
+  );
+  const read = () => {
+    const state = session.store.getState();
+    return {
+      index: state.aggregateIndex,
+      status: state.nodeState?.synchronization,
+      failure: state.nodeState?.failure?.code,
+      amount: state.initialized?.db.values(
+        sql`SELECT amount FROM counter`,
+      )[0]?.[0],
+    };
+  };
+  const seen: ReturnType<typeof read>[] = [];
+  const unsubscribe = session.store.subscribe(() => seen.push(read()));
+  return {
+    session,
+    seen,
+    observed: observation,
+    detach: () => session.dispose(),
+    read,
+    readWhen: async (ready: (snapshot: ReturnType<typeof read>) => boolean) => {
+      await waitForReplica(session, () => ready(read()));
+      return read();
+    },
+    send(step: string) {
+      channel.postMessage({ type: 'matrix-frame', step });
+    },
+    async stage() {
+      const original = stageAggregateSessionCommand({
+        session,
+        contractName: 'increment',
+        payload: {},
+      });
+      if (original._tag === 'Failure') {
+        throw new Error(original.failure.message);
+      }
+      await observation.waitFor(() =>
+        observation.events.some(event => event.type === 'push'),
+      );
+    },
+    events: observation.events,
+    close: async () => {
+      unsubscribe();
+      observation.close();
+      channel.close();
+      await session.dispose();
+    },
+  };
 }
 
 export async function restoreServiceDiscovery(
@@ -1436,6 +1539,3 @@ export async function restoreServiceDiscovery(
       JSON.stringify(await inspectServiceHost(prepared)),
   };
 }
-
-export { makeCommandHistory } from '@zerospin/browser/commandHistory/makeCommandHistory';
-export { connectedHistory } from '@zerospin/browser/commandHistory/connectedHistory';

@@ -1,6 +1,5 @@
 import {
   AggregateResourceRequestSchema,
-  type IAggregateCheckpoint,
   type IAggregateResourcePage,
   type IAggregateResourceRequest,
 } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
@@ -109,20 +108,6 @@ export const authorizeResourceRead = Effect.fn(
   return { key, models, request, view, access, minimumIndex };
 });
 
-/** Only the final page establishes a base for this exact selection and Session lock. */
-export function aggregateCheckpointView(
-  view: string,
-  checkpoint: IAggregateCheckpoint,
-) {
-  return sha256(
-    JSON.stringify([
-      view,
-      checkpoint.aggregateIndex,
-      checkpoint.dispositionChainHash,
-    ]),
-  );
-}
-
 export const readResourceChanges = Effect.fn(
   'AggregateActorVersionRepo.readResourceChanges',
 )(function* (props: {
@@ -166,13 +151,7 @@ export const readResourceChanges = Effect.fn(
     if (expected !== dispositionChainHash) {
       return yield* makeZerospinError('projection-checkpoint-conflict');
     }
-    if (
-      request.view !==
-      aggregateCheckpointView(view, {
-        aggregateIndex: afterIndex,
-        dispositionChainHash,
-      })
-    ) {
+    if (request.view !== view) {
       return yield* makeZerospinError('projection-resource-view-mismatch');
     }
   }
@@ -278,7 +257,7 @@ function capturePage(props: {
               rows,
               checkpoint,
               cursor: null,
-              view: aggregateCheckpointView(view, checkpoint),
+              view,
             }
           : {
               rows,

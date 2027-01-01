@@ -66,6 +66,22 @@ import { vi } from 'vitest';
 
 import { stubLocalStorage } from './localStorage.ts';
 
+vi.mock(
+  import('@zerospin/browser/AggregateNode/aggregateNodeNetwork'),
+  async importOriginal => {
+    const original = await importOriginal();
+    return {
+      ...original,
+      aggregateNodeNetwork(...args) {
+        const network = original.aggregateNodeNetwork(...args);
+        return args[1].admission === undefined
+          ? { ...network, register: async () => 'registered' as const }
+          : network;
+      },
+    };
+  },
+);
+
 vi.mock(import('@zerospin/browser/connectedUser'), async importOriginal => ({
   ...(await importOriginal()),
   withConnectedUserRevision: async (_revision, publish) => publish(),
@@ -213,6 +229,24 @@ const closed = (code: number, reason: string) =>
   Object.assign(new Event('close'), { code, reason });
 const unavailable = () => closed(1011, 'session-access-unavailable');
 
+function selectedFrame(
+  family: 'aggregate' | 'service',
+  commands: readonly object[],
+) {
+  if (family === 'service') return { type: 'commands', commands };
+  return {
+    type: 'livePatch',
+    from: { aggregateIndex: 0, dispositionChainHash: hash },
+    through: {
+      aggregateIndex: commands.length,
+      dispositionChainHash: '1'.repeat(64),
+    },
+    view: hash,
+    delta: { upserted: [], deleted: [] },
+    resolutions: [],
+  };
+}
+
 function socketFixture(
   props: typeof aggregateSocket | typeof serviceSocket,
   { pushPaused = false } = {},
@@ -224,13 +258,14 @@ function socketFixture(
   const resume = vi.fn((socket: TestSocket) => {
     // Repeat readiness during replay to detect duplicate resumes.
     socket.dispatchEvent(frame({ type: 'ready' }));
-    socket.dispatchEvent(frame(replay));
+    if (props.family === 'service') socket.dispatchEvent(frame(replay));
   });
   const opened = Promise.withResolvers<TestSocket>();
   class TestSocket extends EventTarget {
     static readonly OPEN = 1;
     static current: TestSocket;
     readyState = 0;
+    rejectResourcePage = false;
 
     constructor(url: URL) {
       super();
@@ -252,8 +287,40 @@ function socketFixture(
 
     send(data: string) {
       const message = JSON.parse(data);
-      if (message.type === 'resume') queueMicrotask(() => resume(this));
-      else sent.push(message);
+      if (message.type === 'resume') {
+        queueMicrotask(() => resume(this));
+      } else if (message.type === 'readResourceChanges') {
+        if (this.rejectResourcePage) {
+          this.rejectResourcePage = false;
+          queueMicrotask(() =>
+            this.dispatchEvent(frame({ type: 'recovery-required' })),
+          );
+          return;
+        }
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            frame({
+              type: 'resourcePage',
+              page: { checkpoint, cursor: null, view: hash, rows: [] },
+            }),
+          ),
+        );
+      } else if (message.type === 'readPushResolutions') {
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            frame({
+              type: 'pushResolutions',
+              resolutions: [],
+              through: message.through,
+              hasMore: false,
+            }),
+          ),
+        );
+      } else if (message.type === 'follow') {
+        queueMicrotask(() => this.dispatchEvent(frame({ type: 'following' })));
+      } else {
+        sent.push(message);
+      }
     }
 
     close() {
@@ -274,12 +341,36 @@ function socketFixture(
   };
   const admitted = vi.fn();
   const admissionRejected = vi.fn();
-  const receiveCommand = vi.fn(async () => {
+  const requiresConfirmedSnapshot = vi.fn(() => false);
+  const installedPage = vi.fn();
+  const receiveCommand = vi.fn(async (..._commands: unknown[]) => {
     metadata.admittedThroughPushIndex = 2;
   });
   const node = {
     authenticated: async () => {},
+    definition: { identity, lock: aggregateRequest.lock },
+    requiresConfirmedSnapshot,
     admissionRejected,
+    reconcile: async (
+      attachment: Parameters<
+        AggregateNodeSynchronization['node']['reconcile']
+      >[0],
+    ) => {
+      const page = await attachment.readResourceChanges({ afterIndex: null });
+      await attachment.readPushResolutions({
+        afterPushIndex: 0,
+        through: page.checkpoint?.aggregateIndex ?? 0,
+      });
+      installedPage(page);
+      requiresConfirmedSnapshot.mockReturnValue(false);
+    },
+    receiveRange: async (
+      _attachment: unknown,
+      live: { range: { through: object } },
+    ) => {
+      await receiveCommand(live);
+      Object.assign(metadata, live.range.through);
+    },
     status: () => state,
     connectionState: (value: string) => {
       state.synchronization = value;
@@ -288,6 +379,9 @@ function socketFixture(
       identity,
       metadata,
       outcomeIndex: 0,
+      nodeIndex: 1,
+      pushIndex: 1,
+      confirmedView: hash,
     }),
     nextPush: async (manual = false) =>
       pushPaused && !manual
@@ -328,6 +422,8 @@ function socketFixture(
   return {
     driver,
     sendForCurrentUser,
+    requiresConfirmedSnapshot,
+    installedPage,
     state,
     TestSocket,
     opened: opened.promise,
@@ -352,6 +448,30 @@ function socketFixture(
 }
 
 describe('Node network errors', () => {
+  it('repairs a required Aggregate view without dropping or pushing past a retained refusal', async () => {
+    const fixture = socketFixture(aggregateSocket);
+    const refusal = { failure: { code: 'command-admission-grant-invalid' } };
+    Object.assign(fixture.state, {
+      blockedWork: true,
+      admissionRejection: refusal,
+      failure: refusal.failure,
+    });
+    fixture.requiresConfirmedSnapshot.mockReturnValue(true);
+    try {
+      await fixture.driver.resume();
+      expect(fixture.installedPage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          checkpoint: { aggregateIndex: 0, dispositionChainHash: hash },
+        }),
+      );
+      expect(fixture.state.admissionRejection).toBe(refusal);
+      expect(fixture.state.blockedWork).toBe(true);
+      expect(fixture.sent).toEqual([]);
+    } finally {
+      await fixture.driver.stop();
+    }
+  });
+
   it.effect.each([
     'node-producer-not-registered',
     'node-state-required',
@@ -422,8 +542,8 @@ describe('Node network errors', () => {
         ),
     },
   ])(
-    'registers $name producers only through the local authenticated Session',
-    async ({ network }) => {
+    'registers $name producers through the authorized Session',
+    async ({ name, network }) => {
       const registrations = new Set<string>();
       const admissions = vi.fn();
       class Session extends RpcTarget {
@@ -485,9 +605,9 @@ describe('Node network errors', () => {
       );
       expect(await current.register('node_test', false)).toBe('registered');
       expect(await network(remote).register('node_test', true)).toBe(
-        'not-local',
+        name === 'Aggregate' ? 'registered' : 'not-local',
       );
-      expect(admissions).toHaveBeenCalledTimes(3);
+      expect(admissions).toHaveBeenCalledTimes(name === 'Aggregate' ? 4 : 3);
       expect(admissions).toHaveBeenNthCalledWith(2, {
         nodeId: 'node_test',
         create: true,
@@ -662,10 +782,12 @@ describe('Node network errors', () => {
           },
         ];
 
-        first.dispatchEvent(frame({ type: 'commands', commands }));
+        first.dispatchEvent(frame(selectedFrame(family, commands)));
         await vi.waitFor(() =>
           expect(setup.receiveCommand).toHaveBeenCalledExactlyOnceWith(
-            ...commands,
+            ...(family === 'aggregate'
+              ? [expect.objectContaining({ range: expect.any(Object) })]
+              : commands),
           ),
         );
         expect(admitted).not.toHaveBeenCalled();
@@ -689,16 +811,21 @@ describe('Node network errors', () => {
         await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(2));
         expect(sent).toHaveLength(2);
         expect(setup.state.synchronization).toBe('online');
-        // 3 — Repeating admission must leave the next push in flight until repair.
-        first.dispatchEvent(
-          frame({
-            type: 'state-required',
-            reason: 'checkpoint-conflict',
-            requested: checkpoint,
-            retainedDispositionChainHash: hash,
-            current: checkpoint,
-          }),
-        );
+        // 3 — A failed recovery leaves the next push uncertain.
+        if (family === 'aggregate') {
+          first.rejectResourcePage = true;
+          first.dispatchEvent(frame({ type: 'recovery-required' }));
+        } else {
+          first.dispatchEvent(
+            frame({
+              type: 'state-required',
+              reason: 'checkpoint-conflict',
+              requested: checkpoint,
+              retainedDispositionChainHash: hash,
+              current: checkpoint,
+            }),
+          );
+        }
         await vi.waitFor(() =>
           expect(setup.recover).toHaveBeenCalledWith(
             expect.objectContaining({ code: 'node-checkpoint-conflict' }),
@@ -761,24 +888,27 @@ describe('Node network errors', () => {
       try {
         await driver.resume();
         TestSocket.current.dispatchEvent(
-          frame({ type: 'commands', commands: [selected] }),
+          frame(selectedFrame(socket.family, [selected])),
         );
         await vi.advanceTimersByTimeAsync(0);
-        expect(receiveCommand).toHaveBeenCalledExactlyOnceWith(selected);
+        expect(receiveCommand).toHaveBeenCalledExactlyOnceWith(
+          socket.family === 'aggregate'
+            ? expect.objectContaining({ range: expect.any(Object) })
+            : selected,
+        );
 
         // The second frame arrives in time but cannot be applied until expiry.
         TestSocket.current.dispatchEvent(
-          frame({
-            type: 'commands',
-            commands: [
+          frame(
+            selectedFrame(socket.family, [
               {
                 ...selected,
                 id: 'cmd_account_019e0010-1234-7800-8000-000000000002',
                 [socket.indexField]: 2,
                 pushIndex: 2,
               },
-            ],
-          }),
+            ]),
+          ),
         );
         vi.setSystemTime(deadline);
         applying.resolve();
@@ -946,7 +1076,7 @@ describe('Node network errors', () => {
 
         // 1 — The reply belongs to the current position, after an unrelated publication.
         TestSocket.current.dispatchEvent(
-          frame({ type: 'commands', commands: [selected] }),
+          frame(selectedFrame(socket.family, [selected])),
         );
         TestSocket.current.dispatchEvent(socket.challenge());
 
@@ -1022,6 +1152,7 @@ describe('Node network errors', () => {
         authenticate,
         sent,
         resume,
+        receiveCommand,
         checkpoint,
         selected,
       } = socketFixture(socket, { pushPaused: true });
@@ -1035,15 +1166,24 @@ describe('Node network errors', () => {
         await vi.waitFor(() => expect(sent).toHaveLength(1));
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         resume.mockImplementationOnce(connection => {
+          if (socket.family === 'aggregate') {
+            void receiveCommand();
+            return;
+          }
           connection.dispatchEvent(
-            frame({
-              type: 'commands',
-              commands: [{ ...selected, pushIndex: 2 }],
-            }),
+            frame(
+              selectedFrame(socket.family, [{ ...selected, pushIndex: 2 }]),
+            ),
           );
-          connection.dispatchEvent(
-            frame({ type: 'replay-complete', ...checkpoint, outcomeIndex: 0 }),
-          );
+          if (socket.family === 'service') {
+            connection.dispatchEvent(
+              frame({
+                type: 'replay-complete',
+                ...checkpoint,
+                outcomeIndex: 0,
+              }),
+            );
+          }
         });
 
         // 2 — The next eligible manual position is three. It needs its own request.
@@ -1814,10 +1954,7 @@ describe('Node network errors', () => {
             'node-backend-timeout': error => {
               expectTypeOf(error.extra.timeoutMs).toEqualTypeOf<number>();
               expectTypeOf(error.extra.operation).toEqualTypeOf<
-                | 'getSnapshot'
-                | 'createWebSocketTicket'
-                | 'registerNode'
-                | 'getCommandHistory'
+                'getSnapshot' | 'createWebSocketTicket' | 'registerNode'
               >();
               return error.extra.timeoutMs;
             },

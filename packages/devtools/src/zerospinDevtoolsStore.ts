@@ -36,9 +36,9 @@ export const zerospinDevtoolsStore = createStore<IZerospinDevtoolsStoreState>()(
           ...controls,
           sessionId,
           sessionDefinition: session.sessionDefinition,
-          get commandHistory() {
-            return session.commandHistory;
-          },
+          ...(session.readSubmissions && {
+            readSubmissions: request => session.readSubmissions!(request),
+          }),
           subscribe: listener => session.store.subscribe(() => listener()),
           getCommandDb: () => session.store.getState().initialized?.db ?? null,
           getClaims: () => session.store.getState().initialized?.claims ?? null,
@@ -90,9 +90,9 @@ export const zerospinDevtoolsStore = createStore<IZerospinDevtoolsStoreState>()(
           actorName: session.sessionDefinition.actorName,
           sessionName: session.sessionDefinition.sessionName,
           modelNames: session.sessionDefinition.modelNames,
-          get commandHistory() {
-            return session.commandHistory;
-          },
+          ...(session.readSubmissions && {
+            readSubmissions: request => session.readSubmissions!(request),
+          }),
           subscribe: listener =>
             session.store.subscribe(() => {
               listener();

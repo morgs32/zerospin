@@ -14,6 +14,10 @@ import type {
 import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { drainStandaloneCommands } from '@zerospin/core/StandaloneNode/drainStandaloneCommands';
+import type {
+  ISubmission,
+  ISubmissionRequest,
+} from '@zerospin/core/submission/types';
 import {
   makeZerospinError,
   mapParseError,
@@ -50,6 +54,7 @@ type IResult =
     }>;
 type INativeStandaloneSession = Readonly<{
   snapshot(): Promise<ISnapshot>;
+  readSubmissions(request: ISubmissionRequest): Promise<readonly ISubmission[]>;
   submit(
     commandName: string,
     payload: unknown,
@@ -238,6 +243,10 @@ export async function makeNativeStandaloneSession<
             }),
           );
         controls = {
+          readSubmissions: page =>
+            enqueue(() =>
+              node.readSubmissions({ expectedNodeId: nodeId, claims, page }),
+            ),
           snapshot: () => enqueue(snapshot),
           submit: (commandName, payload) =>
             enqueue(async () => {

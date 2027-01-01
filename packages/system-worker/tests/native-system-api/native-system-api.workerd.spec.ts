@@ -2,7 +2,10 @@ import { assert, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
+import {
+  AggregateLegacySocketServerMessageSchema,
+  AggregateSocketServerMessageSchema,
+} from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
@@ -315,17 +318,23 @@ async function connectLegacyActorSocket(
   );
   return observeSocket(response);
 }
+// This suite still exercises the retained AggregateActorChain directly.
+const TestAggregateSocketFrame = Schema.Union([
+  AggregateSocketServerMessageSchema,
+  AggregateLegacySocketServerMessageSchema,
+]);
+
 async function observeSocket(response: Response) {
   expect(response.status).toBe(101);
   const socket = response.webSocket;
   if (socket === null) expect.fail('Expected an Actor WebSocket');
-  type IFrame = typeof AggregateSocketServerMessageSchema.Type;
+  type IFrame = typeof TestAggregateSocketFrame.Type;
   const frames: IFrame[] = [];
   const closed: { code: number; reason: string }[] = [];
   const ready = Promise.withResolvers<IFrame>();
   let pending: PromiseWithResolvers<IFrame> | undefined = ready;
   const decode = Schema.decodeUnknownSync(
-    Schema.fromJsonString(AggregateSocketServerMessageSchema),
+    Schema.fromJsonString(TestAggregateSocketFrame),
   );
   socket.addEventListener('message', event => {
     try {

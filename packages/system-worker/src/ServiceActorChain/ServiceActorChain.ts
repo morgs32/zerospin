@@ -150,10 +150,7 @@ export class ServiceActorChain extends makeMigratableDORepo(
     command: IServiceHistoryCommand;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
-      this.#history.appendOriginalCommand(input).pipe(
-        Effect.tap(() => Effect.sync(this.#socket.wake)),
-        makeWorkerRpcEnvelope,
-      ),
+      this.#history.appendOriginalCommand(input).pipe(makeWorkerRpcEnvelope),
     );
   }
 

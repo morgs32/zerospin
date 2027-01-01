@@ -199,19 +199,6 @@ test('paused tabs converge after manual execution and reopen without duplicating
   // 1 — The first final must leave the second prediction visible once.
   const first = await open();
   const second = await open();
-  // Keep the reader open through both commits, including the other tab's edit.
-  await evaluate(first, () => {
-    const reader = globalThis.counter.session.commandHistory.open({ limit: 2 });
-    globalThis.historyReady = new Promise((resolve, reject) => {
-      globalThis.stopHistory = reader.subscribe(() => {
-        const { error, data } = reader.getSnapshot();
-        if (error) reject(error);
-        if (data[0]?.aggregateIndex === 2) {
-          resolve(data.map(row => row.aggregateIndex));
-        }
-      });
-    });
-  });
   const initial = await inspect(first);
   assertCommitted(initial, 7, 0);
   assert.equal(
@@ -279,8 +266,20 @@ test('paused tabs converge after manual execution and reopen without duplicating
     'pushed',
   );
   await Promise.all([visible(first, 9, 2), visible(second, 9, 2)]);
-  assert.deepEqual(await first.evaluate('globalThis.historyReady'), [2, 1]);
-  await first.evaluate('globalThis.stopHistory()');
+  for (const tab of [first, second]) {
+    const submissions = await evaluate(tab, () =>
+      globalThis.counter.session.readSubmissions({ limit: 2 }),
+    );
+    assert.deepEqual(
+      submissions.map(row => row.pushIndex),
+      [2, 1],
+    );
+    assert.deepEqual(
+      submissions.map(row => row.aggregateIndex),
+      [2, 1],
+    );
+    assert(submissions.every(row => row.outcome?._tag === 'Success'));
+  }
   const final = await inspect(second);
   assertCommitted(final, 9, 2);
   assert.equal(final.metadata.pushPaused, true);

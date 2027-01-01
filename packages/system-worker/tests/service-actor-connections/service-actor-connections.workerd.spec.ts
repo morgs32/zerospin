@@ -808,6 +808,23 @@ it.each([1, 2] as const)(
   },
 );
 
+it.each([
+  { type: 'subscribeHistory', afterActorCommandIndex: 0 },
+  { type: 'unsubscribeHistory' },
+])('rejects the retired Service socket frame $type', async request => {
+  const client = await openSocket();
+  await expect.poll(() => client.frames.at(-1)?.type).toBe('ready');
+  client.socket.send(JSON.stringify(resume));
+  await expect.poll(() => client.frames.at(-1)?.type).toBe('replay-complete');
+  const frameCount = client.frames.length;
+  client.socket.send(JSON.stringify(request));
+  await expect.poll(() => client.closeCode).toBe(4003);
+  expect(client.closeReason).toBe('state-required');
+  expect(client.frames.slice(frameCount)).toEqual([
+    { type: 'state-required', reason: 'connection-state-invalid' },
+  ]);
+});
+
 it('rejects a resume for a different Node than the spent ticket', async () => {
   const state = await openSocket();
   await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
@@ -1791,32 +1808,24 @@ it('retains exact release selections across hibernation and rejects historical c
   expect((await source.executeCommandsThrough(3)).result).toMatchObject({
     _tag: 'Success',
   });
-  for (const client of [full, second]) {
-    client.socket.send(
-      JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
-    );
-  }
-  for (const client of [full, second]) {
-    await expect
-      .poll(() =>
-        client.frames.flatMap(frame =>
-          frame.type === 'historyCommand'
-            ? [
-                [
-                  frame.command.actorCommandIndex,
-                  frame.command.serviceVersion,
-                  frame.command.contractVersion,
-                ],
-              ]
-            : [],
-        ),
-      )
-      .toEqual([
-        [1, 1, 1],
-        [2, 2, 2],
-        [3, 2, 2],
-      ]);
-  }
+  await expect
+    .poll(async () => {
+      const { result } = await chain.readPage({ limit: 10 });
+      return result._tag === 'Success'
+        ? result.success.commands.map(
+            ({ actorCommandIndex, serviceVersion, contractVersion }) => [
+              actorCommandIndex,
+              serviceVersion,
+              contractVersion,
+            ],
+          )
+        : result;
+    })
+    .toEqual([
+      [3, 2, 2],
+      [2, 2, 2],
+      [1, 1, 1],
+    ]);
   for (const [client, index] of [
     [full, 1],
     [second, 2],
@@ -1830,9 +1839,6 @@ it('retains exact release selections across hibernation and rejects historical c
       )
       .toEqual([index]);
   }
-  expect(peer.frames.filter(frame => frame.type === 'historyCommand')).toEqual(
-    [],
-  );
 });
 
 function delivered({ frames }: IJoinedSocket) {
@@ -2023,6 +2029,26 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
   }
   const readerCommands = delivered(reader);
   const emptyCommands = delivered(empty);
+  const originalOutcomes = await Promise.all(
+    [1, 2, 3].map(async serviceIndex => {
+      const { result } = await source.getServiceCommand({ serviceIndex });
+      if (
+        result._tag !== 'Success' ||
+        !result.success ||
+        !('outcome' in result.success) ||
+        !result.success.outcome
+      ) {
+        expect.fail('Expected original Service outcome');
+      }
+      return result.success.outcome;
+    }),
+  );
+  expect(originalOutcomes[0]).toMatchObject({
+    _tag: 'Success',
+    success: null,
+    finalizedAt: expect.any(Date),
+  });
+
   expect(
     readerCommands.map(command => command.delta.upserted.map(row => row.id)),
   ).toEqual([['rsv_selected'], [], [], []]);
@@ -2033,7 +2059,10 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
     );
     expect(
       commands.every(
-        command => command.failure === null && command.pushIndex === undefined,
+        command =>
+          command.failure === null &&
+          command.pushIndex === undefined &&
+          command.outcome === undefined,
       ),
     ).toBe(true);
   }
@@ -2041,6 +2070,10 @@ it('filters real Service deltas by model lock and sends resolutions only to the 
     Array(4).fill({ upserted: [], deleted: [] }),
   );
   for (const own of [readerCommands, delivered(editor), emptyCommands]) {
+    expect(own.map(command => command.outcome)).toEqual([
+      ...originalOutcomes,
+      undefined,
+    ]);
     expect(own.map(command => command.pushIndex)).toEqual([1, 2, 3, undefined]);
     expect(own[1]?.failure).toMatchObject({ code: 'operation-row-not-found' });
     expect(own[2]?.failure).toMatchObject({
@@ -2208,9 +2241,6 @@ it('keeps separate Service projections for employees in the same organization', 
       JSON.stringify({ ...resume, nodeId: 'node_' + employee }),
     );
     await expect.poll(() => socket.frames.at(-1)?.type).toBe('replay-complete');
-    socket.socket.send(
-      JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
-    );
     readers.push({
       employee,
       session,
@@ -2242,49 +2272,6 @@ it('keeps separate Service projections for employees in the same organization', 
   for (const { employee, session, socket } of readers) {
     await expect.poll(() => delivered(socket).length).toBe(1);
     const own = employee === 'alice';
-    await expect
-      .poll(
-        async () =>
-          (
-            await session.getCommandHistory({
-              args: [{ limit: 50 }],
-              traceContext: null,
-            })
-          ).result,
-      )
-      .toMatchObject({
-        _tag: 'Success',
-        success: {
-          hasOlder: false,
-          commands: own
-            ? [
-                {
-                  actorCommandIndex: 1,
-                  serviceIndex: 1,
-                  sessionId: 'sesn_alice',
-                  sessionIndex: 1,
-                  outcome: {
-                    _tag: 'Failure',
-                    phase: 'execution',
-                    failure: { code: 'fixture-continuation-failed' },
-                  },
-                },
-              ]
-            : [],
-        },
-      });
-    if (own) {
-      await expect
-        .poll(() => socket.frames.some(f => f.type === 'historyCommand'))
-        .toBe(true);
-    }
-    expect(
-      socket.frames.filter(f => f.type === 'historyCommand'),
-    ).toMatchObject(
-      own
-        ? [{ command: { actorCommandIndex: 1, sessionId: 'sesn_alice' } }]
-        : [],
-    );
     const [first] = delivered(socket);
     expect(first?.pushIndex).toBe(own ? 1 : undefined);
     expect(first?.failure?.code ?? null).toBe(
@@ -2370,14 +2357,6 @@ it('keeps separate Service projections for employees in the same organization', 
       };
       expect(result).toMatchObject(denied);
       expect(history.result).toMatchObject(denied);
-      expect(
-        (
-          await session.getCommandHistory({
-            args: [{ limit: 50 }],
-            traceContext: null,
-          })
-        ).result,
-      ).toMatchObject(denied);
       await expect.poll(() => socket.closeCode).toBe(4003);
       expect(socket.closeReason).toBe('session-access-revoked');
       expect(delivered(socket)).toHaveLength(1);
@@ -2531,12 +2510,6 @@ it.each([false, true])(
             serviceIndex,
             dispositionChainHash,
           });
-        client.socket.send(
-          JSON.stringify({
-            type: 'subscribeHistory',
-            afterActorCommandIndex: 0,
-          }),
-        );
       }
       const reader = { a: aliceV1, b: aliceV2, bob }[node];
       if (!reader) expect.fail('Missing Session');
@@ -2587,35 +2560,36 @@ it.each([false, true])(
     for (const reader of readers) {
       const { client, address, snapshot, authorize, reservationId } = reader;
       const { serviceVersion } = address;
-      const history = () =>
-        client.frames.flatMap(frame =>
-          frame.type === 'historyCommand' ? [frame.command] : [],
-        );
+      const archive = Effect.runSync(
+        getServiceActorChain({
+          key: {
+            systemId: key.systemId,
+            serviceName: address.serviceName,
+            actorName: address.actorName,
+            identity: address.claims.identity,
+          },
+        }),
+      );
       const originals = commands
         .filter(command => command.payload.reservationId === reservationId)
         .map((command, index) => ({
           ...command,
           actorCommandIndex: index + 1,
         }));
-      await expect.poll(history).toMatchObject(originals);
+      await expect
+        .poll(async () => (await archive.readPage({ limit: 10 })).result)
+        .toMatchObject({
+          _tag: 'Success',
+          success: { commands: originals.toReversed() },
+        });
       await expect
         .poll(() => delivered(client).at(-1)?.serviceIndex)
         .toBe(steps.length);
       using gateway = newSyncRpcSession<GatewayApi>(url);
       const session = authorize(gateway);
-      const [page, replay] = await Promise.all([
-        session.getCommandHistory({
-          args: [{ limit: 10 }],
-          traceContext: null,
-        }),
-        session.getBrowserCommands({
-          args: [{ serviceVersion, afterServiceIndex: snapshot.serviceIndex }],
-          traceContext: null,
-        }),
-      ]);
-      expect(page.result).toEqual({
-        _tag: 'Success',
-        success: { hasOlder: false, commands: history().reverse() },
+      const replay = await session.getBrowserCommands({
+        args: [{ serviceVersion, afterServiceIndex: snapshot.serviceIndex }],
+        traceContext: null,
       });
       let hash = genesis.dispositionChainHash;
       const expected = [];
@@ -2680,9 +2654,6 @@ it('keeps v2 live when v1 cannot authorize delivery on the same Service Actor Ch
   for (const { client, address } of [aliceV1, aliceV2]) {
     client.socket.send(JSON.stringify({ ...resume, nodeId: address.nodeId }));
     await expect.poll(() => client.frames.at(-1)?.type).toBe('replay-complete');
-    client.socket.send(
-      JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
-    );
   }
   // The test runner hosts v1. The v2 Worker checks its own policy.
   vi.spyOn(
@@ -2718,17 +2689,6 @@ it('keeps v2 live when v1 cannot authorize delivery on the same Service Actor Ch
         serviceIndex: 1,
         pushIndex: 1,
         delta: { upserted: [{ id: reservationId }] },
-      },
-    ]);
-  await expect
-    .poll(() => client.frames.filter(frame => frame.type === 'historyCommand'))
-    .toMatchObject([
-      {
-        command: {
-          actorCommandIndex: 1,
-          serviceVersion: 2,
-          outcome: { _tag: 'Success' },
-        },
       },
     ]);
   expect(client.socket.readyState).toBe(WebSocket.OPEN);

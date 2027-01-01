@@ -1,12 +1,21 @@
 import { AggregateNodeSynchronization } from '@zerospin/browser/AggregateNode/AggregateNodeSynchronization';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
+import type { IAggregateResourceRequest } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
+import {
+  AggregateRepoSocketClientMessageSchema,
+  AggregateSocketServerMessageSchema,
+  type IAggregateSocketServerMessage,
+} from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
+import { ResourceEnvelopeJsonCodec } from '@zerospin/core/models/ResourceEnvelopeJsonCodec';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import * as rpc from '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession';
+import type { IResult, IZerospinError } from '@zerospin/error';
 import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
+import * as Schema from 'effect/Schema';
 import { onTestFinished, vi } from 'vitest';
 
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
@@ -55,11 +64,101 @@ export async function nativeFiles(
     resolvedThrough: 0,
     resources,
   };
-  const getSnapshot = vi.fn(async () => ({
-    link: null,
-    result: { _tag: 'Success', success: snapshot },
+  const checkpoint = {
+    aggregateIndex: snapshot.aggregateIndex,
+    dispositionChainHash: snapshot.dispositionChainHash,
+  };
+  const view = 'a'.repeat(64);
+  const encodeResource = Schema.encodeSync(
+    Schema.fromJsonString(ResourceEnvelopeJsonCodec),
+  );
+  const readResourceChanges = vi.fn((request: IAggregateResourceRequest) => ({
+    rows: ('afterIndex' in request && request.afterIndex === null
+      ? resources
+      : []
+    )
+      .map(resource => ({
+        lastIndex: 0,
+        modelName: resource.modelName,
+        resourceId: resource.id,
+        deleted: false as const,
+        resource: encodeResource(resource),
+      }))
+      .sort((left, right) =>
+        left.modelName === right.modelName
+          ? left.resourceId.localeCompare(right.resourceId)
+          : left.modelName.localeCompare(right.modelName),
+      ),
+    cursor: null,
+    checkpoint,
+    view,
   }));
-  const registerNode = vi.fn(async () => ({
+  const sendFrame = Schema.encodeSync(
+    Schema.fromJsonString(AggregateSocketServerMessageSchema),
+  );
+  const readFrame = Schema.decodeUnknownSync(
+    Schema.fromJsonString(AggregateRepoSocketClientMessageSchema),
+  );
+  const sockets = new Set<NativeFixtureSocket>();
+  class NativeFixtureSocket extends EventTarget {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSED = 3;
+
+    readyState = NativeFixtureSocket.CONNECTING;
+    constructor(_url: URL) {
+      super();
+      sockets.add(this);
+      queueMicrotask(() => {
+        if (this.readyState !== NativeFixtureSocket.CONNECTING) return;
+        this.readyState = NativeFixtureSocket.OPEN;
+        this.dispatchEvent(new Event('open'));
+        this.receive({ type: 'ready' });
+      });
+    }
+    receive(frame: IAggregateSocketServerMessage) {
+      if (this.readyState === NativeFixtureSocket.OPEN) {
+        this.dispatchEvent(
+          new MessageEvent('message', { data: sendFrame(frame) }),
+        );
+      }
+    }
+    send(data: string) {
+      const frame = readFrame(data);
+      if (frame.type === 'readResourceChanges') {
+        this.receive({
+          type: 'resourcePage',
+          page: readResourceChanges(frame.request),
+        });
+      } else if (frame.type === 'readPushResolutions') {
+        this.receive({
+          type: 'pushResolutions',
+          through: frame.through,
+          resolutions: [],
+          hasMore: false,
+        });
+      } else if (frame.type === 'follow') {
+        this.receive({ type: 'following' });
+      }
+    }
+    close() {
+      if (this.readyState === NativeFixtureSocket.CLOSED) return;
+      this.readyState = NativeFixtureSocket.CLOSED;
+      sockets.delete(this);
+      this.dispatchEvent(new CloseEvent('close', { code: 1000 }));
+    }
+  }
+  vi.stubGlobal('WebSocket', NativeFixtureSocket);
+  const deliverFrame = (frame: IAggregateSocketServerMessage) => {
+    for (const socket of sockets) {
+      socket.dispatchEvent(
+        new MessageEvent('message', { data: sendFrame(frame) }),
+      );
+    }
+  };
+  const registerNode = vi.fn<
+    () => Promise<{ link: null; result: IResult<string, IZerospinError> }>
+  >(async () => ({
     link: null,
     result: { _tag: 'Success', success: 'registered' },
   }));
@@ -80,7 +179,7 @@ export async function nativeFiles(
   const openSession = vi.fn().mockReturnValue({ createWebSocketTicket });
   const renewSession = vi
     .fn()
-    .mockReturnValue({ getSnapshot, registerNode, createWebSocketTicket });
+    .mockReturnValue({ registerNode, createWebSocketTicket });
   const gateway: Pick<rpc.ISyncTargetApi<GatewayApi>, 'aggregate'> &
     Disposable = {
     aggregate: () => ({
@@ -127,7 +226,11 @@ export async function nativeFiles(
     replicaName,
     present,
     opened,
-    getSnapshot,
+    readResourceChanges,
+    deliverFrame,
+    disconnect: () => {
+      for (const socket of sockets) socket.close();
+    },
     createWebSocketTicket,
     renewSession,
     registerNode,
@@ -144,7 +247,7 @@ export async function nativeFiles(
 export async function connectedSession(request = inputs.request) {
   const files = await nativeFiles(request);
   const holdRejection = vi.fn<() => Promise<void>>();
-  vi.stubGlobal('navigator', { onLine: false });
+  vi.stubGlobal('navigator', { onLine: true });
   const held = Promise.withResolvers<{
     producer: AggregateNode;
     commandCoverage: IAggregateNodeDelivery['commandCoverage'];
@@ -182,6 +285,7 @@ export async function connectedSession(request = inputs.request) {
   const changed = vi.fn();
   const configuration = { ...game.configuration, apiUrl: request.apiUrl };
   const session = await makeNativeSession({ ...game, configuration, changed });
+  vi.stubGlobal('navigator', { onLine: false });
   onTestFinished(session.dispose);
   onTestFinished(() => release.resolve());
   changed.mockImplementation(session.snapshot);

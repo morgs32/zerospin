@@ -26,7 +26,6 @@ const retirement = makeNodeRetirement({
 const discovery = makeSessionDiscovery(
   'services',
   retirement.replaceProducer,
-  retirement.assertProducer,
 );
 export const serviceSessionDiscovery = {
   ...retirement,
@@ -68,7 +67,6 @@ export const serviceSessionDiscovery = {
     );
   },
   check: discovery.check,
-  history: discovery.history,
   resolveDatabase: discovery.resolveDatabase,
   async find(request: IServiceNodeRequest, revision: number) {
     return discovery.find(await serviceReference(request), revision);

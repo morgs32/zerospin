@@ -108,7 +108,7 @@ credential cannot restore access. Renewal never calls `initialize`.
 An idle Session needs no polling. When a push is ready,
 `AggregateNodeSynchronization` checks the ticket deadline. If the deadline
 has passed, it requests fresh credentials before sending. If expiry races
-the push, `AggregateActorChain` closes the socket with code `4001` and
+the push, `AggregateActorVersionRepo` closes the socket with code `4001` and
 reason `session-access-expired`. An idle reader gets the same challenge
 before the next protected batch. The close can reveal that activity occurred.
 After renewal the reader resumes from its previous checkpoint.
@@ -170,7 +170,7 @@ the result, including refinements, and discards extra fields before guards
 run or execution records the facts. Invalid output withholds the operation
 for retry. The schema is part of the Actor version even without pinned reads.
 Use `upgradeActor` for a schema change. The private access facts stay out of
-Session snapshots, Node submissions and public command history. Yield
+Session snapshots and Node submissions. Yield
 `new ActorAccessDenied()` only when the verified user has no access.
 Let other failures propagate so an outage withholds the operation and
 leaves pending work available for retry.

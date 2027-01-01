@@ -14,6 +14,10 @@ import type { IAnyAggregateSessionDefinition } from '@zerospin/core/aggregateSes
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeResourceFromEncodedRow } from '@zerospin/core/Node/resourceEnvelope';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
+import type {
+  ISubmission,
+  ISubmissionRequest,
+} from '@zerospin/core/submission/types';
 import {
   isZerospinError,
   makeZerospinError,
@@ -93,6 +97,9 @@ export async function makeNativeSession(props: {
   let controls:
     | {
         snapshot(): unknown;
+        readSubmissions(
+          request: ISubmissionRequest,
+        ): Promise<readonly ISubmission[]>;
         stage(contractName: string, payload: unknown): unknown;
         resume(): Promise<void>;
         suspend(): Promise<void>;
@@ -363,6 +370,17 @@ export async function makeNativeSession(props: {
               },
               failure: failure?.message ?? nodeState?.failure?.message ?? null,
             };
+          },
+          async readSubmissions(request) {
+            const attached = subscription;
+            if (disposed || !isAttached()) {
+              throw makeZerospinError('native-session-unavailable');
+            }
+            const submissions = await node.readSubmissions(request);
+            if (disposed || !isAttached() || attached !== subscription) {
+              throw makeZerospinError('native-session-unavailable');
+            }
+            return submissions;
           },
           stage(contractName, payload) {
             assertNotFailed();

@@ -1,15 +1,5 @@
 import { makeZerospinError } from '@zerospin/error';
-import {
-  and,
-  desc,
-  eq,
-  gt,
-  isNotNull,
-  isNull,
-  lt,
-  not,
-  sql,
-} from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, lt, not, sql } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
@@ -37,15 +27,13 @@ import type {
   IAggregateExposedCommand,
   IAggregateSessionDefinition,
 } from '../aggregateSession/types.ts';
-import type { IHistoryRequest } from '../commandHistory/CommandHistorySchema.ts';
-import type { ICommandHistoryEntry } from '../commandHistory/types.ts';
 import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { decodeCommandOutcomeColumns } from '../contracts/commandOutcomeColumns.ts';
 import { resolveContractResult } from '../contracts/resultCodec.ts';
 import { sameSessionIdentity } from '../identity/sameSessionIdentity.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
-import { historySubmission } from '../Node/historySubmission.ts';
+import { localSubmission } from '../Node/localSubmission.ts';
 import { makeNodeSqlGate, nodeWriteRefusal } from '../Node/makeNodeSqlGate.ts';
 import { nodeCommandIdSql } from '../Node/nodeCommandIdSql.ts';
 import type {
@@ -54,6 +42,7 @@ import type {
   INodeStatus,
   INodeSubscriber,
 } from '../Node/types.ts';
+import type { ISubmission, ISubmissionRequest } from '../submission/types.ts';
 
 import type { makeStandaloneContractReads } from './makeStandaloneContractReads.ts';
 import { standaloneCommandOutcomes } from './standaloneCommandOutcomes.ts';
@@ -162,22 +151,32 @@ export class StandaloneAggregateNode {
 
   /** A document can have several local identities. Check the attaching identity
    * before counting a result toward its page or exposing a retained submission. */
-  readHistory(props: {
+  readSubmissions(props: {
     expectedNodeId: string;
     claims: Readonly<Record<string, unknown>>;
-    page?: IHistoryRequest;
-  }) {
+    page: ISubmissionRequest;
+  }): Promise<readonly ISubmission[]> {
     const { expectedNodeId, claims, page } = props;
     return this.gate.run(async () => {
       const { nodeId } = await readAggregateNodeMetadata(this.db, nodeTables);
       if (nodeId !== expectedNodeId) {
         throw makeZerospinError('standalone-capability-stale');
       }
-      const commands: ICommandHistoryEntry[] = [];
+      if (
+        !Number.isSafeInteger(page.limit) ||
+        page.limit < 1 ||
+        page.limit > 100 ||
+        (page.beforePushIndex !== undefined &&
+          (!Number.isSafeInteger(page.beforePushIndex) ||
+            page.beforePushIndex < 1))
+      ) {
+        throw makeZerospinError('node-command-input-missing');
+      }
+      const submissions: ISubmission[] = [];
       const journal = nodeTables.commands;
       const outcomes = standaloneCommandOutcomes;
-      let before = page?.beforeActorCommandIndex;
-      for (;;) {
+      let before = page.beforePushIndex;
+      while (submissions.length < page.limit) {
         const rows = await this.db
           .select({ original: journal, execution: outcomes })
           .from(journal)
@@ -185,15 +184,12 @@ export class StandaloneAggregateNode {
           .where(
             and(
               isNotNull(journal.pushIndex),
-              page === undefined
-                ? isNull(outcomes.aggregateIndex)
-                : before === undefined
-                  ? isNotNull(outcomes.aggregateIndex)
-                  : lt(outcomes.aggregateIndex, before),
+              before === undefined ? undefined : lt(journal.pushIndex, before),
             ),
           )
-          .orderBy(desc(page ? outcomes.aggregateIndex : journal.pushIndex))
-          .limit(page ? 100 : -1);
+          .orderBy(desc(journal.pushIndex))
+          .limit(page.limit - submissions.length);
+        if (rows.length === 0) break;
         for (const { original, execution } of rows) {
           const command = readAggregateNodeCommand(
             original,
@@ -201,21 +197,18 @@ export class StandaloneAggregateNode {
             this.definition,
             true,
           );
+          before = command.pushIndex;
           if (!sameSessionIdentity(command.claims, claims)) continue;
-          if (page && commands.length === page.limit) {
-            return { commands, hasOlder: true };
-          }
-          const outcome = execution && decodeCommandOutcomeColumns(execution);
-          commands.push({
-            ...historySubmission(command, null),
+          submissions.push({
+            ...localSubmission(command, null),
+            pushIndex: command.pushIndex,
             aggregateVersion: command.aggregateVersion,
             aggregateIndex: execution?.aggregateIndex ?? null,
-            outcome: outcome && { phase: 'execution', ...outcome },
+            outcome: execution && decodeCommandOutcomeColumns(execution),
           });
         }
-        if (!page || rows.length < 100) return { commands, hasOlder: false };
-        before = rows.at(-1)?.execution?.aggregateIndex;
       }
+      return submissions;
     });
   }
 

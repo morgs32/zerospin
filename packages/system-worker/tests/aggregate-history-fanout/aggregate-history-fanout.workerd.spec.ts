@@ -1,4 +1,7 @@
-import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
+import {
+  AggregateLegacySocketServerMessageSchema,
+  AggregateSocketServerMessageSchema,
+} from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -192,11 +195,17 @@ function viewerRequest(
   });
 }
 
+// This suite still exercises the retained AggregateActorChain directly.
+const TestAggregateSocketFrame = Schema.Union([
+  AggregateSocketServerMessageSchema,
+  AggregateLegacySocketServerMessageSchema,
+]);
+
 function observeSocket({ webSocket: socket }: Response) {
   if (!socket) throw new Error('Expected an Aggregate Actor WebSocket');
-  const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
+  const frames: (typeof TestAggregateSocketFrame.Type)[] = [];
   const decode = Schema.decodeUnknownSync(
-    Schema.fromJsonString(AggregateSocketServerMessageSchema),
+    Schema.fromJsonString(TestAggregateSocketFrame),
   );
   let closed: number | undefined;
   socket.addEventListener('message', event => {

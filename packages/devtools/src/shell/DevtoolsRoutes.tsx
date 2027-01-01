@@ -4,7 +4,6 @@ import { SessionsCommandsLayout } from '../sessions/sessions/sessionId/commands/
 import { SessionsDatabaseIndexRoute } from '../sessions/sessions/sessionId/database/SessionsDatabaseIndexRoute.js';
 import { SessionsDatabaseLayout } from '../sessions/sessions/sessionId/database/SessionsDatabaseLayout.js';
 import { SessionsDatabaseModelRoute } from '../sessions/sessions/sessionId/database/SessionsDatabaseModelRoute.js';
-import { SessionsCommandHistoryRoute } from '../sessions/sessions/sessionId/history/SessionsCommandHistoryRoute.js';
 import { SessionsLogsRoute } from '../sessions/sessions/sessionId/logs/SessionsLogsRoute.js';
 import { SessionIndexRoute } from '../sessions/sessions/sessionId/SessionIndexRoute.js';
 import { SessionLayout } from '../sessions/sessions/sessionId/SessionLayout.js';
@@ -12,6 +11,7 @@ import {
   SessionPane,
   SessionStateRoute,
 } from '../sessions/sessions/sessionId/SessionPane.js';
+import { SessionsSubmissionsRoute } from '../sessions/sessions/sessionId/submissions/SessionsSubmissionsRoute.js';
 import { SessionsDetailEmpty } from '../sessions/sessions/SessionsDetailEmpty.js';
 import { SessionsLayout } from '../sessions/sessions/SessionsLayout.js';
 import { SettingsRoute } from '../SettingsRoute.js';
@@ -45,10 +45,10 @@ export function DevtoolsRoutes(props: {
             <Route element={<SessionPane />}>
               <Route path="state" element={<SessionStateRoute />} />
               <Route path="commands" element={<SessionsCommandsLayout />} />
-              {/* The router stays mounted while closed. Release history until the panel reopens. */}
+              {/* The router stays mounted while closed. Read submissions only while the panel is open. */}
               <Route
-                path="command-history"
-                element={isVisible ? <SessionsCommandHistoryRoute /> : null}
+                path="submissions"
+                element={isVisible ? <SessionsSubmissionsRoute /> : null}
               />
               <Route path="database" element={<SessionsDatabaseLayout />}>
                 <Route index element={<SessionsDatabaseIndexRoute />} />

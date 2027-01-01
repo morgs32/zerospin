@@ -49,7 +49,6 @@ import {
 } from '../workerConfiguration/workerConfiguration.js';
 
 import {
-  aggregateCheckpointView,
   aggregateResourceView,
   resolveResourceAdmission,
 } from './readResourceChanges.js';
@@ -484,11 +483,7 @@ export function aggregateRepoSocket(props: {
           case 'follow': {
             const { checkpoint, view, outcomeIndex } = message;
             if (
-              view !==
-                aggregateCheckpointView(
-                  aggregateResourceView(key, admission),
-                  checkpoint,
-                ) ||
+              view !== aggregateResourceView(key, admission) ||
               !isEqual(head(), checkpoint)
             ) {
               send(socket, { type: 'recovery-required' });
@@ -590,7 +585,14 @@ export function aggregateRepoSocket(props: {
               Object.hasOwn(models, row.modelName),
             ),
           };
-          send(socket, { type: 'livePatch', ...range, delta, resolutions });
+          const view = aggregateResourceView(key, admission);
+          send(socket, {
+            type: 'livePatch',
+            ...range,
+            view,
+            delta,
+            resolutions,
+          });
           socket.serializeAttachment({
             ...state,
             tail: {
