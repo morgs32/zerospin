@@ -168,7 +168,7 @@ export const checkServiceAccess = Effect.fn(
   yield* requireUnexpired(facts);
 });
 
-/** Only a fresh open can initialize. Its System command reenters this Repo, so it must run outside the execution permit. */
+/** Check Session access and run its declared initializer on a fresh open. */
 export const authorizeServiceSession = Effect.fn(
   'ServiceVersionRepo.authorizeServiceSession',
 )(function* (props: {

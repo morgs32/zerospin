@@ -44,14 +44,15 @@ On a known release, a missing or stale grant returns
 rechecks the grant and expiry before appending. A refusal leaves the admitted
 position and the Node’s producer checkpoint unchanged.
 
-| Origin         | Producer and retained evidence                                                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `direct`       | An authenticated Actor supplies verified facts, including optional `expiresAt`. A trusted caller supplies the complete payload under the release’s explicit grant. |
-| `session`      | Verified Actor facts, Session and Node coordinates, and `pushIndex`                                                                                                |
-| `scheduled`    | The installed Agent’s `agentName`, `agentVersion`, `pushIndex` and scheduled payload                                                                               |
-| `operation`    | The destination command carries the source address, `sourceIndex` and `operationIndex`. The destination release must grant the contract.                           |
-| `subscription` | A private update carries the publisher name and version, `sourceIndex`, a scoped payload and `admittedAt`.                                                         |
-| `continuation` | The emitting Chain retains `sourceIndex`, `operationIndex` and the frozen input for the private command.                                                           |
+| Origin           | Producer and retained evidence                                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `direct`         | An authenticated Actor supplies verified facts, including optional `expiresAt`. A trusted caller supplies the complete payload under the release’s explicit grant. |
+| `session`        | Verified Actor facts, Session and Node coordinates, and `pushIndex`                                                                                                |
+| `initialization` | The owner release, declaring Actor and contract coordinates identify the Session initializer. Verified Actor facts come from the fresh authorized open.            |
+| `scheduled`      | The installed Agent’s `agentName`, `agentVersion`, `pushIndex` and scheduled payload                                                                               |
+| `operation`      | The destination command carries the source address, `sourceIndex` and `operationIndex`. The destination release must grant the contract.                           |
+| `subscription`   | A private update carries the publisher name and version, `sourceIndex`, a scoped payload and `admittedAt`.                                                         |
+| `continuation`   | The emitting Chain retains `sourceIndex`, `operationIndex` and the frozen input for the private command.                                                           |
 
 Every direct invocation receives a fresh ID. A trusted call requires the exact contract version in the addressed release’s `contracts`. Omitting Actor fields grants no authority. Only verified subscription delivery can admit subscription updates.
 
@@ -114,8 +115,9 @@ A lost execution reply can leave the resources ahead of the finalized position. 
 For authenticated Session and direct commands, `AggregateChain` and
 `ServiceChain` commit a complete pending delivery in the same transaction as
 the original outcome. A replay on another release cannot replace that result.
-System commands, child operations and continuations have no human submission
-to publish. Compaction of the owner log leaves unacknowledged deliveries intact.
+Trusted direct commands, initializers, child operations and continuations have
+no human submission to publish. Compaction of the owner log leaves unacknowledged
+deliveries intact.
 
 An alarm drains the oldest pending owner position for each destination into
 `AggregateActorChain.appendOriginalCommand` or `ServiceActorChain.appendOriginalCommand`.

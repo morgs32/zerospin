@@ -297,7 +297,32 @@ it('skips the Session initializer on a granted Service call and rechecks access 
   });
 });
 
-it('runs that initializer when the same Service Actor opens a fresh Session', async () => {
+it('refuses trusted direct admission for a declared Session initializer', async () => {
+  const direct = await source.admitDirectCommand({
+    command: {
+      serviceName: 'reservations',
+      serviceVersion: 2,
+      origin: 'direct',
+      commandName: 'performReservationWork',
+      contractVersion: 1,
+      payload: JSON.stringify({
+        reservationId: 'rsv_selected',
+        expiresAt: 60000,
+        mode: 'success',
+      }),
+    },
+  });
+  expect(direct.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-grant-invalid' },
+  });
+  expect((await source.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+});
+
+it('opens with a declared initializer that has no trusted direct grant', async () => {
   routeServiceHttp();
   using gateway = newSyncRpcSession<GatewayApi>(url);
   const service = gateway.service({
@@ -415,11 +440,14 @@ it('runs that initializer when the same Service Actor opens a fresh Session', as
     ).toMatchObject({
       _tag: 'Success',
       success: {
+        serviceName: 'reservations',
+        serviceVersion: 2,
         origin: 'initialization',
         actorName: 'capabilityViewer',
         actorVersion: 2,
         commandName: 'performReservationWork',
         contractVersion: 1,
+        outcome: { _tag: 'Success' },
       },
     });
   } finally {
