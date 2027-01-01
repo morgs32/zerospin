@@ -1,8 +1,8 @@
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   adaptActorFacts,
-  prepareDownFacts,
   PreparedFactFieldsSchema,
+  prepareDownFacts,
   readPreparedFactFields,
 } from '@zerospin/core/actor/adaptActorFacts';
 import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';

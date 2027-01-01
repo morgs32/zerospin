@@ -60,8 +60,9 @@ export const prepareAggregateReplayInputForRelease = Effect.fn(
     ),
   );
   if (facts._tag === 'Failure') {
-    if (facts.failure !== AdapterRefused)
+    if (facts.failure !== AdapterRefused) {
       return yield* Effect.fail(facts.failure);
+    }
     return {
       prepared: { _tag: 'Refused' } as const,
       receivingFacts: undefined,

@@ -26,10 +26,10 @@ import type {
   IAggregateContractRelease,
   IContractFailure,
   IContractInput,
-  IPayloadAdapterInput,
   IContractProgramInput,
   IContractRelease,
   IInferContractExecutionRequirements,
+  IPayloadAdapterInput,
   IServiceContractRelease,
 } from '../types.ts';
 

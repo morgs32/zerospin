@@ -1,7 +1,7 @@
 import {
   DownFactsSchema,
-  prepareDownFacts,
   PreparedFactFieldsSchema,
+  prepareDownFacts,
   readPreparedFactFields,
 } from '@zerospin/core/actor/adaptActorFacts';
 import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
