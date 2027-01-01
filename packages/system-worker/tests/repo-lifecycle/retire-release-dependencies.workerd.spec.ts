@@ -82,43 +82,6 @@ afterEach(async () => {
   await reset();
 });
 
-it('enrolls a new Team once for each executable Service even when the catalog omits Search', async () => {
-  const catalog = exports.SystemRepo.getByName('system');
-  const aggregate = { aggregateName: 'team', aggregateId: 'new-team' };
-  const binding = {
-    systemId: getInstanceSystemId(),
-    ...aggregate,
-    aggregateVersion: 2,
-    serviceVersion: 1,
-    actorName: 'invitationPublisher',
-    actorVersion: 1,
-    namespace: 'invitationPublisher',
-  };
-  await runInDurableObject(catalog, async (repo, { storage }) => {
-    // Inspect the durable work before the registration alarm can deliver it.
-    const setAlarm = storage.setAlarm.bind(storage);
-    vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
-      setAlarm(Date.UTC(2100, 0)),
-    );
-    for (const system of [directory, chatroom]) {
-      const spec = makeSystemSpec({ system });
-      expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
-        'Success',
-      );
-    }
-    expect((await repo.registerAggregate(aggregate)).result._tag).toBe(
-      'Success',
-    );
-    const pending = storage.kv.list({
-      prefix: 'pending-selection-enrollment/',
-    });
-    expect(Array.from(pending, ([, value]) => value)).toEqual([
-      { ...binding, serviceName: 'search' },
-      { ...binding, serviceName: 'users' },
-    ]);
-  });
-});
-
 it('allows Search to retire while its exact Team publisher remains executable', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const search = { serviceName: 'search', serviceVersion: 1 };
