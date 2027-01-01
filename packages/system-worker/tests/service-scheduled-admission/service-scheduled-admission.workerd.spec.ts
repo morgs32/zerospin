@@ -97,6 +97,24 @@ it('recovers a lost scheduled admission after handoff and admits the next occurr
     recovered,
   );
 
+  for (const conflicting of [
+    { ...first, schedule: { ...first.schedule, actorVersion: 2 } },
+    { ...first, commandName: 'otherCommand' },
+    { ...first, contractVersion: 2 },
+    { ...first, payload: successor.payload },
+  ]) {
+    expect(
+      (await chain.admitScheduledServiceCommand(conflicting)).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'actor-schedule-admission-conflict' },
+    });
+  }
+  expect((await chain.getServiceCommand({ serviceIndex: 3 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+
   const original = (await chain.executeCommand({ serviceIndex: 2 })).result;
   if (original._tag !== 'Success' || recovered._tag !== 'Success') {
     expect.fail('Expected the original scheduled command evaluation');

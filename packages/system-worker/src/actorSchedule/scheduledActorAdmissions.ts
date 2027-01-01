@@ -2,6 +2,7 @@ import type { ScheduledActorCommandSchema } from '@zerospin/core/contracts/Comma
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { canonicalSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
+import { sha256 } from '@zerospin/core/utils/sha256';
 import { makeZerospinError } from '@zerospin/error';
 import { makeTable, primitives } from '@zerospin/shapes';
 import { eq } from 'drizzle-orm';
@@ -14,6 +15,8 @@ type IScheduledCommand = Omit<
   payload: string;
 };
 
+// Retain the occurrence and admission address after Chain compaction. The
+// original command owns the payload; this digest checks same-release retries.
 export const scheduledActorAdmissionsDbConfig = makeDbConfig({
   tables: {
     scheduledActorAdmissions: makeTable({
@@ -24,7 +27,7 @@ export const scheduledActorAdmissionsDbConfig = makeDbConfig({
         actorVersion: primitives.integer(),
         commandName: primitives.text(),
         contractVersion: primitives.integer(),
-        payload: primitives.text(),
+        payloadDigest: primitives.text(),
         id: primitives.id({ abbreviation: 'cmd' }),
         ownerIndex: primitives.integer(),
       },
@@ -36,7 +39,9 @@ const { scheduledActorAdmissions } = scheduledActorAdmissionsDbConfig.schema;
 
 function occurrenceKey(schedule: IScheduledCommand['schedule']) {
   const { actorName, identity, key, sourceIndex } = schedule;
-  return canonicalSessionIdentity([actorName, identity, key, sourceIndex]);
+  return sha256(
+    canonicalSessionIdentity([actorName, identity, key, sourceIndex]),
+  );
 }
 
 export const readScheduledActorAdmission = Effect.fn(
@@ -61,7 +66,7 @@ export const readScheduledActorAdmission = Effect.fn(
     (admitted.actorVersion !== command.schedule.actorVersion ||
       admitted.commandName !== command.commandName ||
       admitted.contractVersion !== command.contractVersion ||
-      admitted.payload !== command.payload)
+      admitted.payloadDigest !== sha256(command.payload))
   ) {
     return yield* makeZerospinError('actor-schedule-admission-conflict');
   }
@@ -83,7 +88,7 @@ export function recordScheduledActorAdmission(
       actorVersion: command.schedule.actorVersion,
       commandName: command.commandName,
       contractVersion: command.contractVersion,
-      payload: command.payload,
+      payloadDigest: sha256(command.payload),
       ...admission,
     })
     .run();

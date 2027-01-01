@@ -2,6 +2,7 @@ import {
   isAuthenticatedActorCommand,
   resolveActorAdmission,
 } from '@zerospin/core/actor/resolveActorAdmission';
+import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import {
   AggregateInitializationInputSchema,
   AggregateNodePushSchema,
@@ -19,6 +20,7 @@ import {
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { isPrivateSubscriptionCommandName } from '@zerospin/core/models/selectionInput';
+import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { getDeclaredOwnerRelease } from '@zerospin/core/system/getReleaseDependencies';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
@@ -77,6 +79,26 @@ export const ServiceAdmissionInputSchema = Schema.Union([
   }),
 ]);
 
+const validateScheduledActorAdmission = Effect.fn(
+  'validateScheduledActorAdmission',
+)(function* (
+  command:
+    | typeof ScheduledActorAggregateAdmissionSchema.Type
+    | typeof ScheduledActorServiceAdmissionSchema.Type,
+  release: IAnyAggregateRelease | IAnyServiceRelease | undefined,
+) {
+  const { actorName, actorVersion, identity } = command.schedule;
+  const actor = release?.actors[actorName];
+  if (
+    actor?.version !== actorVersion ||
+    actor.scheduledContracts?.[command.commandName]?.version !==
+      command.contractVersion
+  ) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
+  yield* validateActorIdentity({ actor, identity });
+});
+
 export const validateNativeAggregateAdmission = Effect.fn(
   'validateNativeAggregateAdmission',
 )(function* (
@@ -118,16 +140,7 @@ export const validateNativeAggregateAdmission = Effect.fn(
     return;
   }
   if (command.origin === 'scheduled' && 'schedule' in command) {
-    const { actorName, actorVersion, identity } = command.schedule;
-    const actor = release?.actors[actorName];
-    if (
-      actor?.version !== actorVersion ||
-      actor.scheduledContracts?.[command.commandName]?.version !==
-        command.contractVersion
-    ) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    yield* validateActorIdentity({ actor, identity });
+    yield* validateScheduledActorAdmission(command, release);
   }
   const contract = release && executionContracts(release)[command.commandName];
   if (contract?.continues !== undefined) {
@@ -190,16 +203,7 @@ export const validateNativeServiceAdmission = Effect.fn(
     return;
   }
   if (command.origin === 'scheduled' && 'schedule' in command) {
-    const { actorName, actorVersion, identity } = command.schedule;
-    const actor = release?.actors[actorName];
-    if (
-      actor?.version !== actorVersion ||
-      actor.scheduledContracts?.[command.commandName]?.version !==
-        command.contractVersion
-    ) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    yield* validateActorIdentity({ actor, identity });
+    yield* validateScheduledActorAdmission(command, release);
   }
   const contract = release && executionContracts(release)[command.commandName];
   if (contract?.continues !== undefined) {
