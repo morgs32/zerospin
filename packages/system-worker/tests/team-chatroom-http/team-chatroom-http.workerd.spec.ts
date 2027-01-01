@@ -1427,6 +1427,7 @@ it('AggregateVersionRepo.catchupSelection disconnects one caller while Users adm
       inputs: [
         {
           _tag: 'Initial',
+          previousEndCommandId: null,
           sourceIndex: 0,
           changes: { upserted: [], deleted: [] },
         },
@@ -1474,6 +1475,7 @@ it.each([
       inputs: [
         {
           _tag: 'Initial',
+          previousEndCommandId: null,
           sourceIndex: 0,
           changes: { upserted: [], deleted: [] },
         },
@@ -1524,6 +1526,7 @@ it.each(['getServiceSelectionAssignments', 'admitServiceSelection'] as const)(
             inputs: [
               {
                 _tag: 'Initial',
+                previousEndCommandId: null,
                 sourceIndex: 0,
                 changes: { upserted: [], deleted: [] },
               },

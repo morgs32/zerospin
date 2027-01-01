@@ -22,13 +22,14 @@ import {
 } from '@zerospin/system-worker/nativeAggregateSystem';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { eq, sql } from 'drizzle-orm';
+import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Fiber from 'effect/Fiber';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll, vi } from 'vitest';
 
-/* oxlint-disable eslint/no-restricted-imports -- Drive AggregateChain and AggregateVersionRepo with the same admitted command. */
 import {
   authorizeAggregateSession,
   decodeAggregateSession,
@@ -36,6 +37,9 @@ import {
 import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
 import { readReplayPage } from '../../../packages/system-worker/src/AggregateChain/readReplayPage.ts';
 import { resolveAggregateProjectionView } from '../../../packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts';
+/* oxlint-disable eslint/no-restricted-imports -- Drive AggregateChain and AggregateVersionRepo with the same admitted command. */
+import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
+import { serviceSelectionWhere } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionBindingColumns.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
 import { messageV1 } from '../src/zerospin/models/messageV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
@@ -183,6 +187,192 @@ const openHistory = Effect.fn('openHistory')(function* (index: number) {
 
 describe('Organization profile history', () => {
   it.effect(
+    'keeps exact retry assignments across a same-position end and restart',
+    () =>
+      Effect.gen(function* () {
+        const { chain: db, binding, admission } = yield* openHistory(0);
+        const delivery = { source, binding };
+        const initial = {
+          _tag: 'Initial',
+          sourceIndex: 5,
+          previousEndCommandId: null,
+          changes: { upserted: [], deleted: [] },
+        } as const;
+        const releaseOriginals = yield* Deferred.make<void>();
+        const initialEntered = yield* Deferred.make<void>();
+        const delayedInitial = yield* Deferred.succeed(
+          initialEntered,
+          undefined,
+        ).pipe(
+          Effect.andThen(Deferred.await(releaseOriginals)),
+          Effect.andThen(
+            admitServiceSelection({
+              ...admission,
+              delivery: { ...delivery, input: initial },
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(initialEntered);
+        // Drop the committed reply, then retry the original input.
+        yield* admitServiceSelection({
+          ...admission,
+          delivery: { ...delivery, input: initial },
+        });
+        const first = yield* admitServiceSelection({
+          ...admission,
+          delivery: { ...delivery, input: initial },
+        });
+        const end = {
+          _tag: 'End',
+          sourceIndex: 5,
+          startCommandId: first.id,
+        } as const;
+        const missingPredecessor = yield* Effect.exit(
+          admitServiceSelection({
+            ...admission,
+            delivery: {
+              ...delivery,
+              input: { ...end, startCommandId: 'cmd_unrelated' },
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(missingPredecessor)).toMatchObject({
+          _tag: 'Some',
+          value: { code: 'selection-predecessor-mismatch' },
+        });
+        const endEntered = yield* Deferred.make<void>();
+        const delayedEnd = yield* Deferred.succeed(endEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseOriginals)),
+          Effect.andThen(
+            admitServiceSelection({
+              ...admission,
+              delivery: { ...delivery, input: end },
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(endEntered);
+        yield* admitServiceSelection({
+          ...admission,
+          delivery: { ...delivery, input: end },
+        });
+        const stopped = yield* admitServiceSelection({
+          ...admission,
+          delivery: { ...delivery, input: end },
+        });
+        expect(
+          readSelectionAssignments({
+            db,
+            binding,
+            through: 5,
+            streamWhere: serviceSelectionWhere,
+          }),
+        ).toEqual([]);
+        const staleStart = yield* Effect.exit(
+          admitServiceSelection({
+            ...admission,
+            delivery: {
+              ...delivery,
+              input: { ...initial, previousEndCommandId: first.id },
+            },
+          }),
+        );
+        expect(Exit.findErrorOption(staleStart)).toMatchObject({
+          _tag: 'Some',
+          value: { code: 'selection-predecessor-mismatch' },
+        });
+        const successor = { ...initial, previousEndCommandId: stopped.id };
+        const resumed = yield* admitServiceSelection({
+          ...admission,
+          delivery: { ...delivery, input: successor },
+        });
+
+        expect(new Set([first.id, stopped.id, resumed.id]).size).toBe(3);
+        expect([
+          first.destinationIndex,
+          stopped.destinationIndex,
+          resumed.destinationIndex,
+        ]).toEqual([1, 2, 3]);
+        // Let both pre-admission requests run after the successor commits.
+        yield* Deferred.succeed(releaseOriginals, undefined);
+        expect(yield* Fiber.join(delayedInitial)).toEqual(first);
+        expect(yield* Fiber.join(delayedEnd)).toEqual(stopped);
+        expect(
+          yield* admitServiceSelection({
+            ...admission,
+            delivery: { ...delivery, input: successor },
+          }),
+        ).toEqual(resumed);
+
+        const conflictingEnd = yield* Effect.exit(
+          admitServiceSelection({
+            ...admission,
+            delivery: { ...delivery, input: { ...end, sourceIndex: 6 } },
+          }),
+        );
+        expect(conflictingEnd).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [{ error: { code: 'selection-end-conflict' } }] },
+        });
+        const delta = yield* admitServiceSelection({
+          ...admission,
+          delivery: {
+            ...delivery,
+            input: {
+              _tag: 'Delta',
+              previousSourceIndex: 5,
+              sourceIndex: 7,
+              changes: { upserted: [], deleted: [] },
+            },
+          },
+        });
+        const { commands } = aggregateChainDbConfig.schema;
+        const history = db
+          .select()
+          .from(commands)
+          .orderBy(commands.aggregateIndex)
+          .all()
+          .map(row => readAdmittedAggregateCommand(row, key));
+        expect(history.map(command => command.id)).toEqual([
+          first.id,
+          stopped.id,
+          resumed.id,
+          delta.id,
+        ]);
+        expect(history[1]).toMatchObject({ commandName: 'endSubscription' });
+        expect(history[2]?.payload).toEqual({
+          subscription: binding.namespace,
+          rows: [],
+        });
+        expect(history[1]?.payload).toEqual({
+          subscription: binding.namespace,
+        });
+        expect(
+          readSelectionAssignments({
+            db,
+            binding,
+            through: 5,
+            streamWhere: serviceSelectionWhere,
+          }),
+        ).toEqual([{ id: resumed.id, sourceIndex: 5, destinationIndex: 3 }]);
+        expect(
+          readSelectionAssignments({
+            db,
+            binding,
+            through: 7,
+            streamWhere: serviceSelectionWhere,
+          }),
+        ).toEqual([
+          { id: resumed.id, sourceIndex: 5, destinationIndex: 3 },
+          { id: delta.id, sourceIndex: 7, destinationIndex: 4 },
+        ]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
+  it.effect(
     'keeps the checkpoint before a required update that cannot apply',
     () =>
       Effect.gen(function* () {
@@ -202,6 +392,7 @@ describe('Organization profile history', () => {
             binding,
             input: {
               _tag: 'Initial',
+              previousEndCommandId: null,
               sourceIndex: 7,
               changes: { upserted: [jo], deleted: [] },
             },
@@ -290,6 +481,7 @@ describe('Organization profile history', () => {
             binding,
             input: {
               _tag: 'Initial',
+              previousEndCommandId: null,
               sourceIndex: 0,
               changes: { upserted: [], deleted: [] },
             },

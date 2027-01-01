@@ -210,6 +210,7 @@ describe('Initial selection replacement across source versions', () => {
             1,
             {
               _tag: 'Initial',
+              previousEndCommandId: null,
               sourceIndex: 0,
               changes: { upserted: [aliceProfile], deleted: [] },
             },
@@ -230,6 +231,7 @@ describe('Initial selection replacement across source versions', () => {
             2,
             {
               _tag: 'Initial',
+              previousEndCommandId: null,
               sourceIndex: 0,
               changes: { upserted: [], deleted: [] },
             },
