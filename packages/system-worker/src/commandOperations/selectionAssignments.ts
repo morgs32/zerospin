@@ -14,7 +14,7 @@ import {
   makeTable,
   primitives,
 } from '@zerospin/shapes';
-import { and, asc, desc, eq, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNull, lte, ne } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -81,12 +81,16 @@ export const selectionAssignmentDbConfig = makeDbConfig({
         sourceIndex: primitives.integer(),
         destinationIndex: primitives.integer({ primaryKey: true }),
         id: primitives.id({ abbreviation: 'cmd' }),
+        inputTag: primitives.enum({ values: ['Initial', 'Delta', 'End'] }),
+        predecessorCommandId: primitives.id({
+          abbreviation: 'cmd',
+          nullable: true,
+        }),
       },
       indexes: [
         {
           name: 'selection_assignment_order',
-          columns: [...selectionBindingColumns, 'sourceIndex'],
-          unique: true,
+          columns: [...selectionBindingColumns, 'destinationIndex'],
         },
       ],
     }),
@@ -94,12 +98,22 @@ export const selectionAssignmentDbConfig = makeDbConfig({
 });
 
 const table = selectionAssignmentDbConfig.schema.selectionAssignments;
-const { destinationIndex, sourceIndex, id } = table;
+const { destinationIndex, sourceIndex, id, inputTag, predecessorCommandId } =
+  table;
 
-function assignments(db: IDb) {
-  return db.select({ destinationIndex, sourceIndex, id }).from(table);
+const positionColumns = { destinationIndex, sourceIndex, id };
+
+function latestTransition(db: IDb, where: ReturnType<ISelectionStreamWhere>) {
+  return db
+    .select()
+    .from(table)
+    .where(and(where, ne(inputTag, 'Delta')))
+    .orderBy(desc(destinationIndex))
+    .limit(1)
+    .get();
 }
 
+/** Readiness needs the active start and its covered deltas, even at a reused source index. */
 export function readSelectionAssignments(props: {
   db: IDb;
   binding: ISelectionBinding;
@@ -108,13 +122,52 @@ export function readSelectionAssignments(props: {
 }) {
   const { db, binding, through, streamWhere } = props;
   const where = streamWhere(table, binding);
-  return assignments(db)
-    .where(and(where, lte(sourceIndex, through)))
-    .orderBy(asc(sourceIndex))
+  const transition = latestTransition(db, where);
+  if (transition?.inputTag !== 'Initial') return [];
+  return db
+    .select(positionColumns)
+    .from(table)
+    .where(
+      and(
+        where,
+        gte(destinationIndex, transition.destinationIndex),
+        lte(sourceIndex, through),
+      ),
+    )
+    .orderBy(asc(destinationIndex))
     .all();
 }
 
-/** Find the original assignment so the admitting Chain can verify the exact retry. */
+function commandPredecessor(input: ISelectionInput) {
+  if (input._tag === 'Initial') return input.previousEndCommandId;
+  if (input._tag === 'End') return input.startCommandId;
+  return null;
+}
+
+export function recordSelectionAssignment(props: {
+  tx: ITx;
+  assignment: typeof AssignmentSchema.Type;
+  input: ISelectionInput;
+}) {
+  const {
+    tx,
+    assignment: { binding, ...position },
+    input,
+  } = props;
+  tx.insert(table)
+    .values({
+      ...binding,
+      ...position,
+      inputTag: input._tag,
+      predecessorCommandId: commandPredecessor(input),
+    })
+    .run();
+}
+
+/*
+ * 1. Find the original assignment before checking the active interval.
+ * 2. Use the current interval and latest source position to admit a new update.
+ */
 export const readSelectionPosition = Effect.fn('readSelectionPosition')(
   function* (props: {
     tx: ITx;
@@ -124,28 +177,81 @@ export const readSelectionPosition = Effect.fn('readSelectionPosition')(
   }) {
     const { tx, binding, input, streamWhere } = props;
     const where = streamWhere(table, binding);
-    if (input._tag === 'Initial') {
-      return assignments(tx)
-        .where(where)
-        .orderBy(asc(sourceIndex))
-        .limit(1)
-        .get();
-    }
-    const previous = assignments(tx)
-      .where(where)
-      .orderBy(desc(sourceIndex))
-      .limit(1)
+    const predecessor = commandPredecessor(input);
+
+    // 1 — A delayed request can still recover its original assignment, but
+    // the same position can represent a start, an end and a distinct start.
+    // Deltas advance strictly and the next interval starts at or after the
+    // stop, so each delta's source position is unique within this stream.
+    const prior = tx
+      .select()
+      .from(table)
+      .where(
+        and(
+          where,
+          eq(inputTag, input._tag),
+          input._tag === 'Delta'
+            ? eq(sourceIndex, input.sourceIndex)
+            : predecessor === null
+              ? isNull(predecessorCommandId)
+              : eq(predecessorCommandId, predecessor),
+        ),
+      )
       .get();
-    if (previous && previous.sourceIndex >= input.sourceIndex) {
-      const prior = assignments(tx)
-        .where(and(where, eq(sourceIndex, input.sourceIndex)))
-        .get();
-      if (prior) return prior;
+    if (prior) {
+      if (
+        prior.aggregateVersion !== binding.aggregateVersion ||
+        prior.serviceVersion !== binding.serviceVersion
+      ) {
+        return yield* makeZerospinError('selection-binding-mismatch');
+      }
+      return {
+        id: prior.id,
+        sourceIndex: prior.sourceIndex,
+        destinationIndex: prior.destinationIndex,
+      };
     }
-    if (previous?.sourceIndex !== input.previousSourceIndex) {
+
+    // 2 — Only the latest end permits a fresh start. An end or delta needs
+    // the binding fixed by the active start. Both the command and this
+    // evidence commit in the same synchronous Chain transaction.
+    const transition = latestTransition(tx, where);
+    if (input._tag === 'Initial') {
+      if (
+        transition === undefined
+          ? predecessor === null
+          : transition.inputTag === 'End' &&
+            transition.id === predecessor &&
+            input.sourceIndex >= transition.sourceIndex
+      )
+        return undefined;
       return yield* makeZerospinError('selection-predecessor-mismatch');
     }
-    return undefined;
+    if (transition?.inputTag !== 'Initial') {
+      return yield* makeZerospinError('selection-predecessor-mismatch');
+    }
+    if (
+      transition.aggregateVersion !== binding.aggregateVersion ||
+      transition.serviceVersion !== binding.serviceVersion
+    ) {
+      return yield* makeZerospinError('selection-binding-mismatch');
+    }
+    const previous = tx
+      .select(positionColumns)
+      .from(table)
+      .where(where)
+      .orderBy(desc(destinationIndex))
+      .limit(1)
+      .get();
+    if (
+      previous !== undefined &&
+      (input._tag === 'End'
+        ? transition.id === predecessor &&
+          input.sourceIndex >= previous.sourceIndex
+        : input.previousSourceIndex === previous.sourceIndex)
+    )
+      return undefined;
+    return yield* makeZerospinError('selection-predecessor-mismatch');
   },
 );
 
@@ -153,6 +259,7 @@ const batchRefusals = new Set([
   'selection-binding-mismatch',
   'selection-initial-conflict',
   'selection-delta-conflict',
+  'selection-end-conflict',
   'selection-predecessor-mismatch',
   'aggregate-admission-backlog-full',
   'service-admission-backlog-full',
