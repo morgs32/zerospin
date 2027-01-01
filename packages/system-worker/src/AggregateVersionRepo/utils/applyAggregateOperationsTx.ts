@@ -1,10 +1,9 @@
 import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import { encodeOperation } from '@zerospin/core/contracts/encodeOperation';
+import type { IEvaluatedAggregateOperation } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
 import * as Struct from 'effect/Struct';
-
-import type { IEvaluatedAggregateOperation } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 
 import type { prepareAggregateOutput } from './prepareAggregateOutput.js';
 import type { readAggregateCommandTx } from './readAggregateCommandTx.js';

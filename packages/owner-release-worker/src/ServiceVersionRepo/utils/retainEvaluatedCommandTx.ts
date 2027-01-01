@@ -1,10 +1,8 @@
+import { type IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { recordResourceChanges } from '@zerospin/system-worker/resourceBranch/resourceBranch';
-import {
-  encodeServiceEvaluatedCommandRow,
-  type IEvaluatedServiceCommand,
-} from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { encodeServiceEvaluatedCommandRow } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 
 import type { readServiceOccurrenceTx } from './readServiceOccurrenceTx.js';

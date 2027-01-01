@@ -1,10 +1,10 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, asc, eq, gt, lte } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
 import { readLocalAggregateHistoryCommand } from '../AggregateVersionChain/aggregateHistoryStorage.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 
 import { aggregateVersionArchiveDbConfig } from './aggregateVersionArchiveDbConfig.js';
 

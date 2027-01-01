@@ -1,8 +1,8 @@
 import { AdmittedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
-import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';

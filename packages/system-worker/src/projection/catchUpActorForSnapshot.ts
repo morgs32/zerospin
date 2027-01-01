@@ -4,7 +4,14 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 
 /** Replay a fixed retained prefix without enrolling a continuing subscriber. */
-export function catchUpActorForSnapshot<ROW, E, R>(props: {
+export function catchUpActorForSnapshot<ROW, E, R>({
+  checkpoint,
+  minimumIndex,
+  readPage,
+  initializeHistory,
+  apply,
+  publish,
+}: {
   checkpoint(): number;
   minimumIndex: number;
   readPage(page: {
@@ -21,29 +28,26 @@ export function catchUpActorForSnapshot<ROW, E, R>(props: {
   publish(index: number): Effect.Effect<void, E, R>;
 }) {
   return Effect.gen(function* () {
-    yield* Effect.promise(props.initializeHistory).pipe(
+    yield* Effect.promise(initializeHistory).pipe(
       Effect.flatMap(readRpcEnvelope),
     );
     const head = yield* Effect.promise(() =>
-      props.readPage({ afterIndex: 0, maxIndex: 0 }),
+      readPage({ afterIndex: 0, maxIndex: 0 }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    if (
-      head.lastIndex < props.minimumIndex &&
-      props.checkpoint() < props.minimumIndex
-    ) {
+    if (head.lastIndex < minimumIndex && checkpoint() < minimumIndex) {
       return yield* makeZerospinError('actor-initializing');
     }
-    while (props.checkpoint() < head.lastIndex) {
-      const afterIndex = props.checkpoint();
+    while (checkpoint() < head.lastIndex) {
+      const afterIndex = checkpoint();
       const page = yield* Effect.promise(() =>
-        props.readPage({
+        readPage({
           afterIndex,
           maxIndex: Math.min(head.lastIndex, afterIndex + 64),
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      yield* props.publish(props.checkpoint());
-      yield* props.apply(page.rows);
-      if (props.checkpoint() <= afterIndex) {
+      yield* publish(checkpoint());
+      yield* apply(page.rows);
+      if (checkpoint() <= afterIndex) {
         return yield* makeZerospinError('actor-initializing');
       }
     }

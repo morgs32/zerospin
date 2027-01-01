@@ -1,4 +1,6 @@
 import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { isContractFinalized } from '@zerospin/core/contracts/make/constructContractRelease';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
@@ -17,13 +19,11 @@ import { executeCommand } from '@zerospin/owner-release-worker/ServiceVersionRep
 import { readEvaluatedCommand as readServiceEvaluation } from '@zerospin/owner-release-worker/ServiceVersionRepo/readEvaluatedCommand';
 import { replayCommand as replayServiceCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/replayCommands/replayCommand';
 import { prepareAggregateReplaySource } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
-import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
 import { prepareServiceReplaySource } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
-import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';

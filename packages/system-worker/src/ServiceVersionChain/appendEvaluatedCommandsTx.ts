@@ -1,8 +1,8 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { eq } from 'drizzle-orm';
 
-import type { IEvaluatedServiceCommand } from './evaluatedServiceCommand.js';
 import { serviceVersionChainDbConfig } from './serviceVersionChainDbConfig.js';
 
 const { historyHead } = serviceVersionChainDbConfig.schema;

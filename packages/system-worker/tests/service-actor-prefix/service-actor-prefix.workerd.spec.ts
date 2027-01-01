@@ -1,3 +1,4 @@
+import { EvaluatedServiceCommandSchema } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import type { IServiceSocketServerMessage } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -23,7 +24,6 @@ import {
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import type { IServiceExposedPublication } from '../../src/serviceProjection/serviceProjectionDbConfig.ts';
-import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 

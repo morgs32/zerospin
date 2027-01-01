@@ -1,3 +1,7 @@
+import {
+  EvaluatedAggregateCommandSchema,
+  type IEvaluatedAggregateCommand,
+} from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
@@ -60,11 +64,7 @@ import {
 
 import { aggregateVersionChainDbConfig } from './aggregateVersionChainDbConfig.js';
 import { aggregateVersionChainName } from './aggregateVersionChainName.js';
-import {
-  EvaluatedAggregateCommandSchema,
-  hasInvalidActorIdentity,
-  type IEvaluatedAggregateCommand,
-} from './evaluatedAggregateCommand.js';
+import { hasInvalidActorIdentity } from './evaluatedAggregateCommand.js';
 import { initializeBranchHistory } from './initializeBranchHistory/initializeBranchHistory.js';
 import {
   publishEvaluatedCommandsTx,

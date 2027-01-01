@@ -1,4 +1,5 @@
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type {
   IReadQuery,
   IReadQueryResult,
@@ -28,7 +29,6 @@ import type {
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
 import type { IServiceSnapshotRequest } from '../serviceProjection/captureServiceSnapshot.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
 import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
 

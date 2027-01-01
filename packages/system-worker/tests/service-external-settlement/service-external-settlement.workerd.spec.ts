@@ -1,3 +1,4 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -20,7 +21,6 @@ import { appendServiceCommand } from '../../src/ServiceChain/appendServiceComman
 import { compactServiceHistory } from '../../src/ServiceChain/compactServiceHistory.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
 import type { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
-import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { recordReservationWorkV1 as recordReservationWork } from '../declarations/contracts/recordReservationWorkV1.ts';
 
 import config, { system } from './system.ts';

@@ -1,10 +1,10 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import * as Effect from 'effect/Effect';
 
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { applyEvaluatedCommandsTx } from './applyEvaluatedCommandsTx.js';
 

@@ -1,3 +1,4 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeZerospinError } from '@zerospin/error';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
@@ -23,7 +24,6 @@ import {
 import type { IServiceProjectionSubscriber } from '../../src/serviceProjection/types.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { serviceVersionArchiveNameUtils } from '../../src/ServiceVersionArchive/serviceVersionArchiveName.ts';
-import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';

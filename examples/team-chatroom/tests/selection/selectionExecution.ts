@@ -1,3 +1,4 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { env } from 'cloudflare:workers';
@@ -13,7 +14,6 @@ import { ServiceChains } from '../../../../packages/system-worker/src/repoServic
 import { ServiceVersionChains } from '../../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import { readReplayCommandsPage } from '../../../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts';
 import type { serviceChainDbConfig } from '../../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
-import type { IEvaluatedServiceCommand } from '../../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 export function selectionExecution(props: {

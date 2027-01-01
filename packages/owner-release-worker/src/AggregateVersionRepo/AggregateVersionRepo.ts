@@ -2,6 +2,7 @@ import {
   AdmittedAggregateCommandSchema,
   type IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
+import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { OWNER_RELEASE_BINDING_PREFIX } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -19,10 +20,7 @@ import { type IRpcEnvelope } from '@zerospin/logger';
 import { getAggregateChain } from '@zerospin/system-worker/AggregateChain/getAggregateChain';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import { getSnapshot } from '@zerospin/system-worker/aggregateProjection/getSnapshot/getSnapshot';
-import {
-  decodeAggregateEvaluatedCommandRow,
-  type IEvaluatedAggregateCommand,
-} from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
+import { decodeAggregateEvaluatedCommandRow } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import { aggregateVersionRepoName } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoName';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';

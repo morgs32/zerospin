@@ -1,3 +1,5 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { IAnyError, IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
@@ -12,7 +14,6 @@ import {
 } from '../agentSubscriptions/agentSubscriptions.js';
 import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import { getAggregateAgentRepo } from '../AggregateAgentRepo/getAggregateAgentRepo.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type {
   IResourceBranchCheckpoint,
@@ -21,7 +22,6 @@ import type {
 } from '../resourceBranch/resourceBranch.js';
 import { getServiceAgentRepo } from '../ServiceAgentRepo/getServiceAgentRepo.js';
 import { serviceAgentRepoMigratableDORepoConfig } from '../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import {
   getHostedReleaseIdentity,
   getInstanceSystemId,

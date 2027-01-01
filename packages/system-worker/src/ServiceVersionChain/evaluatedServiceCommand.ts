@@ -123,10 +123,3 @@ export function decodeServiceEvaluatedCommandRow(
     ),
   );
 }
-
-export {
-  EvaluatedServiceCommandSchema,
-  EvaluatedServiceOperationSchema,
-  type IEvaluatedServiceCommand,
-  type IEvaluatedServiceOperation,
-} from '@zerospin/core/contracts/evaluatedServiceCommand';

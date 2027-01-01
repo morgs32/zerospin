@@ -1,12 +1,10 @@
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
+import { EvaluatedAggregateCommandSchema } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
-import {
-  decodeAggregateEvaluatedCommandRow,
-  EvaluatedAggregateCommandSchema,
-} from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
+import { decodeAggregateEvaluatedCommandRow } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { eq } from 'drizzle-orm';

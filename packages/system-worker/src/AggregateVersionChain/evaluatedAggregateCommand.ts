@@ -137,10 +137,3 @@ export function decodeAggregateEvaluatedCommandRow(
     ),
   );
 }
-
-export {
-  EvaluatedAggregateCommandSchema,
-  EvaluatedAggregateOperationSchema,
-  type IEvaluatedAggregateCommand,
-  type IEvaluatedAggregateOperation,
-} from '@zerospin/core/contracts/evaluatedAggregateCommand';

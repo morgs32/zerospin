@@ -1,14 +1,14 @@
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
+import {
+  EvaluatedServiceCommandSchema,
+  type IEvaluatedServiceCommand,
+} from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import {
-  EvaluatedServiceCommandSchema,
-  type IEvaluatedServiceCommand,
-} from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 
 import type { IServiceCommandOccurrence } from './types.js';

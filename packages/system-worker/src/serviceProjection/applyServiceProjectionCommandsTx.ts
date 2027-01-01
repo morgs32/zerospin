@@ -1,4 +1,5 @@
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
@@ -11,7 +12,6 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { prepareServiceProjectionOccurrence } from './prepareServiceProjectionOccurrence.js';
 import { serviceProjectionDbConfig } from './serviceProjectionDbConfig.js';

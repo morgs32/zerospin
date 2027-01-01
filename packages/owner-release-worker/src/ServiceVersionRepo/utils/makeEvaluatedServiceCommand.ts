@@ -1,7 +1,7 @@
+import { EvaluatedServiceCommandSchema } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { advanceDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
-import { EvaluatedServiceCommandSchema } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import type { Success } from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 

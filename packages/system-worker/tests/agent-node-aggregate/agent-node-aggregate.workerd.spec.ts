@@ -1,4 +1,5 @@
 import { AggregateAgentRepo } from '@zerospin/agent-worker/AgentRepos';
+import { EvaluatedAggregateCommandSchema } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData, ISystemSpec } from '@zerospin/core/system/types';
@@ -33,7 +34,6 @@ import {
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
-import { EvaluatedAggregateCommandSchema } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';

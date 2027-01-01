@@ -1,4 +1,8 @@
 import {
+  EvaluatedServiceCommandSchema,
+  type IEvaluatedServiceCommand,
+} from '@zerospin/core/contracts/evaluatedServiceCommand';
+import {
   ensureZerospinError,
   makeZerospinError,
   mapParseError,
@@ -17,11 +21,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import {
-  encodeServiceEvaluatedCommandRow,
-  EvaluatedServiceCommandSchema,
-  type IEvaluatedServiceCommand,
-} from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import { encodeServiceEvaluatedCommandRow } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
 
 import {

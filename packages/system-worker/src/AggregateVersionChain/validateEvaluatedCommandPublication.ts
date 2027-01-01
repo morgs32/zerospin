@@ -1,4 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import {
@@ -11,10 +12,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { aggregateVersionChainDbConfig } from './aggregateVersionChainDbConfig.js';
-import {
-  originalSessionPush,
-  type IEvaluatedAggregateCommand,
-} from './evaluatedAggregateCommand.js';
+import { originalSessionPush } from './evaluatedAggregateCommand.js';
 
 /** Validate the complete fresh suffix before any Archive can commit part of it. */
 export const validateEvaluatedCommandPublication = Effect.fn(

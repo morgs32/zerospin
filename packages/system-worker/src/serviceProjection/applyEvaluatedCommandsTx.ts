@@ -1,3 +1,4 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
@@ -8,7 +9,6 @@ import { serviceCommandResolution } from '../actorVersionHistory/commandResoluti
 import { encodePendingResolution } from '../actorVersionHistory/resolutionStorage.js';
 import { runEvaluatedCommandHook } from '../projection/runEvaluatedCommandHook.js';
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { applyServiceProjectionCommandsTx } from './applyServiceProjectionCommandsTx.js';
 import { readServiceResources } from './readServiceResources.js';

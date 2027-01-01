@@ -1,3 +1,4 @@
+import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { System } from '@zerospin/core/system/System';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
@@ -6,10 +7,7 @@ import * as Effect from 'effect/Effect';
 // oxlint-disable-next-line eslint/no-restricted-imports -- This fixture exercises the authored Game release.
 import { ChooseComputerMove } from '../../../../examples/tic-tac-toe/src/chooseComputerMove.ts';
 import type { IAdmittedAggregateCommand } from '../../src/AggregateChain/types.ts';
-import {
-  decodeAggregateEvaluatedCommandRow,
-  type IEvaluatedAggregateCommand,
-} from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
+import { decodeAggregateEvaluatedCommandRow } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';

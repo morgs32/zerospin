@@ -1,3 +1,4 @@
+import { type IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import {
   isSubscribed,
@@ -12,10 +13,7 @@ import { resolveWorkContract } from '../externalOperations/resolveWorkContract.j
 import { advanceDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import { serviceVersionArchiveDbConfig } from '../ServiceVersionArchive/serviceVersionArchiveDbConfig.js';
 
-import {
-  encodeServiceEvaluatedCommandRow,
-  type IEvaluatedServiceCommand,
-} from './evaluatedServiceCommand.js';
+import { encodeServiceEvaluatedCommandRow } from './evaluatedServiceCommand.js';
 
 /** Validate the entire fresh suffix before sending any Archive writes. */
 export const validateEvaluatedCommandPublication = Effect.fn(

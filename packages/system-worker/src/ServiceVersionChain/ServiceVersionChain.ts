@@ -1,3 +1,7 @@
+import {
+  EvaluatedServiceCommandSchema,
+  type IEvaluatedServiceCommand,
+} from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
@@ -61,11 +65,7 @@ import {
 
 import { adoptBranchCheckpoint } from './adoptBranchCheckpoint.js';
 import { appendEvaluatedCommandsTx } from './appendEvaluatedCommandsTx.js';
-import {
-  EvaluatedServiceCommandSchema,
-  type IEvaluatedServiceCommand,
-  type IServiceCommandCheckpoint,
-} from './evaluatedServiceCommand.js';
+import { type IServiceCommandCheckpoint } from './evaluatedServiceCommand.js';
 import { serviceVersionChainDbConfig } from './serviceVersionChainDbConfig.js';
 import { serviceVersionChainName } from './serviceVersionChainName.js';
 import { validateEvaluatedCommandPublication } from './validateEvaluatedCommandPublication.js';

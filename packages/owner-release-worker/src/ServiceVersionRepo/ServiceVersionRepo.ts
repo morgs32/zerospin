@@ -2,6 +2,7 @@ import {
   AdmittedServiceCommandSchema,
   type IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
+import { type IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
@@ -73,10 +74,7 @@ import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceC
 import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { captureServiceSnapshot } from '@zerospin/system-worker/serviceProjection/captureServiceSnapshot';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
-import {
-  decodeServiceEvaluatedCommandRow,
-  type IEvaluatedServiceCommand,
-} from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { decodeServiceEvaluatedCommandRow } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import type {
   IServiceOriginalCommandReceiver,

@@ -3,6 +3,7 @@ import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getA
 import type { IAggregateResourceRange } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import type { IActorDelta } from '@zerospin/core/aggregateSession/types';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
@@ -17,7 +18,6 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { runEvaluatedCommandHook } from '../../projection/runEvaluatedCommandHook.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import { recordSelectionChanges } from '../recordSelectionChanges.js';

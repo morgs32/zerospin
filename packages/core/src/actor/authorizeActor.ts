@@ -73,12 +73,14 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
     readAggregateApi,
     provideLayer = provideReleaseLayer,
   } = props;
+  const { aggregateId } =
+    'aggregateId' in props ? props : { aggregateId: undefined };
   const { authorize, accessSchema } = actor;
   if (!authorize) return yield* makeZerospinError('admission-policy-invalid');
 
   const program = Effect.suspend(() =>
     authorize({
-      ...('aggregateId' in props ? { aggregateId: props.aggregateId } : {}),
+      ...(aggregateId === undefined ? {} : { aggregateId }),
       identity: facts.identity,
       claims: facts.claims,
       db: authorizationDb(props),
@@ -99,13 +101,15 @@ export const authorizeActorAtEvaluation = Effect.fn(
   'authorizeActorAtEvaluation',
 )(function* (props: IActorAuthorizationOwner & { db: IDb; identity: unknown }) {
   const { actor, identity } = props;
+  const { aggregateId } =
+    'aggregateId' in props ? props : { aggregateId: undefined };
   const { authorize, accessSchema } = actor;
   if (!authorize || actor.aggregateApis) {
     return yield* makeZerospinError('admission-policy-invalid');
   }
   const program = Effect.suspend(() =>
     authorize({
-      ...('aggregateId' in props ? { aggregateId: props.aggregateId } : {}),
+      ...(aggregateId === undefined ? {} : { aggregateId }),
       identity,
       db: authorizationDb(props, true),
     }),

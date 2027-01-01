@@ -6,6 +6,7 @@ import {
   RecordedAggregateInputSchema,
   type AggregateNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { PREPARE_AGGREGATE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -38,7 +39,6 @@ import {
   dispatchAggregateReplayAdapter,
   type ICallAggregateReplaySourceAdapter,
 } from '../aggregateReplayAdapter/dispatchAggregateReplayAdapter.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import type {

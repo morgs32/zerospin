@@ -6,6 +6,7 @@ import {
   ServiceNodePushSchema,
   type RecordedServiceInputSchema,
 } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -87,7 +88,6 @@ import {
   prepareServiceReplayInput,
   type IServiceReplayRequest,
 } from '../serviceReplayAdapter/prepareServiceReplayInput.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { requireServiceAccess } from '../ServiceVersionRepo/requireServiceAccess.js';
 import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';

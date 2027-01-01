@@ -2,6 +2,7 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { decodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
@@ -63,10 +64,7 @@ import {
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { prepareAggregateReplaySource } from '../../src/aggregateReplayAdapter/prepareAggregateReplaySource.ts';
 import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
-import {
-  decodeAggregateEvaluatedCommandRow,
-  type IEvaluatedAggregateCommand,
-} from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
+import { decodeAggregateEvaluatedCommandRow } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { materializeCommandTx } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';

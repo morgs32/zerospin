@@ -3,6 +3,8 @@ import {
   type IActorAuthorizationOwner,
 } from '@zerospin/core/actor/authorizeActor';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeRecordingOperations } from '@zerospin/core/contracts/runContractProgram';
 import type { IContractOutput } from '@zerospin/core/contracts/types';
@@ -17,9 +19,6 @@ import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
-
 /** A failed read stays attached to the surrounding projection transaction. */
 export function runEvaluatedCommandHook(
   props: IActorAuthorizationOwner & {
@@ -28,7 +27,7 @@ export function runEvaluatedCommandHook(
     identity: Readonly<Record<string, unknown>>;
   },
 ) {
-  const { actor, release, command, tx } = props;
+  const { actor, release, command, tx, identity: portableIdentity } = props;
   const hook = actor.onEvaluatedCommand;
   if (!hook) return Effect.succeed(false);
   const program = Effect.gen(function* () {
@@ -37,7 +36,7 @@ export function runEvaluatedCommandHook(
     if (!shape) return yield* makeZerospinError('actor-capability-mismatch');
     const identity = yield* Schema.decodeUnknownEffect(
       makeShapeCodecs(shape).portableCompleteCodec,
-    )(props.identity, { onExcessProperty: 'error' }).pipe(Effect.orDie);
+    )(portableIdentity, { onExcessProperty: 'error' }).pipe(Effect.orDie);
     const result = actor.ownerWide
       ? { _tag: 'Authorized' as const, access: {} }
       : yield* authorizeActorAtEvaluation({ ...props, db: tx, identity });

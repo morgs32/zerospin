@@ -1,3 +1,5 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { getDeclaredOwnerRelease } from '@zerospin/core/system/getReleaseDependencies';
 import {
   OwnerReleaseSchema,
@@ -14,13 +16,11 @@ import * as Schema from 'effect/Schema';
 
 import { AgentSubscription } from './agentSubscriptions/agentSubscriptions.js';
 import { getAggregateAgentRepo } from './AggregateAgentRepo/getAggregateAgentRepo.js';
-import type { IEvaluatedAggregateCommand } from './AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
 import { readGrantedNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
 import type { IFanoutDelivery } from './makeFanoutQueue/makeFanoutQueue.js';
 import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
 import { getServiceAgentRepo } from './ServiceAgentRepo/getServiceAgentRepo.js';
-import type { IEvaluatedServiceCommand } from './ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from './ServiceVersionRepo/getServiceVersionRepo.js';
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 

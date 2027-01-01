@@ -2,6 +2,8 @@ import type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';
 import { agentScheduleDbConfig } from '@zerospin/core/agent/agentScheduleDbConfig';
 import { AgentDeadlineError } from '@zerospin/core/agent/compileCommandSchedules';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
@@ -18,7 +20,6 @@ import type {
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
 import type { aggregateAgentRepoDbConfig } from '@zerospin/system-worker/AggregateAgentRepo/aggregateAgentRepoDbConfig';
-import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
 import type {
@@ -27,7 +28,6 @@ import type {
   IResourceBranchPage,
 } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import type { serviceAgentRepoDbConfig } from '@zerospin/system-worker/ServiceAgentRepo/serviceAgentRepoDbConfig';
-import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { and, asc, eq, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';

@@ -1,6 +1,7 @@
 import type { IAggregatePushResolution } from '@zerospin/core/aggregateSession/AggregatePushResolutionSchema';
 import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -8,10 +9,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import type { aggregateVersionChainName } from './aggregateVersionChainName.js';
-import {
-  originalSessionPush,
-  type IEvaluatedAggregateCommand,
-} from './evaluatedAggregateCommand.js';
+import { originalSessionPush } from './evaluatedAggregateCommand.js';
 
 const Cursor = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PushResolutionRequest = Schema.Struct({

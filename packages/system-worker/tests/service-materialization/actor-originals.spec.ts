@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { resolveActorAdmission } from '@zerospin/core/actor/resolveActorAdmission';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
@@ -29,7 +30,6 @@ import { appendServiceCommand } from '../../src/ServiceChain/appendServiceComman
 import { readReplayCommandsPage } from '../../src/ServiceChain/readReplayCommandsPage.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
 import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
-import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { directory } from '../declarations/aggregates/directoryV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 

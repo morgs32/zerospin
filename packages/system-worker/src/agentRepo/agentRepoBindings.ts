@@ -1,11 +1,11 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 
 import type { aggregateVersionChainNameUtils } from '../AggregateVersionChain/aggregateVersionChainName.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { serviceVersionChainNameUtils } from '../ServiceVersionChain/serviceVersionChainName.js';
 
 import type { IAgentInitializationRequest } from './agentRuntimeTypes.js';

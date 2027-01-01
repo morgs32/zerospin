@@ -1,5 +1,9 @@
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import { encodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
+import {
+  EvaluatedServiceCommandSchema,
+  type IEvaluatedServiceCommand,
+} from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, gt, sql } from 'drizzle-orm';
@@ -9,10 +13,6 @@ import { isEqual } from 'es-toolkit';
 import { encodeHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { historySubmission } from '../actorCommandHistory/historySubmission.js';
 import { encodeSettlementColumns } from '../commandOperations/settlementStorage.js';
-import {
-  EvaluatedServiceCommandSchema,
-  type IEvaluatedServiceCommand,
-} from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { readServiceCommandOccurrence } from './readServiceCommandOccurrence.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';

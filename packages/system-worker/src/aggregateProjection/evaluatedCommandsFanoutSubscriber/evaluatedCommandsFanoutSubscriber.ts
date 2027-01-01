@@ -1,3 +1,4 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -8,7 +9,6 @@ import type * as ManagedRuntime from 'effect/ManagedRuntime';
 
 import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
 import type { AggregateVersionChain } from '../../AggregateVersionChain/AggregateVersionChain.js';
-import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IFanoutDelivery } from '../../makeFanoutQueue/makeFanoutQueue.js';
 import { makeFanoutSubscriber } from '../../makeFanoutSubscriber/makeFanoutSubscriber.js';
 import { getLocalAggregateVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';

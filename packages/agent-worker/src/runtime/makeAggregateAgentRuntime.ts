@@ -1,8 +1,8 @@
 import type { IAggregateAgentRelease } from '@zerospin/core/agent/types';
+import { EvaluatedAggregateCommandSchema } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { aggregateAgentRepoDbConfig } from '@zerospin/system-worker/AggregateAgentRepo/aggregateAgentRepoDbConfig';
 import { advanceDispositionChainHash } from '@zerospin/system-worker/aggregateDispositionChainHash/aggregateDispositionChainHash';
-import { EvaluatedAggregateCommandSchema } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 

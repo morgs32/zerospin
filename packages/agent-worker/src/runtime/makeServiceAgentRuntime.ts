@@ -1,8 +1,8 @@
 import type { IServiceAgentRelease } from '@zerospin/core/agent/types';
+import { EvaluatedServiceCommandSchema } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { serviceAgentRepoDbConfig } from '@zerospin/system-worker/ServiceAgentRepo/serviceAgentRepoDbConfig';
 import { advanceDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
-import { EvaluatedServiceCommandSchema } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 

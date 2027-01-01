@@ -1,11 +1,11 @@
 import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { prepareReplayAppliedOperation } from '@zerospin/core/contracts/prepareReplayAppliedOperation';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import type { Effect } from 'effect';
 
 import { advanceDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 
 import type { readAggregateCommandTx } from './readAggregateCommandTx.js';
 import type { resolveAggregateExecution } from './resolveAggregateExecution.js';
