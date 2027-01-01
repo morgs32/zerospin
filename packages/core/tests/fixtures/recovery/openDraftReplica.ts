@@ -14,6 +14,7 @@ import {
 import { nodeDb, openReplica } from '../../nodeDb.ts';
 
 import { draftSession, mailbox } from './draftSession.ts';
+import { seedPagedAggregateNode } from './seedPagedAggregateNode.ts';
 
 export const openDraftReplica = Effect.fn(function* (userId: string) {
   const definition = draftSession;
@@ -53,14 +54,8 @@ export const openDraftReplica = Effect.fn(function* (userId: string) {
     return node;
   });
   const node = yield* openNode;
-  yield* Effect.promise(() => node.initializeConnectedStorage());
-  yield* Effect.promise(() =>
-    node.initializeBaseline({
-      resources: [],
-      aggregateIndex: 0,
-      dispositionChainHash: '0'.repeat(64),
-      resolvedThrough: 0,
-    }),
+  const attachment = yield* Effect.promise(() =>
+    seedPagedAggregateNode(node, []),
   );
   const db = yield* openReplica(
     definition.models,
@@ -85,6 +80,7 @@ export const openDraftReplica = Effect.fn(function* (userId: string) {
   };
   return {
     node,
+    attachment,
     openNode,
     replica,
     installed,

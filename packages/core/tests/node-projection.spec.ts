@@ -1,6 +1,9 @@
-import { describe, expect, it } from '@effect/vitest';
+import { assert, describe, expect, it } from '@effect/vitest';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
+import type { IAggregateAttachment } from '@zerospin/core/AggregateNode/stageConfirmedChanges';
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
+import type { IAggregatePushResolution } from '@zerospin/core/aggregateSession/AggregatePushResolutionSchema';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { installAggregateNodeView } from '@zerospin/core/aggregateSession/installAggregateNodeView';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
@@ -53,6 +56,10 @@ import {
   models,
 } from './fixtures/recovery/counter.ts';
 import { observeInstallation } from './fixtures/recovery/installation.ts';
+import {
+  fixtureView,
+  seedPagedAggregateNode,
+} from './fixtures/recovery/seedPagedAggregateNode.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 
@@ -283,11 +290,19 @@ const aggregateCounter = Effect.gen(function* () {
     },
   });
   const opened = yield* openAggregate(definition);
-  yield* Effect.promise(async () => {
-    await opened.node.initialize();
-    await opened.node.initializeBaseline({ ...baseline, aggregateIndex: 0 });
-  });
-  return { ...opened, definition, replay };
+  const attachment = yield* Effect.promise(() =>
+    seedPagedAggregateNode(opened.node, baseline.resources),
+  );
+  const initial = yield* Effect.promise(() =>
+    opened.node.synchronizationProgress(),
+  );
+  return {
+    ...opened,
+    definition,
+    replay,
+    attachment,
+    initialIndex: initial.nodeIndex,
+  };
 });
 const serviceCounter = Effect.gen(function* () {
   const replay = { evaluations: 0, interrupt: false };
@@ -307,7 +322,7 @@ const serviceCounter = Effect.gen(function* () {
     await opened.node.initialize();
     await opened.node.initializeBaseline({ ...baseline, serviceIndex: 3 });
   });
-  return { ...opened, definition, replay };
+  return { ...opened, definition, replay, initialIndex: 0 };
 });
 
 type IProjectionNode = IRecoveryNode & {
@@ -321,6 +336,8 @@ type ICounter = {
   node: IProjectionNode;
   replay: { evaluations: number };
   statements: string[];
+  initialIndex: number;
+  attachment?: IAggregateAttachment;
 };
 
 const counters = [
@@ -352,6 +369,34 @@ const counters = [
     position: 4,
   },
 ] as const;
+const genesis = {
+  aggregateIndex: 0,
+  dispositionChainHash: baseline.dispositionChainHash,
+};
+
+function incrementResolution(
+  nodeId: string,
+  evidence: Pick<
+    IAggregatePushResolution,
+    'id' | 'aggregateIndex' | 'dispositionChainHash' | 'outcome'
+  >,
+): IAggregatePushResolution {
+  const {
+    claims,
+    nodeIndex: _nodeIndex,
+    stagingOutcome: _stagingOutcome,
+    ...command
+  } = aggregateInput;
+  return {
+    ...command,
+    ...evidence,
+    nodeId,
+    pushIndex: 1,
+    sessionIndex: 1,
+    identity: claims.identity,
+  };
+}
+
 const unbounded = (statements: string[]) =>
   statements.filter(query => !/where|insert/i.test(query));
 const readStorage = async (node: IRecoveryNode) => ({
@@ -361,7 +406,7 @@ const readStorage = async (node: IRecoveryNode) => ({
 });
 
 describe.each(counters)('$name publication', setup => {
-  const { input, index, invalidPayload, rejection, change, position } = setup;
+  const { input, index, invalidPayload, position } = setup;
   const open: Effect.Effect<ICounter, unknown, Scope.Scope> = setup.open;
 
   const admission = { _tag: 'Admitted', id: assignedA } as const;
@@ -419,11 +464,32 @@ describe.each(counters)('$name publication', setup => {
     { name: 'the same ID for another push', pushIndex: 2, id: assignedA },
   ])('refuses $name', ({ pushIndex, id }) =>
     Effect.gen(function* () {
-      const { node } = yield* open;
+      const { node, attachment } = yield* open;
       yield* Effect.promise(async () => {
         await node.accept({ ...input, sessionIndex: 1 });
-        await node.receiveCommand(setup.success);
-        await node.accept({ ...input, sessionIndex: 2 });
+        const accept = node.accept.bind(node);
+        if (node instanceof AggregateNode) {
+          assert(attachment);
+          const through = {
+            aggregateIndex: 1,
+            dispositionChainHash: rejected.dispositionChainHash,
+          };
+          await node.receiveRange(attachment, {
+            range: { from: genesis, through, delta: empty },
+            view: aggregateCheckpointView(fixtureView, through),
+            resolutions: [
+              incrementResolution(attachment.nodeId, {
+                ...through,
+                id: assignedA,
+                outcome: serviceSuccess,
+              }),
+            ],
+          });
+        } else {
+          assert(node instanceof ServiceNode && setup.name === 'Service');
+          await node.receiveCommand(setup.success);
+        }
+        await accept({ ...input, sessionIndex: 2 });
         const before = await readStorage(node);
         await expect(
           node.admitted({ pushIndex, admission: { _tag: 'Admitted', id } }),
@@ -445,7 +511,7 @@ describe.each(counters)('$name publication', setup => {
     { name: 'Session index zero', change: { sessionIndex: 0 } },
   ])('refuses $name before the first snapshot', ({ change }) =>
     Effect.gen(function* () {
-      const { node, replay } = yield* open;
+      const { node, replay, initialIndex } = yield* open;
       const command = { ...input, sessionIndex: 1, ...change };
       yield* Effect.promise(async () => {
         const before = await readStorage(node);
@@ -454,7 +520,7 @@ describe.each(counters)('$name publication', setup => {
         });
         expect(await readStorage(node)).toEqual(before);
         expect(await node.snapshot()).toMatchObject({
-          nodeIndex: 0,
+          nodeIndex: initialIndex,
           pushIndex: 0,
           commandCoverage: [],
         });
@@ -513,7 +579,7 @@ describe.each(counters)('$name publication', setup => {
     'publishes a prediction during attachment and only evidence on retry',
     () =>
       Effect.gen(function* () {
-        const { node, replay } = yield* open;
+        const { node, replay, initialIndex } = yield* open;
         const a = { ...input, sessionIndex: 1 };
         const b = { ...input, sessionIndex: 2 };
         const tracked: INodeStream['command'][] = [];
@@ -537,9 +603,9 @@ describe.each(counters)('$name publication', setup => {
                   { nodeId: null },
                   { nodeId: null },
                 ]);
-                expect((await node.snapshot()).nodeIndex).toBe(0);
+                expect((await node.snapshot()).nodeIndex).toBe(initialIndex);
                 await node.accept(a);
-              } else if (delivery.afterNodeIndex === 0) {
+              } else if (delivery.afterNodeIndex === initialIndex) {
                 first.resolve(delivery);
               } else {
                 retry.resolve(delivery);
@@ -548,16 +614,18 @@ describe.each(counters)('$name publication', setup => {
           });
           expect(await first.promise).toMatchObject({
             _tag: 'Delta',
-            afterNodeIndex: 0,
-            nodeIndex: 1,
+            afterNodeIndex: initialIndex,
+            nodeIndex: initialIndex + 1,
             delta: { upserted: [{ id: 'cnt_shared', amount: 1 }], deleted: [] },
-            commandCoverage: [{ nodeIndex: 1, pushIndex: 1, resolution: null }],
+            commandCoverage: [
+              { nodeIndex: initialIndex + 1, pushIndex: 1, resolution: null },
+            ],
           });
           const retained = await node.accept(a);
           expect(await retry.promise).toMatchObject({
             _tag: 'Delta',
-            afterNodeIndex: 1,
-            nodeIndex: 1,
+            afterNodeIndex: initialIndex + 1,
+            nodeIndex: initialIndex + 1,
             delta: empty,
             commandCoverage: [{ ...retained, resolution: null }],
           });
@@ -572,7 +640,8 @@ describe.each(counters)('$name publication', setup => {
     'replays once for a batch and publishes the failure only to its Session',
     () =>
       Effect.gen(function* () {
-        const { node, replay, statements } = yield* open;
+        const { node, replay, statements, attachment, initialIndex } =
+          yield* open;
         const a = { ...input, sessionIndex: 1 };
         const b = {
           ...input,
@@ -600,7 +669,29 @@ describe.each(counters)('$name publication', setup => {
           await node.accept(a);
           const retained = await node.accept(b);
           expect(replay.evaluations).toBe(2);
-          await node.receiveCommand(rejection, change);
+          const accept = node.accept.bind(node);
+          if (node instanceof AggregateNode) {
+            assert(attachment);
+            const through = {
+              aggregateIndex: 2,
+              dispositionChainHash: foreign.dispositionChainHash,
+            };
+            await node.receiveRange(attachment, {
+              range: { from: genesis, through, delta: foreign.delta },
+              view: aggregateCheckpointView(fixtureView, through),
+              resolutions: [
+                incrementResolution(attachment.nodeId, {
+                  aggregateIndex: 1,
+                  dispositionChainHash: rejected.dispositionChainHash,
+                  id: assignedA,
+                  outcome: serviceRejection.outcome,
+                }),
+              ],
+            });
+          } else {
+            assert(node instanceof ServiceNode && setup.name === 'Service');
+            await node.receiveCommand(setup.rejection, setup.change);
+          }
           const delta = {
             upserted: [{ id: 'cnt_shared', amount: 21 }],
             deleted: [],
@@ -613,12 +704,12 @@ describe.each(counters)('$name publication', setup => {
             metadata: {
               [index]: position,
               admittedThroughPushIndex: 1,
-              dispositionChainHash: change.dispositionChainHash,
+              dispositionChainHash: setup.change.dispositionChainHash,
             },
             delta,
             commandCoverage: [
               {
-                nodeIndex: 1,
+                nodeIndex: initialIndex + 1,
                 pushIndex: 1,
                 resolution: { id: assignedA, failure: privateFailure },
               },
@@ -629,7 +720,7 @@ describe.each(counters)('$name publication', setup => {
             commandCoverage: [],
             delta,
           });
-          expect(await node.accept(b)).toEqual(retained);
+          expect(await accept(b)).toEqual(retained);
           expect(replay.evaluations).toBe(3);
           expect(statements.some(query => /insert/i.test(query))).toBe(true);
           expect(unbounded(statements)).toEqual([]);
@@ -661,11 +752,17 @@ const pendingRow = {
 
 describe('Late resolutions', () => {
   it.effect(
-    'Aggregate joins a selected final on admission without advancing nodeIndex',
+    'Aggregate resolves a missing private result from an already installed range',
     () =>
       Effect.gen(function* () {
-        const { node, definition, statements, runSync } =
-          yield* aggregateCounter;
+        const {
+          node,
+          definition,
+          statements,
+          runSync,
+          attachment,
+          initialIndex,
+        } = yield* aggregateCounter;
         const command = { ...aggregateInput, sessionIndex: 1 };
         const { tables, schema } = aggregateSessionRepoDbConfig;
         const { commands } = schema;
@@ -682,9 +779,15 @@ describe('Late resolutions', () => {
           )
           .run();
         const final = { ...noChange, aggregateIndex: 1 } as const;
+        const through = {
+          aggregateIndex: final.aggregateIndex,
+          dispositionChainHash: final.dispositionChainHash,
+        };
+        const range = { from: genesis, through, delta: empty };
+        const view = aggregateCheckpointView(fixtureView, through);
         yield* Effect.promise(async () => {
           await node.accept(command);
-          await node.receiveCommand(final);
+          await node.receiveRange(attachment, { range, view, resolutions: [] });
           const installs = [];
           for (const [db, sessionId, requests] of [
             [origin, command.sessionId, [command]],
@@ -703,15 +806,22 @@ describe('Late resolutions', () => {
             expect(readSharedCounter(db)).toMatchObject({ amount: 1 });
           }
           statements.length = 0;
-          await node.admitted({
-            pushIndex: 1,
-            admission: { _tag: 'Admitted', id: final.id },
+          await node.receiveRange(attachment, {
+            range,
+            view,
+            resolutions: [
+              incrementResolution(attachment.nodeId, {
+                ...through,
+                id: final.id,
+                outcome: serviceSuccess,
+              }),
+            ],
           });
           for (const { db, delta } of installs) {
             expect(await delta).toMatchObject({
               _tag: 'Delta',
-              afterNodeIndex: 2,
-              nodeIndex: 2,
+              afterNodeIndex: initialIndex + 2,
+              nodeIndex: initialIndex + 3,
               pushIndex: 1,
               outcomeIndex: 1,
               metadata: {
@@ -754,7 +864,8 @@ describe('Late resolutions', () => {
             definition,
           );
           try {
-            await reopened.initialize(false);
+            await reopened.initializePagedStorage(false);
+            await reopened.authenticated(reopened.definition.identity);
             const { resources, ...fresh } = await reopened.snapshot({
               pendingCommands,
             });
@@ -1228,23 +1339,20 @@ describe('Node unique label transfers', () => {
       index: 'serviceIndex',
     },
   ] as const;
-  type ILabels = IRecoveryNode & {
-    initializeBaseline(
-      baseline: Parameters<
-        (AggregateNode | ServiceNode)['initializeBaseline']
-      >[0],
-    ): Promise<void>;
-  };
   it.effect.each([...folders])(
     '$name transfers a label before its release and rolls back a later collision',
     setup =>
       Effect.gen(function* () {
-        const { initial, first, second, index } = setup;
-        const open: Effect.Effect<{ node: ILabels }, unknown, Scope.Scope> =
-          setup.open;
-        const { node } = yield* open;
+        const { initial, index } = setup;
+        const { node } = yield* setup.open;
         yield* Effect.promise(async () => {
-          await node.initializeConnectedStorage();
+          const attachment =
+            node instanceof AggregateNode
+              ? await seedPagedAggregateNode(node, initial.resources)
+              : null;
+          if (node instanceof ServiceNode) {
+            await node.initializeConnectedStorage();
+          }
           await node.db
             .run(sql`CREATE TEMP TRIGGER preserve_folder BEFORE DELETE ON folder
               WHEN OLD.id = 'fld_unchanged' BEGIN SELECT RAISE(ABORT, 'Unchanged unique key'); END`);
@@ -1252,13 +1360,29 @@ describe('Node unique label transfers', () => {
             .run(sql`CREATE TEMP TRIGGER preserve_folder_id BEFORE UPDATE OF id ON folder
               BEGIN SELECT RAISE(ABORT, 'Unnecessary key rewrite'); END`);
 
-          await node.initializeBaseline(initial);
-          await node.snapshot();
-          await node.receiveCommand(first);
+          if (node instanceof ServiceNode) {
+            assert(setup.name === 'Service');
+            await node.initializeBaseline(setup.initial);
+          }
+          const initialIndex = (await node.snapshot()).nodeIndex;
+          const through = {
+            aggregateIndex: 1,
+            dispositionChainHash: transfer.dispositionChainHash,
+          };
+          if (node instanceof AggregateNode && attachment) {
+            await node.receiveRange(attachment, {
+              range: { from: genesis, through, delta: transfer.delta },
+              view: aggregateCheckpointView(fixtureView, through),
+              resolutions: [],
+            });
+          } else {
+            assert(node instanceof ServiceNode && setup.name === 'Service');
+            await node.receiveCommand(setup.first);
+          }
           const durable = await node.snapshot({ authoritative: true });
           const projected = await node.snapshot();
           expect(durable).toMatchObject({
-            nodeIndex: 1,
+            nodeIndex: initialIndex + 1,
             metadata: {
               [index]: 1,
               dispositionChainHash: transfer.dispositionChainHash,
@@ -1270,7 +1394,22 @@ describe('Node unique label transfers', () => {
           expect(new Set(projected.resources)).toEqual(
             new Set(durable.resources),
           );
-          await expect(node.receiveCommand(second)).rejects.toMatchObject({
+          const next = {
+            aggregateIndex: 2,
+            dispositionChainHash: collision.dispositionChainHash,
+          };
+          let collisionAttempt: Promise<void>;
+          if (node instanceof AggregateNode && attachment) {
+            collisionAttempt = node.receiveRange(attachment, {
+              range: { from: through, through: next, delta: collision.delta },
+              view: aggregateCheckpointView(fixtureView, next),
+              resolutions: [],
+            });
+          } else {
+            assert(node instanceof ServiceNode && setup.name === 'Service');
+            collisionAttempt = node.receiveCommand(setup.second);
+          }
+          await expect(collisionAttempt).rejects.toMatchObject({
             cause: {
               message: expect.stringContaining(
                 'UNIQUE constraint failed: folder.label',
@@ -1279,7 +1418,7 @@ describe('Node unique label transfers', () => {
           });
           const after = await node.snapshot({ authoritative: true });
           expect(after.metadata).toEqual(durable.metadata);
-          expect(after.nodeIndex).toBe(1);
+          expect(after.nodeIndex).toBe(initialIndex + 1);
           expect(after.resources).toEqual(durable.resources);
           expect((await node.snapshot()).resources).toEqual(
             projected.resources,

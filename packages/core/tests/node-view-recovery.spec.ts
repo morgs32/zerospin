@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { assert, describe, expect, it } from '@effect/vitest';
 import { makeConnectedAggregateConnection } from '@zerospin/browser/AggregateNode/makeConnectedAggregateConnection';
 import * as workerPorts from '@zerospin/browser/Node/acquireWorkerPort';
 import { makeOutboxSubscriber } from '@zerospin/browser/outbox/makeOutboxSubscriber';
@@ -16,8 +16,10 @@ import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/Aggrega
 import {
   aggregateNodeCommands,
   aggregateNodeMetadata,
+  aggregateSubmissions,
 } from '@zerospin/core/AggregateNode/aggregateNodeTables';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
+import type { IAggregateAttachment } from '@zerospin/core/AggregateNode/stageConfirmedChanges';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { installAggregateNodeView } from '@zerospin/core/aggregateSession/installAggregateNodeView';
@@ -91,6 +93,10 @@ import {
 import { createDraftV1 } from './fixtures/recovery/createDraftV1.ts';
 import { editDraftV1 } from './fixtures/recovery/editDraftV1.ts';
 import { openDraftReplica } from './fixtures/recovery/openDraftReplica.ts';
+import {
+  fixtureView,
+  seedPagedAggregateNode,
+} from './fixtures/recovery/seedPagedAggregateNode.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 const rejectedIncrement = {
@@ -344,19 +350,18 @@ function openAggregate() {
         return { node, projection };
       });
     const { node, projection } = yield* create();
-    yield* Effect.promise(() => node.initializeConnectedStorage());
-    yield* Effect.promise(() =>
-      node.initializeBaseline({ ...baseline, aggregateIndex: 0 }),
+    const attachment = yield* Effect.promise(() =>
+      seedPagedAggregateNode(node, baseline.resources),
     );
     const read = async () => ({
       commands: await db
         .select()
-        .from(aggregateNodeCommands)
-        .orderBy(aggregateNodeCommands.nodeIndex),
+        .from(aggregateSubmissions)
+        .orderBy(aggregateSubmissions.nodeIndex),
       metadata: await db.select().from(aggregateNodeMetadata),
       resources: await db.select().from(counterV1.drizzleSchema),
     });
-    return { node, projection, create, definition, read };
+    return { node, projection, attachment, create, definition, read };
   });
 }
 
@@ -442,7 +447,7 @@ describe('Aggregate Session checkpoint recovery', () => {
     'reopens a rejected create with its dependent edit still at push 2',
     () =>
       Effect.gen(function* () {
-        const { node, openNode, replica, staging, staged } =
+        const { node, attachment, openNode, replica, staging, staged } =
           yield* openDraftReplica('alice');
         yield* stageAggregateSessionCommandTx(replica.db, {
           ...staging,
@@ -476,7 +481,7 @@ describe('Aggregate Session checkpoint recovery', () => {
         expect(second).toMatchObject({
           nodeId: first.nodeId,
           sessionIndex: 2,
-          nodeIndex: 2,
+          nodeIndex: first.nodeIndex + 1,
           pushIndex: 2,
         });
         expect(JSON.parse(edit.payload)).toEqual({
@@ -496,14 +501,36 @@ describe('Aggregate Session checkpoint recovery', () => {
           expect((await node.snapshot()).resources).toMatchObject([
             { subject: 'Offline' },
           ]);
-          await node.receiveCommand({
-            id: assignedA,
-            commandName: 'createDraft',
+          const through = {
             aggregateIndex: 1,
-            pushIndex: 1,
-            failure,
             dispositionChainHash: finalHash,
-            delta: { upserted: [], deleted: [] },
+          };
+          const {
+            claims,
+            nodeIndex: _nodeIndex,
+            stagingOutcome: _staging,
+            ...original
+          } = create;
+          await node.receiveRange(attachment, {
+            range: {
+              from: { aggregateIndex: 0, dispositionChainHash: '0'.repeat(64) },
+              through,
+              delta: { upserted: [], deleted: [] },
+            },
+            view: aggregateCheckpointView(fixtureView, through),
+            resolutions: [
+              {
+                ...original,
+                ...through,
+                id: assignedA,
+                nodeId: first.nodeId,
+                pushIndex: first.pushIndex,
+                identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+                  claims.identity,
+                ),
+                outcome: { _tag: 'Failure', failure, finalizedAt: new Date(1) },
+              },
+            ],
           });
           expect((await node.snapshot()).resources).toEqual([]);
           await node.close();
@@ -512,7 +539,8 @@ describe('Aggregate Session checkpoint recovery', () => {
         // 2 — A cold rebuild keeps the edit even without a visible draft.
         const reopened = yield* openNode;
         yield* Effect.promise(async () => {
-          await reopened.initializeConnectedStorage(false);
+          await reopened.initializePagedStorage(false);
+          await reopened.authenticated(reopened.definition.identity);
           const recovered = await reopened.snapshot({
             pendingCommands: staged,
           });
@@ -541,11 +569,18 @@ describe('Aggregate Session checkpoint recovery', () => {
             createdAt: new Date(0),
             updatedAt: new Date(0),
           };
-          await reopened.receiveCommand({
-            ...foreignFinal,
-            commandName: 'createDraft',
+          const peer = {
             aggregateIndex: 2,
-            delta: { upserted: [draft], deleted: [] },
+            dispositionChainHash: foreignFinal.dispositionChainHash,
+          };
+          await reopened.receiveRange(attachment, {
+            range: {
+              from: { aggregateIndex: 1, dispositionChainHash: finalHash },
+              through: peer,
+              delta: { upserted: [draft], deleted: [] },
+            },
+            view: aggregateCheckpointView(fixtureView, peer),
+            resolutions: [],
           });
           expect((await reopened.snapshot()).resources).toMatchObject([
             { subject: 'Offline' },
@@ -556,14 +591,40 @@ describe('Aggregate Session checkpoint recovery', () => {
             subject: 'Offline',
             updatedAt: new Date(3000),
           };
-          await reopened.receiveCommand({
-            id: assignedB,
-            commandName: 'editDraft',
+          const through = {
             aggregateIndex: 3,
-            pushIndex: 2,
-            failure: null,
             dispositionChainHash: '3'.repeat(64),
-            delta: { upserted: [committed], deleted: [] },
+          };
+          const {
+            claims,
+            nodeIndex: _nodeIndex,
+            stagingOutcome: _staging,
+            ...original
+          } = edit;
+          await reopened.receiveRange(attachment, {
+            range: {
+              from: peer,
+              through,
+              delta: { upserted: [committed], deleted: [] },
+            },
+            view: aggregateCheckpointView(fixtureView, through),
+            resolutions: [
+              {
+                ...original,
+                ...through,
+                id: assignedB,
+                nodeId: second.nodeId,
+                pushIndex: second.pushIndex,
+                identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+                  claims.identity,
+                ),
+                outcome: {
+                  _tag: 'Success',
+                  success: null,
+                  finalizedAt: new Date(3000),
+                },
+              },
+            ],
           });
           const resolved = await reopened.snapshot({ pendingCommands: [edit] });
           expect(resolved.resources).toEqual([committed]);
@@ -1191,6 +1252,33 @@ const rejectedA = {
   failure: rejectedIncrement,
   delta: { upserted: [], deleted: [] },
 };
+const firstAggregateCheckpoint = {
+  aggregateIndex: 1,
+  dispositionChainHash: finalHash,
+};
+
+function rejectedAggregatePush(command: IAggregateNodeCommand, nodeId: string) {
+  const {
+    claims,
+    nodeIndex: _nodeIndex,
+    stagingOutcome: _staging,
+    ...encoded
+  } = command;
+  return {
+    ...encoded,
+    ...firstAggregateCheckpoint,
+    id: assignedA,
+    nodeId,
+    pushIndex: 1,
+    identity: Schema.decodeUnknownSync(Schema.JsonObject)(claims.identity),
+    outcome: {
+      _tag: 'Failure' as const,
+      failure: rejectedIncrement,
+      finalizedAt: new Date(5),
+    },
+  };
+}
+
 const rejectedService = {
   ...rejectedA,
   serviceIndex: 1,
@@ -1253,6 +1341,7 @@ function openServiceProducer() {
 
 type IStorage = {
   node: IRecoveryNode;
+  attachment?: IAggregateAttachment;
   projection: ISqliteClient;
   read: Effect.Success<
     ReturnType<typeof openAggregate | typeof openService>
@@ -1266,7 +1355,7 @@ const connectedNodes = [
     open: openAggregate,
     openProducer: openAggregate,
     input: aggregateInput,
-    commands: aggregateNodeCommands,
+    commands: aggregateSubmissions,
     schema: AggregateNodeCommandSchema,
     index: 'aggregateIndex',
     mismatches: [
@@ -1310,16 +1399,7 @@ const connectedNodes = [
 ] as const;
 
 describe.each(connectedNodes)('$name', setup => {
-  const {
-    input,
-    commands,
-    schema,
-    index,
-    mismatches,
-    rejected,
-    foreign,
-    next,
-  } = setup;
+  const { input, commands, schema, index, mismatches } = setup;
   const open: () => Effect.Effect<IStorage, unknown, Scope.Scope> = setup.open;
   it.effect.each([...mismatches])(
     'refuses a fresh command with different $field',
@@ -1426,6 +1506,9 @@ describe.each(connectedNodes)('$name', setup => {
               ...allocation,
               id: assignedA,
               ...changed,
+              ...('nodeIndex' in changed && {
+                nodeIndex: allocation.nodeIndex + 1,
+              }),
             }),
           ).rejects.toMatchObject({
             code: 'session-staged-coordinate-conflict',
@@ -1485,20 +1568,64 @@ describe.each(connectedNodes)('$name', setup => {
     'rebuilds after a foreign final commits but replay of B fails',
     () =>
       Effect.gen(function* () {
-        const { node, projection, create, read } = yield* open();
+        const { node, attachment, projection, create, read } = yield* open();
         const a = { ...input, sessionIndex: 1 };
         const b = { ...input, sessionIndex: 2 };
         const { retainedB, committed } = yield* Effect.promise(async () => {
           await node.snapshot();
-          await node.accept(a);
-          await node.receiveCommand(rejected);
-          const retainedB = await node.accept(b);
-          expect(retainedB.nodeIndex).toBe(3);
+          const replica: IRecoveryNode = node;
+          await replica.accept(a);
+          if (node instanceof AggregateNode) {
+            assert(attachment);
+            const retained = await node.snapshot({
+              pendingCommands: [{ ...aggregateInput, sessionIndex: 1 }],
+            });
+            await node.receiveRange(attachment, {
+              range: {
+                from: { aggregateIndex: 0, dispositionChainHash: genesisHash },
+                through: firstAggregateCheckpoint,
+                delta: rejectedA.delta,
+              },
+              view: aggregateCheckpointView(
+                fixtureView,
+                firstAggregateCheckpoint,
+              ),
+              resolutions: [
+                rejectedAggregatePush(
+                  { ...aggregateInput, sessionIndex: 1 },
+                  retained.metadata.nodeId,
+                ),
+              ],
+            });
+          } else {
+            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            await node.receiveCommand(setup.rejected);
+          }
+          const retainedB = await replica.accept(b);
+          expect(retainedB.nodeIndex).toBe(attachment ? 4 : 3);
           // 1 — Only the optimistic view fails. The durable counter must advance.
           failProjectedIncrement(projection);
-          await node.receiveCommand(foreign);
+          if (node instanceof AggregateNode) {
+            assert(attachment);
+            const through = {
+              aggregateIndex: 2,
+              dispositionChainHash: foreignFinal.dispositionChainHash,
+            };
+            await node.receiveRange(attachment, {
+              range: {
+                from: firstAggregateCheckpoint,
+                through,
+                delta: foreignFinal.delta,
+              },
+              view: aggregateCheckpointView(fixtureView, through),
+              resolutions: [],
+            });
+          } else {
+            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            await node.receiveCommand(setup.foreign);
+          }
           await expect(
-            node.snapshot({ pendingCommands: [b] }),
+            replica.snapshot({ pendingCommands: [b] }),
           ).rejects.toMatchObject({
             code: 'node-optimistic-view-failed',
           });
@@ -1507,12 +1634,34 @@ describe.each(connectedNodes)('$name', setup => {
             blockedWork: true,
           });
           const committed = await read();
-          expect(committed.commands).toMatchObject([
-            { id: assignedA, nodeIndex: 1, pushIndex: 1, [index]: null },
-            { id: assignedA, nodeIndex: 2, pushIndex: null, [index]: 1 },
-            { id: null, nodeIndex: 3, pushIndex: 2, [index]: null },
-            { id: 'cmd_foreign', nodeIndex: 4, pushIndex: null, [index]: 2 },
-          ]);
+          expect(committed.commands).toMatchObject(
+            attachment
+              ? [
+                  {
+                    id: assignedA,
+                    nodeIndex: 2,
+                    pushIndex: 1,
+                    aggregateIndex: 1,
+                  },
+                  {
+                    id: null,
+                    nodeIndex: 4,
+                    pushIndex: 2,
+                    aggregateIndex: null,
+                  },
+                ]
+              : [
+                  { id: assignedA, nodeIndex: 1, pushIndex: 1, [index]: null },
+                  { id: assignedA, nodeIndex: 2, pushIndex: null, [index]: 1 },
+                  { id: null, nodeIndex: 3, pushIndex: 2, [index]: null },
+                  {
+                    id: 'cmd_foreign',
+                    nodeIndex: 4,
+                    pushIndex: null,
+                    [index]: 2,
+                  },
+                ],
+          );
           expect(committed.resources).toMatchObject([
             { id: 'cnt_shared', amount: 1 },
           ]);
@@ -1530,14 +1679,24 @@ describe.each(connectedNodes)('$name', setup => {
         // 2 — The rebuilt view includes B once and leaves the journal intact.
         const { node: reopened } = yield* create();
         yield* Effect.promise(async () => {
-          expect(await reopened.initializeConnectedStorage(false)).toEqual({
-            created: false,
-          });
-          const rebuilt = await reopened.snapshot({
+          const replica: IRecoveryNode = reopened;
+          if (reopened instanceof AggregateNode) {
+            expect(await reopened.initializePagedStorage(false)).toMatchObject({
+              created: false,
+              needsSnapshot: false,
+            });
+            await reopened.authenticated(reopened.definition.identity);
+          } else {
+            assert(reopened instanceof ServiceNode);
+            expect(await reopened.initializeConnectedStorage(false)).toEqual({
+              created: false,
+            });
+          }
+          const rebuilt = await replica.snapshot({
             pendingCommands: [{ ...b, ...retainedB }],
           });
           expect(rebuilt).toMatchObject({
-            nodeIndex: 4,
+            nodeIndex: retainedB.nodeIndex + 1,
             pushIndex: 2,
             outcomeIndex: 1,
             metadata: { [index]: 2, admittedThroughPushIndex: 1 },
@@ -1551,7 +1710,7 @@ describe.each(connectedNodes)('$name', setup => {
               pushIndex: 2,
               commandName: 'increment',
               nodeId: retainedB.nodeId,
-              nodeIndex: 3,
+              nodeIndex: retainedB.nodeIndex,
               resolution: null,
             },
           ]);
@@ -1577,16 +1736,58 @@ describe.each(connectedNodes)('$name', setup => {
     'retries originals and selected finals after append exhaustion with push positions left',
     () =>
       Effect.gen(function* () {
-        const { node, read } = yield* open();
+        const { node, attachment, read } = yield* open();
         const a = { ...input, sessionIndex: 1 };
         const b = { ...input, sessionIndex: 2 };
 
         const last = { ...input, sessionIndex: 3 };
         yield* Effect.promise(async () => {
-          const allocation = await node.accept(a);
-          await node.receiveCommand(rejected);
-          await node.accept(b);
-          await node.receiveCommand(foreign);
+          const replica: IRecoveryNode = node;
+          const allocation = await replica.accept(a);
+          if (node instanceof AggregateNode) {
+            assert(attachment);
+            await node.receiveRange(attachment, {
+              range: {
+                from: { aggregateIndex: 0, dispositionChainHash: genesisHash },
+                through: firstAggregateCheckpoint,
+                delta: rejectedA.delta,
+              },
+              view: aggregateCheckpointView(
+                fixtureView,
+                firstAggregateCheckpoint,
+              ),
+              resolutions: [
+                rejectedAggregatePush(
+                  { ...aggregateInput, sessionIndex: 1 },
+                  allocation.nodeId,
+                ),
+              ],
+            });
+          } else {
+            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            await node.receiveCommand(setup.rejected);
+          }
+          await replica.accept(b);
+          const current = {
+            aggregateIndex: 2,
+            dispositionChainHash: foreignFinal.dispositionChainHash,
+          };
+          const patch = {
+            range: {
+              from: firstAggregateCheckpoint,
+              through: current,
+              delta: foreignFinal.delta,
+            },
+            view: aggregateCheckpointView(fixtureView, current),
+            resolutions: [],
+          };
+          if (node instanceof AggregateNode) {
+            assert(attachment);
+            await node.receiveRange(attachment, patch);
+          } else {
+            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            await node.receiveCommand(setup.foreign);
+          }
           await node.admitted({
             admission: { _tag: 'Admitted', id: assignedB },
             pushIndex: 2,
@@ -1596,7 +1797,7 @@ describe.each(connectedNodes)('$name', setup => {
             .update(commands)
             .set({ nodeIndex: lastIndex - 1 })
             .where(eq(commands.sessionIndex, b.sessionIndex));
-          const accepted = await node.accept(last);
+          const accepted = await replica.accept(last);
           expect(accepted).toEqual({
             sessionId,
             sessionIndex: 3,
@@ -1611,24 +1812,48 @@ describe.each(connectedNodes)('$name', setup => {
             pushIndex: 3,
           });
           await expect(
-            node.accept({ ...last, sessionIndex: 4 }),
+            replica.accept({ ...last, sessionIndex: 4 }),
           ).rejects.toMatchObject({ code: 'node-index-invalid' });
           expect(await read()).toEqual(before);
-          expect(await node.accept(last)).toEqual(accepted);
-          expect(await node.accept(a)).toEqual(allocation);
-          await node.receiveCommand(foreign);
-          await expect(
-            node.receiveCommand({
-              ...foreign,
+          expect(await replica.accept(last)).toEqual(accepted);
+          expect(await replica.accept(a)).toEqual(allocation);
+          let final: Promise<void>;
+          if (node instanceof AggregateNode) {
+            assert(attachment);
+            await node.receiveRange(attachment, patch);
+            const through = {
+              aggregateIndex: 3,
+              dispositionChainHash: '3'.repeat(64),
+            };
+            final = node.receiveRange(attachment, {
+              range: {
+                from: current,
+                through,
+                delta: {
+                  upserted: [{ ...foreignResource, amount: 999 }],
+                  deleted: [],
+                },
+              },
+              view: aggregateCheckpointView(fixtureView, through),
+              resolutions: [],
+            });
+          } else {
+            assert(node instanceof ServiceNode && setup.name === 'ServiceNode');
+            await node.receiveCommand(setup.foreign);
+            final = node.receiveCommand({
+              ...setup.foreign,
               id: 'cmd_exhausted_final',
-              ...next,
+              ...setup.next,
               dispositionChainHash: '3'.repeat(64),
               delta: {
                 upserted: [{ ...foreignResource, amount: 999 }],
                 deleted: [],
               },
-            }),
-          ).rejects.toMatchObject({ code: 'node-index-invalid' });
+            });
+          }
+          await expect(final).rejects.toMatchObject({
+            code: 'node-index-invalid',
+          });
           expect(node.status().blockedWork).toBe(true);
           expect(await read()).toEqual(before);
         });
@@ -1807,7 +2032,7 @@ describe('Aggregate Session view installation', () => {
     'retries a lost reply and rolls back a failed replay before installing A',
     () =>
       Effect.gen(function* () {
-        const { node, read } = yield* openAggregate();
+        const { node, attachment, read } = yield* openAggregate();
         const initial = yield* Effect.promise(() => node.snapshot());
         const { replica, initialized } = yield* openAggregateOrigin(initial);
         const { db, definition } = replica;
@@ -1835,9 +2060,12 @@ describe('Aggregate Session view installation', () => {
           node.snapshot({ pendingCommands: [command] }),
         );
         const { nodeId } = lost;
-        expect(captured).toMatchObject(capturedA);
+        expect(captured).toMatchObject({
+          ...capturedA,
+          nodeIndex: lost.nodeIndex,
+        });
         expect(captured.commandCoverage).toEqual([
-          { ...firstAllocation, nodeId },
+          { ...firstAllocation, ...lost },
         ]);
 
         const observer = yield* openReplica(
@@ -1881,10 +2109,12 @@ describe('Aggregate Session view installation', () => {
               expect(written.resources).toMatchObject([{ amount: 2 }]);
               expect(written.commands[0]).toMatchObject({
                 nodeId,
-                nodeIndex: 1,
+                nodeIndex: lost.nodeIndex,
                 inverseOperations: null,
               });
-              expect(written.metadata).toMatchObject([{ afterNodeIndex: 1 }]);
+              expect(written.metadata).toMatchObject([
+                { afterNodeIndex: lost.nodeIndex },
+              ]);
               return yield* Effect.die(failure);
             }),
           );
@@ -1911,7 +2141,7 @@ describe('Aggregate Session view installation', () => {
         const coveredA = {
           ...a,
           nodeId,
-          nodeIndex: 1,
+          nodeIndex: lost.nodeIndex,
           pushIndex: 1,
           inverseOperations: null,
         };
@@ -1932,13 +2162,27 @@ describe('Aggregate Session view installation', () => {
 
         // 3 — Rejecting A restores zero only until the uncovered B replays.
         yield* Effect.promise(() =>
-          node.receiveCommand({ ...rejectedA, aggregateIndex: 1 }),
+          node.receiveRange(attachment, {
+            range: {
+              from: { aggregateIndex: 0, dispositionChainHash: genesisHash },
+              through: firstAggregateCheckpoint,
+              delta: rejectedA.delta,
+            },
+            view: aggregateCheckpointView(
+              fixtureView,
+              firstAggregateCheckpoint,
+            ),
+            resolutions: [rejectedAggregatePush(command, nodeId)],
+          }),
         );
         const pendingCommands = [{ ...command, ...lost, id: null }];
         const final = yield* Effect.promise(() =>
           node.snapshot({ pendingCommands }),
         );
-        expect(final).toMatchObject(resolvedA);
+        expect(final).toMatchObject({
+          ...resolvedA,
+          nodeIndex: lost.nodeIndex + 1,
+        });
         expect(final.commandCoverage[0]?.resolution).toEqual({
           ...resolution,
           aggregateIndex: 1,
@@ -1963,7 +2207,7 @@ describe('Aggregate Session view installation', () => {
           aggregateIndex: null,
         });
         expect(settled.resources).toMatchObject([{ amount: 1 }]);
-        expect((yield* Effect.promise(read)).commands).toHaveLength(2);
+        expect((yield* Effect.promise(read)).commands).toHaveLength(1);
       }).pipe(withIds),
   );
   /*
@@ -1974,7 +2218,7 @@ describe('Aggregate Session view installation', () => {
     'requires explicit checkpoint replacement and never reuses discarded Session positions',
     () =>
       Effect.gen(function* () {
-        const { node } = yield* openAggregate();
+        const { node, attachment } = yield* openAggregate();
         const initial = yield* Effect.promise(() => node.snapshot());
         const { replica, initialized } = yield* openAggregateOrigin(initial);
         const { db } = replica;
@@ -1997,7 +2241,18 @@ describe('Aggregate Session view installation', () => {
         const originalB = readAggregateReplica(db).commands[1];
         yield* Effect.promise(() => node.accept(a));
         yield* Effect.promise(() =>
-          node.receiveCommand({ ...rejectedA, aggregateIndex: 1 }),
+          node.receiveRange(attachment, {
+            range: {
+              from: { aggregateIndex: 0, dispositionChainHash: genesisHash },
+              through: firstAggregateCheckpoint,
+              delta: rejectedA.delta,
+            },
+            view: aggregateCheckpointView(
+              fixtureView,
+              firstAggregateCheckpoint,
+            ),
+            resolutions: [rejectedAggregatePush(a, attachment.nodeId)],
+          }),
         );
         const retainedB = yield* Effect.promise(() => node.accept(b));
         yield* Effect.promise(() =>
@@ -2160,7 +2415,9 @@ describe('AggregateNode read tables', () => {
         const proof = {
           ...original,
           id: assignedA,
-          identity: claims.identity,
+          identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+            claims.identity,
+          ),
           ...through,
           outcome: {
             _tag: 'Failure' as const,
@@ -2202,13 +2459,29 @@ describe('AggregateNode read tables', () => {
       }),
   );
   it.effect(
-    'requires a new snapshot if a new unique index rejects cached rows',
+    'requires an authenticated snapshot if a new unique index rejects cached rows',
     () =>
       Effect.gen(function* () {
-        const { node, definition, create, read } = yield* openAggregate();
-        const { db } = node;
+        const { node, definition, create, read, attachment } =
+          yield* openAggregate();
         const command = { ...aggregateInput, sessionIndex: 1 };
         const retained = yield* Effect.promise(() => node.accept(command));
+        const duplicate = { ...baselineResource, id: 'cnt_other' };
+        const checkpoint = {
+          aggregateIndex: 1,
+          dispositionChainHash: '2'.repeat(64),
+        };
+        yield* Effect.promise(() =>
+          node.receiveRange(attachment, {
+            range: {
+              from: { aggregateIndex: 0, dispositionChainHash: genesisHash },
+              through: checkpoint,
+              delta: { upserted: [duplicate], deleted: [] },
+            },
+            view: aggregateCheckpointView(fixtureView, checkpoint),
+            resolutions: [],
+          }),
+        );
         const before = yield* Effect.promise(read);
         yield* Effect.promise(() => node.close());
         const counter = makeModel({
@@ -2228,39 +2501,68 @@ describe('AggregateNode read tables', () => {
           models: { counter },
         });
         yield* Effect.promise(async () => {
-          const [source] = await db.values<[string]>(
-            sql`SELECT resources FROM nodeReadTableBaseline WHERE slot = 1`,
-          );
-          await db.run(sql`UPDATE nodeReadTableBaseline SET resources =
-          json_insert(resources, '$[#]', json_set(json_extract(resources, '$[0]'), '$.id', 'cnt_other')) WHERE slot = 1`);
-          await expect(
-            reopened.initializeConnectedStorage(false),
-          ).rejects.toMatchObject({
+          expect(await reopened.initializePagedStorage(false)).toMatchObject({
+            needsSnapshot: true,
+            nodeId: retained.nodeId,
+          });
+          await expect(reopened.snapshot()).rejects.toMatchObject({
             code: 'node-read-tables-snapshot-required',
           });
           expect(await read()).toEqual(before);
-          await db.run(
-            sql`UPDATE nodeReadTableBaseline SET resources = ${source![0]} WHERE slot = 1`,
-          );
-          expect(await reopened.initializeConnectedStorage(false)).toEqual({
-            created: false,
-          });
+          await reopened.authenticated(reopened.definition.identity);
+          const allowed = {
+            ...attachment,
+            async readResourceChanges() {
+              return {
+                checkpoint,
+                view: aggregateCheckpointView(fixtureView, checkpoint),
+                cursor: null,
+                rows: [
+                  {
+                    modelName: baselineResource.modelName,
+                    resourceId: baselineResource.id,
+                    lastIndex: 1,
+                    deleted: false as const,
+                    resource: JSON.stringify(baselineResource),
+                  },
+                ],
+              };
+            },
+            async readPushResolutions() {
+              return { through: 1, hasMore: false, resolutions: [] };
+            },
+          };
+          await reopened.reconcile(allowed);
           expect(await reopened.accept(command)).toEqual(retained);
-          expect(await read()).toEqual(before);
+          expect((await read()).commands).toEqual(before.commands);
+          expect((await reopened.snapshot()).resources).toMatchObject([
+            { id: baselineResource.id, amount: 1 },
+          ]);
         });
       }),
   );
 
   it.effect(
-    'rolls back table creation when a retained final cannot reach the checkpoint',
+    'does not recreate the read table while the retained execution hash is invalid',
     () =>
       Effect.gen(function* () {
-        const { node, create, read } = yield* openAggregate();
+        const { node, create, attachment, read } = yield* openAggregate();
         const { db } = node;
         const command = { ...aggregateInput, sessionIndex: 1 };
         const retained = yield* Effect.promise(() => node.accept(command));
         yield* Effect.promise(() =>
-          node.receiveCommand({ ...foreignFinal, aggregateIndex: 1 }),
+          node.receiveRange(attachment, {
+            range: {
+              from: { aggregateIndex: 0, dispositionChainHash: genesisHash },
+              through: firstAggregateCheckpoint,
+              delta: foreignFinal.delta,
+            },
+            view: aggregateCheckpointView(
+              fixtureView,
+              firstAggregateCheckpoint,
+            ),
+            resolutions: [rejectedAggregatePush(command, retained.nodeId)],
+          }),
         );
         const before = yield* Effect.promise(read);
         yield* Effect.promise(() => node.close());
@@ -2271,10 +2573,9 @@ describe('AggregateNode read tables', () => {
             sql`UPDATE commands SET dispositionChainHash = 'mismatch' WHERE aggregateIndex = 1`,
           );
           await expect(
-            reopened.initializeConnectedStorage(false),
+            reopened.initializePagedStorage(false),
           ).rejects.toMatchObject({
-            code: 'node-read-tables-snapshot-required',
-            extra: { nodeId: retained.nodeId },
+            code: 'node-storage-upgrade-invalid',
           });
           expect(
             await db.values(
@@ -2282,62 +2583,148 @@ describe('AggregateNode read tables', () => {
             ),
           ).toEqual([]);
           await db.run(
-            sql`UPDATE commands SET dispositionChainHash = ${foreignFinal.dispositionChainHash} WHERE aggregateIndex = 1`,
+            sql`UPDATE commands SET dispositionChainHash = ${finalHash} WHERE aggregateIndex = 1`,
           );
-          expect(await reopened.initializeConnectedStorage(false)).toEqual({
-            created: false,
+          expect(await reopened.initializePagedStorage(false)).toMatchObject({
+            needsSnapshot: true,
+            nodeId: retained.nodeId,
+          });
+          await reopened.authenticated(reopened.definition.identity);
+          await reopened.reconcile({
+            ...attachment,
+            async readResourceChanges() {
+              return {
+                checkpoint: firstAggregateCheckpoint,
+                view: aggregateCheckpointView(
+                  fixtureView,
+                  firstAggregateCheckpoint,
+                ),
+                cursor: null,
+                rows: [
+                  {
+                    modelName: foreignResource.modelName,
+                    resourceId: foreignResource.id,
+                    lastIndex: 1,
+                    deleted: false as const,
+                    resource: JSON.stringify(foreignResource),
+                  },
+                ],
+              };
+            },
+            async readPushResolutions({ afterPushIndex }) {
+              expect(afterPushIndex).toBe(1);
+              return { through: 1, hasMore: false, resolutions: [] };
+            },
           });
           expect(await read()).toEqual(before);
           expect((await reopened.snapshot()).resources).toMatchObject([
-            { amount: 2 },
+            { amount: 1 },
           ]);
         });
       }),
   );
 
   it.effect(
-    'uses authenticated coverage after losing the read baseline and a push reply',
+    'recovers a lost push reply without repeating its prediction after repeated resource repair',
     () =>
       Effect.gen(function* () {
-        const { node, read } = yield* openAggregate();
+        const { node, create, read, attachment } = yield* openAggregate();
         const command = { ...aggregateInput, sessionIndex: 1 };
-        const fresh = {
-          aggregateIndex: 1,
-          dispositionChainHash: finalHash,
-          resolvedThrough: 1,
-          resources: [{ ...baselineResource, amount: 1 }],
-        };
+        const retained = yield* Effect.promise(() => node.accept(command));
+        yield* Effect.promise(() => node.close());
+        const { node: reopened } = yield* create();
         yield* Effect.promise(async () => {
-          const retained = await node.accept(command);
-          const before = await read();
-          await node.db.run(
-            sql`ALTER TABLE nodeReadTableBaseline DROP COLUMN resources`,
-          );
-          await node.db.run(sql`DROP TABLE counter`);
-          await expect(
-            node.initializeConnectedStorage(false),
-          ).rejects.toMatchObject({
-            code: 'node-read-tables-snapshot-required',
+          const stored = {
+            ...baselineResource,
+            amount: 1,
+          };
+          const {
+            claims,
+            nodeIndex: _nodeIndex,
+            stagingOutcome: _staging,
+            ...original
+          } = command;
+          const outcome = {
+            _tag: 'Success' as const,
+            success: 1,
+            finalizedAt: new Date(5),
+          };
+          const recovery = {
+            ...attachment,
+            async readResourceChanges() {
+              return {
+                checkpoint: firstAggregateCheckpoint,
+                view: aggregateCheckpointView(
+                  fixtureView,
+                  firstAggregateCheckpoint,
+                ),
+                cursor: null,
+                rows: [
+                  {
+                    modelName: stored.modelName,
+                    resourceId: stored.id,
+                    lastIndex: 1,
+                    deleted: false as const,
+                    resource: JSON.stringify(stored),
+                  },
+                ],
+              };
+            },
+            async readPushResolutions({
+              afterPushIndex,
+            }: {
+              afterPushIndex: number;
+            }) {
+              return {
+                through: 1,
+                hasMore: false,
+                resolutions:
+                  afterPushIndex === 0
+                    ? [
+                        {
+                          ...original,
+                          ...firstAggregateCheckpoint,
+                          id: assignedA,
+                          nodeId: retained.nodeId,
+                          pushIndex: 1,
+                          identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+                            claims.identity,
+                          ),
+                          outcome,
+                        },
+                      ]
+                    : [],
+              };
+            },
+          };
+          await reopened.db.run(sql`DROP TABLE counter`);
+          expect(await reopened.initializePagedStorage(false)).toMatchObject({
+            needsSnapshot: true,
+            nodeId: retained.nodeId,
           });
-          await node.initializeConnectedStorage(true, fresh);
-          const installed = await node.snapshot();
+          await reopened.authenticated(reopened.definition.identity);
+          await reopened.reconcile(recovery);
+          const installed = await reopened.snapshot();
           expect(installed).toMatchObject({
             pushIndex: 1,
-            outcomeIndex: 0,
-            metadata: { nodeId: retained.nodeId, admittedThroughPushIndex: 0 },
+            outcomeIndex: 1,
+            metadata: { nodeId: retained.nodeId, admittedThroughPushIndex: 1 },
             resources: [{ id: 'cnt_shared', amount: 1 }],
           });
-          // Losing only the read baseline cannot make the covered original optimistic again.
-          await node.db.run(sql`DROP TABLE nodeReadTableBaseline`);
-          await expect(
-            node.initializeConnectedStorage(false),
-          ).rejects.toMatchObject({
-            code: 'node-read-tables-snapshot-required',
+          const before = await read();
+          await reopened.db.run(sql`DROP TABLE counter`);
+          await reopened.requireFreshConfirmedView(() => true);
+          await reopened.reconcile(recovery);
+          expect(await reopened.snapshot()).toMatchObject({
+            metadata: installed.metadata,
+            outcomeIndex: 1,
+            resources: installed.resources,
           });
-          await node.initializeConnectedStorage(true, fresh);
-          expect(await node.snapshot()).toEqual(installed);
-          expect(await node.accept(command)).toEqual(retained);
-          expect((await read()).commands).toEqual(before.commands);
+          expect(await reopened.accept(command)).toEqual(retained);
+          expect(await read()).toEqual(before);
+          expect(await reopened.readSubmissions({ limit: 1 })).toMatchObject([
+            { pushIndex: 1, outcome },
+          ]);
         });
       }),
   );

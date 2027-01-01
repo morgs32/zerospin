@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import type { IAggregateCheckpoint } from '../aggregateSession/AggregateResourceChangesSchema.ts';
 import { makeAggregateSessionLock } from '../aggregateSession/make/makeAggregateSessionLock.ts';
 import { SessionIdentityClaimsSchema } from '../aggregateSession/sessionIdentityBindings.ts';
 import { canonicalSessionIdentity } from '../identity/sameSessionIdentity.ts';
@@ -20,7 +21,11 @@ import {
   aggregateView,
   pagedAggregateTables,
 } from './aggregateNodeTables.ts';
-import { readAggregateNodeMetadata } from './readAggregateNodeMetadata.ts';
+import {
+  isAggregateNodeCheckpointValid,
+  readAggregateNodeMetadata,
+  readAggregateNodeProducerMetadata,
+} from './readAggregateNodeMetadata.ts';
 import { readAggregateNodeCommand } from './readAggregateNodeRecord.ts';
 import { readAggregateSubmission } from './readAggregateSubmission.ts';
 
@@ -79,9 +84,16 @@ function requireOriginalOutcome() {
   });
 }
 
-export async function validateOriginals(storage: AggregateNodeStorage) {
+export async function validateOriginals(
+  storage: AggregateNodeStorage,
+  /** undefined uses the stored checkpoint; null means a damaged view must be repaired before exposure. */
+  checkpoint?: IAggregateCheckpoint | null,
+) {
   const { db, nodeTables, definition, sessionDefinition } = storage;
-  const metadata = await readAggregateNodeMetadata(db, nodeTables);
+  const metadata = await (checkpoint === undefined
+    ? readAggregateNodeMetadata(db, nodeTables)
+    : readAggregateNodeProducerMetadata(db, nodeTables));
+  const confirmed = checkpoint === undefined ? metadata : checkpoint;
   Schema.decodeUnknownSync(makeAbbreviationIdSchema('node'))(metadata.nodeId);
   const commands = nodeTables.commands;
   let pushIndex = 0;
@@ -124,9 +136,10 @@ export async function validateOriginals(storage: AggregateNodeStorage) {
           outcomeIndex > metadata.admittedThroughPushIndex ||
           !row.aggregateIndex ||
           row.aggregateIndex <= aggregateIndex ||
-          row.aggregateIndex > (metadata.aggregateIndex ?? 0) ||
-          (row.aggregateIndex === metadata.aggregateIndex &&
-            row.dispositionChainHash !== metadata.dispositionChainHash)
+          (confirmed !== null &&
+            (row.aggregateIndex > (confirmed.aggregateIndex ?? 0) ||
+              (row.aggregateIndex === confirmed.aggregateIndex &&
+                row.dispositionChainHash !== confirmed.dispositionChainHash)))
         ) {
           throw makeZerospinError('node-outcome-conflict');
         }
@@ -238,10 +251,17 @@ export async function openPagedAggregateStorage(
     },
   });
   storage.nodeTables = pagedAggregateTables;
-  const { metadata } = await validateOriginals(storage);
+  const producer = await readAggregateNodeProducerMetadata(db);
+  const validCheckpoint = isAggregateNodeCheckpointValid(producer);
+  const { metadata } = await validateOriginals(
+    storage,
+    validCheckpoint ? undefined : null,
+  );
   const view = await readAggregateView(storage, metadata.nodeId);
   let ready =
-    view.declarations === declarations && metadata.aggregateIndex !== null;
+    validCheckpoint &&
+    view.declarations === declarations &&
+    metadata.aggregateIndex !== null;
   if (ready) {
     try {
       await validateNodeStorageSchema(db, readTableDefinitions, {
