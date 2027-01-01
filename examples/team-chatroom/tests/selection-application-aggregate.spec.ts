@@ -193,6 +193,10 @@ const openHistory = Effect.fn('openHistory')(function* (index: number) {
 });
 
 describe('Organization profile history', () => {
+  // 1. Hold the original start and recover its assignment after a lost reply.
+  // 2. Check predecessors across the end and restart at the same position.
+  // 3. Release the delayed requests and check that retries preserve their assignments.
+  // 4. Refuse a conflicting end and verify readiness through the successor delta.
   it.effect(
     'keeps exact retry assignments across a same-position end and restart',
     () =>
@@ -213,6 +217,8 @@ describe('Organization profile history', () => {
           previousEndCommandId: null,
           changes: { upserted: [], deleted: [] },
         } as const;
+
+        // 1 — Hold the original before admission, then discard the committed reply.
         const releaseOriginals = yield* Deferred.make<void>();
         const initialEntered = yield* Deferred.make<void>();
         const delayedInitial = yield* Deferred.succeed(
@@ -238,6 +244,8 @@ describe('Organization profile history', () => {
           ...admission,
           delivery: { ...delivery, input: initial },
         });
+
+        // 2 — Only the matching start and end IDs can close and reopen the interval.
         const end = {
           _tag: 'End',
           sourceIndex: 5,
@@ -310,7 +318,8 @@ describe('Organization profile history', () => {
           resumed.destinationIndex,
         ]).toEqual([1, 2, 3]);
         const beforeRetries = armRecovery.mock.calls.length;
-        // Let both pre-admission requests run after the successor commits.
+
+        // 3 — Deliver the held requests after the successor commits.
         yield* Deferred.succeed(releaseOriginals, undefined);
         expect(yield* Fiber.join(delayedInitial)).toEqual(first);
         expect(yield* Fiber.join(delayedEnd)).toEqual(stopped);
@@ -322,6 +331,7 @@ describe('Organization profile history', () => {
         ).toEqual(resumed);
         expect(armRecovery.mock.calls).toHaveLength(beforeRetries);
 
+        // 4 — A conflicting retry cannot close the successor or change its readiness.
         const conflictingEnd = yield* Effect.exit(
           admitServiceSelection({
             ...admission,
@@ -473,10 +483,16 @@ describe('Organization profile history', () => {
       ),
   );
 
+  // 1. Admit an empty snapshot, then send before and after Jo’s profile arrives.
+  // 2. Compare V2 and V3 replay and restore the original prefix.
+  // 3. Verify the nonmember read and send refusals at the original position.
+  // 4. End the subscription, process the send in the gap, and start from a fresh snapshot.
+  // 5. Compare rebuilt and restored messages and confirm the original gap outcome.
   it.effect(
     'keeps Jo’s draft until a fresh authorized send and independently replays the same Chain history',
     () =>
       Effect.gen(function* () {
+        // 1 — Start from Acme 39 and keep both of Jo’s send attempts visible.
         const { chain, binding, admission } = yield* openHistory(39);
         const original = yield* openAtCheckpoint(organization, 39);
         const addressV3 = { ...key, aggregateVersion: 3 };
@@ -677,6 +693,7 @@ describe('Organization profile history', () => {
         ];
         expect(readMessages(original)).toEqual(messages);
 
+        // 2 — Replay the same prefix under each release’s declared subscriptions.
         const retained = yield* readReplayPage(chain, { afterIndex: 39 }, key);
         expect(retained.rows.map(({ index }) => index)).toEqual([
           40, 41, 42, 43, 44,
@@ -767,8 +784,8 @@ describe('Organization profile history', () => {
             .all(),
         ).toHaveLength(3);
 
-        // Alice already has a selected username. Membership must fail before
-        // the command can read that profile or create a message.
+        // 3 — Check membership independently of Alice’s selected username.
+        // A nonmember cannot read that profile or create a message.
         const refusedRead = yield* readConversation({
           db: original,
           userId: 'alice',
@@ -856,6 +873,7 @@ describe('Organization profile history', () => {
           });
         }
 
+        // 4 — Keep the history contiguous through end at 60, send at 70, and start at 80.
         const [successorBinding] = getServiceSelectionBindings(
           registered,
           addressV3,
@@ -1088,6 +1106,8 @@ describe('Organization profile history', () => {
             });
           }
         }
+
+        // 5 — Verify the final views and the retained command at 70.
         for (const db of [rebuilt, restored]) {
           expect(readMessages(db)).toEqual([
             {

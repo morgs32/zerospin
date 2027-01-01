@@ -114,6 +114,11 @@ const invitation = {
 };
 
 describe('Users directory history', () => {
+  // 1. Hold the original start and recover its assignment after a lost reply.
+  // 2. Check predecessors across the end and restart at the same position.
+  // 3. Release the delayed requests and check that retries preserve their assignments.
+  // 4. Refuse a conflicting end and verify readiness through the successor delta.
+  // 5. End Red and verify that replay preserves Blue’s rows.
   it.effect(
     'keeps exact retry assignments across a same-position end and restart',
     () =>
@@ -139,6 +144,8 @@ describe('Users directory history', () => {
           previousEndCommandId: null,
           changes: { upserted: [member], deleted: [] },
         } as const;
+
+        // 1 — Hold the original before admission, then discard the committed reply.
         const releaseOriginals = yield* Deferred.make<void>();
         const initialEntered = yield* Deferred.make<void>();
         const delayedInitial = yield* Deferred.succeed(
@@ -164,6 +171,8 @@ describe('Users directory history', () => {
           ...admission,
           delivery: { ...delivery, input: initial },
         });
+
+        // 2 — Only the matching start and end IDs can close and reopen the interval.
         const end = {
           _tag: 'End',
           sourceIndex: 5,
@@ -236,7 +245,8 @@ describe('Users directory history', () => {
           resumed.destinationIndex,
         ]).toEqual([1, 2, 3]);
         const beforeRetries = armRecovery.mock.calls.length;
-        // Let both pre-admission requests run after the successor commits.
+
+        // 3 — Deliver the held requests after the successor commits.
         yield* Deferred.succeed(releaseOriginals, undefined);
         expect(yield* Fiber.join(delayedInitial)).toEqual(first);
         expect(yield* Fiber.join(delayedEnd)).toEqual(stopped);
@@ -248,6 +258,7 @@ describe('Users directory history', () => {
         ).toEqual(resumed);
         expect(armRecovery.mock.calls).toHaveLength(beforeRetries);
 
+        // 4 — A conflicting retry cannot close the successor or change its readiness.
         const conflictingEnd = yield* Effect.exit(
           admitAggregateSelection({
             ...admission,
@@ -289,6 +300,8 @@ describe('Users directory history', () => {
           { id: resumed.id, sourceIndex: 5, destinationIndex: 3 },
           { id: delta.id, sourceIndex: 7, destinationIndex: 4 },
         ]);
+
+        // 5 — Replay Red’s end with both Teams enrolled and check Blue’s rows.
         const blue = { ...source, aggregateId: 'blue' };
         const [blueBinding] = getAggregateSelectionSubscriptions(
           registered,
