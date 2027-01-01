@@ -776,6 +776,7 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
+    expect((await repo.initialize()).result._tag).toBe('Success');
   });
   const release = { serviceName: 'users', serviceVersion: 3 };
   const chain = Effect.runSync(
@@ -963,6 +964,7 @@ it('drains the recorded Organization operations to its own and a peer Chain duri
     expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
+    expect((await repo.initialize()).result._tag).toBe('Success');
   });
   const release = { aggregateName: 'organization', aggregateVersion: 7 };
   const systemId = getInstanceSystemId();
@@ -1156,9 +1158,13 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
     expect(
       (await repo.registerSystemSpec({ spec: restored })).result._tag,
     ).toBe('Success');
-    expect((await repo.getExecutableOwnerSpec(usersV3)).result).toMatchObject({
+    expect((await repo.getAcceptedSystemSpec(usersV3)).result).toMatchObject({
       _tag: 'Success',
       success: { hash: restored.hash },
+    });
+    expect((await repo.getExecutableOwnerSpec(usersV3)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'owner-release-not-ready' },
     });
     const omitted = makeSystemSpec({ system: makeSystem(publisherOnly) });
     expect((await repo.registerSystemSpec({ spec: omitted })).result._tag).toBe(
