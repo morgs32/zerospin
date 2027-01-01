@@ -143,10 +143,8 @@ describe('Dispatcher continuation declarations', () => {
         dispatcherV1.contracts.dispatchWithContinuation.operations;
       const payload = { reservationId: 'rsv_missing', expiresAt: 1 } as const;
       expect((yield* reserve.make({ payload })).payload).toEqual(payload);
-      const invalid = Reflect.apply(reserve.make, undefined, [
-        { payload, continuationPayload: {} },
-      ]);
-      const refused = yield* Effect.exit(invalid);
+      const invalid = { payload, continuationPayload: {} };
+      const refused = yield* Effect.exit(reserve.make(invalid));
       expect(Exit.findError(refused)).toMatchObject({
         success: { code: 'contract-program-operation-invalid' },
       });
