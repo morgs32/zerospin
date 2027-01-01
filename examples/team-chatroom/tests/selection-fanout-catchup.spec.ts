@@ -338,21 +338,19 @@ describe('Bounded selection catch-up', () => {
       }),
   );
 
-  // 1. Fill all four delivery slots with stalled Search subscriptions.
-  // 2. Request Users catch-up and run the alarm while Search is waiting.
-  // 3. Let Search time out so Users can advance.
+  // 1. Fill all four delivery slots with stalled destinations.
+  // 2. Request Users catch-up and run the alarm while the destinations are waiting.
+  // 3. Let the four deliveries time out so Users can advance.
   it.effect(
-    'releases saturated slots when one Search Chain never replies to its subscriptions',
+    'releases saturated slots when four destination Chains never reply',
     () =>
       Effect.gen(function* () {
         const db = yield* openTeam;
         const { alarms, recoveryRegistry, wakeAt } = yield* openSelectionAlarms;
-        const search = [1, 2, 3, 4].map(serviceVersion => ({
-          ...users,
-          serviceName: 'search',
-          serviceVersion,
-        }));
-        for (const binding of [...search, users]) {
+        const unresponsive = ['search', 'directory', 'alerts', 'audit'].map(
+          serviceName => ({ ...users, serviceName }),
+        );
+        for (const binding of [...unresponsive, users]) {
           yield* alarms.commitWithRecovery(
             enrollFixtureSelection(db, binding, teamV2),
           );
@@ -366,7 +364,7 @@ describe('Bounded selection catch-up', () => {
           admitAggregateSelection: ({ binding, inputs }) =>
             Effect.gen(function* () {
               observed.push(binding.serviceName);
-              if (binding.serviceName === 'search') {
+              if (binding.serviceName !== users.serviceName) {
                 active++;
                 if (active === 4) yield* Deferred.succeed(full, undefined);
                 return yield* Effect.never.pipe(
@@ -381,8 +379,8 @@ describe('Bounded selection catch-up', () => {
             }),
         });
 
-        // 1 — Wait until all four Search deliveries are in flight.
-        const [first] = search;
+        // 1 — Wait until all four deliveries are in flight.
+        const [first] = unresponsive;
         const stalled = yield* Effect.forkChild(
           Effect.exit(queue.catchup(first!)),
         );
@@ -392,13 +390,13 @@ describe('Bounded selection catch-up', () => {
         const healthy = yield* Effect.forkChild(queue.catchup(users));
         yield* alarms.run();
 
-        // 3 — Timing out releases the slots and leaves Search due for retry.
+        // 3 — Timing out releases the slots and leaves each stalled delivery due for retry.
         yield* TestClock.adjust('30 seconds');
         expect(observed).toEqual([
           'search',
-          'search',
-          'search',
-          'search',
+          'directory',
+          'alerts',
+          'audit',
           'users',
         ]);
         expect(active).toBe(0);
