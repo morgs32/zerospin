@@ -299,14 +299,18 @@ function socketFixture(
           );
           return;
         }
+        const aggregateCheckpoint = {
+          aggregateIndex: 0,
+          dispositionChainHash: hash,
+        };
         queueMicrotask(() =>
           this.dispatchEvent(
             frame({
               type: 'resourcePage',
               page: {
-                checkpoint,
+                checkpoint: aggregateCheckpoint,
                 cursor: null,
-                view: aggregateCheckpointView(hash, checkpoint),
+                view: aggregateCheckpointView(hash, aggregateCheckpoint),
                 rows: [],
               },
             }),
