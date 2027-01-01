@@ -106,7 +106,7 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 import { reservations as readerReservationsV1 } from '../service-materialization/reservationsV1.ts';
 import { reservationsV2 as readerReservationsV2 } from '../service-materialization/reservationsV2.ts';
-import { system as chatroom } from '../team-chatroom-http/system.ts';
+import { chatroom } from '../team-chatroom-http/system.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { readRepoStorage } from './readRepoStorage.ts';
