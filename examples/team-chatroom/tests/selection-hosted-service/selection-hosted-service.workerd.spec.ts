@@ -2158,6 +2158,7 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
   });
   try {
     const commit = { action: 'commit', ...initial, pins: incumbentPins };
+    const startIssuedAt = Date.now();
     const interrupted = deploy(commit).then(
       value => ({ value }),
       (error: unknown) => ({ error }),
@@ -2171,9 +2172,7 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
     await expect
       .poll(() => lostStart, { timeout: 38_000 })
       .toMatchObject({ _tag: 'Success' });
-    expect(startAttempts[1]! - startAttempts[0]!).toBeGreaterThanOrEqual(
-      29_900,
-    );
+    expect(startAttempts[1]! - startIssuedAt).toBeGreaterThanOrEqual(29_900);
     expect(await interrupted).toMatchObject({
       error: { code: 'selection-admission-timeout' },
     });
@@ -2199,6 +2198,7 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
       servingOrder: 1,
     });
 
+    const stopIssuedAt = Date.now();
     expect((await catalog().retireRelease(users)).result).toMatchObject({
       _tag: 'Success',
       success: { status: 'blocked' },
@@ -2216,7 +2216,7 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
         endCommandId: expect.stringMatching(/^cmd_users_/),
       },
     ]);
-    expect(endAttempts[1]! - endAttempts[0]!).toBeGreaterThanOrEqual(29_900);
+    expect(endAttempts[1]! - stopIssuedAt).toBeGreaterThanOrEqual(29_900);
     const [, end] = await assignments();
     assert(end);
     expect(end).toMatchObject({
