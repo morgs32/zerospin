@@ -2700,7 +2700,20 @@ for (const fixture of physicalLayouts) {
     if ('preflightOnly' in fixture) {
       // Reuse a serving instance so an unrelated activation cannot race the
       // deliberately corrupted layout while the candidate is being rejected.
+      // The cold startup can arm a new alarm during enrollment. Keep that
+      // alarm outside the inspection window as well as the pre-eviction one.
+      const holdUntil = Date.now() + 60_000;
+      await runInDurableObject(repo, async (_, { storage }) => {
+        const setAlarm = storage.setAlarm.bind(storage);
+        vi.spyOn(storage, 'setAlarm').mockImplementation(when =>
+          setAlarm(Math.max(Number(when), holdUntil)),
+        );
+        await setAlarm(holdUntil);
+      });
       await repo.awaitStartup();
+      await runInDurableObject(repo, async (_, { storage }) => {
+        expect(await storage.getAlarm()).toBeGreaterThanOrEqual(holdUntil);
+      });
       startup.mockClear();
     }
     const readCatalog = () =>
