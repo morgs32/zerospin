@@ -1211,7 +1211,13 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   assert(assignment);
   expect(recoveredPage.success).toMatchObject({
     serviceIndex: 5,
-    commands: [{ id: assignment.id, serviceIndex: 5 }],
+    commands: [
+      {
+        id: assignment.id,
+        serviceIndex: 5,
+        delta: { upserted: [], deleted: [] },
+      },
+    ],
   });
   const { result: recoveredTicket } =
     await session.createWebSocketTicket(ticketRequest);
@@ -1252,6 +1258,40 @@ it('withholds a retained Users Session during a post-grant Team update', async (
       outcomeIndex: 0,
     },
   ]);
+  recoveredSocket.socket.send(
+    JSON.stringify({
+      type: 'pushServiceCommand',
+      command: {
+        ...successor,
+        actorName: freshCheckpoint.success.actorName,
+        actorVersion: freshCheckpoint.success.actorVersion,
+        claims: freshCheckpoint.success.claims,
+        sessionName: freshCheckpoint.success.sessionName,
+        nodeId: snapshot.args[0].nodeId,
+        sessionId: 'sesn_readiness_viewer',
+        sessionIndex: 1,
+        pushIndex: 1,
+        commandName: 'endSubscription',
+        contractVersion: 1,
+        payload: JSON.stringify({
+          subscription: 'directoryPublisher',
+          sourceAggregateId: team.aggregateId,
+        }),
+      },
+    }),
+  );
+  await expect
+    .poll(() => recoveredSocket.frames.at(-1))
+    .toMatchObject({
+      type: 'serviceCommandAdmissionFailed',
+      pushIndex: 1,
+      failure: { code: 'service-command-capability-mismatch' },
+    });
+  expect((await chain.getServiceCommand({ serviceIndex: 6 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  expect((await session.getSnapshot(snapshot)).result).toEqual(freshCheckpoint);
   expect(await fencing()).toEqual({ pins: [], tickets: [] });
 }, 30_000);
 
@@ -1405,6 +1445,79 @@ it('branches Users through its evaluation at 79 and applies the next Team update
   expect(
     (await branch.readEvaluatedCommand({ serviceIndex: 79 })).result,
   ).toEqual(boundary.result);
+  const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
+  assert(zerospinSecretKey);
+  const gateway = new GatewayApi(
+    Layer.succeed(GatewayRequest, { signal: undefined }),
+  );
+  const api = await gateway.getSystemApi({ zerospinSecretKey });
+  const named = await gateway.getServiceApi({
+    ...successor,
+    zerospinSecretKey,
+  });
+  const before = await named.memberships!('all');
+  expect(before).toMatchObject({
+    _tag: 'Success',
+    success: expect.arrayContaining([
+      expect.objectContaining({
+        aggregateId: team.aggregateId,
+        resource: expect.objectContaining({ id: 'mem_alice79' }),
+      }),
+    ]),
+  });
+  expect(
+    (
+      await api.executeServiceCommand({
+        args: [
+          {
+            command: {
+              ...successor,
+              origin: 'direct',
+              commandName: 'endSubscription',
+              contractVersion: 1,
+              payload: JSON.stringify({
+                subscription: 'directoryPublisher',
+                sourceAggregateId: team.aggregateId,
+              }),
+            },
+          },
+        ],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-contract-unavailable' },
+  });
+  expect((await chain.getServiceCommand({ serviceIndex: 81 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  expect(await named.memberships!('all')).toEqual(before);
+  const authored = Effect.runSync(
+    prepareSystemServiceCommand(system.services.users.releases[2], {
+      contractName: 'saveProfiles',
+      payload: { organizationId: team.aggregateId, suffix: 'after-refusal' },
+    }),
+  );
+  expect(
+    (
+      await api.executeServiceCommand({
+        args: [{ command: authored }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  expect(
+    (await chain.getServiceCommand({ serviceIndex: 81 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      origin: 'direct',
+      commandName: 'saveProfiles',
+      serviceVersion: 2,
+    },
+  });
 }, 60_000);
 
 it.each(['delayed-request', 'lost-reply'] as const)(
