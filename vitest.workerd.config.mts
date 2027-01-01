@@ -1288,6 +1288,28 @@ async function makeFixturePlacement(
           scriptName: hostedSelectionConsumer.name,
         },
       }),
+      ...(project === 'selection-hosted-aggregate' &&
+        bindNamespaces(
+          {
+            HOSTED_SELECTION_USERS_PUBLISHER:
+              workerOptions.durableObjects.SERVICE_VERSION_REPO,
+          },
+          getOwnerReleaseWorkerName('test-system', {
+            serviceName: 'users',
+            serviceVersion: 1,
+          }),
+        )),
+      ...(hostedServiceSelection &&
+        bindNamespaces(
+          {
+            HOSTED_SELECTION_TEAM_PUBLISHER:
+              workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+          },
+          getOwnerReleaseWorkerName('test-system', {
+            aggregateName: 'team',
+            aggregateVersion: 2,
+          }),
+        )),
       ...(aggregateRestoreOwner === undefined
         ? {}
         : {
