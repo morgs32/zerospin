@@ -1,3 +1,4 @@
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -37,6 +38,29 @@ type IEnrollmentRpc<A> = Promise<IRpcEnvelope<A, IZerospinErrorJson>>;
 type IEnrollingActor = Omit<typeof ImportedActorEnrollment.Type, 'checkpoint'>;
 
 const { actorEnrollment, resourceChangeIndex } = actorEnrollmentDbConfig.schema;
+
+const commitActorEnrollmentReady = makeTx('ActorEnrollment.commitReady')(
+  function* (
+    tx: ITx,
+    indexColumn: AnySQLiteColumn<{ data: number }>,
+    genesis: string | undefined,
+  ) {
+    if (genesis !== undefined) {
+      tx.run(sql`INSERT INTO ${getColumnTable(indexColumn)}
+        (singletonId, ${sql.identifier(indexColumn.name)}, dispositionChainHash)
+        VALUES (1, 0, ${genesis}) ON CONFLICT DO NOTHING`);
+    }
+    // A snapshot may have advanced the head before demand began. Genesis
+    // still defines the earliest checkpoint for incremental resource reads.
+    tx.update(actorEnrollment)
+      .set(
+        genesis === undefined
+          ? { ready: true }
+          : { ready: true, caughtUpThrough: 0, dispositionChainHash: genesis },
+      )
+      .run();
+  },
+);
 
 function initializationStatus(db: IDb): IActorInitializationStatus {
   const row = db.select().from(actorEnrollment).get();
@@ -257,15 +281,7 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
     ).pipe(Effect.flatMap(readRpcEnvelope));
 
     // 3 — The separate notified flag keeps a lost notification retryable.
-    db.transaction(tx => {
-      if (genesis !== undefined) {
-        const column = props.indexColumn;
-        tx.run(sql`INSERT INTO ${getColumnTable(column)}
-          (singletonId, ${sql.identifier(column.name)}, dispositionChainHash)
-          VALUES (1, 0, ${genesis}) ON CONFLICT DO NOTHING`);
-      }
-      tx.update(actorEnrollment).set({ ready: true }).run();
-    });
+    yield* commitActorEnrollmentReady(db, props.indexColumn, genesis);
     yield* Effect.promise(() => props.storage.sync());
   });
 
