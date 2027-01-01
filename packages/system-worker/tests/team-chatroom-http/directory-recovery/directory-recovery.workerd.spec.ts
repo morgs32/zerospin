@@ -64,6 +64,7 @@ it.each([
             inputs: [
               {
                 _tag: 'Initial',
+                previousEndCommandId: null,
                 sourceIndex: 0,
                 changes: { upserted: [], deleted: [] },
               },

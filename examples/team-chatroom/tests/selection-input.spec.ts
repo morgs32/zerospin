@@ -5,9 +5,10 @@ import { SelectionInputSchema } from '@zerospin/core/models/selectionInput';
 import * as Schema from 'effect/Schema';
 
 describe('Actor selection inputs', () => {
-  it('admits zero only as the initial selection source position', () => {
+  it('allows an initial selection at zero and requires deltas to advance', () => {
     const initial = {
       _tag: 'Initial',
+      previousEndCommandId: null,
       sourceIndex: 0,
       changes: { upserted: [], deleted: [] },
     } as const;
@@ -17,9 +18,10 @@ describe('Actor selection inputs', () => {
     );
     expect(
       Schema.is(SelectionInputSchema)({
-        ...initial,
         _tag: 'Delta',
+        sourceIndex: 0,
         previousSourceIndex: 0,
+        changes: initial.changes,
       }),
     ).toBe(false);
 
@@ -36,6 +38,42 @@ describe('Actor selection inputs', () => {
     const accepts = Schema.is(RecordedServiceAdmissionSchema);
     expect(accepts({ ...command, sourceIndex: 1 })).toBe(true);
     expect(accepts({ ...command, sourceIndex: 0 })).toBe(false);
+  });
+
+  it('requires exact predecessor fields for the private transitions only', () => {
+    const decode = Schema.decodeUnknownSync(SelectionInputSchema, {
+      onExcessProperty: 'error',
+    });
+    const start = {
+      _tag: 'Initial',
+      sourceIndex: 5,
+      changes: { upserted: [], deleted: [] },
+    };
+    const end = { _tag: 'End', sourceIndex: 5, startCommandId: 'cmd_start' };
+    expect(decode({ ...start, previousEndCommandId: 'cmd_end' })).toEqual({
+      ...start,
+      previousEndCommandId: 'cmd_end',
+    });
+    expect(decode(end)).toEqual(end);
+    expect(() => decode(start)).toThrow(/previousEndCommandId/);
+    expect(() => decode({ ...start, previousEndCommandId: 'end' })).toThrow(
+      /previousEndCommandId/,
+    );
+    expect(() => decode({ _tag: 'End', sourceIndex: 5 })).toThrow(
+      /startCommandId/,
+    );
+    expect(() => decode({ ...end, startCommandId: null })).toThrow(
+      /startCommandId/,
+    );
+    expect(() => decode({ ...end, changes: start.changes })).toThrow(/changes/);
+    expect(() =>
+      decode({
+        ...start,
+        _tag: 'Delta',
+        previousSourceIndex: 0,
+        previousEndCommandId: 'cmd_end',
+      }),
+    ).toThrow(/previousEndCommandId/);
   });
 
   it('carries changes to different models under a single subscription binding', () => {
