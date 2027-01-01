@@ -307,11 +307,15 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
   const selected = await Effect.runPromise(read);
   expect(selected).toHaveLength(2);
   expect(JSON.stringify(selected)).not.toContain('internalNote');
-  const physical = (await repo.getRepoTableRows({ tableName: 'membership' }))
-    .result;
-  assert(physical._tag === 'Success');
-  expect(physical.success.rows).toHaveLength(2);
-  expect(JSON.stringify(physical.success.rows)).not.toContain('internalNote');
+  const physical = await releaseStorage(
+    local,
+    'membership',
+    'serviceVersionChainOutbox',
+  ).capture();
+  expect(physical.rows).toHaveLength(2);
+  for (const row of physical.rows) {
+    expect(row).not.toHaveProperty('internalNote');
+  }
   expect((await evaluated(3)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'service-committed-result-missing' },

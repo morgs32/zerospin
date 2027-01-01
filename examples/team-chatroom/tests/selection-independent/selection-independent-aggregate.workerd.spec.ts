@@ -321,9 +321,15 @@ it('Users → Organization: a cold consumer replays only the fixed readiness pre
   const selected = await Effect.runPromise(read);
   expect(selected).toHaveLength(2);
   expect(JSON.stringify(selected)).not.toContain('organizationId');
-  expect(JSON.stringify(await rows(repo, 'profile'))).not.toContain(
-    'organizationId',
-  );
+  const physical = await releaseStorage(
+    local,
+    'profile',
+    'aggregateVersionChainOutbox',
+  ).capture();
+  expect(physical.rows).toHaveLength(2);
+  for (const row of physical.rows) {
+    expect(row).not.toHaveProperty('organizationId');
+  }
   expect((await evaluated(3)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'aggregate-committed-result-missing' },
