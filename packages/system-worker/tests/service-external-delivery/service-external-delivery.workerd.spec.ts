@@ -681,8 +681,11 @@ testDisconnect(
           recordedAt: expect.any(Date),
         },
       });
-      await scheduler.wait(45_000);
-      await control.runInvocationAlarm();
+      const deadline = await control.readInvocationAlarm();
+      if (deadline === null) expect.fail('Expected a pending recovery alarm');
+      const lateWake = deadline + 45_000;
+      await control.runInvocationAlarm(lateWake);
+      expect(await control.readInvocationAlarm()).toBeGreaterThan(lateWake);
       expect(await control.getInspectionCount(position)).toBe(afterDisconnect);
       const running = {
         step: 'running',
@@ -743,7 +746,7 @@ testDisconnect(
     ]);
     expect(await heldUsernameReplies()).toEqual([]);
   },
-  80_000,
+  20_000,
 );
 
 it('admits the callback before its enqueue reply and cools down only the failed release', async () => {

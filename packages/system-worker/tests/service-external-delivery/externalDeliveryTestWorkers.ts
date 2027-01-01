@@ -172,8 +172,17 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
     );
   }
 
-  runInvocationAlarm() {
-    return this.alarm();
+  async runInvocationAlarm(at?: number) {
+    if (at === undefined) return this.alarm();
+
+    // The pinned Repo reads its own Worker clock when it schedules recovery.
+    const now = Date.now;
+    Date.now = () => at;
+    try {
+      await this.alarm();
+    } finally {
+      Date.now = now;
+    }
   }
 
   readInvocationAlarm() {
