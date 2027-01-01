@@ -2,7 +2,10 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import { getOwnerReleaseWorkerName } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  getOwnerReleaseWorkerName,
+  type IOwnerRelease,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -52,12 +55,7 @@ const modules = [
   { release: organization, buildSha256: 'b'.repeat(64) },
 ] as const;
 const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
-const pins = modules.map(module => ({
-  ...module,
-  installationId: crypto.randomUUID(),
-  versionId: getOwnerReleaseWorkerName('test-system', module.release),
-  namespaceIds: { Repo: 'owner' },
-}));
+const pins = modules.map(makeFixturePin);
 const begin = {
   action: 'begin',
   ...attempt,
@@ -72,6 +70,20 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
 });
+
+function makeFixturePin(module: {
+  release: IOwnerRelease;
+  buildSha256: string;
+}) {
+  const { release, buildSha256 } = module;
+  return {
+    release,
+    buildSha256,
+    installationId: crypto.randomUUID(),
+    versionId: getOwnerReleaseWorkerName('test-system', release),
+    namespaceIds: { Repo: 'owner' },
+  };
+}
 
 function deferCatalogAlarm(storage: DurableObjectStorage) {
   const setAlarm = storage.setAlarm.bind(storage);
@@ -478,12 +490,7 @@ it('rechecks a changed dependency graph at guarded hosted acceptance and keeps o
   };
   const candidatePins = [
     ...pins,
-    ...mixedModules.slice(modules.length).map(module => ({
-      ...module,
-      installationId: crypto.randomUUID(),
-      versionId: getOwnerReleaseWorkerName('test-system', module.release),
-      namespaceIds: { Repo: 'owner' },
-    })),
+    ...mixedModules.slice(modules.length).map(makeFixturePin),
   ];
   const pendingCommit = {
     action: 'commit',
@@ -586,8 +593,102 @@ it('rechecks a changed dependency graph at guarded hosted acceptance and keeps o
       status: 'incompatible',
       reason: cycle,
     });
+    const refusedAttempt = {
+      attemptId: crypto.randomUUID(),
+      acceptanceOrder: 5,
+    };
+    const alarmBefore = await state.storage.getAlarm();
+    expect(
+      await deploy({
+        ...returnBegin,
+        ...refusedAttempt,
+        expectedServingOrder: 4,
+        expectedCatalogOrder: 3,
+      }),
+    ).toEqual({ status: 'incompatible', reason: cycle });
+    expect(await deploy({ action: 'receipt', ...refusedAttempt })).toEqual({
+      status: 'pending',
+    });
+    expect(await state.storage.getAlarm()).toBe(alarmBefore);
     expect(readRepoStorage(state.storage)).toEqual(physical);
     expect(await deploy({ action: 'read' })).toEqual(omitted);
+  });
+});
+
+it('refuses a fresh hosted begin that pins a retired publisher before recording the attempt', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const { mixedModules, pendingSpec } = mixedDependencyCandidates();
+  const retiredPublisher = { ...users, serviceVersion: 2 };
+  const servingBody = { ...spec, services: pendingSpec.services };
+  const serving = { ...servingBody, hash: hashSystemSpec(servingBody) };
+  const servingModules = mixedModules.filter(
+    ({ release }) =>
+      !('aggregateName' in release && release.aggregateVersion === 3),
+  );
+  const servingPins = servingModules.map(makeFixturePin);
+  const refusedAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  const candidate = { spec: pendingSpec, modules: mixedModules };
+  const reason =
+    'Aggregate organization@3.memberProfilePublisher requires retired Service users@2 (subscription).';
+
+  await runInDurableObject(catalog, async (_, state) => {
+    const { repo, deploy, catalogFixture } = hostedFixture(state);
+    expect(
+      await deploy({ ...begin, spec: serving, modules: servingModules }),
+    ).toEqual({
+      status: 'ready',
+    });
+    expect(
+      await hostedDeployment({
+        ...catalogFixture,
+        command: decodeHostedDeployment({ ...commit, pins: servingPins }),
+      }),
+    ).toMatchObject({ outcome: 'activated' });
+    expect(await deploy({ action: 'inspect', ...candidate })).toMatchObject({
+      status: 'inspected',
+    });
+    expect((await repo.retireRelease(retiredPublisher)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release: retiredPublisher },
+    });
+    const physical = readRepoStorage(state.storage);
+    const alarm = await state.storage.getAlarm();
+    const servingBefore = await deploy({ action: 'read' });
+    expect(
+      (await repo.preflightDeployment(candidate.spec)).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        code: 'owner-release-retired',
+        message: reason,
+        extra: {
+          status: 'dependency',
+          source: { ...organization, aggregateVersion: 3 },
+          caller: 'memberProfilePublisher',
+          binding: 'subscription',
+          release: retiredPublisher,
+        },
+      },
+    });
+    expect(await deploy({ action: 'inspect', ...candidate })).toEqual({
+      status: 'incompatible',
+      reason,
+    });
+    const result = await deploy({
+      ...begin,
+      ...refusedAttempt,
+      ...candidate,
+      expectedServingOrder: 1,
+      expectedCatalogOrder: 1,
+    });
+    const receipt = await deploy({ action: 'receipt', ...refusedAttempt });
+    expect({ result, receipt }).toEqual({
+      result: { status: 'incompatible', reason },
+      receipt: { status: 'pending' },
+    });
+    expect(readRepoStorage(state.storage)).toEqual(physical);
+    expect(await state.storage.getAlarm()).toBe(alarm);
+    expect(await deploy({ action: 'read' })).toEqual(servingBefore);
   });
 });
 
