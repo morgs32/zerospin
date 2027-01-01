@@ -15,7 +15,6 @@ import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAgg
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import type { IRecordingOperations } from '@zerospin/core/contracts/operationDefinition';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
-import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import {
@@ -71,19 +70,29 @@ export function inheritedClosedOverFailure() {
   const schedule = makeContract({
     definition: defineAggregateContract('scheduleDelivery'),
     version: 1,
-    resource: defineModel({ name: 'reservation', abbreviation: 'rsv' }),
+    payload,
     failures: { unavailable },
     guard: () => Effect.fail(unavailable.make()),
-    program: () => Effect.void,
+    operations,
+    program: ({ payload, operations }) =>
+      operations.deliver({
+        resourceId: payload.receiptId,
+        attributes: { deliveryState: 'sent' },
+      }),
   });
   upgradeContract({ from: schedule, version: 2 });
-  // @ts-expect-error The inherited Agent guard can still fail with delivery-unavailable.
+  // @ts-expect-error The inherited scheduling contract guard can still fail with delivery-unavailable.
   upgradeContract({ from: schedule, version: 2, failures });
   upgradeContract({
     from: schedule,
     version: 2,
     failures,
     guard: () => Effect.void,
+    program: ({ payload, operations }) =>
+      operations.deliver({
+        resourceId: payload.receiptId,
+        attributes: { deliveryState: 'sent' },
+      }),
   });
 }
 
@@ -200,13 +209,28 @@ export function inheritedGuardChoices(
   });
 }
 
-export function optionalAgentResult(codec: { result?: typeof Schema.String }) {
+export function optionalScheduleResult(codec: {
+  result?: typeof Schema.String;
+}) {
   const props = {
     definition: defineAggregateContract('scheduleDelivery'),
     version: 1,
-    resource: defineModel({ name: 'reservation', abbreviation: 'rsv' }),
+    payload,
+    operations,
   } as const;
-  const program = () => Effect.succeed('scheduled');
+  const program = ({
+    payload,
+    operations: writes,
+  }: {
+    payload: { receiptId: `rcp_${string}` };
+    operations: IRecordingOperations<typeof operations>;
+  }) =>
+    writes
+      .deliver({
+        resourceId: payload.receiptId,
+        attributes: { deliveryState: 'sent' },
+      })
+      .pipe(Effect.as('scheduled'));
   // @ts-expect-error An omitted codec defaults to void.
   makeContract({ ...props, ...codec, program });
   const schedule = makeContract(props);

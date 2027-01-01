@@ -1,3 +1,4 @@
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeEncodedRowFromResource } from '@zerospin/core/Node/resourceEnvelope';
@@ -5,8 +6,6 @@ import { makeZerospinError } from '@zerospin/error';
 import { getColumnTable, isNotNull, sql } from 'drizzle-orm';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { isEqual, mapValues } from 'es-toolkit';
-
-import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 
 import {
   resourceBranchDbConfig,

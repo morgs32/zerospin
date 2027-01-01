@@ -7,8 +7,6 @@ import { getTableName } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
 
-import type { IExpectedAgentInstallation } from '../../agentRepo/agentRuntimeTypes.js';
-
 /** Register a child Repo against its hosted installation or its accepted SystemSpec hash. */
 export const registerRepoWithSystem = Effect.fn(
   'DORepo.registerRepoWithSystem',
@@ -16,7 +14,6 @@ export const registerRepoWithSystem = Effect.fn(
   repoType: Exclude<IRepoType, 'SystemRepo'>;
   name: string;
   schema: Readonly<Record<string, SQLiteTable>>;
-  agentInstallation?: IExpectedAgentInstallation;
   systemSpecHash: string | undefined;
 }) {
   const { repoType, name, schema, systemSpecHash } = props;
@@ -37,7 +34,6 @@ export const registerRepoWithSystem = Effect.fn(
   const systemRepo: {
     registerRepo(props: {
       registration: IRepoRegistration;
-      agentInstallation?: IExpectedAgentInstallation;
       systemSpecHash: string;
     }): Promise<IRpcEnvelope<number | void, IZerospinErrorJson>>;
   } = env.SYSTEM_REPO.getByName('system');
@@ -45,9 +41,6 @@ export const registerRepoWithSystem = Effect.fn(
     systemRepo.registerRepo({
       systemSpecHash,
       registration,
-      ...(props.agentInstallation === undefined
-        ? {}
-        : { agentInstallation: props.agentInstallation }),
     }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
 });

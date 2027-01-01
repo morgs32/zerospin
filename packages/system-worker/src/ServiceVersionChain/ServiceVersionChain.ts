@@ -13,22 +13,14 @@ import {
 } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { and, asc, desc, eq, gt, lte } from 'drizzle-orm';
+import { asc, desc, eq, gt, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
 import {
-  enrollAgentFromImportedCheckpoint,
-  retireAgentSubscription,
-  ServiceAgentProjectionKeySchema,
-  type AgentSubscription,
-  type ImportedAgentEnrollment,
-} from '../agentSubscriptions/agentSubscriptions.js';
-import {
   makeFanoutQueue,
-  type IFanoutDelivery,
   type IFanoutQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
@@ -230,81 +222,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   > {
     void this.activate();
     return this.#actorVersionRepoFanout;
-  }
-
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
-    super(ctx, env);
-    makeFanoutQueue({
-      RpcTarget,
-      managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
-      runInvocation: runWorkerInvocation,
-      background: promise => this.ctx.waitUntil(promise),
-      encodeRpcOutcome: makeWorkerRpcEnvelope,
-      concurrency: 100,
-      name: 'agentVersionRepoFanout',
-      db: this.db,
-      key: this.key,
-      recoveryRegistry: this.recoveryRegistry,
-      subscriberTable: this.schema.agentVersionRepoFanoutSubscribers,
-      subscriberIdentityColumns: {
-        agentName: this.schema.agentVersionRepoFanoutSubscribers.agentName,
-        agentVersion:
-          this.schema.agentVersionRepoFanoutSubscribers.agentVersion,
-      },
-      subscriberIndexColumn:
-        this.schema.agentVersionRepoFanoutSubscribers.acknowledgedServiceIndex,
-      subscriberIdentityFromKey: ({
-        agentName,
-        agentVersion,
-      }: typeof ServiceAgentProjectionKeySchema.Type) =>
-        Effect.succeed({ agentName, agentVersion }),
-      subscriberKeyFromIdentity: identity =>
-        Effect.succeed({ ...this.key, ...identity }),
-      subscriberKeySchema: ServiceAgentProjectionKeySchema,
-      readTip: () => readTip(this.db),
-      readPage: page => this.#readPage(page),
-      openReceiver: ({ agentName, agentVersion }) =>
-        Effect.succeed({
-          receive: (page: IFanoutDelivery<IEvaluatedServiceCommand>) =>
-            this.env.INSTANCE_ROUTER.deliverServiceAgentProjection(
-              { agentName, agentVersion },
-              page,
-            ),
-        }),
-    });
-  }
-
-  async retireAgentSubscription(agent: typeof AgentSubscription.Type) {
-    await this.activate();
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      retireAgentSubscription(
-        this.db,
-        this.schema.retiredAgentSubscriptions,
-        this.schema.agentVersionRepoFanoutSubscribers,
-        agent,
-        this.repoAlarms.commitWithRecovery,
-      ).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  async enrollAgentFromImportedCheckpoint(
-    enrollment: typeof ImportedAgentEnrollment.Type,
-  ) {
-    await this.activate();
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      enrollAgentFromImportedCheckpoint({
-        db: this.db,
-        retirements: this.schema.retiredAgentSubscriptions,
-        commitWithRecovery: this.repoAlarms.commitWithRecovery,
-        enrollment,
-        insert: (tx, agent, acknowledgedServiceIndex) =>
-          tx
-            .insert(this.schema.agentVersionRepoFanoutSubscribers)
-            .values({ ...agent, acknowledgedServiceIndex })
-            .onConflictDoNothing()
-            .run(),
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
   }
 
   readonly #appendSemaphore = Semaphore.makeUnsafe(1);

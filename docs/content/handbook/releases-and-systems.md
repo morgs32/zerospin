@@ -43,7 +43,7 @@ Each Actor keeps its own grants in `actor.contracts`. When a release and an Acto
 both grant a command, use the same canonical contract object in both maps.
 Composition rejects conflicting objects or versions under one command name.
 
-Execution derives its inventory from those declarations, Agent-only registrations,
+Execution derives its inventory from those declarations, scheduled grants,
 external implementations, private continuations
 and supported history. A named command operation or external implementation
 that declares a private continuation registers it implicitly. Only that exact
@@ -90,9 +90,7 @@ grant. Declare ordinary commands for trusted SystemApi calls and recorded
 destinations in the owner release’s `contracts` map. The execution inventory
 also includes Actor grants and replay-only
 implementations. Register external implementations under
-`external`. A [scheduled command](#register-agents) needs both the owner's
-Agent-only implementation and the Agent's schedule. The destination declaration
-supplies the grant for a recorded command.
+`external`. The [scheduling hook](#designate-a-schedule-dispatcher) grants a scheduled contract. The destination declaration supplies the grant for a recorded command.
 
 ## Recommended file structure
 
@@ -117,14 +115,13 @@ connects Team version 2 to Users version 1.
 
 In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`
 alongside the deployment's `systemId` and Wrangler bindings. Import each
-registered Aggregate, Service, and Agent release by name in `system.ts`.
+registered Aggregate and Service release by name in `system.ts`.
 The CLI matches the registered objects to those imports to find their module
-paths and export names. Each Agent import identifies one release bound to a
-specific version of its owner.
+paths and export names.
 
 ## Build the system registry
 
-Use lowercase ASCII letters and digits for System, Aggregate, Service and Agent names. Separate words with a single hyphen, as in `purchase-history`. These names appear verbatim in hosted Worker addresses.
+Use lowercase ASCII letters and digits for System, Aggregate and Service names. Separate words with a single hyphen, as in `purchase-history`. These names appear verbatim in hosted Worker addresses.
 
 A system registers owner releases under their names and exact integer versions.
 
@@ -162,7 +159,7 @@ the same source can branch when those bindings stay the same.
 [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reuse-the-owner-chain-across-releases)
 
 `makeSystem` validates registry consistency, contract wiring, actor declarations,
-model ownership and Agent bindings. Finish all contract upgrades before calling
+model ownership and scheduled grants. Finish all contract upgrades before calling
 it. Successful composition finalizes every reachable `previous`/`next` node.
 You can reuse completed lineage across Systems. Plan later upgrades before
 composing a System that uses those declarations.
@@ -180,35 +177,11 @@ own results. New functionality belongs in a new release; consumers adopt it by
 selecting that exact release. See
 [adding functionality](/handbook/versioning-and-deployment#add-functionality-through-a-new-release).
 
-### Register Agents
+### Designate a schedule dispatcher
 
-Put each [Agent release](/reference/sdk#agent-command-schedules) in its
-owner’s `agents` map alongside `releases`. The key must match `agentName`.
-For example, a Promotion Service can schedule reservation expiry.
+Set `scheduleDispatcher` on the Aggregate or Service registry entry to a registered release with a scheduling hook. The release can offer due work from its owner and Actor hooks. The Chain commits each authored key and source position exactly once for the owner. Switch dispatchers before retiring the previous release.
 
-```ts
-export const system = makeSystem({
-  name: 'shopping',
-  aggregates: {},
-  services: {
-    promotion: {
-      releases: { 1: promotionServiceReleaseV1 },
-      agents: { reservations: reservationsAgentV1 },
-    },
-  },
-});
-```
-
-`makeSystem` checks that each schedule points to the exact registered model
-and Agent-only contract in `release.scheduled` on the named owner version.
-The schedule grants that Agent permission to submit the command. Its fields control the
-deadline calculation. They grant no writes and do not limit the owner
-contract’s independent reads or operations.
-
-Replace the entry with a higher `agentVersion` when behavior changes, even
-if the owner release stays the same. Removing an entry retires the Agent.
-Restoring the behavior later requires a higher version.
-See [initialization and activation](/handbook/checkpointed-agent-initialization).
+See [scheduling from an evaluation](/handbook/actors-and-authorization#schedule-a-command-from-an-evaluation).
 
 ## Contract-support refusals
 
@@ -240,18 +213,13 @@ in a release does not grant its System or Actor entry point.
 
 `makeSystemSpec({ system })` compiles a portable JSON snapshot with a flat
 `.hash`. Each Aggregate/Service owner retains complete canonical definitions once in
-`modelVersions`, `contractVersions`, `actorVersions` and `agentVersions`, keyed
+`modelVersions`, `contractVersions` and `actorVersions`, keyed
 by declaration name and exact version. Both owner families retain every registered
 release in `releases`. Release `models`, `contracts` and `actors` bind numeric
 versions from those registries. For a System command, the Chain reads that
 release’s `trustedContracts` in the accepted SystemSpec and checks the exact
 command version. The `release.external` map
-pins external contracts. A continuation's `continues` records the source operation kind, contract name, version and input schemas. The compiler derives each Agent installation's owner and
-Agent versions from the single release in the owner's `agents` map.
-Each entry in `agentVersions` includes `ownerReleaseVersion` and the
-`commandSchedules` that grant specific contract versions. Each schedule
-records its model name, version and fields. The executable `dueAt` function
-stays in the Agent release. Mutation metadata carries `{ modelName, version }`.
+pins external contracts. A continuation's `continues` records the source operation kind, contract name, version and input schemas. The snapshot records each hook’s `scheduledContracts` and each owner’s `scheduleDispatcher`. Mutation metadata carries `{ modelName, version }`.
 Each Actor version keeps its own `exposedModels` so a limited projection
 can expose fewer fields. It also serializes `accessSchema` when declared,
 including on Actors without pinned reads. SystemSpec retains the declaration.

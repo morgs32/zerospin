@@ -24,7 +24,7 @@ export function requireNamespace(
   ) {
     return Effect.fail(
       makeZerospinError({
-        code: 'zerospin-agent-worker-namespace-unverified',
+        code: 'zerospin-worker-namespace-unverified',
         message: `Could not verify the ${expected.name} namespace on Worker ${workerName}.`,
       }),
     );
@@ -35,7 +35,7 @@ export function requireNamespace(
   ) {
     return Effect.fail(
       makeZerospinError({
-        code: 'zerospin-agent-worker-namespace-changed',
+        code: 'zerospin-worker-namespace-changed',
         message: `Worker ${workerName} would change the ${expected.name} namespace.`,
       }),
     );

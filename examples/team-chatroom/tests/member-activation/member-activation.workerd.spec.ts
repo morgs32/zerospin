@@ -15,6 +15,8 @@ import { beforeAll, expect, it, vi } from 'vitest';
 import { AggregateActorChain } from '../../../../packages/system-worker/src/AggregateActorChain/AggregateActorChain.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../../../packages/system-worker/src/AggregateApi/AggregateApi.ts';
+import { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
+import { getAggregateVersionRepo } from '../../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
 import { system } from './system.ts';
@@ -178,6 +180,7 @@ it('activates one ordered Member feed before the first Session and resumes after
   const openSession = async (
     aggregateVersion: number,
     actorVersion: number,
+    credential = token,
   ) => {
     const address = { ...owner, aggregateVersion, actorVersion };
     const declaration =
@@ -185,7 +188,7 @@ it('activates one ordered Member feed before the first Session and resumes after
     const access = await new AggregateApi({
       systemName: system.name,
       ...address,
-    }).authenticate({ aggregateId, credentials: { token } });
+    }).authenticate({ aggregateId, credentials: { token: credential } });
     return access.openSession({
       sessionName,
       aggregateSessionLock: makeAggregateSessionLock({
@@ -491,12 +494,203 @@ it('activates one ordered Member feed before the first Session and resumes after
     ).toBe('Success');
   }
   const retainedActivity = (await session.getSnapshot(snapshotRequest)).result;
-  if (retainedActivity._tag !== 'Success')
+  if (retainedActivity._tag !== 'Success') {
     expect.fail(JSON.stringify(retainedActivity));
+  }
   expect(
     retainedActivity.success.resources
       .filter(row => row.modelName === 'memberActivity')
       .map(row => row.position)
       .sort((a, b) => Number(a) - Number(b)),
   ).toEqual(Array.from({ length: 20 }, (_, offset) => offset + 14));
+
+  const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  const ownerSchedules = async () =>
+    (await repo.getRepoTableRows({ tableName: 'commandSchedules' })).result;
+  expect(await ownerSchedules()).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ key: 'digest/team', sourceIndex: 8 }] },
+  });
+  expect(await readRows(actor, 'commandSchedules')).toMatchObject([
+    { key: 'digest/member/user_bob', sourceIndex: 8 },
+  ]);
+
+  expect(
+    await Effect.runPromise(
+      alice.sendMessage({
+        messageId: 'msg_digest',
+        body: 'Another update',
+        attachments: [],
+      }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  const sourceIndex = 34;
+  const source = await vi.waitFor(
+    async () => {
+      const page = (
+        await history.getEvaluatedCommandPage({ afterIndex: sourceIndex - 1 })
+      ).result;
+      const evaluated =
+        page._tag === 'Success' ? page.success.rows[0] : undefined;
+      if (!evaluated) {
+        throw new Error('Waiting for the evaluation that replaced both timers');
+      }
+      expect(evaluated).toMatchObject({
+        aggregateIndex: sourceIndex,
+        commandName: 'sendMessage',
+      });
+      return evaluated;
+    },
+    { timeout: 8000 },
+  );
+  const dueAt = new Date(source.outcome.finalizedAt).getTime() + 600_000;
+  const chain = Effect.runSync(
+    AggregateChain.getRepo({
+      key: {
+        systemId: key.systemId,
+        aggregateName: key.aggregateName,
+        aggregateId,
+      },
+    }),
+  );
+  const ownerTimer = await ownerSchedules();
+  if (ownerTimer._tag !== 'Success') {
+    expect.fail('Expected the Team-wide timer');
+  }
+  const memberTimers = () => readRows(actor, 'commandSchedules');
+  await expect
+    .poll(memberTimers, { timeout: 8000 })
+    .toMatchObject([{ key: 'digest/member/user_bob', sourceIndex, dueAt }]);
+  const readTimer = Schema.decodeUnknownSync(
+    Schema.Struct({
+      key: Schema.String,
+      sourceIndex: Schema.Int,
+      dueAt: Schema.Int,
+      payload: Schema.String,
+    }),
+  );
+  const ownerOffer = readTimer(ownerTimer.success.rows[0]);
+  const memberOffer = readTimer((await memberTimers())[0]);
+  expect(ownerOffer).toMatchObject({ key: 'digest/team', sourceIndex, dueAt });
+  expect(memberOffer).toMatchObject({
+    key: 'digest/member/user_bob',
+    sourceIndex,
+    dueAt,
+  });
+  expect(JSON.parse(ownerOffer.payload)).toEqual({
+    recipientId: null,
+    throughIndex: sourceIndex,
+    messageCount: 2,
+  });
+  expect(JSON.parse(memberOffer.payload)).toEqual({
+    recipientId: userId,
+    throughIndex: sourceIndex,
+    messageCount: 2,
+  });
+
+  expect(
+    await Effect.runPromise(
+      alice.sendMessage({
+        messageId: 'msg_after_digest',
+        body: 'A later update',
+        attachments: [],
+      }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+
+  // Exercise original execution with the captured payload after a newer
+  // message. The separate digest fixture exercises alarm-driven admission.
+  const digestPositions = new Map<string, number>();
+  for (const [offer, hook] of [
+    [ownerOffer, 'owner'],
+    [memberOffer, 'actor:member'],
+  ] as const) {
+    const admission = (
+      await chain.admitScheduledAggregateCommand({
+        aggregateName: teamV2.name,
+        aggregateVersion: teamV2.version,
+        aggregateId,
+        origin: 'scheduled',
+        hook,
+        schedule: { key: offer.key, sourceIndex: offer.sourceIndex },
+        commandName: 'publishTeamDigest',
+        contractVersion: 1,
+        payload: offer.payload,
+      })
+    ).result;
+    if (admission._tag !== 'Success') expect.fail(JSON.stringify(admission));
+    digestPositions.set(hook, admission.success.aggregateIndex);
+  }
+  await expect
+    .poll(
+      async () => {
+        const result = (
+          await history.getEvaluatedCommandPage({ afterIndex: sourceIndex + 1 })
+        ).result;
+        return result._tag === 'Success' ? result.success.rows : [];
+      },
+      { timeout: 8000 },
+    )
+    .toMatchObject([
+      { origin: 'scheduled', outcome: { _tag: 'Success' } },
+      { origin: 'scheduled', outcome: { _tag: 'Success' } },
+    ]);
+  const aliceSession = await openSession(
+    teamV2.version,
+    member.version,
+    aliceToken,
+  );
+  const bobSelection = (await session.getSnapshot(snapshotRequest)).result;
+  const aliceSelection = (await aliceSession.getSnapshot(snapshotRequest))
+    .result;
+  if (bobSelection._tag !== 'Success' || aliceSelection._tag !== 'Success') {
+    expect.fail(
+      'Expected authorized Team snapshots after both digest evaluations',
+    );
+  }
+  const bobDigests = bobSelection.success.resources.filter(
+    row => row.modelName === 'teamDigest',
+  );
+  const aliceDigests = aliceSelection.success.resources.filter(
+    row => row.modelName === 'teamDigest',
+  );
+  expect(bobDigests).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        recipientId: null,
+        throughIndex: sourceIndex,
+        messageCount: 2,
+      }),
+      expect.objectContaining({
+        recipientId: userId,
+        throughIndex: sourceIndex,
+        messageCount: 2,
+      }),
+    ]),
+  );
+  expect(bobDigests).toHaveLength(2);
+  expect(aliceDigests).toMatchObject([
+    { recipientId: null, throughIndex: sourceIndex, messageCount: 2 },
+  ]);
+  const bobDigestActivity = bobSelection.success.resources.filter(
+    row =>
+      row.modelName === 'memberActivity' &&
+      row.commandName === 'publishTeamDigest',
+  );
+  expect(bobDigestActivity).toMatchObject([
+    {
+      position: digestPositions.get('actor:member'),
+      outcome: 'Success',
+      visible: true,
+    },
+  ]);
+  expect(bobDigestActivity).not.toContainEqual(
+    expect.objectContaining({ position: digestPositions.get('owner') }),
+  );
+  expect(aliceSelection.success.resources).not.toContainEqual(
+    expect.objectContaining({
+      modelName: 'memberActivity',
+      commandName: 'publishTeamDigest',
+    }),
+  );
 }, 40000);

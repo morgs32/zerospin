@@ -27,10 +27,6 @@ export const getAggregateVersionChain = bindReleaseRepoNamespace(
         worker.getAggregateEvaluatedCommand(key, ...args),
       getEvaluatedCommandPage: (...args) =>
         worker.getAggregateEvaluatedCommandPage(key, ...args),
-      retireAgentSubscription: (...args) =>
-        worker.retireAggregateAgentSubscription(key, ...args),
-      enrollAgentFromImportedCheckpoint: (...args) =>
-        worker.enrollAggregateAgent(key, ...args),
       preflightStorage: () => worker.preflightAggregateVersionChain(key),
       getRepoTableRows: (...args) =>
         worker.getAggregateVersionChainTableRows(key, ...args),
@@ -38,8 +34,6 @@ export const getAggregateVersionChain = bindReleaseRepoNamespace(
       AggregateVersionChain,
       | 'getEvaluatedCommand'
       | 'getEvaluatedCommandPage'
-      | 'retireAgentSubscription'
-      | 'enrollAgentFromImportedCheckpoint'
       | 'preflightStorage'
       | 'getRepoTableRows'
     >,
@@ -96,10 +90,6 @@ export const getServiceVersionChain = bindReleaseRepoNamespace(
         worker.getServiceEvaluatedCommand(key, ...args),
       getEvaluatedCommandPage: (...args) =>
         worker.getServiceEvaluatedCommandPage(key, ...args),
-      retireAgentSubscription: (...args) =>
-        worker.retireServiceAgentSubscription(key, ...args),
-      enrollAgentFromImportedCheckpoint: (...args) =>
-        worker.enrollServiceAgent(key, ...args),
       preflightStorage: () => worker.preflightServiceVersionChain(key),
       getRepoTableRows: (...args) =>
         worker.getServiceVersionChainTableRows(key, ...args),
@@ -107,8 +97,6 @@ export const getServiceVersionChain = bindReleaseRepoNamespace(
       ServiceVersionChain,
       | 'getEvaluatedCommand'
       | 'getEvaluatedCommandPage'
-      | 'retireAgentSubscription'
-      | 'enrollAgentFromImportedCheckpoint'
       | 'preflightStorage'
       | 'getRepoTableRows'
     >,

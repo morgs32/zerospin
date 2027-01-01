@@ -1,10 +1,7 @@
 import type { ISystemConfig, ISystemSpec } from '@zerospin/core/system/types';
 
 import type { makeWranglerConfig } from '../../makeWranglerConfig.js';
-import type {
-  ILoadedAgentRelease,
-  ILoadedOwnerRelease,
-} from '../loadReleaseSources.js';
+import type { ILoadedOwnerRelease } from '../loadReleaseSources.js';
 
 export interface IDeploymentProject {
   cwd: string;
@@ -16,7 +13,6 @@ export interface IDeploymentProject {
   systemSpec: ISystemSpec;
   aggregateReleaseWorkerMain: string;
   serviceReleaseWorkerMain: string;
-  agentReleases: readonly ILoadedAgentRelease[];
   ownerReleases: readonly ILoadedOwnerRelease[];
   keys: { publishableKey: string; secretKey: string };
   telemetrySecretBindingNames: readonly string[];

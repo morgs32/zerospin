@@ -15,12 +15,6 @@ const bundle = {
     systemName: 'shopping',
     aggregates: {},
     services: {},
-    aggregateAgents: {
-      account: { notify: { aggregateVersion: 1, agentVersion: 4 } },
-    },
-    serviceAgents: {
-      orders: { expiry: { serviceVersion: 2, agentVersion: 3 } },
-    },
     hash: 'a'.repeat(64),
   },
   modules: [],
@@ -141,8 +135,6 @@ it('requires Cloud to upgrade its incompatible packaged Instance Worker', async 
 it.each([
   'Cannot register Aggregate cart. This System instance reserved that name for a Service.',
   'Cannot change accepted release Aggregate account@2. Bump its version.',
-  'Cannot replace Agent reminders on Service catalog@1.',
-  'Cannot remove Agent expiry on Aggregate shopping-cart@1.',
   'Installed Instance Worker requires a runtime upgrade.',
 ])(
   'reports the preflight remedy without provider details: %s',
@@ -363,10 +355,9 @@ it.each([
   [
     {
       status: 'failed',
-      reason:
-        'The provider rejected Agent reminders@1 on Aggregate cart@1 (HTTP 403).',
+      reason: 'The provider rejected Aggregate cart@1 (HTTP 403).',
     },
-    'failed. The provider rejected Agent reminders@1 on Aggregate cart@1 (HTTP 403).',
+    'failed. The provider rejected Aggregate cart@1 (HTTP 403).',
   ],
   [
     {
@@ -430,70 +421,4 @@ it('rejects a mismatched digest on final confirmation', async () => {
     sendCloudBundle(getCloudDeployUrl(), bundle, 'sk_test', attemptId),
   ).rejects.toThrow('digest mismatch');
   expect(fetch).toHaveBeenCalledTimes(2);
-});
-
-const secret = 'private-token';
-const service = {
-  serviceName: 'orders',
-  serviceVersion: 2,
-  agentName: 'expiry',
-  agentVersion: 3,
-};
-const aggregate = {
-  aggregateName: 'account',
-  aggregateVersion: 1,
-  aggregateId: 'acc_123',
-  agentName: 'notify',
-  agentVersion: 4,
-};
-
-const longest = 'a'.repeat(128);
-const notify = 'Could not install Agent notify@4 on Aggregate account@1';
-const hidden = 'Cloud bundle submission failed with HTTP 409.';
-const masked = notify + '.';
-it.each([
-  ['Service name', [{ ...service, serviceName: 'other' }], hidden],
-  ['Service version', [{ ...service, serviceVersion: 3 }], hidden],
-  ['Service Agent name', [{ ...service, agentName: 'other' }], hidden],
-  ['Service Agent version', [{ ...service, agentVersion: 4 }], hidden],
-  ['Aggregate name', [{ ...aggregate, aggregateName: 'other' }], hidden],
-  ['Aggregate version', [{ ...aggregate, aggregateVersion: 2 }], hidden],
-  ['Aggregate Agent name', [{ ...aggregate, agentName: 'other' }], hidden],
-  ['Aggregate Agent version', [{ ...aggregate, agentVersion: 5 }], hidden],
-  ['empty ID', [{ ...aggregate, aggregateId: '' }], hidden],
-  ['extra field', [{ ...aggregate, secret }], hidden],
-  ['overlong ID', [{ ...aggregate, aggregateId: longest + 'a' }], masked],
-  ['multiline ID', [{ ...aggregate, aggregateId: 'a\nforged' }], masked],
-  ['invalid prefix', [{ ...aggregate, aggregateId: '-bad' }], masked],
-  ['private key', [{ ...aggregate, aggregateId: 'xSk_key' }], masked],
-  ['public key', [{ ...aggregate, aggregateId: 'pk_key' }], masked],
-  ['bearer', [{ ...aggregate, aggregateId: 'BeArEr' }], masked],
-  ['secret', [{ ...aggregate, aggregateId: 'id-' + secret }], masked],
-  [
-    'mixed and repeated selections',
-    [
-      service,
-      service,
-      { ...service, agentVersion: 4 },
-      aggregate,
-      { ...aggregate, aggregateId: longest },
-    ],
-    [
-      'Could not install Agent expiry@3 on Service orders@2.',
-      notify + ' (acc_123).',
-      notify + ' (' + longest + ').',
-    ].join('\n'),
-  ],
-])('filters Agent failures by %s', async (_, identities, message) => {
-  const detail = identities
-    .map(identity => JSON.stringify(identity) + ': Bearer ' + secret)
-    .join('\n');
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(new Response(detail, { status: 409 }));
-  vi.stubGlobal('fetch', fetch);
-  await expect(
-    sendCloudBundle(getCloudDeployUrl(), bundle, secret, randomUUID()),
-  ).rejects.toMatchObject({ message });
-  expect(fetch).toHaveBeenCalledTimes(1);
 });

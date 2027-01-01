@@ -163,7 +163,7 @@ index on exact redelivery.
 
 Register `external: { processExternalPayment: processExternalPaymentV1 }`.
 The `continuation` field registers `finishPaymentV1` implicitly. Do not add it
-to `contracts`, Actor grants or Agent schedules.
+to `contracts`, Actor grants or scheduled grants.
 
 For a command in another owner, use `makeCommandOperation` in a server-only
 sending program or in the ordinary parent's server-only extension. In this [reservation fixture](https://github.com/morgs32/zerospin/blob/main/packages/system-worker/tests/chain-command-delivery/dispatchServiceWithContinuationV1.ts),

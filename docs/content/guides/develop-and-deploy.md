@@ -44,7 +44,7 @@ The System registers owner releases. Each Instance has a persistent SystemRepo n
 
 Use `makeConfig({ ..., wrangler: { r2_buckets: [{ binding: 'BUCKET',
 bucket_name: 'attachments' }] } })` to add native Wrangler configuration to
-the authored release Workers and `AgentWorker` in development and self-hosted deployments.
+the authored release Workers in development and self-hosted deployments.
 Supported fields are
 `r2_buckets`, `send_email`, `kv_namespaces`, `d1_databases`, `services`,
 `vars`. Zerospin reports unsupported fields and conflicts with generated or
@@ -70,15 +70,12 @@ trust the certificate authority printed by Portless.
 NODE_EXTRA_CA_CERTS="$HOME/.portless/ca.pem" ZEROSPIN_API_URL=https://api.zerospin.localhost pnpm exec zerospin cloud deploy
 ```
 
-The CLI compiles every declared Aggregate and Service release and each selected
-Agent with its exact owner release. Cloud accepts bundle format 3 and verifies the Instance secret and registered System name. Before storing
+The CLI compiles every declared Aggregate and Service release. Cloud accepts bundle format 3 and verifies the Instance secret and registered System name. Before storing
 the bundle, Cloud checks the full submission against the installed Workers
 and accepted releases. Cloud creates only missing Workers.
 
 - Keep previously accepted builds reproducible, including after dependency or
   compiler changes. Give a changed executable a new owner release version.
-- You can add an Agent. Keep each installed Agent's selection, owner binding and
-  executable unchanged. Cloud rejects replacement and removal.
 - If the CLI reports a version mismatch, upgrade the component named in the
   error. Cloud leaves an incompatible Instance runtime in place.
 
@@ -89,8 +86,7 @@ work independently. The CLI waits without a default timeout. Interrupting the
 wait prints the attempt ID and exits nonzero.
 
 **Exit 0 means the requested deployment is serving.** Cloud waits for owner
-initialization and for the affected Chains to acknowledge Agent activation
-after snapshot installation. The CLI checks the submitted SHA-256 digest and
+initialization after snapshot installation. The CLI checks the submitted SHA-256 digest and
 compares the activated or reused deployment ID with the current serving ID.
 It prints that ID on success. The command exits nonzero if the attempt failed,
 was superseded or is no longer serving when the CLI checks the result.
@@ -134,10 +130,10 @@ pnpm nx run shopping:dev
 ```
 
 `zerospin dev` builds `SystemWorker`, the registered Aggregate and Service
-release Workers, and `AgentWorker` from the checkout and runs them in one
+release Workers from the checkout and runs them in one
 local Workerd session. `SystemWorker` owns the gateway, catalog, and root
 Chains. The release Workers host their own Repos and Actor projections.
-`AgentWorker` owns one AgentRepo per named installation. `zerospin deploy`
+`zerospin deploy`
 publishes versions and promotes traffic in Cloudflare.
 
 On restart, the CLI checks a copy of the SystemRepo catalog to recover the
@@ -196,14 +192,11 @@ version and System identity before publishing dependencies. On redeploy, it
 verifies the existing Worker and starts from its serving deployment.
 
 The CLI checks the candidate declarations and namespace bindings against
-retained state before publishing. It uploads missing owner releases and
-prepares each added, replaced or removed Agent independently. Compatible redeploys reuse the root Chain, SystemRepo,
-and AgentRepo namespaces. The CLI stages the SystemWorker candidate at 0% while the incumbent continues serving.
+retained state before publishing. It uploads missing owner releases. Compatible redeploys reuse the root Chain and SystemRepo namespaces. The CLI stages the SystemWorker candidate at 0% while the incumbent continues serving.
 
 The CLI verifies the staged deployment and promotes the SystemWorker to 100%.
 It verifies the promoted version and owner bindings, then calls
-`SystemApi.acceptSystemSpec`. After SystemRepo executes that version, the CLI
-activates each staged AgentWorker and calls `SystemApi.initialize()`. The CLI opens ingress after initialization
+`SystemApi.acceptSystemSpec`. After SystemRepo executes that version, the CLI calls `SystemApi.initialize()`. The CLI opens ingress after initialization
 on the first deploy and reports **Live**.
 
 If the initial upload response is lost, rerun from the same project and
@@ -279,7 +272,7 @@ The Chain assigns the origin on admission.
 Keep the serving Worker and its storage intact on rejection. The cutover
 requires empty affected fixed storage. A reset requires explicit authorization.
 
-### Check Actor and Agent storage
+### Check Actor and scheduling storage
 
 Both Actor projection outboxes store the recipient separately from
 `disposition`, the JSON payload in `result` and the millisecond timestamp
@@ -367,11 +360,7 @@ registration and checks the source again before schema changes.
 The separate namespace inventory above covers objects missing from the
 catalog.
 
-Each named AgentRepo stores its import attempt, projected rows, checkpoint,
-deadlines, producer progress, pending deliveries and failure state. The
-[installation walkthrough](/handbook/checkpointed-agent-initialization#when-an-agent-starts)
-lists the stable addresses. Replacing a class binding can leave existing
-objects unreachable even when the new namespace looks empty.
+Pending schedules live alongside the owner or Actor projection and its checkpoint. The Chain retains occurrence identity with admission. The CLI refuses a serving Worker that still binds a retired scheduling namespace before publishing a candidate.
 
 A missing or different layout marker causes
 `system-worker-storage-layout-incompatible`. When verifying the serving
@@ -380,13 +369,6 @@ SystemRepo, the CLI reports this as a cause of
 and retained declarations before changing bindings. Incompatible fixed
 storage requires empty affected storage or a separately approved upgrade.
 Keep the serving installation intact while deciding how to proceed.
-
-For each registered Agent selected by the serving or proposed SystemSpec,
-`SystemRepo.preflightDeployment` calls `preflightStorage` on its
-`AggregateAgentRepo` or `ServiceAgentRepo`. This includes a removed Agent
-returning under the same name. The check reads the fixed schema, installed
-view tables and migration ledger without starting the Agent. The CLI also
-checks the serving AgentWorker's local namespace and pinned owner bindings.
 
 Even when every AggregateChain namespace is empty, SystemRepo can still
 hold an incompatible accepted declaration. Inspect the catalog separately

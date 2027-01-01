@@ -43,12 +43,8 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
       );
     const { release } = scope;
     const { repoType, repoName } = registration;
-    const isAgent = 'agentName' in release;
     const aggregate = 'aggregateName' in release;
-    if (
-      !repoType.startsWith(aggregate ? 'Aggregate' : 'Service') ||
-      repoType.includes('Agent') !== isAgent
-    ) {
+    if (!repoType.startsWith(aggregate ? 'Aggregate' : 'Service')) {
       return yield* makeZerospinError('system-spec-not-accepted');
     }
     const { names } = releaseRepoLayouts[repoType];
@@ -56,14 +52,10 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
       yield* names.parseName(repoName);
     const ownerMatches = aggregate
       ? key.aggregateName === release.aggregateName &&
-        (isAgent || key.aggregateVersion === release.aggregateVersion)
+        key.aggregateVersion === release.aggregateVersion
       : key.serviceName === release.serviceName &&
-        (isAgent || key.serviceVersion === release.serviceVersion);
-    if (
-      key.systemId !== systemId ||
-      !ownerMatches ||
-      (isAgent && key.agentName !== release.agentName)
-    ) {
+        key.serviceVersion === release.serviceVersion;
+    if (key.systemId !== systemId || !ownerMatches) {
       return yield* makeZerospinError('system-spec-not-accepted');
     }
     yield* Effect.promise(activate);
@@ -79,9 +71,7 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
           registration,
         });
       }
-      return yield* makeZerospinError(
-        isAgent ? 'agent-node-deployment-pending' : 'system-spec-not-accepted',
-      );
+      return yield* makeZerospinError('system-spec-not-accepted');
     }
     return yield* registerRepo({ db, systemSpecHash: hash, registration });
   },

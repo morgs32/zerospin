@@ -396,22 +396,6 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.getEvaluatedCommandPage(...args));
     }
 
-    async retireServiceAgentSubscription(
-      ...[key, ...args]: Parameters<
-        IServiceOperations['retireServiceAgentSubscription']
-      >
-    ): ReturnType<IServiceOperations['retireServiceAgentSubscription']> {
-      const repo = await this.#getServiceVersionChain(key);
-      return ownerReply(repo.retireAgentSubscription(...args));
-    }
-
-    async enrollServiceAgent(
-      ...[key, ...args]: Parameters<IServiceOperations['enrollServiceAgent']>
-    ): ReturnType<IServiceOperations['enrollServiceAgent']> {
-      const repo = await this.#getServiceVersionChain(key);
-      return ownerReply(repo.enrollAgentFromImportedCheckpoint(...args));
-    }
-
     async getServiceActorInitializationStatus(
       ...[key, ...args]: Parameters<
         IServiceOperations['getServiceActorInitializationStatus']

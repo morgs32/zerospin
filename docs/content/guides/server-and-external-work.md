@@ -41,8 +41,7 @@ const files = yield* team.queries.welcomeAttachments({ messageId });
 
 Check each attachment’s status in the read result. Keep `messageId` stable
 if you need to repeat a send after losing the reply. See [direct command
-outcomes](/reference/sdk#trusted-direct-commands). [Scheduled commands](/reference/sdk#agent-command-schedules)
-require Agent-only contracts.
+outcomes](/reference/sdk#trusted-direct-commands). [Scheduled commands](/reference/sdk#schedule-commands-from-evaluated-hooks) use a grant on the hook that schedules them.
 
 ## Schedule a reminder
 
@@ -50,8 +49,7 @@ Start with an owner command that writes the next deadline. For example, a
 task reminder depends on the task’s due date and the recipient’s notification
 settings. Give each reminder its own stable ID and a nullable `notifyAt`.
 When either input changes, the owner command reads both rows and updates
-the affected reminders in the same transaction. The Agent only needs the
-resulting timestamp.
+the affected reminders in the same transaction. The owner hook reads the resulting timestamp.
 
 Suppose notifications are disabled at 09:00 and enabled again at 11:00.
 The disable command clears `notifyAt`. On enable, only restore times after
@@ -72,18 +70,19 @@ yield* operations.updateReminder({
 });
 ```
 
-Register `sendReminderV1` in the owner’s `contracts` and use this entry
-in the Agent’s [commandSchedules](/reference/sdk#agent-command-schedules).
+Grant `sendReminderV1` in the release’s `scheduledContracts`. In its `onEvaluatedCommand` hook, compare the updated reminder’s deadline with the pending duty implied by that evaluation. Schedule the reminder with its stable key and exact deadline, or cancel that same key.
 
 ```ts
-commandSchedules: {
-  sendReminder: {
-    contract: sendReminderV1,
-    model: reminderV1,
-    fields: ['notifyAt'],
-    dueAt: ({ row }) => row.notifyAt,
-  },
-},
+const key = `reminder/${reminder.id}`;
+if (reminder.notifyAt === null) {
+  yield* cancelScheduledCommand(key);
+} else {
+  yield* scheduleCommand(sendReminderV1, {
+    key,
+    at: reminder.notifyAt,
+    payload: { resourceId: reminder.id, dueAt: reminder.notifyAt },
+  });
+}
 ```
 
 A delivery can already be in flight when the user disables notifications.
@@ -97,7 +96,7 @@ For a once-only reminder, commit the transition to `sending`, clear
 A second delivery sees `sending` and skips the request. Use the reminder ID
 as the provider idempotency key across retries. On confirmed success the
 continuation records `sentAt` and marks the reminder `sent`. Keep that fact
-through Agent replacement. If the provider response is uncertain, reconcile
+across dispatcher changes. If the provider response is uncertain, reconcile
 the same request before deciding whether another attempt is safe.
 
 ## Send an ordinary command to another release

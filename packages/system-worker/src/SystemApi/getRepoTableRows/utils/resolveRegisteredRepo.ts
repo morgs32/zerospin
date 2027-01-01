@@ -1,6 +1,5 @@
 import type { IRepoType, ISystemId } from '@zerospin/core/system/types';
 import { makeFn } from '@zerospin/logger';
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { aggregateActorChainNameUtils } from '../../../AggregateActorChain/aggregateActorChainName.js';
@@ -10,24 +9,16 @@ import { getAggregateActorCommandArchive } from '../../../AggregateActorCommandA
 import { aggregateActorArchiveNameUtils } from '../../../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { getAggregateActorExposedArchive } from '../../../AggregateActorExposedArchive/getAggregateActorExposedArchive.js';
 import { aggregateActorVersionRepoNameUtils } from '../../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
-import { aggregateAgentRepoMigratableDORepoConfig } from '../../../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import { aggregateChainNameUtils } from '../../../AggregateChain/aggregateChainName.js';
 import { aggregateVersionArchiveNameUtils } from '../../../AggregateVersionArchive/aggregateVersionArchiveName.js';
 import { aggregateVersionChainNameUtils } from '../../../AggregateVersionChain/aggregateVersionChainName.js';
 import { aggregateVersionRepoNameUtils } from '../../../AggregateVersionRepo/aggregateVersionRepoName.js';
-import type { IRepoNameUtils } from '../../../makeDORepo/makeRepoNameUtils.js';
-import type {
-  IAgentNamespace,
-  IAgentRepoAddress,
-} from '../../../projection/hostedAgentOperations.js';
 import { AggregateActorVersionRepos } from '../../../repoServices/AggregateActorVersionRepos.js';
-import { AggregateAgentRepos } from '../../../repoServices/AggregateAgentRepos.js';
 import { AggregateChains } from '../../../repoServices/AggregateChains.js';
 import { AggregateVersionArchives } from '../../../repoServices/AggregateVersionArchives.js';
 import { AggregateVersionChains } from '../../../repoServices/AggregateVersionChains.js';
 import { AggregateVersionRepos } from '../../../repoServices/AggregateVersionRepos.js';
 import { ServiceActorVersionRepos } from '../../../repoServices/ServiceActorVersionRepos.js';
-import { ServiceAgentRepos } from '../../../repoServices/ServiceAgentRepos.js';
 import { ServiceChains } from '../../../repoServices/ServiceChains.js';
 import { ServiceVersionArchives } from '../../../repoServices/ServiceVersionArchives.js';
 import { ServiceVersionChains } from '../../../repoServices/ServiceVersionChains.js';
@@ -39,7 +30,6 @@ import { serviceActorCommandArchiveNameUtils } from '../../../ServiceActorComman
 import { getServiceActorExposedArchive } from '../../../ServiceActorExposedArchive/getServiceActorExposedArchive.js';
 import { serviceActorArchiveNameUtils } from '../../../ServiceActorExposedArchive/serviceActorArchive.js';
 import { serviceActorVersionRepoNameUtils } from '../../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
-import { serviceAgentRepoMigratableDORepoConfig } from '../../../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
 import { serviceChainNameUtils } from '../../../ServiceChain/serviceChainName.js';
 import { serviceVersionArchiveNameUtils } from '../../../ServiceVersionArchive/serviceVersionArchiveName.js';
 import { serviceVersionChainNameUtils } from '../../../ServiceVersionChain/serviceVersionChainName.js';
@@ -55,40 +45,9 @@ export const resolveRegisteredRepo = makeFn('SystemApi.resolveRegisteredRepo')(
     systemRepo: Pick<SystemRepo, 'getRepoTableRows'>;
   }) {
     const { repoType, repoName, systemId, systemRepo } = props;
-    const agentTableReader = <K extends IAgentRepoAddress, E>(
-      namespace: IAgentNamespace,
-      names: IRepoNameUtils<K>,
-      repos: {
-        getRepo(props: {
-          key: K;
-        }): Effect.Effect<Pick<SystemRepo, 'getRepoTableRows'>, E>;
-      },
-    ) =>
-      Effect.gen(function* () {
-        const key = { ...(yield* names.parseName(repoName)), systemId };
-        const routing = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
-        if (!routing) return yield* repos.getRepo({ key });
-        const name = yield* names.makeName(key);
-        return {
-          getRepoTableRows: (input: { tableName: string }) =>
-            routing.getAgentRepoTableRows(key, namespace, name, input),
-        };
-      });
     switch (repoType) {
       case 'SystemRepo':
         return systemRepo;
-      case 'AggregateAgentRepo':
-        return yield* agentTableReader(
-          'AGGREGATE_AGENT_REPO',
-          aggregateAgentRepoMigratableDORepoConfig.nameUtils,
-          yield* AggregateAgentRepos,
-        );
-      case 'ServiceAgentRepo':
-        return yield* agentTableReader(
-          'SERVICE_AGENT_REPO',
-          serviceAgentRepoMigratableDORepoConfig.nameUtils,
-          yield* ServiceAgentRepos,
-        );
       case 'AggregateActorChain':
         return yield* getAggregateActorChain({
           key: {

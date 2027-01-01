@@ -1,6 +1,6 @@
 ---
 title: Inspect declarations with local Studio
-description: Open the Declaration Board to explore the Aggregates, Services, Actors, Agents, Models, and Contracts in your project.
+description: Open the Declaration Board to explore the Aggregates, Services, Actors, Models, and Contracts in your project.
 order: 12
 ---
 
@@ -26,7 +26,7 @@ board, and restart it after changing declarations. The CLI owns startup,
 cancellation, and server disposal.
 
 The left outline lists Aggregates and Services. Each outline link leads to its
-section, with separate Actors, Agents, Models, and Contracts columns. The board
+section, with separate Actors, Models, and Contracts columns. The board
 uses the docs app's typography and styling. Model **Fields** and
 contract **Payload** disclosures provide compact lists; **View all** opens the
 full field table.
@@ -37,13 +37,6 @@ Follow [Render system diagrams](/guides/system-diagrams) to import
 `SystemDiagrams` into another React application. Generate
 `server.makeSystemSpec({ system })` outside the browser and pass the metadata from
 the application's server component or existing data-loading path.
-
-## Inspect an Agent
-
-Open the owning Aggregate or Service on the Declaration Board to inspect an
-Agent. Studio shows the release registered under that owner's `agents` map
-and the exact owner version it uses.
-See [Shopping's registration](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/system.ts).
 
 ## Project Studio commands
 

@@ -3,7 +3,6 @@ import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
 import { isSubscriptionActor } from '../actor/isSubscriptionActor.ts';
-import { AgentReleaseSpecSchema } from '../agent/AgentReleaseSpecSchema.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import {
   checkContractLineage,
@@ -46,9 +45,6 @@ const contractVersions = Schema.Record(
     Schema.makeFilter(checkContractLineage),
   ),
 );
-const agentVersions = makeAuthoredNameRegistry(
-  Schema.Record(Schema.String, AgentReleaseSpecSchema),
-);
 const aggregateOwner = Schema.Struct({
   releases: Schema.Record(Schema.String, AggregateSpecSchema).check(
     Schema.isMinProperties(1),
@@ -60,7 +56,6 @@ const aggregateOwner = Schema.Struct({
     Schema.Record(Schema.String, ActorSpecSchema),
   ),
   scheduleDispatcher: Schema.optionalKey(VersionSchema),
-  agentVersions,
 });
 const serviceOwner = Schema.Struct({
   releases: Schema.Record(Schema.String, ServiceSpecSchema),
@@ -71,28 +66,11 @@ const serviceOwner = Schema.Struct({
     Schema.Record(Schema.String, ActorSpecSchema),
   ),
   scheduleDispatcher: Schema.optionalKey(VersionSchema),
-  agentVersions,
 });
 const systemSpecFields = {
   systemName: AuthoredNameSchema,
   aggregates: makeAuthoredNameRegistry(aggregateOwner),
   services: makeAuthoredNameRegistry(serviceOwner),
-  aggregateAgents: makeAuthoredNameRegistry(
-    makeAuthoredNameRegistry(
-      Schema.Struct({
-        aggregateVersion: VersionSchema,
-        agentVersion: VersionSchema,
-      }),
-    ),
-  ),
-  serviceAgents: makeAuthoredNameRegistry(
-    makeAuthoredNameRegistry(
-      Schema.Struct({
-        serviceVersion: VersionSchema,
-        agentVersion: VersionSchema,
-      }),
-    ),
-  ),
 };
 const bodySchema = Schema.Struct(systemSpecFields);
 
@@ -233,45 +211,6 @@ function validateOwner(
         actor.contracts,
         `Actor ${ownerName}.${actorName}@${version}`,
       );
-    }),
-  );
-  mapValues(owner.agentVersions, (versions, agentName) =>
-    mapValues(versions, (agent, version) => {
-      if (agent.name !== agentName || String(agent.agentVersion) !== version) {
-        reject(
-          `Agent ${ownerName}.${agentName}@${version} identity must match its registry`,
-        );
-      }
-      const release = owner.releases[agent.ownerReleaseVersion];
-      if (!release) {
-        reject(
-          `Agent ${ownerName}.${agentName} requires its exact owner release`,
-        );
-        return;
-      }
-      mapValues(agent.commandSchedules, (schedule, commandName) => {
-        const { contractVersion, modelName, modelVersion, fields } = schedule;
-        const contract = owner.contractVersions[commandName]?.[contractVersion];
-        const model = owner.modelVersions[modelName]?.[modelVersion];
-        if (
-          release.contracts[commandName] !== contractVersion ||
-          contract?.agentResource?.name !== modelName ||
-          release.models[modelName] !== modelVersion ||
-          model === undefined ||
-          contract.agentResource.abbreviation !== model.abbreviation ||
-          new Set(fields).size !== fields.length ||
-          fields.some(
-            field =>
-              field === 'modelName' ||
-              field === 'version' ||
-              !Object.hasOwn(model.propertiesShape, field),
-          )
-        ) {
-          reject(
-            `Agent ${ownerName}.${agentName} schedule ${commandName} must match its owner contract, model and fields`,
-          );
-        }
-      });
     }),
   );
   function validateContractModels(
@@ -417,7 +356,6 @@ function validateOwner(
           reject(`${context} contract must match its release binding`);
         } else if (
           contract.continues !== undefined ||
-          contract.agentResource !== undefined ||
           (contract.external !== undefined) !== external
         ) {
           reject(`${context} contract has incompatible contract metadata`);
@@ -559,11 +497,7 @@ function validateOwner(
         }
       });
     });
-    const fresh = getFreshOperationContractNames(
-      release,
-      owner.contractVersions,
-      actors,
-    );
+    const fresh = getFreshOperationContractNames(release, actors);
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
       if (!contract) return;
@@ -785,37 +719,6 @@ function validateReferences(spec: typeof bodySchema.Type) {
     });
     failure ??= validateOwner(owner, ownerName, spec);
   });
-  mapValues(spec.aggregateAgents, (nodes, aggregateName) =>
-    mapValues(nodes, (node, agentName) => {
-      const owner = Object.hasOwn(spec.aggregates, aggregateName)
-        ? spec.aggregates[aggregateName]
-        : undefined;
-      const release = owner?.releases[node.aggregateVersion];
-      if (
-        release === undefined ||
-        spec.aggregates[aggregateName]?.agentVersions[agentName]?.[
-          node.agentVersion
-        ]?.ownerReleaseVersion !== node.aggregateVersion
-      ) {
-        failure ??= `Aggregate Node ${aggregateName}.${agentName} has no registered Agent`;
-      }
-    }),
-  );
-  mapValues(spec.serviceAgents, (nodes, serviceName) =>
-    mapValues(nodes, (node, agentName) => {
-      const owner = Object.hasOwn(spec.services, serviceName)
-        ? spec.services[serviceName]
-        : undefined;
-      const release = owner?.releases[node.serviceVersion];
-      if (
-        release === undefined ||
-        owner?.agentVersions[agentName]?.[node.agentVersion]
-          ?.ownerReleaseVersion !== node.serviceVersion
-      ) {
-        failure ??= `Service Node ${serviceName}.${agentName} has no registered Agent`;
-      }
-    }),
-  );
   return failure ?? true;
 }
 

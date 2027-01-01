@@ -1,7 +1,3 @@
-import type {
-  IAggregateAgentRepoRpc,
-  IServiceAgentRepoRpc,
-} from '../../agentRepo/agentRepoBindings.js';
 import type { AggregateActorChain } from '../../AggregateActorChain/AggregateActorChain.js';
 import type { AggregateActorCommandArchive } from '../../AggregateActorCommandArchive/AggregateActorCommandArchive.js';
 import type { AggregateActorExposedArchive } from '../../AggregateActorExposedArchive/AggregateActorExposedArchive.js';
@@ -23,14 +19,7 @@ import type { SystemRepo } from '../SystemRepo.js';
 /** Namespace names stay explicit so deriving the base never inspects its subclasses. */
 declare global {
   namespace Cloudflare {
-    interface Env {
-      [name: `AGGREGATE_AGENT_REPO__${string}`]:
-        | IDORepoNamespaces['AGGREGATE_AGENT_REPO']
-        | undefined;
-      [name: `SERVICE_AGENT_REPO__${string}`]:
-        | IDORepoNamespaces['SERVICE_AGENT_REPO']
-        | undefined;
-    }
+    interface Env {}
     interface IDORepoNamespaces {
       SYSTEM_REPO: {
         idFromName(name: string): DurableObjectId;
@@ -54,9 +43,6 @@ declare global {
           | 'commitScheduledAdmission'
           | 'getExecutableOwnerSpec'
           | 'getSystemWorkerStorageLayout'
-          | 'getAggregateAgentInstallationsForStartup'
-          | 'getSelectedAggregateAgentInstallations'
-          | 'getSelectedServiceAgentInstallations'
           | 'createSessionWebSocketTicket'
           | 'registerHostedRepo'
           | 'getHostedSystemSpec'
@@ -67,19 +53,12 @@ declare global {
           | 'reconcileReleaseUse'
           | 'retireRelease'
           | 'registerAggregate'
-          | 'recordFailedAggregateAgentInstallation'
           | 'getAggregateIds'
           | 'hasAggregate'
           | 'getRepoRegistrations'
           | 'getRepoTableRows'
         >;
       };
-      AGGREGATE_AGENT_REPO: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & IAggregateAgentRepoRpc
-      >;
-      SERVICE_AGENT_REPO: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & IServiceAgentRepoRpc
-      >;
       AGGREGATE_VERSION_REPO: DurableObjectNamespace<
         Rpc.DurableObjectBranded & IAggregateVersionRepo
       >;

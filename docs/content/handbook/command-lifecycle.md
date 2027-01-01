@@ -49,7 +49,7 @@ position and the Node’s producer checkpoint unchanged.
 | `direct`         | An authenticated Actor supplies verified facts, including optional `expiresAt`. A trusted caller supplies the complete payload under the release’s explicit grant. |
 | `session`        | Verified Actor facts, Session and Node coordinates, and `pushIndex`                                                                                                |
 | `initialization` | The owner release, declaring Actor and contract coordinates identify the Session initializer. Verified Actor facts come from the fresh authorized open.            |
-| `scheduled`    | The Aggregate or Service address and the occurrence's authored `key` and scheduling `sourceIndex`. A standalone Agent retains its installation and producer position. |
+| `scheduled`      | The Aggregate or Service address and the occurrence's authored `key` and scheduling `sourceIndex`.                                                                 |
 | `operation`      | The destination command carries the source address, `sourceIndex` and `operationIndex`. The destination release must grant the contract.                           |
 | `subscription`   | A private update carries the publisher name and version, `sourceIndex`, a scoped payload and `admittedAt`.                                                         |
 | `continuation`   | The emitting Chain retains `sourceIndex`, `operationIndex` and the frozen input for the private command.                                                           |
@@ -87,23 +87,6 @@ at a later source position. Only original execution can record external
 delivery. The original command's domain rules decide whether the recipient or
 other subject remains eligible.
 
-## Admit an Agent command
-
-`AggregateChain.admitFromAggregateAgentNode` and
-`ServiceChain.admitFromServiceAgentNode` check the producer and active
-installation. For a fresh `pushIndex`, the Chain requires the next consecutive
-position and the exact release and contract version granted by the Agent’s
-[command schedule](/reference/sdk#agent-command-schedules). The command
-must be claims-free. The Chain checks the resource ID and integer `dueAt`
-and rejects extra payload fields. A rejection leaves both the admitted
-commands and producer position unchanged.
-
-The Chain commits the admitted command and producer position together.
-Its reply contains `agentVersion` and `acknowledgedPushIndex`. A covered
-retry from that active installation must match the original command and payload
-to recover the acknowledgement without another admission. Each release replays admitted commands through
-its own contract lineage, independently of current schedules.
-
 ## Execute the oldest pending original
 
 1. The original outbox reads one pending row and opens the subscriber for its recorded `aggregateVersion` or `serviceVersion`. For the game, `finalizeCommandSubscriber` calls `finalizeCommandRows`, then `finalizeCommand`. For a Service, `executeCommandSubscriber` calls `executeCommandRows`, then `executeCommand`.
@@ -123,7 +106,7 @@ Two cases require the release to stop before the input instead.
 - A required subscription update or the restoration of committed operations must apply in full. Skipping a conflicting write would leave later commands reading stale rows.
 - A failed SQL read, corrupt stored row, interruption or rollback failure aborts materialization. The transaction remembers a failed read even if authored code catches or replaces the error. When the commit result is uncertain, recovery checks for the saved evaluation before deciding whether the program can run.
 
-Only the addressed release supplies the originating Session’s private resolution. The live Session receives the failure once. Agent commands have no execution callback.
+Only the addressed release supplies the originating Session’s private resolution. The live Session receives the failure once. Scheduled commands have no execution callback.
 
 A lost execution reply can leave the resources ahead of the finalized position. Redelivery recovers the exact result from the publication outbox or [version history](/handbook/version-history). Missing committed output stops recovery. Running the program again could duplicate its effects.
 

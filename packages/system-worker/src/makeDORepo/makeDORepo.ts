@@ -7,7 +7,6 @@ import type {
   IRepoTableData,
   IRepoType,
   ISystem,
-  ISystemConfig,
 } from '@zerospin/core/system/types';
 import {
   ensureZerospinError,
@@ -25,7 +24,6 @@ import * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import invariant from 'tiny-invariant';
 
-import type { IExpectedAgentInstallation } from '../agentRepo/agentRuntimeTypes.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { reportWorkerFailure } from '../reportWorkerFailure/reportWorkerFailure.js';
 import type {
@@ -55,32 +53,12 @@ declare global {
   }
 }
 
-/** Bound to the concrete class returned by a backend AgentWorker factory. */
-export const agentWorkerConfig = Symbol('agentWorkerConfig');
 /** Internal access to committed rows without starting owner recovery. */
 export const readCommittedStorage = Symbol('readCommittedStorage');
 /** Internal gate for schema, registration and predecessor initialization. */
 export const prepareRepoStartup = Symbol('prepareRepoStartup');
 /** Normal VersionRepo startup also commits its own finalized prefix. */
 export const replayRepoStartup = Symbol('replayRepoStartup');
-export function requireAgentWorkerConfig(
-  config: IAgentWorkerConfig | undefined,
-) {
-  if (!config) throw new Error('Agent Repo requires its bound executable');
-  return config;
-}
-export type IAgentWorkerConfig = {
-  readonly managedRuntime: ISystemConfig['managedRuntime'];
-  readonly system: {
-    readonly aggregates: Readonly<
-      Record<string, Pick<ISystem['aggregates'][string], 'agents'>>
-    >;
-    readonly services: Readonly<
-      Record<string, Pick<ISystem['services'][string], 'agents'>>
-    >;
-  };
-  readonly systemSpecHash: string | undefined;
-};
 
 const IS_BOOTSTRAPPED_KV_KEY = '_isBootstrapped';
 
@@ -91,7 +69,6 @@ export type IDORepoBase = abstract new (
 ) => DurableObject<Cloudflare.Env, unknown> & Rpc.DurableObjectBranded;
 
 type IDORepoInstance<KEY extends object, CONFIG extends IDbConfig, SERVICES> = {
-  readonly [agentWorkerConfig]: IAgentWorkerConfig | undefined;
   readonly key: KEY;
   readonly name: string;
   readonly db: IDb<CONFIG>;
@@ -100,9 +77,11 @@ type IDORepoInstance<KEY extends object, CONFIG extends IDbConfig, SERVICES> = {
   readonly repoAlarms: IRepoAlarms<SERVICES>;
   alarm(): Promise<void>;
   onAlarm(): Promise<void>;
-  onRepoStartup(
-    removedAgentVersion?: number,
-  ): Effect.Effect<void, IAnyError | IZerospinErrorJson, SERVICES>;
+  onRepoStartup(): Effect.Effect<
+    void,
+    IAnyError | IZerospinErrorJson,
+    SERVICES
+  >;
   readonly activate: () => Promise<void>;
   readonly [prepareRepoStartup]: () => Promise<void>;
   [replayRepoStartup](): Effect.Effect<
@@ -134,7 +113,6 @@ export type IDORepoClass<
   BINDING extends keyof Cloudflare.IDORepoNamespaces,
   SERVICES,
 > = {
-  readonly [agentWorkerConfig]: IAgentWorkerConfig | undefined;
   readonly getRepo: (props: {
     key: Parameters<IRepoNameUtils<KEY>['makeName']>[0];
   }) => Effect.Effect<
@@ -157,19 +135,9 @@ export type IDORepoProps<
   runInvocation: IWorkerInvocationRunner;
   encodeRpcOutcome: IWorkerRpcEncoder;
 } & (
-  | {
-      repoType: 'AggregateAgentRepo' | 'ServiceAgentRepo';
-      getAgentInstallation(
-        key: KEY,
-        system: IAgentWorkerConfig['system'],
-      ): IExpectedAgentInstallation;
-    }
   | ({
       managedRuntime: ManagedRuntime.ManagedRuntime<SERVICES, IAnyError>;
-      repoType: Exclude<
-        IRepoType,
-        'SystemRepo' | 'AggregateAgentRepo' | 'ServiceAgentRepo'
-      >;
+      repoType: Exclude<IRepoType, 'SystemRepo'>;
     } & ({ system: ISystem } | { getSystemSpecHash: () => string }))
   | {
       managedRuntime: ManagedRuntime.ManagedRuntime<SERVICES, IAnyError>;
@@ -241,7 +209,6 @@ export function makeDORepo<
   const initialize = Effect.fn('DORepo.initialize')(function* (input: {
     ctx: DurableObjectState;
     deferPreflight: boolean;
-    boundConfig: IAgentWorkerConfig | undefined;
   }) {
     const { ctx, deferPreflight } = input;
     const name = ctx.id.name;
@@ -254,13 +221,6 @@ export function makeDORepo<
         configuredSystemId: getInstanceSystemId(),
       });
     }
-    const agentInstallation =
-      'getAgentInstallation' in props
-        ? props.getAgentInstallation(
-            key,
-            requireAgentWorkerConfig(input.boundConfig).system,
-          )
-        : undefined;
     const resolvedDbConfig = yield* dbConfigFn({ key });
     const db = makeDurableDb({
       storage: ctx.storage,
@@ -271,7 +231,6 @@ export function makeDORepo<
     }
 
     return {
-      agentInstallation,
       db,
       dbConfig: resolvedDbConfig,
       key,
@@ -304,10 +263,6 @@ export function makeDORepo<
       SERVICES
     >[typeof readCommittedStorage];
 
-    static get [agentWorkerConfig](): IAgentWorkerConfig | undefined {
-      return undefined;
-    }
-    readonly [agentWorkerConfig]: IAgentWorkerConfig | undefined;
     readonly #runtime: ManagedRuntime.ManagedRuntime<SERVICES, IAnyError>;
 
     constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
@@ -315,18 +270,13 @@ export function makeDORepo<
       this.repoAlarms = makeRepoAlarms<SERVICES>(ctx.storage, operation => {
         ctx.waitUntil(this.#runtime.runPromiseExit(runInvocation(operation)));
       });
-      const boundConfig = new.target[agentWorkerConfig];
-      this[agentWorkerConfig] = boundConfig;
-      this.#runtime =
-        'managedRuntime' in props
-          ? props.managedRuntime
-          : requireAgentWorkerConfig(boundConfig).managedRuntime;
+      this.#runtime = props.managedRuntime;
       // Resolve the identity and owner database synchronously.
       const deferPreflight =
         props.repoType === 'SystemRepo' &&
         props.deferPreflight?.(env, ctx.storage) === true;
       const exit = runSynchronousExit(
-        initialize({ ctx, deferPreflight, boundConfig }),
+        initialize({ ctx, deferPreflight }),
         this.#runtime.runSyncExit,
       );
       if (Exit.isFailure(exit)) {
@@ -335,8 +285,7 @@ export function makeDORepo<
           cause: exit.cause,
         });
       }
-      const { agentInstallation, db, dbConfig, key, name, schema } =
-        Effect.runSync(exit);
+      const { db, dbConfig, key, name, schema } = Effect.runSync(exit);
       this.key = key;
       this.name = name;
       this.db = db;
@@ -363,11 +312,9 @@ export function makeDORepo<
           const storage = { ctx, db, dbConfig, isBootstrapped };
           const hasCurrentSchema = yield* preflightSchema(storage);
 
-          // 2 — Registration checks the executable deployment or Agent
-          // installation before initialization can change the child's storage.
-          let removedAgentVersion: number | void = undefined;
+          // 2 — Registration checks the executable deployment before initialization can change the child's storage.
           if (repoType !== undefined && repoType !== 'SystemRepo') {
-            removedAgentVersion = yield* registerRepoWithSystem({
+            yield* registerRepoWithSystem({
               name,
               schema,
               repoType,
@@ -385,14 +332,11 @@ export function makeDORepo<
                   ? (yield* getSystemSpec()).hash
                   : 'getSystemSpecHash' in props
                     ? props.getSystemSpecHash()
-                    : 'system' in props
-                      ? getAuthoredSystemSpecHash(props.system)
-                      : requireAgentWorkerConfig(boundConfig).systemSpecHash,
-              ...(agentInstallation === undefined ? {} : { agentInstallation }),
+                    : getAuthoredSystemSpecHash(props.system),
             });
           }
 
-          return { storage, hasCurrentSchema, removedAgentVersion };
+          return { storage, hasCurrentSchema };
         },
       )();
 
@@ -412,7 +356,7 @@ export function makeDORepo<
         await Promise.resolve();
 
         const startup = Effect.gen({ self: this }, function* () {
-          const { storage, removedAgentVersion } = yield* validateAndRegister;
+          const { storage } = yield* validateAndRegister;
 
           // 3 — Confirm the bootstrap marker and its writes before calling owner
           // code that might fail and restart activation.
@@ -434,10 +378,7 @@ export function makeDORepo<
             });
           }
 
-          // 4 — Pass through any removed Agent version so startup can reconcile
-          // its installation. A hosted Agent awaiting deployment needs another
-          // alarm.
-          yield* this.onRepoStartup(removedAgentVersion ?? undefined);
+          yield* this.onRepoStartup();
         });
         await runStartup(startup);
       };
@@ -455,16 +396,6 @@ export function makeDORepo<
             Cause.isFailReason(reason)
           ) {
             const { code } = reason.error;
-            if (code === 'agent-node-deployment-pending') {
-              if (
-                env.ZEROSPIN_HOSTED_REGISTRATION &&
-                (repoType === 'AggregateAgentRepo' ||
-                  repoType === 'ServiceAgentRepo')
-              ) {
-                await ctx.storage.setAlarm(Date.now() + 1000);
-              }
-              throw new Error(code);
-            }
             // Startup rejects before awaitStartup can return an RPC envelope. Only
             // preserve a terminal signal for an authored, synchronous adapter failure.
             if (
@@ -519,9 +450,11 @@ export function makeDORepo<
       )();
     }
 
-    onRepoStartup(
-      _removedAgentVersion?: number,
-    ): Effect.Effect<void, IAnyError | IZerospinErrorJson, SERVICES> {
+    onRepoStartup(): Effect.Effect<
+      void,
+      IAnyError | IZerospinErrorJson,
+      SERVICES
+    > {
       return Effect.void;
     }
 

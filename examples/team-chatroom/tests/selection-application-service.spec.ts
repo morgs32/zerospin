@@ -1,9 +1,6 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
-import { serviceAgentScheduleDbConfig } from '@zerospin/core/agent/agentScheduleDbConfig';
-import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
 import {
@@ -17,10 +14,12 @@ import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessD
 import {
   defineServiceContract,
   makeContract,
+  modelId,
+  prefixId,
   whereSource,
 } from '@zerospin/sdk';
 import {
-  makeServiceAgentRelease,
+  makeService,
   makeSystem,
   makeSystemSpec,
   upgradeService,
@@ -700,10 +699,61 @@ describe('Users directory history', () => {
   );
 
   it.effect(
-    'replays Team timestamps into the Users Agent deadline and checkpoint',
+    'commits the Users hook deadline and checkpoint from replayed Team timestamps',
     () =>
       Effect.gen(function* () {
+        const remind = makeContract({
+          definition: defineServiceContract('remind'),
+          payload: { invitationId: modelId({ model: teamInvitation }) },
+          version: 1,
+          operations: { observe: invitationObservationV1.operations.create },
+          program: ({ payload, operations }) =>
+            operations.observe({
+              resourceId: prefixId(
+                invitationObservationV1,
+                payload.invitationId,
+              ),
+              attributes: {
+                invitationId: payload.invitationId,
+                status: 'reminded',
+              },
+            }),
+        });
+        const reminderUsers = makeService({
+          definition: directoryUsers.definition,
+          version: directoryUsers.version,
+          models: directoryUsers.models,
+          actors: directoryUsers.actors,
+          subscriptions: directoryUsers.subscriptions,
+          scheduledContracts: { remind },
+          onEvaluatedCommand: ({ command, db, scheduleCommand }) =>
+            Effect.gen(function* () {
+              if (command.origin !== 'subscription') return;
+              const selection = yield* db.findFirst(teamInvitationV1, {
+                where: whereSource(teamInvitationV1, {
+                  aggregateId: source.aggregateId,
+                  id: 'inv_bob',
+                }),
+              });
+              if (!selection) return;
+              const row = selection.resource;
+              yield* scheduleCommand(remind, {
+                key: `remind/${row.id}`,
+                at: row.createdAt.getTime() + row.updatedAt.getTime(),
+                payload: { invitationId: row.id },
+              });
+            }),
+        });
+        const registered = makeSystemSpec({
+          system: makeSystem({
+            ...system,
+            services: {
+              users: { scheduleDispatcher: 1, releases: { 1: reminderUsers } },
+            },
+          }),
+        });
         const db = yield* openHarnessDb(serviceChainDbConfig);
+        const repo = yield* openUsers;
         const [binding] = getAggregateSelectionSubscriptions(
           registered,
           source,
@@ -711,9 +761,9 @@ describe('Users directory history', () => {
         assert.isDefined(binding);
         const { executeCommandOutbox, applied } = selectionExecution({
           db,
-          repo: yield* openUsers,
+          repo,
           key,
-          serviceRelease: directoryUsers,
+          serviceRelease: reminderUsers,
           managedRuntime,
         });
         const offer = {
@@ -721,91 +771,51 @@ describe('Users directory history', () => {
           createdAt: new Date(10),
           updatedAt: new Date(20),
         };
-        yield* evaluateAggregateSelectionBatch({
-          db,
-          key,
-          registered,
-          executeCommandOutbox,
-          commitWithRecovery: identity,
-          delivery: {
-            source,
-            binding,
-            inputs: [
-              {
-                _tag: 'Initial',
-                previousEndCommandId: null,
-                sourceIndex: 1,
-                changes: { upserted: [offer], deleted: [] },
-              },
-              {
-                _tag: 'Delta',
-                previousSourceIndex: 1,
-                sourceIndex: 2,
-                changes: {
-                  upserted: [{ ...offer, updatedAt: new Date(40) }],
-                  deleted: [],
-                },
-              },
-            ],
-          },
-        });
-        expect(applied).toHaveLength(2);
-        const remind = makeContract({
-          definition: defineServiceContract('remind'),
-          resource: teamInvitation,
-          version: 1,
-          program: () => Effect.void,
-        });
-        const view = makeAgentViewMaterialization(
-          makeServiceAgentRelease({
-            serviceName: key.serviceName,
-            serviceVersion: 1,
-            agentName: 'invitations',
-            agentVersion: 1,
-            commandSchedules: {
-              remind: {
-                contract: remind,
-                model: teamInvitationV1,
-                fields: ['createdAt', 'updatedAt'],
-                dueAt: ({ row }) =>
-                  row.createdAt.getTime() + row.updatedAt.getTime(),
+        const { commandSchedules, materializationHead } =
+          serviceVersionRepoDbConfig.schema;
+        for (const [input, dueAt] of [
+          [
+            {
+              _tag: 'Initial',
+              previousEndCommandId: null,
+              sourceIndex: 1,
+              changes: { upserted: [offer], deleted: [] },
+            },
+            30,
+          ],
+          [
+            {
+              _tag: 'Delta',
+              previousSourceIndex: 1,
+              sourceIndex: 2,
+              changes: {
+                upserted: [{ ...offer, updatedAt: new Date(40) }],
+                deleted: [],
               },
             },
-          }),
-        );
-        const agent = yield* openHarnessDb(serviceAgentScheduleDbConfig);
-        const { materializationHead } = serviceAgentScheduleDbConfig.schema;
-        yield* makeTx('installInvitations')(function* (tx) {
-          yield* Effect.sync(() => view.install(tx, [], null));
-        })(agent);
-        for (const [evaluation, dueAt] of [
-          [applied[0]!, 30],
-          [applied[1]!, 50],
+            50,
+          ],
         ] as const) {
-          const command = { ...evaluation, index: evaluation.serviceIndex };
-          if (command.index === 1) {
-            const refused = yield* Effect.exit(
-              makeTx('rejectUnexpectedTimestamps')(function* (tx) {
-                yield* view.applyEvaluatedCommand({
-                  tx,
-                  command: { ...command, origin: 'direct' },
-                });
-              })(agent),
-            );
-            expect(Exit.findErrorOption(refused)).toMatchObject({
-              value: { code: 'replay-current-applied-operation-invalid' },
-            });
-            expect(
-              agent.select().from(materializationHead).get(),
-            ).toBeUndefined();
-          }
-          yield* makeTx('replayInvitation')(function* (tx) {
-            yield* view.applyEvaluatedCommand({ tx, command });
-          })(agent);
-          expect(view.dueCommands(agent, dueAt)).toMatchObject([{ dueAt }]);
-          expect(agent.select().from(materializationHead).get()).toMatchObject({
-            serviceIndex: command.index,
-            dispositionChainHash: command.dispositionChainHash,
+          yield* evaluateAggregateSelectionBatch({
+            db,
+            key,
+            registered,
+            executeCommandOutbox,
+            commitWithRecovery: identity,
+            delivery: { source, binding, inputs: [input] },
+          });
+          const evaluated = applied.at(-1);
+          expect(evaluated).toMatchObject({ serviceIndex: input.sourceIndex });
+          expect(repo.select().from(commandSchedules).all()).toMatchObject([
+            {
+              key: 'remind/inv_bob',
+              sourceIndex: input.sourceIndex,
+              dueAt,
+            },
+          ]);
+          expect(repo.select().from(materializationHead).get()).toMatchObject({
+            serviceIndex: input.sourceIndex,
+            dispositionChainHash: evaluated?.dispositionChainHash,
           });
         }
       }).pipe(

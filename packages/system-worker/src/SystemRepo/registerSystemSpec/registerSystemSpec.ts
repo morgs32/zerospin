@@ -16,7 +16,6 @@ import * as Schema from 'effect/Schema';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
-import { requestAgentImportAttempt } from './recordAgentInstallations.js';
 import {
   prepareSystemSpecRegistration,
   registerSystemSpecTx,
@@ -104,16 +103,11 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
       commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     },
   ) {
-    const { db, kv, spec, commitWithRecovery } = props;
+    const { db, kv, commitWithRecovery } = props;
     const registration = yield* prepareSystemSpecRegistration(props);
-    if (registration === null) {
-      yield* Effect.sync(() =>
-        db.transaction(() => requestAgentImportAttempt(kv, spec)),
-      ).pipe(commitWithRecovery);
-      return;
-    }
+    if (registration === null) return;
 
-    // Persist the current hash, Agent changes and pending owner initialization
+    // Persist the current hash and pending owner initialization
     // together so a restart can finish activating the selected releases.
     yield* registerSystemSpecTx(db, kv, registration).pipe(commitWithRecovery);
   },

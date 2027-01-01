@@ -89,7 +89,6 @@
     "groups": {
       "zerospin": {
         "projects": [
-          "@zerospin/agent-worker",
           "@zerospin/browser",
           "@zerospin/cli",
           "@zerospin/core",
@@ -147,7 +146,6 @@
       "{workspaceRoot}/pnpm-lock.yaml",
       "{workspaceRoot}/packages/system-worker/*.d.ts",
       "{workspaceRoot}/packages/cli/src/**/*.ts",
-      "{workspaceRoot}/packages/agent-worker/src/**/*.ts",
       "{workspaceRoot}/packages/owner-release-worker/src/**/*.ts"
     ]
   }

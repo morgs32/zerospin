@@ -1,4 +1,9 @@
 import { expect, it } from '@effect/vitest';
+import {
+  makeCommandScheduleOperations,
+  retireCommandSchedule,
+} from '@zerospin/core/commandSchedule/applyCommandSchedules';
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
@@ -8,11 +13,6 @@ import { vi } from 'vitest';
 
 import { makeRepoAlarms } from '../../src/makeDORepo/makeRepoAlarms.js';
 import { makeWakeRegistry } from '../../src/makeWakeRegistry/makeWakeRegistry.js';
-import {
-  makeCommandScheduleOperations,
-  retireCommandSchedule,
-} from '../../src/projection/applyCommandSchedules.js';
-import { commandScheduleDbConfig } from '../../src/projection/commandScheduleTables.js';
 import { registerCommandScheduleWake } from '../../src/projection/registerCommandScheduleWake.js';
 import { changeServiceReservationV1 } from '../declarations/contracts/service/changeServiceReservationV1.js';
 

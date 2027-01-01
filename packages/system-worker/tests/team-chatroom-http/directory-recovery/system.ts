@@ -1,7 +1,7 @@
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/sdk/server';
 
-import { system as chatroom } from '../system.ts';
+import { chatroom } from '../system.ts';
 
 import { searchV1 } from './searchV1.ts';
 

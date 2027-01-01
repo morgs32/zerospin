@@ -8,8 +8,9 @@ import { serveTeamWorkerd } from './serveTeamWorkerd.mjs';
  * 1. Disconnect Bob and retain his predicted message at pushIndex 1.
  * 2. Let Alice take that ID while Bob is online but still has the original.
  * 3. Expire the first push, renew, then resolve only Bob's original as a conflict.
+ * 4. Deliver a scheduled Team command to both open selections without a Node submission.
  */
-test('retries the offline Team original through the Gateway after a live selection change', async () => {
+test('renews the offline Team original and receives scheduled work without Node journal entries', async () => {
   await using fixture = await serveTeamWorkerd();
   await using view = new Bun.WebView({
     backend: {
@@ -159,6 +160,48 @@ test('retries the offline Team original through the Gateway after a live selecti
         outcome: { _tag: 'Failure', failure: { code: 'message-id-conflict' } },
       },
     ]);
+    await fixture.schedule();
+    const sourceIndex = resolved.aggregateIndex + 1;
+    let scheduled;
+    for (let attempt = 0; attempt < 200 && !scheduled; attempt++) {
+      scheduled = await fixture.scheduledAdmission(sourceIndex);
+      if (!scheduled) await Bun.sleep(25);
+    }
+    expect(scheduled).toMatchObject({
+      occurrence: {
+        ownerIndex: sourceIndex + 1,
+        id: expect.stringMatching(/^cmd_/),
+      },
+      command: {
+        id: scheduled?.occurrence.id,
+        aggregateId: 'renewal',
+        aggregateName: 'team',
+        aggregateVersion: 2,
+        aggregateIndex: sourceIndex + 1,
+        commandName: 'writeBrowserScheduleMarker',
+        origin: 'scheduled',
+        schedule: { key: 'browser-journal', sourceIndex },
+      },
+    });
+    expect(JSON.parse(scheduled.command.payload)).toEqual({
+      userId: 'user_schedule_marker',
+    });
+    const after = await view.evaluate(
+      `Promise.all([bob, alice].map(actor => actor.readWhen(
+        s => s.aggregateIndex >= ${scheduled.occurrence.ownerIndex} && s.scheduleMarker
+      )))`,
+    );
+    for (const [index, baseline] of [resolved, peer].entries()) {
+      expect(after[index]).toMatchObject({
+        nodeId: baseline.nodeId,
+        pushIndex: baseline.pushIndex,
+        outcomeIndex: baseline.outcomeIndex,
+        message: baseline.message,
+        scheduleMarker: { userId: 'user_schedule_marker' },
+      });
+      expect(after[index].commands).toEqual(baseline.commands);
+    }
+    expect(after[0].pushes).toEqual(resolved.pushes);
   } finally {
     await view.evaluate('Promise.all([bob.dispose(),alice.dispose()])');
   }

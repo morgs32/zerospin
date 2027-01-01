@@ -8,14 +8,13 @@ behavior, independently of the runtime.
 
 A Workerd behavior folder owns its `system.ts`, which exports `system` and a
 default `makeConfig` result. Compose its Aggregate releases, Service releases,
-Actors and Agents explicitly from the declarations required by that behavior.
+Actors explicitly from the declarations required by that behavior.
 The Workerd configuration wires the same roles used by deploy. The
 [System Worker](../../system-worker/src/SystemWorker.ts) owns the catalog and
 stable Chains. Each Aggregate or Service release Worker owns its versioned Repos,
-Chains, Archives, and Actor projections. The
-[Agent Worker](../../agent-worker/src/AgentWorker.ts) owns committed Agent projections,
-deadlines and pending command deliveries. Workerd connects these roles through the service and Durable Object
-bindings required by each scenario.
+Chains, Archives, and Actor projections. The owner and Actor Repos persist the
+schedules they compute. Workerd connects these roles through the service and
+Durable Object bindings required by each scenario.
 
 A project's Vitest isolate runs the Worker whose private state or implementation
 the spec exercises. A suite can have additional projects when several Workers
@@ -25,8 +24,8 @@ behavior. For a deliberate downstream failure, place the fault in the Worker
 handling the call.
 
 The pinned Aggregate and Service projects run independent release executables.
-The split Agent wake project calls the root `ServiceChain` from the Agent Worker,
-then reaches the addressed Service release Worker.
+The scheduled admission scenarios exercise the stable Chain and its addressed
+owner release across eviction and dispatcher changes.
 
 Share ordinary authored declarations through [`declarations/`](declarations/)
 only when multiple behaviors reuse their complete semantics. Put each concrete

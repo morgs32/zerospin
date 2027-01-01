@@ -1,3 +1,8 @@
+import {
+  readDueCommandSchedule,
+  retireCommandSchedule,
+} from '@zerospin/core/commandSchedule/applyCommandSchedules';
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import type { CommandScheduleSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
@@ -6,12 +11,6 @@ import * as Effect from 'effect/Effect';
 
 import { getCurrentAcceptedSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import type { IWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
-
-import {
-  readDueCommandSchedule,
-  retireCommandSchedule,
-} from './applyCommandSchedules.js';
-import { commandScheduleDbConfig } from './commandScheduleTables.js';
 
 const { commandSchedules } = commandScheduleDbConfig.schema;
 

@@ -2,12 +2,11 @@ import {
   ResourceChangeKeySchema,
   type ResourceChangeRowSchema,
 } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
-
-import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 
 import { resourceChangeIndex } from './resourceChangeIndex.js';
 

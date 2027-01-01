@@ -12,7 +12,7 @@ import type { IInvalidReadProjectionNames } from '../contracts/readProjection.ts
 import type {
   IAggregateContractRelease,
   IAggregateContracts,
-  IUnscheduledGrants,
+  IInvocationGrants,
 } from '../contracts/types.ts';
 import {
   compileIdentityBindings,
@@ -135,7 +135,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
           NoInfer<NonNullable<P['serviceModels']>>,
           true
         >;
-        contracts: IUnscheduledGrants<P['contracts']> & {
+        contracts: IInvocationGrants<P['contracts']> & {
           [K in keyof P['contracts'] &
             string]: K extends P['contracts'][K]['commandName']
             ? IInvalidReadProjectionNames<

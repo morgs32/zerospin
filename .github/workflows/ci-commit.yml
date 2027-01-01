@@ -122,8 +122,8 @@ jobs:
         include:
           - name: System Worker · Service
             group: service
-          - name: System Worker · Agents and Actor access
-            group: agents
+          - name: System Worker · Service Actors
+            group: service-actors
           - name: System Worker · Aggregate
             group: aggregate
           - name: System Worker · Runtime

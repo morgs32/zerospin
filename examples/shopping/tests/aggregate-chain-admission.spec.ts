@@ -12,11 +12,6 @@ import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import { vi } from 'vitest';
 
-import { transitionAgentNodeProducerTx } from '../../../packages/system-worker/src/agentNodeProducer/transitionAgentNodeProducerTx.ts';
-import {
-  admitAggregateAgentCommandTx,
-  matchesAggregateAgentProducer,
-} from '../../../packages/system-worker/src/AggregateChain/admitAggregateAgentCommandTx.ts';
 import { admitFromAggregateNode } from '../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts';
 import { admitFromAggregateNodeTx } from '../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
 import { validateAggregateSubmission } from '../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/validateAggregateSubmission.ts';
@@ -97,7 +92,10 @@ describe('AggregateChain Node admission', () => {
     { field: 'null Session', changed: { sessionName: null } },
     { field: 'missing Session ID', changed: { sessionId: undefined } },
     { field: 'zero Session index', changed: { sessionIndex: 0 } },
-    { field: 'Agent fields', changed: { agentName: 'background' } },
+    {
+      field: 'forged scheduled occurrence',
+      changed: { schedule: { key: 'background', sourceIndex: 1 } },
+    },
     { field: 'forged origin', changed: { origin: 'direct' } },
     {
       field: 'continuation origin',
@@ -368,44 +366,6 @@ describe('AggregateChain Node admission', () => {
         progress: { compactedThroughIndex: 3 },
         commands: [],
       });
-    }),
-  );
-});
-
-describe('AggregateChain Agent admission', () => {
-  it.effect.each([
-    { field: 'source.aggregateName', source: { aggregateName: 'other' } },
-    { field: 'source.aggregateId', source: { aggregateId: 'acc_other' } },
-    { field: 'command.aggregateName', command: { aggregateName: 'other' } },
-    { field: 'command.aggregateId', command: { aggregateId: 'acc_other' } },
-    { field: 'command.agentName', command: { agentName: 'other' } },
-  ])('refuses a mismatched Aggregate Agent $field', ({ source, command }) =>
-    Effect.gen(function* () {
-      const { db, readState } = yield* provisionChain;
-      const agent = { agentName: 'background', agentVersion: 1 };
-      yield* transitionAgentNodeProducerTx(db, agent, 'activate');
-      const before = readState();
-      expect(before.agents).toEqual([{ ...agent, lastPushIndex: 0 }]);
-      const producer = { ...key, agentName: agent.agentName };
-      const input = { ...receive, ...agent };
-      expect(matchesAggregateAgentProducer(key, producer, input)).toBe(true);
-
-      const changed = {
-        key,
-        source: { ...producer, ...source },
-        command: { ...input, ...command },
-        pushIndex: 1,
-      };
-      expect(
-        matchesAggregateAgentProducer(key, changed.source, changed.command),
-      ).toBe(false);
-      const failed = yield* Effect.exit(
-        admitAggregateAgentCommandTx(db, changed, registered),
-      );
-      expect(Exit.findError(failed)).toMatchObject({
-        success: { code: 'aggregate-producer-binding-invalid' },
-      });
-      expect(readState()).toEqual(before);
     }),
   );
 });

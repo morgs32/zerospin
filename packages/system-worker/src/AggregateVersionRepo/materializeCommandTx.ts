@@ -1,4 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { runOwnerEvaluatedCommandHook } from '@zerospin/core/commandSchedule/runOwnerEvaluatedCommandHook';
 import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
@@ -22,7 +23,6 @@ import {
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { captureSelectionChanges } from '../makeSelectionFanoutQueue/captureSelectionChanges.js';
 import { aggregateSelectionBacklogLimit } from '../makeSelectionFanoutQueue/selectionStorage.js';
-import { runOwnerEvaluatedCommandHook } from '../projection/runOwnerEvaluatedCommandHook.js';
 
 import type { aggregateVersionRepoDbConfig } from './aggregateVersionRepoDbConfig.js';
 import { executeAggregateCommandTx } from './utils/executeAggregateCommandTx.js';

@@ -364,8 +364,8 @@ export function continuationCommandExamples() {
   makeContract({
     definition: defineServiceContract('child'),
     version: 1,
-    // @ts-expect-error No ordinary contract overload accepts authentication claims.
     payload: {},
+    // @ts-expect-error An ordinary contract does not accept authentication claims.
     claims: Schema.Struct({ userId: Schema.String }),
   });
   makeCommandOperation({

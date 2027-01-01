@@ -18,13 +18,11 @@ import { createJiti } from 'jiti';
 import { jitiAliasesFromTsconfigPaths } from './jitiAliasesFromTsconfigPaths.js';
 import {
   loadReleaseSources,
-  type ILoadedAgentRelease,
   type ILoadedOwnerRelease,
 } from './loadReleaseSources.js';
 
 interface ILoadedZerospinProject {
   config: ISystemConfig;
-  agentReleases: readonly ILoadedAgentRelease[];
   ownerReleases: readonly ILoadedOwnerRelease[];
 }
 
@@ -127,7 +125,7 @@ export const loadZerospinProject = Effect.fn('loadZerospinProject')(function* ({
     );
     const releases =
       loadModule === undefined
-        ? { ownerReleases: [], agentReleases: [] }
+        ? { ownerReleases: [] }
         : yield* Effect.tryPromise({
             try: () =>
               loadReleaseSources({

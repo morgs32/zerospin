@@ -27,12 +27,12 @@ service sessions and their selected local rows. Private backend observations use
 the named `queries` methods on a release bound through `makeSystemApi`. Recording a command does not return the destination's retained
 `outcome` synchronously. When follow-up work depends on the destination outcome,
 declare a release-bound command continuation. A browser session is not needed to
-trigger it. Use session selections to observe domain facts and backend Agent
-behaviors only when their separate lifetime and coordination fit the requirement.
+trigger it. Use session selections to observe domain facts and backend scheduling
+hooks only when their separate lifetime and coordination fit the requirement.
 
 Separate provider effects, private material and observable domain results.
 External implementations are registered only in the originating release's `external` map. Actor and System grants may reuse the same ordinary contract release.
-Agent schedules reference Agent-only contracts. Command operations require an
+Scheduled commands require the addressed hook’s explicit grant. Command operations require an
 explicit grant in the destination release’s `contracts`.
 
 A continuation retains the complete outgoing payload and settlement. Keep

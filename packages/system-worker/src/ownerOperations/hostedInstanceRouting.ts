@@ -1,9 +1,6 @@
-import type { IHostedAgentOperations } from '../projection/hostedAgentOperations.js';
-
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
 
-interface IHostedInstanceRouting
-  extends IOwnerReleaseWorkerBinding, IHostedAgentOperations {
+interface IHostedInstanceRouting extends IOwnerReleaseWorkerBinding {
   proveHostedBinding(challenge: string): Promise<string>;
 }
 declare global {

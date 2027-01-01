@@ -677,9 +677,12 @@ describe('Shopping checkout quantities', () => {
                   actors: marketplaceServiceReleaseV1.actors,
                   contracts: {
                     ...marketplaceServiceReleaseV1.contracts,
-                    ...marketplaceServiceReleaseV1.scheduled,
                   },
                   external: marketplaceServiceReleaseV1.external,
+                  scheduledContracts:
+                    marketplaceServiceReleaseV1.scheduledContracts,
+                  onEvaluatedCommand:
+                    marketplaceServiceReleaseV1.onEvaluatedCommand,
                   extensions: {
                     placeOrder: placement,
                     retryCheckout:

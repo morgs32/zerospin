@@ -9,10 +9,6 @@ import type {
 
 import { decodeSystemProps } from './decodeSystemProps/decodeSystemProps.ts';
 import { validateActorVersions } from './validateActorVersions.ts';
-import {
-  validateAgentReleases,
-  type ICheckedAgentGrants,
-} from './validateAgentReleases.ts';
 import { validateAggregateContractVersions } from './validateAggregateContractVersions.ts';
 import { validateCommandOperations } from './validateCommandOperations.ts';
 import { validateDeclarationMetadata } from './validateDeclarationMetadata.ts';
@@ -51,11 +47,6 @@ export function makeSystem<
         AGGREGATES[N]['releases'],
         NoInfer<SERVICES>
       >;
-      agents?: ICheckedAgentGrants<
-        NoInfer<AGGREGATES[N]>,
-        { aggregateName: N },
-        'aggregateVersion'
-      >;
     } & Record<
       Exclude<keyof AGGREGATES[N], keyof IAggregateRegistryEntry>,
       never
@@ -79,11 +70,6 @@ export function makeSystem<
             version: V extends number ? V : never;
           };
       };
-      agents?: ICheckedAgentGrants<
-        NoInfer<SERVICES[N]>,
-        { serviceName: N },
-        'serviceVersion'
-      >;
     } & Record<Exclude<keyof SERVICES[N], keyof IServiceRegistryEntry>, never>;
   };
 }): ISystem<AGGREGATES, SERVICES, SYSTEM_NAME>;
@@ -112,7 +98,6 @@ export function makeSystem(props: unknown): ISystem {
   validatePinnedApiReads(system);
   validateActorVersions(system);
   validateServiceModelOwnership(system);
-  validateAgentReleases(system);
 
   // 3 — Complete all checks before sealing any lineage. A later upgrade would
   // change the codecs reachable from an already composed System.

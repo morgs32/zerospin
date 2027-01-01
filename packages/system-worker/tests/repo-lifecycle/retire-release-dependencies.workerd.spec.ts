@@ -86,7 +86,22 @@ it('allows Search to retire while its exact Team publisher remains executable', 
   const catalog = exports.SystemRepo.getByName('system');
   const search = { serviceName: 'search', serviceVersion: 1 };
   const team = { aggregateName: 'team', aggregateVersion: 2 };
-  for (const system of [chatroom, directory, chatroom]) {
+  const { team: teamOwner } = chatroom.aggregates;
+  const successor = upgradeAggregate({
+    version: 3,
+    branchFrom: teamOwner.releases[2],
+  });
+  const withoutSearch = makeSystem({
+    ...chatroom,
+    aggregates: {
+      ...chatroom.aggregates,
+      team: {
+        releases: { ...teamOwner.releases, 3: successor },
+        scheduleDispatcher: 3,
+      },
+    },
+  });
+  for (const system of [chatroom, directory, withoutSearch]) {
     const spec = makeSystemSpec({ system });
     expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
@@ -505,8 +520,6 @@ function spec(
     systemName: 'shop',
     aggregates,
     services,
-    aggregateAgents: {},
-    serviceAgents: {},
   };
   return { ...body, hash: hashSystemSpec(body) };
 }

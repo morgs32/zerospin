@@ -17,6 +17,4 @@ export const systemWorkerAbbreviations = {
   serviceActorCommandArchive: 'saca',
   aggregateChain: 'ac',
   serviceChain: 'sc',
-  aggregateAgentRepo: 'aanr',
-  serviceAgentRepo: 'sanr',
 };

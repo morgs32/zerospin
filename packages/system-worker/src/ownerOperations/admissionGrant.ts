@@ -1,8 +1,4 @@
 import { isAuthenticatedActorCommand } from '@zerospin/core/actor/resolveActorAdmission';
-import {
-  agentContractPayload,
-  type IAgentResource,
-} from '@zerospin/core/contracts/agentContract';
 import type {
   IAggregateCommand,
   ICommandAdmissionInput,
@@ -10,27 +6,15 @@ import type {
 } from '@zerospin/core/contracts/types';
 import { isPrivateSubscriptionCommandName } from '@zerospin/core/models/selectionInput';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { makeEffectSchema } from '@zerospin/shapes';
+import { makeZerospinError } from '@zerospin/error';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 type IAdmission = ICommandAdmissionInput<
   IAggregateCommand | IServiceCommand
 > & {
   hook?: string;
 };
-
-export function matchesAgentInvocation(
-  command: IAdmission,
-  resource: IAgentResource | undefined,
-) {
-  if (command.origin === 'scheduled' && 'agentName' in command) {
-    return resource !== undefined && !('claims' in command);
-  }
-  return resource === undefined;
-}
 
 type IAdmissionGrantRequest = {
   command: IAdmission;
@@ -103,21 +87,6 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
           grant = actor.scheduledContracts?.[command.commandName];
         }
       }
-    } else if (command.origin === 'scheduled' && 'agentName' in command) {
-      const agent =
-        owner.agentVersions[command.agentName]?.[command.agentVersion];
-      const installed = aggregate
-        ? systemSpec.aggregateAgents[command.aggregateName]?.[command.agentName]
-        : systemSpec.serviceAgents[command.serviceName]?.[command.agentName];
-      if (
-        installed?.agentVersion === command.agentVersion &&
-        ('aggregateVersion' in installed
-          ? installed.aggregateVersion
-          : installed.serviceVersion) === version &&
-        agent?.ownerReleaseVersion === version
-      ) {
-        grant = agent.commandSchedules[command.commandName]?.contractVersion;
-      }
     }
     // Fresh user calls select their decoder through the Actor. Recorded
     // delivery still distinguishes missing declarations from withdrawn grants.
@@ -142,7 +111,6 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
       grant !== command.contractVersion ||
       isPrivateSubscriptionCommandName(command.commandName) ||
       contract.version !== command.contractVersion ||
-      !matchesAgentInvocation(command, contract.agentResource) ||
       contract.external !== undefined ||
       contract.continues !== undefined
     ) {
@@ -152,12 +120,12 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
   },
 );
 
-/** Recheck the grant inside admission, including the fixed Agent payload before advancing its producer. */
+/** Recheck the grant inside admission. */
 export const checkAdmissionGrant = Effect.fn('checkAdmissionGrant')(function* (
   props: IAdmissionGrantRequest,
 ) {
   const { command } = props;
-  const { contract } = yield* resolveAdmissionGrant(props);
+  yield* resolveAdmissionGrant(props);
   // Remote validation and recovery arming can both cross the deadline.
   if (
     'claims' in command &&
@@ -165,22 +133,5 @@ export const checkAdmissionGrant = Effect.fn('checkAdmissionGrant')(function* (
     command.claims.expiresAt <= (yield* Clock.currentTimeMillis)
   ) {
     return yield* makeZerospinError('session-access-expired');
-  }
-  if (contract.agentResource !== undefined) {
-    const payload = makeEffectSchema(
-      agentContractPayload(contract.agentResource),
-    );
-    yield* Schema.decodeUnknownEffect(Schema.fromJsonString(payload))(
-      command.payload,
-      { onExcessProperty: 'error' },
-    ).pipe(
-      mapParseError({
-        code:
-          'aggregateName' in command
-            ? 'aggregate-chain-command-invalid'
-            : 'decode-command-payload-failed',
-        prefix: 'Invalid scheduled command payload',
-      }),
-    );
   }
 });

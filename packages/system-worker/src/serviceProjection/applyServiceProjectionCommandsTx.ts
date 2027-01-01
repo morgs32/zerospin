@@ -25,7 +25,7 @@ export type IServiceSelectedPublication = {
 };
 
 /*
- * Service Actor and Agent projections share the evaluated operation order.
+ * Service Actor projections follow the evaluated operation order.
  * Each supplies the selection and the private progress to store with its delta.
  *
  * 1. Check capacity before modifying resources.

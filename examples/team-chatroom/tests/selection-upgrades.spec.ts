@@ -65,7 +65,10 @@ vi.mock('cloudflare:workers', () => ({ env: {} }));
 const original = makeSystemSpec({ system });
 const aggregates = {
   ...system.aggregates,
-  team: { releases: { 1: teamV1, 2: teamV2, 3: teamV3 } },
+  team: {
+    scheduleDispatcher: 2,
+    releases: { 1: teamV1, 2: teamV2, 3: teamV3 },
+  },
 };
 const inherited = makeSystemSpec({
   system: makeSystem({

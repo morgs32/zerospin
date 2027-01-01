@@ -1,3 +1,4 @@
+import { runOwnerEvaluatedCommandHook } from '@zerospin/core/commandSchedule/runOwnerEvaluatedCommandHook';
 import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
@@ -11,7 +12,6 @@ import {
 } from '@zerospin/error';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { captureSelectionChanges } from '@zerospin/system-worker/makeSelectionFanoutQueue/captureSelectionChanges';
-import { runOwnerEvaluatedCommandHook } from '@zerospin/system-worker/projection/runOwnerEvaluatedCommandHook';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import type { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';

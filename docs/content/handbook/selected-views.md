@@ -31,8 +31,7 @@ continues to deliver evaluated commands to that identity’s Repo throughout
 the active release, including while every device is offline. These deliveries
 need no socket access checks.
 
-[Agent projections](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
-derive their fields from command schedules on committed rows.
+The owner and Actor projections calculate [pending schedules](/handbook/actors-and-authorization#schedule-a-command-from-an-evaluation) from committed evaluations.
 
 | Responsibility                            | Aggregate                   | Service                   |
 | ----------------------------------------- | --------------------------- | ------------------------- |

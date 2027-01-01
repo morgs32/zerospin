@@ -157,7 +157,7 @@ beforeEach(async () => {
 });
 
 it('requires a release that declares a scheduling hook and contract', () => {
-  expect(() => dispatcher(2)).toThrow(/Schedule dispatcher/i);
+  expect(() => dispatcher(1)).toThrow(/Schedule dispatcher/i);
 });
 
 it('replaces and cancels independent jobs and checks current Member eligibility without Sessions', async () => {

@@ -56,3 +56,20 @@ export const readAcceptedSystemSpecs = Effect.fn(
   }
   return { retained, acceptedPins };
 });
+
+/** Refuse a retained catalog whose current hash does not identify a snapshot. */
+export const findCurrentSystemSpec = Effect.fn(
+  'SystemRepo.findCurrentSystemSpec',
+)(function* (
+  retained: readonly ISystemSpec[],
+  currentHash: string | undefined,
+) {
+  const current = retained.find(spec => spec.hash === currentHash);
+  if (!current && (retained.length > 0 || currentHash !== undefined)) {
+    return yield* makeZerospinError({
+      code: 'system-spec-invalid',
+      message: 'The retained catalog does not identify its current SystemSpec.',
+    });
+  }
+  return current;
+});

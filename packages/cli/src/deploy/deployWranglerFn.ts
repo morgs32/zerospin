@@ -16,12 +16,9 @@ import { bootstrapRecord } from './utils/bootstrapRecord.js';
 import { loadDeploymentProject } from './utils/loadDeploymentProject.js';
 import { openDeploymentCloudflare } from './utils/openDeploymentCloudflare.js';
 import { openWranglerDeploymentWorkspace } from './utils/openWranglerDeploymentWorkspace.js';
-import { agentWorkerName } from './utils/planAgentWorkers.js';
-import { prepareAgentWorker } from './utils/prepareAgentWorker.js';
 import { prepareSystemWorkerCandidate } from './utils/prepareSystemWorkerCandidate.js';
 import { promoteSystemWorkerUpdate } from './utils/promoteSystemWorkerUpdate.js';
 import { readWorkerDeployment } from './utils/readWorkerDeployment.js';
-import { readWorkerVersionBindings } from './utils/readWorkerVersionBindings.js';
 import { resolveDeploymentAccount } from './utils/resolveDeploymentAccount.js';
 import { runWranglerCommand } from './utils/runWranglerCommand.js';
 import { stageSystemWorkerUpdate } from './utils/stageSystemWorkerUpdate.js';
@@ -208,7 +205,7 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
         // 4 — A resumed promotion must recover its original bindings. A new
         // promotion records the prepared pins before they are needed for
         // recovery.
-        const { candidate, promotion, agents, preparation } = yield* Effect.gen(
+        const { candidate, promotion, preparation } = yield* Effect.gen(
           function* () {
             if (priorTraffic?.phase === 'promote') {
               const preparation = priorTraffic.preparation;
@@ -223,40 +220,9 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
                 });
               }
               promotedVersion = serving.versionId;
-              const bindings = yield* readWorkerVersionBindings(
-                workspace,
-                serving.versionId,
-              );
-              const agents = yield* Effect.forEach(preparation.agents, saved =>
-                Effect.gen(function* () {
-                  if (
-                    saved.scriptName !==
-                    agentWorkerName(
-                      project.instanceId,
-                      project.systemSpec.systemName,
-                      saved.agent,
-                    )
-                  ) {
-                    return yield* makeZerospinError(
-                      'zerospin-system-traffic-record-invalid',
-                    );
-                  }
-                  const worker = yield* prepareAgentWorker({
-                    workspace,
-                    servingBindings: bindings,
-                    plan: { ...saved, added: false },
-                  });
-                  return yield* worker.stage({
-                    incumbent: yield* worker.provision,
-                    services: [],
-                    recovery: saved,
-                  });
-                }),
-              );
               return {
                 candidate: { workerName, versionId: serving.versionId },
                 promotion: serving.deployment,
-                agents,
                 preparation: { ...preparation, reviewed },
               };
             }
@@ -274,7 +240,6 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               specHash: project.systemSpec.hash,
               ownerReleases: prepared.ownerPins,
               namespaces: prepared.namespaces,
-              agents: prepared.agents.map(agent => agent.preparation),
             };
             const promotion = yield* promoteSystemWorkerUpdate({
               workspace,
@@ -286,7 +251,6 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
             return {
               candidate,
               promotion,
-              agents: prepared.agents,
               preparation,
             };
           },
@@ -301,7 +265,7 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
         );
 
         // 5 — Traffic alone cannot prove readiness. Wait for SystemRepo to execute
-        // the accepted version before activating Agent Workers.
+        // the accepted version before initializing the release Workers.
         const systemApi = yield* verifySystemWorkerCandidate({
           workspace,
           candidate,
@@ -316,9 +280,6 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
           'SystemRepo accepted version ' + candidate.versionId + '.',
         );
         yield* awaitSystemRepoVersion(systemApi, candidate);
-        yield* Effect.forEach(agents, agent => agent.activate, {
-          discard: true,
-        });
         yield* systemApi
           .initialize({ expectedVersionId: candidate.versionId })
           .pipe(
@@ -350,9 +311,6 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               ' during initialization.',
           });
         }
-        yield* Effect.forEach(agents, agent => agent.verifyServing, {
-          discard: true,
-        });
         if (firstDeploy) {
           yield* runWranglerCommand(workspace, ['triggers', 'deploy'], {
             writesCloudflare: true,

@@ -14,22 +14,6 @@ import type {
   IWranglerDeploymentWorkspace,
 } from './deploymentTypes.js';
 
-const AgentPreparation = Schema.Struct({
-  agent: Schema.Union([
-    Schema.Struct({
-      aggregateName: Schema.NonEmptyString,
-      agentName: Schema.NonEmptyString,
-    }),
-    Schema.Struct({
-      serviceName: Schema.NonEmptyString,
-      agentName: Schema.NonEmptyString,
-    }),
-  ]),
-  scriptName: Schema.NonEmptyString,
-  versionId: Schema.NonEmptyString,
-  priorDeploymentId: Schema.NonEmptyString,
-});
-
 const NamespaceAttestation = Schema.Struct({
   name: Schema.NonEmptyString,
   class_name: Schema.NonEmptyString,
@@ -44,7 +28,6 @@ const SystemPreparation = Schema.Struct({
   specHash: Schema.NonEmptyString,
   ownerReleases: Schema.Array(OwnerReleaseIdentitySchema),
   namespaces: Schema.Array(NamespaceAttestation),
-  agents: Schema.Array(AgentPreparation),
 });
 export type ISystemPreparation = typeof SystemPreparation.Type;
 

@@ -1,18 +1,9 @@
-import type { IDb } from '@zerospin/core/drizzle/types';
 import { systemWorkerStorageLayoutMismatch } from '@zerospin/core/system/ownerReleaseDeployment';
-import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
-import { getAggregateAgentRepo } from '../AggregateAgentRepo/getAggregateAgentRepo.js';
-import { getServiceAgentRepo } from '../ServiceAgentRepo/getServiceAgentRepo.js';
-import { serviceAgentRepoMigratableDORepoConfig } from '../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
-
-import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import type { preflightRepoRegistrations } from './preflightRepoRegistrations.js';
-import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
 
 /**
  * Inspect the actual fixed schema, installation tables and ledger while the
@@ -21,67 +12,18 @@ import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
  */
 export const preflightRegisteredStorage = Effect.fn(
   'SystemRepo.preflightRegisteredStorage',
-)(function* (props: {
-  db: IDb<typeof systemRepoDbConfig>;
-  candidate: ISystemSpec | undefined;
-  registrations: Effect.Success<ReturnType<typeof preflightRepoRegistrations>>;
-}) {
-  const { db, registrations, candidate } = props;
-  if (!registrations.length) return;
-  const spec = yield* getAcceptedSystemSpec({ db, selection: undefined });
-  // A removed Agent can return to the same registered address.
-  const selections = [spec, candidate];
+)(function* (
+  registrations: Effect.Success<ReturnType<typeof preflightRepoRegistrations>>,
+) {
   yield* Effect.forEach(
     registrations,
-    ({ repoType, repoName, resolve }) =>
+    ({ repoName, resolve }) =>
       Effect.gen(function* () {
         const routing = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
-        let preflight;
-        if (resolve) {
-          const repo = yield* resolve();
-          preflight = () => repo.preflightStorage();
-        } else if (repoType === 'AggregateAgentRepo') {
-          const key =
-            yield* aggregateAgentRepoMigratableDORepoConfig.nameUtils.parseName(
-              repoName,
-            );
-          if (
-            !selections.some(
-              selection =>
-                selection?.aggregateAgents[key.aggregateName]?.[key.agentName],
-            )
-          ) {
-            return;
-          }
-          if (routing) {
-            preflight = () => routing.preflightAgentStorage(key);
-          } else {
-            const repo = yield* getAggregateAgentRepo({ key });
-            preflight = () => repo.preflightStorage();
-          }
-        } else {
-          const key =
-            yield* serviceAgentRepoMigratableDORepoConfig.nameUtils.parseName(
-              repoName,
-            );
-          if (
-            !selections.some(
-              selection =>
-                selection?.serviceAgents[key.serviceName]?.[key.agentName],
-            )
-          ) {
-            return;
-          }
-          if (routing) {
-            preflight = () => routing.preflightAgentStorage(key);
-          } else {
-            const repo = yield* getServiceAgentRepo({ key });
-            preflight = () => repo.preflightStorage();
-          }
-        }
+        const repo = yield* resolve();
         // Rejected RPCs stay transport failures. A failed ledger read also
         // leaves compatibility unknown, even when the child answered.
-        const envelope = yield* Effect.promise(preflight);
+        const envelope = yield* Effect.promise(() => repo.preflightStorage());
         const success = yield* readRpcEnvelope(envelope).pipe(
           Effect.catch(error => {
             const incompatible = [

@@ -34,10 +34,8 @@ import type * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
-import { isEqual, mapValues } from 'es-toolkit';
+import { isEqual } from 'es-toolkit';
 
-import { ExpectedAgentInstallation } from '../agentRepo/agentRuntimeTypes.js';
-import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import type { IHostedDeploymentAttempt } from '../hostedDeploymentAttempt.js';
 import { preflightRepoStorage } from '../makeMigratableDORepo/initializeMigratableSchema.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
@@ -49,20 +47,15 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import { serviceAgentRepoMigratableDORepoConfig } from '../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
 import { requireWorkerVersion } from '../workerConfiguration/requireWorkerVersion.js';
 import {
   frameworkWorkerRuntime,
   readExecutingSystemSpec,
-  readServingSystemSpec,
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
 import type { ScheduledAdmissionCommit } from './commitScheduledAdmission/commitScheduledAdmission.js';
-import {
-  AgentCatalogSelectionSchema,
-  getAcceptedSystemSpec,
-} from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
+import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from './getAggregateIds/getAggregateIds.js';
 import { getExecutableOwnerSpec } from './getExecutableOwnerSpec/getExecutableOwnerSpec.js';
 import { getHostedSystemSpec } from './getHostedSystemSpec/getHostedSystemSpec.js';
@@ -78,7 +71,6 @@ import {
 import {
   decodeHostedDeployment,
   hostedDeployment,
-  readPendingHostedSpec,
   recoverableOwnerInitialization,
 } from './hostedDeployment/hostedDeployment.js';
 import {
@@ -86,10 +78,6 @@ import {
   initializeOwners,
   ownerStartupAttemptKey,
 } from './initialize/initialize.js';
-import {
-  hasPendingAgentSubscriptionCleanup,
-  retireAgentSubscriptions,
-} from './initialize/retireAgents.js';
 import {
   AGGREGATE_BRANCH_STORAGE_KEY,
   preflightAcceptedSystemSpec,
@@ -105,12 +93,6 @@ import {
 } from './registerAggregate/registerAggregate.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
-import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
-import {
-  hasPendingAgentInstallation,
-  recordFailedAggregateAgentInstallation,
-  type IAgentInstallation,
-} from './registerSystemSpec/recordAgentInstallations.js';
 import {
   decodeSystemSpecRegistration,
   registerSystemSpec,
@@ -124,10 +106,7 @@ import {
   resolveReleaseUseOwner,
   type IReleaseUseRegistration,
 } from './releaseUse/releaseUse.js';
-import {
-  hasAcceptedSystemSpec,
-  readCurrentSystemSpecHash,
-} from './requireAcceptedSystemSpec.js';
+import { hasAcceptedSystemSpec } from './requireAcceptedSystemSpec.js';
 import {
   isReleaseClosed,
   isReleaseRetired,
@@ -182,12 +161,10 @@ const repoRegistration = Schema.Struct({
     tableNames: Schema.Array(Schema.String),
   }),
   systemSpecHash: OwnerReleaseIdentitySchema.fields.specHash,
-  agentInstallation: Schema.optionalKey(ExpectedAgentInstallation),
 });
 const acceptedSystemSpecSelection = Schema.Union([
   Schema.Undefined,
   OwnerReleaseIdentitySchema.fields.specHash,
-  AgentCatalogSelectionSchema,
   OwnerReleaseSchema,
 ]);
 
@@ -436,15 +413,6 @@ export class SystemRepo extends SystemRepoBase {
   constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
     super(ctx, workerEnv);
     this.recoveryRegistry.register(
-      'retireAgentSubscriptions',
-      retireAgentSubscriptions({
-        db: this.db,
-        systemId: this.key.systemId,
-        kv: this.ctx.storage.kv,
-      }),
-      () => hasPendingAgentSubscriptionCleanup(this.db),
-    );
-    this.recoveryRegistry.register(
       'enrollRegisteredSelections',
       enrollRegisteredSelections({ db: this.db, kv: this.ctx.storage.kv }),
       () => hasPendingSelectionEnrollment(this.ctx.storage.kv),
@@ -474,7 +442,6 @@ export class SystemRepo extends SystemRepoBase {
           ...(system && { system }),
           observed: pending,
           joinOwnerStartup: this.#joinOwnerStartup,
-          recoveryRegistry: this.recoveryRegistry,
           systemId: this.key.systemId,
           db: this.db,
           kv: this.ctx.storage.kv,
@@ -484,8 +451,7 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  // Owner startup is shared across all entry points. Agent retries keep their
-  // own request generation and cannot extend an in-flight owner attempt.
+  // Owner startup is shared across all entry points.
   readonly #ownerStartup = new Map<
     string,
     Promise<Exit.Exit<IOwnerInitialization, IAnyError | IZerospinErrorJson>>
@@ -539,7 +505,6 @@ export class SystemRepo extends SystemRepoBase {
         systemId: this.key.systemId,
         db: this.db,
         kv: this.ctx.storage.kv,
-        recoveryRegistry: this.recoveryRegistry,
         ...(system ? { system } : {}),
         attempt,
         joinOwnerStartup: this.#joinOwnerStartup,
@@ -609,7 +574,6 @@ export class SystemRepo extends SystemRepoBase {
         Effect.tap(Effect.promise(this.activate)),
         Effect.andThen(
           initialize({
-            explicitRetry: expectedVersionId === undefined,
             joinOwnerStartup: this.#joinOwnerStartup,
             systemId: this.key.systemId,
             db: this.db,
@@ -656,15 +620,9 @@ export class SystemRepo extends SystemRepoBase {
   // A cold child may be finishing startup and waiting for registration.
   // Inspect it outside the SystemRepo gate, then recheck the local catalog
   // inside the gate. Each child repeats its SQL check under its own gate.
-  readonly #preflightDeploymentStorage = (candidate: ISystemSpec | undefined) =>
+  readonly #preflightDeploymentStorage = () =>
     this.#preflightServingStorage.pipe(
-      Effect.tap(registrations =>
-        preflightRegisteredStorage({
-          db: this.db,
-          registrations,
-          candidate,
-        }),
-      ),
+      Effect.tap(registrations => preflightRegisteredStorage(registrations)),
       Effect.map(registrationSnapshot),
     );
 
@@ -672,11 +630,10 @@ export class SystemRepo extends SystemRepoBase {
   // registry moved, release the gate before contacting children again.
   // Keep the original candidate and reviewed pins through every pass.
   #commitReviewedStorage<E, R>(props: {
-    candidate: ISystemSpec | undefined;
     registrations: ReturnType<typeof registrationSnapshot> | undefined;
     commit: Effect.Effect<void, E, R>;
   }) {
-    const { candidate, commit } = props;
+    const { commit } = props;
     return Effect.gen({ self: this }, function* () {
       const run = Effect.runPromiseExitWith(yield* Effect.context<R>());
       let reviewed = props.registrations;
@@ -695,7 +652,7 @@ export class SystemRepo extends SystemRepoBase {
           ),
         ).pipe(this.#catalogWrite.withPermits(1));
         if (yield* decision) return;
-        reviewed = yield* this.#preflightDeploymentStorage(candidate);
+        reviewed = yield* this.#preflightDeploymentStorage();
       }
     });
   }
@@ -709,7 +666,6 @@ export class SystemRepo extends SystemRepoBase {
       throw new Error('hosted-deployment-unauthorized');
     }
     let command = decodeHostedDeployment(input);
-    let candidate: ISystemSpec | undefined;
     let reviewed: ReturnType<typeof registrationSnapshot> | undefined;
     if (
       command.action === 'inspect' ||
@@ -726,12 +682,8 @@ export class SystemRepo extends SystemRepoBase {
           reason: 'Installed Instance Worker requires a runtime upgrade.',
         } as const;
       }
-      candidate =
-        command.action === 'commit'
-          ? readPendingHostedSpec(this.ctx.storage.kv, command.attemptId)
-          : command.spec;
       reviewed = await runWorkerPromise(
-        this.#preflightDeploymentStorage(candidate).pipe(
+        this.#preflightDeploymentStorage().pipe(
           Effect.catch(error =>
             'code' in error &&
             error.code === 'system-worker-storage-layout-incompatible'
@@ -781,7 +733,6 @@ export class SystemRepo extends SystemRepoBase {
       commitWithRecovery: persist =>
         runWorkerPromise(
           this.#commitReviewedStorage({
-            candidate,
             registrations: reviewed,
             commit: Effect.sync(persist).pipe(
               this.repoAlarms.commitWithRecovery,
@@ -815,7 +766,7 @@ export class SystemRepo extends SystemRepoBase {
         systemId: this.key.systemId,
       }).pipe(
         Effect.flatMap(candidate =>
-          this.#preflightDeploymentStorage(candidate.spec).pipe(
+          this.#preflightDeploymentStorage().pipe(
             Effect.tap(() =>
               prepareSystemSpecRegistration({
                 ...candidate,
@@ -836,7 +787,6 @@ export class SystemRepo extends SystemRepoBase {
     await this.activate();
     return runWorkerPromise(
       this.#commitReviewedStorage({
-        candidate: candidate.spec,
         registrations,
         commit: registerSystemSpec({
           ...candidate,
@@ -1208,7 +1158,7 @@ export class SystemRepo extends SystemRepoBase {
           this.env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' &&
             this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true
             ? this.#preflightServingStorage
-            : this.#preflightDeploymentStorage(input),
+            : this.#preflightDeploymentStorage(),
         ),
         Effect.map(catalog => ({
           ...catalog,
@@ -1232,59 +1182,7 @@ export class SystemRepo extends SystemRepoBase {
     return readSystemWorkerStorageLayout(this.db, this.ctx.storage);
   }
 
-  // A serving executable can change before its catalog registration commits.
-  async #selectedAgentSpec() {
-    const serving = readServingSystemSpec();
-    if (serving && serving.hash === readCurrentSystemSpecHash(this.db)) {
-      return serving;
-    }
-    return runWorkerPromise(
-      getAcceptedSystemSpec({ db: this.db, selection: undefined }),
-    );
-  }
-
-  /** Newly created Aggregates and warm Nodes resolve the currently accepted selections. */
-  async getSelectedAggregateAgentInstallations(aggregateName: string) {
-    await this.activate();
-    const spec = await this.#selectedAgentSpec();
-    return Object.values(
-      mapValues(
-        spec?.aggregateAgents[aggregateName] ?? {},
-        (installation, agentName) => ({ agentName, ...installation }),
-      ),
-    );
-  }
-
-  /** A cold Chain must leave covered imports and their retries to SystemRepo. */
-  async getAggregateAgentInstallationsForStartup(
-    aggregateName: string,
-    aggregateId: string,
-  ) {
-    await this.activate();
-    const selected =
-      await this.getSelectedAggregateAgentInstallations(aggregateName);
-    return selected.filter(
-      installation =>
-        !hasPendingAgentInstallation(this.ctx.storage.kv, {
-          aggregateName,
-          aggregateId,
-          ...installation,
-        }),
-    );
-  }
-
-  async getSelectedServiceAgentInstallations(serviceName: string) {
-    await this.activate();
-    const spec = await this.#selectedAgentSpec();
-    return Object.values(
-      mapValues(
-        spec?.serviceAgents[serviceName] ?? {},
-        (installation, agentName) => ({ agentName, ...installation }),
-      ),
-    );
-  }
-
-  /** Read the current SystemSpec, an exact hash, or the retained declaration of an owner release or selected Agent. */
+  /** Read the current SystemSpec, an exact hash, or the retained declaration of an owner release. */
   async getAcceptedSystemSpec(input?: typeof acceptedSystemSpecSelection.Type) {
     return runWorkerPromise(
       Schema.decodeUnknownEffect(acceptedSystemSpecSelection)(input, {
@@ -1427,7 +1325,7 @@ export class SystemRepo extends SystemRepoBase {
   async registerRepo(props: typeof repoRegistration.Type) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        const { registration, systemSpecHash, agentInstallation } =
+        const { registration, systemSpecHash } =
           yield* Schema.decodeUnknownEffect(repoRegistration)(props, {
             onExcessProperty: 'error',
           }).pipe(
@@ -1437,59 +1335,6 @@ export class SystemRepo extends SystemRepoBase {
             }),
           );
         yield* Effect.promise(this.activate);
-        // A Node can retain an earlier accepted package across unrelated deployments.
-        // Its executing selection must match this SystemWorker and the current catalog.
-        if (
-          registration.repoType === 'AggregateAgentRepo' ||
-          registration.repoType === 'ServiceAgentRepo'
-        ) {
-          const serving = readExecutingSystemSpec();
-          if (serving.hash !== readCurrentSystemSpecHash(this.db)) {
-            return yield* makeZerospinError('agent-node-deployment-pending');
-          }
-          const select =
-            registration.repoType === 'AggregateAgentRepo'
-              ? yield* aggregateAgentRepoMigratableDORepoConfig.nameUtils
-                  .parseName(registration.repoName)
-                  .pipe(
-                    Effect.map(
-                      ({ aggregateName, agentName }) =>
-                        (spec: ISystemSpec) =>
-                          spec.aggregateAgents[aggregateName]?.[agentName] ??
-                          null,
-                    ),
-                  )
-              : yield* serviceAgentRepoMigratableDORepoConfig.nameUtils
-                  .parseName(registration.repoName)
-                  .pipe(
-                    Effect.map(
-                      ({ serviceName, agentName }) =>
-                        (spec: ISystemSpec) =>
-                          spec.serviceAgents[serviceName]?.[agentName] ?? null,
-                    ),
-                  );
-          const selected = select(serving);
-          if (!isEqual(agentInstallation, selected)) {
-            // A removed Node can cold-start its last accepted executable solely to stop.
-            if (selected === null && agentInstallation) {
-              const { retained } = yield* readAcceptedSystemSpecs(this.db);
-              const compiled = retained.find(
-                spec => spec.hash === systemSpecHash,
-              );
-              const latest = Math.max(
-                ...retained.map(spec => select(spec)?.agentVersion ?? 0),
-              );
-              if (
-                compiled &&
-                isEqual(select(compiled), agentInstallation) &&
-                agentInstallation.agentVersion === latest
-              ) {
-                return latest;
-              }
-            }
-            return yield* makeZerospinError('agent-node-deployment-pending');
-          }
-        }
         return yield* registerRepo({
           systemSpecHash,
           db: this.db,
@@ -1528,40 +1373,6 @@ export class SystemRepo extends SystemRepoBase {
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  /** Leave a failed automatic installation available for explicit retry after registration. */
-  async recordFailedAggregateAgentInstallation(
-    input: Extract<IAgentInstallation, { aggregateId: string }>,
-  ) {
-    return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        const installation = yield* Schema.decodeUnknownEffect(
-          Schema.Struct({
-            ...AgentCatalogSelectionSchema.members[0].fields,
-            aggregateId: Schema.NonEmptyString,
-          }),
-        )(input, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'aggregate-registration-invalid',
-            prefix: 'Invalid failed Aggregate Agent installation',
-          }),
-        );
-        yield* Effect.promise(this.activate);
-        const spec = yield* getAcceptedSystemSpec({
-          db: this.db,
-          selection: undefined,
-        });
-        if (!spec || !(yield* hasAggregate({ db: this.db, ...installation }))) {
-          return yield* makeZerospinError('aggregate-registration-invalid');
-        }
-        recordFailedAggregateAgentInstallation(
-          this.ctx.storage.kv,
-          spec,
-          installation,
-        );
-      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

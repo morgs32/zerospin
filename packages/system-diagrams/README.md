@@ -23,14 +23,14 @@ Use matching stable versions of React and React DOM in the `^19.0.0` range.
 ## Declaration board
 
 A left outline lists Aggregates and Services by name. Select an
-owner to display its Actors, Agents, Models, and Contracts columns. Only one
+owner to display its Actors, Models, and Contracts columns. Only one
 owner is rendered at a time, selected by the host's owner-page route.
 
 Each logical declaration appears in a padded, white `StudioCard`, separated by
 a gap from neighboring cards within its Aggregate or Service, with
 versions sorted numerically, oldest first. Names shared by different owners
 remain separate. Cards display authored names and versions, without release
-lists, computed counts, or invented version badges for agents.
+lists or computed counts.
 
 The board fills the viewport. Each column has a fixed heading and its own
 keyboard-focusable, vertically scrolling card area. The sidebar scrolls
@@ -91,26 +91,24 @@ the browser.
 
 See the [integration guide](https://github.com/morgs32/zerospin/blob/main/docs/content/guides/system-diagrams.md).
 
-## Actor and agent filtering
+## Actor filtering
 
-Actor and Agent cards have a right-aligned **View →** link. Their version tabs
+Actor cards have a right-aligned **View →** link. Their version tabs
 start at the newest version and choose which version View uses; selecting a tab
 does not change the current filter. The card surface remains inert. Model and
 Contract tabs retain their existing initial version behavior.
 
-The URL records one owner-scoped selection: `?actor=mentor&version=1` or
-`?agent=name&version=1`. View updates the board in place and supports native link
+The URL records one owner-scoped selection, such as `?actor=mentor&version=1`. View updates the board in place and supports native link
 behavior, reloads, and browser Back/Forward. A selected card is outlined, and a
-removable label beside the owner name clears the filter. Actors and Agents stay
+removable label beside the owner name clears the filter. Actors stay
 visible; only Models and Contracts are filtered. Switching owners clears the
 selection. Unavailable or malformed selections show **Selection unavailable**
 with a clear action and empty Models/Contracts columns.
 
 Actor models come from that exact version's `exposedModels`, including its
-restricted field shapes. Agent models are that version's own declared database
-models. Contract grants resolve their exact versions from the owner catalogue.
+restricted field shapes. Contract grants, including scheduled grants, resolve their exact versions from the owner catalog.
 Selections do not infer models from SQL predicates or contract mutation models.
 The default board still includes all owner declarations. The exported
 `IDeclarationScope` and optional `IDeclarationCard.scopes` retain these per-version
 facts. Optional `DeclarationCard.view` and `DeclarationColumn.getCardView` props
-provide per-card navigation. SystemSpec's wire format is unchanged.
+provide per-card navigation.

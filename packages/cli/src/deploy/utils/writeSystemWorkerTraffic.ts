@@ -44,7 +44,7 @@ export const writeSystemWorkerTraffic = makeFn('writeSystemWorkerTraffic')(
           layout,
         );
       }
-      // A recovered promotion must retain the same Agent and owner storage as
+      // A recovered promotion must retain the same registered storage as
       // the reviewed deployment before the candidate can handle a request.
       const systemWorkerName = workspace.project.generatedConfig.name;
       for (const namespace of intent.preparation.namespaces) {

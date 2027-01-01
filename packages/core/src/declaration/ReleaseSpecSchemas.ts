@@ -107,27 +107,6 @@ type IContractVersions = Readonly<
   Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
 >;
 
-export const AgentReleaseSpecFields = {
-  name: AuthoredNameSchema,
-  agentVersion: VersionSchema,
-  ownerReleaseVersion: VersionSchema,
-  commandSchedules: Schema.Record(
-    Schema.NonEmptyString,
-    Schema.Struct({
-      contractVersion: VersionSchema,
-      modelName: Schema.NonEmptyString,
-      modelVersion: VersionSchema,
-      fields: Schema.Array(Schema.NonEmptyString),
-    }),
-  ).check(
-    Schema.makeFilter(
-      schedules =>
-        Object.keys(schedules).length > 0 ||
-        'Agent commandSchedules must not be empty',
-    ),
-  ),
-};
-
 const releaseFacts = {
   contracts: Schema.Record(
     Schema.String,
@@ -299,8 +278,7 @@ export function checkActorSpec(
       contract.version !== contractVersion ||
       isPrivateSubscriptionCommandName(commandName) ||
       contract.external ||
-      contract.continues ||
-      contract.agentResource
+      contract.continues
     ) {
       return 'Invalid Session initializer contract';
     }
@@ -340,8 +318,7 @@ export function checkActorSpec(
       contract.version !== version ||
       isPrivateSubscriptionCommandName(name) ||
       contract.external ||
-      contract.continues ||
-      contract.agentResource
+      contract.continues
     ) {
       return 'Invalid Actor contract version';
     }
@@ -534,7 +511,6 @@ export function hasVersionedSupport(
   return (
     contract !== undefined &&
     !isPrivateSubscriptionCommandName(name) &&
-    contract.agentResource === undefined &&
     contract.external === undefined
   );
 }
@@ -629,7 +605,6 @@ export function checkTrustedContractGrants(
     } else if (
       contract.external !== undefined ||
       contract.continues !== undefined ||
-      contract.agentResource !== undefined ||
       !isTrustedCommandName(name)
     ) {
       failure ??=
@@ -642,11 +617,11 @@ export function checkTrustedContractGrants(
 /** Only fresh invocation paths can dispatch declared outbound operations. */
 export function getFreshOperationContractNames(
   release: IOwnerSpec,
-  contracts: IContractVersions,
   actors: readonly IActorSpec[],
 ) {
   const grants = new Set([
     ...Object.keys(release.trustedContracts),
+    ...Object.keys(release.scheduledContracts ?? {}),
     ...Object.keys(release.external),
     ...actors.flatMap(actor => [
       ...Object.keys(actor.contracts),
@@ -657,14 +632,7 @@ export function getFreshOperationContractNames(
     ]),
   ]);
   return new Set(
-    Object.keys(release.contracts).filter(name => {
-      const version = release.contracts[name];
-      return (
-        grants.has(name) ||
-        (version !== undefined &&
-          contracts[name]?.[version]?.agentResource !== undefined)
-      );
-    }),
+    Object.keys(release.contracts).filter(name => grants.has(name)),
   );
 }
 
@@ -676,15 +644,28 @@ export function checkReleaseOperations(
   externalFamily: 'aggregate' | 'service',
 ) {
   let failure: string | undefined;
-  for (const actor of actors) {
-    mapValues(actor.scheduledContracts ?? {}, (version, name) => {
-      if (contracts[name]?.[version]?.protectedKeys?.length) {
+  for (const grants of [
+    release.scheduledContracts,
+    ...actors.map(actor => actor.scheduledContracts),
+  ]) {
+    mapValues(grants ?? {}, (version, name) => {
+      const contract = contracts[name]?.[version];
+      if (
+        release.contracts[name] !== version ||
+        !contract ||
+        contract.continues !== undefined ||
+        contract.external !== undefined ||
+        isPrivateSubscriptionCommandName(name)
+      ) {
+        failure =
+          'Scheduled grant must match its exact ordinary release contract';
+      } else if (contract.protectedKeys?.length) {
         failure = 'Scheduled payload cannot require Session bindings';
       }
     });
   }
   if (failure) return failure;
-  const fresh = getFreshOperationContractNames(release, contracts, actors);
+  const fresh = getFreshOperationContractNames(release, actors);
   const bound = new Set<string>();
   const checkContinuation = (
     reference: IContinuationReference,
@@ -760,8 +741,7 @@ export function checkReleaseOperations(
       release.contracts[commandName] !== sourceVersion ||
       source?.commandName !== commandName ||
       source.version !== sourceVersion ||
-      source.external !== undefined ||
-      source.agentResource !== undefined
+      source.external !== undefined
     ) {
       failure ??=
         'Extension source must match an exact ordinary contract in its owner release';

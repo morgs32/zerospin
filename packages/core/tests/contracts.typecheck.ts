@@ -2,8 +2,6 @@ import { makeActor } from '@zerospin/core/actor/makeActor';
 import { Unrecorded } from '@zerospin/core/actor/Unrecorded';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 /** Compile only: accepted example calls and intentional misuse never execute. */
-import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
-import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import {
   makeAggregate,
@@ -24,7 +22,6 @@ import type {
 } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import type { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import type { IInferContractCommands } from '@zerospin/core/contracts/InferCommands';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
@@ -45,7 +42,6 @@ import {
   makeQueryDbVersion,
   type ReadDescription,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
-import { modelId } from '@zerospin/core/models/modelId';
 import type { IInferCommandPayload } from '@zerospin/core/models/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import {
@@ -741,8 +737,8 @@ export function projectedContractReadExamples() {
   makeContract({
     definition: defineAggregateContract('invalidProjection'),
     version: 1,
-    // @ts-expect-error Projection fields must exist on the source model.
     payload: {},
+    // @ts-expect-error Projection fields must exist on the source model.
     models: { game: { model: game, fields: ['missing'] } },
   });
 }
@@ -928,15 +924,15 @@ export function rejectedExternalContractExamples() {
   makeContract({
     definition: defineAggregateContract('wrongService'),
     version: 1,
-    // @ts-expect-error Aggregate programs cannot record Service external operations.
     payload: {},
+    // @ts-expect-error Aggregate programs cannot record Service external operations.
     operations: { sendReceipt },
   });
   makeContract({
     definition: defineServiceContract('wrongAggregate'),
     version: 1,
-    // @ts-expect-error Service programs cannot record Aggregate external operations.
     payload: {},
+    // @ts-expect-error Service programs cannot record Aggregate external operations.
     operations: { playO },
   });
 }
@@ -961,15 +957,14 @@ export function integerVersionExamples() {
     definition: defineAggregateContract('stringRevision'),
     // @ts-expect-error Authored revisions are numbers.
     version: '1',
-    // @ts-expect-error Neither overload accepts this revision.
     payload: {},
   });
-  // @ts-expect-error Aggregate registries contain only releases and agents.
+  // @ts-expect-error Aggregate registries contain only releases and the schedule dispatcher.
   makeSystem({ name, aggregates: { game: { ...games, canonical: 1 } } });
   makeSystem({
     name,
     aggregates,
-    // @ts-expect-error Service registries contain only releases and agents.
+    // @ts-expect-error Service registries contain only releases and the schedule dispatcher.
     services: { receipts: { ...receipts, canonical: 2 } },
   });
   makeSystem({
@@ -1409,376 +1404,6 @@ export function queryInputMustMatchDecoder() {
   });
 }
 
-export function agentContractProgramExamples(useBoolean: boolean) {
-  const aggregate = defineAggregateContract('expire');
-  const service = defineServiceContract('release');
-  const resource = defineModel({ name: 'reservation', abbreviation: 'rsv' });
-  const initial = { version: 1, resource };
-  const withResult = { ...initial, result: Schema.Boolean };
-  // @ts-expect-error The default Aggregate program returns void.
-  makeContract({ definition: aggregate, ...withResult });
-  // @ts-expect-error The default Service program returns void.
-  makeContract({ definition: service, ...withResult });
-
-  const bookings = makeAggregate({
-    definition: defineAggregate({ name: 'bookings' }),
-    version: 1,
-    actors: {},
-    contracts: {
-      expire: makeContract({ definition: aggregate, ...initial }),
-    },
-  });
-  const promotion = makeService({
-    definition: defineService({ name: 'promotion' }),
-    version: 1,
-    models: {},
-    contracts: { release: makeContract({ definition: service, ...initial }) },
-  });
-  const { expire } = bookings.scheduled;
-  const { release } = promotion.scheduled;
-  upgradeContract({ from: expire, version: 2 });
-  upgradeContract({ from: release, version: 2 });
-  const changeResult = { version: 2, result: Schema.Boolean };
-  // @ts-expect-error An inherited void Aggregate program cannot return a boolean.
-  upgradeContract({ from: expire, ...changeResult });
-  // @ts-expect-error An inherited void Service program cannot return a boolean.
-  upgradeContract({ from: release, ...changeResult });
-
-  const report = makeContract({
-    definition: service,
-    ...initial,
-    result: Schema.Union([Schema.Boolean, Schema.String]),
-    program: () => Effect.succeed(false),
-  });
-  // The inherited program only returns booleans, even under the wider codec.
-  upgradeContract({ from: report, ...changeResult });
-  const ResultSchema = useBoolean ? Schema.Boolean : Schema.String;
-  // @ts-expect-error The inherited program would fail when the string codec is selected.
-  upgradeContract({ from: report, version: 2, result: ResultSchema });
-  makeContract({
-    definition: aggregate,
-    ...initial,
-    result: ResultSchema,
-    // @ts-expect-error The program must work with either selected codec.
-    program: () => Effect.succeed(false),
-  });
-  // @ts-expect-error A string result requires a replacement program.
-  upgradeContract({ from: report, version: 2, result: Schema.String });
-}
-
-export function agentContractExamples(preferAgent: boolean) {
-  const resource = defineModel({ name: 'reservation', abbreviation: 'rsv' });
-  const release = makeContract({
-    definition: defineServiceContract('release'),
-    version: 1,
-    resource,
-    models: { receipt: { model: receiptV1, fields: ['deliveryState'] } },
-    operations: { updateReceipt: receiptV1.operations.update },
-    program: ({ payload, operations }) => {
-      assert<Equals<typeof payload.resourceId, `rsv_${string}`>>();
-      assert<Equals<typeof payload.dueAt, number>>();
-      return operations.updateReceipt({
-        resourceId: 'rcp_1',
-        attributes: { deliveryState: 'sent' },
-      });
-    },
-  });
-  const wrongId = { resourceId: 'rcp_1', dueAt: 123 } as const;
-  // @ts-expect-error Service payloads only admit reservation IDs.
-  wrongId satisfies IInferCommandPayload<typeof release.payload>;
-  makeContract({
-    definition: defineServiceContract('invalid'),
-    version: 1,
-    resource,
-    // @ts-expect-error An undeclared result requires void.
-    program: () => Effect.succeed({ released: false }),
-  });
-
-  const expire = makeContract({
-    definition: defineAggregateContract('expire'),
-    version: 1,
-    resource,
-    result: Schema.Struct({ released: Schema.Boolean }),
-    program: ({ aggregateId, payload }) => {
-      assert<Equals<typeof aggregateId, string>>();
-      assert<Equals<typeof payload.resourceId, `rsv_${string}`>>();
-      return Effect.map(ReleasePolicy, released => ({ released }));
-    },
-  });
-  // @ts-expect-error Aggregate payloads only admit reservation IDs.
-  wrongId satisfies IInferCommandPayload<typeof expire.payload>;
-  const extension = { models: {}, operations: {}, program: () => Effect.void };
-  // @ts-expect-error Agent-only Aggregate contracts cannot be extended.
-  makeAggregateContractExtension(expire, extension);
-  // @ts-expect-error Agent-only Service contracts cannot be extended.
-  makeServiceContractExtension(release, extension);
-  const inventory = { version: 1, actors: {}, contracts: { expire } };
-  const bookings = defineAggregate({ name: 'bookings' });
-  // @ts-expect-error The Aggregate must supply the Agent contract's dependency.
-  makeAggregate({ definition: bookings, ...inventory });
-  const scheduledRelease = makeAggregate({
-    definition: bookings,
-    ...inventory,
-    layer: Layer.succeed(ReleasePolicy, false),
-  });
-  assert<Equals<keyof typeof scheduledRelease.contracts, never>>();
-  assert<Equals<typeof scheduledRelease.scheduled.expire, typeof expire>>();
-
-  const scheduledService = makeService({
-    definition: defineService({ name: 'inventory' }),
-    version: 1,
-    models: { receipt: receiptV1 },
-    contracts: { release },
-  });
-  const nextAggregate = upgradeAggregate({
-    branchFrom: scheduledRelease,
-    version: 2,
-  });
-  const nextService = upgradeService({
-    rebuildFrom: scheduledService,
-    version: 2,
-  });
-  assert<Equals<typeof nextAggregate.scheduled.expire, typeof expire>>();
-  assert<Equals<typeof nextService.scheduled.release, typeof release>>();
-  assert<Equals<keyof typeof nextAggregate.contracts, never>>();
-  assert<Equals<keyof typeof nextService.contracts, never>>();
-  upgradeAggregate({
-    branchFrom: scheduledRelease,
-    version: 2,
-    // @ts-expect-error A scheduled registration is not an explicit grant.
-    contracts: { expire: null },
-  });
-  upgradeService({
-    rebuildFrom: scheduledService,
-    version: 2,
-    // @ts-expect-error A scheduled registration is not an explicit grant.
-    contracts: { release: null },
-  });
-  upgradeAggregate({
-    branchFrom: scheduledRelease,
-    version: 2,
-    // @ts-expect-error Scheduled implementations use the scheduled patch.
-    contracts: { expire },
-  });
-  upgradeService({
-    rebuildFrom: scheduledService,
-    version: 2,
-    // @ts-expect-error Scheduled implementations use the scheduled patch.
-    contracts: { release },
-  });
-  const expireV2 = upgradeContract({ from: expire, version: 2 });
-  const repinned = upgradeAggregate({
-    branchFrom: scheduledRelease,
-    version: 2,
-    scheduled: { expire: expireV2 },
-  });
-  const unscheduled = upgradeService({
-    rebuildFrom: scheduledService,
-    version: 2,
-    scheduled: { release: null },
-  });
-  assert<Equals<typeof repinned.scheduled.expire, typeof expireV2>>();
-  assert<Equals<keyof typeof unscheduled.scheduled, never>>();
-
-  makeContract({
-    definition: defineAggregateContract('invalid'),
-    version: 1,
-    resource,
-    // @ts-expect-error Agent payloads are supplied by Zerospin.
-    payload: {},
-  });
-
-  const reservation = makeModel({
-    definition: resource,
-    version: 1,
-    attributes: { state: primitives.text(), endsAt: primitives.integer() },
-    indexes: [],
-  });
-  const agent = { agentName: 'timers', agentVersion: 1 } as const;
-  const service = {
-    ...agent,
-    serviceName: 'inventory',
-    serviceVersion: 1,
-  } as const;
-  const aggregate = {
-    ...agent,
-    aggregateName: 'bookings',
-    aggregateVersion: 1,
-  } as const;
-  makeServiceAgentRelease({
-    ...service,
-    commandSchedules: {
-      release: {
-        contract: release,
-        model: reservation,
-        fields: ['endsAt'],
-        dueAt: input => {
-          assert<Equals<typeof input.row.id, `rsv_${string}`>>();
-          // @ts-expect-error Only the scheduled projection is visible.
-          void input.row.state;
-          // @ts-expect-error No Agent database is exposed.
-          void input.db;
-          return input.row.endsAt;
-        },
-      },
-    },
-  });
-  makeAggregateAgentRelease({
-    ...aggregate,
-    commandSchedules: {
-      expire: {
-        contract: expire,
-        model: reservation,
-        fields: ['state'],
-        dueAt: ({ row }) => {
-          // @ts-expect-error Another schedule's fields are private.
-          void row.endsAt;
-          return row.state === 'active' ? 42 : null;
-        },
-      },
-    },
-  });
-  // @ts-expect-error An Agent must schedule at least one contract.
-  makeServiceAgentRelease({ ...service, commandSchedules: {} });
-  const schedule = {
-    model: reservation,
-    fields: [],
-    dueAt: () => null,
-  } as const;
-  makeAggregateAgentRelease({
-    ...aggregate,
-    // @ts-expect-error Schedule names must match the Agent contract.
-    commandSchedules: { typo: { ...schedule, contract: expire } },
-  });
-  makeServiceAgentRelease({
-    ...service,
-    // @ts-expect-error Service schedules cannot use an Aggregate contract.
-    commandSchedules: { expire: { ...schedule, contract: expire } },
-  });
-  makeServiceAgentRelease({
-    ...service,
-    commandSchedules: {
-      // @ts-expect-error Resource identity is fixed by the contract.
-      release: { ...schedule, contract: release, model: receiptV1 },
-    },
-  });
-  makeAggregateAgentRelease({
-    ...aggregate,
-    commandSchedules: {
-      // @ts-expect-error The model must declare the scheduled field.
-      expire: { ...schedule, contract: expire, fields: ['absent'] },
-    },
-  });
-  makeServiceAgentRelease({
-    ...service,
-    commandSchedules: {
-      // @ts-expect-error A deadline is a synchronous timestamp or null.
-      release: { ...schedule, contract: release, dueAt: async () => 1 },
-    },
-  });
-  const ordinarySchedule = makeContract({
-    definition: defineServiceContract('normal'),
-    version: 1,
-    payload: {},
-  });
-  makeServiceAgentRelease({
-    ...service,
-    // @ts-expect-error An ordinary contract is not schedulable.
-    commandSchedules: { normal: { ...schedule, contract: ordinarySchedule } },
-  });
-  const serviceScheduled = makeService({
-    definition: { name: 'inventory' },
-    version: 1,
-    models: { receipt: receiptV1 },
-    contracts: { release },
-  });
-  assert<Equals<keyof typeof serviceScheduled.contracts, never>>();
-  assert<Equals<typeof serviceScheduled.scheduled.release, typeof release>>();
-  const next = upgradeContract({
-    from: release,
-    version: 2,
-    result: Schema.Struct({ released: Schema.Boolean }),
-    program: ({ payload, operations }) => {
-      assert<Equals<typeof payload.resourceId, `rsv_${string}`>>();
-      return operations
-        .updateReceipt({
-          resourceId: 'rcp_1',
-          attributes: { deliveryState: 'sent' },
-        })
-        .pipe(Effect.as({ released: false }));
-    },
-  });
-  assert<
-    Equals<IInferContractCommands<typeof next>['contractVersion'], 1 | 2>
-  >();
-  const upgraded = upgradeContract({ from: expire, version: 2 });
-  assert<Equals<typeof upgraded.agentResource, typeof resource>>();
-  assert<
-    Equals<
-      Extract<
-        Effect.Error<ReturnType<typeof upgraded.evaluate>>,
-        typeof DownAdapterRefused
-      >,
-      never
-    >
-  >();
-  upgradeContract({
-    from: release,
-    version: 2,
-    // @ts-expect-error Omitted results remain void on upgrade.
-    program: () => Effect.succeed({ released: false }),
-  });
-  // @ts-expect-error An Agent-only Aggregate cannot become ordinary.
-  upgradeContract({ from: expire, version: 2, payload: {} });
-  // @ts-expect-error An Agent-only Service cannot become ordinary.
-  upgradeContract({ from: release, version: 2, payload: {} });
-  const ordinary = makeContract({
-    definition: defineServiceContract('send'),
-    version: 1,
-    payload: {},
-  });
-  const ordinaryOrScheduled = preferAgent ? release : ordinary;
-  upgradeService({
-    rebuildFrom: scheduledService,
-    version: 2,
-    // @ts-expect-error A trusted patch cannot include an Agent-only alternative.
-    contracts: { send: ordinaryOrScheduled },
-  });
-  upgradeService({
-    rebuildFrom: scheduledService,
-    version: 2,
-    // @ts-expect-error An ordinary command cannot be registered for scheduling.
-    scheduled: { send: ordinary },
-  });
-  // @ts-expect-error Ordinary Service commands cannot become Agent-only.
-  upgradeContract({ from: ordinary, version: 2, resource });
-  const publish = makeContract({
-    definition: defineAggregateContract('publish'),
-    version: 1,
-    payload: {},
-  });
-  // @ts-expect-error Ordinary Aggregate commands cannot become Agent-only.
-  upgradeContract({ from: publish, version: 2, resource });
-  upgradeContract({
-    from: release,
-    version: 2,
-    // @ts-expect-error The resource is inherited for the entire lineage.
-    resource: defineModel({ name: 'receipt', abbreviation: 'rcp' }),
-  });
-  upgradeContract({
-    from: release,
-    version: 2,
-    // @ts-expect-error The framework supplies both adapters.
-    up: () => Effect.void,
-  });
-  upgradeContract({
-    from: expire,
-    version: 2,
-    // @ts-expect-error Down adaptation cannot refuse.
-    down: () => Effect.void,
-  });
-}
-
 export function sharedProgramsMustRecord() {
   const operations = { updateReceipt: receiptV1.operations.update };
   const props = { version: 1, payload: {}, operations };
@@ -2008,28 +1633,68 @@ export function inheritedCallbackSignatures() {
   // @ts-expect-error The program still requires update.
   upgradeContract({ from: service, version: 2, operations: { update: null } });
 
-  const agent = makeContract({
+  const owner = makeContract({
     definition: defineAggregateContract('archive'),
     version: 1,
-    resource: defineModel({ name: 'reservation', abbreviation: 'rsv' }),
+    payload: {},
     models: { receipt: { model: receiptV1, fields: ['deliveryState'] } },
     guard: ({ db }) => Effect.asVoid(db.findMany(receiptV1)),
-    program: ({ db }) => Effect.asVoid(db.findMany(receiptV1)),
+    operations: writes,
+    program: ({ db, operations }) =>
+      db.findMany(receiptV1).pipe(
+        Effect.andThen(
+          operations.update({
+            resourceId: 'rcp_one',
+            attributes: { deliveryState: 'failed' },
+          }),
+        ),
+      ),
   });
-  upgradeContract({ from: agent, version: 2 });
-  // @ts-expect-error The original Agent guard and program need the receipt projection.
-  upgradeContract({ from: agent, version: 2, models: { receipt: null } });
+  const upgradedOwner = upgradeContract({ from: owner, version: 2 });
+  assert<
+    Equals<
+      NonNullable<
+        (typeof upgradedOwner)['__callbackTypes']
+      >['hasSharedProgram'],
+      true
+    >
+  >();
+  const scheduledOwner = makeAggregate({
+    definition: defineAggregate({ name: 'receipt-expiry' }),
+    version: 2,
+    models: { receipt: receiptV1 },
+    actors: {},
+    scheduledContracts: { archive: upgradedOwner },
+    onEvaluatedCommand: () => Effect.void,
+  });
+  assert<
+    Equals<
+      typeof scheduledOwner.scheduledContracts.archive,
+      typeof upgradedOwner
+    >
+  >();
+  // @ts-expect-error The original owner guard and program need the receipt projection.
+  upgradeContract({ from: owner, version: 2, models: { receipt: null } });
   const removedRead = {
-    from: agent,
+    from: owner,
     version: 2,
     models: { receipt: null },
   } as const;
+  const replacementProgram = ({
+    operations,
+  }: {
+    operations: IRecordingOperations<typeof writes>;
+  }) =>
+    operations.update({
+      resourceId: 'rcp_one',
+      attributes: { deliveryState: 'failed' },
+    });
   // @ts-expect-error Replacing only the program leaves the original guard incompatible.
-  upgradeContract({ ...removedRead, program: () => Effect.void });
+  upgradeContract({ ...removedRead, program: replacementProgram });
   upgradeContract({
     ...removedRead,
     guard: () => Effect.void,
-    program: () => Effect.void,
+    program: replacementProgram,
   });
 }
 

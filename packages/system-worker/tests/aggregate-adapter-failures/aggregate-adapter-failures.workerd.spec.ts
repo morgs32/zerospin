@@ -1048,56 +1048,6 @@ testPinnedOwners(
   30_000,
 );
 
-testPinnedOwners(
-  'replays an Agent command on a pinned owner with no Agent declaration',
-  async () => {
-    const owners = await pinnedCheckout();
-    const { chain, key } = owners;
-    const original = owners.olderSystem.aggregates.checkout;
-    expect(Object.keys(original.releases)).toEqual(['1']);
-    expect(
-      original.releases[1].scheduled.reviewScheduledPayment.next,
-    ).toBeUndefined();
-    expect(original).not.toHaveProperty('agents');
-    const agentName = 'payment-reviewer';
-    const agentVersion = 1;
-    expect(
-      (await chain.activateAgentVersion({ agentName, agentVersion })).result
-        ._tag,
-    ).toBe('Success');
-    const command = {
-      agentName,
-      agentVersion,
-      ...checkout,
-      commandName: 'reviewScheduledPayment',
-      contractVersion: 2,
-      payload: '{"resourceId":"pay_review","dueAt":120}',
-    } as const;
-    const admitted = await chain.admitFromAggregateAgentNode({
-      source: { ...key, agentName },
-      pushIndex: 1,
-      command,
-    });
-    expect(admitted.result._tag).toBe('Success');
-    expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
-    for (const history of [owners.newerHistory, owners.olderHistory]) {
-      await expect
-        .poll(() => readHistory(history, 1), recovery)
-        .toMatchObject({
-          ...command,
-          origin: 'scheduled',
-          id: expect.stringMatching(/^cmd_checkout_[0-9a-f]{8}-[0-9a-f]{4}-7/),
-          pushIndex: 1,
-          outcome: success,
-        });
-    }
-    expect(await owners.readChain(2)).toBeNull();
-    expect(await providerCalls()).toEqual([]);
-    expect(await owners.readDestination(1)).toBeNull();
-  },
-  30_000,
-);
-
 testGameReplay(
   'replays saved Game positions through the newer writer without changing history or producing more external work',
   async () => {
@@ -1804,7 +1754,10 @@ const sameSlot = JSON.stringify({ reservationId: 'rsv_b', expiresAt: 7 });
 
 testAccountV2.each([
   ['missing authorization decision', {}],
-  ['contradictory agent provenance', { agentName: 'scheduler' }],
+  [
+    'contradictory scheduled provenance',
+    { schedule: { key: 'scheduler', sourceIndex: 1 } },
+  ],
   ['command ID', { id: 'cmd_other' }],
   ['position', { aggregateIndex: 2 }],
   ['name', { aggregateName: 'another' }],
@@ -1863,7 +1816,7 @@ testAccountV2.each([
       failure: {
         code:
           field === 'missing authorization decision' ||
-          field === 'contradictory agent provenance'
+          field === 'contradictory scheduled provenance'
             ? 'aggregate-evaluated-command-invalid'
             : 'aggregate-command-identity-mismatch',
       },

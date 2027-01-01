@@ -1,11 +1,8 @@
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
-import { retiredAgentSubscriptions } from '../agentSubscriptions/agentSubscriptions.js';
-
 export const aggregateVersionChainDbConfig = makeDbConfig({
   tables: {
-    retiredAgentSubscriptions,
     branchPoint: makeTable({
       name: 'branchPoint',
       shape: {
@@ -62,21 +59,6 @@ export const aggregateVersionChainDbConfig = makeDbConfig({
         {
           name: 'actor_version_chain_fanout_subscriber_identity',
           columns: ['actorName', 'identityKey'],
-          unique: true,
-        },
-      ],
-    }),
-    agentVersionChainFanoutSubscribers: makeTable({
-      name: 'agentVersionChainFanoutSubscribers',
-      shape: {
-        agentName: primitives.text(),
-        agentVersion: primitives.integer(),
-        acknowledgedAggregateIndex: primitives.integer(),
-      },
-      indexes: [
-        {
-          name: 'agent_version_chain_fanout_subscriber_identity',
-          columns: ['agentName', 'agentVersion'],
           unique: true,
         },
       ],

@@ -2,10 +2,12 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
+import { getServiceVersionRepo } from '@zerospin/system-worker/ServiceVersionRepo/getServiceVersionRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 import { beforeEach, expect, it } from 'vitest';
 
 import { marketplaceV1 } from './marketplaceV1.ts';
@@ -25,6 +27,59 @@ beforeEach(async () => {
     ),
   );
   await Effect.runPromise(readRpcEnvelope(await catalog.initialize()));
+});
+
+it('commits and cancels the Marketplace expiry occurrence with the hold', async () => {
+  const systemId = getInstanceSystemId();
+  const api = getNativeSystemApi(systemId);
+  const repo = await Effect.runPromise(
+    getServiceVersionRepo({ key: { ...release, systemId } }),
+  );
+  const payload = {
+    userId: 'user_cancel',
+    cartId: 'crt_cancel',
+    reservationId: 'prv_cancel',
+    promotion: 'half-off',
+  } as const;
+  const reserved = await Effect.runPromise(
+    api.executeServiceCommand(marketplaceV1, {
+      contractName: 'reservePromotion',
+      payload,
+    }),
+  );
+  if (reserved._tag !== 'Success') {
+    expect.fail('Expected a Marketplace reservation');
+  }
+  const hold = Schema.decodeUnknownSync(
+    Schema.Struct({
+      status: Schema.Literal('reserved'),
+      expiresAt: Schema.Int,
+    }),
+  )(reserved.success);
+  const timers = async () =>
+    (
+      await Effect.runPromise(
+        readRpcEnvelope(
+          await repo.getRepoTableRows({ tableName: 'commandSchedules' }),
+        ),
+      )
+    ).rows;
+  expect(await timers()).toMatchObject([
+    {
+      key: 'expiry/prv_cancel',
+      sourceIndex: 1,
+      dueAt: hold.expiresAt,
+    },
+  ]);
+  expect(
+    await Effect.runPromise(
+      api.executeServiceCommand(marketplaceV1, {
+        contractName: 'releasePromotion',
+        payload,
+      }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  expect(await timers()).toEqual([]);
 });
 
 it.each([

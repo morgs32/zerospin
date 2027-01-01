@@ -29,15 +29,15 @@ Substitute provider services with Effect Layers; never call live providers.
 Keep setup local and concise, with one representative success and rejection
 where those outcomes exist.
 
-The harness accepts complete Actor, Agent and System commands through `push`.
+The harness accepts complete Actor and trusted System commands through `push`.
 Session commands carry verified facts and the Node, Session and push position.
 Check the exact grant, Actor guard and selected reads. Exercise a change in
 authorization between admission and execution. Shared callbacks receive the
-complete payload without claims or delivery metadata. The Agent’s `commandSchedules` grant Agent-only contracts.
-To test scheduling, push the owner command, advance `TestClock` past the deadline,
-call `harness.flush()` and query the committed row. To test a delayed delivery,
-push the Agent command with its original `{ resourceId, dueAt }` after changing
-eligibility. Check that only the intended work occurred. The Layer
+complete payload without claims or delivery metadata. A release hook grants
+scheduled invocation through `scheduledContracts`. Push the initiating owner
+command, advance `TestClock`, call `harness.flush()` and query the committed row.
+Check a deadline boundary, cancellation and the final domain guard where they
+matter. The Layer
 factory’s `getServiceApi(release)` exposes explicitly granted trusted commands
 that yield an `ICommandOutcome`. Assert `outcome._tag`, the corresponding
 `outcome.success` or `outcome.failure`, and `outcome.finalizedAt` when the

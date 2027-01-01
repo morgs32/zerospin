@@ -2,20 +2,15 @@ import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import {
-  OwnerReleaseSchema,
-  type IOwnerRelease,
-} from '@zerospin/core/system/ownerReleaseDeployment';
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
-import type { ILoadedAgentRelease } from './loadReleaseSources.js';
-
 export interface ICloudBundle {
   bundleVersion: 3;
   systemSpec: ISystemSpec;
-  modules: readonly ((IOwnerRelease | ILoadedAgentRelease['release']) & {
+  modules: readonly (IOwnerRelease & {
     javascript: string;
   })[];
 }
@@ -52,82 +47,15 @@ const readDeployment = Schema.decodeUnknownOption(
   ]),
 );
 
-const agent = { agentName: Schema.String, agentVersion: Schema.Number };
-const readInstallation = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Union([
-      Schema.Struct({
-        ...OwnerReleaseSchema.members[0].fields,
-        ...agent,
-        aggregateId: Schema.NonEmptyString,
-      }),
-      Schema.Struct({ ...OwnerReleaseSchema.members[1].fields, ...agent }),
-    ]),
-  ),
-  { onExcessProperty: 'error' },
-);
-
-/** SystemRepo appends an untrusted failure message after each installation identity. */
-function failedAgentInstallations(
-  detail: string,
-  spec: ISystemSpec,
-  secretKey: string,
-) {
-  const failures = new Set<string>();
-  for (const line of detail.split('\n')) {
-    const end = line.indexOf('}: ');
-    if (end < 0) continue;
-    const decoded = readInstallation(line.slice(0, end + 1));
-    if (Option.isNone(decoded)) continue;
-    const installation = decoded.value;
-    const { agentName, agentVersion } = installation;
-    const message = `Could not install Agent ${agentName}@${agentVersion} on`;
-    if ('aggregateName' in installation) {
-      const { aggregateName, aggregateVersion, aggregateId } = installation;
-      const selected = spec.aggregateAgents[aggregateName]?.[agentName];
-      if (
-        selected?.agentVersion !== agentVersion ||
-        selected.aggregateVersion !== aggregateVersion
-      ) {
-        continue;
-      }
-      const showId =
-        /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(aggregateId) &&
-        !/sk_|pk_|bearer/i.test(aggregateId) &&
-        !aggregateId.includes(secretKey);
-      failures.add(
-        `${message} Aggregate ${aggregateName}@${aggregateVersion}${showId ? ' (' + aggregateId + ')' : ''}.`,
-      );
-    } else {
-      const { serviceName, serviceVersion } = installation;
-      const selected = spec.serviceAgents[serviceName]?.[agentName];
-      if (
-        selected?.agentVersion !== agentVersion ||
-        selected.serviceVersion !== serviceVersion
-      ) {
-        continue;
-      }
-      failures.add(`${message} Service ${serviceName}@${serviceVersion}.`);
-    }
-  }
-  return Array.from(failures).join('\n');
-}
-
-/** Only print Cloud's known diagnostics. Provider and Agent error text can contain credentials. */
-function deploymentFailure(
-  detail: string,
-  spec: ISystemSpec,
-  secretKey: string,
-) {
+/** Unknown provider diagnostics may contain credentials. */
+function deploymentFailure(detail: string, secretKey: string) {
   const allowed = [
     /^Cannot register Aggregate [a-z0-9-]+\. This System instance reserved that name for a Service\.$/,
     /^Cannot register Service [a-z0-9-]+\. This System instance reserved that name for an Aggregate\.$/,
-    /^Cannot select [a-z0-9-]+\/[a-z0-9-]+@[1-9]\d*\. Selecting a new Agent installation requires a version above [1-9]\d*\.$/,
     /^The submitted executables differ from the accepted pins for this SystemSpec\.$/,
     /^Cannot initialize (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\. Historical command adaptation failed\.$/,
     /^Cannot change accepted release (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\. Bump its version\.$/,
-    /^Cannot (?:replace|remove) Agent [a-z0-9-]+ on (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\.$/,
-    /^The provider rejected (?:Agent [a-z0-9-]+@[1-9]\d* on )?(?:Aggregate|Service) [a-z0-9-]+@[1-9]\d* \(HTTP (?:400|401|403|413|422)\)\.$/,
+    /^The provider rejected (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d* \(HTTP (?:400|401|403|413|422)\)\.$/,
     /^Cloudflare rejected the Instance Worker upload \(HTTP (?:400|401|403|413|422)\)\.$/,
     /^Installed Instance Worker requires a runtime upgrade\.$/,
   ];
@@ -137,7 +65,7 @@ function deploymentFailure(
   ) {
     return detail;
   }
-  return failedAgentInstallations(detail, spec, secretKey);
+  return undefined;
 }
 
 async function rejectSubmission(
@@ -166,7 +94,7 @@ async function rejectSubmission(
       throw new Error('Upgrade the Zerospin CLI and redeploy.');
     }
   }
-  const reason = deploymentFailure(detail, bundle.systemSpec, secretKey);
+  const reason = deploymentFailure(detail, secretKey);
   throw new Error(
     reason || `Cloud bundle submission failed with HTTP ${status}.`,
   );
@@ -275,11 +203,7 @@ export async function sendCloudBundle(
           `${attempt} was superseded. A newer deployment is serving.`,
         );
       }
-      const reason = deploymentFailure(
-        result.reason,
-        bundle.systemSpec,
-        secretKey,
-      );
+      const reason = deploymentFailure(result.reason, secretKey);
       throw new Error(
         `${attempt} failed. ${reason || 'Cloud could not activate this deployment.'}`,
       );

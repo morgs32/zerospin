@@ -1,6 +1,5 @@
 import * as Layer from 'effect/Layer';
 
-import { getAggregateAgentRepo } from '../AggregateAgentRepo/getAggregateAgentRepo.js';
 import { AggregateChain } from '../AggregateChain/AggregateChain.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import {
@@ -11,19 +10,16 @@ import {
   getServiceVersionArchive,
   getServiceVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
-import { getServiceAgentRepo } from '../ServiceAgentRepo/getServiceAgentRepo.js';
 import { ServiceChain } from '../ServiceChain/ServiceChain.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { SystemRepo } from '../SystemRepo/SystemRepo.js';
 
 import { AggregateActorVersionRepos } from './AggregateActorVersionRepos.js';
-import { AggregateAgentRepos } from './AggregateAgentRepos.js';
 import { AggregateChains } from './AggregateChains.js';
 import { AggregateVersionArchives } from './AggregateVersionArchives.js';
 import { AggregateVersionChains } from './AggregateVersionChains.js';
 import { AggregateVersionRepos } from './AggregateVersionRepos.js';
 import { ServiceActorVersionRepos } from './ServiceActorVersionRepos.js';
-import { ServiceAgentRepos } from './ServiceAgentRepos.js';
 import { ServiceChains } from './ServiceChains.js';
 import { ServiceVersionArchives } from './ServiceVersionArchives.js';
 import { ServiceVersionChains } from './ServiceVersionChains.js';
@@ -33,12 +29,6 @@ import { WorkerTelemetryLive } from './WorkerTelemetryLive.js';
 
 /** Bind real Repo acquisition and the executing Worker's authored System. */
 export const RepoServicesLive = Layer.mergeAll(
-  Layer.succeed(AggregateAgentRepos, {
-    getRepo: getAggregateAgentRepo,
-  }),
-  Layer.succeed(ServiceAgentRepos, {
-    getRepo: getServiceAgentRepo,
-  }),
   Layer.succeed(AggregateVersionArchives, {
     getRepo: props => getAggregateVersionArchive(props),
   }),

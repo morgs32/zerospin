@@ -1,12 +1,8 @@
-import { makeDevelopmentAgentWorker } from '@zerospin/agent-worker/AgentWorker';
-
 import { configureAuthoredWorker } from '../../src/workerConfiguration/workerConfiguration.ts';
 
 import config from './system.ts';
 
 configureAuthoredWorker(config);
-export const { AggregateAgentRepo, ServiceAgentRepo } =
-  makeDevelopmentAgentWorker(config);
 export {
   AggregateVersionRepo,
   ServiceVersionRepo,

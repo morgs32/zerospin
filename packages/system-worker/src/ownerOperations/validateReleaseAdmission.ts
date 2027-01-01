@@ -8,8 +8,6 @@ import {
   AggregateNodePushSchema,
   DirectAggregateCommandSchema,
   DirectServiceCommandSchema,
-  EncodedAgentAggregateCommandSchema,
-  EncodedAgentServiceCommandSchema,
   RecordedAggregateAdmissionSchema,
   RecordedServiceAdmissionSchema,
   ScheduledAggregateAdmissionSchema,
@@ -37,16 +35,12 @@ import * as Schema from 'effect/Schema';
 import { checkAdmission } from '../checkAdmission.js';
 import {
   findExecutableOwnerSpec,
-  getAcceptedAgentSpec,
   getCurrentAcceptedSystemSpec,
 } from '../getSystemSpec/getSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
-import {
-  matchesAgentInvocation,
-  resolveAdmissionGrant,
-} from './admissionGrant.js';
+import { resolveAdmissionGrant } from './admissionGrant.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
@@ -56,9 +50,6 @@ export const AggregateAdmissionInputSchema = Schema.Union([
   AggregateInitializationInputSchema,
   RecordedAggregateAdmissionSchema,
   ScheduledAggregateAdmissionSchema,
-  EncodedAgentAggregateCommandSchema.mapFields(
-    ({ id: _id, ...fields }) => fields,
-  ),
   Schema.Struct({
     ...AggregateNodePushSchema.fields,
     origin: Schema.Literal('session'),
@@ -69,9 +60,6 @@ export const ServiceAdmissionInputSchema = Schema.Union([
   ServiceInitializationInputSchema,
   RecordedServiceAdmissionSchema,
   ScheduledServiceAdmissionSchema,
-  EncodedAgentServiceCommandSchema.mapFields(
-    ({ id: _id, ...fields }) => fields,
-  ),
   Schema.Struct({
     ...ServiceNodePushSchema.fields,
     origin: Schema.Literal('session'),
@@ -156,9 +144,6 @@ export const validateNativeAggregateAdmission = Effect.fn(
   if (release && isPrivateSubscriptionCommandName(command.commandName)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
-  if (!matchesAgentInvocation(command, contract.agentResource)) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
   if (
     (command.origin === 'direct' || command.origin === 'operation') &&
     release?.contracts[command.commandName] !== contract
@@ -207,9 +192,6 @@ export const validateNativeServiceAdmission = Effect.fn(
   }
   const contract = release && executionContracts(release)[command.commandName];
   if (contract?.continues !== undefined) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
-  if (!matchesAgentInvocation(command, contract?.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   // Selection commands can only originate from a verified subscription.
@@ -263,13 +245,6 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     let registered: ISystemSpec;
     if (command.origin === 'scheduled' && 'schedule' in command) {
       registered = yield* getCurrentAcceptedSystemSpec();
-    } else if (command.origin === 'scheduled' && 'agentName' in command) {
-      // The Chain rechecks this Agent's active producer inside the append transaction.
-      registered = yield* getAcceptedAgentSpec({
-        ...release,
-        agentName: command.agentName,
-        agentVersion: command.agentVersion,
-      });
     } else if (hostedApplication) {
       registered = yield* executable;
     } else {

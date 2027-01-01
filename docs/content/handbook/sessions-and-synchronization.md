@@ -333,8 +333,7 @@ paused counter from 7, each shows 8. After the first command commits, its tab
 still shows 8 and the other tab replays its increment to show 9. Both show 9
 after the second commit.
 
-Backend [AgentRepos](/handbook/checkpointed-agent-initialization) calculate
-deadlines from committed owner changes. A predicted deletion in a browser
+Backend [evaluation hooks](/handbook/actors-and-authorization#schedule-a-command-from-an-evaluation) calculate deadlines from committed owner changes. A predicted deletion in a browser
 cannot suppress a reminder that the owner still needs to send.
 
 During [connected recovery](/handbook/failures-and-recovery#connected-session-recovery),

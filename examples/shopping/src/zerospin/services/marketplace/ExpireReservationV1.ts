@@ -9,7 +9,10 @@ import { reservationExpiry } from './promotionPolicy';
 export const expireReservationV1 = sdk.makeContract({
   definition: sdk.defineServiceContract('expireReservation'),
   version: 1,
-  resource: promotionReservation,
+  payload: {
+    resourceId: sdk.modelId({ model: promotionReservation }),
+    dueAt: sdk.primitives.integer(),
+  },
   failures: {
     notReleasable: sdk.ContractError.schema({
       code: 'promotion-reservation-not-releasable',

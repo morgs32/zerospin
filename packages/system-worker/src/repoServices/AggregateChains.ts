@@ -15,7 +15,6 @@ export class AggregateChains extends Context.Service<
         AggregateChain,
         | 'admitFromAggregateChain'
         | 'admitFromServiceChain'
-        | 'admitFromAggregateAgentNode'
         | 'admitExternalContinuation'
         | 'admitDirectCommand'
         | 'admitInitializationCommand'

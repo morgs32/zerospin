@@ -1,7 +1,5 @@
 import * as Schema from 'effect/Schema';
 
-import { AggregateAgentReleaseSchema } from '../../../../agent/AggregateAgentReleaseSchema.ts';
-import { ServiceAgentReleaseSchema } from '../../../../agent/ServiceAgentReleaseSchema.ts';
 import { AggregateReleaseSchema } from '../../../../aggregate/AggregateReleaseSchema.ts';
 import {
   AuthoredNameSchema,
@@ -19,18 +17,12 @@ export const SystemSchema = Schema.Struct({
         Schema.isMinProperties(1),
       ),
       scheduleDispatcher: Schema.optionalKey(VersionSchema),
-      agents: Schema.optionalKey(
-        makeAuthoredNameRegistry(AggregateAgentReleaseSchema),
-      ),
     }),
   ),
   services: makeAuthoredNameRegistry(
     Schema.Struct({
       releases: Schema.Record(Schema.String, ServiceReleaseSchema),
       scheduleDispatcher: Schema.optionalKey(VersionSchema),
-      agents: Schema.optionalKey(
-        makeAuthoredNameRegistry(ServiceAgentReleaseSchema),
-      ),
     }),
   ),
 });

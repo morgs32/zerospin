@@ -1,9 +1,5 @@
 import { isEqual, mapValues } from 'es-toolkit';
 
-import type {
-  IAggregateAgentRelease,
-  IServiceAgentRelease,
-} from '../../agent/types.ts';
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import { isContractFinalized } from '../../contracts/make/constructContractRelease.ts';
 import { getOperationLeaves } from '../../contracts/operationSchema.ts';
@@ -12,7 +8,6 @@ import { releaseContractDefinitions } from '../../declaration/executionContracts
 import { makeActorSpec } from '../../declaration/makeActorSpec.ts';
 import { makeContractSpec } from '../../declaration/makeContractSpec.ts';
 import {
-  makeAgentReleaseSpec,
   makeAggregateSpec,
   makeServiceSpec,
 } from '../../declaration/makeReleaseSpecs.ts';
@@ -114,12 +109,8 @@ export function projectModelAndContractVersions(
   };
 }
 
-function compileOwnerFacts<
-  AGENT extends IAggregateAgentRelease | IServiceAgentRelease,
->(
+function compileOwnerFacts(
   releases: Readonly<Record<number, IAnyAggregateRelease | IAnyServiceRelease>>,
-  agents: Readonly<Record<string, AGENT>> | undefined,
-  ownerVersion: (agent: AGENT) => number,
 ) {
   const actorVersions: Record<
     string,
@@ -144,57 +135,27 @@ function compileOwnerFacts<
       collectContracts(releases),
     ),
     actorVersions: projectVersionRegistry(actorVersions),
-    agentVersions: projectSortedRecord(agents ?? {}, agent => ({
-      [agent.agentVersion]: makeAgentReleaseSpec(agent, ownerVersion(agent)),
-    })),
   };
-}
-
-/** Only owners with an installation participate in Agent deployment. */
-function projectAgentInstallations<AGENT, INSTALLATION>(
-  owners: Readonly<
-    Record<string, { agents?: Readonly<Record<string, AGENT>> }>
-  >,
-  project: (agent: AGENT) => INSTALLATION,
-) {
-  const installations: Record<
-    string,
-    Record<string, INSTALLATION>
-  > = Object.create(null);
-  mapValues(owners, ({ agents }, name) => {
-    if (agents && Object.keys(agents).length > 0) {
-      installations[name] = projectSortedRecord(agents, project);
-    }
-  });
-  return projectSortedRecord(installations, nodes => nodes);
 }
 
 export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
   const { system } = props;
   const body = {
     systemName: system.name,
-    aggregateAgents: projectAgentInstallations(system.aggregates, agent => ({
-      agentVersion: agent.agentVersion,
-      aggregateVersion: agent.aggregateVersion,
-    })),
-    serviceAgents: projectAgentInstallations(system.services, agent => ({
-      agentVersion: agent.agentVersion,
-      serviceVersion: agent.serviceVersion,
-    })),
     aggregates: projectSortedRecord(
       system.aggregates,
-      ({ releases, agents, scheduleDispatcher }) => ({
+      ({ releases, scheduleDispatcher }) => ({
         ...(scheduleDispatcher === undefined ? {} : { scheduleDispatcher }),
         releases: projectSortedRecord(releases, makeAggregateSpec),
-        ...compileOwnerFacts(releases, agents, agent => agent.aggregateVersion),
+        ...compileOwnerFacts(releases),
       }),
     ),
     services: projectSortedRecord(
       system.services,
-      ({ releases, agents, scheduleDispatcher }) => ({
+      ({ releases, scheduleDispatcher }) => ({
         ...(scheduleDispatcher === undefined ? {} : { scheduleDispatcher }),
         releases: projectSortedRecord(releases, makeServiceSpec),
-        ...compileOwnerFacts(releases, agents, agent => agent.serviceVersion),
+        ...compileOwnerFacts(releases),
       }),
     ),
   };

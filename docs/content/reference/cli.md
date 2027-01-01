@@ -86,7 +86,7 @@ from the repository and inspects its System before installation. The package
 contains executable code; choose a repository you trust.
 
 The first iPhone host supports one Aggregate definition and its ordinary
-System-granted commands. Services, Actors, Agents, external requests and emitted
+System-granted commands. Services, Actors, scheduled commands, external requests and emitted
 commands are not supported. Application Effect services are not supplied; their
 requirements cannot always be detected before a command executes. See the
 [list System example](https://github.com/morgs32/zerospin-list-example) and
@@ -97,7 +97,7 @@ App Store approval of downloaded System logic has not been established.
 
 Use Node.js 24 or newer for local backend development.
 `dev` builds the project’s `SystemWorker`, registered Aggregate and Service
-release Workers, and `AgentWorker` from the checkout. Restart to pick up
+release Workers from the checkout. Restart to pick up
 edited declarations or application Wrangler configuration.
 
 To restart and keep your data, run `zerospin dev` again with the same state
@@ -215,28 +215,18 @@ environment intentionally.
 For [Cloud deployments](/guides/develop-and-deploy#deploy-to-a-cloud-instance),
 use the secret issued for your Instance. The CLI waits for readiness and
 prints the serving deployment ID. To change an accepted owner build, add
-a new release. Cloud supports adding Agents and rejects replacement or removal.
+a new release.
 
 For self-hosted Cloudflare deployments, the CLI loads the authored config and deploys a private Worker for each newly registered Aggregate or Service release. It stages a version of the stable Worker with the new service bindings and carries forward earlier release bindings from the serving version. It verifies the promoted candidate’s namespace identities and calls each new release Worker through its own binding before accepting the SystemSpec. The probe verifies the System, owner release, and deployed Worker version.
 
 On a fresh installation the CLI first creates the stable Worker and Chain
 namespaces with ingress closed. After promotion it checks the executing
-SystemRepo version, finishes AgentWorker activation, initializes the System,
+SystemRepo version, initializes the System,
 and opens ingress. If a binding check fails during staging, the incumbent
 continues to serve with its existing ingress settings.
 
-Accepted `zerospin dev` startup/reloads and `zerospin deploy` initialization
-initialize selected Agents and explicitly retry persisted initialization failures.
-If a schedule’s `dueAt` throws during initialization, the failed installation
-stays paused. Correct the cause and reload dev or deploy again. Retry uses
-a fresh snapshot to calculate deadlines. Ordinary alarms leave initialization
-failures paused.
-
-In development and self-hosting, replace its entry in the Aggregate or Service's
-`agents` map with a higher Agent version. Remove the entry to retire the Agent.
-Redeploying the same selected release and owner binding preserves pending
-deliveries and consumed occurrences. Replacing or removing the installation
-permanently abandons its outstanding command deliveries. Commands already
-admitted by the owner Chain remain in its history.
+System initialization rearms pending work on the designated releases. See
+[dispatcher handoff](/handbook/actors-and-authorization#schedule-a-command-from-an-evaluation)
+for the rules before and after Chain admission.
 
 Keep browser/session code and backend declarations coherent across deployment. For more detail, follow [versioning](/handbook/versioning-and-deployment) and [the deployment guide](/guides/develop-and-deploy).

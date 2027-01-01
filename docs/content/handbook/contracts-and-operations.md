@@ -79,27 +79,9 @@ An ordinary command or its server-only extension can declare an operation
 that names a private continuation. Only the declaring operation can issue
 its continuation when the recorded work settles.
 
-## Agent-only contracts
+## Scheduled command grants
 
-Pass the unversioned model identity to the
-[Agent contract factory](/reference/sdk#contract-authoring) as `resource`.
-When creating the owner release, register the resulting command in the
-`contracts` input. `makeAggregate` and `makeService` put the implementation
-in `release.scheduled` based on its resource binding. Later releases inherit that
-registration and can change it through the [`scheduled` patch](/reference/sdk#owner-and-actor-authoring).
-The resource's abbreviation types `payload.resourceId`. The other payload field,
-`dueAt`, records the original scheduled time even if execution runs late.
-Only an Agent with a [matching schedule](/reference/sdk#agent-command-schedules)
-can submit a fresh command.
-The owner declares its own reads, operations and dependencies. For example,
-the owner can recheck whether a reservation has already been purchased and
-return `{ released: false }` under its result codec or report a declared failure.
-
-The portable contract carries the resource name and abbreviation in
-`agentResource`. Changing either, or switching between ordinary and Agent-only
-invocation, requires a new command name. Agent-only upgrades preserve both
-payload fields in either direction. Every release evaluates its own program
-when replaying an admitted command.
+Declare a normal contract with its own payload and domain rules. An Aggregate, Service or Actor hook grants it by exact version in `scheduledContracts`. The owner issues the command when its designated release offers a due occurrence. See [scheduling from an evaluation](/handbook/actors-and-authorization#schedule-a-command-from-an-evaluation).
 
 ## Version identity and historical decoding
 

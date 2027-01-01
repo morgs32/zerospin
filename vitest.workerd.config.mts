@@ -3,10 +3,6 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
-import type {
-  AggregateAgentRepo,
-  ServiceAgentRepo,
-} from '@zerospin/agent-worker/AgentRepos';
 import {
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
@@ -29,7 +25,6 @@ import {
   makeOwnerReleaseEntrypoint,
   readPredecessorRelease,
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
-import { makeDevelopmentAgentEntrypoint } from './packages/cli/src/dev/makeDevelopmentAgentEntrypoint.ts';
 import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { makeClerkTestSessions } from './packages/system-worker/tests/team-chatroom-http/clerkTestSessions.ts';
@@ -38,8 +33,6 @@ declare global {
   namespace Cloudflare {
     // Test bindings expose the concrete classes in their owning Worker.
     interface Env {
-      AGGREGATE_AGENT_REPO: DurableObjectNamespace<AggregateAgentRepo>;
-      SERVICE_AGENT_REPO: DurableObjectNamespace<ServiceAgentRepo>;
       AGGREGATE_VERSION_REPO: DurableObjectNamespace<IAggregateVersionRepoInstance>;
       SERVICE_VERSION_REPO: DurableObjectNamespace<
         Omit<IServiceVersionRepoInstance, 'executeCommandSubscriber'>
@@ -54,7 +47,6 @@ const specPaths = globSync(
 ).toSorted();
 
 const systemWorker = './packages/system-worker/src/SystemWorker.ts';
-const agentMain = './packages/agent-worker/src/AgentWorker.ts';
 const aggregateOwnerMain =
   './packages/owner-release-worker/src/AggregateReleaseWorker.ts';
 const serviceOwnerMain =
@@ -81,7 +73,7 @@ interface IFixtureRelease {
 
 interface IFixturePlacement {
   releases: readonly IFixtureRelease[];
-  runner: 'system' | 'agent' | IOwnerRelease;
+  runner: 'system' | IOwnerRelease;
   pauseServiceOriginals?: true;
 }
 
@@ -321,19 +313,6 @@ const projectionReleases = [
   aggregateRelease('account', 1, 'accountV1.ts', 'accountV1'),
   sharedReservationsV1,
 ];
-const splitAgentReleases = [
-  agentReservationsV1,
-  serviceRelease(
-    'agent-reservations',
-    2,
-    'agentReservationsV2.ts',
-    'agentReservationsV2',
-  ),
-];
-const aggregateAgentReleases = [
-  agentAccountV1,
-  aggregateRelease('agent-account', 2, 'agentAccountV2.ts', 'agentAccountV2'),
-];
 const teamIdentityReleases = [
   aggregateRelease('room', 1, 'roomV1.ts', 'roomV1'),
   aggregateRelease('room', 2, 'roomV2.ts', 'roomV2'),
@@ -408,7 +387,10 @@ const fixturePlacements: Readonly<
     runner: { aggregateName: 'team', aggregateVersion: 2 },
   },
   'team-chatroom-http': {
-    releases: teamHttpReleases,
+    releases: [
+      ...teamHttpReleases,
+      aggregateRelease('team', 3, 'teamV3.ts', 'teamV3'),
+    ],
     runner: 'system',
   },
   'team-digest': {
@@ -669,18 +651,19 @@ const fixturePlacements: Readonly<
     releases: [dispatcherV1],
     runner: dispatcherV1.release,
   },
-  'agent-node-service': { releases: splitAgentReleases, runner: 'agent' },
-  'agent-node-service-split': {
-    releases: splitAgentReleases,
-    runner: 'system',
-  },
-  'agent-node-aggregate': { releases: aggregateAgentReleases, runner: 'agent' },
   'service-scheduled-admission': {
     releases: [
       serviceRelease('reservations', 1, 'reservationsV1.ts', 'reservationsV1'),
       serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
     ],
     runner: 'system',
+  },
+  'service-scheduled-wake': {
+    releases: [
+      serviceRelease('reservations', 1, 'reservationsV1.ts', 'reservationsV1'),
+      serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
+    ],
+    runner: { serviceName: 'reservations', serviceVersion: 1 },
   },
   'service-projections': {
     releases: projectionReleases,
@@ -915,14 +898,6 @@ const workerOptions = {
       className: 'AggregateVersionArchive',
       useSQLite: true,
     },
-    SERVICE_AGENT_REPO: {
-      className: 'ServiceAgentRepo',
-      useSQLite: true,
-    },
-    AGGREGATE_AGENT_REPO: {
-      className: 'AggregateAgentRepo',
-      useSQLite: true,
-    },
     SYSTEM_REPO: { className: 'SystemRepo', useSQLite: true },
     SERVICE_CHAIN: { className: 'ServiceChain', useSQLite: true },
     SERVICE_VERSION_REPO: {
@@ -952,7 +927,6 @@ type IRepoBinding = {
 
 const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
   {
-    'agent-node-service': ['agent-node-service-split'],
     'aggregate-adapter-failures': [
       'aggregate-adapter-failures-pinned',
       'aggregate-adapter-failures-pinned-rebuild',
@@ -961,6 +935,7 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
       'aggregate-adapter-game-replay',
       'aggregate-adapter-game-finished',
     ],
+    'service-scheduled-admission': ['service-scheduled-wake'],
     'aggregate-history-fanout': ['aggregate-history-fanout-root'],
     'aggregate-time': [
       'aggregate-time-v2',
@@ -1041,11 +1016,9 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
   const workerMain = resolve(
     runner === 'system'
       ? systemWorker
-      : runner === 'agent'
-        ? agentMain
-        : 'aggregateName' in runner
-          ? aggregateOwnerMain
-          : serviceOwnerMain,
+      : 'aggregateName' in runner
+        ? aggregateOwnerMain
+        : serviceOwnerMain,
   );
   let setup = '';
   return defineProject({
@@ -1058,13 +1031,6 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
           ),
         },
         {
-          // Use the same module identity as the declaration schema's relative import.
-          find: /^@zerospin\/core\/agent\/(make(?:Aggregate|Service)AgentRelease)$/,
-          replacement: fileURLToPath(
-            new URL('./packages/core/src/agent/$1.ts', import.meta.url),
-          ),
-        },
-        {
           find: /^@zerospin\/core\/(.*)$/,
           replacement: fileURLToPath(
             new URL('./packages/core/src/$1', import.meta.url),
@@ -1072,7 +1038,7 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
         },
         {
           // The runner and Workerd assertions share the same class prototypes.
-          find: /^@zerospin\/(agent-worker|owner-release-worker)\/(.*)$/,
+          find: /^@zerospin\/(owner-release-worker)\/(.*)$/,
           replacement: fileURLToPath(
             new URL('./packages/$1/src/$2.ts', import.meta.url),
           ),
@@ -1090,11 +1056,7 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
         name: 'zerospin-workerd-entrypoint',
         transform(source, id) {
           if (id !== workerMain) return;
-          const bindings =
-            runner === 'agent'
-              ? makeDevelopmentAgentEntrypoint(undefined, resolve(configPath))
-              : '';
-          return [source, bindings, setup].join('\n');
+          return [source, setup].join('\n');
         },
       },
       cloudflareTest(async () => {
@@ -1185,16 +1147,6 @@ async function makeFixturePlacement(
     spec: source.retained && olderSpec ? olderSpec : spec,
     binding: getOwnerReleaseBindingName(source.release),
   }));
-  const agentName =
-    Object.keys(spec.aggregateAgents).length ||
-    Object.keys(spec.serviceAgents).length
-      ? runner === 'agent'
-        ? runnerWorker
-        : 'test-agent'
-      : undefined;
-  const agentNamespaces = selectNamespaces(className =>
-    className.includes('Agent'),
-  );
   const runnerRelease =
     typeof runner === 'object' ? getOwnerReleaseBindingName(runner) : undefined;
   const owners = releasesWithHosts.map(owner => ({
@@ -1235,8 +1187,6 @@ async function makeFixturePlacement(
             'aggregateName' in release && release.aggregateName === 'team',
         )
       : undefined;
-  const instrumentedAgent =
-    project === 'agent-node-aggregate' || project === 'agent-node-service';
   const setupServingSystem = [
     "import { configureServingSystemSpec as configureFixtureSnapshot } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';",
     "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
@@ -1404,9 +1354,6 @@ async function makeFixturePlacement(
             ),
           )
         : {}),
-      ...(agentName === undefined
-        ? {}
-        : bindNamespaces(agentNamespaces, agentName)),
     },
     serviceBindings: {
       ...ownerBindings,
@@ -1446,83 +1393,6 @@ async function makeFixturePlacement(
       },
     };
   }
-  const agentOptions =
-    agentName === undefined
-      ? undefined
-      : {
-          ...common,
-          bindings,
-          durableObjects: {
-            ...agentNamespaces,
-            ...bindSystemRepos(systemName),
-            // Fault injection and manual alarm ticks are test-only operations.
-            ...(project === 'agent-node-service'
-              ? {
-                  ...bindNamespaces(
-                    {
-                      AGENT_TEST_SERVICE_HISTORY:
-                        workerOptions.durableObjects.SERVICE_VERSION_CHAIN,
-                    },
-                    getOwnerReleaseWorkerName(
-                      'test-system',
-                      splitAgentReleases[0]!.release,
-                    ),
-                  ),
-                  ...bindNamespaces(
-                    {
-                      AGENT_TEST_SERVICE_HISTORY_V2:
-                        workerOptions.durableObjects.SERVICE_VERSION_CHAIN,
-                      AGENT_TEST_SERVICE_ACTOR_V2:
-                        workerOptions.durableObjects.SERVICE_ACTOR_VERSION_REPO,
-                    },
-                    getOwnerReleaseWorkerName(
-                      'test-system',
-                      splitAgentReleases[1]!.release,
-                    ),
-                  ),
-                }
-              : project === 'agent-node-aggregate'
-                ? {
-                    ...bindNamespaces(
-                      {
-                        AGENT_TEST_AGGREGATE_HISTORY:
-                          workerOptions.durableObjects.AGGREGATE_VERSION_CHAIN,
-                      },
-                      getOwnerReleaseWorkerName(
-                        'test-system',
-                        aggregateAgentReleases[0]!.release,
-                      ),
-                    ),
-                    ...bindNamespaces(
-                      {
-                        AGENT_TEST_AGGREGATE_HISTORY_V2:
-                          workerOptions.durableObjects.AGGREGATE_VERSION_CHAIN,
-                        AGENT_TEST_AGGREGATE_ACTOR_V2:
-                          workerOptions.durableObjects
-                            .AGGREGATE_ACTOR_VERSION_REPO,
-                      },
-                      getOwnerReleaseWorkerName(
-                        'test-system',
-                        aggregateAgentReleases[1]!.release,
-                      ),
-                    ),
-                  }
-                : {}),
-            ...(instrumentedAgent
-              ? bindNamespaces(
-                  {
-                    AGENT_TEST_SYSTEM_REPO:
-                      workerOptions.durableObjects.SYSTEM_REPO,
-                  },
-                  systemName,
-                )
-              : {}),
-          },
-          serviceBindings: {
-            ...ownerBindings,
-          },
-          r2Buckets: ['BUCKET'],
-        };
   function ownerOptions(owner: (typeof owners)[number]) {
     const predecessor = readPredecessorRelease(owner.spec, owner.release);
     const predecessorBinding =
@@ -1559,9 +1429,6 @@ async function makeFixturePlacement(
             }
           : {}),
         ...bindSystemRepos(systemName, owner.release),
-        ...(agentName === undefined
-          ? {}
-          : bindNamespaces(agentNamespaces, agentName)),
       },
       serviceBindings: {
         ...(predecessorBinding === undefined || predecessorName === undefined
@@ -1711,14 +1578,6 @@ async function makeFixturePlacement(
             configPath,
             undefined,
             {
-              ...(instrumentedAgent
-                ? {
-                    agentOwner:
-                      'aggregateName' in owner.release
-                        ? 'Aggregate'
-                        : 'Service',
-                  }
-                : {}),
               ...(project === 'team-digest' &&
               'aggregateName' in owner.release &&
               owner.release.aggregateName === 'team' &&
@@ -1749,24 +1608,6 @@ async function makeFixturePlacement(
         };
       }),
   );
-  const companionAgent =
-    agentOptions === undefined || agentName === undefined || runner === 'agent'
-      ? []
-      : [
-          {
-            ...agentOptions,
-            name: agentName,
-            script: await bundleTestWorker(
-              {
-                contents: makeDevelopmentAgentEntrypoint(
-                  resolve(agentMain),
-                  resolve(configPath),
-                ),
-              },
-              configPath,
-            ),
-          },
-        ];
   if (runner === 'system') {
     if (project === 'email-worker') {
       const email = {
@@ -1794,7 +1635,7 @@ async function makeFixturePlacement(
       setup: setupServingSystem,
       miniflare: {
         ...rootOptions,
-        workers: [...companionOwners, ...companionAgent],
+        workers: [...companionOwners],
       },
     };
   }
@@ -1817,30 +1658,24 @@ async function makeFixturePlacement(
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,
-        instrumentedAgent
-          ? agentFixtureCatalog(ownerReleases, project === 'agent-node-service')
-          : selectionRecovery
-            ? `export { SelectionSystemRepo as SystemRepo } from ${selectionFaults};`
-            : project === 'service-actor-connections'
-              ? `export { ActorConnectionTestSystemRepo as SystemRepo } from ${JSON.stringify(actorConnectionWorkers)};`
-              : project === 'service-replay-lifecycle'
-                ? serviceReplayLifecycleCatalog(ownerReleases)
-                : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,
+        selectionRecovery
+          ? `export { SelectionSystemRepo as SystemRepo } from ${selectionFaults};`
+          : project === 'service-actor-connections'
+            ? `export { ActorConnectionTestSystemRepo as SystemRepo } from ${JSON.stringify(actorConnectionWorkers)};`
+            : project === 'service-replay-lifecycle'
+              ? serviceReplayLifecycleCatalog(ownerReleases)
+              : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'profile-recovery'
           ? `export { ProfileAggregateChain as AggregateChain } from ${selectionFaults};`
-          : project === 'agent-node-aggregate'
-            ? aggregateAgentRootFaults()
-            : project === 'aggregate-time-v2'
-              ? ''
-              : `export { AggregateChain } from ${JSON.stringify(resolve(systemWorker))};`,
+          : project === 'aggregate-time-v2'
+            ? ''
+            : `export { AggregateChain } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'directory-recovery'
           ? `export { DirectoryServiceChain as ServiceChain } from ${selectionFaults};`
-          : project === 'agent-node-service'
-            ? serviceAgentRootFaults()
-            : project === 'service-actor-connections'
-              ? `export { ActorConnectionTestServiceChain as ServiceChain } from ${JSON.stringify(actorConnectionWorkers)};`
-              : project === 'service-materialization'
-                ? `
+          : project === 'service-actor-connections'
+            ? `export { ActorConnectionTestServiceChain as ServiceChain } from ${JSON.stringify(actorConnectionWorkers)};`
+            : project === 'service-materialization'
+              ? `
                 import { ServiceChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
                 export class ServiceChain extends OwnerChain {
                   async getServiceCommand(props) {
@@ -1849,23 +1684,15 @@ async function makeFixturePlacement(
                   }
                 }
               `
-                : `export { ServiceChain } from ${JSON.stringify(resolve(systemWorker))};`,
+              : `export { ServiceChain } from ${JSON.stringify(resolve(systemWorker))};`,
       ].join('\n'),
     },
     configPath,
   );
   const workers = [
     ...companionOwners,
-    ...companionAgent,
     { ...rootOptions, name: systemName, script: systemScript },
   ];
-  if (runner === 'agent') {
-    if (agentOptions === undefined) {
-      throw new Error('Expected an Agent fixture.');
-    }
-    return { setup: '', miniflare: { ...agentOptions, workers } };
-  }
-
   const owner = owners.find(owner => owner.name === runnerWorker);
   if (owner === undefined) throw new Error('Missing instrumented release.');
   const options = ownerOptions(owner);
@@ -2035,136 +1862,6 @@ function serviceReplayLifecycleCatalog(
   `;
 }
 
-function agentFixtureCatalog(
-  ownerReleases: readonly Omit<IOwnerReleaseIdentity, 'systemId'>[],
-  observeServiceAgentRegistration: boolean,
-) {
-  return `
-    import { env as fixtureEnv, withEnv } from 'cloudflare:workers';
-    import { SystemRepo as Catalog } from ${JSON.stringify(resolve(systemWorker))};
-    const fixtureOwnerReleases = ${JSON.stringify(ownerReleases)};
-    export class SystemRepo extends Catalog {
-      getRecoveryAlarm() { return this.ctx.storage.getAlarm(); }
-      async acceptFixtureSystemSpec(spec) {
-        const accepted = await super.registerSystemSpec({ spec });
-        if (accepted.result._tag === 'Success') {
-          const bindings = { ...fixtureEnv, ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash };
-          withEnv(bindings, () => {
-            configureFixtureSnapshot(JSON.stringify({ spec, ownerReleases: fixtureOwnerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));
-          });
-        }
-        return accepted;
-      }
-
-      async alarm() {
-        // Tests that drive SystemRepo.onAlarm explicitly own the dispatch order.
-        if (await fixtureEnv.BUCKET.head('agent-test/manual-catalog-alarms')) return;
-        return super.alarm();
-      }
-
-      ${
-        observeServiceAgentRegistration
-          ? `
-        async registerRepo(props) {
-          if (props.registration.repoType === 'ServiceAgentRepo') {
-            const key = 'service-agent-test/registration/' + crypto.randomUUID();
-            await fixtureEnv.BUCKET.put(key, JSON.stringify(props));
-          }
-          return super.registerRepo(props);
-        }
-      `
-          : `
-        async getAggregateAgentInstallationsForStartup(aggregateName, aggregateId) {
-          const selected = await super.getAggregateAgentInstallationsForStartup(aggregateName, aggregateId);
-          const control = 'agent-test/observe-startup';
-          if (await fixtureEnv.BUCKET.head(control)) {
-            await fixtureEnv.BUCKET.put(control + '/' + aggregateId, JSON.stringify(selected));
-          }
-          return selected;
-        }
-      `
-      }
-    }
-  `;
-}
-
-// Exercise the real Chain before altering or withholding its acknowledgement.
-function agentAdmissionReply(prefix: string) {
-  return `
-        if (result.result._tag !== 'Success') return result;
-        if (mode === 'hold') {
-          await env.BUCKET.put('${prefix}/admitted', JSON.stringify(result.result.success));
-          while (await env.BUCKET.head('${prefix}/admission-fault')) {
-            await new Promise(resolve => setTimeout(resolve, 20));
-          }
-          return result;
-        }
-        if (mode === 'after') throw new Error('admission acknowledgement interrupted');
-        if (!mode) return result;
-        if (mode === 'previous') {
-          result.result.success = await (await env.BUCKET.get('${prefix}/valid-reply')).json();
-          return result;
-        }
-        const progress = result.result.success;
-        await env.BUCKET.put('${prefix}/valid-reply', JSON.stringify(progress));
-        if (mode === 'wrong-version') progress.agentVersion += 1;
-        if (mode === 'short-checkpoint') progress.acknowledgedPushIndex = input.pushIndex - 1;
-        if (mode === 'malformed') result.result.success = null;
-        if (mode === 'fractional') progress.acknowledgedPushIndex += 0.5;
-        if (mode === 'unexpected-field') progress.unexpected = true;
-        return result;
-  `;
-}
-
-function agentRetirementFaults(prefix: string) {
-  return `
-      async retireAgentVersion(input) {
-        const hold = 'agent-test/hold-retirement';
-        if (await env.BUCKET.head(hold)) {
-          await env.BUCKET.put('agent-test/retiring', JSON.stringify(input));
-          while (await env.BUCKET.head(hold)) {
-            await new Promise(resolve => setTimeout(resolve, 20));
-          }
-        }
-        const result = await super.retireAgentVersion(input);
-        await env.BUCKET.put('${prefix}/retirement/' + crypto.randomUUID(), JSON.stringify(input));
-        const fault = '${prefix}/lose-retirement-reply';
-        if (result.result._tag === 'Success' && await env.BUCKET.head(fault)) {
-          await env.BUCKET.delete(fault);
-          throw new Error('lost retirement acknowledgement');
-        }
-        return result;
-      }
-  `;
-}
-
-function serviceAgentRootFaults() {
-  return `
-    import { env } from 'cloudflare:workers';
-    import { ServiceChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
-    export class ServiceChain extends OwnerChain {
-      ${agentRetirementFaults('service-agent-test')}
-      async activateAgentVersion(input) {
-        if (await env.BUCKET.head('agent-test/forbid-activation')) throw new Error('Repeated activation');
-        const result = await super.activateAgentVersion(input);
-        if (input.agentVersion === 2 && await env.BUCKET.head('service-agent-test/lose-activation-reply')) {
-          throw new Error('activation acknowledgement interrupted');
-        }
-        return result;
-      }
-      async admitFromServiceAgentNode(input) {
-        const key = 'service-agent-test/admission/' + crypto.randomUUID();
-        await env.BUCKET.put(key, JSON.stringify(input));
-        const fault = await env.BUCKET.get('service-agent-test/admission-fault');
-        const mode = await fault?.text();
-        if (mode === 'before') throw new Error('admission unavailable');
-        const result = await super.admitFromServiceAgentNode(input);
-        ${agentAdmissionReply('service-agent-test')}
-      }
-    }
-  `;
-}
-
 function aggregateTimeRootFixture() {
   return `
     import { env } from 'cloudflare:workers';
@@ -2192,41 +1889,10 @@ function aggregateTimeRootFixture() {
   `;
 }
 
-function aggregateAgentRootFaults() {
-  return `
-    import { env } from 'cloudflare:workers';
-    import { AggregateChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
-    export class AggregateChain extends OwnerChain {
-      async admitFromAggregateAgentNode(input) {
-        await env.BUCKET.put('aggregate-agent-test/admission/' + crypto.randomUUID(), JSON.stringify(input));
-        const mode = await (await env.BUCKET.get('aggregate-agent-test/admission-fault'))?.text();
-        if (mode === 'before') throw new Error('admission unavailable');
-        const result = await super.admitFromAggregateAgentNode(input);
-        ${agentAdmissionReply('aggregate-agent-test')}
-      }
-
-      async activateAgentVersion(input) {
-        if (await env.BUCKET.head('agent-test/forbid-activation')) throw new Error('Repeated activation');
-        if (input.agentVersion === 2 && await env.BUCKET.head('aggregate-agent-test/before-activation/' + this.key.aggregateId))
-          throw new Error('activation interrupted before commit');
-        const result = await super.activateAgentVersion(input);
-        if (input.agentVersion === 2 && result.result._tag === 'Success') {
-          await env.BUCKET.put('aggregate-agent-test/activation/' + crypto.randomUUID(), this.key.aggregateId);
-        }
-        if (await env.BUCKET.head('aggregate-agent-test/lose-activation-reply/' + this.key.aggregateId))
-          throw new Error('activation acknowledgement interrupted');
-        return result;
-      }
-      ${agentRetirementFaults('aggregate-agent-test')}
-    }
-  `;
-}
-
 async function pinnedAggregateWorkers(configPath: string, project: string) {
   const stable = runnerName(project);
   const older = 'pinned-replay-older';
   const newer = 'pinned-replay-newer';
-  const agent = 'pinned-replay-agent';
   const reservations = 'pinned-replay-reservations';
   const bucket = 'pinned-replay-provider';
   const olderRelease = { aggregateName: 'checkout', aggregateVersion: 1 };
@@ -2257,50 +1923,38 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
     workerOptions;
   const common = { compatibilityDate, compatibilityFlags, modules: true };
   const rootNamespaces = selectNamespaces(name => rootRepos.has(name));
-  const agentNamespaces = selectNamespaces(name => name.includes('Agent'));
   const ownerBindings = {
     [getOwnerReleaseBindingName(olderRelease)]: older,
     [getOwnerReleaseBindingName(newerRelease)]: newer,
     [getOwnerReleaseBindingName(service)]: reservations,
   };
-  const [olderScript, newerScript, serviceScript, agentScript] =
-    await Promise.all([
-      bundlePinnedOwner({
-        configPath,
-        sourcePath: join(dirname(configPath), 'checkoutV1.ts'),
-        exportName: 'pinnedOlderRelease',
-        release: olderRelease,
-        host: olderHost,
-        withOwnerFaults: true,
-      }),
-      bundlePinnedOwner({
-        configPath,
-        ...releaseSource,
-        release: newerRelease,
-        host: newerHost,
-        withOwnerFaults: true,
-      }),
-      bundlePinnedOwner({
-        configPath,
-        sourcePath: join(
-          dirname(configPath),
-          '../chain-command-delivery/reservationsV2.ts',
-        ),
-        exportName: 'reservationsV2',
-        release: service,
-        host: reservationHost,
-      }),
-      bundleTestWorker(
-        {
-          contents: makeDevelopmentAgentEntrypoint(
-            resolve(agentMain),
-            'config',
-          ),
-        },
-        configPath,
-        config,
+  const [olderScript, newerScript, serviceScript] = await Promise.all([
+    bundlePinnedOwner({
+      configPath,
+      sourcePath: join(dirname(configPath), 'checkoutV1.ts'),
+      exportName: 'pinnedOlderRelease',
+      release: olderRelease,
+      host: olderHost,
+      withOwnerFaults: true,
+    }),
+    bundlePinnedOwner({
+      configPath,
+      ...releaseSource,
+      release: newerRelease,
+      host: newerHost,
+      withOwnerFaults: true,
+    }),
+    bundlePinnedOwner({
+      configPath,
+      sourcePath: join(
+        dirname(configPath),
+        '../chain-command-delivery/reservationsV2.ts',
       ),
-    ]);
+      exportName: 'reservationsV2',
+      release: service,
+      host: reservationHost,
+    }),
+  ]);
   const pinnedOwner = (
     name: string,
     release: IOwnerRelease,
@@ -2321,7 +1975,6 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
       },
       durableObjects: {
         ...bindSystemRepos(stable, release),
-        ...bindNamespaces(agentNamespaces, agent),
         ...selectNamespaces(className => classes.has(className)),
       },
       serviceBindings: {
@@ -2369,7 +2022,6 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
       },
       durableObjects: {
         ...rootNamespaces,
-        ...bindNamespaces(agentNamespaces, agent),
         PINNED_SYSTEM_REPO: durableObjects.SYSTEM_REPO,
         PINNED_AGGREGATE_CHAIN: durableObjects.AGGREGATE_CHAIN,
         PINNED_SERVICE_CHAIN: durableObjects.SERVICE_CHAIN,
@@ -2397,21 +2049,6 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         PINNED_NEWER_OWNER: newer,
       },
       workers: [
-        {
-          ...common,
-          name: agent,
-          script: agentScript,
-          bindings: {
-            ...bindings,
-            ZEROSPIN_SYSTEM_NAME: newerHost.systemName,
-            ZEROSPIN_SYSTEM_SPEC_HASH: systemSpec.hash,
-          },
-          durableObjects: {
-            ...agentNamespaces,
-            ...bindSystemRepos(stable),
-          },
-          r2Buckets: { BUCKET: bucket },
-        },
         pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
         pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
         pinnedOwner(reservations, service, serviceScript, reservationSpec.hash),
@@ -2642,7 +2279,6 @@ async function bundleTestWorker(
   configFactory?: string,
   options?: {
     withOwnerFaults?: boolean;
-    agentOwner?: 'Aggregate' | 'Service';
     evaluateConfig?: boolean;
     pauseServiceOriginals?: boolean;
     pauseTeamDigestOriginals?: boolean;
@@ -2652,7 +2288,6 @@ async function bundleTestWorker(
 ): Promise<string> {
   const wrapOwner =
     options?.withOwnerFaults ||
-    options?.agentOwner ||
     options?.pauseTeamDigestOriginals ||
     options?.serviceInitializerBarrier !== undefined ||
     options?.observeServiceReplayFrom !== undefined;
@@ -2664,87 +2299,6 @@ async function bundleTestWorker(
               import { env, RpcTarget } from 'cloudflare:workers';
               import OwnerReleaseWorker from 'pinned-owner';
               export * from 'pinned-owner';
-              ${
-                options?.agentOwner
-                  ? `
-                import {
-                  ${options.agentOwner}VersionRepo as OwnerRepo,
-                  ${options.agentOwner}VersionChain as ReleaseHistory,
-                } from 'pinned-owner';
-                export class ${options.agentOwner}VersionRepo extends OwnerRepo {
-                  get ${options.agentOwner === 'Aggregate' ? 'finalizeCommandSubscriber' : 'executeCommandSubscriber'}() {
-                    const subscriber = super.${options.agentOwner === 'Aggregate' ? 'finalizeCommandSubscriber' : 'executeCommandSubscriber'};
-                    return new class extends RpcTarget {
-                      async receive(input) {
-                        if (await env.BUCKET.head('agent-test/pause-execution')) {
-                          throw new Error('Agent test paused owner execution');
-                        }
-                        return subscriber.receive(input);
-                      }
-                    }();
-                  }
-                  async readPage(cursor, minimumIndex) {
-                    const mode = await (await env.BUCKET.get('agent-test/import'))?.text();
-                    if (mode === 'interrupt' && cursor !== null) {
-                      await env.BUCKET.put('agent-test/interrupted', JSON.stringify(cursor));
-                      throw new Error('Agent import interrupted');
-                    }
-                    if (mode === 'forbid' || (mode === 'resume' && cursor === null)) {
-                      throw new Error('Agent import restarted');
-                    }
-                    const reply = await super.readPage(cursor, minimumIndex);
-                    if (mode?.startsWith('invalid-') && reply.result._tag === 'Success') {
-                      const page = reply.result.success;
-                      if (cursor === null) {
-                        // First commit a valid prefix. Corrupt only the final owner page.
-                        page.rows = page.rows.slice(0, 1);
-                        page.checkpoint = null;
-                      } else if (mode === 'invalid-duplicate') page.rows.push(page.rows[0]);
-                      else if (mode === 'invalid-identity') page.rows[0].resourceId = 'arv_other';
-                      else if (mode === 'invalid-checkpoint') page.checkpoint.caughtUpThrough = 0;
-                      else if (mode === 'invalid-deleted') page.rows[0].deleted = 'false';
-                    }
-                    return reply;
-                  }
-                }
-                export class ${options.agentOwner}VersionChain extends ReleaseHistory {
-                  async enrollAgentFromImportedCheckpoint(input) {
-                    if (this.key.aggregateId !== undefined && this.key.aggregateId !== 'acc_agent') {
-                      return super.enrollAgentFromImportedCheckpoint(input);
-                    }
-                    const gate = 'agent-test/enrollment';
-                    let mode = await (await env.BUCKET.get(gate))?.text();
-                    if (mode) await env.BUCKET.put('agent-test/offered', JSON.stringify(input));
-                    while (mode === 'hold') {
-                      await new Promise(resolve => setTimeout(resolve, 20));
-                      mode = await (await env.BUCKET.get(gate))?.text();
-                    }
-                    if (mode === 'before') throw new Error('Enrollment interrupted');
-                    const reply = await super.enrollAgentFromImportedCheckpoint(input);
-                    if (mode === 'hold-reply' && reply.result._tag === 'Success') {
-                      await env.BUCKET.put('agent-test/enrolled', JSON.stringify(input));
-                      while (await env.BUCKET.head(gate)) {
-                        await new Promise(resolve => setTimeout(resolve, 20));
-                      }
-                    }
-                    if (mode === 'after') throw new Error('Lost enrollment reply');
-                    return reply;
-                  }
-                  async retireAgentSubscription(input) {
-                    if (await env.BUCKET.head('aggregate-agent-test/pause-retirement/' + this.key.aggregateId)) {
-                      throw new Error('pause subscription retirement');
-                    }
-                    const reply = await super.retireAgentSubscription(input);
-                    if (await env.BUCKET.head('agent-test/lose-retirement')) {
-                      await env.BUCKET.put('agent-test/retired', JSON.stringify({ ...this.key, ...input }));
-                      throw new Error('Lost retirement reply');
-                    }
-                    return reply;
-                  }
-                }
-              `
-                  : ''
-              }
               ${
                 options?.serviceInitializerBarrier
                   ? `
@@ -2813,26 +2367,8 @@ async function bundleTestWorker(
                 }
               }
               `
-                  : options?.agentOwner
+                  : options?.observeServiceReplayFrom !== undefined
                     ? `
-                      export default class extends OwnerReleaseWorker {
-                        async validate${options.agentOwner}Admission(systemId, command) {
-                          const pause = 'agent-test/validate-v1';
-                          if (command.origin === 'scheduled' && command.agentVersion === 1 && await env.BUCKET.head(pause)) {
-                            await env.BUCKET.put('agent-test/validating', JSON.stringify(command));
-                            while (await env.BUCKET.head(pause)) {
-                              await new Promise(resolve => setTimeout(resolve, 20));
-                            }
-                          }
-                          if (await env.BUCKET.head('agent-test/unavailable')) {
-                            throw new Error('Owner validation unavailable');
-                          }
-                          return super.validate${options.agentOwner}Admission(systemId, command);
-                        }
-                      }
-                    `
-                    : options?.observeServiceReplayFrom !== undefined
-                      ? `
                         import { observeReplayFixture } from ${JSON.stringify(options.observeServiceReplayFrom)};
                         export default class extends OwnerReleaseWorker {
                           async fetch(request) {
@@ -2840,7 +2376,7 @@ async function bundleTestWorker(
                           }
                         }
                       `
-                      : 'export default OwnerReleaseWorker;'
+                    : 'export default OwnerReleaseWorker;'
               }
             `,
             resolveDir: process.cwd(),
@@ -2864,7 +2400,6 @@ async function bundleTestWorker(
           '@zerospin/error': ['./packages/error/src/index.ts'],
           '@zerospin/logger': ['./packages/logger/src/index.ts'],
           '@zerospin/shapes': ['./packages/shapes/src/index.ts'],
-          '@zerospin/agent-worker/*': ['./packages/agent-worker/src/*'],
           '@zerospin/owner-release-worker/*': [
             './packages/owner-release-worker/src/*',
           ],

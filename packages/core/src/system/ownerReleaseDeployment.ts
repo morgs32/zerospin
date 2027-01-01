@@ -8,7 +8,7 @@ import { sha256 } from '../utils/sha256.ts';
 
 /** Check command provenance, subscription delivery, resolution storage and scheduled admission before enrolling any owner. */
 export const SYSTEM_WORKER_STORAGE_LAYOUT =
-  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v1';
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v2';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,
@@ -117,14 +117,4 @@ export function getOwnerReleaseWorkerName(
   );
   const suffix = '-release-' + digest.slice(0, 24);
   return stableWorkerName.slice(0, 63 - suffix.length) + suffix;
-}
-
-/** The class binding identifies the family; owner and Agent names identify its placement. */
-export function getAgentNamespaceBindingName<BINDING extends string>(
-  namespace: BINDING,
-  ownerName: string,
-  agentName: string,
-) {
-  const digest = sha256(JSON.stringify([ownerName, agentName]));
-  return `${namespace}__${digest.toUpperCase()}` as const;
 }

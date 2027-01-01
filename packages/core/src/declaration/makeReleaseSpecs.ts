@@ -1,8 +1,6 @@
 import { encodeShape } from '@zerospin/shapes';
 import { mapValues } from 'es-toolkit';
 
-import type { IAgentReleaseSpec } from '../agent/AgentReleaseSpecSchema.ts';
-import type { IScheduleBindings } from '../agent/types.ts';
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import { projectOperationSpecs } from '../contracts/operationSchema.ts';
@@ -37,7 +35,6 @@ type IAggregateSpecDeclaration = Pick<
   | 'actors'
   | 'external'
   | 'extensions'
-  | 'scheduled'
   | 'scheduledContracts'
 > & { readonly contracts: IAnyContracts };
 
@@ -56,15 +53,8 @@ type IServiceSpecDeclaration = Pick<
   | 'actors'
   | 'external'
   | 'extensions'
-  | 'scheduled'
   | 'scheduledContracts'
 > & { readonly contracts: IAnyContracts };
-
-type IAgentSpecDeclaration = {
-  agentName: string;
-  agentVersion: number;
-  commandSchedules: IScheduleBindings;
-};
 
 /** Compile portable owner facts after native declaration validation. */
 export function makeAggregateSpec(
@@ -184,26 +174,6 @@ function projectReleaseApi(
   return {
     ...(apiMethods.length ? { apiMethods } : {}),
     ...(aggregateApiGrants?.length ? { aggregateApiGrants } : {}),
-  };
-}
-
-export function makeAgentReleaseSpec(
-  agent: IAgentSpecDeclaration,
-  ownerReleaseVersion: number,
-): IAgentReleaseSpec {
-  return {
-    name: agent.agentName,
-    agentVersion: agent.agentVersion,
-    ownerReleaseVersion,
-    commandSchedules: projectSortedRecord(
-      agent.commandSchedules,
-      ({ contract, model, fields }) => ({
-        contractVersion: contract.version,
-        modelName: model.modelName,
-        modelVersion: model.version,
-        fields: [...fields].sort(),
-      }),
-    ),
   };
 }
 

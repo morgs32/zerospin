@@ -760,11 +760,9 @@ describe('Game ownership', () => {
   );
 
   const denied = 'system-harness-command-forbidden';
-  const agent = {
+  const scheduled = {
     origin: 'scheduled',
-    agentName: 'missing',
-    agentVersion: 1,
-    pushIndex: 1,
+    schedule: { key: 'createGame', sourceIndex: 1 },
   } as const;
   it.effect.each([
     {
@@ -772,7 +770,7 @@ describe('Game ownership', () => {
       principal: { origin: 'direct' as const },
       code: denied,
     },
-    { name: 'Agent', principal: agent, code: denied },
+    { name: 'scheduled command', principal: scheduled, code: denied },
     {
       name: 'wrong Aggregate',
       principal: {

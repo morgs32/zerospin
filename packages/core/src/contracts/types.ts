@@ -17,7 +17,6 @@ import type {
   IModel,
 } from '../models/types.ts';
 
-import type { IAgentResource } from './agentContract.ts';
 import type { AggregateContractRelease } from './AggregateContractRelease.ts';
 import type { IAggregateExternalOperation } from './aggregateExternalOperation.ts';
 import type { ICommandOperation } from './commandOperation.ts';
@@ -106,12 +105,8 @@ export type IAppliedOperation = IAnyOperation &
     inverseOperation: IInverseOperation | null;
   }>;
 export type IAnyContracts = Readonly<Record<string, IContractRelease>>;
-export type IUnscheduledGrants<CONTRACTS extends IAnyContracts> = {
-  [K in keyof CONTRACTS]: CONTRACTS[K] extends
-    | {
-        readonly agentResource: unknown;
-      }
-    | { readonly continues: unknown }
+export type IInvocationGrants<CONTRACTS extends IAnyContracts> = {
+  [K in keyof CONTRACTS]: CONTRACTS[K] extends { readonly continues: unknown }
     ? never
     : CONTRACTS[K];
 };
@@ -311,12 +306,8 @@ export interface IContractRelease<
     aggregateId?: string;
   },
   OPERATIONS extends IOperationDefinitions = IOperationDefinitions,
-  AGENT_RESOURCE extends IAgentResource | undefined =
-    | IAgentResource
-    | undefined,
   CALLBACK_TYPES extends IContractCallbackTypes = IContractCallbackTypes,
 > {
-  readonly agentResource?: Exclude<AGENT_RESOURCE, undefined>;
   readonly external?: IExternalContractDefinition;
   readonly continues?: IContinuationSource;
   readonly continuationCodec?: Schema.fromJsonString<
@@ -389,7 +380,7 @@ export interface IContractRelease<
         result: RESULT;
       }>,
       | IFrameworkError
-      | (undefined extends AGENT_RESOURCE ? typeof DownAdapterRefused : never)
+      | typeof DownAdapterRefused
       | Extract<IFailureType<FAILURE>, { scope: 'contract' }>
       | Effect.Error<PROGRAM>,
       IProgramServices<PROGRAM> | GUARD_REQUIREMENTS
@@ -496,20 +487,12 @@ export type IDecodedAggregateCommand = IAggregateCommand;
 export type IAggregateEvaluationCommand =
   | IAggregateSubscriptionCommand
   | IDecodedAggregateCommand
-  | IAggregateSessionSubmissionInput
-  | Omit<
-      Extract<IAggregateCommand, { agentName: string }>,
-      'id' | 'origin' | 'pushIndex'
-    >;
+  | IAggregateSessionSubmissionInput;
 export type IDecodedServiceCommand = IServiceCommand;
 export type IServiceEvaluationCommand =
   | IServiceSubscriptionCommand
   | IDecodedServiceCommand
-  | IServiceSessionSubmissionInput
-  | Omit<
-      Extract<IServiceCommand, { agentName: string }>,
-      'id' | 'origin' | 'pushIndex'
-    >;
+  | IServiceSessionSubmissionInput;
 export type IAggregateSessionSubmissionInput<
   COMMAND extends Pick<
     ICommand,

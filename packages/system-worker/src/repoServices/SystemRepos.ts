@@ -22,7 +22,6 @@ export class SystemRepos extends Context.Service<
         | 'getExecutableOwnerSpec'
         | 'getExecutingWorkerVersion'
         | 'getSystemWorkerStorageLayout'
-        | 'getSelectedAggregateAgentInstallations'
         | 'getAggregateIds'
         | 'hasAggregate'
         | 'initialize'

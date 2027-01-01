@@ -13,7 +13,6 @@ import { makeFn, type IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import type { IAgentCatalogSelection } from '../SystemRepo/getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 function readCatalogSystemSpec(
@@ -63,18 +62,6 @@ export const getCurrentAcceptedSystemSpec = Effect.fn(
   }
   return spec;
 });
-
-export const getAcceptedAgentSpec = Effect.fn('getAcceptedAgentSpec')(
-  function* (selection: IAgentCatalogSelection) {
-    const spec = yield* readCatalogSystemSpec(() =>
-      env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(selection),
-    );
-    if (spec === null) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    return spec;
-  },
-);
 
 export const requireExecutableQueryRelease = Effect.fn(
   'requireExecutableQueryRelease',

@@ -1,5 +1,3 @@
-import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
-import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { getDeclaredOwnerRelease } from '@zerospin/core/system/getReleaseDependencies';
 import {
   OwnerReleaseSchema,
@@ -14,13 +12,9 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { AgentSubscription } from './agentSubscriptions/agentSubscriptions.js';
-import { getAggregateAgentRepo } from './AggregateAgentRepo/getAggregateAgentRepo.js';
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
 import { readGrantedNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
-import type { IFanoutDelivery } from './makeFanoutQueue/makeFanoutQueue.js';
 import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
-import { getServiceAgentRepo } from './ServiceAgentRepo/getServiceAgentRepo.js';
 import { getServiceVersionRepo } from './ServiceVersionRepo/getServiceVersionRepo.js';
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 
@@ -115,11 +109,6 @@ export async function readGrantedServiceApi(
   return repo.readReleaseApi(method, input);
 }
 
-const AggregateProjection = Schema.Struct({
-  ...AgentSubscription.fields,
-  aggregateId: Schema.NonEmptyString,
-});
-
 /** Private owner-release binding for Instance-scoped reads and projection delivery. */
 export class InstanceRouter extends WorkerEntrypoint<
   Cloudflare.Env,
@@ -154,64 +143,5 @@ export class InstanceRouter extends WorkerEntrypoint<
       method,
       input,
     );
-  }
-
-  async deliverAggregateAgentProjection(
-    props: typeof AggregateProjection.Type,
-    page: IFanoutDelivery<IEvaluatedAggregateCommand>,
-  ) {
-    const release = Schema.decodeUnknownSync(OwnerReleaseSchema)(
-      this.ctx.props,
-    );
-    if (!('aggregateName' in release)) {
-      throw new Error('Expected a bound Aggregate release');
-    }
-    const { aggregateId, agentName, agentVersion } = Schema.decodeUnknownSync(
-      AggregateProjection,
-    )(props, { onExcessProperty: 'error' });
-    const source = { systemId: getInstanceSystemId(), ...release, aggregateId };
-    const repo = await Effect.runPromise(
-      getAggregateAgentRepo({
-        key: {
-          systemId: source.systemId,
-          aggregateName: release.aggregateName,
-          aggregateId,
-          agentName,
-        },
-      }),
-    );
-    using reply = await repo.receiveAgentProjection(source, agentVersion, page);
-    return { result: reply.result, telemetry: reply.telemetry };
-  }
-
-  async deliverServiceAgentProjection(
-    props: typeof AgentSubscription.Type,
-    page: IFanoutDelivery<IEvaluatedServiceCommand>,
-  ) {
-    const release = Schema.decodeUnknownSync(OwnerReleaseSchema)(
-      this.ctx.props,
-    );
-    if (!('serviceName' in release)) {
-      throw new Error('Expected a bound Service release');
-    }
-    const agent = Schema.decodeUnknownSync(AgentSubscription)(props, {
-      onExcessProperty: 'error',
-    });
-    const source = { systemId: getInstanceSystemId(), ...release };
-    const repo = await Effect.runPromise(
-      getServiceAgentRepo({
-        key: {
-          systemId: source.systemId,
-          serviceName: release.serviceName,
-          agentName: agent.agentName,
-        },
-      }),
-    );
-    using reply = await repo.receiveAgentProjection(
-      source,
-      agent.agentVersion,
-      page,
-    );
-    return { result: reply.result, telemetry: reply.telemetry };
   }
 }

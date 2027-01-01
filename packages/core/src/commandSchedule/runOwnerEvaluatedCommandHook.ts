@@ -1,21 +1,22 @@
-import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
-import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
-import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
+import { ensureZerospinError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
+
+import type { IAnyAggregateRelease } from '../aggregate/types.ts';
+import type { IEvaluatedAggregateCommand } from '../contracts/evaluatedAggregateCommand.ts';
+import type { IEvaluatedServiceCommand } from '../contracts/evaluatedServiceCommand.ts';
+import { makeContractReadDb } from '../contracts/make/makeContractReadDb.ts';
 import {
   withCommandEvaluationClock,
   withLocalEvaluationContext,
-} from '@zerospin/core/contracts/withCommandEvaluationClock';
-import type { ITx } from '@zerospin/core/drizzle/types';
-import { resolveModels } from '@zerospin/core/models/selectionModels';
-import type { IAnyServiceRelease } from '@zerospin/core/service/types';
-import { ensureZerospinError } from '@zerospin/error';
-import * as Effect from 'effect/Effect';
+} from '../contracts/withCommandEvaluationClock.ts';
+import type { ITx } from '../drizzle/types.ts';
+import { resolveModels } from '../models/selectionModels.ts';
+import type { IAnyServiceRelease } from '../service/types.ts';
 
 import {
   makeCommandScheduleOperations,
   retireCommandSchedule,
-} from './applyCommandSchedules.js';
+} from './applyCommandSchedules.ts';
 
 export function runOwnerEvaluatedCommandHook(
   tx: ITx,

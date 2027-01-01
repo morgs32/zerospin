@@ -51,9 +51,6 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
     ...(first === undefined
       ? {}
       : { protectedKeys: [first, ...rest] as const }),
-    ...(contract.agentResource === undefined
-      ? {}
-      : { agentResource: { ...contract.agentResource } }),
     ...(contract.external === undefined
       ? {}
       : {

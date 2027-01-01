@@ -1,4 +1,5 @@
 import { ResourceChangeKeySchema } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeResourceFromEncodedRow } from '@zerospin/core/Node/resourceEnvelope';
@@ -6,8 +7,6 @@ import { makeZerospinError } from '@zerospin/error';
 import { and, asc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
 import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Schema from 'effect/Schema';
-
-import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 
 import {
   BranchScheduleReadSchema,

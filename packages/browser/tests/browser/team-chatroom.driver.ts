@@ -74,7 +74,11 @@ export async function open(actor: 'member' | 'moderator') {
         );
         return { aggregateIndex, pushIndex, payload, failure };
       });
-    return { ...nodeState, aggregateIndex, message, commands };
+    const scheduleMarker = db.query.membership
+      .findMany()
+      .sync()
+      .find(row => row.userId === 'user_schedule_marker');
+    return { ...nodeState, aggregateIndex, message, commands, scheduleMarker };
   };
   return {
     session,

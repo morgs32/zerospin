@@ -30,7 +30,6 @@ flowchart TD
     browserPkg["@zerospin/browser"]
     systemWorkerPkg["@zerospin/system-worker"]
     ownerReleaseWorkerPkg["@zerospin/owner-release-worker"]
-    agentWorkerPkg["@zerospin/agent-worker"]
     loggerPkg["@zerospin/logger"]
     serverOnlyPkg["@zerospin/server-only"]
     devtoolsPkg["@zerospin/devtools"]
@@ -50,9 +49,7 @@ flowchart TD
   corePkg --> errorPkg
   cliPkg --> systemWorkerPkg
   cliPkg --> ownerReleaseWorkerPkg
-  cliPkg --> agentWorkerPkg
   ownerReleaseWorkerPkg --> systemWorkerPkg
-  agentWorkerPkg --> systemWorkerPkg
   systemWorkerPkg --> corePkg
   browserPkg --> corePkg
   loggerPkg --> errorPkg
@@ -80,15 +77,14 @@ flowchart TD
 - `@zerospin/owner-release-worker` exports `AggregateReleaseWorker` and
   `ServiceReleaseWorker`. Each executes one named release and hosts its
   VersionRepo, evaluated history, and Actor projections and sockets.
-- Each selected Agent Worker hosts one AgentRepo per named instance.
-  It imports committed resources from its pinned VersionRepo, subscribes to
-  the owner VersionChain and submits scheduled commands to the root Chain.
+- The designated owner release offers pending scheduled commands to the
+  owner's root Chain. The Chain retains each admitted original for delivery.
 - `@zerospin/system-worker` supplies shared server APIs, Repo lookup contracts and runtime
   utilities as well as the Durable Objects owned by the stable System Worker.
 
-`zerospin dev` builds `SystemWorker`, the registered Aggregate and Service
-release Workers, and `AgentWorker` from the checkout. One local Workerd
-session runs them with the same ownership and bindings as deployment.
+`zerospin dev` builds `SystemWorker` and the registered Aggregate and Service
+release Workers from the checkout. One local Workerd session runs them with the
+same ownership and bindings as deployment.
 
 `config` is a build-time module alias to the selected application's configuration.
 Worker typechecks use the declaration from `@zerospin/system-worker`. Wrangler
@@ -102,7 +98,7 @@ resolves the alias to the application's module.
   TypeScript runtime exports for Worker bundling. Core also retains intentional
   TypeScript source exports. Installed consumers use the released outputs;
   Zerospin owns their builds.
-- `@zerospin/owner-release-worker` and `@zerospin/agent-worker` expose compiled
+- `@zerospin/owner-release-worker` exposes compiled
   Worker entrypoints under `dist/*`. The CLI resolves those modules for
   Wrangler. Nx builds the entrypoints before consumers run.
 - Our `build` / `lib` task wiring already handles dependency ordering, so dependent package build/lib tasks run first before consumers.
@@ -236,8 +232,8 @@ not apply again when upgrading from `29.0.2` to `30.0.0`.
 Commands retain all business inputs,
 including named model IDs, in payload. Contracts declare readable models and
 query current rows explicitly; `resourceId` belongs to individual model operations.
-For current scheduled commands, use [Agent-only contracts](docs/content/handbook/contracts-and-operations.md#agent-only-contracts)
-and the [fixed Agent storage layout](docs/content/guides/develop-and-deploy.md#check-the-agent-storage-layout).
+For current scheduled commands, see [evaluation hooks](docs/content/handbook/actors-and-authorization.md#schedule-a-command-from-an-evaluation)
+and [Actor and scheduling storage](docs/content/guides/develop-and-deploy.md#check-actor-and-scheduling-storage).
 
 Generated backend Worker names are
 `${system.name}-zerospin`. Existing deployments must rename their Worker and update

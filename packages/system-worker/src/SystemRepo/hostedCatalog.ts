@@ -31,21 +31,14 @@ import {
   type IOwnerInitialization,
   type systemRepoDbConfig,
 } from './systemRepoDbConfig.js';
-
-const agentFields = {
-  agentName: Schema.NonEmptyString,
-  agentVersion: VersionSchema,
-};
 const release = Schema.Union([
   Schema.Struct({
     serviceName: Schema.NonEmptyString,
     serviceVersion: VersionSchema,
-    ...agentFields,
   }),
   Schema.Struct({
     aggregateName: Schema.NonEmptyString,
     aggregateVersion: VersionSchema,
-    ...agentFields,
   }),
   OwnerReleaseSchema,
 ]);
@@ -71,10 +64,7 @@ type IHostedReleasePin = typeof HostedReleasePinSchema.Type;
 export type IHostedReleaseScope = typeof HostedReleaseScopeSchema.Type;
 
 function releaseKey(release: IHostedReleaseScope['release']) {
-  const owner = getOwnerReleaseBindingName(release);
-  return 'agentName' in release
-    ? JSON.stringify([owner, release.agentName, release.agentVersion])
-    : owner;
+  return getOwnerReleaseBindingName(release);
 }
 
 export function readHostedPins(kv: DurableObjectStorage['kv'], hash: string) {
@@ -93,9 +83,7 @@ function readRetainedHostedPins(kv: DurableObjectStorage['kv']) {
 
 /** Immutable owner executables remain installed when omitted from the serving selection. */
 export function readRetainedHostedOwners(kv: DurableObjectStorage['kv']) {
-  return [...readRetainedHostedPins(kv).values()].filter(
-    pin => !('agentName' in pin.release),
-  );
+  return [...readRetainedHostedPins(kv).values()];
 }
 
 export const findHostedOwnerSpec = Effect.fn('SystemRepo.findHostedOwnerSpec')(
@@ -105,7 +93,6 @@ export const findHostedOwnerSpec = Effect.fn('SystemRepo.findHostedOwnerSpec')(
     scope: IHostedReleaseScope,
     versionId: string,
   ) {
-    if ('agentName' in scope.release) return null;
     const spec = yield* getAcceptedSystemSpec({ db, selection: scope.release });
     return spec && hasHostedPin(scope, versionId, readHostedPins(kv, spec.hash))
       ? spec
@@ -154,7 +141,6 @@ export const prepareHostedCatalog = Effect.fn(
     if (retained && !isEqual(retained, entry)) {
       return yield* makeZerospinError('zerospin-owner-release-pin-conflict');
     }
-    if ('agentName' in entry.release) continue;
     const existing = acceptedPins.get(
       getOwnerReleaseBindingName(entry.release),
     );
@@ -230,7 +216,7 @@ export function commitHostedCatalog(
       acceptanceOrder,
       attemptId,
       catalogOrder,
-      // A new attempt can resume the same selection after only its Agents failed.
+      // A new attempt can resume the same selection after initialization failed.
       owners: registration || pending?.hosted?.owners ? { services } : null,
     },
   });

@@ -282,7 +282,7 @@ it('retains a retry alarm when reading the deadline fails', async () => {
   });
 });
 
-it('keeps the earlier Agent deadline while a delivery is live', async () => {
+it('keeps the earlier scheduled deadline while a delivery is live', async () => {
   await runInDurableObject(archiveStub(), async (archive, { storage }) => {
     const recovery = makeRecoveryRegistry(archive.repoAlarms);
     const expiry = start + 250;

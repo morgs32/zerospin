@@ -2,6 +2,10 @@ import {
   authorizeActorAtEvaluation,
   type IActorAuthorizationOwner,
 } from '@zerospin/core/actor/authorizeActor';
+import {
+  makeCommandScheduleOperations,
+  retireCommandSchedule,
+} from '@zerospin/core/commandSchedule/applyCommandSchedules';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
@@ -18,11 +22,6 @@ import { makeZerospinError } from '@zerospin/error';
 import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-
-import {
-  makeCommandScheduleOperations,
-  retireCommandSchedule,
-} from './applyCommandSchedules.js';
 
 /** A failed read stays attached to the surrounding projection transaction. */
 export function runEvaluatedCommandHook(

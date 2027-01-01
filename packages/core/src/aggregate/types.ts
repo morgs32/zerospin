@@ -43,7 +43,6 @@ export type IAggregateRelease<
   EXTENSIONS extends Readonly<Record<string, IAggregateContractExtension>> =
     Readonly<Record<string, IAggregateContractExtension>>,
   SUBSCRIPTIONS extends IServiceSubscriptions = IServiceSubscriptions,
-  SCHEDULED extends IAggregateContracts = IAggregateContracts,
   ORDINARY_EXECUTION extends IOrdinaryExecution = IOrdinaryExecution,
 > = {
   readonly __ordinaryExecution?: ORDINARY_EXECUTION;
@@ -62,7 +61,6 @@ export type IAggregateRelease<
   readonly api: API;
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
-  readonly scheduled: Readonly<SCHEDULED>;
   readonly scheduledContracts?: IAggregateContracts;
   readonly onEvaluatedCommand?: IOwnerEvaluatedCommandHook<'aggregate'>;
   readonly endSupport: readonly string[];
@@ -82,7 +80,6 @@ export type IAnyAggregateRelease = {
   readonly api: IReleaseApi;
   readonly models: IAnyModels;
   readonly contracts: IAggregateContracts;
-  readonly scheduled: IAggregateContracts;
   readonly scheduledContracts?: IAggregateContracts;
   readonly onEvaluatedCommand?: IOwnerEvaluatedCommandHook<'aggregate'>;
   readonly endSupport: readonly string[];

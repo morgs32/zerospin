@@ -10,7 +10,7 @@ import type { IInvalidReadProjectionNames } from '../../contracts/readProjection
 import type {
   IServiceContractRelease,
   IServiceContracts,
-  IUnscheduledGrants,
+  IInvocationGrants,
 } from '../../contracts/types.ts';
 import {
   compileIdentityBindings,
@@ -86,7 +86,7 @@ export function makeServiceSessionDefinition<
   sessionName: DEFINITION_NAME;
   claimsSchema?: never;
   contracts?: CONTRACTS &
-    IUnscheduledGrants<NoInfer<CONTRACTS>> & {
+    IInvocationGrants<NoInfer<CONTRACTS>> & {
       [K in keyof CONTRACTS & string]: K extends CONTRACTS[K]['commandName']
         ? IInvalidReadProjectionNames<
             CONTRACTS[K]['models'],

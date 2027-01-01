@@ -1,10 +1,5 @@
 import type { Effect, Schema } from 'effect';
 
-import type {
-  IAgentContractBehavior,
-  IAgentContractRelease,
-  IAgentResource,
-} from '../agentContract.ts';
 import {
   isAggregateContractDefinition,
   isServiceContractDefinition,
@@ -33,7 +28,6 @@ import type {
 } from '../types.ts';
 
 import {
-  constructAgentContractRelease,
   constructContractRelease,
   type IPayloadFieldDescriptor,
 } from './constructContractRelease.ts';
@@ -138,7 +132,6 @@ export function makeContract<
     Effect.Services<GUARD>,
     IScope<DEFINITION>,
     OPERATIONS,
-    undefined,
     {
       readonly guard: GUARD;
       readonly guardInput: ICallbackInput<CALLBACKS, 'guard'>;
@@ -149,64 +142,6 @@ export function makeContract<
     readonly external?: never;
     readonly continues?: never;
   }
->;
-export function makeContract<
-  const DEFINITION extends IContractDefinition,
-  const RESOURCE extends IAgentResource,
-  const VERSION extends number,
-  const MODELS extends IReadProjections = Record<never, never>,
-  const FAILURE extends IFailures = Record<never, never>,
-  RESULT_SCHEMA extends Schema.Codec<unknown, unknown> | undefined = undefined,
-  GUARD extends Effect.Effect<void, IContractFailure, unknown> = never,
-  const OPERATIONS extends IOperations<DEFINITION> = Record<never, never>,
-  PROGRAM extends Effect.Effect<unknown, IContractFailure, unknown> = never,
-  CALLBACKS extends IContractCallbacks = {},
->(
-  props: {
-    definition: DEFINITION;
-    resource: RESOURCE;
-    version: VERSION;
-    models?: MODELS & IAssertReadProjections<NoInfer<MODELS>>;
-    operations?: OPERATIONS;
-  } & IAgentContractBehavior<
-    RESOURCE,
-    MODELS,
-    FAILURE,
-    RESULT_SCHEMA,
-    GUARD,
-    OPERATIONS,
-    PROGRAM,
-    IScope<DEFINITION>,
-    IEffectiveResult<CALLBACKS, RESULT_SCHEMA>
-  > &
-    CALLBACKS &
-    NoInfer<
-      IOnlyContractFields<
-        CALLBACKS,
-        'definition' | 'resource' | 'payload' | 'up' | 'down'
-      >
-    >,
-): IRelease<
-  DEFINITION,
-  IAgentContractRelease<
-    DEFINITION['name'],
-    RESOURCE,
-    VERSION,
-    MODELS,
-    FAILURE,
-    IEffectiveResult<CALLBACKS, RESULT_SCHEMA>,
-    Effect.Services<GUARD>,
-    OPERATIONS,
-    IEffectiveCallback<CALLBACKS, 'program', PROGRAM, Effect.Effect<void>>,
-    IScope<DEFINITION>,
-    undefined,
-    {
-      readonly guard: GUARD;
-      readonly guardInput: ICallbackInput<CALLBACKS, 'guard'>;
-      readonly programInput: ICallbackInput<CALLBACKS, 'program'>;
-      readonly hasSharedProgram: false;
-    }
-  >
 >;
 export function makeContract({
   definition,
@@ -220,7 +155,5 @@ export function makeContract({
   ) {
     throw new Error('A canonical contract definition is required');
   }
-  return 'resource' in props
-    ? constructAgentContractRelease(definition, props)
-    : constructContractRelease(definition, props);
+  return constructContractRelease(definition, props);
 }

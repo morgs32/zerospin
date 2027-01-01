@@ -170,12 +170,12 @@ export function createNativeSystem(system: ISystem) {
   if (
     release === undefined ||
     extraRelease !== undefined ||
-    Object.keys(registry.agents ?? {}).length !== 0 ||
     Object.keys(release.actors).length !== 0 ||
+    release.onEvaluatedCommand !== undefined ||
     Object.keys(release.external).length !== 0
   ) {
     throw new Error(
-      'Native System requires one Aggregate release without Actors, Agents, or external contracts',
+      'Native System requires one Aggregate release without Actors, evaluation hooks, or external contracts',
     );
   }
   const aggregateVersion = release.version;

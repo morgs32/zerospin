@@ -39,6 +39,8 @@ For an Aggregate instance, `AggregateChain` records the admitted position at enr
 
 For a Service, `ServiceChain` reserves the initialization prefix when it enrolls the release. `ServiceVersionRepo` pulls finalized input through its replay subscriber. If a later pushed page starts beyond local progress, the subscriber catches up the missing prefix first. Compacted input can come from a covering published Service history.
 
+An owner branch checkpoint includes its matching pending schedules. The successor inherits those deadlines and payloads for the inclusive prefix and runs its hook on later evaluations. Use `rebuildFrom` to reevaluate the prefix and compute new deadlines or payloads for work the root Chain has yet to admit.
+
 ## Replay a finalized command
 
 `replayCommandsFanout` exposes only a contiguous finalized prefix. Startup calls `catchup()` through the first observed tip. An explicit index fixes the boundary instead. A release already past that position keeps its progress. Appends during catch-up cannot move the finish line.
@@ -102,7 +104,7 @@ For example, suppose a phone has applied results through push 50. `readPushResol
 
 Each page reads at most 64 evaluations from one candidate Archive. The Archive budgets 1 MiB for evaluations and returns an oversized first evaluation on its own so recovery can advance. Resume after the last applied push while `hasMore` is true. Always compare the returned `through` with the requested checkpoint. If publication is behind, a page with no more published results still leaves the rest of the requested range unconfirmed.
 
-**Service publication** goes directly to `ServiceVersionArchive`. `ServiceVersionChain.appendEvaluatedCommands` validates the whole page, waits for every Archive write, then commits its published head with recovery armed. `ServiceVersionRepo` keeps the page pending until that acknowledgement. If the reply is lost, it retries the same commands without re-executing them. Actor and Agent delivery use their own cursors and never read beyond the published head.
+**Service publication** goes directly to `ServiceVersionArchive`. `ServiceVersionChain.appendEvaluatedCommands` validates the whole page, waits for every Archive write, then commits its published head with recovery armed. `ServiceVersionRepo` keeps the page pending until that acknowledgement. If the reply is lost, it retries the same commands without re-executing them. Actor delivery uses its own cursors and never read beyond the published head.
 
 Each Archive range starts at a recorded owner index. A definite capacity refusal with a valid durable end position permits the VersionChain to record the successor route and retry the remaining range. A lost reply cannot establish a new route. A read stops at the inclusive inherited checkpoint, the Archive range end, the requested maximum or the published head, whichever applies first. It resumes from the last returned position.
 

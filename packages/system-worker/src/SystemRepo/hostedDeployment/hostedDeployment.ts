@@ -31,7 +31,6 @@ import {
   SERVICE_BRANCH_STORAGE_KEY,
 } from '../preflightAcceptedSystemSpec.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
-import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import {
   checkExecutableReleaseDependencies,
@@ -89,7 +88,7 @@ interface IServing {
   servingAttemptId: string;
   servingOrder: number;
   catalogOrder: number;
-  /** Installed pins can precede successful owner and Agent readiness. */
+  /** Installed pins can precede successful owner readiness. */
   specHash: string;
   activationPending?: true;
   activatingAttemptId?: string;
@@ -115,10 +114,6 @@ const initial: IServing = {
   catalogOrder: 0,
   specHash: '',
 };
-export function readPendingHostedSpec(kv: IKv, attemptId: string) {
-  return kv.get<IBegin>(pendingHostedAttemptPrefix + attemptId)?.spec;
-}
-
 export function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
 }
@@ -176,21 +171,6 @@ function checkHostedCandidate(
       };
     }
   }
-  const currentPins = readHostedPins(kv, readHostedServing(kv).specHash);
-  for (const { release, buildSha256 } of currentPins) {
-    if (!('agentName' in release)) continue;
-    const submitted = builds.get(hostedPlacement(release));
-    if (
-      !submitted ||
-      !isEqual(submitted.release, release) ||
-      submitted.buildSha256 !== buildSha256
-    ) {
-      const change = submitted ? 'replace' : 'remove';
-      return {
-        reason: `Cannot ${change} Agent ${release.agentName} on ${ownerLabel(release)}.`,
-      };
-    }
-  }
   const pinned = readHostedPins(kv, spec.hash);
   if (pinned.length && !matchesPinnedBuilds(modules, pinned)) {
     return {
@@ -214,8 +194,8 @@ function checkHostedCandidate(
         compatibility.failure instanceof ExecutableReleaseDependencyError,
     };
   }
-  // A missing KV manifest must never make an accepted Agent look uninstalled.
   const { incumbentSystemSpec, acceptedOwnerReleases } = compatibility.success;
+  const currentPins = readHostedPins(kv, readHostedServing(kv).specHash);
   const retained = new Map(
     retainedOwners.map(pin => [hostedPlacement(pin.release), pin]),
   );
@@ -411,7 +391,6 @@ export async function hostedDeployment(props: {
         );
         const attempt = { attemptId, acceptanceOrder, catalogOrder };
         if (prepared) commitHostedCatalog(tx, kv, prepared, attempt);
-        requestAgentImportAttempt(kv, spec, attempt);
         kv.put<IServing>(servingKey, {
           ...serving,
           catalogOrder,

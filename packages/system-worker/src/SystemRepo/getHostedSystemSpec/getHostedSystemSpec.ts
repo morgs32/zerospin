@@ -78,7 +78,7 @@ export const getHostedSystemSpec = Effect.fn('SystemRepo.getHostedSystemSpec')(
         db,
         selection: subscriber,
       });
-      if (!retained || 'agentName' in scope.release) {
+      if (!retained) {
         return yield* makeZerospinError('system-spec-not-accepted');
       }
       const pins = readHostedPins(kv, retained.hash);

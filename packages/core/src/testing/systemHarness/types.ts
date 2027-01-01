@@ -71,13 +71,9 @@ type IReleaseResult<
         COMMAND
       >
     : never
-  : COMMAND extends { origin: 'scheduled' }
-    ? RELEASE extends { readonly scheduled: infer SCHEDULED }
-      ? IGrantResult<{ readonly contracts: SCHEDULED }, COMMAND>
-      : never
-    : COMMAND extends { origin: 'direct' }
-      ? IGrantResult<RELEASE, COMMAND>
-      : never;
+  : COMMAND extends { origin: 'direct' }
+    ? IGrantResult<RELEASE, COMMAND>
+    : never;
 
 type IAggregateResult<
   SYSTEM extends ISystem,

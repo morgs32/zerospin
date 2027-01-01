@@ -41,29 +41,13 @@ export function validateReleaseContractGrants(
       throw new Error(`Reserved trusted command name ${name}`);
     }
   }
-  for (const name of Object.keys(release.scheduled)) {
-    if (isPrivateSubscriptionCommandName(name)) {
-      throw new Error(`Subscription reserves command ${name}`);
-    }
-  }
   validate(release.contracts, 'Trusted grant', 'ordinary', isOrdinaryContract);
   validate(
     release.external,
     'External grant',
     'external',
     contract =>
-      contract.external !== undefined &&
-      contract.agentResource === undefined &&
-      contract.continues === undefined,
-  );
-  validate(
-    release.scheduled,
-    'Scheduled registration',
-    'Agent-only',
-    contract =>
-      contract.agentResource !== undefined &&
-      contract.external === undefined &&
-      contract.continues === undefined,
+      contract.external !== undefined && contract.continues === undefined,
   );
   const canSchedule = (contract: IContractRelease) =>
     isOrdinaryContract(contract) &&

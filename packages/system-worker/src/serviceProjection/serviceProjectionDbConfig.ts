@@ -1,9 +1,9 @@
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
 import { resolutionOutboxShape } from '../actorVersionHistory/resolutionStorage.js';
 import { actorEnrollmentDbConfig } from '../projection/actorEnrollmentDbConfig.js';
-import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 
 import { serviceExposedCommandsTable } from './serviceExposedCommandsTable.js';
 import type { ServiceExposedPublicationSchema } from './serviceExposedPublication.js';

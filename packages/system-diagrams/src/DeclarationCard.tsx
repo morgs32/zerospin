@@ -17,9 +17,9 @@ export function DeclarationCard(props: {
   view?: IDeclarationCardView | undefined;
 }) {
   const { card, view } = props;
-  const isActorOrAgent = card.type === 'actor' || card.type === 'agent';
+  const isActor = card.type === 'actor';
   const initialVersion =
-    (isActorOrAgent ? card.versions.at(-1) : card.versions[0]) ?? null;
+    (isActor ? card.versions.at(-1) : card.versions[0]) ?? null;
   const focusedVersion = view?.selectedVersion;
   const [tab, setTab] = useState({
     focusedVersion,
@@ -63,7 +63,7 @@ export function DeclarationCard(props: {
               ))}
             </Tabs.List>
           )}
-          {view && isActorOrAgent && activeVersion !== null && (
+          {view && isActor && activeVersion !== null && (
             <a
               className="system-board-card-view"
               href={view.href(activeVersion)}

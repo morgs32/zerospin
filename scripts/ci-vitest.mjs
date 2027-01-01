@@ -6,7 +6,6 @@ import { mapValues } from 'es-toolkit';
 const system = 'packages/system-worker';
 const services = system + '/tests/service-*';
 const actors = system + '/tests/service-actor-*';
-const agents = system + '/tests/agent-*';
 const aggregates = system + '/tests/aggregate-*';
 const teamChatroom = system + '/tests/team-chatroom-*';
 const repoNames = system + '/tests/repo-names';
@@ -17,14 +16,13 @@ const tools = ['packages/cli', 'packages/sdk', 'packages/native'];
 export function vitestGroups() {
   const groups = {
     service: globSync(services, { exclude: [actors] }),
-    agents: globSync([agents, actors]),
+    'service-actors': globSync(actors),
     aggregate: globSync(aggregates),
     runtime: [
       system + '/src',
       ...globSync(system + '/tests/*/', {
         exclude: [
           services,
-          agents,
           aggregates,
           nativeSystemApi,
           teamChatroom,

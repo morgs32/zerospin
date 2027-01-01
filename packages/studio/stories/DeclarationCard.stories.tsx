@@ -2,12 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { PrimitiveKind } from '@zerospin/shapes';
 import { DeclarationCard } from '@zerospin/system-diagrams';
 
-import {
-  actorCard,
-  agentCard,
-  contractCard,
-  modelCard,
-} from './declarationStoryData.js';
+import { actorCard, contractCard, modelCard } from './declarationStoryData.js';
 import '@zerospin/system-diagrams/styles.css';
 
 const meta = {
@@ -34,7 +29,6 @@ export default meta;
 type IStory = StoryObj<typeof meta>;
 export const Model: IStory = {};
 export const Actor: IStory = { args: { card: actorCard } };
-export const Agent: IStory = { args: { card: agentCard } };
 export const Contract: IStory = { args: { card: contractCard } };
 export const MultipleVersions: IStory = {
   args: {

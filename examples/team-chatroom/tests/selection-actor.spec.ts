@@ -377,7 +377,10 @@ describe('Team invitation subscription', () => {
         ...system,
         aggregates: {
           ...system.aggregates,
-          team: { releases: { ...system.aggregates.team.releases, 3: teamV3 } },
+          team: {
+            ...system.aggregates.team,
+            releases: { ...system.aggregates.team.releases, 3: teamV3 },
+          },
         },
       }),
     });

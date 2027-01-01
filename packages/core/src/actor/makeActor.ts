@@ -54,7 +54,6 @@ export type IValidActorContracts<
 > = {
   [P in keyof CONTRACTS]: CONTRACTS[P] extends
     | { readonly external: IExternalContractDefinition }
-    | { readonly agentResource: unknown }
     | { readonly continues: unknown }
     ? never
     : P extends CONTRACTS[P]['commandName']

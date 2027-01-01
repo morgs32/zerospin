@@ -1,6 +1,5 @@
 import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import {
-  AgentAggregateSubmissionSchema,
   AggregateInitializationInputSchema,
   CommandScheduleSchema,
   DirectAggregateCommandSchema,
@@ -30,12 +29,6 @@ import { isEqual } from 'es-toolkit';
 
 import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
-import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
-import {
-  AgentNodeVersionSchema,
-  type IAgentNodeVersion,
-} from '../agentNodeProducer/AgentNodeVersionSchema.js';
-import { transitionAgentNodeProducerTx } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
 import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import type { IAggregateReplayAdapterRequest } from '../aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.js';
 import {
@@ -86,7 +79,6 @@ import {
   validateReleaseAdmission,
   type AggregateAdmissionInputSchema,
 } from '../ownerOperations/validateReleaseAdmission.js';
-import { readPublishedPush } from '../readPublishedPush.js';
 import { AggregateVersionChains } from '../repoServices/AggregateVersionChains.js';
 import { resourcePageRequest } from '../resourceBranch/readResourceChangePage.js';
 import type {
@@ -111,10 +103,6 @@ import {
 } from '../workerConfiguration/workerConfiguration.js';
 
 import { acknowledgeAggregateBranch } from './acknowledgeAggregateBranch/acknowledgeAggregateBranch.js';
-import {
-  admitAggregateAgentCommandTx,
-  matchesAggregateAgentProducer,
-} from './admitAggregateAgentCommandTx.js';
 import {
   admitCommandContinuation,
   readPendingCommandDelivery,
@@ -141,7 +129,6 @@ import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggrega
 import { executeCommand } from './executeCommand/executeCommand.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectCommand } from './executeDirectCommand/executeDirectCommand.js';
-import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 import { readAggregateBranchPage } from './readAggregateBranchPage/readAggregateBranchPage.js';
@@ -241,11 +228,6 @@ export class AggregateChain
       this.#initializeBranches,
       () => !!pendingAggregateBranches(this.db).get(),
     );
-    this.recoveryRegistry.register(
-      'initializeAgentRepos',
-      this.#initializeAgentRepos,
-      () => !this.#scheduledAgentsInitialized,
-    );
   }
 
   /** Finish every durable import, including pins owned by a release removed from ordinary fanout. */
@@ -299,13 +281,6 @@ export class AggregateChain
       }
       return deserialize(await response.text());
     };
-
-  #scheduledAgentsInitialized = false;
-
-  readonly #initializeAgentRepos = Effect.gen({ self: this }, function* () {
-    yield* initializeAgentRepos({ key: this.key, db: this.db });
-    this.#scheduledAgentsInitialized = true;
-  });
 
   readonly #listedReleases: { aggregateVersion: number }[] = [];
 
@@ -1316,155 +1291,6 @@ export class AggregateChain
           Effect.provideService(AggregateVersionChains, {
             getRepo: getAggregateVersionChain,
           }),
-        );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  async activateAgentVersion(props: IAgentNodeVersion) {
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
-        onExcessProperty: 'error',
-      }).pipe(
-        mapParseError({
-          code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent producer version',
-        }),
-        Effect.tap(Effect.promise(this.activate)),
-        Effect.flatMap(({ agentName, agentVersion }) =>
-          transitionAgentNodeProducerTx(
-            this.db,
-            { agentName, agentVersion },
-            'activate',
-          ),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  async retireAgentVersion(props: IAgentNodeVersion) {
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
-        onExcessProperty: 'error',
-      }).pipe(
-        mapParseError({
-          code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent producer version',
-        }),
-        Effect.tap(Effect.promise(this.activate)),
-        Effect.flatMap(({ agentName, agentVersion }) =>
-          transitionAgentNodeProducerTx(
-            this.db,
-            { agentName, agentVersion },
-            'retire',
-          ),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  async admitFromAggregateAgentNode(props: {
-    source: {
-      systemId: string;
-      aggregateName: string;
-      aggregateId: string;
-      agentName: string;
-    };
-    pushIndex: number;
-    command: typeof AgentAggregateSubmissionSchema.Type;
-  }) {
-    return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        const decoded = yield* Schema.decodeUnknownEffect(
-          Schema.Struct({
-            source: Schema.Struct({
-              systemId: Schema.NonEmptyString,
-              aggregateName: Schema.NonEmptyString,
-              aggregateId: Schema.NonEmptyString,
-              agentName: Schema.NonEmptyString,
-            }),
-            pushIndex: VersionSchema,
-            command: AgentAggregateSubmissionSchema,
-          }),
-        )(props, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'aggregate-producer-binding-invalid',
-            prefix: 'Invalid Aggregate Agent push',
-          }),
-        );
-        const { source, command } = decoded;
-        if (!matchesAggregateAgentProducer(this.key, source, command)) {
-          return yield* makeZerospinError('aggregate-producer-binding-invalid');
-        }
-        yield* Effect.promise(this.activate);
-        const readPosition = () =>
-          readActiveProducerPosition(
-            this.db,
-            source.agentName,
-            command.agentVersion,
-          );
-        const lastPushIndex = yield* readPosition();
-        if (decoded.pushIndex > lastPushIndex + 1) {
-          return yield* makeZerospinError(
-            'aggregate-agent-producer-index-invalid',
-          );
-        }
-        const registered =
-          decoded.pushIndex > lastPushIndex
-            ? yield* this.#validateFreshCommand({
-                ...command,
-                origin: 'scheduled',
-                pushIndex: decoded.pushIndex,
-              }).pipe(
-                Effect.catch(error =>
-                  readPosition().pipe(
-                    Effect.flatMap(position =>
-                      decoded.pushIndex <= position
-                        ? Effect.succeed(undefined)
-                        : Effect.fail(error),
-                    ),
-                  ),
-                ),
-              )
-            : undefined;
-        const submission = { ...decoded, key: this.key };
-        const result = yield* admitAggregateAgentCommandTx(
-          this.db,
-          submission,
-          registered,
-        ).pipe(
-          this.repoAlarms.commitWithRecovery,
-          Effect.catchTag('ReadPublishedAgentPush', () =>
-            Effect.succeed(undefined),
-          ),
-        );
-        if (result) return result;
-        // Compaction raced admission. Recheck the active installation under
-        // the transaction after retrieving the immutable published input.
-        const published = yield* readPublishedPush({
-          pushIndex: submission.pushIndex,
-          compactedThroughIndex:
-            this.db.select().from(this.schema.commandProgress).get()
-              ?.compactedThroughIndex ?? 0,
-          readPage: page => this.#readReplayPage(page),
-          matches: row =>
-            row.origin === 'scheduled' &&
-            'agentName' in row &&
-            row.agentName === command.agentName &&
-            row.agentVersion === command.agentVersion &&
-            row.pushIndex === submission.pushIndex,
-        });
-        return yield* admitAggregateAgentCommandTx(
-          this.db,
-          { ...submission, published },
-          registered,
-        ).pipe(
-          this.repoAlarms.commitWithRecovery,
-          Effect.catchTag('ReadPublishedAgentPush', () =>
-            Effect.fail(makeZerospinError('node-admission-checkpoint-invalid')),
-          ),
         );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );

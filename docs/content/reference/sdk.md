@@ -10,7 +10,7 @@ order: 1
 import * as sdk from '@zerospin/sdk';
 ```
 
-Use [`@zerospin/sdk`](/reference/browser#browser-sdk) to share model and contract declarations, identity and command helpers, and inference types across browser and backend code. Import executable Actor, Aggregate, Service, Agent and System authoring, configuration, contract extensions and external implementations from `@zerospin/sdk/server`. That entry resolves in Node and workerd. When [packaging an iPhone System](/reference/cli#package-an-iphone-system), the CLI enables the `zerospin-native` export condition to bundle these declarations for JavaScriptCore. A plain Vite browser build rejects the entry even through an application re-export. A browser Session can still use `import type { system }` to infer its types from a backend module. React bindings live in `@zerospin/react`.
+Use [`@zerospin/sdk`](/reference/browser#browser-sdk) to share model and contract declarations, identity and command helpers, and inference types across browser and backend code. Import executable Actor, Aggregate, Service and System authoring, configuration, contract extensions and external implementations from `@zerospin/sdk/server`. That entry resolves in Node and workerd. When [packaging an iPhone System](/reference/cli#package-an-iphone-system), the CLI enables the `zerospin-native` export condition to bundle these declarations for JavaScriptCore. A plain Vite browser build rejects the entry even through an application re-export. A browser Session can still use `import type { system }` to infer its types from a backend module. React bindings live in `@zerospin/react`.
 
 This reference follows the [shared barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/index.ts) and [server barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/server/index.ts) and current unreleased workspace source. Use matching workspace packages rather than assuming a registry version has these APIs. A declaration factory normally runs at module evaluation; an Effect is a description of work to run later; canonical operation definitions expose codecs and lazy constructors, named program methods record deferred descriptions, and programs return only their domain result.
 
@@ -86,13 +86,6 @@ callbacks. You can also remove a guard or the entire Session with `null`.
 Selections can bind declared string identity fields with Drizzle placeholders. An Aggregate Actor can also use `sql.placeholder('aggregateId')`. Declare a selection for each shared read and mutation, including private models and deprecated grants. Use `db.findMany(model)` for all rows.
 
 Do not read “selection” as write authorization. Exposing a cart query does not grant permission to mutate any cart ID. See [actors and authorization](/handbook/actors-and-authorization), [the aggregate actor](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/actors/userActorV1.ts).
-
-When creating an owner release, pass Agent-only implementations in `contracts`.
-`makeAggregate` and `makeService` put them in `release.scheduled`. An owner
-upgrade inherits these registrations. Use the `scheduled` patch to add or
-replace a registration or set an existing key to `null` to remove it.
-The `contracts` patch applies only to explicit trusted grants. The matching
-Agent schedule supplies the grant for the Agent-only command.
 
 Place provider implementations in `external`. The operation registers its
 private continuation implicitly. Session definitions and locks contain the
@@ -244,54 +237,6 @@ it.effect('reads the original invitation and a projected status', () =>
 
 [Contract reads](#contract-authoring) are also projections. For a contract that declares `fields: ['status', 'expiresAt']` on `teamInvitation`, use `sdk.whereSource(teamInvitationV1, { aggregateId: teamId, id: invitationId })`. Even without `columns`, the result is a flat row with `id` and those two fields. Read the status as `offer.status`.
 
-## Agent command schedules
-
-Use `server.makeAggregateAgentRelease` with `aggregateName` and `aggregateVersion`,
-or `server.makeServiceAgentRelease` with `serviceName` and `serviceVersion`.
-Both require `agentName`, `agentVersion` and a nonempty `commandSchedules` map.
-
-```ts
-import * as server from '@zerospin/sdk/server';
-export const reservationsAgentV1 = server.makeServiceAgentRelease({
-  serviceName: 'promotion',
-  serviceVersion: 1,
-  agentName: 'reservations',
-  agentVersion: 1,
-  commandSchedules: {
-    expireReservation: {
-      contract: expireReservationV1,
-      model: promotionReservationV1,
-      fields: ['status', 'purchaseId', 'expiresAt'],
-      dueAt: ({ row }) =>
-        row.status === 'reserved' && row.purchaseId === null
-          ? row.expiresAt
-          : null,
-    },
-  },
-});
-```
-
-Each key must equal `contract.commandName`. Import the exact
-[Agent-only contract](/handbook/contracts-and-operations#agent-only-contracts)
-and model objects registered on the bound owner release. The model must match the
-contract’s resource name and abbreviation. Each Agent can schedule a contract
-once. Other Agents can schedule the same contract independently.
-
-`dueAt({ row })` receives only `id` and that schedule’s declared fields. Return
-an absolute millisecond timestamp as a safe integer or `null` synchronously.
-Use a deterministic calculation. The callback has no database access.
-[Register the Agent](/handbook/releases-and-systems#register-agents) to grant
-that exact contract version. The owner decides whether the work still applies
-when it executes the command.
-
-The payload is `{ resourceId, dueAt }`. The same payload
-can recur at a different `pushIndex`. Keep the owner contract’s reads and
-operations explicit. The schedule’s `fields` only control what the Agent
-projects and passes to this callback. If a deadline depends on another row,
-[maintain it in the owner program](/guides/server-and-external-work#schedule-a-reminder).
-See [deadline changes](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
-for cancellation and rearming.
-
 ## Contract authoring
 
 | Export                                                              | Inputs                                                                                                             | Result and use                                                                                                                                 |
@@ -299,7 +244,6 @@ for cancellation and rearming.
 | `defineAggregateContract` / `defineServiceContract`                 | Command name string                                                                                                | Canonical immutable definition in the concrete aggregate or service family                                                                     |
 | `makeContract`                                                      | `{ definition, version, payload, models?, operations?, failures?, guard?, result?, program? }`                     | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result       |
 | `upgradeContract`                                                   | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }`              | New declaration and explicit Effect-returned payload conversion edge                                                                           |
-| `makeContract`                                                      | `{ definition, version, resource, models?, operations?, failures?, guard?, result?, program? }`                    | Claims-free Agent-only contract. The unversioned `defineModel` identity types `payload.resourceId`.                                            |
 | `upgradeContract`                                                   | `{ from, version, models?, operations?, failures?, guard?, result?, program? }`                                    | Inherits the resource and supplies identity payload adapters in both directions.                                                               |
 | `defineAggregateExternalContract` / `defineServiceExternalContract` | `{ name, version, payload, response }`                                                                             | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                                  |
 | `makeContinuation`                                                  | `{ definition, version, continues, models, operations, failures?, program }`                                       | Server-only private contract. Receives the admitted `commandId` plus inferred `payload` and `outcome`.                                         |
@@ -314,15 +258,6 @@ for cancellation and rearming.
 An ordinary shared `program` must include an injected recording-method Effect in its inferred return type. A conditional path can return early with zero operations. Use a query for read-only work. A payload declaration with a void result can omit `program` when the Aggregate or Service release binds a recording extension to that exact contract. Release upgrades check that binding after inheritance.
 
 Programs return only their domain result. Omit the result codec when the result is `undefined`. Persistence records `null`. Ordinary upgrades inherit omitted fields, including callbacks, operation maps and result codecs. TypeScript checks inherited guards and programs against the resulting inputs and result type. Evaluation still validates actual values against their schemas, including refinements. Supplied operation entries replace matching keys. Payload and model patches use `null` to remove an entry. Omitted `up` is an identity edge with source and destination validation. Reverse `down` adapters remain explicit.
-
-Agent-only programs receive exactly `{ resourceId, dueAt }` as their payload.
-`dueAt` is the original scheduled timestamp in milliseconds. Omit `result` for
-a `void` program, encoded as `null`, or declare a codec to retain success data.
-A new Agent-only contract can omit `program` when its result accepts `void`.
-Upgrades inherit omitted fields. Patch `operations` and `failures` by key. A `null` value removes an existing entry. When changing `result`, supply a new `program`
-unless the inherited program already returns a value the new codec accepts.
-The factories reject authored `claims`,
-`payload`, `up` and `down`. See [Agent-only contracts](/handbook/contracts-and-operations#agent-only-contracts).
 
 An Aggregate external `request` receives `{ aggregateId, payload, serviceApis }`.
 `aggregateId` is the owning instance's address, supplied by the pinned
@@ -593,12 +528,7 @@ Use the [CLI](/reference/cli) to run, seed, and deploy an authored config. Brows
 
 Use `server.makeSystemSpec({ system })` in server or build code to supply metadata to [`SystemDiagrams`](/guides/system-diagrams). Projection needs the authored declaration, without starting a Zerospin runtime or fetching backend data. Pass the resulting metadata through the application's existing data-loading path; keep executable declarations out of the browser bundle.
 
-`ISystemSpec` stores complete model, Contract, Actor and Agent definitions in
-owner-local version registries. A portable Agent schedule is keyed by command
-name and records `contractVersion`, `modelName`, `modelVersion` and `fields`.
-Mutation metadata uses `{ modelName, version }`. Actor exposed-model projections
-remain inline. Pass the normalized JSON directly to `SystemDiagrams` to inspect
-the bindings.
+`ISystemSpec` stores complete model, Contract and Actor definitions in owner-local version registries. Scheduled grants pin exact contract versions, and `scheduleDispatcher` selects the release that offers due work. Mutation metadata uses `{ modelName, version }`. Actor exposed-model projections remain inline. Pass the normalized JSON directly to `SystemDiagrams` to inspect the bindings.
 
 ## Release API reads
 

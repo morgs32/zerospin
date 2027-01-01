@@ -37,7 +37,6 @@ import { makeHarnessExecutor } from '@zerospin/core/testing/systemHarness/makeHa
 import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { prepareHarnessOutput } from '@zerospin/core/testing/systemHarness/prepareHarnessOutput';
-import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcileHarnessAgents';
 import { makeZerospinError, type IAnyError } from '@zerospin/error';
 import { CuidFactory, encodeShape, primitives } from '@zerospin/shapes';
 import { Context, Effect, Exit, Layer, Schema } from 'effect';
@@ -279,7 +278,6 @@ describe('Receipt delivery', () => {
           system,
           stores: yield* makeHarnessStores({ system, queue, indexByChain }),
           indexByChain,
-          agents: yield* makeHarnessAgents(system),
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           queue,
           countExecution: () => Effect.void,
@@ -1207,7 +1205,6 @@ describe('Receipt continuations', () => {
     const executor = makeHarnessExecutor({
       system,
       stores,
-      agents: yield* makeHarnessAgents(system),
       readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
       queue,
       indexByChain,

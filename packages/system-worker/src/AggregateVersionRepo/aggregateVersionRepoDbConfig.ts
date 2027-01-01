@@ -1,10 +1,10 @@
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives, type IAnyTables } from '@zerospin/shapes';
 
 import { evaluatedAggregateCommandShape } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { invocationDbConfig } from '../externalOperations/invocationDbConfig.js';
 import { selectionDbConfig } from '../makeSelectionFanoutQueue/selectionStorage.js';
-import { commandScheduleDbConfig } from '../projection/commandScheduleTables.js';
 import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
 
 export const aggregateVersionRepoDbConfig = makeDbConfig({

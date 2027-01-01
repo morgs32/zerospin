@@ -3,7 +3,7 @@
 `dev` loads `zerospin.config.ts` and its System declaration module from the
 project. It builds the Worker executables from the checkout and starts one
 local Workerd session with `SystemWorker`, a Worker for each registered
-Aggregate or Service release, and `AgentWorker`. Each Worker has the same
+Aggregate or Service release. Each Worker has the same
 ownership and bindings as in deployment. `deploy` owns Cloudflare
 publication and traffic promotion.
 
@@ -55,15 +55,10 @@ SystemRepo for verification when accepting the promoted version. If the
 acceptance reply was lost, recovery also recognizes the exact candidate
 SystemSpec with its prepared pins and all previously accepted pins intact.
 
-Each named Agent has a deployed AgentWorker with one AggregateAgentRepo or
-ServiceAgentRepo namespace. The generated module imports its selected Agent.
-The AgentRepo reads committed rows from the bound owner release and installs
-its schedule before activation. Development hosts both classes on one local
-AgentWorker.
-Redeploys keep the serving placement and namespace IDs. After promotion the
-CLI verifies the executing SystemRepo version, finishes AgentWorker activation,
-and initializes the System. The first deploy opens ingress after initialization.
-The CLI prints progress and reports **Live** when these checks succeed.
+Redeploys retain the serving release bindings and namespace IDs. After promotion
+the CLI verifies the executing SystemRepo version and initializes the System.
+The first deploy opens ingress after initialization. The CLI reports **Live**
+after these checks succeed.
 
 ## Optional telemetry
 
@@ -92,7 +87,7 @@ present nonempty process values for declared secret names.
 [Workspace acquisition](./src/deploy/utils/openWranglerDeploymentWorkspace.ts)
 removes these values from the Wrangler subprocess environment and writes them
 to temporary files with mode `0600`. The stable Worker receives the telemetry
-values and framework keys. Release Workers and `AgentWorker` receive only the
+values and framework keys. Release Workers receive only the
 telemetry values. The uploads use `--secrets-file`. The CLI reuses registered
 release Workers and deletes the temporary files during scoped cleanup.
 Wrangler

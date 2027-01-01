@@ -8,7 +8,6 @@
         {
           "target": "lib",
           "projects": [
-            "@zerospin/agent-worker",
             "@zerospin/core",
             "@zerospin/error",
             "@zerospin/logger",

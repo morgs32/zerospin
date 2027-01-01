@@ -1,15 +1,15 @@
 import { expect, it } from '@effect/vitest';
+import {
+  makeCommandScheduleOperations,
+  readDueCommandSchedule,
+  retireCommandSchedule,
+} from '@zerospin/core/commandSchedule/applyCommandSchedules';
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import * as Effect from 'effect/Effect';
 
-import {
-  makeCommandScheduleOperations,
-  readDueCommandSchedule,
-  retireCommandSchedule,
-} from '../../src/projection/applyCommandSchedules.js';
-import { commandScheduleDbConfig } from '../../src/projection/commandScheduleTables.js';
 import { observeReservationExpiryV1 } from '../declarations/contracts/service/observeReservationExpiryV1.js';
 
 it.effect(

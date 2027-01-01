@@ -1,4 +1,5 @@
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import * as Effect from 'effect/Effect';
 
 import { probe } from '../../aggregate-adapter-failures/probeV1.ts';
 import { changeAggregateReservationV1 } from '../contracts/aggregate/changeAggregateReservationV1.ts';
@@ -17,8 +18,11 @@ export const agentAccountV1 = makeAggregate({
   actors: {},
 
   contracts: {
-    expireScheduledReservation: expireScheduledReservationV1,
     changeAggregateReservation: changeAggregateReservationV1,
   },
   external: {},
+  scheduledContracts: {
+    expireScheduledReservation: expireScheduledReservationV1,
+  },
+  onEvaluatedCommand: () => Effect.void,
 });

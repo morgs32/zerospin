@@ -1,4 +1,4 @@
-/** Compile-only checks for Agent grants, command results and selected rows. */
+/** Compile-only checks for scheduling grants, command results and selected rows. */
 import { expectTypeOf } from '@effect/vitest';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import { stageServiceSessionCommand, useSession } from '@zerospin/react';
@@ -7,7 +7,6 @@ import type { ISystemApi } from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
-import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
 import type { cartSubmissionV1 } from '../src/zerospin/aggregates/user/models/cartSubmission/CartSubmissionV1.ts';
 import { marketplaceSessionDefinition } from '../src/zerospin/marketplaceSessionDefinition.ts';
 import type { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
@@ -30,25 +29,24 @@ export function commandOutcomeExamples(
   }
 }
 
-export function agentReleaseInferenceExamples(api: ISystemApi) {
-  expectTypeOf(system.services.marketplace.agents.reservations).toEqualTypeOf<
-    typeof reservationsAgentV1
-  >();
-  const schedule = reservationsAgentV1.commandSchedules.expireReservation;
-  expectTypeOf(schedule.contract).toEqualTypeOf<
-    typeof marketplaceServiceReleaseV1.scheduled.expireReservation
+export function scheduleInferenceExamples(api: ISystemApi) {
+  const schedule =
+    system.services.marketplace.releases[1].scheduledContracts
+      .expireReservation;
+  expectTypeOf(schedule).toEqualTypeOf<
+    typeof marketplaceServiceReleaseV1.scheduledContracts.expireReservation
   >();
   expectTypeOf<
     typeof marketplaceServiceReleaseV1.contracts
   >().not.toHaveProperty('expireReservation');
-  type IExpiry = IInferCommandPayload<typeof schedule.contract.payload>;
+  type IExpiry = IInferCommandPayload<typeof schedule.payload>;
   expectTypeOf<IExpiry>().toEqualTypeOf<{
     readonly resourceId: `prv_${string}`;
     readonly dueAt: number;
   }>();
   const payload: IExpiry = { resourceId: 'prv_one', dueAt: 600000 };
   const service = api.getServiceApi(system.services.marketplace.releases[1]);
-  // @ts-expect-error An Agent schedule does not grant System execution.
+  // @ts-expect-error An owner schedule does not grant System execution.
   service.expireReservation(payload);
 }
 

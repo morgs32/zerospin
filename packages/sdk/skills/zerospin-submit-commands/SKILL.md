@@ -70,7 +70,7 @@ apply its model-data invariant throughout this task.
 
 Admitted commands have a single `origin` and applicable fields at the command
 root. Session submissions require their complete Node tuple. Direct calls and
-automatic Agent commands omit that tuple. The emitting Chain admits a private
+scheduled owner commands omit that tuple. The emitting Chain admits a private
 `origin: 'continuation'` command only for the exact recorded operation. It has
 its own `id` and position and carries `sourceIndex` and `operationIndex`.
 A command operation also retains its issuing `declaration`. The continuation
@@ -130,8 +130,8 @@ content conflict fails the wait and preserves the original outcome.
 For failure presentation, confirmation, or uncertain delivery, read
 [completion boundaries](references/completion-boundaries.md).
 
-An Agent declares `commandSchedules` for Agent-only owner contracts. Each
-`dueAt({ row })` returns an integer timestamp or `null` from committed fields.
-When a deadline arrives, Zerospin enqueues `{ resourceId, dueAt }` with the
-original timestamp. The owner contract rechecks eligibility and performs any
-writes. The Agent observes committed changes and receives no result callback.
+A release hook declares `scheduledContracts` and calls
+`scheduleCommand(contract, { key, at, payload })` during evaluation. The
+designated release offers due occurrences. The Aggregate instance or Service
+issues each command under its stable address and checks current eligibility
+during original execution.

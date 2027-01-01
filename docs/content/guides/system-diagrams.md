@@ -39,11 +39,11 @@ Add `@zerospin/system-diagrams` alongside the matching `@zerospin/sdk` release i
 pnpm add @zerospin/sdk @zerospin/system-diagrams
 ```
 
-`SystemDiagrams` places Aggregates and Services in a left sidebar outline, styled after the docs app. Select an Aggregate or Service to display its Actors, Agents, Models, and Contracts columns. One owner is displayed at a time.
+`SystemDiagrams` places Aggregates and Services in a left sidebar outline, styled after the docs app. Select an Aggregate or Service to display its Actors, Models, and Contracts columns. One owner is displayed at a time.
 
-One card groups each logical declaration's versions numerically, oldest first. Cards show authored names and versions. Agents have no version badge, and repeated names remain separate within each Aggregate or Service.
+One card groups each logical declaration's versions numerically, oldest first. Cards show authored names and versions. Repeated names remain separate within each Aggregate or Service.
 
-The board uses the docs app's bundled fonts, canvas and paper colors, thin separators, and underlined actions. The outline supports keyboard navigation. The board fills the viewport with fixed column headings and independently scrolling card areas; narrow screens can scroll horizontally across the four columns. No graph controls or relationship lines remain.
+The board uses the docs app's bundled fonts, canvas and paper colors, thin separators, and underlined actions. The outline supports keyboard navigation. The board fills the viewport with fixed column headings and independently scrolling card areas; narrow screens can scroll horizontally across the columns. No graph controls or relationship lines remain.
 
 Model fields and contract payloads appear as always-visible compact tables, flush with their white card edges. Each table scrolls horizontally and includes types, nullability, keys, uniqueness, defaults, and references. Multiple versions have separate labelled tables, and empty shapes display “No fields declared.”
 
@@ -64,7 +64,7 @@ Aggregate and Service predecessor declarations directly from the
 declarations.
 
 The portable shape stores full definitions in each owner's `modelVersions`,
-`contractVersions`, `actorVersions` and `agentVersions`. Release maps contain exact
+`contractVersions` and `actorVersions`. Release maps contain exact
 numeric version bindings; `SystemDiagrams` resolves these through the same owner.
 Actor exposed-model projections remain inline so limited views retain their exact
 fields. Native declaration APIs and browser session locks keep their own shapes.
@@ -135,18 +135,17 @@ shell and mounts the board in the browser; SSR and hydration are disabled. The
 root redirects to the first Aggregate, or the first Service when no Aggregate
 is declared. Every owner has a direct reloadable page URL.
 
-## Filter by an Actor or Agent
+## Filter by an Actor
 
-Choose a version tab on an Actor or Agent card, then follow **View →** on its
+Choose a version tab on an Actor card, then follow **View →** on its
 right. The URL records the exact selected version, for example
 `/aggregates/organization?actor=mentor&version=1`. Tabs choose the version to
-view; they do not apply the filter themselves. Actor and Agent cards initially
+view; they do not apply the filter themselves. Actor cards initially
 select the newest version.
 
 Models and Contracts now show the selected declaration's exact scope. Actor
 model tables preserve its `exposedModels` field shapes, including limited
-models. For Agents, each command schedule identifies the model, required
-fields and granted contract version. Other Actors and Agents remain
+models. The contract column includes the Actor’s scheduled grants. Other Actors remain
 available for switching. The label beside the owner heading clears the filter;
 switching owners also clears it. Reload and browser history preserve selection.
 Unavailable selections provide a clear action rather than choosing another

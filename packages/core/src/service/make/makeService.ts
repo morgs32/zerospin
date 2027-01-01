@@ -11,22 +11,19 @@ import {
 } from '../../contracts/makeServiceContractExtension.ts';
 import type {
   IServiceContracts,
-  IUnscheduledGrants,
+  IInvocationGrants,
 } from '../../contracts/types.ts';
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   executionContracts,
-  resolveDeclaredContracts,
+  trustedContracts,
   type IExplicitContracts,
   type IOrdinaryExecutionInventory,
-  type IScheduledContractPatch,
-  type IScheduledContracts,
-  type ITrustedContractPatch,
-  type ITrustedContracts,
 } from '../../declaration/executionContracts.ts';
 import {
   OwnerEvaluatedCommandHookSchema,
   type IOwnerEvaluatedCommandHook,
+  type IOwnerScheduleDeclarations,
 } from '../../declaration/ownerEvaluatedCommandHook.ts';
 import {
   patchRecord,
@@ -117,9 +114,6 @@ const ServiceReleasePropsSchema = Schema.Struct({
   scheduledContracts: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
-  scheduled: Schema.optionalKey(
-    Schema.Record(Schema.String, CanonicalContractSchema),
-  ),
   version: VersionSchema,
   branchFrom: Schema.optionalKey(ServiceReleaseSchema),
   rebuildFrom: Schema.optionalKey(ServiceReleaseSchema),
@@ -182,7 +176,7 @@ export function makeService<
     >;
     models: MODELS & IAssertValidModels<NoInfer<MODELS>>;
     subscriptions?: SOURCES;
-    external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
+    external?: EXTERNAL & IInvocationGrants<NoInfer<EXTERNAL>>;
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
     };
@@ -215,7 +209,7 @@ export function makeService<
 ): IServiceRelease<
   NAME,
   MODELS,
-  ITrustedContracts<CONTRACTS>,
+  CONTRACTS,
   ACTORS,
   VERSION,
   EXTERNAL,
@@ -224,9 +218,9 @@ export function makeService<
   LAYER,
   EXTENSIONS,
   SOURCES,
-  IScheduledContracts<CONTRACTS>,
   IOrdinaryExecutionInventory<CONTRACTS & HOOK_CONTRACTS, ACTORS>
->;
+> &
+  IOwnerScheduleDeclarations<'service', HOOK_CONTRACTS>;
 
 export function makeService({
   definition,
@@ -236,11 +230,6 @@ export function makeService({
 }): unknown {
   if ('branchFrom' in props || 'rebuildFrom' in props) {
     throw new Error('Use upgradeService to name a predecessor');
-  }
-  if ('scheduled' in props) {
-    throw new Error(
-      'Register Agent-only contracts in contracts when using makeService',
-    );
   }
   return constructService(definition, props);
 }
@@ -257,7 +246,6 @@ export function upgradeService<
   const EXTERNAL extends IPatch<IServiceContracts> = {},
   const CONTRACTS extends IPatch<IServiceContracts> = {},
   const HOOK_CONTRACTS extends IServiceContracts = {},
-  const SCHEDULED extends IPatch<IServiceContracts> = {},
   const EXTENSIONS extends IPatch<IAnyServiceRelease['extensions']> = {},
   const API extends IPatch<IReleaseApi> = {},
   FROM extends IAnyServiceRelease = BRANCH | REBUILD,
@@ -273,10 +261,6 @@ export function upgradeService<
   NEXT_CONTRACTS extends IServiceContracts = IPatched<
     FROM['contracts'],
     CONTRACTS
-  >,
-  NEXT_SCHEDULED extends IServiceContracts = IPatched<
-    FROM['scheduled'],
-    SCHEDULED
   >,
   NEXT_EXTENSIONS extends IAnyServiceRelease['extensions'] = IPatched<
     FROM['extensions'],
@@ -300,10 +284,8 @@ export function upgradeService<
       IExistingRemovals<FROM['actors'], ACTORS>;
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
-      IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
-    contracts?: CONTRACTS &
-      ITrustedContractPatch<NoInfer<CONTRACTS>> &
-      IExistingRemovals<FROM['contracts'], CONTRACTS>;
+      IInvocationGrants<IPatched<{}, EXTERNAL>>;
+    contracts?: CONTRACTS & IExistingRemovals<FROM['contracts'], CONTRACTS>;
     scheduledContracts?: HOOK_CONTRACTS;
     onEvaluatedCommand?: IOwnerEvaluatedCommandHook<
       'service',
@@ -312,9 +294,6 @@ export function upgradeService<
       >,
       NoInfer<HOOK_CONTRACTS>
     >;
-    scheduled?: SCHEDULED &
-      IScheduledContractPatch<NoInfer<SCHEDULED>> &
-      IExistingRemovals<FROM['scheduled'], SCHEDULED>;
     extensions?: EXTENSIONS & IExistingRemovals<FROM['extensions'], EXTENSIONS>;
     api?: API &
       IExistingRemovals<FROM['api'], API> &
@@ -350,7 +329,6 @@ export function upgradeService<
       | IOwnerContractRequirements<NoInfer<HOOK_CONTRACTS>>
       | IOwnerContractRequirements<NoInfer<NEXT_EXTERNAL>>
       | IOwnerContractRequirements<NoInfer<NEXT_CONTRACTS>>
-      | IOwnerContractRequirements<NoInfer<NEXT_SCHEDULED>>
       | IOwnerActorRequirements<NoInfer<NEXT_ACTORS>>
     >,
 ): IServiceRelease<
@@ -367,14 +345,14 @@ export function upgradeService<
   LAYER,
   NEXT_EXTENSIONS,
   IPatched<FROM['subscriptions'], SOURCES>,
-  NEXT_SCHEDULED,
   IOrdinaryExecutionInventory<
     NEXT_CONTRACTS & HOOK_CONTRACTS,
     NEXT_ACTORS,
     END_SUPPORT[number],
     FROM
   >
->;
+> &
+  IOwnerScheduleDeclarations<'service', HOOK_CONTRACTS>;
 export function upgradeService(
   props: IPredecessor<IAnyServiceRelease> & { subscriptions?: unknown },
 ): unknown {
@@ -433,7 +411,6 @@ function constructService(
     deprecatedContracts = [],
     actors: declaredActors = {},
     contracts: declaredContracts = {},
-    scheduled: declaredScheduled,
     scheduledContracts,
     onEvaluatedCommand,
   } = decodedProps;
@@ -447,10 +424,7 @@ function constructService(
     source => source.actor.exposedModels,
   );
   const selected = subscriptionModels(modelsByPublisher);
-  const { contracts, scheduled } = resolveDeclaredContracts(
-    declaredContracts,
-    declaredScheduled,
-  );
+  const contracts = trustedContracts(declaredContracts);
   if (scheduledContracts && !onEvaluatedCommand) {
     throw new Error('Owner schedule grants require onEvaluatedCommand');
   }
@@ -458,7 +432,6 @@ function constructService(
     branchFrom,
     rebuildFrom,
     contracts,
-    scheduled,
     ...(scheduledContracts ? { scheduledContracts } : {}),
     endSupport,
     deprecatedContracts,
@@ -504,7 +477,6 @@ function constructService(
     ...(rebuildFrom === undefined ? {} : { rebuildFrom }),
     models: Object.freeze(models),
     contracts,
-    scheduled,
     ...(scheduledContracts
       ? { scheduledContracts: Object.freeze({ ...scheduledContracts }) }
       : {}),

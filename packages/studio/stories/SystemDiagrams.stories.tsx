@@ -16,7 +16,7 @@ function DeclarationLocation({
   useLayoutEffect(() => {
     const original = window.location.href;
     const url = new URL(original);
-    for (const key of ['actor', 'agent', 'version']) {
+    for (const key of ['actor', 'version']) {
       url.searchParams.delete(key);
     }
     for (const [key, value] of new URLSearchParams(selection)) {
@@ -59,10 +59,6 @@ export const Filtering: IStory = {};
 
 export const Mentor: IStory = {
   parameters: { declarationSelection: 'actor=mentor&version=2' },
-};
-
-export const DigestWorker: IStory = {
-  parameters: { declarationSelection: 'agent=digestWorker&version=1' },
 };
 
 export const Unavailable: IStory = {

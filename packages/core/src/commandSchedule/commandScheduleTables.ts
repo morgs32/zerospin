@@ -1,6 +1,7 @@
-import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
+
+import { makeDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 
 export const commandScheduleDbConfig = makeDbConfig({
   tables: {

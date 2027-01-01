@@ -1,15 +1,13 @@
-import { encodePayload } from '@zerospin/core/contracts/encodePayload';
-import type {
-  IAnyContracts,
-  IContractRelease,
-} from '@zerospin/core/contracts/types';
-import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { and, asc, eq, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { commandScheduleDbConfig } from './commandScheduleTables.js';
+import { encodePayload } from '../contracts/encodePayload.ts';
+import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
+import type { IDb, ITx } from '../drizzle/types.ts';
+
+import { commandScheduleDbConfig } from './commandScheduleTables.ts';
 
 const { commandSchedules } = commandScheduleDbConfig.schema;
 const decodePayloadFields = Schema.decodeSync(

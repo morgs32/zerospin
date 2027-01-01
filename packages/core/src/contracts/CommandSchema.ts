@@ -99,13 +99,6 @@ const RecordedDestinationSchema = Schema.Struct({
   source: Schema.NonEmptyString,
   ...operationPosition,
 });
-export const AgentCommandSchema = Schema.Struct({
-  ...commandFields,
-  origin: Schema.Literal('scheduled'),
-  agentName: Schema.NonEmptyString,
-  agentVersion: VersionSchema,
-  pushIndex: positiveIndexSchema,
-});
 export const CommandScheduleSchema = Schema.Struct({
   key: Schema.NonEmptyString,
   sourceIndex: positiveIndexSchema,
@@ -138,7 +131,6 @@ export const CommandSchema = Schema.Union([
   InitializationCommandSchema,
   TrustedCommandSchema,
   RecordedDestinationSchema,
-  AgentCommandSchema,
   ScheduledOwnerCommandSchema,
   CommandContinuationSchema,
   ExternalContinuationSchema,
@@ -175,18 +167,6 @@ export const EncodedActorAggregateCommandSchema = Schema.Struct({
   ...aggregateFields,
   ...encoded,
 });
-export const EncodedAgentAggregateCommandSchema = Schema.Struct({
-  ...AgentCommandSchema.fields,
-  ...aggregateFields,
-  ...encoded,
-});
-export const AgentAggregateSubmissionSchema = Schema.Struct(
-  Struct.omit(EncodedAgentAggregateCommandSchema.fields, [
-    'id',
-    'origin',
-    'pushIndex',
-  ]),
-);
 export const ScheduledAggregateAdmissionSchema = Schema.Struct({
   ...Struct.omit(ScheduledOwnerCommandSchema.fields, ['id']),
   ...aggregateFields,
@@ -239,18 +219,6 @@ export const EncodedActorServiceCommandSchema = Schema.Struct({
   ...serviceFields,
   ...encoded,
 });
-export const EncodedAgentServiceCommandSchema = Schema.Struct({
-  ...AgentCommandSchema.fields,
-  ...serviceFields,
-  ...encoded,
-});
-export const AgentServiceSubmissionSchema = Schema.Struct(
-  Struct.omit(EncodedAgentServiceCommandSchema.fields, [
-    'id',
-    'origin',
-    'pushIndex',
-  ]),
-);
 export const ServiceInitializationInputSchema = Schema.Struct({
   ...Struct.omit(InitializationCommandSchema.fields, ['id']),
   ...serviceFields,

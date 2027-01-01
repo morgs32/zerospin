@@ -7,11 +7,6 @@ export { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 export { whereSource } from '@zerospin/core/models/selectionModels';
 export { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
 export { makeModel, upgradeModel } from '@zerospin/core/models/make/makeModel';
-export type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';
-export type {
-  IAggregateAgentRelease,
-  IServiceAgentRelease,
-} from '@zerospin/core/agent/types';
 export { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 
 export type { IActorRelease } from '@zerospin/core/actor/types';

@@ -1,12 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { DeclarationColumn } from '@zerospin/system-diagrams';
 
-import {
-  actorCard,
-  agentCard,
-  contractCard,
-  modelCard,
-} from './declarationStoryData.js';
+import { actorCard, contractCard, modelCard } from './declarationStoryData.js';
 import '@zerospin/system-diagrams/styles.css';
 
 const meta = {
@@ -53,13 +48,10 @@ export const Actors: IStory = {
     ],
   },
 };
-export const Agents: IStory = {
-  args: { type: 'agent', declarations: [agentCard] },
-};
 export const Contracts: IStory = {
   args: { type: 'contract', declarations: [contractCard] },
 };
-export const Empty: IStory = { args: { type: 'agent', declarations: [] } };
+export const Empty: IStory = { args: { type: 'actor', declarations: [] } };
 export const Overflow: IStory = {
   args: {
     declarations: Array.from({ length: 24 }, (_, index) => ({

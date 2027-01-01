@@ -7,7 +7,6 @@ import {
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemConfig } from '@zerospin/core/system/types';
-import { sha256 } from '@zerospin/core/utils/sha256';
 import { makeZerospinError } from '@zerospin/error';
 
 const applicationBindingFields = {
@@ -74,26 +73,6 @@ function validateApplicationWranglerConfig(
   }
 }
 
-export const aggregateAgentBindings = [
-  { name: 'AGGREGATE_AGENT_REPO', class_name: 'AggregateAgentRepo' },
-];
-export const serviceAgentBindings = [
-  { name: 'SERVICE_AGENT_REPO', class_name: 'ServiceAgentRepo' },
-];
-export const developmentAgentBindings = [
-  ...aggregateAgentBindings,
-  ...serviceAgentBindings,
-];
-
-export function getDevelopmentAgentWorkerName(systemWorkerName: string) {
-  const suffix = '-agents';
-  if (systemWorkerName.length + suffix.length <= 63) {
-    return systemWorkerName + suffix;
-  }
-  const hashedSuffix = suffix + '-' + sha256(systemWorkerName).slice(0, 24);
-  return systemWorkerName.slice(0, 63 - hashedSuffix.length) + hashedSuffix;
-}
-
 /** Framework-owned backend configuration used by the CLI. */
 export const systemWorkerBindings = [
   { name: 'SYSTEM_REPO', class_name: 'SystemRepo' },
@@ -148,7 +127,6 @@ export function makeWranglerConfig(
   }
   const frameworkBindings = [
     ...systemWorkerBindings,
-    ...developmentAgentBindings,
     { name: 'AGGREGATE_VERSION_REPO', class_name: 'AggregateVersionRepo' },
     { name: 'AGGREGATE_VERSION_CHAIN', class_name: 'AggregateVersionChain' },
     {
@@ -178,7 +156,6 @@ export function makeWranglerConfig(
     'ZEROSPIN_SYSTEM_SPEC_HASH',
     'ZEROSPIN_STORAGE_LAYOUT',
     'ZEROSPIN_TELEMETRY',
-    'ZEROSPIN_AGENT_OWNER',
     'INSTANCE_ROUTER',
     'ZEROSPIN_VERSION_METADATA',
     'ZEROSPIN_DEPLOYMENT_BOOTSTRAP',
@@ -298,7 +275,7 @@ function sqliteExports(bindings: readonly { class_name: string }[]) {
   );
 }
 
-/** Release and Agent declarations are bundled only into their execution hosts. */
+/** Bundle each owner declaration in its release Worker. */
 export function makeOwnerReleaseWranglerConfig(props: {
   stable: ReturnType<typeof makeWranglerConfig>;
   release: IOwnerRelease;
@@ -349,79 +326,8 @@ export function makeOwnerReleaseWranglerConfig(props: {
       ZEROSPIN_OWNER_RELEASE: release,
     },
     durable_objects: {
-      bindings: [
-        ...local,
-        ...rootBindings,
-        ...(stable.vars.ZEROSPIN_ENVIRONMENT === 'dev'
-          ? developmentAgentBindings
-          : []
-        ).map(binding => ({
-          ...binding,
-          script_name: getDevelopmentAgentWorkerName(stable.name),
-        })),
-      ],
+      bindings: [...local, ...rootBindings],
     },
     exports: sqliteExports(local),
-  };
-}
-
-/** Local development hosts all Agent namespaces on its Miniflare AgentWorker. */
-export function configureDevelopmentAgentPlacement<
-  CONFIG extends ReturnType<typeof makeWranglerConfig>,
->(stable: CONFIG) {
-  return {
-    ...stable,
-    durable_objects: {
-      bindings: [
-        ...stable.durable_objects.bindings,
-        ...developmentAgentBindings.map(binding => ({
-          ...binding,
-          script_name: getDevelopmentAgentWorkerName(stable.name),
-        })),
-      ],
-    },
-  };
-}
-
-/** Each AgentRepo keeps the installed view and schedule in the same namespace. */
-export function makeAgentWranglerConfig(props: {
-  stable: ReturnType<typeof makeWranglerConfig>;
-  main: string;
-  name: string;
-  localBindings: typeof aggregateAgentBindings;
-  application: ISystemConfig['wrangler'];
-}) {
-  const { stable, main, application } = props;
-  const { localBindings } = props;
-  return {
-    ...stable,
-    ...application,
-    services: Array.isArray(application?.services) ? application.services : [],
-    name: props.name,
-    main,
-    alias: undefined,
-    no_bundle: true,
-    minify: false,
-    workers_dev: false,
-    preview_urls: false,
-    vars: {
-      ...(typeof application?.vars === 'object' && application.vars !== null
-        ? application.vars
-        : {}),
-      ...stable.vars,
-    },
-    durable_objects: {
-      bindings: [
-        ...localBindings,
-        ...stable.durable_objects.bindings
-          .filter(binding =>
-            ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN'].includes(
-              binding.name,
-            ),
-          )
-          .map(binding => ({ ...binding, script_name: stable.name })),
-      ],
-    },
-    exports: sqliteExports(localBindings),
   };
 }

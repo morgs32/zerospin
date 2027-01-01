@@ -40,6 +40,16 @@ export type IOwnerEvaluatedCommandHook<
   } & (K extends 'aggregate' ? { aggregateId: string } : unknown),
 ) => Effect.Effect<void, unknown>;
 
+export type IOwnerScheduleDeclarations<
+  K extends 'aggregate' | 'service',
+  CONTRACTS extends IAnyContracts,
+> = keyof CONTRACTS extends never
+  ? unknown
+  : {
+      readonly scheduledContracts: Readonly<CONTRACTS>;
+      readonly onEvaluatedCommand: IOwnerEvaluatedCommandHook<K>;
+    };
+
 export const OwnerEvaluatedCommandHookSchema = Schema.declare(
   (value: unknown): value is (...args: never[]) => unknown =>
     typeof value === 'function',

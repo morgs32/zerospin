@@ -366,24 +366,6 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.getEvaluatedCommandPage(...args));
     }
 
-    async retireAggregateAgentSubscription(
-      ...[key, ...args]: Parameters<
-        IAggregateOperations['retireAggregateAgentSubscription']
-      >
-    ): ReturnType<IAggregateOperations['retireAggregateAgentSubscription']> {
-      const repo = this.#getAggregateVersionChain(key);
-      return ownerReply(repo.retireAgentSubscription(...args));
-    }
-
-    async enrollAggregateAgent(
-      ...[key, ...args]: Parameters<
-        IAggregateOperations['enrollAggregateAgent']
-      >
-    ): ReturnType<IAggregateOperations['enrollAggregateAgent']> {
-      const repo = this.#getAggregateVersionChain(key);
-      return ownerReply(repo.enrollAgentFromImportedCheckpoint(...args));
-    }
-
     async getAggregateActorInitializationStatus(
       ...[key, ...args]: Parameters<
         IAggregateOperations['getAggregateActorInitializationStatus']

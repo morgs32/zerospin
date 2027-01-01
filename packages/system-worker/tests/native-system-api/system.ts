@@ -1,8 +1,6 @@
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 
-import { aggregateExpiryV1 } from '../declarations/agents/aggregateExpiryV1.ts';
-import { serviceExpiryV1 } from '../declarations/agents/serviceExpiryV1.ts';
 import { agentAccountV1 } from '../declarations/aggregates/agentAccountV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 
@@ -21,15 +19,14 @@ export const system = makeSystem({
     mailbox: { releases: { 1: mailboxV1, 2: mailboxV2 } },
     organization: { releases: { 1: organizationV1, 2: organizationV2 } },
     'agent-account': {
+      scheduleDispatcher: 1,
       releases: { 1: agentAccountV1 },
-      agents: { 'aggregate-expiry': aggregateExpiryV1 },
     },
   },
   services: {
     reservations: { releases: { 1: reservationsV1 } },
     'agent-reservations': {
       releases: { 1: agentReservationsV1 },
-      agents: { 'service-expiry': serviceExpiryV1 },
     },
   },
 });
