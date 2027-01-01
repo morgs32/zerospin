@@ -2,7 +2,7 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import {
-  getServiceSelectionSubscriptions,
+  getServiceSelectionBindings,
   requireDeclaredSelection,
 } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -21,6 +21,7 @@ import {
   type ServiceSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { serviceSelectionWhere } from '../makeSelectionFanoutQueue/selectionBindingColumns.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import type { aggregateChainName } from './aggregateChainName.js';
@@ -62,7 +63,7 @@ export const requireServiceSelection = Effect.fn(
   };
   const binding = yield* requireDeclaredSelection({
     key: address,
-    subscriptions: getServiceSelectionSubscriptions(registered, address),
+    subscriptions: getServiceSelectionBindings(registered, address),
     binding: delivery.binding,
   });
   if ('input' in delivery) {
@@ -92,7 +93,12 @@ const admitServiceSelectionTx = makeTx(
   const { delivery, registered } = props;
   const { input } = delivery;
   const binding = yield* requireServiceSelection(props);
-  const prior = yield* readSelectionPosition({ tx, binding, input });
+  const prior = yield* readSelectionPosition({
+    tx,
+    binding,
+    input,
+    streamWhere: serviceSelectionWhere,
+  });
   if (prior) return { assignment: { binding, ...prior }, retry: true };
 
   const { aggregateName, aggregateVersion } = binding;

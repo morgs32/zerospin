@@ -60,6 +60,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { aggregateSelectionWhere } from '../makeSelectionFanoutQueue/selectionBindingColumns.js';
 import { isLocalRelease } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import type { IOriginalDeliveryWorker } from '../ownerOperations/ownerReleaseWorkerBindings.js';
@@ -910,6 +911,7 @@ export class ServiceChain
           db: this.db,
           binding,
           through: request.through,
+          streamWhere: aggregateSelectionWhere,
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );

@@ -25,6 +25,7 @@ import { recordOriginalCommandOutcomeTx } from '../../../packages/system-worker/
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
+import { serviceSelectionWhere } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionBindingColumns.ts';
 import { AggregateChains } from '../../../packages/system-worker/src/repoServices/AggregateChains.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
@@ -521,6 +522,7 @@ describe('Aggregate selection backlog', () => {
           db,
           binding,
           through: 2,
+          streamWhere: serviceSelectionWhere,
         });
         expect(second).toMatchObject({ sourceIndex: 2, destinationIndex: 3 });
         expect(assigned).toMatchObject({ sourceIndex: 1, destinationIndex: 2 });

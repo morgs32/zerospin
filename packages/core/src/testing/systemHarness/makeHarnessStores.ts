@@ -1,7 +1,6 @@
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Semaphore from 'effect/Semaphore';
-import { isEqual } from 'es-toolkit';
 
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
@@ -10,7 +9,7 @@ import { resolveModels } from '../../models/selectionModels.ts';
 import { makeSystemSpec } from '../../system/make/makeSystemSpec.ts';
 import {
   getAggregateSelectionSubscriptions,
-  getServiceSelectionSubscriptions,
+  getServiceSelectionBindings,
 } from '../../system/selectionSubscriptions.ts';
 import type { ISystem } from '../../system/types.ts';
 
@@ -132,35 +131,12 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
           const sources = getAggregateSelectionSubscriptions(spec, key).map(
             binding => ({ source: store, binding }),
           );
-          const releases = spec.aggregates[aggregateName]!.releases;
-          const current = releases[aggregateVersion]!;
-          const inherited = new Set(Object.keys(current.subscriptions ?? {}));
-          for (let ancestor = current; inherited.size > 0; ) {
-            for (const name of inherited) {
-              if (
-                !isEqual(
-                  ancestor.subscriptions?.[name],
-                  current.subscriptions?.[name],
-                )
-              ) {
-                inherited.delete(name);
-              }
+          for (const binding of getServiceSelectionBindings(spec, key)) {
+            if (enrolledServiceSelections.has(serviceSelectionKey(binding))) {
+              continue;
             }
-            for (const binding of getServiceSelectionSubscriptions(spec, {
-              ...key,
-              aggregateVersion: ancestor.version,
-            })) {
-              if (!inherited.delete(binding.namespace)) continue;
-              const source = yield* openService(binding);
-              if (
-                !enrolledServiceSelections.has(serviceSelectionKey(binding))
-              ) {
-                sources.push({ source, binding });
-              }
-            }
-            const previous = ancestor.branchFrom ?? ancestor.rebuildFrom;
-            if (previous === undefined) break;
-            ancestor = releases[previous]!;
+            const source = yield* openService(binding);
+            sources.push({ source, binding });
           }
 
           // Publish each baseline and install its delta recipient under the same

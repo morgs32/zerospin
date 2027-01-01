@@ -3,8 +3,8 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { SelectionBindingSchema } from '@zerospin/core/models/selectionBinding';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import {
-  getAggregateSelectionSubscriptions,
-  getServiceSelectionSubscriptions,
+  getAggregateSelectionBindings,
+  getServiceSelectionBindings,
   requireDeclaredSelection,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -14,6 +14,10 @@ import * as Schema from 'effect/Schema';
 import type { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
+import {
+  aggregateSelectionWhere,
+  serviceSelectionWhere,
+} from './selectionBindingColumns.js';
 import {
   enrollSelectionTx,
   readSelectionReadinessBound,
@@ -120,7 +124,7 @@ export const resolveAggregateSubscription = Effect.fn(
   const declared = yield* requireDeclaredSelection({
     key: address,
     binding,
-    subscriptions: getAggregateSelectionSubscriptions(spec, address),
+    subscriptions: getAggregateSelectionBindings(spec, address),
   });
   yield* Effect.promise(activate);
   return declared;
@@ -145,6 +149,7 @@ export const subscribeAggregateSelection = Effect.fn(
       declared,
       getRelease(),
       readSourceIndex,
+      aggregateSelectionWhere,
       captureReadiness(kv, lookup.subscription),
     ),
   );
@@ -180,7 +185,7 @@ export const resolveServiceSubscription = Effect.fn(
   const declared = yield* requireDeclaredSelection({
     key: address,
     binding,
-    subscriptions: getServiceSelectionSubscriptions(spec, address),
+    subscriptions: getServiceSelectionBindings(spec, address),
   });
   yield* Effect.promise(activate);
   return declared;
@@ -205,6 +210,7 @@ export const subscribeServiceSelection = Effect.fn(
       declared,
       getRelease(),
       readSourceIndex,
+      serviceSelectionWhere,
       captureReadiness(kv, lookup.subscription),
     ),
   );

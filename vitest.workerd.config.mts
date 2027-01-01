@@ -409,6 +409,49 @@ const fixturePlacements: Readonly<
     ],
     runner: { aggregateName: 'team', aggregateVersion: 2 },
   },
+  'selection-continuity': {
+    releases: [
+      aggregateRelease(
+        'organization',
+        1,
+        '../selection/organizationV1.ts',
+        'organization',
+      ),
+      aggregateRelease(
+        'organization',
+        2,
+        '../selection/rebuiltOrganizationV2.ts',
+        'rebuiltOrganizationV2',
+      ),
+      aggregateRelease(
+        'organization',
+        3,
+        '../selection/rebuiltOrganizationV3.ts',
+        'rebuiltOrganizationV3',
+      ),
+      aggregateRelease(
+        'organization',
+        7,
+        './organizationV7.ts',
+        'organizationV7',
+      ),
+      aggregateRelease(
+        'team',
+        2,
+        '../selection-independent/teamV2.ts',
+        'teamV2',
+      ),
+      serviceRelease(
+        'users',
+        1,
+        '../selection-independent/usersV1.ts',
+        'usersV1',
+      ),
+      serviceRelease('users', 2, './usersV2.ts', 'usersV2'),
+      serviceRelease('users', 3, './usersV3.ts', 'usersV3'),
+    ],
+    runner: 'system',
+  },
   'selection-independent-aggregate': {
     releases: independentSelectionReleases,
     runner: { aggregateName: 'organization', aggregateVersion: 2 },

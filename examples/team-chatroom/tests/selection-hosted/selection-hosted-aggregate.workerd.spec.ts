@@ -31,6 +31,7 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { AggregateApi } from '../../../../packages/system-worker/src/AggregateApi/AggregateApi.ts';
 import { aggregateVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { GatewayRequest } from '../../../../packages/system-worker/src/GatewayApi/GatewayRequest.ts';
+import { getAggregateVersionChain } from '../../../../packages/system-worker/src/ownerOperations/releaseRepoNamespaces.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import {
   ownerInitializationId,
@@ -1869,6 +1870,19 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
           'Success',
         );
       }
+      // The deliberate replay refusal can leave a one-second cooldown
+      // after index 4 finalizes. Run AggregateChain's real recovery alarm
+      // past that deadline before testing ordinary reads.
+      const deliveryTime = Date.now();
+      const deliveryClock = vi
+        .spyOn(Date, 'now')
+        .mockReturnValue(deliveryTime + 1_001);
+      try {
+        await runDurableObjectAlarm(chain);
+        await runDurableObjectAlarm(acmeChain);
+      } finally {
+        deliveryClock.mockRestore();
+      }
       for (const [instance, expectedIds] of [
         [
           beacon,
@@ -2164,3 +2178,143 @@ it('withholds a retained Organization Session during a post-grant Users update',
   ]);
   expect(await fencing()).toEqual({ pins: [], tickets: [] });
 }, 30_000);
+
+it('branches Acme through its evaluation at 79 and applies the next Users update at 80', async () => {
+  const aggregateId = 'acme';
+  await acceptInitialHostedCatalog(
+    baseline,
+    incumbentPins,
+    organization.aggregateName,
+    [aggregateId],
+  );
+  const systemId = getInstanceSystemId();
+  const key = { systemId, ...organization, aggregateId };
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const source = Effect.runSync(
+    getServiceChain({ key: { systemId, ...users } }),
+  );
+  const predecessor = await Effect.runPromise(getAggregateVersionRepo({ key }));
+
+  // The initial snapshot occupies 1. Each later source commit selects two new rows.
+  for (let index = 2; index <= 79; index++) {
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            ...users,
+            origin: 'direct',
+            commandName: 'saveProfiles',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              organizationId: aggregateId,
+              suffix: String(index),
+            }),
+          },
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  }
+  await expect
+    .poll(async () => (await rows(chain, 'selectionAssignments')).at(-1), {
+      timeout: 20_000,
+    })
+    .toMatchObject({ sourceIndex: 78, destinationIndex: 79 });
+  expect((await chain.executeCommandsThrough(79)).result._tag).toBe('Success');
+  expect((await predecessor.catchupCommands(79)).result._tag).toBe('Success');
+  const boundary = await predecessor.readEvaluatedCommand({
+    aggregateIndex: 79,
+  });
+  expect(boundary.result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'applySubscriptionDelta',
+      aggregateIndex: 79,
+      operations: [{ operationName: 'create' }, { operationName: 'create' }],
+    },
+  });
+
+  await acceptHostedSuccessor(candidate, pins);
+  const branchKey = { ...key, ...successor };
+  const branch = await Effect.runPromise(
+    getAggregateVersionRepo({ key: branchKey }),
+  );
+  const history = await Effect.runPromise(
+    getAggregateVersionChain({ key: branchKey }),
+  );
+  expect(
+    (await history.getRepoTableRows({ tableName: 'branchPoint' })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ predecessorVersion: 1, caughtUpThrough: 79 }] },
+  });
+  expect(
+    (await history.getRepoTableRows({ tableName: 'archives' })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ firstAggregateIndex: 80 }] },
+  });
+  expect(
+    (await history.getEvaluatedCommand({ aggregateIndex: 79 })).result,
+  ).toEqual(boundary.result);
+  expect(
+    (await branch.getRepoTableRows({ tableName: 'branchImport' })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ acknowledged: true, caughtUpThrough: 79 }] },
+  });
+  expect(
+    (await branch.readEvaluatedCommand({ aggregateIndex: 79 })).result,
+  ).toEqual(boundary.result);
+  const inherited = await rows(branch, 'profile');
+  expect(inherited).toHaveLength(156);
+  const byId = (a: { id?: unknown }, b: { id?: unknown }) =>
+    String(a.id).localeCompare(String(b.id));
+  expect(inherited.toSorted(byId)).toEqual(
+    (await rows(predecessor, 'profile')).toSorted(byId),
+  );
+  expect(inherited).toContainEqual(
+    expect.objectContaining({ id: 'pro_alice79' }),
+  );
+  expect(
+    (await branch.readEvaluatedCommand({ aggregateIndex: 80 })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-committed-result-missing' },
+  });
+
+  expect(
+    (
+      await source.executeDirectCommand({
+        command: {
+          ...users,
+          origin: 'direct',
+          commandName: 'saveProfiles',
+          contractVersion: 1,
+          payload: '{"organizationId":"acme","suffix":"80"}',
+        },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  await expect
+    .poll(async () => (await rows(chain, 'selectionAssignments')).at(-1))
+    .toMatchObject({ sourceIndex: 79, destinationIndex: 80 });
+  expect((await chain.executeCommandsThrough(80)).result._tag).toBe('Success');
+  expect((await branch.catchupCommands(80)).result._tag).toBe('Success');
+  expect(
+    (await branch.readEvaluatedCommand({ aggregateIndex: 80 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'applySubscriptionDelta',
+      aggregateIndex: 80,
+      operations: [{ operationName: 'create' }, { operationName: 'create' }],
+    },
+  });
+  expect(await rows(branch, 'profile')).toContainEqual(
+    expect.objectContaining({ id: 'pro_alice80' }),
+  );
+  expect(await rows(branch, 'profile')).toHaveLength(158);
+  expect(
+    (await branch.readEvaluatedCommand({ aggregateIndex: 79 })).result,
+  ).toEqual(boundary.result);
+}, 60_000);

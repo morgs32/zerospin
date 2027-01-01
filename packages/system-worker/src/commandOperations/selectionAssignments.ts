@@ -23,7 +23,7 @@ import { isEqual } from 'es-toolkit';
 import {
   selectionBindingColumns,
   selectionBindingShape,
-  subscriptionWhere,
+  type ISelectionStreamWhere,
 } from '../makeSelectionFanoutQueue/selectionBindingColumns.js';
 
 export const AssignmentSchema = Schema.Struct({
@@ -100,24 +100,14 @@ function assignments(db: IDb) {
   return db.select({ destinationIndex, sourceIndex, id }).from(table);
 }
 
-export function readSelectionAssignment(props: {
-  db: IDb;
-  binding: ISelectionBinding;
-  sourceIndex: number;
-}) {
-  const { db, binding, sourceIndex: position } = props;
-  return assignments(db)
-    .where(and(subscriptionWhere(table, binding), eq(sourceIndex, position)))
-    .get();
-}
-
 export function readSelectionAssignments(props: {
   db: IDb;
   binding: ISelectionBinding;
   through: number;
+  streamWhere: ISelectionStreamWhere;
 }) {
-  const { db, binding, through } = props;
-  const where = subscriptionWhere(table, binding);
+  const { db, binding, through, streamWhere } = props;
+  const where = streamWhere(table, binding);
   return assignments(db)
     .where(and(where, lte(sourceIndex, through)))
     .orderBy(asc(sourceIndex))
@@ -130,9 +120,10 @@ export const readSelectionPosition = Effect.fn('readSelectionPosition')(
     tx: ITx;
     binding: ISelectionBinding;
     input: ISelectionInput;
+    streamWhere: ISelectionStreamWhere;
   }) {
-    const { tx, binding, input } = props;
-    const where = subscriptionWhere(table, binding);
+    const { tx, binding, input, streamWhere } = props;
+    const where = streamWhere(table, binding);
     if (input._tag === 'Initial') {
       return assignments(tx)
         .where(where)
@@ -146,11 +137,9 @@ export const readSelectionPosition = Effect.fn('readSelectionPosition')(
       .limit(1)
       .get();
     if (previous && previous.sourceIndex >= input.sourceIndex) {
-      const prior = readSelectionAssignment({
-        db: tx,
-        binding,
-        sourceIndex: input.sourceIndex,
-      });
+      const prior = assignments(tx)
+        .where(and(where, eq(sourceIndex, input.sourceIndex)))
+        .get();
       if (prior) return prior;
     }
     if (previous?.sourceIndex !== input.previousSourceIndex) {

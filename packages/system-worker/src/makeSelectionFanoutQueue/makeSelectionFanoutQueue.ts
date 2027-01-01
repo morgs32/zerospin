@@ -17,7 +17,9 @@ import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegi
 
 import { makeSelectionDeliveryDrain } from './makeSelectionDeliveryDrain.js';
 import {
+  aggregateSelectionWhere,
   selectionBindingColumns,
+  serviceSelectionWhere,
   subscriptionWhere,
 } from './selectionBindingColumns.js';
 import { selectionDbConfig } from './selectionStorage.js';
@@ -224,10 +226,16 @@ export function makeSelectionFanoutQueue(
   },
 ) {
   const { db, recoveryRegistry, ...source } = props;
-  const delivery =
+  const { delivery, streamWhere } =
     'admitAggregateSelection' in source
-      ? makeSelectionDelivery(source.admitAggregateSelection)
-      : makeSelectionDelivery(source.admitServiceSelection);
+      ? {
+          delivery: makeSelectionDelivery(source.admitAggregateSelection),
+          streamWhere: aggregateSelectionWhere,
+        }
+      : {
+          delivery: makeSelectionDelivery(source.admitServiceSelection),
+          streamWhere: serviceSelectionWhere,
+        };
   const due = (limit = -1) =>
     db
       .select({ subscriberId: subscriptions.subscriberId })
@@ -273,6 +281,7 @@ export function makeSelectionFanoutQueue(
   const { catchup, drainBacklog } = makeSelectionDeliveryDrain({
     db,
     recoveryRegistry,
+    streamWhere,
     due,
     deliver,
   });
