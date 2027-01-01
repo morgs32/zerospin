@@ -152,7 +152,7 @@ Each VersionRepo evaluates the retained input in order so an intervening applica
 
 ### Retire the last consumer
 
-SystemRepo closes the retiring release to new application reads, writes and enrollments before it asks the publishing VersionRepo to stop. Already admitted work and internal delivery can continue. If another executable release still needs the stream, the publisher keeps the stream’s delivery binding and progress and closes only the retiring evaluator. Where there is no enrolled interval, there is no end to deliver.
+SystemRepo fences the retiring release against new application reads, writes and enrollments. In the same transaction it records which streams another executable release still needs and which must stop. Already admitted work and internal delivery can continue. SystemRepo then calls the publishing VersionRepo, which durably records the retiring evaluator’s binding even when it keeps the shared stream and its delivery progress. Where there is no enrolled interval, there is no end to deliver.
 
 The publisher freezes the current materialization position and the latest selected position owed to the destination in one transaction. The owed position includes the subscription’s own baseline even when it is ahead of the shared selection tip. The publisher drains only that prefix, then sends `endSubscription` at the frozen materialization position. It uses the acknowledged start command ID to identify the interval. Retirement waits for the publisher to record the Chain’s assignment for the end. After acknowledgement, that interval has no more delivery work. Eviction during the drain preserves the frozen stop and exact unacknowledged inputs.
 
