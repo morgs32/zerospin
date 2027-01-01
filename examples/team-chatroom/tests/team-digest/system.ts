@@ -1,12 +1,12 @@
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/sdk/server';
 
-import { system as chatroom } from '../../src/zerospin/system.ts';
 import config from '../../zerospin.config.ts';
 
 import { teamV3 } from './teamV3.ts';
 import { teamV4 } from './teamV4.ts';
 
+const chatroom = config.system;
 export const system = makeSystem({
   name: chatroom.name,
   services: chatroom.services,

@@ -1,12 +1,13 @@
 import * as sdk from '@zerospin/sdk';
 import {
-  makeActor,
   defineAggregateActor,
+  makeActor,
   upgradeActor,
   upgradeAggregate,
 } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 
+// oxlint-disable-next-line eslint/no-restricted-imports -- Load only this example's predecessor release in the owner Worker.
 import { teamV2 } from '../../src/zerospin/teamV2.ts';
 
 import { deliverDigestV1 } from './deliverDigestV1.ts';
