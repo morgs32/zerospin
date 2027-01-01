@@ -186,7 +186,7 @@ Once SystemRepo grants application access, ordinary queries and named reads can 
 
 VersionRepos prepare startup and obtain a release-use pin before replaying for Session authorization or access. If the required prefix cannot be applied, the Session reports temporary unavailability and withholds snapshots, WebSocket tickets, and protected browser-command pages. The VersionRepo releases the pin after its covered checks finish. Freshness replay stops at the captured finalized position. The Chain still applies preceding commands before executing an already admitted original.
 
-The first application request for a new Organization’s profiles waits for that instance. Other ready Organizations remain available while it catches up.
+The first application request for a new Organization’s profiles waits for that instance. Before granting access, SystemRepo checks that the catalog selection is still the one that captured the readiness bound. If local registration selects A, then B, then A again, a reply from the first selection of A cannot grant access and the next request captures a fresh bound. A retry or a registration that leaves the current selection in place keeps its bound. Hosted first use also checks the deployment’s serving identity and order. Other ready Organizations remain available while the new instance catches up.
 
 ## How a Repo opens its database
 
