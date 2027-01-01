@@ -472,7 +472,14 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
     });
     expect(result.result).toMatchObject({ success });
     if (i === 64) {
-      await expect.poll(ownerTip).toBe(64);
+      const owner = await Effect.runPromise(
+        getServiceVersionRepo({ key: ownerKey }),
+      );
+      // The terminal branch read publishes evaluated commands before returning.
+      expect((await owner.readPage(null, 64)).result).toMatchObject({
+        success: { checkpoint: { caughtUpThrough: 64 } },
+      });
+      expect(await ownerTip()).toBe(64);
       await expect
         .poll(async () => {
           await source().onAlarm();
@@ -1599,7 +1606,14 @@ describeDelivery?.('Agent delivery through 43', () => {
         command: { ...change, payload },
       });
     }
-    await expect.poll(ownerTip).toBe(43);
+    const owner = await Effect.runPromise(
+      getServiceVersionRepo({ key: ownerKey }),
+    );
+    // The terminal branch read publishes evaluated commands before returning.
+    expect((await owner.readPage(null, 43)).result).toMatchObject({
+      success: { checkpoint: { caughtUpThrough: 43 } },
+    });
+    expect(await ownerTip()).toBe(43);
     const { prefix } = await readAgentInputPages(ownerHistory());
     expect((await deliver(prefix)).result).toMatchObject(success);
     expect((await state()).head?.serviceIndex).toBe(40);

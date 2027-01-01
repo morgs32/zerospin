@@ -1528,15 +1528,15 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
           const barrier = yield* Deferred.make<void>();
           held.set(tag, barrier);
 
-          // 2 — At 29 seconds the request is pending, and the next second times it out.
+          // 2 — Check the last millisecond before expiry and the deadline itself.
           const delivery = yield* Effect.forkChild(queue.deliver(subscriberId));
           yield* Deferred.await(barrier);
           expect(history()).toEqual(before);
           expect(assignments()).toEqual(previousAssignments);
           expect(queue.due()).toEqual([subscriberId]);
-          yield* TestClock.adjust('29 seconds');
+          yield* TestClock.adjust(29_999);
           expect(delivery.pollUnsafe()).toBeUndefined();
-          yield* TestClock.adjust('1 second');
+          yield* TestClock.adjust(1);
           expect(
             Exit.findErrorOption(yield* Fiber.await(delivery)),
           ).toMatchObject({

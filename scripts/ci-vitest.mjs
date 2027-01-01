@@ -8,6 +8,8 @@ const services = system + '/tests/service-*';
 const actors = system + '/tests/service-actor-*';
 const agents = system + '/tests/agent-*';
 const aggregates = system + '/tests/aggregate-*';
+const teamChatroom = system + '/tests/team-chatroom-*';
+const repoNames = system + '/tests/repo-names';
 const nativeSystemApi = system + '/tests/native-system-api';
 const core = ['packages/core', 'packages/browser'];
 const tools = ['packages/cli', 'packages/sdk', 'packages/native'];
@@ -20,11 +22,18 @@ export function vitestGroups() {
     runtime: [
       system + '/src',
       ...globSync(system + '/tests/*/', {
-        exclude: [services, agents, aggregates, nativeSystemApi],
+        exclude: [
+          services,
+          agents,
+          aggregates,
+          nativeSystemApi,
+          teamChatroom,
+          repoNames,
+        ],
       }),
     ],
-    core,
-    tools: [...tools, nativeSystemApi],
+    core: [...core, ...globSync(teamChatroom)],
+    tools: [...tools, nativeSystemApi, repoNames],
     remaining: [
       'examples',
       'scripts',
