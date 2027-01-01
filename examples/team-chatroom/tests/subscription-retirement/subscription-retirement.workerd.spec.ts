@@ -3,22 +3,26 @@ import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import {
+  getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the real Workerd catalog and publisher. */
 import type { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
 import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts';
+import { makeWorkerRpcEnvelope } from '../../../../packages/system-worker/src/runWorkerInvocation/runWorkerInvocation.ts';
 import {
   decodeHostedDeployment,
   hostedDeployment,
 } from '../../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts';
 import { pendingHostedAttemptPrefix } from '../../../../packages/system-worker/src/SystemRepo/hostedPlacement.ts';
+import { makePinnedReads } from '../../../../packages/system-worker/src/SystemRepo/releaseUse/makePinnedReads.ts';
+import { selectionReadinessKey } from '../../../../packages/system-worker/src/SystemRepo/selectionReadiness.ts';
 import { SystemRepo } from '../../../../packages/system-worker/src/SystemRepo/SystemRepo.ts';
 import { getInstanceSystemId } from '../../../../packages/system-worker/src/workerConfiguration/getInstanceSystemId.ts';
 import { readRepoStorage } from '../../../../packages/system-worker/tests/repo-lifecycle/readRepoStorage.ts';
@@ -218,6 +222,277 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
     success: { status: 'retired', release: users },
   });
 });
+
+it('fences overlapping pinned reads while an already admitted read finishes', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const repoName = `avr_${systemId}/acme/organization/1`;
+  const readers = makePinnedReads({
+    release: organization,
+    repoName,
+    repoType: 'AggregateVersionRepo',
+    durableObjectId: 'pinned-read-fixture',
+  });
+  const binding = getOwnerReleaseBindingName(organization);
+  const owner = env[binding];
+  assert(owner);
+  const routing = {
+    ...env,
+    [binding]: new Proxy(owner, {
+      get(target, method) {
+        if (method === 'inspectAggregatePinnedReads') {
+          const inspect: typeof owner.inspectAggregatePinnedReads = async (
+            _key,
+            registrationId,
+          ) =>
+            Effect.runPromise(
+              makeWorkerRpcEnvelope(
+                Effect.sync(() => readers.inspect(registrationId)),
+              ),
+            );
+          return inspect;
+        }
+        const value: unknown = Reflect.get(target, method);
+        return typeof value === 'function'
+          ? (...args: unknown[]) => Reflect.apply(value, target, args)
+          : value;
+      },
+    }),
+  };
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    deferCatalogAlarm(storage);
+    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    const first = readers.runNamed('profiles', async () => {
+      entered.resolve();
+      await resume.promise;
+      return { _tag: 'Success', success: ['first read'] };
+    });
+    await entered.promise;
+    try {
+      const retirement = await withEnv(routing, () =>
+        repo.retireRelease(organization),
+      );
+      expect(retirement).toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: {
+            status: 'blocked',
+            release: organization,
+            blockers: [
+              { status: 'active', reads: [{ method: 'profiles', count: 1 }] },
+            ],
+          },
+        },
+      });
+      const read = vi.fn(
+        async () => ({ _tag: 'Success', success: ['later read'] }) as const,
+      );
+      await expect(readers.runNamed('profiles', read)).rejects.toMatchObject({
+        code: 'owner-release-retired',
+      });
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      resume.resolve();
+    }
+    expect(await first).toEqual({ _tag: 'Success', success: ['first read'] });
+    expect((await repo.retireRelease(organization)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release: organization },
+    });
+  });
+});
+
+it('serializes the two sibling fences before the last shared stream can stop', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const binding = getOwnerReleaseBindingName(users);
+  const owner = env[binding];
+  assert(owner);
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const stop = vi.fn<typeof owner.stopServiceSelection>(async (key, input) => {
+    if (input.keepStream) {
+      entered.resolve();
+      await resume.promise;
+    }
+    return owner.stopServiceSelection(key, input);
+  });
+  const routing = {
+    ...env,
+    [binding]: new Proxy(owner, {
+      get(target, method) {
+        if (method === 'stopServiceSelection') return stop;
+        const value: unknown = Reflect.get(target, method);
+        return typeof value === 'function'
+          ? (...args: unknown[]) => Reflect.apply(value, target, args)
+          : value;
+      },
+    }),
+  };
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    deferCatalogAlarm(storage);
+    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    expect(
+      (
+        await repo.registerAggregate({
+          aggregateName: 'organization',
+          aggregateId: 'acme',
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect((await repo.initialize()).result._tag).toBe('Success');
+
+    const first = Promise.resolve(
+      withEnv(routing, () => repo.retireRelease(organization)),
+    );
+    try {
+      await Promise.race([
+        entered.promise,
+        first.then(result =>
+          expect.fail(
+            `Retirement returned before the stop was held: ${JSON.stringify(result)}`,
+          ),
+        ),
+      ]);
+      expect(
+        await withEnv(routing, () => repo.retireRelease(branch)),
+      ).toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: {
+            status: 'blocked',
+            release: branch,
+            blockers: [{ status: 'selection-stop-pending' }],
+          },
+        },
+      });
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect((await repo.retireRelease(users)).result).toMatchObject({
+        _tag: 'Success',
+        success: { status: 'blocked', release: users },
+      });
+    } finally {
+      resume.resolve();
+    }
+    expect(await first).toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: { status: 'retired', release: organization },
+      },
+    });
+    await expect
+      .poll(
+        async () => await withEnv(routing, () => repo.retireRelease(branch)),
+      )
+      .toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: { status: 'retired', release: branch },
+        },
+      });
+    expect(
+      stop.mock.calls.slice(1).map(([, request]) => request.keepStream),
+    ).not.toContain(true);
+  });
+}, 20_000);
+
+it('revokes a first-use enrollment delayed before its Aggregate exists', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const binding = getOwnerReleaseBindingName(users);
+  const owner = env[binding];
+  assert(owner);
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const subscribe = vi.fn<typeof owner.subscribeServiceSelection>(
+    async (key, input) => {
+      entered.resolve();
+      await resume.promise;
+      return owner.subscribeServiceSelection(key, input);
+    },
+  );
+  const stop = vi.fn<typeof owner.stopServiceSelection>((key, input) =>
+    owner.stopServiceSelection(key, input),
+  );
+  const routing = {
+    ...env,
+    [binding]: new Proxy(owner, {
+      get(target, method) {
+        if (method === 'subscribeServiceSelection') return subscribe;
+        if (method === 'stopServiceSelection') return stop;
+        const value: unknown = Reflect.get(target, method);
+        return typeof value === 'function'
+          ? (...args: unknown[]) => Reflect.apply(value, target, args)
+          : value;
+      },
+    }),
+  };
+
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    deferCatalogAlarm(storage);
+    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    expect((await repo.retireRelease(branch)).result._tag).toBe('Success');
+    storage.kv.put(selectionReadinessKey(organization), 'ready');
+
+    const aggregateId = 'acme';
+    const unopened = { _tag: 'Success', success: false };
+    const opening = Promise.resolve(
+      withEnv(routing, () =>
+        repo.getExecutableOwnerSpec(organization, aggregateId),
+      ),
+    );
+    try {
+      await Promise.race([
+        entered.promise,
+        opening.then(result =>
+          expect.fail(
+            `First use returned before enrollment was held: ${JSON.stringify(result)}`,
+          ),
+        ),
+      ]);
+      expect(
+        (
+          await repo.hasAggregate({
+            aggregateName: 'organization',
+            aggregateId,
+          })
+        ).result,
+      ).toEqual(unopened);
+      expect(
+        await withEnv(routing, () => repo.retireRelease(organization)),
+      ).toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: { status: 'retired', release: organization },
+        },
+      });
+      expect(stop).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining(users),
+        expect.objectContaining({
+          keepStream: false,
+          binding: expect.objectContaining({ ...organization, aggregateId }),
+        }),
+      );
+    } finally {
+      resume.resolve();
+    }
+    expect(await opening).toMatchObject({
+      result: { _tag: 'Failure', failure: { code: 'owner-release-retired' } },
+    });
+    expect(await subscribe.mock.results[0]?.value).toMatchObject({
+      result: { _tag: 'Failure', failure: { code: 'owner-release-retired' } },
+    });
+    expect(
+      (await repo.hasAggregate({ aggregateName: 'organization', aggregateId }))
+        .result,
+    ).toEqual(unopened);
+  });
+}, 20_000);
 
 function mixedDependencyCandidates() {
   const { organization: org } = spec.aggregates;

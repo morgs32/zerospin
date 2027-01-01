@@ -604,16 +604,23 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
     payload: '{"organizationId":"acme","suffix":""}',
   } as const;
   const admitted = (await chain.admitDirectCommand({ command })).result;
-  expect(admitted).toMatchObject({ _tag: 'Success' });
+  if (admitted._tag === 'Failure') expect.fail(admitted.failure.message);
   expect((await catalog.retireRelease(release)).result).toMatchObject({
     _tag: 'Success',
-    success: { status: 'blocked', release },
+    success: { status: 'blocked', release, blockers: [{ status: 'active' }] },
   });
 
   expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
   });
+  const { serviceIndex } = admitted.success;
+  expect(
+    (await chain.getServiceCommand({ serviceIndex: serviceIndex + 1 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
+  expect((await chain.executeCommandsThrough(serviceIndex)).result._tag).toBe(
+    'Success',
+  );
 });
 
 it('keeps Team open for the omitted Users V3 that re-adds its exact subscription', async () => {

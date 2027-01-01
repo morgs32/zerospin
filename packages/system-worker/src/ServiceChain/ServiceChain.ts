@@ -1,8 +1,8 @@
 import {
   ActorFactsSchema,
   AgentServiceSubmissionSchema,
-  ServiceInitializationInputSchema,
   DirectServiceCommandSchema,
+  ServiceInitializationInputSchema,
   ServiceNodePushSchema,
   type RecordedServiceInputSchema,
 } from '@zerospin/core/contracts/CommandSchema';

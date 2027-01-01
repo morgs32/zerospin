@@ -311,8 +311,9 @@ export function initializeInstanceSelections(props: {
               key.aggregateVersion,
               binding.namespace,
             ).toSorted((a, b) => a - b);
-            if (versions.find(isAggregateEligible) !== key.aggregateVersion)
+            if (versions.find(isAggregateEligible) !== key.aggregateVersion) {
               return;
+            }
             const { catchup } = yield* subscribeServiceSelection(binding, {
               initializationId,
               authorize,
