@@ -88,6 +88,7 @@ import { vi } from 'vitest';
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
 import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
 import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
+import { aggregateCheckpointView } from '../src/aggregateSession/aggregateCheckpointView.ts';
 
 import {
   assignedA,
@@ -3322,7 +3323,7 @@ const pagedAggregate = Effect.gen(function* () {
       return {
         checkpoint,
         cursor: null,
-        view: 'b'.repeat(64),
+        view: aggregateCheckpointView('b'.repeat(64), checkpoint),
         rows: [
           {
             modelName: 'counter',
@@ -3448,7 +3449,7 @@ describe('Paged AggregateNode recovery', () => {
                 ],
                 checkpoint,
                 cursor: null,
-                view: 'd'.repeat(64),
+                view: aggregateCheckpointView('d'.repeat(64), checkpoint),
               };
             },
             async readPushResolutions(request: {
@@ -3588,7 +3589,7 @@ describe('Paged AggregateNode recovery', () => {
             await expect(
               reopened.receiveRange(attachment, {
                 range,
-                view: 'd'.repeat(64),
+                view: aggregateCheckpointView('d'.repeat(64), range.through),
                 resolutions: [conflict],
               }),
             ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
@@ -3650,7 +3651,7 @@ describe('Paged AggregateNode recovery', () => {
           const frame = {
             range: { from, through, delta: { upserted: [], deleted: [] } },
             resolutions: [],
-            view: 'b'.repeat(64),
+            view: aggregateCheckpointView('b'.repeat(64), through),
           };
           await expect(
             node.receiveRange(previous, frame),
@@ -3714,7 +3715,7 @@ describe('Paged AggregateNode recovery', () => {
           } as const;
           const frame = {
             range: { from, through, delta },
-            view: 'b'.repeat(64),
+            view: aggregateCheckpointView('b'.repeat(64), through),
             resolutions: [proof],
           };
           await node.receiveRange(attachment, frame);
@@ -3744,6 +3745,7 @@ describe('Paged AggregateNode recovery', () => {
               node.receiveRange(attachment, {
                 ...frame,
                 range,
+                view: aggregateCheckpointView('b'.repeat(64), range.through),
                 resolutions,
               }),
             ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
@@ -3776,6 +3778,7 @@ describe('Paged AggregateNode recovery', () => {
             },
             {
               range: { from, through: newer, delta },
+              view: aggregateCheckpointView('b'.repeat(64), newer),
               resolutions: [],
               liveResolutions: [
                 { ...next, aggregateIndex: newer.aggregateIndex },
@@ -3784,6 +3787,7 @@ describe('Paged AggregateNode recovery', () => {
             },
             {
               range: { from, through: newer, delta },
+              view: aggregateCheckpointView('b'.repeat(64), newer),
               resolutions: [],
               liveResolutions: [next, proof],
               code: 'node-outcome-conflict',
@@ -3823,7 +3827,7 @@ describe('Paged AggregateNode recovery', () => {
                     return {
                       checkpoint: newer,
                       cursor: null,
-                      view: 'b'.repeat(64),
+                      view: aggregateCheckpointView('b'.repeat(64), newer),
                       rows: [],
                     };
                   },
@@ -3831,7 +3835,12 @@ describe('Paged AggregateNode recovery', () => {
                     return { through, resolutions, hasMore: false };
                   },
                 },
-                { ...frame, range, resolutions: liveResolutions },
+                {
+                  ...frame,
+                  range,
+                  view: aggregateCheckpointView('b'.repeat(64), range.through),
+                  resolutions: liveResolutions,
+                },
               ),
             ).rejects.toMatchObject({ code });
             expect(await node.snapshot()).toEqual(before);
@@ -3843,7 +3852,7 @@ describe('Paged AggregateNode recovery', () => {
                 return {
                   checkpoint,
                   cursor: null,
-                  view: 'b'.repeat(64),
+                  view: aggregateCheckpointView('b'.repeat(64), checkpoint),
                   rows: [],
                 };
               },
@@ -3851,6 +3860,7 @@ describe('Paged AggregateNode recovery', () => {
             {
               ...frame,
               range: { from, through: newer, delta },
+              view: aggregateCheckpointView('b'.repeat(64), newer),
               resolutions: [{ ...next, ...newer }],
             },
           );
@@ -3892,7 +3902,7 @@ describe('Paged AggregateNode recovery', () => {
           .fn()
           .mockResolvedValueOnce({
             checkpoint: start,
-            view: 'a'.repeat(64),
+            view: aggregateCheckpointView('a'.repeat(64), start),
             cursor: null,
             rows: [
               {
@@ -3906,7 +3916,7 @@ describe('Paged AggregateNode recovery', () => {
           })
           .mockResolvedValueOnce({
             checkpoint: middle,
-            view: 'a'.repeat(64),
+            view: aggregateCheckpointView('a'.repeat(64), middle),
             cursor: null,
             rows: [
               {
@@ -3920,7 +3930,7 @@ describe('Paged AggregateNode recovery', () => {
           })
           .mockResolvedValueOnce({
             checkpoint: end,
-            view: 'a'.repeat(64),
+            view: aggregateCheckpointView('a'.repeat(64), end),
             cursor: null,
             rows: [
               {
@@ -3946,7 +3956,11 @@ describe('Paged AggregateNode recovery', () => {
           through: end,
           delta: { upserted: [], deleted: [] },
         };
-        const patch = { range, view: 'a'.repeat(64), resolutions: [] };
+        const patch = {
+          range,
+          view: aggregateCheckpointView('a'.repeat(64), end),
+          resolutions: [],
+        };
         const deliveries: IAggregateNodeDelivery[] = [];
         const sessionId = 'sesn_observer' as const;
         const lease = yield* Effect.promise(async () => {
@@ -3975,7 +3989,10 @@ describe('Paged AggregateNode recovery', () => {
           });
           expect(await node.snapshot()).toEqual(before);
           await expect(
-            node.receiveRange(attachment, { ...patch, view: 'f'.repeat(64) }),
+            node.receiveRange(attachment, {
+              ...patch,
+              view: aggregateCheckpointView('f'.repeat(64), end),
+            }),
           ).rejects.toMatchObject({ code: 'node-resource-view-mismatch' });
           expect(await node.snapshot()).toEqual(before);
           await node.receiveRange(attachment, {
@@ -3985,7 +4002,7 @@ describe('Paged AggregateNode recovery', () => {
           expect(read).toHaveBeenLastCalledWith({
             afterIndex: 100,
             dispositionChainHash: start.dispositionChainHash,
-            view: 'a'.repeat(64),
+            view: aggregateCheckpointView('a'.repeat(64), start),
           });
           expect((await node.snapshot()).resources).toMatchObject([
             { amount: 2 },
@@ -3994,7 +4011,7 @@ describe('Paged AggregateNode recovery', () => {
           expect(read).toHaveBeenLastCalledWith({
             afterIndex: 130,
             dispositionChainHash: middle.dispositionChainHash,
-            view: 'a'.repeat(64),
+            view: aggregateCheckpointView('a'.repeat(64), middle),
           });
           const installed = await node.snapshot();
           expect(installed).toMatchObject({
@@ -4024,12 +4041,12 @@ describe('Paged AggregateNode recovery', () => {
               async readResourceChanges() {
                 await node.receiveRange(attachment, {
                   ...patch,
-                  view: 'a'.repeat(64),
+                  view: aggregateCheckpointView('a'.repeat(64), newer),
                   range: { ...range, from: end, through: newer },
                 });
                 return {
                   checkpoint: end,
-                  view: 'a'.repeat(64),
+                  view: aggregateCheckpointView('a'.repeat(64), end),
                   cursor: null,
                   rows: [],
                 };
@@ -4150,7 +4167,7 @@ describe('Paged AggregateNode recovery', () => {
             return {
               checkpoint,
               cursor: null,
-              view: 'e'.repeat(64),
+              view: aggregateCheckpointView('e'.repeat(64), checkpoint),
               rows: [
                 {
                   modelName: 'counter',
@@ -4201,7 +4218,7 @@ describe('Paged AggregateNode recovery', () => {
             dispositionChainHash: 'b'.repeat(64),
           };
           const patch = {
-            view: 'e'.repeat(64),
+            view: aggregateCheckpointView('e'.repeat(64), through),
             range: { from: checkpoint, through, delta: empty },
             resolutions: proofs,
           };
@@ -4260,7 +4277,11 @@ describe('Paged AggregateNode recovery', () => {
             ...fresh,
             async readResourceChanges(request: unknown) {
               const page = await fresh.readResourceChanges(request);
-              return { ...page, checkpoint: resolved, view: 'e'.repeat(64) };
+              return {
+                ...page,
+                checkpoint: resolved,
+                view: aggregateCheckpointView('e'.repeat(64), resolved),
+              };
             },
           };
           await repair.authenticated(attachment.identity);
@@ -4281,7 +4302,10 @@ describe('Paged AggregateNode recovery', () => {
                   },
                   delta: empty,
                 },
-                view: 'e'.repeat(64),
+                view: aggregateCheckpointView('e'.repeat(64), {
+                  aggregateIndex: 102,
+                  dispositionChainHash: 'd'.repeat(64),
+                }),
                 resolutions: [],
               },
             ),

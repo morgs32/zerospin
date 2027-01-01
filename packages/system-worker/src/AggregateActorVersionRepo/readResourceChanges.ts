@@ -1,3 +1,4 @@
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
 import {
   AggregateResourceRequestSchema,
   type IAggregateResourcePage,
@@ -151,7 +152,13 @@ export const readResourceChanges = Effect.fn(
     if (expected !== dispositionChainHash) {
       return yield* makeZerospinError('projection-checkpoint-conflict');
     }
-    if (request.view !== view) {
+    if (
+      request.view !==
+      aggregateCheckpointView(view, {
+        aggregateIndex: afterIndex,
+        dispositionChainHash,
+      })
+    ) {
       return yield* makeZerospinError('projection-resource-view-mismatch');
     }
   }
@@ -257,7 +264,7 @@ function capturePage(props: {
               rows,
               checkpoint,
               cursor: null,
-              view,
+              view: aggregateCheckpointView(view, checkpoint),
             }
           : {
               rows,

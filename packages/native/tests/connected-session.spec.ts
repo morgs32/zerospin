@@ -555,7 +555,7 @@ describe('connected Native Session', () => {
       type: 'livePatch',
       from: { aggregateIndex: 0, dispositionChainHash: '0'.repeat(64) },
       through,
-      view: 'a'.repeat(64),
+      view: native.viewFor(through),
       delta: { upserted: [], deleted: [] },
       resolutions: [
         {

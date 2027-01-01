@@ -77,7 +77,7 @@ export async function preflightConnectedNativeStorage(props: {
         view.nodeId !== metadata.nodeId ||
         !Number.isSafeInteger(view.nodeIndex) ||
         view.nodeIndex < 0 ||
-        (view.view !== null && !/^[a-f0-9]{64}$/u.test(view.view)) ||
+        (view.view !== null && !/^(?:[a-f0-9]{64}){1,2}$/u.test(view.view)) ||
         !isEqual(view.sessionLock, props.lock)
       ) {
         throw makeZerospinError('node-storage-identity-mismatch');

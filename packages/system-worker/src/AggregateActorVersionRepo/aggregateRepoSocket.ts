@@ -1,4 +1,5 @@
 import { requireUnexpired } from '@zerospin/core/actor/authorizeActor';
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
 import type {
   IAggregateCheckpoint,
   IAggregateResourcePage,
@@ -483,7 +484,11 @@ export function aggregateRepoSocket(props: {
           case 'follow': {
             const { checkpoint, view, outcomeIndex } = message;
             if (
-              view !== aggregateResourceView(key, admission) ||
+              view !==
+                aggregateCheckpointView(
+                  aggregateResourceView(key, admission),
+                  checkpoint,
+                ) ||
               !isEqual(head(), checkpoint)
             ) {
               send(socket, { type: 'recovery-required' });
@@ -585,7 +590,10 @@ export function aggregateRepoSocket(props: {
               Object.hasOwn(models, row.modelName),
             ),
           };
-          const view = aggregateResourceView(key, admission);
+          const view = aggregateCheckpointView(
+            aggregateResourceView(key, admission),
+            range.through,
+          );
           send(socket, {
             type: 'livePatch',
             ...range,

@@ -1,6 +1,7 @@
 import { AggregateNodeSynchronization } from '@zerospin/browser/AggregateNode/AggregateNodeSynchronization';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
 import type { IAggregateResourceRequest } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import {
   AggregateRepoSocketClientMessageSchema,
@@ -68,7 +69,8 @@ export async function nativeFiles(
     aggregateIndex: snapshot.aggregateIndex,
     dispositionChainHash: snapshot.dispositionChainHash,
   };
-  const view = 'a'.repeat(64);
+  const viewFor = (position: typeof checkpoint) =>
+    aggregateCheckpointView('a'.repeat(64), position);
   const encodeResource = Schema.encodeSync(
     Schema.fromJsonString(ResourceEnvelopeJsonCodec),
   );
@@ -91,7 +93,7 @@ export async function nativeFiles(
       ),
     cursor: null,
     checkpoint,
-    view,
+    view: viewFor(checkpoint),
   }));
   const sendFrame = Schema.encodeSync(
     Schema.fromJsonString(AggregateSocketServerMessageSchema),
@@ -138,6 +140,11 @@ export async function nativeFiles(
           hasMore: false,
         });
       } else if (frame.type === 'follow') {
+        if (frame.view !== viewFor(frame.checkpoint)) {
+          throw new Error(
+            'Fixture follow requires the checkpoint’s view proof',
+          );
+        }
         this.receive({ type: 'following' });
       }
     }
@@ -228,6 +235,7 @@ export async function nativeFiles(
     opened,
     readResourceChanges,
     deliverFrame,
+    viewFor,
     disconnect: () => {
       for (const socket of sockets) socket.close();
     },

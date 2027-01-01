@@ -2,11 +2,13 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { matchesAggregateCheckpointView } from '../aggregateSession/aggregateCheckpointView.ts';
 import {
   AggregatePushResolutionSchema,
   type IAggregatePushResolution,
 } from '../aggregateSession/AggregatePushResolutionSchema.ts';
 import {
+  AggregateCheckpointViewSchema,
   AggregateResourcePageSchema,
   AggregateResourceRangeSchema,
   type IAggregateCheckpoint,
@@ -71,7 +73,7 @@ const PushPage = Schema.Struct({
 });
 const LiveRange = Schema.Struct({
   range: Schema.toType(AggregateResourceRangeSchema),
-  view: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  view: AggregateCheckpointViewSchema,
   resolutions: Schema.Array(Schema.toType(AggregatePushResolutionSchema)),
 });
 export type ILiveAggregateRange = typeof LiveRange.Type;
@@ -109,7 +111,13 @@ export function confirmLiveRange(
   ) {
     throw makeZerospinError('node-execution-checkpoint-invalid');
   }
-  if (base.view && !base.needsSnapshot && view !== base.view) {
+  if (
+    !matchesAggregateCheckpointView(
+      view,
+      through,
+      base.needsSnapshot ? undefined : (base.view ?? undefined),
+    )
+  ) {
     throw makeZerospinError('node-resource-view-mismatch');
   }
   if (
@@ -204,7 +212,10 @@ export async function stageConfirmedChanges(
 ): Promise<IConfirmedChanges> {
   const { checkpoint, view } = base;
   let request: IAggregateResourceRequest =
-    base.needsSnapshot || !checkpoint || !view
+    base.needsSnapshot ||
+    !checkpoint ||
+    !view ||
+    !matchesAggregateCheckpointView(view, checkpoint)
       ? { afterIndex: null }
       : {
           afterIndex: checkpoint.aggregateIndex,
@@ -279,7 +290,13 @@ export async function stageConfirmedChanges(
       continue;
     }
     const through = page.checkpoint.aggregateIndex;
-    if (!replace && page.view !== view) {
+    if (
+      !matchesAggregateCheckpointView(
+        page.view,
+        page.checkpoint,
+        replace ? undefined : (view ?? undefined),
+      )
+    ) {
       throw makeZerospinError('node-resource-view-mismatch');
     }
     if (

@@ -13,6 +13,7 @@ import { AggregateExposedCommandSchema } from './AggregateActorCommandSchema/Agg
 import { AggregatePushResolutionSchema } from './AggregatePushResolutionSchema.ts';
 import {
   AggregateCheckpointSchema,
+  AggregateCheckpointViewSchema,
   AggregateResourcePageSchema,
   AggregateResourceRangeSchema,
   AggregateResourceRequestSchema,
@@ -58,7 +59,7 @@ export const AggregateRepoSocketClientMessageSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('follow'),
     checkpoint: AggregateCheckpointSchema,
-    view: dispositionChainHash,
+    view: AggregateCheckpointViewSchema,
     outcomeIndex: nonNegativeIndex,
   }),
 ]);
@@ -107,7 +108,7 @@ export const AggregateSocketServerMessageSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('livePatch'),
     ...AggregateResourceRangeSchema.fields,
-    view: dispositionChainHash,
+    view: AggregateCheckpointViewSchema,
     resolutions: Schema.Array(AggregatePushResolutionSchema),
   }).check(
     Schema.makeFilter(
