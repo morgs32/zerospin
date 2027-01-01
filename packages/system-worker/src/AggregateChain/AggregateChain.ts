@@ -1045,8 +1045,8 @@ export class AggregateChain
         command: typeof RecordedAggregateInputSchema.Type;
       },
     ) {
-      if (props.command.aggregateName !== this.key.aggregateName) return false;
       const { position, command } = props;
+      if (command.aggregateName !== this.key.aggregateName) return false;
       const record = yield* readPendingCommandDelivery({
         db: this.db,
         position,
