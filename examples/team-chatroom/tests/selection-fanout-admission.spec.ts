@@ -144,12 +144,15 @@ const openUsers = Effect.gen(function* () {
         },
       }).pipe(Effect.provideService(ServiceVersionChains, localHistory));
     },
-    admitBatch(inputs: readonly ISelectionInput[]) {
+    admitBatch(
+      inputs: readonly ISelectionInput[],
+      commitWithRecovery: IRecoveryRegistry['commitWithRecovery'] = identity,
+    ) {
       return admitAggregateSelectionBatch({
         db: store.db,
         key,
         registered,
-        commitWithRecovery: identity,
+        commitWithRecovery,
         delivery: { source, binding, inputs },
       }).pipe(Effect.provideService(ServiceVersionChains, localHistory));
     },
@@ -238,12 +241,15 @@ const openOrganizationAt = Effect.fnUntraced(function* (aggregateId: string) {
         },
       }).pipe(Effect.provideService(AggregateVersionChains, localHistory));
     },
-    admitBatch(inputs: readonly ISelectionInput[]) {
+    admitBatch(
+      inputs: readonly ISelectionInput[],
+      commitWithRecovery: IRecoveryRegistry['commitWithRecovery'] = identity,
+    ) {
       return admitServiceSelectionBatch({
         db: store.db,
         key,
         registered,
-        commitWithRecovery: identity,
+        commitWithRecovery,
         delivery: { source, binding, inputs },
       }).pipe(Effect.provideService(AggregateVersionChains, localHistory));
     },
@@ -547,60 +553,6 @@ describe('ServiceChain batch admission of Team selections', () => {
   );
 
   it.effect(
-    'ServiceChain checks date and JSON columns before assigning the Team position',
-    () =>
-      Effect.gen(function* () {
-        const { publisher, admit, history, assignments } = yield* openUsers;
-        const model = publisher?.exposedModels?.teamInvitation;
-        assert.isDefined(model);
-        // Extend this admission fixture with the wire forms retained by the source.
-        Object.assign(
-          model.propertiesShape,
-          encodeShape({
-            offeredAt: primitives.date(),
-            labels: primitives.json({
-              schema: Schema.Array(
-                Schema.String.annotate({ identifier: 'InvitationLabel' }),
-              ),
-            }),
-          }),
-        );
-        const offer = {
-          ...invitation,
-          offeredAt: '2026-01-01T00:00:00.000Z',
-          labels: '["welcome"]',
-        };
-        for (const { name, patch } of [
-          { name: 'invalid date', patch: { offeredAt: 'yesterday' } },
-          { name: 'malformed JSON', patch: { labels: '[' } },
-          { name: 'invalid JSON projection', patch: { labels: '[42]' } },
-          { name: 'unencoded JSON', patch: { labels: ['welcome'] } },
-        ]) {
-          const result = yield* Effect.exit(
-            admit({
-              input: {
-                ...initial,
-                changes: { upserted: [{ ...offer, ...patch }], deleted: [] },
-              },
-            }),
-          );
-          expect(Exit.findErrorOption(result), name).toMatchObject({
-            value: { code: 'selection-binding-mismatch' },
-          });
-          expect(history(), name).toEqual([]);
-          expect(assignments(), name).toEqual([]);
-        }
-        const input = {
-          ...initial,
-          changes: { upserted: [offer], deleted: [] },
-        };
-        const first = yield* admit({ input });
-        expect(yield* admit({ input })).toEqual(first);
-        expect(history()).toHaveLength(1);
-      }),
-  );
-
-  it.effect(
     'ServiceChain recovers only the exact Team enrollment snapshot',
     () =>
       Effect.gen(function* () {
@@ -635,6 +587,126 @@ describe('ServiceChain batch admission of Team selections', () => {
           expect(assignments(), name).toEqual(retained);
         }
         expect(yield* admit({ input: baseline })).toEqual(first);
+      }),
+  );
+});
+
+describe.each([
+  { name: 'Users → AggregateChain', open: openOrganization },
+  { name: 'Team → ServiceChain', open: openUsers },
+])('$name projected row admission', ({ open }) => {
+  it.effect(
+    'checks date and JSON wire fields before assigning a source position',
+    () =>
+      Effect.gen(function* () {
+        const { publisher, resource, admit, history, assignments, reopen } =
+          yield* open;
+        const model = publisher?.exposedModels?.[resource.modelName];
+        assert.isDefined(model);
+        // Extend the retained projection so both admissions exercise authored
+        // dates and JSON without changing the application's declarations.
+        Object.assign(
+          model.propertiesShape,
+          encodeShape({
+            offeredAt: primitives.date(),
+            expiresOn: primitives.date({ nullable: true }),
+            labels: primitives.json({
+              schema: Schema.Array(
+                Schema.String.annotate({ identifier: 'SelectionLabel' }),
+              ),
+            }),
+          }),
+        );
+        const offeredAt = new Date('2026-01-01T00:00:00.000Z');
+        const expiresOn = new Date('2026-01-02T00:00:00.000Z');
+        const labels = '["welcome"]';
+        const rows = [
+          { ...resource, offeredAt, expiresOn: null, labels },
+          {
+            ...resource,
+            id: resource.id + '_next',
+            offeredAt,
+            expiresOn,
+            labels,
+          },
+        ];
+        const pending = selectionDbConfig.tables.pendingChanges;
+        const retained = yield* pending.encodeRow({
+          selectionId: 1,
+          sourceIndex: 45,
+          previousSourceIndex: 42,
+          changes: { upserted: rows, deleted: [] },
+        });
+        const decoded = yield* pending.decodeRow(retained);
+        expect(decoded.changes.upserted).toEqual([
+          { ...rows[0], offeredAt: '2026-01-01T00:00:00.000Z' },
+          {
+            ...rows[1],
+            offeredAt: '2026-01-01T00:00:00.000Z',
+            expiresOn: '2026-01-02T00:00:00.000Z',
+          },
+        ]);
+
+        const baselines = selectionDbConfig.tables.pendingBaselines;
+        const frozen = yield* baselines.encodeRow({
+          subscriberId: 1,
+          resources: rows,
+        });
+        const baseline = yield* baselines.decodeRow(frozen);
+        expect(baseline.resources).toEqual(decoded.changes.upserted);
+        yield* admit({
+          input: {
+            ...initial,
+            changes: { upserted: baseline.resources, deleted: [] },
+          },
+        });
+        const before = history();
+        const beforeAssignments = assignments();
+        const input = {
+          _tag: 'Delta',
+          sourceIndex: decoded.sourceIndex,
+          previousSourceIndex: decoded.previousSourceIndex,
+          changes: decoded.changes,
+        } as const;
+        for (const { name, patch } of [
+          { name: 'invalid date', patch: { offeredAt: 'yesterday' } },
+          { name: 'unencoded date', patch: { offeredAt } },
+          { name: 'unencoded nullable date', patch: { expiresOn } },
+          { name: 'malformed JSON', patch: { labels: '[' } },
+          { name: 'invalid JSON projection', patch: { labels: '[42]' } },
+          { name: 'unencoded JSON', patch: { labels: ['welcome'] } },
+        ]) {
+          const invalid = {
+            ...input,
+            changes: {
+              upserted: [{ ...input.changes.upserted[0]!, ...patch }],
+              deleted: [],
+            },
+          };
+          const result = yield* Effect.exit<unknown, unknown, never>(
+            admit({ input: invalid }),
+          );
+          expect(Exit.findErrorOption(result), name).toMatchObject({
+            value: { code: 'selection-binding-mismatch' },
+          });
+          expect(history(), name).toEqual(before);
+          expect(assignments(), name).toEqual(beforeAssignments);
+        }
+
+        const assignment = yield* admit({ input });
+        expect(assignment).toMatchObject({
+          sourceIndex: 45,
+          destinationIndex: 2,
+        });
+        const admitted = history();
+        expect(admitted).toMatchObject([
+          { sourceIndex: 42, payload: { rows: baseline.resources } },
+          { sourceIndex: 45, payload: input.changes },
+        ]);
+        yield* reopen;
+        expect(yield* admit({ input })).toEqual(assignment);
+        expect(history()).toEqual(admitted);
+        expect(assignments()).toHaveLength(2);
       }),
   );
 });
@@ -1025,6 +1097,202 @@ describe.each([
   );
 });
 
+// Seed linked publisher offers at the queue seam. Each test exercises real
+// Chain admission transactions independently of publisher materialization.
+const openBatchPublisher = Effect.fnUntraced(function* (
+  binding: ISelectionBinding,
+  publisher: Parameters<typeof enrollFixtureSelection>[2],
+) {
+  const models: IAnyModels = publisher.models;
+  const storage = yield* openSelectionStorage(
+    makeResourceDbConfig({ models, otherTables: selectionDbConfig.tables }),
+  );
+  const { selections, subscriptions, pendingChanges } =
+    selectionDbConfig.schema;
+  yield* enrollFixtureSelection(storage.db, binding, publisher);
+  const { subscriberId, selectionId } = storage.db
+    .select()
+    .from(subscriptions)
+    .get()!;
+  return {
+    storage,
+    subscriberId,
+    cursor: () =>
+      storage.db.select().from(subscriptions).get()?.acknowledgedIndex,
+    pending: () =>
+      storage.db
+        .select()
+        .from(pendingChanges)
+        .orderBy(pendingChanges.sourceIndex)
+        .all(),
+    stage: Effect.fnUntraced(function* (
+      deltas: readonly Extract<ISelectionInput, { _tag: 'Delta' }>[],
+    ) {
+      for (const { sourceIndex, previousSourceIndex, changes } of deltas) {
+        storage.db
+          .insert(pendingChanges)
+          .values(
+            yield* selectionDbConfig.tables.pendingChanges.encodeRow({
+              selectionId,
+              sourceIndex,
+              previousSourceIndex,
+              changes,
+            }),
+          )
+          .run();
+      }
+      storage.db
+        .update(selections)
+        .set({ tip: deltas.at(-1)!.sourceIndex })
+        .run();
+    }),
+  };
+});
+
+describe.each([
+  {
+    name: 'Users → AggregateChain',
+    open: openOrganization,
+    publisher: profileService,
+  },
+  { name: 'Team → ServiceChain', open: openUsers, publisher: teamV2 },
+])('$name batch recovery', ({ open, publisher }) => {
+  it.effect(
+    'recovers a lost reply after a middle delta was held inside admission',
+    () =>
+      Effect.gen(function* () {
+        const chain = yield* open;
+        const { binding, resource, history, assignments } = chain;
+        const { storage, subscriberId, cursor, pending, stage } =
+          yield* openBatchPublisher(binding, publisher);
+
+        const held = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const offers: (readonly ISelectionInput[])[] = [];
+        const replies: Effect.Success<ReturnType<typeof chain.admitBatch>>[] =
+          [];
+        const send = ({
+          inputs,
+          binding: offered,
+        }: {
+          inputs: readonly ISelectionInput[];
+          binding: ISelectionBinding;
+        }) =>
+          Effect.gen(function* () {
+            expect(offered).toEqual(binding);
+            offers.push(inputs);
+            if (inputs[0]?._tag === 'Initial') {
+              return yield* chain.admitBatch(inputs);
+            }
+            if (replies.length) {
+              const reply = yield* chain.admitBatch(inputs);
+              replies.push(reply);
+              return reply;
+            }
+
+            // Each Chain invokes commitWithRecovery for each entry in order.
+            // Hold the eighth before its transaction starts.
+            let entry = 0;
+            const reply = yield* chain.admitBatch(inputs, transaction => {
+              if (++entry !== 8) return transaction;
+              return Deferred.succeed(held, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(transaction),
+              );
+            });
+            replies.push(reply);
+            return yield* Effect.fail('lost committed batch reply');
+          });
+        const connect = (recoveryRegistry: IRecoveryRegistry) =>
+          makeSelectionFanoutQueue({
+            db: storage.db,
+            recoveryRegistry,
+            ...(isOrganizationChain(chain)
+              ? { admitServiceSelection: send }
+              : { admitAggregateSelection: send }),
+          });
+        let queue = connect((yield* openSelectionAlarms).recoveryRegistry);
+        expect(yield* queue.deliver(subscriberId)).toBe(0);
+
+        const deltas = Array.from({ length: 16 }, (_, i) => ({
+          _tag: 'Delta' as const,
+          sourceIndex: i + 1,
+          previousSourceIndex: i,
+          changes: {
+            upserted: [{ ...resource, updatedAt: new Date(i + 1) }],
+            deleted: [],
+          },
+        }));
+        yield* stage(deltas);
+        const retained = pending();
+
+        const delivery = yield* Effect.forkChild(queue.deliver(subscriberId));
+        yield* Deferred.await(held);
+        const prefix = history();
+        expect(prefix).toMatchObject(
+          Array.from({ length: 8 }, (_, sourceIndex) => ({ sourceIndex })),
+        );
+        expect(assignments()).toHaveLength(8);
+        expect(cursor()).toBe(0);
+        expect(pending()).toEqual(retained);
+
+        const overlap = yield* chain.admitBatch(deltas.slice(0, 8));
+        expect(history().slice(0, 8)).toEqual(prefix);
+        const eighth = history()[8];
+        expect(eighth).toMatchObject({
+          sourceIndex: 8,
+          admittedAt: expect.any(Date),
+        });
+        yield* Deferred.succeed(resume, undefined);
+        const lost = yield* Effect.exit(Fiber.join(delivery));
+        expect(Exit.findErrorOption(lost)).toMatchObject({
+          value: 'lost committed batch reply',
+        });
+        const committed = history();
+        const committedAssignments = assignments();
+        const index = isOrganizationChain(chain)
+          ? 'aggregateIndex'
+          : 'serviceIndex';
+        expect(committed.slice(0, 9)).toEqual([...prefix, eighth]);
+        expect(committed.slice(1)).toMatchObject(
+          deltas.map(({ sourceIndex, previousSourceIndex }, i) => ({
+            sourceIndex,
+            [index]: i + 2,
+            admittedAt: expect.any(Date),
+            payload: { previousSourceIndex },
+          })),
+        );
+        expect(new Set(committed.map(command => command.id)).size).toBe(17);
+        expect(committedAssignments).toHaveLength(17);
+        expect(replies[0]).toMatchObject(
+          committed.slice(1).map((command, i) => ({
+            id: command.id,
+            binding,
+            sourceIndex: i + 1,
+            destinationIndex: i + 2,
+          })),
+        );
+        expect(overlap).toEqual(replies[0]?.slice(0, 8));
+        expect(cursor()).toBe(0);
+        expect(pending()).toEqual(retained);
+
+        yield* chain.reopen;
+        yield* storage.reopen;
+        queue = connect((yield* openSelectionAlarms).recoveryRegistry);
+        expect(cursor()).toBe(0);
+        expect(pending()).toEqual(retained);
+        expect(yield* queue.deliver(subscriberId)).toBe(16);
+        expect(offers.slice(1)).toEqual([deltas, deltas]);
+        expect(replies[1]).toEqual(replies[0]);
+        expect(history()).toEqual(committed);
+        expect(assignments()).toEqual(committedAssignments);
+        expect(cursor()).toBe(16);
+        expect(pending()).toEqual([]);
+        expect(queue.due()).toEqual([]);
+      }),
+  );
+});
+
 describe.each([
   { name: 'AggregateChain', open: openOrganization, publisher: profileService },
   { name: 'ServiceChain', open: openUsers, publisher: teamV2 },
@@ -1035,28 +1303,8 @@ describe.each([
       Effect.gen(function* () {
         const chain = yield* open;
         const { binding, resource, history, assignments, admit } = chain;
-        const models: IAnyModels = publisher.models;
-        const storage = yield* openSelectionStorage(
-          makeResourceDbConfig({
-            models,
-            otherTables: selectionDbConfig.tables,
-          }),
-        );
-        const { selections, subscriptions, pendingChanges } =
-          selectionDbConfig.schema;
-        yield* enrollFixtureSelection(storage.db, binding, publisher);
-        const { subscriberId, selectionId } = storage.db
-          .select()
-          .from(subscriptions)
-          .get()!;
-        const cursor = () =>
-          storage.db.select().from(subscriptions).get()?.acknowledgedIndex;
-        const pending = () =>
-          storage.db
-            .select()
-            .from(pendingChanges)
-            .orderBy(pendingChanges.sourceIndex)
-            .all();
+        const { storage, subscriberId, cursor, pending, stage } =
+          yield* openBatchPublisher(binding, publisher);
         let loseReply = false;
         const offers: (readonly ISelectionInput[])[] = [];
         const replies: (readonly unknown[])[] = [];
@@ -1105,24 +1353,7 @@ describe.each([
           [0, 55],
           [55, 72],
         ] as const) {
-          for (const {
-            sourceIndex,
-            previousSourceIndex,
-            changes,
-          } of deltas.slice(from, to)) {
-            storage.db
-              .insert(pendingChanges)
-              .values(
-                yield* selectionDbConfig.tables.pendingChanges.encodeRow({
-                  selectionId,
-                  sourceIndex,
-                  previousSourceIndex,
-                  changes,
-                }),
-              )
-              .run();
-          }
-          storage.db.update(selections).set({ tip: to }).run();
+          yield* stage(deltas.slice(from, to));
           if (to === 55) {
             while (queue.due().length) yield* queue.deliver(subscriberId);
           }
