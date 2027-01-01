@@ -2052,11 +2052,6 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
 // 1. Accept both releases and establish a connected checkpoint.
 // 2. Hold the next subscription update and check the retained Session.
 // 3. Resume the Session and verify that a private command cannot append.
-/*
- * 1. Establish a connected checkpoint on the granted release.
- * 2. Withhold Session operations while a later subscription update is held.
- * 3. Recover protected delivery and verify the private command refusal.
- */
 it('withholds a retained Organization Session during a post-grant Users update', async () => {
   // 1 — Accept both releases and establish a connected checkpoint.
   await manualCatalogAlarm();
@@ -2348,11 +2343,6 @@ it('withholds a retained Organization Session during a post-grant Users update',
 // 1. Establish the predecessor evaluation through position 79.
 // 2. Branch at 79 and apply the next update at 80.
 // 3. Refuse the private command and admit authored work at 81.
-/*
- * 1. Establish the predecessor through evaluation 79.
- * 2. Branch at 79 and deliver the next subscription update at 80.
- * 3. Refuse private submission and verify the authorized command at 81.
- */
 it('branches Acme through its evaluation at 79 and applies the next Users update at 80', async () => {
   const aggregateId = 'acme';
 

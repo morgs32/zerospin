@@ -1,4 +1,5 @@
-import type { IDb } from '@zerospin/core/drizzle/types';
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { getAggregateSelectionConsumers } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -24,7 +25,10 @@ import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersio
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
-import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
+import {
+  readCurrentSystemSpecHash,
+  requireCurrentSystemSpec,
+} from '../requireAcceptedSystemSpec.js';
 import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
 import { authorizeSelectionEnrollment } from '../retireRelease/selectionRetirement.js';
 import {
@@ -327,6 +331,44 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
   },
 );
 
+/** Publish the shared owner result only for the exact attempt that earned it. */
+const completeOwnerStartup = makeTx('SystemRepo.completeOwnerStartup')(
+  function* (
+    tx: ITx<typeof systemRepoDbConfig>,
+    props: {
+      kv: SyncKvStorage;
+      pending: IOwnerInitialization;
+      system: ISystemSpec;
+      initialized: ReadonlyMap<string, IOwnerRelease>;
+    },
+  ) {
+    const { kv, pending, system, initialized } = props;
+    yield* requireOwnerAttempt(kv, pending);
+    if (readCurrentSystemSpecHash(tx) !== system.hash) {
+      return yield* makeZerospinError({
+        code: 'system-spec-not-accepted',
+        message: `SystemSpec ${system.hash} is not the currently registered selection.`,
+      });
+    }
+    for (const [key, release] of initialized) {
+      if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
+    }
+    // Local applications can open after owner readiness. Hosted applications
+    // wait for deployment activation, and Agent recovery retains the attempt.
+    if (!pending.hosted) {
+      recordSelectionReadiness(kv, system, 'ready');
+      return pending;
+    }
+    clearOwnerStartupCheckpoints(kv, pending);
+    const completed = {
+      hash: system.hash,
+      hosted: { ...pending.hosted, owners: null },
+    };
+    kv.put(PENDING_OWNER_INITIALIZATION, completed);
+    return completed;
+  },
+);
+
 /** Key an in-flight owner run without changing the durable checkpoint identity. */
 export function ownerStartupAttemptKey(pending: IOwnerInitialization) {
   return JSON.stringify([
@@ -423,33 +465,11 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
               })
             : undefined;
           if (initialized) {
-            yield* requireOwnerAttempt(kv, pending);
-            yield* requireCurrentSystemSpec(db, system.hash);
-            // All callers share the grant transaction. A superseded owner
-            // reply cannot grant access to a replacement at the same hash.
-            return yield* db.transaction(() => {
-              if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
-                return Effect.fail(
-                  makeZerospinError('system-spec-not-accepted'),
-                );
-              }
-              for (const [key, release] of initialized) {
-                if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
-              }
-              // Local applications can open after owner readiness. Hosted
-              // applications wait for the matching deployment to activate.
-              if (!hosted) {
-                recordSelectionReadiness(kv, system, 'ready');
-                return Effect.succeed(pending);
-              }
-              // Agent recovery retains the attempt without reopening owners.
-              clearOwnerStartupCheckpoints(kv, pending);
-              const completed = {
-                hash: system.hash,
-                hosted: { ...hosted, owners: null },
-              };
-              kv.put(PENDING_OWNER_INITIALIZATION, completed);
-              return Effect.succeed(completed);
+            return yield* completeOwnerStartup(db, {
+              kv,
+              pending,
+              system,
+              initialized,
             });
           }
           yield* requireCurrentSystemSpec(db, system.hash);
