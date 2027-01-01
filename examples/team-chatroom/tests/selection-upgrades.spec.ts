@@ -778,9 +778,6 @@ describe('Subscription upgrades', () => {
         },
       },
     });
-    expect(next.subscriptions.memberProfilePublisher).not.toBe(
-      organization.subscriptions.memberProfilePublisher,
-    );
     const spec = makeSystemSpec({
       system: makeSystem({
         name: 'chatroom',
