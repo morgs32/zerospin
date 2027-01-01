@@ -41,6 +41,14 @@ import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { teamV3 } from './selection/teamV3.ts';
 
+it('inherits local Member authorization when replacing its evaluation hook', () => {
+  const previous = teamV2.actors.member;
+  const onEvaluatedCommand = () => Effect.void;
+  const next = server.upgradeActor({ from: previous, onEvaluatedCommand });
+  expect(next.authorize).toBe(previous.authorize);
+  expect(next.onEvaluatedCommand).toBe(onEvaluatedCommand);
+});
+
 describe('Team invitation subscription', () => {
   const { name, version, db, selections, exposedModels } =
     invitationPublisherV1;

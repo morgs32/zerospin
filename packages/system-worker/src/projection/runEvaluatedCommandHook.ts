@@ -1,15 +1,19 @@
-import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
+import {
+  authorizeActorAtEvaluation,
+  type IActorAuthorizationOwner,
+} from '@zerospin/core/actor/authorizeActor';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeRecordingOperations } from '@zerospin/core/contracts/runContractProgram';
 import type { IContractOutput } from '@zerospin/core/contracts/types';
-import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
+import {
+  withCommandEvaluationClock,
+  withLocalEvaluationContext,
+} from '@zerospin/core/contracts/withCommandEvaluationClock';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { resolveModels } from '@zerospin/core/models/selectionModels';
 import { makeZerospinError } from '@zerospin/error';
 import { makeShapeCodecs } from '@zerospin/shapes';
-import * as Clock from 'effect/Clock';
-import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -18,16 +22,7 @@ import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedS
 
 /** A failed read stays attached to the surrounding projection transaction. */
 export function runEvaluatedCommandHook(
-  props: (
-    | Omit<
-        Extract<Parameters<typeof authorizeActor>[0], { aggregateId: string }>,
-        'db' | 'facts' | 'readAggregateApi'
-      >
-    | Omit<
-        Exclude<Parameters<typeof authorizeActor>[0], { aggregateId: string }>,
-        'db' | 'facts' | 'readAggregateApi'
-      >
-  ) & {
+  props: IActorAuthorizationOwner & {
     tx: ITx;
     command: IEvaluatedAggregateCommand | IEvaluatedServiceCommand;
     identity: Readonly<Record<string, unknown>>;
@@ -45,14 +40,7 @@ export function runEvaluatedCommandHook(
     )(props.identity, { onExcessProperty: 'error' }).pipe(Effect.orDie);
     const result = actor.ownerWide
       ? { _tag: 'Authorized' as const, access: {} }
-      : yield* authorizeActor({
-          ...props,
-          db: tx,
-          facts: { identity },
-          positional: true,
-          readAggregateApi: () =>
-            Effect.fail(makeZerospinError('admission-policy-invalid')),
-        });
+      : yield* authorizeActorAtEvaluation({ ...props, db: tx, identity });
     if (result._tag === 'ActorAccessDenied') return false;
 
     const { models: _ownerModels, ...sources } = resolveModels(release);
@@ -71,14 +59,7 @@ export function runEvaluatedCommandHook(
         }),
         operations: makeRecordingOperations(actor.operations ?? {}, recorded),
       }),
-    ).pipe(
-      Effect.updateContext<never, Effect.Services<ReturnType<typeof hook>>>(
-        context =>
-          Context.makeUnsafe(
-            new Map([[Clock.Clock.key, Context.get(context, Clock.Clock)]]),
-          ),
-      ),
-    );
+    ).pipe(withLocalEvaluationContext);
     for (const operation of recorded) {
       if (
         !('model' in operation) ||

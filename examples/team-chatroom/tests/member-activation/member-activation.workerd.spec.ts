@@ -317,16 +317,17 @@ it('activates one ordered Member feed before the first Session and resumes after
     )._tag,
   ).toBe('Success');
   expect(
-    (
-      await Effect.runPromise(
-        alice.sendMessage({
-          messageId: 'msg_activity',
-          body: 'A conflicting update',
-          attachments: [],
-        }),
-      )
-    )._tag,
-  ).toBe('Failure');
+    await Effect.runPromise(
+      alice.sendMessage({
+        messageId: 'msg_activity',
+        body: 'A conflicting update',
+        attachments: [],
+      }),
+    ),
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'message-id-conflict' },
+  });
   await expect
     .poll(materializationHead, { timeout: 8000 })
     .toMatchObject([{ aggregateIndex: 9 }]);
@@ -354,10 +355,6 @@ it('activates one ordered Member feed before the first Session and resumes after
   // The new release starts with inherited owner resources and no Actor feed.
   const branch = instance.getAggregateApi(teamV3, aggregateId);
   expect(
-    (await Effect.runPromise(branch.setTeamAdmin({ userId, admin: true })))
-      ._tag,
-  ).toBe('Success');
-  expect(
     (await Effect.runPromise(branch.setTeamAdmin({ userId, admin: false })))
       ._tag,
   ).toBe('Success');
@@ -367,7 +364,7 @@ it('activates one ordered Member feed before the first Session and resumes after
   );
   const rebuilt = (await branchSession.getSnapshot(snapshotRequest)).result;
   if (rebuilt._tag !== 'Success') expect.fail(JSON.stringify(rebuilt));
-  expect(rebuilt.success.aggregateIndex).toBe(11);
+  expect(rebuilt.success.aggregateIndex).toBe(10);
   expect(
     rebuilt.success.resources.filter(row => row.modelName === 'memberActivity'),
   ).toEqual(liveActivity);
@@ -389,13 +386,25 @@ it('activates one ordered Member feed before the first Session and resumes after
       key: { ...branchKey, identity: { userId } },
     }),
   );
+  expect(
+    (await Effect.runPromise(branch.setTeamAdmin({ userId, admin: true })))
+      ._tag,
+  ).toBe('Success');
+  expect(
+    (await Effect.runPromise(branch.setTeamAdmin({ userId, admin: false })))
+      ._tag,
+  ).toBe('Success');
+  const settled = (await branchSession.getSnapshot(snapshotRequest)).result;
+  if (settled._tag !== 'Success') expect.fail(JSON.stringify(settled));
+  expect(settled.success.aggregateIndex).toBe(12);
+  expect(settled.success.resources).toEqual(rebuilt.success.resources);
   const { rows: changes } = await Effect.runPromise(
     readRpcEnvelope(
       await branchActor.getRepoTableRows({ tableName: 'resourceChangeIndex' }),
     ),
   );
   expect(changes).not.toContainEqual(
-    expect.objectContaining({ lastIndex: 11 }),
+    expect.objectContaining({ lastIndex: 12 }),
   );
   const { rows: branchActivity } = await Effect.runPromise(
     readRpcEnvelope(
@@ -404,8 +413,8 @@ it('activates one ordered Member feed before the first Session and resumes after
   );
   expect(branchActivity).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ position: 10, commandName: 'setTeamAdmin' }),
       expect.objectContaining({ position: 11, commandName: 'setTeamAdmin' }),
+      expect.objectContaining({ position: 12, commandName: 'setTeamAdmin' }),
     ]),
   );
 
@@ -419,7 +428,7 @@ it('activates one ordered Member feed before the first Session and resumes after
     expect.objectContaining({ modelName: 'memberActivity' }),
   );
 
-  for (let position = 12; position <= 32; position++) {
+  for (let position = 13; position <= 33; position++) {
     expect(
       (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
         ._tag,
@@ -433,5 +442,5 @@ it('activates one ordered Member feed before the first Session and resumes after
       .filter(row => row.modelName === 'memberActivity')
       .map(row => row.position)
       .sort((a, b) => Number(a) - Number(b)),
-  ).toEqual(Array.from({ length: 20 }, (_, offset) => offset + 13));
+  ).toEqual(Array.from({ length: 20 }, (_, offset) => offset + 14));
 }, 40000);

@@ -241,7 +241,8 @@ function captureActor(props: {
   if (
     (!onEvaluatedCommand && (decoded.ownedModels || decoded.operations)) ||
     (onEvaluatedCommand &&
-      (decoded.aggregateApis || (!ownerWide && !authentication)))
+      (decoded.aggregateApis ||
+        (!ownerWide && (!authentication || !authorize))))
   ) {
     throw new Error(
       'Actor evaluated command hooks require local authorization',

@@ -49,6 +49,7 @@ export const catalogMemberV1 = makeActor({
         claims: {},
       }),
   },
+  accessSchema: Schema.Struct({ region: Schema.String }),
   authorize: ({ db, identity }) =>
     Effect.gen(function* () {
       const membership = yield* db.findFirst(catalogMembershipV1, {
@@ -60,11 +61,13 @@ export const catalogMemberV1 = makeActor({
       if (!membership) {
         return yield* new ActorAccessDenied();
       }
+      return { region: membership.region };
     }),
   ownedModels: { catalogActivity },
   operations: { record: catalogActivity.operations.create },
-  onEvaluatedCommand: ({ command, db, operations }) =>
+  onEvaluatedCommand: ({ command, identity, access, db, operations }) =>
     Effect.gen(function* () {
+      if (identity.region !== access.region) return;
       const position = command.serviceIndex;
       const previous = yield* db
         .findFirst(catalogActivity, {

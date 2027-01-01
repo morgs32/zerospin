@@ -84,6 +84,18 @@ export type IAuthorization<
   },
 ) => Effect.Effect<ACCESS, IAnyError | ActorAccessDenied, R>;
 
+export type ILocalAuthorization<
+  K,
+  MODELS extends IAnyModels,
+  IDENTITY extends IIdentityShape,
+  ACCESS,
+> = (
+  props: IAddress<K> & {
+    identity: IInferDecodedRow<IDENTITY>;
+    db: IContractReadDb<MODELS>;
+  },
+) => Effect.Effect<ACCESS, IAnyError | ActorAccessDenied>;
+
 export type IInitialization<
   K,
   MODELS extends IAnyModels,

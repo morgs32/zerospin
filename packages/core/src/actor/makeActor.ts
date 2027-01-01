@@ -30,8 +30,10 @@ import type {
   IActorContracts,
   IActorRelease,
   IAddress,
+  IAnyActorRelease,
   IAuthorization,
   IInitialization,
+  ILocalAuthorization,
   IOwnerWideActor,
   IValidAuthorizationOutput,
 } from './types.ts';
@@ -63,6 +65,9 @@ export type IValidActorContracts<
         : never
       : never;
 };
+
+type IActorReleaseHook<K extends 'aggregate' | 'service'> =
+  IAnyActorRelease<K>['onEvaluatedCommand'];
 
 export function makeActor<
   const DEFINITION extends IDefinition,
@@ -120,12 +125,9 @@ export function makeActor<
   const IDENTITY extends IIdentityShape = IIdentityShape,
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   const ACCESS extends IAccessSchema | undefined = undefined,
-  R = never,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
-  const DEPENDENCIES extends IAggregateApiDependencies = {},
   AUTHORIZE = unknown,
   INITIALIZE = unknown,
-  const SUBSCRIBABLE extends true | undefined = undefined,
   const OWNED extends IAnyModels = {},
   const OPERATIONS extends ILocalOperations = {},
 >(
@@ -151,6 +153,116 @@ export function makeActor<
         IAccessFacts<NoInfer<ACCESS>>
       > &
       Record<Exclude<keyof GUARDS, keyof CONTRACTS>, never>;
+  } & ({
+    subscribable?: never;
+    membership?: Exclude<keyof DB['models'], keyof NoInfer<OWNED>> & string;
+    authentication: IAuthentication<IAddress<K>, CREDENTIALS, EXTRA, IDENTITY>;
+    accessSchema?: ACCESS;
+    authorize: AUTHORIZE &
+      ILocalAuthorization<
+        K,
+        Omit<DB['models'], keyof NoInfer<OWNED>>,
+        IDENTITY,
+        IAccessFacts<NoInfer<ACCESS>>
+      >;
+    aggregateApis?: never;
+  } & IActorActivity<
+    K,
+    DB['models'],
+    IDENTITY,
+    NoInfer<ACCESS>,
+    OWNED,
+    OPERATIONS
+  > & {
+      onEvaluatedCommand: NonNullable<
+        IActorActivity<
+          K,
+          DB['models'],
+          IDENTITY,
+          NoInfer<ACCESS>,
+          OWNED,
+          OPERATIONS
+        >['onEvaluatedCommand']
+      >;
+    } & NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
+    (ACCESS extends IAccessSchema ? { authorize: unknown } : unknown) &
+    (
+      | { session?: never; exposedModels?: never }
+      | {
+          exposedModels: IAnyModels;
+          session: {
+            initialize?: INITIALIZE &
+              IInitialization<
+                K,
+                Omit<DB['models'], keyof NoInfer<OWNED>>,
+                IDENTITY,
+                EXTRA['Type']
+              >;
+          };
+        }
+    )),
+): NoInfer<
+  IActorRelease<
+    K,
+    DEFINITION['name'],
+    VERSION,
+    DB,
+    MODELS,
+    SELECTIONS,
+    CONTRACTS,
+    {},
+    GUARDS,
+    CREDENTIALS,
+    IDENTITY,
+    EXTRA,
+    ACCESS,
+    never,
+    {},
+    | (unknown extends AUTHORIZE ? never : 'authorize')
+    | (unknown extends INITIALIZE ? never : 'initialize'),
+    undefined,
+    OWNED
+  > & { readonly onEvaluatedCommand: NonNullable<IActorReleaseHook<K>> }
+>;
+export function makeActor<
+  const DEFINITION extends IDefinition,
+  const VERSION extends number,
+  const DB extends IAnyQueryDbVersion,
+  const SELECTIONS extends IQuerySelections,
+  const K extends 'aggregate' | 'service' =
+    DEFINITION extends AggregateActorDefinition ? 'aggregate' : 'service',
+  const CONTRACTS extends IActorContracts<K> = {},
+  const MODELS extends IAnyModels | undefined = undefined,
+  const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
+  const IDENTITY extends IIdentityShape = IIdentityShape,
+  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
+  const ACCESS extends IAccessSchema | undefined = undefined,
+  R = never,
+  const GUARDS extends Readonly<Record<string, unknown>> = {},
+  const DEPENDENCIES extends IAggregateApiDependencies = {},
+  AUTHORIZE = unknown,
+  INITIALIZE = unknown,
+  const SUBSCRIBABLE extends true | undefined = undefined,
+>(
+  props: {
+    definition: DEFINITION &
+      (DEFINITION['name'] extends 'system' ? never : unknown);
+    version: VERSION;
+    db: DB;
+    exposedModels?: MODELS;
+    selections: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
+    contracts?: CONTRACTS &
+      IValidActorContracts<NoInfer<CONTRACTS>, DB['models']>;
+    guards?: GUARDS &
+      IOwnerGuards<
+        CONTRACTS,
+        DB['models'],
+        EXTRA['Type'],
+        K,
+        IDENTITY,
+        IAccessFacts<NoInfer<ACCESS>>
+      > &
+      Record<Exclude<keyof GUARDS, keyof CONTRACTS>, never>;
   } & (
     | (IUnauthenticated & {
         exposedModels: IAnyModels;
@@ -160,7 +272,7 @@ export function makeActor<
       })
     | ({
         subscribable?: never;
-        membership?: Exclude<keyof DB['models'], keyof NoInfer<OWNED>> & string;
+        membership?: keyof DB['models'] & string;
         authentication: IAuthentication<
           IAddress<K>,
           CREDENTIALS,
@@ -171,7 +283,7 @@ export function makeActor<
         authorize?: AUTHORIZE &
           IAuthorization<
             K,
-            Omit<DB['models'], keyof NoInfer<OWNED>>,
+            DB['models'],
             IDENTITY,
             EXTRA['Type'],
             IAccessFacts<NoInfer<ACCESS>>,
@@ -179,15 +291,8 @@ export function makeActor<
             DEPENDENCIES
           >;
         aggregateApis?: DEPENDENCIES;
-      } & IActorActivity<
-        K,
-        DB['models'],
-        IDENTITY,
-        NoInfer<ACCESS>,
-        OWNED,
-        OPERATIONS
-      > &
-        NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
+        onEvaluatedCommand?: never;
+      } & NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
         (ACCESS extends IAccessSchema ? { authorize: unknown } : unknown) &
         (
           | { session?: never; exposedModels?: never }
@@ -195,12 +300,7 @@ export function makeActor<
               exposedModels: IAnyModels;
               session: {
                 initialize?: INITIALIZE &
-                  IInitialization<
-                    K,
-                    Omit<DB['models'], keyof NoInfer<OWNED>>,
-                    IDENTITY,
-                    EXTRA['Type']
-                  >;
+                  IInitialization<K, DB['models'], IDENTITY, EXTRA['Type']>;
               };
             }
         ))
@@ -224,8 +324,7 @@ export function makeActor<
     DEPENDENCIES,
     | (unknown extends AUTHORIZE ? never : 'authorize')
     | (unknown extends INITIALIZE ? never : 'initialize'),
-    SUBSCRIBABLE,
-    OWNED
+    SUBSCRIBABLE
   >
 >;
 export function makeActor(input: { definition: IDefinition }): unknown {

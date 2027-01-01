@@ -9,6 +9,7 @@ import { messageAttachmentV1 } from '../models/messageAttachmentV1.ts';
 import { messageV1 } from '../models/messageV1.ts';
 import { teamAdminV1 } from '../models/teamAdminV1.ts';
 
+import { authorizeMember } from './authorizeMember.ts';
 import { memberV1 } from './memberV1.ts';
 
 const db = sdk.makeQueryDbVersion({
@@ -27,6 +28,7 @@ export const memberV2 = server.upgradeActor({
   db,
   exposedModels: { teamAdmin: teamAdminV1, memberActivity: memberActivityV1 },
   ownedModels: { memberActivity: memberActivityV1 },
+  authorize: authorizeMember,
   operations: {
     recordActivity: memberActivityV1.operations.create,
     discardActivity: memberActivityV1.operations.delete,

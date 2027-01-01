@@ -1,7 +1,6 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
-import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -11,6 +10,7 @@ import {
   type IAggregateApiRead,
 } from '../contracts/aggregateApiDependencies.ts';
 import { makeContractReadDb } from '../contracts/make/makeContractReadDb.ts';
+import { withLocalEvaluationContext } from '../contracts/withCommandEvaluationClock.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { provideReleaseLayer } from '../execution/provideReleaseLayer.ts';
 import { resolveModels } from '../models/selectionModels.ts';
@@ -18,7 +18,7 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { ActorAccessDenied } from './ActorAccessDenied.ts';
 import { actorOwnerModels } from './actorOwnerModels.ts';
-import type { IAnyActorRelease } from './types.ts';
+import type { IAccessSchema, IAnyActorRelease } from './types.ts';
 
 export const requireUnexpired = Effect.fn('requireUnexpired')(function* (
   facts: Readonly<Record<string, unknown>>,
@@ -31,66 +31,97 @@ export const requireUnexpired = Effect.fn('requireUnexpired')(function* (
   }
 });
 
-/** Only an explicit refusal is definitive. Keep the access facts inside the addressed release. */
+export type IActorAuthorizationOwner =
+  | {
+      release: IAnyAggregateRelease;
+      actor: IAnyActorRelease<'aggregate'>;
+      aggregateId: string;
+    }
+  | {
+      release: IAnyServiceRelease;
+      actor: IAnyActorRelease<'service'>;
+    };
+
+function authorizationDb(
+  scope: IActorAuthorizationOwner & { db: IDb },
+  fenceRequiredRows = false,
+) {
+  const { actor, release, db } = scope;
+  const { models: _ownerModels, ...sources } = resolveModels(release);
+  return makeContractReadDb({
+    db,
+    models: actorOwnerModels(actor),
+    ...sources,
+    queryDb: actor.db,
+    fenceRequiredRows,
+  });
+}
+
+/** Request authorization can use admitted facts and explicitly pinned APIs. */
 export const authorizeActor = Effect.fn('authorizeActor')(function* (
-  props: {
+  props: IActorAuthorizationOwner & {
     db: IDb;
     facts: Readonly<Record<string, unknown>>;
     readAggregateApi: IAggregateApiRead;
     provideLayer?: typeof provideReleaseLayer;
-    positional?: true;
-  } & (
-    | {
-        release: IAnyAggregateRelease;
-        actor: IAnyActorRelease<'aggregate'>;
-        aggregateId: string;
-      }
-    | {
-        release: IAnyServiceRelease;
-        actor: IAnyActorRelease<'service'>;
-      }
-  ),
+  },
 ) {
   const {
     actor,
     release,
-    db,
     facts,
     readAggregateApi,
     provideLayer = provideReleaseLayer,
-    positional,
   } = props;
   const { authorize, accessSchema } = actor;
   if (!authorize) return yield* makeZerospinError('admission-policy-invalid');
-  const { models: _visible, ...sources } = resolveModels(release);
-  return yield* Effect.suspend(() =>
+
+  const program = Effect.suspend(() =>
     authorize({
       ...('aggregateId' in props ? { aggregateId: props.aggregateId } : {}),
       identity: facts.identity,
-      ...(positional ? {} : { claims: facts.claims }),
-      db: makeContractReadDb({
-        db,
-        models: actorOwnerModels(actor),
-        ...sources,
-        queryDb: actor.db,
-        fenceRequiredRows: positional === true,
-      }),
+      claims: facts.claims,
+      db: authorizationDb(props),
       aggregateApis: bindAggregateApiReads(
         actor.aggregateApis ?? {},
         readAggregateApi,
       ),
     }),
-  ).pipe(
-    program =>
-      positional
-        ? program.pipe(
-            Effect.updateContext<never, unknown>(context =>
-              Context.makeUnsafe(
-                new Map([[Clock.Clock.key, Context.get(context, Clock.Clock)]]),
-              ),
-            ),
-          )
-        : provideLayer(release, program),
+  );
+  return yield* authorizationResult(
+    provideLayer(release, program),
+    accessSchema,
+  );
+});
+
+/** An observation uses the verified identity and local state at one evaluation. */
+export const authorizeActorAtEvaluation = Effect.fn(
+  'authorizeActorAtEvaluation',
+)(function* (props: IActorAuthorizationOwner & { db: IDb; identity: unknown }) {
+  const { actor, identity } = props;
+  const { authorize, accessSchema } = actor;
+  if (!authorize || actor.aggregateApis) {
+    return yield* makeZerospinError('admission-policy-invalid');
+  }
+  const program = Effect.suspend(() =>
+    authorize({
+      ...('aggregateId' in props ? { aggregateId: props.aggregateId } : {}),
+      identity,
+      db: authorizationDb(props, true),
+    }),
+  );
+  return yield* authorizationResult(
+    withLocalEvaluationContext(program),
+    accessSchema,
+  );
+});
+
+/** Preserve explicit denials and validate private access before its consumer sees it. */
+function authorizationResult<E, R>(
+  program: Effect.Effect<void | Schema.JsonObject, E, R>,
+  accessSchema: IAccessSchema | undefined,
+) {
+  return program.pipe(
     // Check storage compatibility before admission as well as execution.
     // Invalid policy data would otherwise stall every retry at this position.
     Effect.flatMap(output =>
@@ -126,4 +157,4 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
       );
     }),
   );
-});
+}
