@@ -33,6 +33,10 @@ import { materializeCommandTx as materializeAggregate } from '../../../packages/
 import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import { AggregateSelectionBatchSchema } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import type { IRecoveryRegistry } from '../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
+import {
+  aggregateSelectionWhere,
+  serviceSelectionWhere,
+} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionBindingColumns.ts';
 import { selectionDbConfig } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
@@ -124,7 +128,12 @@ const openUsers = Effect.gen(function* () {
     reopen: store.reopen,
     assignments: () => store.db.select().from(selectionAssignments).all(),
     covered: (through: number, requested = binding) =>
-      readSelectionAssignments({ db: store.db, binding: requested, through }),
+      readSelectionAssignments({
+        db: store.db,
+        binding: requested,
+        through,
+        streamWhere: aggregateSelectionWhere,
+      }),
     admit(offer: IOffer) {
       const {
         input,
@@ -221,6 +230,7 @@ const openOrganizationAt = Effect.fnUntraced(function* (aggregateId: string) {
         db: store.db,
         binding: requested,
         through,
+        streamWhere: serviceSelectionWhere,
       }),
     admit(offer: IOffer) {
       const {

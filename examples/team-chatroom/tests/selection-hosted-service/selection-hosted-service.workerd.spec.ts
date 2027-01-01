@@ -31,6 +31,7 @@ import * as Schema from 'effect/Schema';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
 import { GatewayRequest } from '../../../../packages/system-worker/src/GatewayApi/GatewayRequest.ts';
+import { getServiceVersionChain } from '../../../../packages/system-worker/src/ownerOperations/releaseRepoNamespaces.ts';
 import { ServiceApi } from '../../../../packages/system-worker/src/ServiceApi/ServiceApi.ts';
 import { readServiceEnrollment } from '../../../../packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
@@ -1233,3 +1234,155 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   ]);
   expect(await fencing()).toEqual({ pins: [], tickets: [] });
 }, 30_000);
+
+it('branches Users through its evaluation at 79 and applies the next Team update at 80', async () => {
+  await acceptInitialHostedCatalog(
+    baseline,
+    incumbentPins,
+    team.aggregateName,
+    [team.aggregateId],
+  );
+  const systemId = getInstanceSystemId();
+  const key = { systemId, ...users };
+  const chain = Effect.runSync(getServiceChain({ key }));
+  const source = Effect.runSync(
+    AggregateChain.getRepo({ key: { systemId, ...team } }),
+  );
+  const predecessor = await Effect.runPromise(getServiceVersionRepo({ key }));
+
+  // Fill the gap between the empty start at 1 and the Team update at 79.
+  for (let index = 2; index < 79; index++) {
+    expect(
+      (
+        await chain.executeDirectCommand({
+          command: {
+            ...users,
+            origin: 'direct',
+            commandName: 'saveProfiles',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              organizationId: 'acme',
+              suffix: String(index),
+            }),
+          },
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  }
+  expect(
+    (
+      await source.executeDirectCommand({
+        command: {
+          ...team,
+          origin: 'direct',
+          commandName: 'addMembers',
+          contractVersion: 1,
+          payload: '{"suffix":"79"}',
+        },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  await expect
+    .poll(async () => (await rows(chain, 'selectionAssignments')).at(-1))
+    .toMatchObject({ sourceIndex: 1, destinationIndex: 79 });
+  expect((await chain.executeCommandsThrough(79)).result._tag).toBe('Success');
+  expect((await predecessor.catchupCommands(79)).result._tag).toBe('Success');
+  const boundary = await predecessor.readEvaluatedCommand({ serviceIndex: 79 });
+  expect(boundary.result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'applySubscriptionDelta',
+      serviceIndex: 79,
+      operations: [{ operationName: 'create' }, { operationName: 'create' }],
+    },
+  });
+
+  await acceptHostedSuccessor(candidate, pins);
+  const branchKey = { ...key, ...successor };
+  const branch = await Effect.runPromise(
+    getServiceVersionRepo({ key: branchKey }),
+  );
+  const history = await Effect.runPromise(
+    getServiceVersionChain({ key: branchKey }),
+  );
+  expect(
+    (await history.getRepoTableRows({ tableName: 'branchPoint' })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ predecessorVersion: 1, caughtUpThrough: 79 }] },
+  });
+  expect(
+    (await history.getRepoTableRows({ tableName: 'archives' })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ firstServiceIndex: 80 }] },
+  });
+  expect(
+    (await history.getEvaluatedCommand({ serviceIndex: 79 })).result,
+  ).toEqual(boundary.result);
+  expect(
+    (await branch.getRepoTableRows({ tableName: 'branchImport' })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ acknowledged: true, caughtUpThrough: 79 }] },
+  });
+  expect(
+    (await branch.readEvaluatedCommand({ serviceIndex: 79 })).result,
+  ).toEqual(boundary.result);
+  const inherited = await branch.getRepoTableRows({ tableName: 'membership' });
+  expect(inherited.result).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ userId: 'alice' }, { userId: 'bob' }] },
+  });
+  expect(inherited.result).toEqual(
+    (await predecessor.getRepoTableRows({ tableName: 'membership' })).result,
+  );
+  expect(
+    (await branch.readEvaluatedCommand({ serviceIndex: 80 })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-committed-result-missing' },
+  });
+
+  expect(
+    (
+      await source.executeDirectCommand({
+        command: {
+          ...team,
+          origin: 'direct',
+          commandName: 'addMembers',
+          contractVersion: 1,
+          payload: '{"suffix":"80"}',
+        },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  await expect
+    .poll(async () => (await rows(chain, 'selectionAssignments')).at(-1))
+    .toMatchObject({ sourceIndex: 2, destinationIndex: 80 });
+  expect((await chain.executeCommandsThrough(80)).result._tag).toBe('Success');
+  expect((await branch.catchupCommands(80)).result._tag).toBe('Success');
+  expect(
+    (await branch.readEvaluatedCommand({ serviceIndex: 80 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'applySubscriptionDelta',
+      serviceIndex: 80,
+      operations: [{ operationName: 'create' }, { operationName: 'create' }],
+    },
+  });
+  const { result: resources } = await branch.getRepoTableRows({
+    tableName: 'membership',
+  });
+  assert(resources._tag === 'Success');
+  expect(resources.success.rows.map(row => row.id).toSorted()).toEqual([
+    'mem_4:acme:mem_alice79',
+    'mem_4:acme:mem_alice80',
+    'mem_4:acme:mem_bob79',
+    'mem_4:acme:mem_bob80',
+  ]);
+  expect(
+    (await branch.readEvaluatedCommand({ serviceIndex: 79 })).result,
+  ).toEqual(boundary.result);
+}, 60_000);

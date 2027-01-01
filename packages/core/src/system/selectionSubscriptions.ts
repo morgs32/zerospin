@@ -18,24 +18,29 @@ type IAggregateKey = Pick<
 >;
 type ISelectionRoute = Omit<ISelectionBinding, 'systemId' | 'aggregateId'>;
 
-// A successor replays unchanged subscriptions from retained history. It is not a
-// second subscriber just because it can still execute the same command.
-function newSubscriptions<RELEASE extends IAggregateSpec | IServiceSpec>(
-  releases: Readonly<Record<string, RELEASE>>,
-  release: RELEASE,
-) {
-  const predecessor = release.branchFrom ?? release.rebuildFrom;
-  const previous =
-    predecessor === undefined ? undefined : releases[predecessor];
+function declaredSubscriptions(release: IAggregateSpec | IServiceSpec) {
   const subscriptions = release.subscriptions ?? {};
   return Object.keys(subscriptions).flatMap(namespace => {
     const source = subscriptions[namespace];
-    if (!source || isEqual(source, previous?.subscriptions?.[namespace])) {
-      return [];
-    }
+    if (!source) return [];
     const { contracts: _, ...route } = source;
     return [{ ...route, namespace }];
   });
+}
+
+// Choose one route per publisher selection and destination Chain in this
+// catalog. Previously accepted catalogs can choose a different route, so the
+// publisher and destination Chain also resolve the stable stored stream.
+function hasEarlierEnrollment(
+  releases: Readonly<Record<string, IAggregateSpec | IServiceSpec>>,
+  { version, subscriptions }: IAggregateSpec | IServiceSpec,
+  namespace: string,
+) {
+  return Object.values(releases).some(
+    other =>
+      other.version < version &&
+      isEqual(other.subscriptions?.[namespace], subscriptions?.[namespace]),
+  );
 }
 
 export function getAggregateSelectionConsumers(
@@ -45,41 +50,17 @@ export function getAggregateSelectionConsumers(
   const consumers: ISelectionRoute[] = [];
   for (const { releases } of Object.values(spec.services)) {
     for (const release of Object.values(releases)) {
-      for (const declaration of newSubscriptions(releases, release)) {
+      for (const declaration of declaredSubscriptions(release)) {
         if (
           'aggregateName' in declaration &&
           declaration.aggregateName === source.aggregateName &&
-          declaration.aggregateVersion === source.aggregateVersion
+          declaration.aggregateVersion === source.aggregateVersion &&
+          !hasEarlierEnrollment(releases, release, declaration.namespace)
         ) {
           consumers.push({
             ...declaration,
             serviceName: release.name,
             serviceVersion: release.version,
-          });
-        }
-      }
-    }
-  }
-  return consumers;
-}
-
-export function getServiceSelectionConsumers(
-  spec: ISystemSpec,
-  source: Pick<ISelectionBinding, 'serviceName' | 'serviceVersion'>,
-) {
-  const consumers: ISelectionRoute[] = [];
-  for (const { releases } of Object.values(spec.aggregates)) {
-    for (const release of Object.values(releases)) {
-      for (const declaration of newSubscriptions(releases, release)) {
-        if (
-          'serviceName' in declaration &&
-          declaration.serviceName === source.serviceName &&
-          declaration.serviceVersion === source.serviceVersion
-        ) {
-          consumers.push({
-            ...declaration,
-            aggregateName: release.name,
-            aggregateVersion: release.version,
           });
         }
       }
@@ -103,13 +84,49 @@ export function getServiceSelectionSubscriptions(
   spec: ISystemSpec,
   key: IAggregateKey,
 ): ISelectionBinding[] {
-  const { aggregateName, aggregateVersion, systemId, aggregateId } = key;
+  const { aggregateName, aggregateVersion } = key;
   const releases = spec.aggregates[aggregateName]?.releases;
   const release = releases?.[aggregateVersion];
   if (!release || !releases) return [];
-  return newSubscriptions(releases, release).flatMap(source =>
+  return getServiceSelectionBindings(spec, key).filter(
+    ({ namespace }) => !hasEarlierEnrollment(releases, release, namespace),
+  );
+}
+
+/** Resolve the exact verified publishers declared by one consumer release. */
+export function getServiceSelectionBindings(
+  spec: ISystemSpec,
+  key: IAggregateKey,
+): ISelectionBinding[] {
+  const { systemId, aggregateName, aggregateVersion, aggregateId } = key;
+  const release = spec.aggregates[aggregateName]?.releases[aggregateVersion];
+  if (!release) return [];
+  return declaredSubscriptions(release).flatMap(source =>
     'serviceName' in source
       ? [{ ...source, systemId, aggregateName, aggregateVersion, aggregateId }]
+      : [],
+  );
+}
+
+export function getAggregateSelectionBindings(
+  spec: ISystemSpec,
+  key: ISelectionBindingCheck['key'],
+): ISelectionBinding[] {
+  const {
+    serviceName,
+    serviceVersion,
+    systemId,
+    aggregateName,
+    aggregateVersion,
+    aggregateId,
+  } = key;
+  const release = spec.services[serviceName]?.releases[serviceVersion];
+  if (!release) return [];
+  return declaredSubscriptions(release).flatMap(source =>
+    'aggregateName' in source &&
+    source.aggregateName === aggregateName &&
+    source.aggregateVersion === aggregateVersion
+      ? [{ ...source, systemId, aggregateId, serviceName, serviceVersion }]
       : [],
   );
 }
@@ -164,10 +181,10 @@ export function validateAggregateSelectionBinding(
   props: ISelectionBindingCheck,
 ) {
   const { spec, key } = props;
-  return validateBinding(props, getAggregateSelectionSubscriptions(spec, key));
+  return validateBinding(props, getAggregateSelectionBindings(spec, key));
 }
 
 export function validateServiceSelectionBinding(props: ISelectionBindingCheck) {
   const { spec, key } = props;
-  return validateBinding(props, getServiceSelectionSubscriptions(spec, key));
+  return validateBinding(props, getServiceSelectionBindings(spec, key));
 }

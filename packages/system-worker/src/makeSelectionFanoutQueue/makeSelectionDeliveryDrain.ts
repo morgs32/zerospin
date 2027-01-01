@@ -9,7 +9,7 @@ import * as Exit from 'effect/Exit';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { withCallerLifetime } from '../SystemApi/makeCallerLifetime.js';
 
-import { subscriptionWhere } from './selectionBindingColumns.js';
+import { type ISelectionStreamWhere } from './selectionBindingColumns.js';
 import {
   aggregateSelectionBacklogLimit,
   countPendingSelectionCommits,
@@ -22,10 +22,11 @@ type IResume = (result: Effect.Effect<number, unknown>) => void;
 export function makeSelectionDeliveryDrain(props: {
   db: IDb;
   recoveryRegistry: IRecoveryRegistry;
+  streamWhere: ISelectionStreamWhere;
   due: (limit?: number) => number[];
   deliver: (subscriberId: number) => Effect.Effect<number, unknown>;
 }) {
-  const { db, recoveryRegistry, due, deliver } = props;
+  const { db, recoveryRegistry, streamWhere, due, deliver } = props;
   const waiters = new Map<number, Map<IResume, number>>();
   const capacityWaiters = new Map<
     (result: Effect.Effect<void>) => void,
@@ -129,7 +130,7 @@ export function makeSelectionDeliveryDrain(props: {
         )
         .where(
           and(
-            subscriptionWhere(subscriptions, binding),
+            streamWhere(subscriptions, binding),
             eq(selections.actorName, binding.actorName),
             eq(selections.actorVersion, binding.actorVersion),
             eq(selections.aggregateId, binding.aggregateId),

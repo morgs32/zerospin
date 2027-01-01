@@ -103,8 +103,8 @@ export const subscribeServiceSelection = Effect.fn(
   });
 });
 
-// A branch or rebuild shares its predecessor's assignment until it changes
-// the subscription. Each release still owes its own evaluation at that position.
+// Readiness is per exact evaluator, even when the publisher has one
+// enrollment for the destination Chain across a gap in declarations.
 function consumingVersions(
   releases: Readonly<Record<string, IAggregateSpec | IServiceSpec>>,
   subscriberVersion: number,
@@ -112,18 +112,9 @@ function consumingVersions(
 ) {
   const declaration = releases[subscriberVersion]?.subscriptions?.[namespace];
   if (!declaration) return [];
-  return Object.values(releases).flatMap(release => {
-    let current: IAggregateSpec | IServiceSpec | undefined = release;
-    while (current && current.version !== subscriberVersion) {
-      if (!isEqual(current.subscriptions?.[namespace], declaration)) {
-        return [];
-      }
-      const predecessor: number | undefined =
-        current.branchFrom ?? current.rebuildFrom;
-      current = predecessor === undefined ? undefined : releases[predecessor];
-    }
-    return current ? [release.version] : [];
-  });
+  return Object.values(releases)
+    .filter(release => isEqual(release.subscriptions?.[namespace], declaration))
+    .map(release => release.version);
 }
 
 const initializeAggregateSelection = Effect.fn(
@@ -171,8 +162,8 @@ const initializeServiceSelection = Effect.fn(
   }
 });
 
-/** A new Aggregate can first be opened through a successor. Resolve its
- * original subscriptions while keeping the readiness grant instance-local. */
+/** A new Aggregate can first be opened through a successor. Enroll with the
+ * catalog's shared binding, but verify the exact addressed release. */
 export function initializeAggregateSubscriptions(
   system: ISystemSpec,
   key: IInstance,

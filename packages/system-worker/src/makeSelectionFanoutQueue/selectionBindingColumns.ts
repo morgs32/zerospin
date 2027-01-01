@@ -27,23 +27,58 @@ export const selectionBindingColumns = [
   'namespace',
 ] as const;
 
-export function subscriptionWhere(
-  table: {
-    [K in keyof ISelectionBinding]: AnySQLiteColumn<{
-      data: ISelectionBinding[K];
-    }>;
-  },
+type ISelectionBindingTable = {
+  [K in keyof ISelectionBinding]: AnySQLiteColumn<{
+    data: ISelectionBinding[K];
+  }>;
+};
+
+function selectionWhere(
+  table: ISelectionBindingTable,
   binding: ISelectionBinding,
 ) {
   return and(
     eq(table.systemId, binding.systemId),
     eq(table.aggregateName, binding.aggregateName),
-    eq(table.aggregateVersion, binding.aggregateVersion),
     eq(table.aggregateId, binding.aggregateId),
     eq(table.serviceName, binding.serviceName),
-    eq(table.serviceVersion, binding.serviceVersion),
     eq(table.actorName, binding.actorName),
     eq(table.actorVersion, binding.actorVersion),
     eq(table.namespace, binding.namespace),
+  );
+}
+
+// The selection and destination Chain scope durable progress. The consuming
+// release only identifies the exact declaration that authorized the binding.
+export function aggregateSelectionWhere(
+  table: ISelectionBindingTable,
+  binding: ISelectionBinding,
+) {
+  return and(
+    selectionWhere(table, binding),
+    eq(table.aggregateVersion, binding.aggregateVersion),
+  );
+}
+
+export function serviceSelectionWhere(
+  table: ISelectionBindingTable,
+  binding: ISelectionBinding,
+) {
+  return and(
+    selectionWhere(table, binding),
+    eq(table.serviceVersion, binding.serviceVersion),
+  );
+}
+export type ISelectionStreamWhere = typeof aggregateSelectionWhere;
+
+// Acknowledgement still checks the complete binding frozen in the offer.
+export function subscriptionWhere(
+  table: ISelectionBindingTable,
+  binding: ISelectionBinding,
+) {
+  return and(
+    selectionWhere(table, binding),
+    eq(table.aggregateVersion, binding.aggregateVersion),
+    eq(table.serviceVersion, binding.serviceVersion),
   );
 }

@@ -1,7 +1,13 @@
+import { AggregateReleaseSchema } from '@zerospin/core/aggregate/AggregateReleaseSchema';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { and, eq } from 'drizzle-orm';
+import * as Schema from 'effect/Schema';
 
 /* oxlint-disable eslint/no-restricted-imports -- Provide a source position for queue fixtures without a VersionRepo. */
+import {
+  aggregateSelectionWhere,
+  serviceSelectionWhere,
+} from '../../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionBindingColumns.ts';
 import {
   enrollSelectionTx,
   selectionDbConfig,
@@ -28,5 +34,13 @@ export function enrollFixtureSelection(
       )
       .get()?.tip ?? 0,
 ) {
-  return enrollSelectionTx(db, binding, release, readSourceIndex);
+  return enrollSelectionTx(
+    db,
+    binding,
+    release,
+    readSourceIndex,
+    Schema.is(AggregateReleaseSchema)(release)
+      ? aggregateSelectionWhere
+      : serviceSelectionWhere,
+  );
 }

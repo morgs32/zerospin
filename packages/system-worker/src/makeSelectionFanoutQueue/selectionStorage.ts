@@ -15,7 +15,7 @@ import * as Schema from 'effect/Schema';
 import {
   selectionBindingColumns,
   selectionBindingShape,
-  subscriptionWhere,
+  type ISelectionStreamWhere,
 } from './selectionBindingColumns.js';
 
 export const selectionDbConfig = makeDbConfig({
@@ -130,7 +130,21 @@ function* enrollSelection(
   tx: ITx,
   binding: ISelectionBinding,
   readSourceIndex: (tx: ITx) => number,
+  streamWhere: ISelectionStreamWhere,
 ) {
+  // The first enrollment owns the delivery binding and frozen snapshot.
+  // A verified equivalent consumer can share that progress even if its
+  // catalog never included the release that supplied the delivery binding.
+  if (
+    tx
+      .select({ subscriberId: subscriptions.subscriberId })
+      .from(subscriptions)
+      .where(streamWhere(subscriptions, binding))
+      .get()
+  ) {
+    return undefined;
+  }
+
   const { actorName, actorVersion, aggregateId } = binding;
   // The source VersionRepo fixes the System and release. SQLite
   // assigns local integer keys so pending changes can share a compact index.
@@ -183,9 +197,15 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
   binding: ISelectionBinding,
   release: IAnyAggregateRelease | IAnyServiceRelease,
   readSourceIndex: (tx: ITx) => number,
+  streamWhere: ISelectionStreamWhere,
   capture?: IReadinessCapture,
 ) {
-  const subscription = yield* enrollSelection(tx, binding, readSourceIndex);
+  const subscription = yield* enrollSelection(
+    tx,
+    binding,
+    readSourceIndex,
+    streamWhere,
+  );
   if (subscription) {
     const resources = yield* readEnrolledSelection({
       db: tx,
@@ -213,7 +233,7 @@ export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
       selections,
       eq(subscriptions.selectionId, selections.selectionId),
     )
-    .where(subscriptionWhere(subscriptions, binding))
+    .where(streamWhere(subscriptions, binding))
     .get();
   if (!row) return yield* makeZerospinError('selection-binding-mismatch');
   const materializedThrough = readSourceIndex(tx);
