@@ -222,6 +222,47 @@ describe('Whole Actor subscriptions', () => {
     );
   });
 
+  it('accepts a private operation schema with reordered object keys', () => {
+    const spec = structuredClone(makeReleaseSpec(subscribedUsersV1));
+    assert('service' in spec);
+    const { contracts } = spec.service.subscriptions!.directoryPublisher!;
+    const decode = Schema.decodeUnknownSync(ReleaseSpecSchema, {
+      onExcessProperty: 'error',
+    });
+    const original = Schema.decodeUnknownSync(Schema.JsonObject)(
+      contracts.startSubscription.operationsJsonSchema,
+    );
+    Object.assign(contracts.endSubscription, {
+      operationsJsonSchema: Object.fromEntries(
+        Object.entries(original).reverse(),
+      ),
+    });
+    expect(() => decode(spec)).not.toThrow();
+  });
+
+  it('refuses a different operation verb in an isolated Service release', () => {
+    const spec = structuredClone(makeReleaseSpec(subscribedUsersV1));
+    assert('service' in spec);
+    const decode = Schema.decodeUnknownSync(ReleaseSpecSchema, {
+      onExcessProperty: 'error',
+    });
+    expect(() => decode(spec)).not.toThrow();
+
+    const { contracts } = spec.service.subscriptions!.directoryPublisher!;
+    const original = JSON.stringify(
+      contracts.startSubscription.operationsJsonSchema,
+    );
+    const changed = original.replace('"enum":["create"]', '"enum":["move"]');
+    expect(changed).not.toBe(original);
+    const operationsJsonSchema = JSON.parse(changed) as unknown;
+    for (const contract of Object.values(contracts)) {
+      Object.assign(contract, { operationsJsonSchema });
+    }
+    expect(() => decode(spec)).toThrow(
+      'Subscription directoryPublisher requires its exact operation schema',
+    );
+  });
+
   it('refuses a different model’s operation schema even when all private contracts agree', () => {
     const system = server.makeSystem({
       name: 'chatroom',
@@ -237,14 +278,6 @@ describe('Whole Actor subscriptions', () => {
     const { contracts } =
       spec.aggregates.organization!.releases[3]!.subscriptions!
         .memberProfilePublisher!;
-    const original = Schema.decodeUnknownSync(Schema.JsonObject)(
-      contracts.startSubscription.operationsJsonSchema,
-    );
-    Object.assign(contracts.endSubscription, {
-      operationsJsonSchema: Object.fromEntries(
-        Object.entries(original).reverse(),
-      ),
-    });
     expect(() => decode(spec)).not.toThrow();
 
     const { operationsJsonSchema } =

@@ -140,7 +140,7 @@ export function projectSubscriptionOperationsJsonSchema(
   const operations = models.flatMap(model =>
     subscriptionOperationNames.map(operationName => ({ model, operationName })),
   );
-  const leaves = sortBy(operations, [
+  const orderedOperations = sortBy(operations, [
     ({ model, operationName }) => modelOperationSortKey(model, operationName),
   ]);
   // The wire envelope describes a JSON string. The executable codec validates
@@ -148,7 +148,7 @@ export function projectSubscriptionOperationsJsonSchema(
   return projectOperationsJsonSchema(
     Schema.Array(
       Schema.Union(
-        leaves.map(({ model, operationName }) =>
+        orderedOperations.map(({ model, operationName }) =>
           portableModelOperation(
             model,
             operationName,
