@@ -410,3 +410,73 @@ describe('packaged owners', () => {
     },
   );
 });
+
+it.each([
+  {
+    description: 'no named release import',
+    imports: "import * as releases from './releases.mjs';",
+  },
+  {
+    description: 'a named export for a different release object',
+    imports: `import { otherReservations } from './releases.mjs';
+      import * as releases from './releases.mjs';`,
+  },
+])(
+  'refuses production project loading with $description',
+  async ({ imports }) => {
+    await using workspace = await mkdtempDisposable(
+      join(resolveDir, '.release-source-'),
+    );
+    const directory = workspace.path;
+    await writeModules(directory, {
+      'releases.mjs': `
+      import { defineService } from '@zerospin/sdk';
+      import { makeService } from '@zerospin/sdk/server';
+      const definition = defineService({ name: 'reservations' });
+      export const reservations = makeService({ definition, version: 1, models: {} });
+      export const otherReservations = makeService({ definition, version: 1, models: {} });
+    `,
+      'system.ts': `
+      import { makeSystem } from '@zerospin/sdk/server';
+      ${imports}
+      export const system = makeSystem({
+        name: 'comparison',
+        aggregates: {},
+        services: { reservations: { releases: { 1: releases.reservations } } },
+      });
+    `,
+      'zerospin.config.ts': `
+      import { makeConfig } from '@zerospin/sdk/server';
+      import { system } from './system';
+      export default makeConfig({ system });
+    `,
+    });
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      import * as Effect from 'effect/Effect';
+      import { loadDeploymentProject } from ${JSON.stringify(new URL('../dist/deploy/utils/loadDeploymentProject.js', import.meta.url).href)};
+      const { code, message } = await Effect.runPromise(Effect.flip(loadDeploymentProject()));
+      console.log(JSON.stringify({ code, message }));
+    `,
+      ],
+      {
+        cwd: directory,
+        env: {
+          ...process.env,
+          DOTENV_CONFIG_QUIET: 'true',
+          ZEROSPIN_PUBLISHABLE_KEY: 'test-publishable-key',
+          ZEROSPIN_SECRET_KEY: 'test-secret-key',
+          ZEROSPIN_INSTANCE_ID: 'test',
+        },
+      },
+    );
+    expect(JSON.parse(stdout)).toMatchObject({
+      code: 'zerospin-release-source-missing',
+      message: `Import the registered release services.reservations.releases[1] as a named export in ${join(directory, 'system.ts')}.`,
+    });
+  },
+);

@@ -19,10 +19,13 @@ import {
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
-import { Deferred, Effect, Exit, Fiber, Layer } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Layer, Sink, Stream } from 'effect';
 import {
   ChildProcessSpawner,
+  ExitCode,
   make as makeChildProcessSpawner,
+  makeHandle,
+  ProcessId,
 } from 'effect/process/ChildProcessSpawner';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
@@ -834,6 +837,180 @@ layer(noProcesses)('owner release recovery', it => {
       }),
   );
 });
+
+it.effect(
+  'drains a sibling owner upload before returning failure without staging the SystemWorker',
+  () =>
+    Effect.gen(function* () {
+      using progress = vi.spyOn(process.stdout, 'write');
+      const auditRelease = { serviceName: 'audit', serviceVersion: 1 };
+      const auditWorker = getOwnerReleaseWorkerName(workerName, auditRelease);
+      const auditVersionId = randomUUID();
+      const declaration = makeReleaseSpec(audit);
+      project.ownerReleases = [
+        {
+          release,
+          releaseSpec: makeReleaseSpec(orders),
+          source: { modulePath: 'orders.ts', exportName: 'orders' },
+        },
+        {
+          release: auditRelease,
+          releaseSpec: declaration,
+          source: { modulePath: 'audit.ts', exportName: 'audit' },
+        },
+      ];
+      const auditStarted = yield* Deferred.make<void>();
+      const ordersFailed = yield* Deferred.make<void>();
+      const allowAudit = yield* Deferred.make<void>();
+      let auditIsServing = false;
+      const { publishWranglerWorkerVersion: runPublication } =
+        yield* Effect.promise(() =>
+          vi.importActual<
+            typeof import('../dist/deploy/utils/runWranglerCommand.js')
+          >('../dist/deploy/utils/runWranglerCommand.js'),
+        );
+      publish.mockImplementation((workspace, args, props) =>
+        runPublication(workspace, args, props).pipe(
+          Effect.onError(() => Deferred.succeed(ordersFailed, undefined)),
+        ),
+      );
+      wrangler.mockImplementation((workspace, args) => {
+        if (path.basename(workspace.configPath) === 'wrangler.json') {
+          return args[0] === 'deployments'
+            ? wranglerJson(servingVersion('candidate'))
+            : version('candidate', [layout, ...systemNamespaces()]);
+        }
+        expect(args).toEqual(status);
+        if (
+          path.basename(workspace.configPath) === auditWorker + '.json' &&
+          auditIsServing
+        ) {
+          return wranglerJson(servingVersion(auditVersionId));
+        }
+        return Effect.succeed({
+          stdout: 'null',
+          records: [],
+          workerAbsent: true,
+        });
+      });
+      request.mockResolvedValueOnce(attestation([])).mockResolvedValueOnce(
+        Response.json({
+          identity: {
+            systemId: pin.systemId,
+            release: auditRelease,
+            versionId: auditVersionId,
+            specHash: spec.hash,
+          },
+          releaseSpec: declaration,
+        }),
+      );
+
+      const spawner = makeChildProcessSpawner(command =>
+        Effect.sync(() => {
+          if (command._tag !== 'StandardCommand') {
+            throw new Error('Expected a Wrangler deploy subprocess');
+          }
+          const config = command.args[command.args.indexOf('--config') + 1]!;
+          const isAudit = path.basename(config) === auditWorker + '.json';
+          expect(command.args.slice(1, 4)).toEqual([
+            'deploy',
+            '--tag',
+            expect.any(String),
+          ]);
+          const output = command.options.env?.['WRANGLER_OUTPUT_FILE_PATH'];
+          if (!output) throw new Error('Expected Wrangler structured output');
+          const exitCode = isAudit
+            ? Effect.gen(function* () {
+                yield* Deferred.succeed(auditStarted, undefined);
+                yield* Deferred.await(allowAudit);
+                yield* Effect.promise(() =>
+                  fs.writeFile(
+                    output,
+                    JSON.stringify({
+                      type: 'deploy',
+                      version_id: auditVersionId,
+                    }),
+                  ),
+                );
+                auditIsServing = true;
+                return ExitCode(0);
+              })
+            : Deferred.await(auditStarted).pipe(Effect.as(ExitCode(1)));
+          return makeHandle({
+            pid: ProcessId(1),
+            exitCode,
+            isRunning: Effect.succeed(true),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
+          });
+        }),
+      );
+
+      const deployment = yield* Effect.forkChild(
+        deployWranglerFn().pipe(
+          Effect.provideService(ChildProcessSpawner, spawner),
+        ),
+      );
+      yield* Deferred.await(ordersFailed);
+      const ordersWorkspace = publish.mock.calls.find(
+        ([, , props]) => props.workerName === ownerBinding.service,
+      )?.[0];
+      const auditWorkspace = publish.mock.calls.find(
+        ([, , props]) => props.workerName === auditWorker,
+      )?.[0];
+      if (!ordersWorkspace || !auditWorkspace) {
+        throw new Error('Both owner uploads must have started');
+      }
+      const pendingOrders = bootstrapRecord(
+        ordersWorkspace,
+        accountId,
+        ownerBinding.service,
+      );
+      const pendingAudit = bootstrapRecord(
+        auditWorkspace,
+        accountId,
+        auditWorker,
+      );
+      expect(deployment.pollUnsafe()).toBeUndefined();
+      const unresolved = yield* pendingOrders.read;
+      expect(unresolved).toEqual({
+        runId: ordersWorkspace.runId,
+        instanceId: project.instanceId,
+        owner: { specHash: spec.hash, releaseSpec: makeReleaseSpec(orders) },
+      });
+      expect(yield* pendingAudit.read).toBeDefined();
+
+      yield* Deferred.succeed(allowAudit, undefined);
+      const failure = yield* Fiber.await(deployment);
+      expect(Exit.findErrorOption(failure)).toMatchObject({
+        value: { code: 'zerospin-wrangler-exited' },
+      });
+      expect(auditIsServing).toBe(true);
+      expect(yield* pendingAudit.read).toBeUndefined();
+      expect(yield* pendingOrders.read).toEqual(unresolved);
+      expect(progress).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `Recovery required · Inspect Cloudflare for run ${ordersWorkspace.runId}.`,
+        ),
+      );
+      expect(
+        publish.mock.calls.map(([, , props]) => props.workerName).sort(),
+      ).toEqual([ownerBinding.service, auditWorker].sort());
+      expect(
+        commands().every(args => args[1] === 'status' || args[1] === 'view'),
+      ).toBe(true);
+      expect(acceptSystemSpec).not.toHaveBeenCalled();
+      expect(initialize).not.toHaveBeenCalled();
+      const traffic = systemTrafficRecord(ordersWorkspace, accountId);
+      expect(yield* traffic.read).toBeUndefined();
+    }),
+);
 
 layer(noProcesses)('serving System preflight', it => {
   const checkpoints = { supportsAggregateBranchCheckpoints: undefined };
