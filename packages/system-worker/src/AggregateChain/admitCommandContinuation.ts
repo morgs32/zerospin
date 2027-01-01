@@ -85,10 +85,11 @@ export const readPendingCommandDelivery = Effect.fn(
 /** The outbox owns the exact operation even after the parent is compacted. */
 export const readVerifiedCommandDelivery = Effect.fn(
   'AggregateChain.readVerifiedCommandDelivery',
-)(function* (
-  db: Pick<IDb<typeof aggregateChainDbConfig>, 'select'>,
-  delivery: IDelivery,
-) {
+)(function* (props: {
+  db: Pick<IDb<typeof aggregateChainDbConfig>, 'select'>;
+  delivery: IDelivery;
+}) {
+  const { db, delivery } = props;
   const { sourceIndex, ...expected } = delivery;
   const record = yield* readPendingCommandDelivery({ db, position: delivery });
   if (!record) return;
@@ -109,7 +110,7 @@ const admitCommandContinuationTx = makeTx(
   },
 ) {
   const { delivery, continuation, key } = props;
-  const pending = yield* readVerifiedCommandDelivery(tx, delivery);
+  const pending = yield* readVerifiedCommandDelivery({ db: tx, delivery });
   if (pending === undefined) return;
   if (continuation !== null) {
     yield* appendAggregateCommand(tx, {

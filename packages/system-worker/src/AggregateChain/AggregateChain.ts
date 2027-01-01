@@ -485,7 +485,7 @@ export class AggregateChain
     db: this.db,
     source: this.key,
     verify: (db, delivery) =>
-      readVerifiedCommandDelivery(db, delivery).pipe(Effect.map(Boolean)),
+      readVerifiedCommandDelivery({ db, delivery }).pipe(Effect.map(Boolean)),
     admit: delivery =>
       admitRecordedCommandFromAggregateChain({ source: this.key, delivery }),
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
