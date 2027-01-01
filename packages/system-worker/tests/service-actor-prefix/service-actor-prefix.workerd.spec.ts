@@ -21,6 +21,7 @@ import {
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
+import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
 import { system } from './system.ts';
@@ -373,6 +374,20 @@ it('rejects the whole Node batch when its second payload is invalid', async () =
     success: { id: admitted.id, pushIndex: 1 },
   });
   expect((await service.executeCommandsThrough(1)).result._tag).toBe('Success');
+  const versionRepo = env.SERVICE_VERSION_REPO.getByName(
+    Effect.runSync(serviceVersionRepoNameUtils.makeName(key)),
+  );
+  const history = env.SERVICE_VERSION_CHAIN.getByName(
+    Effect.runSync(serviceVersionChainNameUtils.makeName(key)),
+  );
+  // Wait for publication, then drive the Actor delivery alarm before reading.
+  expect((await versionRepo.readPage(null, 1)).result).toMatchObject({
+    success: { checkpoint: { caughtUpThrough: 1 } },
+  });
+  expect(
+    (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+  ).toMatchObject({ success: { id: admitted.id } });
+  await runDurableObjectAlarm(history);
   await expect
     .poll(async () => (await snapshotThrough(1)).result)
     .toMatchObject({ _tag: 'Success', success: { serviceIndex: 1 } });

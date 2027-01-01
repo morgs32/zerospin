@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect';
 import { createReservationV1 } from '../../../../packages/system-worker/tests/service-publication/createReservationV1.ts';
 import { reservationsV1 } from '../../../../packages/system-worker/tests/service-publication/reservationsV1.ts';
 
-const createReservationV2 = upgradeContract({
+export const createReservationV2 = upgradeContract({
   from: createReservationV1,
   version: 2,
   failures: {

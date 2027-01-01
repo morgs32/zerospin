@@ -1,5 +1,3 @@
-import { upgradeService } from '@zerospin/core/service/make/makeService';
-import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import { emptyTelemetryBatch, type IRpcEnvelope } from '@zerospin/logger';
@@ -31,8 +29,6 @@ import { reservationV1 as reservation } from '../declarations/models/reservation
 import { testIn } from '../workerdProject.ts';
 
 import { reservationEvaluations } from './createReservationV1.ts';
-import { createReservationV2 } from './createReservationV2.ts';
-import { reservationsV1 } from './reservationsV1.ts';
 import { pinnedOlderConfig, system } from './system.ts';
 
 declare global {
@@ -425,72 +421,6 @@ it('refuses a prior ServiceVersionChain registration without writing', async () 
     });
     expect(state()).toEqual(before);
   });
-});
-
-it('refuses to change a retained branch into a rebuild without changing catalog or history', async () => {
-  const catalog = exports.SystemRepo.getByName('system');
-  expect((await catalog.registerSystemSpec({ spec: older })).result._tag).toBe(
-    'Success',
-  );
-  expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
-    'Success',
-  );
-  expect((await catalog.initialize()).result._tag).toBe('Success');
-  const rebuilt = upgradeService({
-    version: 2,
-    rebuildFrom: reservationsV1,
-    contracts: { createReservation: createReservationV2 },
-  });
-  const candidate = makeSystemSpec({
-    system: makeSystem({
-      ...system,
-      services: {
-        reservations: { releases: { 1: reservationsV1, 2: rebuilt } },
-      },
-    }),
-  });
-  const { source, rows } = openService();
-  const command = {
-    ...reservationCommand,
-    payload: JSON.stringify({
-      reservationId: 'rsv_incumbent',
-      expiresAt: 60_000,
-    }),
-  };
-  expect((await source.executeDirectCommand({ command })).result._tag).toBe(
-    'Success',
-  );
-  const position = { serviceIndex: 1 };
-  const before = (await source.executeCommand(position)).result;
-  expect(before).toMatchObject({ success: { serviceIndex: 1 } });
-
-  await runInDurableObject(catalog, async (instance, { storage }) => {
-    const catalogState = () => ({
-      accepted: instance.db
-        .select()
-        .from(instance.schema.acceptedSystemSpecs)
-        .orderBy(instance.schema.acceptedSystemSpecs.hash)
-        .all(),
-      registrations: instance.db
-        .select()
-        .from(instance.schema.repos)
-        .orderBy(instance.schema.repos.repoName)
-        .all(),
-      writes: storage.sql.exec('SELECT total_changes()').one(),
-    });
-    const state = catalogState();
-    expect(
-      (await instance.preflightDeployment(candidate)).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'system-spec-version-mismatch' },
-    });
-    expect(catalogState()).toEqual(state);
-  });
-  expect((await source.executeCommand(position)).result).toEqual(before);
-  expect(await rows('replaySubscribers')).toContainEqual(
-    expect.objectContaining({ serviceVersion: 2, listed: true }),
-  );
 });
 
 function select(spec: typeof older) {

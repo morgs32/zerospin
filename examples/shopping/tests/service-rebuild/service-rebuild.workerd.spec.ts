@@ -1,4 +1,6 @@
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { upgradeService } from '@zerospin/core/service/make/makeService';
+import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -20,7 +22,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { reservationV1 } from '../../../../packages/system-worker/tests/declarations/models/reservationV1.ts';
 import { reservationsV1 } from '../../../../packages/system-worker/tests/service-publication/reservationsV1.ts';
 
-import { reservationsV2 } from './reservationsV2.ts';
+import { createReservationV2, reservationsV2 } from './reservationsV2.ts';
 import { pinnedOlderConfig, system } from './system.ts';
 
 const credential = 'hosted-rebuild';
@@ -62,9 +64,12 @@ interface IHostedRebuildFixture {
   rows(tableName: string): Promise<IRepoTableData['rows']>;
   deliverChainWork(): Promise<void>;
   deploy(input: unknown): ReturnType<SystemRepo['hostedDeployment']>;
+  beginSuccessor(): Promise<() => ReturnType<SystemRepo['hostedDeployment']>>;
   interruptEnrollment(): Promise<
     () => ReturnType<SystemRepo['hostedDeployment']>
   >;
+  preflight: SystemRepo['preflightDeployment'];
+  catalogRows(): unknown;
   rebuiltRepo: ReturnType<Cloudflare.Env['REBUILD_TEST_REPO']['getByName']>;
 }
 
@@ -129,7 +134,7 @@ async function withV1(
         servingOrder: 1,
       });
 
-      async function interruptEnrollment() {
+      async function beginSuccessor() {
         await deploy({
           action: 'begin',
           ...next,
@@ -139,6 +144,11 @@ async function withV1(
           modules,
         });
         const commit = { action: 'commit', ...next, pins };
+        return () => deploy(commit);
+      }
+
+      async function interruptEnrollment() {
+        const commit = await beginSuccessor();
         const enroll = ServiceChain.prototype.enrollServiceReleases;
         using interruption = vi
           .spyOn(ServiceChain.prototype, 'enrollServiceReleases')
@@ -147,11 +157,9 @@ async function withV1(
             expect(applied.result).toMatchObject({ success: next });
             throw new Error('Lost rebuild enrollment reply');
           });
-        await expect(deploy(commit)).rejects.toThrow(
-          'Lost rebuild enrollment reply',
-        );
+        await expect(commit()).rejects.toThrow('Lost rebuild enrollment reply');
         expect(interruption).toHaveBeenCalledTimes(1);
-        return () => deploy(commit);
+        return commit;
       }
       const rebuiltRepo = env.REBUILD_TEST_REPO.getByName(
         Effect.runSync(
@@ -165,7 +173,22 @@ async function withV1(
         deliverChainWork: () =>
           runInDurableObject(source, chain => onAlarm.call(chain)),
         deploy,
+        beginSuccessor,
         interruptEnrollment,
+        preflight: candidate => catalog.preflightDeployment(candidate),
+        catalogRows: () => ({
+          accepted: catalog.db
+            .select()
+            .from(catalog.schema.acceptedSystemSpecs)
+            .orderBy(catalog.schema.acceptedSystemSpecs.hash)
+            .all(),
+          registrations: catalog.db
+            .select()
+            .from(catalog.schema.repos)
+            .orderBy(catalog.schema.repos.repoName)
+            .all(),
+          writes: state.storage.sql.exec('SELECT total_changes()').one(),
+        }),
         rebuiltRepo,
       });
     },
@@ -282,8 +305,9 @@ it('publishes exactly the enrolled rebuild prefix after interrupted materializat
         ),
       );
       expect(earlyPull._tag).toBe('Failure');
-      if (earlyPull._tag === 'Success')
+      if (earlyPull._tag === 'Success') {
         expect.fail('The early pull bypassed rebuild initialization');
+      }
       expect(String(earlyPull.failure.cause)).toMatch(predecessorPending);
       expect(await deploy({ action: 'read' })).toMatchObject({
         servingOrder: 1,
@@ -470,3 +494,53 @@ it('publishes exactly the enrolled rebuild prefix after interrupted materializat
       ).toMatchObject({ _tag: 'Success', success: null });
     },
   ));
+
+it('rejects a change to a retained Service predecessor strategy without writes', () =>
+  withV1(async ({ source, beginSuccessor, preflight, catalogRows, rows }) => {
+    const commit = await beginSuccessor();
+    expect(await commit()).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 2,
+    });
+    const v1Client = getNativeSystemApi(key.systemId);
+    expect(
+      await Effect.runPromise(
+        v1Client.executeServiceCommand(reservationsV1, {
+          contractName: 'createReservation',
+          payload: { reservationId: 'rsv_incumbent', expiresAt: 60_000 },
+        }),
+      ),
+    ).toMatchObject({ _tag: 'Success', success: null });
+    const position = { serviceIndex: 1 };
+    const original = (await source.executeCommand(position)).result;
+    expect(original).toMatchObject({ success: { serviceIndex: 1 } });
+
+    const branch = upgradeService({
+      version: 2,
+      branchFrom: reservationsV1,
+      contracts: { createReservation: createReservationV2 },
+    });
+    const candidate = makeSystemSpec({
+      system: makeSystem({
+        ...system,
+        services: {
+          reservations: { releases: { 1: reservationsV1, 2: branch } },
+        },
+      }),
+    });
+    const incumbent = await Effect.runPromise(
+      getServiceVersionRepo({ key: { ...key, serviceVersion: 1 } }),
+    );
+    expect((await incumbent.readPage(null, 1)).result).toMatchObject({
+      success: { checkpoint: { caughtUpThrough: 1 } },
+    });
+    const subscribers = await rows('replaySubscribers');
+    const before = catalogRows();
+    expect((await preflight(candidate)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-version-mismatch' },
+    });
+    expect(catalogRows()).toEqual(before);
+    expect(await rows('replaySubscribers')).toEqual(subscribers);
+    expect((await source.executeCommand(position)).result).toEqual(original);
+  }));
