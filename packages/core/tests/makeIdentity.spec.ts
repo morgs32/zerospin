@@ -3,6 +3,9 @@ import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { guardAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   adaptActorFacts,
+  prepareScheduledDownFacts,
+  receivingScheduledActorFacts,
+  ScheduledDownFactsSchema,
   DownFactsSchema,
   prepareDownFacts,
   receivingActorFacts,
@@ -1529,6 +1532,52 @@ describe('historical Actor facts', () => {
             legacyDesk: Unrecorded,
             profile: { desk: 'B5' },
           },
+        });
+      }),
+  );
+
+  it.effect(
+    'adapts scheduled identity and access without historical claims',
+    () =>
+      Effect.gen(function* () {
+        const newer = yield* receivingScheduledActorFacts(
+          newest,
+          1,
+          original.identity,
+          originalAccess,
+          null,
+        );
+        expect(newer.identity).toEqual({ userId: 'bob', teamId: 'red' });
+        expect(newer.access).toMatchObject({
+          role: 'admin',
+          note: null,
+          department: Unrecorded,
+        });
+        const down = yield* prepareScheduledDownFacts(
+          newest,
+          1,
+          newer.identity,
+          { ...newer.access, department: 'shipping' },
+        );
+        const wire = Schema.fromJsonString(
+          Schema.NullOr(ScheduledDownFactsSchema),
+        );
+        const restored = Schema.decodeUnknownSync(wire)(
+          Schema.encodeSync(wire)(down),
+        );
+        expect(restored).not.toHaveProperty('claims');
+        const older = yield* receivingScheduledActorFacts(
+          member,
+          3,
+          newer.identity,
+          { ...newer.access, department: 'shipping' },
+          restored,
+        );
+        expect(older.identity).toEqual(original.identity);
+        expect(older.access).toMatchObject({
+          role: 'admin',
+          note: null,
+          legacyDesk: Unrecorded,
         });
       }),
   );

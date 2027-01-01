@@ -1,4 +1,7 @@
-import { receivingActorFacts } from '@zerospin/core/actor/adaptActorFacts';
+import {
+  receivingActorFacts,
+  receivingScheduledActorFacts,
+} from '@zerospin/core/actor/adaptActorFacts';
 import type { AdmittedServiceOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import {
@@ -51,7 +54,9 @@ export const resolveServiceExecution = makeFn(
   const receivingActor =
     'actorName' in command
       ? executionRelease.actors[command.actorName]
-      : undefined;
+      : 'schedule' in command
+        ? executionRelease.actors[command.schedule.actorName]
+        : undefined;
   if (preparedReplayInput !== undefined) {
     return yield* resolvePreparedServiceReplay({
       command,
@@ -146,6 +151,7 @@ export const resolveServiceExecution = makeFn(
   return {
     executionContract,
     ...receivingFacts,
+    scheduledIdentity: undefined,
     invocation,
     sourceHasExtension:
       originatingRelease?.extensions[command.commandName] !== undefined,
@@ -232,6 +238,24 @@ function* resolvePreparedServiceReplay(props: {
       payload: preparedReplayInput.adaptedPayload,
     },
   });
+  const schedule = 'schedule' in command ? command.schedule : undefined;
+  const retained = preparedReplayInput.scheduledFacts;
+  if (
+    (schedule !== undefined) !== (retained !== undefined) ||
+    (schedule && (!receivingActor || !originalAccess))
+  ) {
+    return yield* makeZerospinError('service-replay-prepared-input-invalid');
+  }
+  const scheduledFacts =
+    schedule && receivingActor && retained && originalAccess
+      ? yield* receivingScheduledActorFacts(
+          receivingActor,
+          schedule.actorVersion,
+          retained.identity,
+          originalAccess,
+          retained.down,
+        )
+      : undefined;
   const receivingFacts =
     'actorName' in command
       ? yield* receivingActorFacts({
@@ -248,7 +272,8 @@ function* resolvePreparedServiceReplay(props: {
     sourceHasExtension: preparedReplayInput.sourceHasExtension,
     executionContract,
     actorClaims: receivingFacts?.actorClaims,
-    access: 'schedule' in command ? originalAccess : receivingFacts?.access,
+    access: scheduledFacts?.access ?? receivingFacts?.access,
+    scheduledIdentity: scheduledFacts?.identity,
     invocation: {
       contract: executionContract,
       command: {

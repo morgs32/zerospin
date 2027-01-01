@@ -1,7 +1,9 @@
 import { validateScheduledActorAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   DownFactsSchema,
+  ScheduledReplayFactsSchema,
   prepareDownFacts,
+  prepareScheduledDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
 import { decodeScheduledActorIdentity } from '@zerospin/core/actor/decodeScheduledActorIdentity';
 import { AdmittedServiceOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
@@ -50,6 +52,7 @@ export const PreparedServiceReplayInputSchema = Schema.Union([
     sourcePayload: Schema.Record(Schema.String, Schema.Unknown),
     adaptedPayload: Schema.String,
     downFacts: Schema.NullOr(DownFactsSchema),
+    scheduledFacts: Schema.optionalKey(ScheduledReplayFactsSchema),
     actorClaims: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   }),
   Schema.Struct({ _tag: Schema.Literal('Unsupported') }),
@@ -77,12 +80,27 @@ export function prepareServiceReplaySource(
         ? yield* validateServiceReplayActor(release, command)
         : undefined;
     let scheduledContract;
+    let scheduledFacts;
     if ('schedule' in command) {
       const actor = release.actors[command.schedule.actorName];
       if (!actor || actor.version !== command.schedule.actorVersion) {
         return yield* makeZerospinError('actor-version-unsupported');
       }
-      yield* decodeScheduledActorIdentity(actor, command.schedule);
+      const identity = yield* decodeScheduledActorIdentity(
+        actor,
+        command.schedule,
+      );
+      if (command.actorAccess?._tag === 'Authorized') {
+        scheduledFacts = {
+          identity,
+          down: yield* prepareScheduledDownFacts(
+            actor,
+            receivingActorVersion,
+            identity,
+            command.actorAccess.access,
+          ),
+        };
+      }
       yield* validateScheduledActorAccess(
         actor.accessSchema,
         command.actorAccess,
@@ -170,6 +188,7 @@ export function prepareServiceReplaySource(
             )
           : sourcePayload,
       adaptedPayload,
+      ...(scheduledFacts ? { scheduledFacts } : {}),
       actorClaims: actorClaims ?? null,
       downFacts: downFacts.success,
     } satisfies IPreparedServiceReplayInput;

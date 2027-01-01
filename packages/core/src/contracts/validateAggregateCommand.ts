@@ -31,6 +31,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
         }
       | { readonly _tag: 'ActorAccessDenied' }
       | undefined;
+    scheduledIdentity?: Readonly<Record<string, unknown>> | undefined;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
     const {
@@ -41,6 +42,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       payload,
       claims,
       actorAccess,
+      scheduledIdentity,
     } = props;
     const schedule = 'schedule' in command ? command.schedule : undefined;
     const actorName =
@@ -53,7 +55,8 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       return yield* makeZerospinError('aggregate-contract-unsupported');
     }
     const identity = schedule
-      ? yield* decodeScheduledActorIdentity(actor, schedule)
+      ? (scheduledIdentity ??
+        (yield* decodeScheduledActorIdentity(actor, schedule)))
       : actor.authentication
         ? yield* Schema.decodeUnknownEffect(
             Schema.Record(Schema.String, Schema.Unknown),

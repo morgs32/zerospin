@@ -140,7 +140,10 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
             receivingActorVersion:
               'actorName' in admitted
                 ? (aggregateRelease.actors[admitted.actorName]?.version ?? null)
-                : null,
+                : 'schedule' in admitted
+                  ? (aggregateRelease.actors[admitted.schedule.actorName]
+                      ?.version ?? null)
+                  : null,
             receivingContractVersion:
               findExecutionContract(aggregateRelease, admitted)?.version ??
               null,

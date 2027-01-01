@@ -31,6 +31,7 @@ export const evaluateAggregateCommand = makeFn(
     db: tx,
     payload: invocation.payload,
     claims: actorClaims,
+    scheduledIdentity: execution.scheduledIdentity,
     actorAccess:
       access === undefined ? undefined : { _tag: 'Authorized', access },
   });

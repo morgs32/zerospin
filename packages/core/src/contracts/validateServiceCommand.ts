@@ -27,6 +27,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       | Exclude<IActorAccess, { _tag: 'Authorized' }>
       | { _tag: 'Authorized'; access: Readonly<Record<string, unknown>> }
       | undefined;
+    scheduledIdentity?: Readonly<Record<string, unknown>> | undefined;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
     const {
@@ -37,6 +38,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       payload,
       claims,
       actorAccess,
+      scheduledIdentity,
     } = props;
     const schedule = 'schedule' in command ? command.schedule : undefined;
     const actorName =
@@ -50,7 +52,8 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     }
     const { aggregateModels } = resolveModels(serviceRelease);
     const identity = schedule
-      ? yield* decodeScheduledActorIdentity(actor, schedule)
+      ? (scheduledIdentity ??
+        (yield* decodeScheduledActorIdentity(actor, schedule)))
       : actor.authentication
         ? claims?.identity
         : {};

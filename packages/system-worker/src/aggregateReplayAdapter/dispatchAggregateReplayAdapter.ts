@@ -102,7 +102,9 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
     receivingActorVersion:
       'actorName' in command
         ? (receivingRelease.actors[command.actorName] ?? null)
-        : null,
+        : 'schedule' in command
+          ? (receivingRelease.actors[command.schedule.actorName] ?? null)
+          : null,
     receivingContractVersion: findReplayContractVersion(
       registry,
       receivingRelease,

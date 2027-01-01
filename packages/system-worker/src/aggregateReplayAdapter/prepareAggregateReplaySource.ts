@@ -3,6 +3,7 @@ import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   adaptActorFacts,
   prepareDownFacts,
+  prepareScheduledDownFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
 import { decodeScheduledActorIdentity } from '@zerospin/core/actor/decodeScheduledActorIdentity';
 import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
@@ -102,11 +103,26 @@ export const prepareAggregateReplayInput = Effect.fn(
     if ('actorName' in command && actor?.version !== command.actorVersion) {
       return yield* makeZerospinError('actor-version-unsupported');
     }
+    let scheduledFacts;
     if ('schedule' in command) {
       if (!actor || actor.version !== command.schedule.actorVersion) {
         return yield* makeZerospinError('actor-version-unsupported');
       }
-      yield* decodeScheduledActorIdentity(actor, command.schedule);
+      const identity = yield* decodeScheduledActorIdentity(
+        actor,
+        command.schedule,
+      );
+      if (command.actorAccess?._tag === 'Authorized') {
+        scheduledFacts = {
+          identity,
+          down: yield* prepareScheduledDownFacts(
+            actor,
+            receivingActorVersion,
+            identity,
+            command.actorAccess.access,
+          ),
+        };
+      }
       yield* validateScheduledActorAccess(
         actor.accessSchema,
         command.actorAccess,
@@ -181,6 +197,7 @@ export const prepareAggregateReplayInput = Effect.fn(
     return {
       _tag: 'Prepared',
       adaptedPayload,
+      ...(scheduledFacts ? { scheduledFacts } : {}),
       actorClaims: sourceFacts
         ? {
             aggregateId: command.aggregateId,

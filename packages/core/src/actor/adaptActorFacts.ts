@@ -1,4 +1,5 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as SchemaAST from 'effect/SchemaAST';
@@ -214,15 +215,11 @@ const adaptFactRecord = Effect.fn('adaptActorFactRecord')(function* (props: {
   });
 });
 
-/** Replay validates the original grant and protected payload before adapting its facts. */
-export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
-  newest: IActor;
-  toVersion: number;
-  fromVersion: number;
-  original: IFactRecord;
-  originalAccess?: IFactRecord | undefined;
-}) {
-  const { newest, fromVersion, toVersion, original, originalAccess } = props;
+const actorFactSteps = Effect.fn('actorFactSteps')(function* (
+  newest: IActor,
+  fromVersion: number,
+  toVersion: number,
+) {
   const upward = fromVersion < toVersion;
   const oldestVersion = Math.min(fromVersion, toVersion);
   if (newest.version !== Math.max(fromVersion, toVersion)) {
@@ -239,6 +236,24 @@ export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
     });
     current = edge.previous;
   }
+  if (upward) steps.reverse();
+  return { upward, current, steps };
+});
+
+/** Replay validates the original grant and protected payload before adapting its facts. */
+export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
+  newest: IActor;
+  toVersion: number;
+  fromVersion: number;
+  original: IFactRecord;
+  originalAccess?: IFactRecord | undefined;
+}) {
+  const { newest, fromVersion, toVersion, original, originalAccess } = props;
+  const { upward, current, steps } = yield* actorFactSteps(
+    newest,
+    fromVersion,
+    toVersion,
+  );
   const fields = factSchemas(upward ? current : newest);
   if (!fields) return yield* makeZerospinError('actor-facts-invalid');
   let facts = yield* decodeFactRecords({
@@ -251,7 +266,6 @@ export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
     code: 'actor-facts-invalid',
   });
 
-  if (upward) steps.reverse();
   for (const { destination, adapters } of steps) {
     const fields = factSchemas(destination);
     if (!fields) return yield* makeZerospinError('actor-facts-invalid');
@@ -296,6 +310,147 @@ export const DownFactsSchema = Schema.Struct({
   identity: PreparedFields,
   claims: PreparedFields,
   access: Schema.NullOr(PreparedFields),
+});
+
+export const ScheduledDownFactsSchema = Schema.Struct({
+  actorVersion: VersionSchema,
+  identity: PreparedFields,
+  access: PreparedFields,
+});
+
+export const ScheduledReplayFactsSchema = Schema.Struct({
+  identity: Schema.Record(Schema.String, Schema.Unknown),
+  down: Schema.NullOr(ScheduledDownFactsSchema),
+});
+
+function scheduledFactSchemas(actor: IActor) {
+  const shape =
+    actor.ownerWide?.identityShape ?? actor.authentication?.identity;
+  if (!shape) return;
+  return {
+    identity: makeShapeCodecs(shape).decodedSchema,
+    access: actor.accessSchema ?? EmptyAccess,
+  };
+}
+
+export const adaptScheduledActorFacts = Effect.fn('adaptScheduledActorFacts')(
+  function* (props: {
+    newest: IActor;
+    fromVersion: number;
+    toVersion: number;
+    identity: IFactRecord;
+    access: IFactRecord;
+  }) {
+    const { newest, fromVersion, toVersion, identity, access } = props;
+    const { upward, current, steps } = yield* actorFactSteps(
+      newest,
+      fromVersion,
+      toVersion,
+    );
+    const fields = scheduledFactSchemas(upward ? current : newest);
+    if (!fields) return yield* makeZerospinError('actor-facts-invalid');
+    let facts = yield* Effect.all({
+      identity: decodeFactRecord({
+        fields: fields.identity,
+        input: identity,
+        record: 'identity',
+        code: 'actor-facts-invalid',
+      }),
+      access: decodeFactRecord({
+        fields: fields.access,
+        input: access,
+        record: 'access',
+        code: 'actor-facts-invalid',
+      }),
+    });
+    for (const { destination, adapters } of steps) {
+      const next = scheduledFactSchemas(destination);
+      if (!next) return yield* makeZerospinError('actor-facts-invalid');
+      facts = yield* Effect.all({
+        identity: adaptFactRecord({
+          fields: next.identity,
+          input: facts.identity,
+          record: 'identity',
+          adapter: adapters?.identity,
+          upward,
+        }),
+        access: adaptFactRecord({
+          fields: next.access,
+          input: facts.access,
+          record: 'access',
+          adapter: adapters?.access,
+          upward,
+        }),
+      });
+    }
+    return facts;
+  },
+);
+
+export const prepareScheduledDownFacts = Effect.fn('prepareScheduledDownFacts')(
+  function* (
+    actor: IActor,
+    receivingVersion: number | null,
+    identity: IFactRecord,
+    access: IFactRecord,
+  ) {
+    if (receivingVersion === null || receivingVersion >= actor.version)
+      return null;
+    const facts = yield* adaptScheduledActorFacts({
+      newest: actor,
+      fromVersion: actor.version,
+      toVersion: receivingVersion,
+      identity,
+      access,
+    });
+    const prepare = (value: unknown) =>
+      value === Unrecorded ? null : { value };
+    return {
+      actorVersion: receivingVersion,
+      identity: mapFactValues(facts.identity, prepare),
+      access: mapFactValues(facts.access, prepare),
+    };
+  },
+);
+
+export const receivingScheduledActorFacts = Effect.fn(
+  'receivingScheduledActorFacts',
+)(function* (
+  actor: IActor,
+  version: number,
+  identity: IFactRecord,
+  access: IFactRecord,
+  down: typeof ScheduledDownFactsSchema.Type | null | undefined,
+) {
+  if (version <= actor.version) {
+    return yield* adaptScheduledActorFacts({
+      newest: actor,
+      fromVersion: version,
+      toVersion: actor.version,
+      identity,
+      access,
+    });
+  }
+  const fields = scheduledFactSchemas(actor);
+  if (!fields || down?.actorVersion !== actor.version) {
+    return yield* makeZerospinError('actor-facts-adapter-missing');
+  }
+  const restore = (field: (typeof PreparedFields.Type)[string]) =>
+    field === null ? Unrecorded : field.value;
+  return yield* Effect.all({
+    identity: decodeFactRecord({
+      fields: fields.identity,
+      input: mapFactValues(down.identity, restore),
+      record: 'identity',
+      code: 'actor-facts-adapter-output-invalid',
+    }),
+    access: decodeFactRecord({
+      fields: fields.access,
+      input: mapFactValues(down.access, restore),
+      record: 'access',
+      code: 'actor-facts-adapter-output-invalid',
+    }),
+  });
 });
 
 /** A pinned older release has no access to the newer Actor's down adapters. */
