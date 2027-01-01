@@ -101,6 +101,8 @@ const offer = {
 } as const;
 
 describe('Whole Actor selection delivery', () => {
+  // 1. Close an evaluator that never enrolled.
+  // 2. Retry the old stop with a successor enrolled.
   it.effect(
     'closes a never-enrolled evaluator without ending a later interval',
     () =>
@@ -119,6 +121,8 @@ describe('Whole Actor selection delivery', () => {
             return Effect.succeed(admittedAssignments({ binding, inputs }));
           },
         });
+
+        // 1 — No materialization bound or end delivery is necessary.
         const stop = { binding: users, keepStream: false };
         const readSourceIndex = () => {
           throw new Error('No interval requires a materialization stop');
@@ -131,6 +135,8 @@ describe('Whole Actor selection delivery', () => {
         expect(Exit.findErrorOption(delayed)).toMatchObject({
           value: { code: 'owner-release-retired' },
         });
+
+        // 2 — The successor starts normally without an end predecessor.
         const successor = { ...users, serviceVersion: 2 };
         yield* enrollFixtureSelection(db, successor, teamV2, () => 5);
         expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
@@ -152,6 +158,11 @@ describe('Whole Actor selection delivery', () => {
       }),
   );
 
+  // 1. Enroll Search and advance the Team.
+  // 2. Enroll Users ahead of the selected tip.
+  // 3. Freeze the Users stop while the Team advances.
+  // 4. Reopen storage and finish the Users stop.
+  // 5. Deliver the later Search delta.
   it.effect(
     'freezes the stop above its baseline while a different destination receives later changes',
     () =>
@@ -201,6 +212,8 @@ describe('Whole Actor selection delivery', () => {
             NonNullable<Parameters<typeof enrollFixtureSelection>[3]>
           >[0],
         ) => tx.select().from(materializationHead).get()?.aggregateIndex ?? 0;
+
+        // 1 — Search supplies a live destination through later source changes.
         yield* enrollFixtureSelection(db, search, teamV2, readSourceIndex);
         const [searchId] = queue.due();
         yield* queue.deliver(searchId!);
@@ -238,17 +251,23 @@ describe('Whole Actor selection delivery', () => {
             },
           });
           expect(committed?.outcome._tag).toBe('Success');
+
+          // 2 — The Users baseline advances beyond the latest selection change.
           if (aggregateIndex === 5) {
             expect(yield* queue.deliver(searchId!)).toBe(3);
             yield* enrollFixtureSelection(db, users, teamV2, readSourceIndex);
             const [usersId] = queue.due();
             expect(yield* queue.deliver(usersId!)).toBe(5);
           }
+
+          // 3 — The change at 9 belongs to Search, beyond the Users stop.
           if (aggregateIndex === 7) {
             expect(yield* queue.stop(stop, readSourceIndex)).toBe(false);
           }
         }
         expect(firstRuntime.wakeAt()).not.toBeNull();
+
+        // 4 — The persisted stop still ends at 7 after the Team reaches 10.
         yield* store.reopen;
         const restarted = connect(
           store.db,
@@ -274,6 +293,8 @@ describe('Whole Actor selection delivery', () => {
         expect(store.db.select().from(pendingChanges).all()).toMatchObject([
           { sourceIndex: 9 },
         ]);
+
+        // 5 — Only Search was owed the change after 7.
         expect(yield* restarted.deliver(searchId!)).toBe(9);
         expect(seen.at(-1)).toMatchObject({
           serviceName: 'search',
@@ -1078,10 +1099,13 @@ describe('Whole Actor selection delivery', () => {
       40,
     ],
   ] as const) {
+    // 1. Seed progress and offer a reply under the selected fault.
+    // 2. Verify the refusal leaves pending changes intact.
     it.effect(
       `refuses ${name} without advancing or deleting pending changes`,
       () =>
         Effect.gen(function* () {
+          // 1 — Some replies race a concurrent cursor change.
           const db = yield* openTeam;
           yield* enrollFixtureSelection(db, users, teamV2);
           db.update(selections).set({ tip: 44 }).run();
@@ -1126,6 +1150,8 @@ describe('Whole Actor selection delivery', () => {
               return Effect.succeed(reply);
             },
           });
+
+          // 2 — Any concurrent progress already committed survives the refusal.
           const refused = yield* Effect.exit(
             queue.deliver(before.subscriberId),
           );
@@ -1142,6 +1168,10 @@ describe('Whole Actor selection delivery', () => {
         }),
     );
   }
+  // 1. Seed independent predecessor chains.
+  // 2. Refuse a reply attributed to the wrong Organization.
+  // 3. Advance each destination from its own predecessor.
+  // 4. Refuse Acme’s missing predecessor.
   it.effect(
     'isolates the Acme and Beacon queues, accepts a sparse predecessor and refuses a missing one',
     () =>
@@ -1186,6 +1216,8 @@ describe('Whole Actor selection delivery', () => {
             );
           },
         });
+
+        // 1 — Beacon’s baseline may be ahead of its shared predecessor.
         for (const [aggregateId, tip, previousSourceIndex] of [
           ['acme', 42, 40],
           ['beacon', 41, 0],
@@ -1245,6 +1277,8 @@ describe('Whole Actor selection delivery', () => {
         expect(acmeId).toBe(acme.subscriberId);
         const allPending = db.select().from(pendingChanges).all();
         const before = db.select().from(subscriptions).all();
+
+        // 2 — Neither destination’s progress or payload changes.
         const forged = yield* Effect.exit(queue.deliver(acme.subscriberId));
         expect(Exit.findErrorOption(forged)).toMatchObject({
           value: { code: 'selection-acknowledgement-mismatch' },
@@ -1252,6 +1286,7 @@ describe('Whole Actor selection delivery', () => {
         expect(db.select().from(pendingChanges).all()).toEqual(allPending);
         expect(db.select().from(subscriptions).all()).toEqual(before);
 
+        // 3 — Beacon’s delivery cannot release payload still needed by Acme.
         forge = false;
         yield* queue.deliver(beaconId!);
         yield* queue.deliver(beaconId!);
@@ -1279,7 +1314,7 @@ describe('Whole Actor selection delivery', () => {
           { aggregateId: 'beacon', acknowledgedIndex: 41 },
         ]);
 
-        // 45 is missing, so 46 cannot be offered. Beacon remains idle at 41.
+        // 4 — Position 45 is missing, so 46 cannot be offered. Beacon remains idle at 41.
         db.update(selections)
           .set({ tip: 46 })
           .where(eq(selections.selectionId, acme.selectionId))

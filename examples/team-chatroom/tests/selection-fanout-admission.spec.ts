@@ -350,6 +350,9 @@ const openDelivery = Effect.gen(function* () {
 });
 
 describe('ServiceChain batch admission of Team selections', () => {
+  // 1. Admit only the valid prefix.
+  // 2. Lose the reply after the first new transaction.
+  // 3. Reopen and recover the exact assignment.
   it.effect(
     'returns the durable prefix and recovers an assignment after a lost reply',
     () =>
@@ -361,6 +364,8 @@ describe('ServiceChain batch admission of Team selections', () => {
           ...request,
           delivery: { source, binding, inputs: [initial] },
         });
+
+        // 1 — Reject the invalid middle delta and leave the suffix unadmitted.
         const invalid = {
           ...remove,
           changes: {
@@ -375,6 +380,8 @@ describe('ServiceChain batch admission of Team selections', () => {
         expect(prefix).toMatchObject([
           { sourceIndex: 45, destinationIndex: 2 },
         ]);
+
+        // 2 — The original prefix is already assigned when this retry runs.
         const lost = yield* Effect.exit(
           admitAggregateSelectionBatch({
             ...request,
@@ -408,6 +415,8 @@ describe('ServiceChain batch admission of Team selections', () => {
             admittedAt: expect.any(Date),
           },
         ]);
+
+        // 3 — The committed delta keeps its ID and the suffix gets the next position.
         yield* reopen;
         const resumed = connect();
         const suffix = yield* admitAggregateSelectionBatch({
@@ -613,6 +622,9 @@ describe.each([
   { name: 'Users → AggregateChain', open: openOrganization },
   { name: 'Team → ServiceChain', open: openUsers },
 ])('$name projected row admission', ({ open }) => {
+  // 1. Round-trip projected rows through publisher storage.
+  // 2. Compare refused fields with valid admission.
+  // 3. Reopen and repeat both exact offers.
   it.effect(
     'checks date and JSON wire fields before assigning a source position',
     () =>
@@ -635,6 +647,8 @@ describe.each([
             }),
           }),
         );
+
+        // 1 — Exercise both nullable dates and encoded JSON.
         const offeredAt = new Date('2026-01-01T00:00:00.000Z');
         const expiresOn = new Date('2026-01-02T00:00:00.000Z');
         const labels = '["welcome"]';
@@ -682,6 +696,8 @@ describe.each([
           previousSourceIndex: decoded.previousSourceIndex,
           changes: decoded.changes,
         } as const;
+
+        // 2 — Each malformed offer leaves both command history and assignments intact.
         const invalidFields = [
           { name: 'invalid date', patch: { offeredAt: 'yesterday' } },
           { name: 'unencoded date', patch: { offeredAt } },
@@ -730,6 +746,8 @@ describe.each([
           { sourceIndex: 42, payload: { rows: baseline.resources } },
           { sourceIndex: 45, payload: input.changes },
         ]);
+
+        // 3 — The same assignments survive the durable reopen.
         yield* reopen;
         expect(yield* admit({ input: start })).toEqual(startAssignment);
         expect(yield* admit({ input })).toEqual(assignment);
@@ -1217,6 +1235,11 @@ function linkedPublisherDeltas(
 
 describe.each(publisherBatchCases)('$name batch recovery', testCase => {
   const { open, publisher, admitSelection, index } = testCase;
+  // 1. Capture the initial bound and advance the publisher.
+  // 2. Separate a fresh initialization and other streams.
+  // 3. Drain the old interval through its admitted End.
+  // 4. Refuse the stale initialization and keep the old state.
+  // 5. Open a clean successor under a new ID.
   it.effect('reuses one readiness bound across eligible evaluators', () =>
     Effect.gen(function* () {
       const {
@@ -1239,6 +1262,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
       const sibling = aggregatePublishes
         ? { ...binding, serviceVersion: binding.serviceVersion + 1 }
         : { ...binding, aggregateVersion: binding.aggregateVersion + 1 };
+
+      // 1 — The original initialization must retain its earlier position under the sibling.
       const original = { kv, initializationId: 'original', publisherVersion };
       const fresh = { ...original, initializationId: 'fresh' };
       yield* enrollSelectionTx(
@@ -1263,6 +1288,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         selectedThrough: 0,
         subscriberId,
       });
+
+      // 2 — A new ID sees later progress, while distinct streams have no saved bound.
       yield* enrollSelectionTx(
         storage.db,
         sibling,
@@ -1288,6 +1315,7 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         readSelectionReadinessBound(sibling, anotherPublisher),
       ).toBeUndefined();
 
+      // 3 — Use the real Chain for the start, delta and end.
       const send = ({ inputs }: { inputs: readonly ISelectionInput[] }) =>
         admitBatch(inputs);
       const { recoveryRegistry } = yield* openSelectionAlarms;
@@ -1319,6 +1347,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
       });
       expect(closed).toMatchObject([{ subscriberId, endCommandId: end?.id }]);
       expect(storage.db.select().from(pendingBaselines).all()).toEqual([]);
+
+      // 4 — The failed successor enrollment must roll back its baseline and progress writes.
       const savedEntries = [...kv.list()];
       const stale = yield* Effect.exit(
         enrollSelectionTx(
@@ -1341,6 +1371,7 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
       expect([...kv.list()]).toEqual(savedEntries);
       expect(queue.due()).toEqual([]);
 
+      // 5 — The next subscriber ID and acknowledged end carry across the transition.
       const successor = { ...original, initializationId: 'successor' };
       yield* enrollSelectionTx(
         storage.db,
@@ -1364,6 +1395,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
       ]);
     }),
   );
+  // 1. Drop the start reply after actual Chain admission.
+  // 2. Reopen storage and retry the start.
   it.effect('recovers the committed start when its first reply is lost', () =>
     Effect.gen(function* () {
       const chain = yield* open;
@@ -1372,6 +1405,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         binding,
         publisher,
       });
+
+      // 1 — The queue keeps the baseline and has no acknowledged position.
       let loseReply = true;
       const send = ({ inputs }: { inputs: readonly ISelectionInput[] }) =>
         Effect.gen(function* () {
@@ -1409,6 +1444,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
       ]);
       expect(cursor()).toBeNull();
       expect(queue.due()).toEqual([subscriberId]);
+
+      // 2 — The publisher records the existing start assignment and clears its pending delivery.
       yield* storage.reopen;
       loseReply = false;
       const recovered = connect((yield* openSelectionAlarms).recoveryRegistry);
@@ -1423,6 +1460,10 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
       expect(recovered.due()).toEqual([]);
     }),
   );
+  // 1. Hold original requests outside Chain admission.
+  // 2. Reach the deadline without admitting or acknowledging either original.
+  // 3. Retry successfully while the original requests remain held.
+  // 4. Release the originals and compare exact durable results.
   it.effect(
     'times out the original start and end requests, then recovers their late Chain assignments',
     () =>
@@ -1433,6 +1474,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
           binding,
           publisher,
         });
+
+        // 1 — Receiver operations have a separate lifetime from the publisher’s wait.
         const scope = yield* Effect.scope;
         const resume = yield* Deferred.make<void>();
         type IReply = Effect.Success<ReturnType<typeof chain.admitBatch>>;
@@ -1484,6 +1527,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
           const previousAssignments = assignments();
           const barrier = yield* Deferred.make<void>();
           held.set(tag, barrier);
+
+          // 2 — At 29 seconds the request is pending, and the next second times it out.
           const delivery = yield* Effect.forkChild(queue.deliver(subscriberId));
           yield* Deferred.await(barrier);
           expect(history()).toEqual(before);
@@ -1501,6 +1546,7 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
           expect(queue.due()).toEqual([subscriberId]);
           expect(assignments()).toEqual(previousAssignments);
 
+          // 3 — Reopen before the end retry to read the persisted stop.
           if (tag === 'End') {
             yield* storage.reopen;
             queue = connect((yield* openSelectionAlarms).recoveryRegistry);
@@ -1538,6 +1584,8 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         ]);
         expect(retainedAssignments).toHaveLength(2);
         expect(retainedHistory[0]?.id).not.toBe(retainedHistory[1]?.id);
+
+        // 4 — The late requests return the same assignments without changing history or publisher progress.
         yield* Deferred.succeed(resume, undefined);
         for (const [tag, original] of originalResults) {
           expect(yield* Deferred.await(original)).toEqual(retries.get(tag));
@@ -1554,6 +1602,9 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
       }),
   );
 
+  // 1. Admit a baseline and hold the eighth delta.
+  // 2. Overlap the held admission and lose its eventual reply.
+  // 3. Reopen both sides and retry from the durable cursor.
   it.effect(
     'recovers a lost reply after a middle delta was held inside admission',
     () =>
@@ -1611,6 +1662,7 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         let queue = connect((yield* openSelectionAlarms).recoveryRegistry);
         expect(yield* queue.deliver(subscriberId)).toBe(0);
 
+        // 1 — Only the earlier deltas may commit while the eighth is held.
         const deltas = linkedPublisherDeltas(resource, 16);
         yield* stagePublisherDeltas(deltas);
         const retained = pending();
@@ -1625,6 +1677,7 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         expect(cursor()).toBe(0);
         expect(pending()).toEqual(retained);
 
+        // 2 — The eighth delta already has its assignment when the original request resumes.
         const overlap = yield* chain.admitBatch(deltas.slice(0, 8));
         expect(history().slice(0, 8)).toEqual(prefix);
         const eighth = history()[8];
@@ -1662,6 +1715,7 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
         expect(cursor()).toBe(0);
         expect(pending()).toEqual(retained);
 
+        // 3 — The full retry recovers every assignment and clears pending payloads.
         yield* chain.reopen;
         yield* storage.reopen;
         queue = connect((yield* openSelectionAlarms).recoveryRegistry);
@@ -1683,6 +1737,9 @@ describe.each(publisherBatchCases)(
   '$name publisher delivery at capacity',
   testCase => {
     const { open, publisher, admitSelection, index, capacityError } = testCase;
+    // 1. Fill the Chain and verify its prefix refusal.
+    // 2. Free four positions, then lose the committed reply.
+    // 3. Resume delivery after more publication progress.
     it.effect(
       'acknowledges only the durable 16-delta offer prefix and reuses lost assignments',
       () =>
@@ -1736,6 +1793,8 @@ describe.each(publisherBatchCases)(
 
           // Seed linked publisher payload at the queue seam. Every destination
           // command is allocated and retained by the real Chain admission code.
+
+          // 1 — The publisher acknowledges only the prefix that fits.
           const deltas = linkedPublisherDeltas(resource, 72);
           for (const [from, to] of [
             [0, 55],
@@ -1783,6 +1842,7 @@ describe.each(publisherBatchCases)(
           expect(cursor()).toBe(63);
           expect(pending()).toEqual(outstanding);
 
+          // 2 — Reopening both stores preserves the unacknowledged prefix.
           loseReply = true;
           yield* acknowledgeCapacityPublication(chain, 4);
           const lost = yield* Effect.exit(queue.deliver(subscriberId));
@@ -1801,6 +1861,7 @@ describe.each(publisherBatchCases)(
           expect(cursor()).toBe(63);
           expect(pending()).toEqual(outstanding);
 
+          // 3 — The retry reuses the four assignments before finishing the batch.
           loseReply = false;
           yield* acknowledgeCapacityPublication(chain, 9);
           expect(yield* queue.deliver(subscriberId)).toBe(72);
