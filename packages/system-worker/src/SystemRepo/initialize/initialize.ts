@@ -1,4 +1,5 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { getAggregateSelectionConsumers } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -19,6 +20,7 @@ import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSyste
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
+import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
 import {
   clearOwnerStartupCheckpoints,
   ownerInitializationId,
@@ -85,20 +87,27 @@ const initializeAggregateReleases = Effect.fn(
   const initializationId = ownerInitializationId(pending);
   const checkpointPrefix = ownerStartupCheckpointPrefix(pending);
 
-  const initialized = new Set<string>();
+  const initialized = new Map<string, IOwnerRelease>();
   yield* Effect.all(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
       Effect.gen(function* () {
         // Hosted readiness covers every release. A local or self-hosted deployment
         // opens only releases participating in subscriptions.
+        const isAggregateEligible = (aggregateVersion: number) =>
+          !isReleaseClosed(kv, { aggregateName, aggregateVersion });
+        const isServiceEligible = (
+          serviceName: string,
+          serviceVersion: number,
+        ) => !isReleaseClosed(kv, { serviceName, serviceVersion });
         const releases = Object.values(aggregate.releases).filter(
           release =>
-            hosted !== undefined ||
-            Object.keys(release.subscriptions ?? {}).length > 0 ||
-            getAggregateSelectionConsumers(system, {
-              aggregateName,
-              aggregateVersion: release.version,
-            }).length > 0,
+            isAggregateEligible(release.version) &&
+            (hosted !== undefined ||
+              Object.keys(release.subscriptions ?? {}).length > 0 ||
+              getAggregateSelectionConsumers(system, {
+                aggregateName,
+                aggregateVersion: release.version,
+              }).length > 0),
         );
         if (releases.length === 0) return;
         const ids = yield* getAggregateIds({ db, aggregateName });
@@ -110,8 +119,15 @@ const initializeAggregateReleases = Effect.fn(
               const checkpoint =
                 checkpointPrefix + JSON.stringify([aggregateName, aggregateId]);
               const completed = kv.get<string[] | null>(checkpoint);
+              const retainGrants = (grants: readonly string[]) => {
+                for (const { version: aggregateVersion } of releases) {
+                  const evaluator = { aggregateName, aggregateVersion };
+                  const grant = selectionReadinessKey(evaluator, aggregateId);
+                  if (grants.includes(grant)) initialized.set(grant, evaluator);
+                }
+              };
               if (completed) {
-                for (const grant of completed) initialized.add(grant);
+                retainGrants(completed);
                 return;
               }
               const commitCheckpoint = (grants: string[] | null) =>
@@ -136,6 +152,7 @@ const initializeAggregateReleases = Effect.fn(
                   chain.enrollAggregateReleases(),
                 ).pipe(Effect.flatMap(readRpcEnvelope));
                 for (const release of releases) {
+                  if (!isAggregateEligible(release.version)) continue;
                   const repo = yield* getAggregateVersionRepo({
                     key: { ...key, aggregateVersion: release.version },
                   });
@@ -151,14 +168,25 @@ const initializeAggregateReleases = Effect.fn(
               // Both families have left their activation gates. Delivery can
               // call either Chain and execution can call back into this Repo.
               for (const release of releases) {
+                if (!isAggregateEligible(release.version)) continue;
                 const instance = { ...key, aggregateVersion: release.version };
-                yield* initializeInstanceSelections(
+                yield* initializeInstanceSelections({
                   system,
-                  instance,
+                  key: instance,
                   initializationId,
+                  isAggregateEligible,
+                  isServiceEligible,
+                }).pipe(
+                  Effect.catchIf(
+                    error =>
+                      isZerospinError(error) &&
+                      error.code === 'owner-release-retired',
+                    () => Effect.void,
+                  ),
                 );
                 if (
                   hosted &&
+                  isAggregateEligible(release.version) &&
                   Object.keys(release.subscriptions ?? {}).length > 0
                 ) {
                   grants.push(selectionReadinessKey(instance, aggregateId));
@@ -166,7 +194,7 @@ const initializeAggregateReleases = Effect.fn(
               }
               // No application grant is written from inside the remote wait.
               yield* commitCheckpoint(grants);
-              for (const grant of grants) initialized.add(grant);
+              retainGrants(grants);
             }),
           { concurrency: 8, discard: true },
         );
@@ -248,6 +276,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     // extend this wait.
     for (const { serviceName, startupVersions } of services) {
       for (const serviceVersion of startupVersions) {
+        if (isReleaseClosed(kv, { serviceName, serviceVersion })) continue;
         const checkpoint =
           prefix + JSON.stringify(['service', serviceName, serviceVersion]);
         if (kv.get(checkpoint) === true) continue;
@@ -356,7 +385,9 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
           if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
             return Effect.fail(makeZerospinError('system-spec-not-accepted'));
           }
-          for (const key of initialized) kv.put(key, 'ready');
+          for (const [key, release] of initialized) {
+            if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
+          }
           clearOwnerStartupCheckpoints(kv, current);
           const completed = {
             hash: system.hash,

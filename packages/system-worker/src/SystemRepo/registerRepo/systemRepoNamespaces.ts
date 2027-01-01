@@ -64,6 +64,8 @@ declare global {
           | 'releaseReleaseUse'
           | 'reconcileReleaseUse'
           | 'retireRelease'
+          | 'authorizeAggregateSelectionEnrollment'
+          | 'authorizeServiceSelectionEnrollment'
           | 'registerAggregate'
           | 'recordFailedAggregateAgentInstallation'
           | 'getAggregateIds'

@@ -1,9 +1,7 @@
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import type { IZerospinErrorJson, PublicFailureSchema } from '@zerospin/error';
-import type { IRpcEnvelope } from '@zerospin/logger';
+import type { PublicFailureSchema } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
-import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 
 export interface IChainWorkStep {
@@ -21,7 +19,6 @@ export interface IChainWorkStep {
 
 interface IChainReleaseUse {
   registrationId: string;
-  grant: Promise<IRpcEnvelope<void, IZerospinErrorJson>> | undefined;
   admissions: Set<IChainWorkStep>;
   admissionRevision: number;
 }
@@ -44,17 +41,8 @@ export function makeChainReleaseWork<E, R>(props: {
       Effect.sync(() => {
         let current = uses.get(version);
         if (!current) {
-          const registrationId = crypto.randomUUID();
-          const grant = env.SYSTEM_REPO.getByName('system').registerReleaseUse({
-            release: release(version),
-            repoType,
-            repoName,
-            durableObjectId,
-            registrationId,
-          });
           current = {
-            registrationId,
-            grant,
+            registrationId: crypto.randomUUID(),
             admissions: new Set(),
             admissionRevision: 0,
           };
@@ -67,31 +55,19 @@ export function makeChainReleaseWork<E, R>(props: {
         Effect.sync(() => {
           current.admissions.delete(step);
           current.admissionRevision++;
-          // The final waiter can disconnect before the catalog replies. A
-          // retry then obtains its own acknowledgement, even if that RPC failed.
-          if (
-            current.grant &&
-            !current.admissions.size &&
-            uses.get(version) === current
-          ) {
-            uses.delete(version);
-          }
         }),
     );
-    const grant = use.grant;
-    if (grant) {
-      yield* Effect.promise(() => grant).pipe(
-        Effect.flatMap(readRpcEnvelope),
-        Effect.tapCause(cause =>
-          Effect.sync(() => {
-            if (!Cause.hasInterruptsOnly(cause) && uses.get(version) === use) {
-              uses.delete(version);
-            }
-          }),
-        ),
-      );
-      use.grant = undefined;
-    }
+    // A registration identifies an inspection generation. Obtain fresh
+    // authority for each admission because SystemRepo may have fenced it.
+    yield* Effect.promise(() =>
+      env.SYSTEM_REPO.getByName('system').registerReleaseUse({
+        release: release(version),
+        repoType,
+        repoName,
+        durableObjectId,
+        registrationId: use.registrationId,
+      }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
   });
 
   const inspect = Effect.fn('Chain.inspectReleaseWork')(function* (

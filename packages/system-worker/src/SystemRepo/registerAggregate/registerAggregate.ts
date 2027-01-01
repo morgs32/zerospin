@@ -21,7 +21,8 @@ import {
   subscribeServiceSelection,
 } from '../initialize/initializeSelections.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
-import { isReleaseRetired } from '../retireRelease/retiredRelease.js';
+import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
+import { readEligibleSelectionBinding } from '../retireRelease/selectionRetirement.js';
 import { selectionReadinessKey } from '../selectionReadiness.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
@@ -33,8 +34,8 @@ function hasRetiredRelease(kv: SyncKvStorage, binding: ISelectionBinding) {
   const { aggregateName, aggregateVersion, serviceName, serviceVersion } =
     binding;
   return (
-    isReleaseRetired(kv, { aggregateName, aggregateVersion }) ||
-    isReleaseRetired(kv, { serviceName, serviceVersion })
+    isReleaseClosed(kv, { aggregateName, aggregateVersion }) ||
+    isReleaseClosed(kv, { serviceName, serviceVersion })
   );
 }
 
@@ -216,21 +217,37 @@ export function hasPendingSelectionEnrollment(kv: SyncKvStorage) {
  * only failed requests for retry, even when another subscriber is unavailable. */
 export const enrollRegisteredSelections = Effect.fn(
   'SystemRepo.enrollRegisteredSelections',
-)(function* (kv: SyncKvStorage) {
+)(function* (db: IDb<typeof systemRepoDbConfig>, kv: SyncKvStorage) {
   const enrollments = [
     ...Array.from(
       kv.list<ISelectionBinding>({ prefix: aggregatePrefix }),
-      ([key, binding]) =>
-        subscribeAggregateSelection(binding).pipe(
+      ([key, binding]) => {
+        const { serviceName, serviceVersion } = binding;
+        return readEligibleSelectionBinding(db, kv, binding, {
+          serviceName,
+          serviceVersion,
+        }).pipe(
+          Effect.flatMap(eligible =>
+            eligible ? subscribeAggregateSelection(eligible) : Effect.void,
+          ),
           Effect.map(() => kv.delete(key)),
-        ),
+        );
+      },
     ),
     ...Array.from(
       kv.list<ISelectionBinding>({ prefix: servicePrefix }),
-      ([key, binding]) =>
-        subscribeServiceSelection(binding).pipe(
+      ([key, binding]) => {
+        const { aggregateName, aggregateVersion } = binding;
+        return readEligibleSelectionBinding(db, kv, binding, {
+          aggregateName,
+          aggregateVersion,
+        }).pipe(
+          Effect.flatMap(eligible =>
+            eligible ? subscribeServiceSelection(eligible) : Effect.void,
+          ),
           Effect.map(() => kv.delete(key)),
-        ),
+        );
+      },
     ),
   ];
   const exits = yield* Effect.forEach(enrollments, Effect.exit, {

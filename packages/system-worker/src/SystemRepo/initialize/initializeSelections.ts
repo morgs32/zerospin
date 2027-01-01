@@ -1,15 +1,18 @@
 import type { IAggregateSpec } from '@zerospin/core/aggregate/AggregateSpecSchema';
-import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
+import {
+  selectionStreamKey,
+  type ISelectionBinding,
+} from '@zerospin/core/models/selectionBinding';
 import type { IServiceSpec } from '@zerospin/core/service/ServiceSpecSchema';
 import {
-  getAggregateSelectionSubscriptions,
+  getAggregateSelectionConsumers,
   getServiceSelectionBindings,
-  getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, type IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
@@ -74,6 +77,10 @@ export const subscribeAggregateSelection = Effect.fn(
     key: { systemId, aggregateName, aggregateId, aggregateVersion },
   });
   const subscriber = { systemId, serviceName, serviceVersion };
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  yield* Effect.promise(() =>
+    catalog.authorizeAggregateSelectionEnrollment(binding),
+  ).pipe(Effect.flatMap(readRpcEnvelope));
   return yield* subscribe(source, {
     subscriber,
     binding,
@@ -97,6 +104,10 @@ export const subscribeServiceSelection = Effect.fn(
     key: { systemId, serviceName, serviceVersion },
   });
   const subscriber = { systemId, aggregateName, aggregateId, aggregateVersion };
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  yield* Effect.promise(() =>
+    catalog.authorizeServiceSelectionEnrollment(binding),
+  ).pipe(Effect.flatMap(readRpcEnvelope));
   return yield* subscribe(source, {
     subscriber,
     binding,
@@ -124,8 +135,9 @@ const initializeAggregateSelection = Effect.fn(
   system: ISystemSpec;
   binding: ISelectionBinding;
   initializationId: string;
+  isServiceEligible: (serviceName: string, serviceVersion: number) => boolean;
 }) {
-  const { system, binding, initializationId } = props;
+  const { system, binding, initializationId, isServiceEligible } = props;
   const { catchup } = yield* subscribeAggregateSelection(
     binding,
     initializationId,
@@ -137,6 +149,7 @@ const initializeAggregateSelection = Effect.fn(
     binding.serviceVersion,
     binding.namespace,
   )) {
+    if (!isServiceEligible(binding.serviceName, serviceVersion)) continue;
     yield* verifyAggregateSelection({
       binding,
       through,
@@ -149,18 +162,16 @@ const initializeServiceSelection = Effect.fn(
   'SystemRepo.initializeServiceSelection',
 )(function* (props: {
   binding: ISelectionBinding;
-  versions: readonly number[];
+  aggregateVersion: number;
   initializationId: string;
 }) {
-  const { binding, versions, initializationId } = props;
+  const { binding, aggregateVersion, initializationId } = props;
   const { catchup } = yield* subscribeServiceSelection(
     binding,
     initializationId,
   );
   const through = yield* catchup;
-  for (const aggregateVersion of versions) {
-    yield* verifyServiceSelection({ binding, through, aggregateVersion });
-  }
+  yield* verifyServiceSelection({ binding, through, aggregateVersion });
 });
 
 /** A new Aggregate can first be opened through a successor. Enroll with the
@@ -195,48 +206,60 @@ export function initializeAggregateSubscriptions(
     binding =>
       initializeServiceSelection({
         binding,
-        versions: [key.aggregateVersion],
+        aggregateVersion: key.aggregateVersion,
         initializationId,
       }),
     { concurrency: 8, discard: true },
   );
 }
 
-export function initializeInstanceSelections(
-  system: ISystemSpec,
-  key: IInstance,
-  initializationId: string,
-) {
-  const aggregateSelections = getAggregateSelectionSubscriptions(system, key);
-  const serviceSelections = getServiceSelectionSubscriptions(system, key);
-  const aggregates = system.aggregates[key.aggregateName]!.releases;
+export function initializeInstanceSelections(props: {
+  system: ISystemSpec;
+  key: IInstance;
+  initializationId: string;
+  isAggregateEligible: (aggregateVersion: number) => boolean;
+  isServiceEligible: (serviceName: string, serviceVersion: number) => boolean;
+}) {
+  const {
+    system,
+    key,
+    initializationId,
+    isAggregateEligible,
+    isServiceEligible,
+  } = props;
+  const aggregateSelections = new Map<string, ISelectionBinding>();
+  const consumers = getAggregateSelectionConsumers(system, key).toSorted(
+    (left, right) => left.serviceVersion - right.serviceVersion,
+  );
+  for (const route of consumers) {
+    if (!isServiceEligible(route.serviceName, route.serviceVersion)) continue;
+    const binding = {
+      ...route,
+      systemId: key.systemId,
+      aggregateId: key.aggregateId,
+    };
+    const stream = selectionStreamKey(binding, binding.aggregateVersion);
+    if (!aggregateSelections.has(stream))
+      aggregateSelections.set(stream, binding);
+  }
   return Effect.all(
     [
       Effect.forEach(
-        aggregateSelections,
+        aggregateSelections.values(),
         binding =>
-          initializeAggregateSelection({ system, binding, initializationId }),
-        {
-          concurrency: 8,
-          discard: true,
-        },
-      ),
-      Effect.forEach(
-        serviceSelections,
-        binding =>
-          initializeServiceSelection({
+          initializeAggregateSelection({
+            system,
             binding,
             initializationId,
-            versions: consumingVersions(
-              aggregates,
-              binding.aggregateVersion,
-              binding.namespace,
-            ),
+            isServiceEligible,
           }),
-        {
-          concurrency: 8,
-          discard: true,
-        },
+        { concurrency: 8, discard: true },
+      ),
+      initializeAggregateSubscriptions(
+        system,
+        key,
+        initializationId,
+        isAggregateEligible,
       ),
     ],
     { concurrency: 2, discard: true },

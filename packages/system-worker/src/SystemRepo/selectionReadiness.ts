@@ -9,6 +9,7 @@ import * as Schema from 'effect/Schema';
 
 import { getHostedReleases } from '../hostedBundleManifest.js';
 
+import { isReleaseClosed } from './retireRelease/retiredRelease.js';
 import {
   OwnerInitializationSchema,
   PENDING_OWNER_INITIALIZATION,
@@ -76,7 +77,7 @@ export function recordSelectionReadiness(
   phase: 'pending' | 'ready',
 ) {
   for (const release of getHostedReleases(spec)) {
-    if ('agentName' in release) continue;
+    if ('agentName' in release || isReleaseClosed(kv, release)) continue;
     const { declared } = getDeclaredOwnerRelease(spec, release);
     if (!Object.keys(declared.subscriptions ?? {}).length) continue;
     const key = selectionReadinessKey(release);

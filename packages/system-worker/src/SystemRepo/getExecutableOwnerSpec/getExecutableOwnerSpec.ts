@@ -8,7 +8,7 @@ import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSyste
 import { readHostedServing } from '../hostedDeployment/hostedDeployment.js';
 import { initializeAggregateSubscriptions } from '../initialize/initializeSelections.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
-import { isReleaseRetired } from '../retireRelease/retiredRelease.js';
+import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
 import { selectionReadinessKey } from '../selectionReadiness.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
@@ -22,7 +22,7 @@ export const getExecutableOwnerSpec = makeFn(
   aggregateId?: string | undefined;
 }) {
   const { db, kv, release, aggregateId, systemId } = props;
-  if (isReleaseRetired(kv, release)) {
+  if (isReleaseClosed(kv, release)) {
     return yield* makeZerospinError('owner-release-retired');
   }
   const readiness = kv.get(selectionReadinessKey(release));
@@ -74,7 +74,7 @@ export const getExecutableOwnerSpec = makeFn(
         aggregateVersion,
       };
       return (
-        !isReleaseRetired(kv, evaluator) &&
+        !isReleaseClosed(kv, evaluator) &&
         kv.get(selectionReadinessKey(evaluator)) !== 'pending'
       );
     },
@@ -82,7 +82,7 @@ export const getExecutableOwnerSpec = makeFn(
   // Recheck the catalog generation, not only its hash: a replacement can
   // carry the same declaration while the original owner RPC is outstanding.
   yield* db.transaction(() => {
-    if (isReleaseRetired(kv, release)) {
+    if (isReleaseClosed(kv, release)) {
       return Effect.fail(makeZerospinError('owner-release-retired'));
     }
     if (

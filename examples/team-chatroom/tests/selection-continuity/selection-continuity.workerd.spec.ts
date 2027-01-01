@@ -526,6 +526,42 @@ it('registers a new Organization for its ready omitted sibling when the earlier 
   });
 });
 
+it('closes a cached ServiceChain grant while a previously admitted command drains', async () => {
+  const spec = makeSystemSpec({ system });
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    deferCatalogAlarm(storage);
+    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+  });
+  const release = { serviceName: 'users', serviceVersion: 3 };
+  const chain = Effect.runSync(
+    getServiceChain({ key: { ...release, systemId: getInstanceSystemId() } }),
+  );
+  await runInDurableObject(chain, (_, { storage }) => {
+    deferCatalogAlarm(storage);
+  });
+  const command = {
+    ...release,
+    origin: 'direct',
+    commandName: 'saveProfiles',
+    contractVersion: 1,
+    payload: '{"organizationId":"acme","suffix":""}',
+  } as const;
+  const admitted = (await chain.admitDirectCommand({ command })).result;
+  expect(admitted).toMatchObject({ _tag: 'Success' });
+  expect((await catalog.retireRelease(release)).result).toMatchObject({
+    _tag: 'Success',
+    success: { status: 'blocked', release },
+  });
+
+  expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+});
+
 it('keeps Team open for the omitted Users V3 that re-adds its exact subscription', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const team = { aggregateName: 'team', aggregateVersion: 2 };

@@ -1121,9 +1121,9 @@ export class AggregateChain
             prefix: 'Invalid Service selection delivery',
           }),
         );
-        const { binding, registered } =
-          yield* this.#openServiceSelection(delivery);
-        yield* this.#releaseWork.admission(binding.aggregateVersion);
+        const { registered } = yield* this.#openServiceSelection(delivery);
+        // Selection delivery keeps its immutable binding even if that release
+        // can no longer admit application work.
         return yield* admitServiceSelectionBatch({
           delivery,
           registered,
@@ -1135,7 +1135,7 @@ export class AggregateChain
             getRepo: getAggregateVersionChain,
           }),
         );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

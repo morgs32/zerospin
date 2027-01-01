@@ -4,6 +4,10 @@
  * Public RPC methods delegate to same-named Effect functions in method folders.
  */
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import {
+  SelectionBindingSchema,
+  type ISelectionBinding,
+} from '@zerospin/core/models/selectionBinding';
 import type { IAggregateId } from '@zerospin/core/models/types';
 import { ServicePositiveIndexSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
@@ -120,8 +124,15 @@ import {
   hasAcceptedSystemSpec,
   readCurrentSystemSpecHash,
 } from './requireAcceptedSystemSpec.js';
-import { isReleaseRetired } from './retireRelease/retiredRelease.js';
-import { retireRelease } from './retireRelease/retireRelease.js';
+import { isReleaseClosed } from './retireRelease/retiredRelease.js';
+import {
+  recoverReleaseRetirements,
+  retireRelease,
+} from './retireRelease/retireRelease.js';
+import {
+  authorizeSelectionEnrollment,
+  hasPendingReleaseRetirement,
+} from './retireRelease/selectionRetirement.js';
 import { selectionReadinessKey } from './selectionReadiness.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
@@ -427,8 +438,13 @@ export class SystemRepo extends SystemRepoBase {
     );
     this.recoveryRegistry.register(
       'enrollRegisteredSelections',
-      enrollRegisteredSelections(this.ctx.storage.kv),
+      enrollRegisteredSelections(this.db, this.ctx.storage.kv),
       () => hasPendingSelectionEnrollment(this.ctx.storage.kv),
+    );
+    this.recoveryRegistry.register(
+      'retireSelectionConsumers',
+      recoverReleaseRetirements(this.db, this.ctx.storage),
+      () => hasPendingReleaseRetirement(this.ctx.storage.kv),
     );
     this.recoveryRegistry.register(
       'initializeOwners',
@@ -837,8 +853,8 @@ export class SystemRepo extends SystemRepoBase {
         }
         yield* this.#activateReleaseUse({ hosted, registration });
         const { storage } = this.ctx;
-        // Chain grants are also used for initialization itself. Only the
-        // VersionRepo and Actor Repo grants expose application reads.
+        // The VersionRepo and Actor Repo entries also need per-instance
+        // readiness before opening application reads.
         if (
           registration.repoType !== 'AggregateChain' &&
           registration.repoType !== 'ServiceChain' &&
@@ -855,7 +871,7 @@ export class SystemRepo extends SystemRepoBase {
           });
         }
         return yield* storage.transactionSync(() => {
-          if (isReleaseRetired(storage.kv, registration.release)) {
+          if (isReleaseClosed(storage.kv, registration.release)) {
             return Effect.fail(makeZerospinError('owner-release-retired'));
           }
           storage.kv.put(releaseUseKey(registration), registration);
@@ -872,8 +888,8 @@ export class SystemRepo extends SystemRepoBase {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
-        // Chains keep using their acknowledged grant until inspectReleaseWork
-        // fences that generation. Only pinned reads end by explicit release.
+        // Chain registrations cover durable work after the caller exits.
+        // Only pinned reads end by explicit release.
         if (
           registration.repoType === 'AggregateChain' ||
           registration.repoType === 'ServiceChain' ||
@@ -915,7 +931,12 @@ export class SystemRepo extends SystemRepoBase {
       decodeOwnerRelease(input).pipe(
         Effect.tap(Effect.promise(this.activate)),
         Effect.flatMap(release =>
-          retireRelease(this.db, this.ctx.storage, release),
+          retireRelease(
+            this.db,
+            this.ctx.storage,
+            release,
+            this.recoveryRegistry.commitWithRecovery,
+          ),
         ),
         makeWorkerRpcEnvelope,
       ),
@@ -1371,6 +1392,60 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Register Aggregate catalogue membership independently of physical Repo metadata. */
+  #authorizeSelectionEnrollment(
+    input: ISelectionBinding,
+    owners: (binding: ISelectionBinding) => {
+      subscriber: IOwnerRelease;
+      publisher: IOwnerRelease;
+    },
+  ) {
+    return runWorkerPromise(
+      Schema.decodeUnknownEffect(SelectionBindingSchema)(input, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'selection-binding-invalid',
+          prefix: 'Invalid selection enrollment',
+        }),
+        Effect.filterOrFail(
+          binding => binding.systemId === this.key.systemId,
+          () => makeZerospinError('selection-binding-mismatch'),
+        ),
+        Effect.tap(Effect.promise(this.activate)),
+        Effect.flatMap(binding =>
+          authorizeSelectionEnrollment(this.db, {
+            kv: this.ctx.storage.kv,
+            binding,
+            ...owners(binding),
+          }),
+        ),
+        makeWorkerRpcEnvelope,
+      ),
+    );
+  }
+
+  /** Admit a new request to the Aggregate publisher before sending its RPC. */
+  authorizeAggregateSelectionEnrollment(binding: ISelectionBinding) {
+    return this.#authorizeSelectionEnrollment(
+      binding,
+      ({ aggregateName, aggregateVersion, serviceName, serviceVersion }) => ({
+        publisher: { aggregateName, aggregateVersion },
+        subscriber: { serviceName, serviceVersion },
+      }),
+    );
+  }
+
+  /** Admit a new request to the Service publisher before sending its RPC. */
+  authorizeServiceSelectionEnrollment(binding: ISelectionBinding) {
+    return this.#authorizeSelectionEnrollment(
+      binding,
+      ({ aggregateName, aggregateVersion, serviceName, serviceVersion }) => ({
+        publisher: { serviceName, serviceVersion },
+        subscriber: { aggregateName, aggregateVersion },
+      }),
+    );
+  }
+
   async registerAggregate(props: {
     aggregateName: string;
     aggregateId: IAggregateId;

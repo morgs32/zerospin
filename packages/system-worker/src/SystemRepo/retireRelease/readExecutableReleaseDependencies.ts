@@ -16,7 +16,7 @@ import { pendingHostedAttemptPrefix } from '../hostedPlacement.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
-import { isReleaseRetired } from './retiredRelease.js';
+import { isReleaseClosed, isReleaseRetired } from './retiredRelease.js';
 
 export type IExecutableReleaseDependency = IReleaseDependency & {
   readonly status: 'dependency';
@@ -138,7 +138,7 @@ export const checkExecutableReleaseDependencies = Effect.fn(
   const { spec, retained, kv } = props;
   const incoming = [...executableReleaseDependencies([spec], kv)];
   for (const dependency of incoming) {
-    if (!isReleaseRetired(kv, dependency.release)) continue;
+    if (!isReleaseClosed(kv, dependency.release)) continue;
     const caller = dependency.caller ? `.${dependency.caller}` : '';
     const member =
       dependency.binding === 'subscription'
