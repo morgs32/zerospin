@@ -285,6 +285,15 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
       expect(
         (await repo.getExecutableOwnerSpec(consumer)).result,
       ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'owner-release-not-ready' },
+      });
+    }
+    expect((await repo.initialize()).result._tag).toBe('Success');
+    for (const consumer of [organization, branch]) {
+      expect(
+        (await repo.getExecutableOwnerSpec(consumer)).result,
+      ).toMatchObject({
         _tag: 'Success',
         success: { hash: spec.hash },
       });
@@ -296,6 +305,14 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
       _tag: 'Success',
       success: { hash: publisherOnly.hash, aggregates: {} },
     });
+    for (const consumer of [organization, branch]) {
+      expect(
+        (await repo.getExecutableOwnerSpec(consumer)).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { hash: spec.hash },
+      });
+    }
     expect(
       Array.from(storage.kv.list({ prefix: 'pending-selection-enrollment/' })),
     ).toEqual([]);
@@ -424,14 +441,30 @@ it('fences overlapping pinned reads while an already admitted read finishes', as
       'Success',
     );
 
+    expect(
+      (
+        await repo.registerAggregate({
+          aggregateName: organization.aggregateName,
+          aggregateId: 'acme',
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect((await repo.initialize()).result._tag).toBe('Success');
+
     // 1 — Hold an admitted pinned read.
     const first = readers.runNamed('profiles', async () => {
       entered.resolve();
       await resume.promise;
       return { _tag: 'Success', success: ['first read'] };
     });
-    await entered.promise;
     try {
+      await Promise.race([
+        entered.promise,
+        first.then(() =>
+          expect.fail('The pinned read returned before it was held'),
+        ),
+      ]);
+
       // 2 — Fence new application reads and require provenance for private drain work.
       const retirement = await withEnv(routing, () =>
         repo.retireRelease(organization),
@@ -493,6 +526,12 @@ it('fences overlapping pinned reads while an already admitted read finishes', as
       });
       expect(
         (await chain.getAggregateCommand({ aggregateIndex: 1 })).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { commandName: 'startSubscription' },
+      });
+      expect(
+        (await chain.getAggregateCommand({ aggregateIndex: 2 })).result,
       ).toEqual({
         _tag: 'Success',
         success: null,
@@ -837,7 +876,7 @@ it('revokes a first-use enrollment delayed before its Aggregate exists', async (
       'Success',
     );
     expect((await repo.retireRelease(branch)).result._tag).toBe('Success');
-    storage.kv.put(selectionReadinessKey(organization), 'ready');
+    expect((await repo.initialize()).result._tag).toBe('Success');
 
     const aggregateId = 'acme';
     const unopened = { _tag: 'Success', success: false };
