@@ -99,39 +99,60 @@ const openTeam = Effect.gen(function* () {
   return db;
 });
 
+const openInheritedSubscription = Effect.gen(function* () {
+  const registered = makeSystemSpec({
+    system: makeSystem({
+      ...system,
+      services: { users: { releases: { 1: usersV1, 2: usersV2 } } },
+    }),
+  });
+  const db = yield* openHarnessDb(serviceChainDbConfig);
+  const { commands, selectionAssignments } = serviceChainDbConfig.schema;
+  const { systemId, aggregateName, aggregateVersion, aggregateId } =
+    invitations;
+  const source = {
+    systemId,
+    aggregateName,
+    aggregateVersion,
+    aggregateId,
+  };
+  const props = {
+    db,
+    key: { systemId, serviceName: 'users' },
+    registered,
+    commitWithRecovery: identity,
+  };
+  const input = {
+    _tag: 'Initial',
+    sourceIndex: 0,
+    changes: { upserted: [], deleted: [] },
+  } as const;
+  const inherited = { ...invitations, serviceVersion: 2 };
+  return {
+    db,
+    props,
+    source,
+    input,
+    inherited,
+    commands,
+    selectionAssignments,
+  };
+});
+
 describe('Invitation selection during replay', () => {
   it.effect(
-    'refuses an undeclared Actor and reuses the original start for an exact inherited subscription',
+    'refuses an undeclared Actor without appending a command or assignment',
     () =>
       Effect.gen(function* () {
-        const registered = makeSystemSpec({
-          system: makeSystem({
-            ...system,
-            services: { users: { releases: { 1: usersV1, 2: usersV2 } } },
-          }),
-        });
-        const db = yield* openHarnessDb(serviceChainDbConfig);
-        const { commands, selectionAssignments } = serviceChainDbConfig.schema;
-        const { systemId, aggregateName, aggregateVersion, aggregateId } =
-          invitations;
-        const source = {
-          systemId,
-          aggregateName,
-          aggregateVersion,
-          aggregateId,
-        };
-        const props = {
+        const {
           db,
-          key: { systemId, serviceName: 'users' },
-          registered,
-          commitWithRecovery: identity,
-        };
-        const input = {
-          _tag: 'Initial',
-          sourceIndex: 0,
-          changes: { upserted: [], deleted: [] },
-        } as const;
-        const inherited = { ...invitations, serviceVersion: 2 };
+          props,
+          source,
+          input,
+          inherited,
+          commands,
+          selectionAssignments,
+        } = yield* openInheritedSubscription;
         const refusal = yield* Effect.exit(
           admitAggregateSelection({
             ...props,
@@ -147,7 +168,26 @@ describe('Invitation selection during replay', () => {
         });
         expect(db.select().from(commands).all()).toEqual([]);
         expect(db.select().from(selectionAssignments).all()).toEqual([]);
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: () => Effect.die('Unexpected history read'),
+        }),
+      ),
+  );
 
+  it.effect(
+    'reuses the original start for an exact inherited subscription and refuses a conflicting start',
+    () =>
+      Effect.gen(function* () {
+        const {
+          db,
+          props,
+          source,
+          input,
+          inherited,
+          commands,
+          selectionAssignments,
+        } = yield* openInheritedSubscription;
         const original = yield* admitAggregateSelection({
           ...props,
           delivery: { source, binding: invitations, input },

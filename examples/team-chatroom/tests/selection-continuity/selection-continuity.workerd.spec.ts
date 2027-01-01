@@ -368,13 +368,17 @@ it('keeps the first V3 enrollment when the next catalog lists a sibling V7 inste
   expect(await rows(chain, 'selectionAssignments')).toEqual(history);
 });
 
+function deferCatalogAlarm(storage: DurableObjectStorage) {
+  const set = storage.setAlarm.bind(storage);
+  vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
+    set(Date.UTC(2100, 0)),
+  );
+}
+
 it('registers a new Team for a ready omitted Service even if its earlier sibling is pending', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    const setAlarm = storage.setAlarm.bind(storage);
-    vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
-      setAlarm(Date.now() + 60_000),
-    );
+    deferCatalogAlarm(storage);
     const earlier = makeSystemSpec({
       system: makeSystem({
         name: system.name,
@@ -442,14 +446,11 @@ it('registers a new Team for a ready omitted Service even if its earlier sibling
   });
 });
 
-it('registers an Organization for its ready omitted successor after the canonical binding retires', async () => {
+it('registers a new Organization for its ready omitted sibling when the earlier release is retired', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const { releases } = system.aggregates.organization;
   await runInDurableObject(catalog, async (repo, { storage }) => {
-    const setAlarm = storage.setAlarm.bind(storage);
-    vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
-      setAlarm(Date.now() + 60_000),
-    );
+    deferCatalogAlarm(storage);
     const earlier = makeSystemSpec({
       system: makeSystem({
         ...system,

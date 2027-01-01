@@ -41,10 +41,15 @@ function hasRetiredRelease(kv: SyncKvStorage, binding: ISelectionBinding) {
 type ISelectionEnrollment = {
   binding: ISelectionBinding;
   subscriber: IOwnerRelease;
-  subscriberVersion: number;
   catalogHash: string;
   prefix: string;
 };
+
+function subscriberVersion(subscriber: IOwnerRelease) {
+  return 'aggregateVersion' in subscriber
+    ? subscriber.aggregateVersion
+    : subscriber.serviceVersion;
+}
 
 const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
   tx: ITx<typeof systemRepoDbConfig>,
@@ -72,7 +77,11 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
       // the earliest executable candidate after checking retirement here, so
       // losing the first binding cannot strand another dependent's stream.
       const enrollment = candidates
-        .toSorted((a, b) => a.subscriberVersion - b.subscriberVersion)
+        .toSorted(
+          (left, right) =>
+            subscriberVersion(left.subscriber) -
+            subscriberVersion(right.subscriber),
+        )
         .find(
           ({ binding, catalogHash, subscriber }) =>
             !hasRetiredRelease(kv, binding) &&
@@ -170,7 +179,6 @@ export const registerAggregate = Effect.fn('SystemRepo.registerAggregate')(
             add(aggregateVersion, {
               binding: { ...route, systemId, aggregateId },
               subscriber: { serviceName, serviceVersion },
-              subscriberVersion: serviceVersion,
               catalogHash: spec.hash,
               prefix: aggregatePrefix,
             });
@@ -179,7 +187,6 @@ export const registerAggregate = Effect.fn('SystemRepo.registerAggregate')(
             add(binding.serviceVersion, {
               binding,
               subscriber: { aggregateName, aggregateVersion },
-              subscriberVersion: aggregateVersion,
               catalogHash: spec.hash,
               prefix: servicePrefix,
             });
