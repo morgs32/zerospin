@@ -8,7 +8,6 @@ import { webcrypto } from 'node:crypto';
 import { makeMockAggregateSession } from '@zerospin/browser';
 import type * as ZerospinReact from '@zerospin/react';
 import {
-  stageAggregateSessionCommand,
   stageServiceSessionCommand,
   type ICommandHistoryEntry,
 } from '@zerospin/react';
@@ -21,12 +20,22 @@ import { InvitationInbox } from '../src/InvitationInbox.tsx';
 import { inviteeSession } from '../src/zerospin/inviteeSession.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-const { useLiveQuery, useConnectedAggregateSession, useCommandHistory } =
-  vi.hoisted(() => ({
-    useLiveQuery: vi.fn(),
-    useConnectedAggregateSession: vi.fn(),
-    useCommandHistory: vi.fn(),
-  }));
+const {
+  useLiveQuery,
+  useConnectedAggregateSession,
+  useCommandHistory,
+  staged,
+} = vi.hoisted(() => ({
+  useLiveQuery: vi.fn(),
+  useConnectedAggregateSession: vi.fn(),
+  useCommandHistory: vi.fn(),
+  staged: [] as {
+    session: Parameters<
+      typeof ZerospinReact.stageAggregateSessionCommand
+    >[0]['session'];
+    result: ReturnType<typeof ZerospinReact.stageAggregateSessionCommand>;
+  }[],
+}));
 
 vi.mock('@zerospin/react', async importOriginal => {
   const react = await importOriginal<typeof ZerospinReact>();
@@ -36,7 +45,13 @@ vi.mock('@zerospin/react', async importOriginal => {
     useLiveQuery,
     useConnectedAggregateSession,
     useCommandHistory,
-    stageAggregateSessionCommand: vi.fn(react.stageAggregateSessionCommand),
+    stageAggregateSessionCommand: (
+      props: Parameters<typeof react.stageAggregateSessionCommand>[0],
+    ) => {
+      const result = react.stageAggregateSessionCommand(props);
+      staged.push({ session: props.session, result });
+      return result;
+    },
     stageServiceSessionCommand: vi.fn(),
   };
 });
@@ -45,6 +60,9 @@ vi.mock('../src/zerospin/invitee.worker?sharedworker&url', () => ({
   default: 'invitee.worker.js',
 }));
 
+// 1. Offline, stage Red's acceptance while Blue's Session is unavailable.
+// 2. Prepare Blue's Session and stage its decline for the same invitation ID.
+// 3. Hide both offers, then settle each response through its Team's history.
 it('queues and settles responses to equal invitation IDs independently by Team', async () => {
   vi.stubGlobal('crypto', webcrypto);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -115,6 +133,7 @@ it('queues and settles responses to equal invitation IDs independently by Team',
     return act(() => button.click());
   };
 
+  // 1. Only the prepared Red Session can stage a response.
   await render();
   expect(row('blue')?.textContent).toContain('Connect to respond');
   expect(row('blue')?.querySelector('button')).toBeNull();
@@ -122,23 +141,25 @@ it('queues and settles responses to equal invitation IDs independently by Team',
   expect(row('red')?.textContent).toContain('Acceptance queued');
   expect(row('blue')?.textContent).toContain('Connect to respond');
 
+  // 2. Both prepared Sessions can stage independently.
   await blue.initialize();
   prepared.set('blue', blue);
   await render();
   await clickResponse('blue', 'Decline');
   expect(row('red')?.textContent).toContain('Acceptance queued');
   expect(row('blue')?.textContent).toContain('Decline queued');
-  const staged = vi.mocked(stageAggregateSessionCommand);
-  expect(staged).toHaveBeenCalledTimes(2);
-  expect(staged.mock.calls[0]![0].session).toBe(red);
-  expect(staged.mock.calls[1]![0].session).toBe(blue);
-  const [accept, decline] = staged.mock.results.map(result => {
-    const submission = result.value;
-    if (submission._tag !== 'Success') {
-      expect.fail('Expected a staged response');
-    }
-    return submission.success;
-  });
+  expect(staged).toHaveLength(2);
+  const [redResponse, blueResponse] = staged;
+  if (
+    redResponse?.result._tag !== 'Success' ||
+    blueResponse?.result._tag !== 'Success'
+  ) {
+    expect.fail('Expected both Team responses to stage');
+  }
+  expect(redResponse.session).toBe(red);
+  expect(blueResponse.session).toBe(blue);
+  const accept = redResponse.result.success;
+  const decline = blueResponse.result.success;
   expect([accept, decline]).toMatchObject([
     {
       aggregateId: 'red',
@@ -151,17 +172,18 @@ it('queues and settles responses to equal invitation IDs independently by Team',
       payload: { invitationId: 'inv_shared', userId: 'bob' },
     },
   ]);
-  expect(accept!.sessionId).not.toBe(decline!.sessionId);
-  expect(accept!.sessionIndex).toBe(decline!.sessionIndex);
+  expect(accept.sessionId).not.toBe(decline.sessionId);
+  expect(accept.sessionIndex).toBe(decline.sessionIndex);
   expect(stageServiceSessionCommand).not.toHaveBeenCalled();
 
+  // 3. A hidden response waits for its own Team outcome.
   offers = [];
   await render();
   expect(row('red')?.textContent).toContain('Waiting for the team…');
   expect(row('blue')?.textContent).toContain('Waiting for the team…');
   history.set(blue, [
     {
-      ...decline!,
+      ...decline,
       outcome: {
         phase: 'execution',
         _tag: 'Success',
@@ -176,7 +198,7 @@ it('queues and settles responses to equal invitation IDs independently by Team',
 
   history.set(red, [
     {
-      ...accept!,
+      ...accept,
       outcome: {
         phase: 'execution',
         _tag: 'Failure',
