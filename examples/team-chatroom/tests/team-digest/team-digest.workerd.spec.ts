@@ -21,7 +21,6 @@ import * as Schema from 'effect/Schema';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Inspect and pause Chain admission in the real system Worker. */
-import { getAggregateActorChain } from '../../../../packages/system-worker/src/AggregateActorChain/getAggregateActorChain.ts';
 import { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
 import { aggregateChainNameUtils } from '../../../../packages/system-worker/src/AggregateChain/aggregateChainName.ts';
 import { ServiceChain } from '../../../../packages/system-worker/src/ServiceChain/ServiceChain.ts';
@@ -332,43 +331,38 @@ it('replaces and cancels independent jobs and checks current Member eligibility 
   expect(denied).not.toHaveProperty('sessionId');
   expect(denied).not.toHaveProperty('nodeId');
   for (const userId of ['user_bob', 'user_carol']) {
-    const actorChain = Effect.runSync(
-      getAggregateActorChain({
+    const actorRepo = Effect.runSync(
+      getAggregateActorVersionRepo({
         key: {
           systemId: getInstanceSystemId(),
           aggregateName,
           aggregateId,
+          aggregateVersion: 3,
           actorName: 'member',
+          actorVersion: 3,
           identity: { userId },
         },
       }),
     );
     await expect
       .poll(async () => {
-        const { rows } = Schema.decodeUnknownSync(
-          Schema.Struct({
-            rows: Schema.Array(
-              Schema.Struct({
-                ownerVersion: Schema.Number,
-                ownerIndex: Schema.Number,
-              }),
-            ),
-          }),
-        )(
-          await rpc(actorChain.getRepoTableRows({ tableName: 'historyHeads' })),
+        const {
+          rows: [head],
+        } = await rpc(
+          actorRepo.getRepoTableRows({ tableName: 'materializationHead' }),
         );
-        return rows.some(
-          row =>
-            row.ownerVersion === 3 && row.ownerIndex >= denied.aggregateIndex,
-        );
+        return typeof head === 'object' &&
+          head !== null &&
+          'aggregateIndex' in head &&
+          typeof head.aggregateIndex === 'number'
+          ? head.aggregateIndex
+          : -1;
       }, window)
-      .toBe(true);
-    expect(
-      await rpc(
-        actorChain.getRepoTableRows({ tableName: 'resolutionPositions' }),
-      ),
-    ).toMatchObject({ rows: [] });
+      .toBeGreaterThanOrEqual(denied.aggregateIndex);
   }
+  expect(
+    await rpc(chain.getRepoTableRows({ tableName: 'nodeProducers' })),
+  ).toMatchObject({ rows: [] });
 }, 65_000);
 
 it('uses the successor deadline and payload when the incumbent offer did not commit', async () => {
@@ -474,12 +468,14 @@ it('uses the successor deadline and payload when the incumbent offer did not com
     row => 'schedule' in row && row.schedule.key === 'digest/user_bob',
   );
   if (!original) throw new Error('Missing successor original evaluation');
-  expect(
-    await rpc(
-      chain.getAggregateCommand({ aggregateIndex: original.aggregateIndex }),
-    ),
-  ).toMatchObject({
+  const admitted = await rpc(
+    chain.getAggregateCommand({ aggregateIndex: original.aggregateIndex }),
+  );
+  expect(admitted).toMatchObject({
+    aggregateName,
+    aggregateId,
     aggregateVersion: 4,
+    origin: 'scheduled',
     id: original.id,
     schedule: { key: 'digest/user_bob', sourceIndex: 2 },
     payload: JSON.stringify({
@@ -488,6 +484,32 @@ it('uses the successor deadline and payload when the incumbent offer did not com
       flavor: 'successor',
     }),
   });
+  for (const field of ['actorName', 'sessionId', 'nodeId', 'pushIndex']) {
+    expect(admitted).not.toHaveProperty(field);
+  }
+  const { rows } = Schema.decodeUnknownSync(
+    Schema.Struct({ rows: Schema.Array(Schema.Unknown) }),
+  )(
+    await rpc(
+      chain.getRepoTableRows({ tableName: 'scheduledCommandAdmissions' }),
+    ),
+  );
+  expect(
+    rows.filter(
+      row =>
+        typeof row === 'object' &&
+        row !== null &&
+        'key' in row &&
+        row.key === 'digest/user_bob',
+    ),
+  ).toEqual([
+    {
+      key: 'digest/user_bob',
+      sourceIndex: 2,
+      id: original.id,
+      ownerIndex: original.aggregateIndex,
+    },
+  ]);
   await expect
     .poll(
       async () =>
