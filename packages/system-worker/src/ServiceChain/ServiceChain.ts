@@ -23,6 +23,7 @@ import { asc, eq, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
@@ -112,6 +113,7 @@ import {
 } from './admitAggregateSelection.js';
 import {
   admitCommandContinuation,
+  readPendingCommandDelivery,
   readVerifiedCommandDelivery,
 } from './admitCommandContinuation.js';
 import { admitDirectServiceCommandTx } from './admitDirectServiceCommandTx.js';
@@ -597,7 +599,8 @@ export class ServiceChain
       Effect.gen({ self: this }, function* () {
         const binding = delivery.command.continuation;
         if (binding !== undefined) {
-          yield* this.#releaseWork.admission(binding.ownerVersion);
+          // The outbox verified its frozen operation before acknowledging it.
+          yield* this.#releaseWork.drain(binding.ownerVersion);
         }
         yield* admitCommandContinuation(this.db, {
           delivery,
@@ -846,6 +849,31 @@ export class ServiceChain
     );
   }
 
+  readonly #verifyServiceRetirementDrain = Effect.fn(
+    'ServiceChain.verifyServiceRetirementDrain',
+  )(
+    function* (
+      this: ServiceChain,
+      props: {
+        position: IRecordedPosition;
+        command: typeof RecordedServiceInputSchema.Type;
+      },
+    ) {
+      const { position, command } = props;
+      const record = yield* readPendingCommandDelivery({
+        db: this.db,
+        position,
+      });
+      return (
+        record !== undefined &&
+        record.pending.serviceVersion === command.serviceVersion &&
+        record.pending.finalizedAt === null &&
+        record.observed.command.type === 'service' &&
+        isEqual(record.observed.command.command, command)
+      );
+    }.bind(this),
+  );
+
   #validateFreshCommand(command: typeof ServiceAdmissionInputSchema.Type) {
     if (command.serviceName !== this.key.serviceName) {
       return Effect.fail(makeZerospinError('service-command-scope-mismatch'));
@@ -861,12 +889,36 @@ export class ServiceChain
     position: IRecordedPosition,
   ) =>
     readRecordedAdmissionEvidence({
-      validate: this.#validateFreshCommand({
-        ...command,
-        origin: 'operation',
-        source,
-        ...position,
-      }),
+      validate:
+        command.serviceName !== this.key.serviceName
+          ? Effect.fail(makeZerospinError('service-command-scope-mismatch'))
+          : this.#releaseWork.admission(command.serviceVersion).pipe(
+              Effect.catchIf(
+                error =>
+                  error.code === 'owner-release-retired' &&
+                  source === serviceCommandProducer.address(this.key),
+                error =>
+                  Effect.gen({ self: this }, function* () {
+                    if (
+                      !(yield* this.#verifyServiceRetirementDrain({
+                        command,
+                        position,
+                      }))
+                    ) {
+                      return yield* Effect.fail(error);
+                    }
+                    yield* this.#releaseWork.drain(command.serviceVersion);
+                  }),
+              ),
+              Effect.andThen(
+                validateReleaseAdmission({
+                  ...command,
+                  origin: 'operation',
+                  source,
+                  ...position,
+                }),
+              ),
+            ),
       readSpec: getEmittingSystemSpec({
         serviceName: command.serviceName,
         serviceVersion: command.serviceVersion,
@@ -1265,7 +1317,7 @@ export class ServiceChain
           db: this.db,
           key: this.key,
           submission,
-          admission: this.#releaseWork.admission,
+          admission: this.#releaseWork.drain,
           readSubmission: (serviceVersion, position) =>
             getServiceVersionRepo({
               key: { ...this.key, serviceVersion },

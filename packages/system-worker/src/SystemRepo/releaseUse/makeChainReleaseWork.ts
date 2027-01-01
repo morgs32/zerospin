@@ -35,7 +35,11 @@ export function makeChainReleaseWork<E, R>(props: {
   const { repoType, repoName, durableObjectId, release, inspectWork } = props;
   const uses = new Map<number, IChainReleaseUse>();
 
-  const admission = Effect.fn('Chain.admission')(function* (version: number) {
+  const register = Effect.fn('Chain.trackReleaseWork')(function* (props: {
+    version: number;
+    method: 'registerReleaseUse' | 'registerChainDrain';
+  }) {
+    const { version, method } = props;
     const step: IChainWorkStep = { step: 'admission-in-progress' };
     const use = yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -60,7 +64,7 @@ export function makeChainReleaseWork<E, R>(props: {
     // A registration identifies an inspection generation. Obtain fresh
     // authority for each admission because SystemRepo may have fenced it.
     yield* Effect.promise(() =>
-      env.SYSTEM_REPO.getByName('system').registerReleaseUse({
+      env.SYSTEM_REPO.getByName('system')[method]({
         release: release(version),
         repoType,
         repoName,
@@ -96,5 +100,11 @@ export function makeChainReleaseWork<E, R>(props: {
     }
   });
 
-  return { admission, inspect };
+  return {
+    admission: (version: number) =>
+      register({ version, method: 'registerReleaseUse' }),
+    drain: (version: number) =>
+      register({ version, method: 'registerChainDrain' }),
+    inspect,
+  };
 }

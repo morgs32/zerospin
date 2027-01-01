@@ -618,12 +618,62 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
   });
+  const registration = await runInDurableObject(catalog, (_, { storage }) =>
+    Array.from(
+      storage.kv.list<Parameters<typeof catalog.registerReleaseUse>[0]>({
+        prefix: 'releaseUse/',
+      }),
+      ([, use]) => use,
+    ).find(
+      use =>
+        use.repoType === 'ServiceChain' &&
+        'serviceVersion' in use.release &&
+        use.release.serviceVersion === release.serviceVersion,
+    ),
+  );
+  assert(registration);
+  expect((await catalog.registerChainDrain(registration)).result).toEqual({
+    _tag: 'Success',
+    success: undefined,
+  });
+  expect(
+    (
+      await chain.admitFromServiceChain({
+        source: {
+          systemId: getInstanceSystemId(),
+          serviceName: release.serviceName,
+        },
+        position: {
+          sourceIndex: admitted.success.serviceIndex,
+          operationIndex: 0,
+        },
+        command: {
+          ...release,
+          commandName: command.commandName,
+          contractVersion: command.contractVersion,
+          payload: command.payload,
+        },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
   const { serviceIndex } = admitted.success;
   expect(
     (await chain.getServiceCommand({ serviceIndex: serviceIndex + 1 })).result,
   ).toEqual({ _tag: 'Success', success: null });
   expect((await chain.executeCommandsThrough(serviceIndex)).result._tag).toBe(
     'Success',
+  );
+  await expect
+    .poll(async () => (await catalog.retireRelease(release)).result)
+    .toEqual({ _tag: 'Success', success: { status: 'retired', release } });
+  expect((await catalog.registerChainDrain(registration)).result).toMatchObject(
+    {
+      _tag: 'Failure',
+      failure: { code: 'owner-release-retired' },
+    },
   );
 });
 

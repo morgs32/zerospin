@@ -137,16 +137,6 @@ export const admitExternalContinuation = Effect.fn(
       'external-continuation-assignment-mismatch',
     );
   }
-  const grant = yield* props
-    .admission(pending.serviceVersion)
-    .pipe(Effect.result);
-  if (Result.isFailure(grant)) {
-    // A competing submission may have committed before retirement refused this grant.
-    if (readPending() === undefined) {
-      return yield* readPriorAdmission;
-    }
-    return yield* Effect.fail(grant.failure);
-  }
   const spec = yield* getEmittingSystemSpec({
     serviceName: key.serviceName,
     serviceVersion: pending.serviceVersion,
@@ -186,6 +176,18 @@ export const admitExternalContinuation = Effect.fn(
     return yield* makeZerospinError(
       'external-continuation-assignment-mismatch',
     );
+  }
+  // Only the exact pending assignment and frozen submission authorize the
+  // private drain. The append transaction rechecks the assignment after registration.
+  const grant = yield* props
+    .admission(pending.serviceVersion)
+    .pipe(Effect.result);
+  if (Result.isFailure(grant)) {
+    // A competing submission may have committed before retirement refused this grant.
+    if (readPending() === undefined) {
+      return yield* readPriorAdmission;
+    }
+    return yield* Effect.fail(grant.failure);
   }
   const admitted = yield* admitExternalContinuationTx(
     db,

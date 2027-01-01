@@ -13,7 +13,7 @@ import * as Effect from 'effect/Effect';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the real Workerd catalog and publisher. */
-import type { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
+import { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
 import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts';
 import { makeWorkerRpcEnvelope } from '../../../../packages/system-worker/src/runWorkerInvocation/runWorkerInvocation.ts';
 import {
@@ -286,6 +286,55 @@ it('fences overlapping pinned reads while an already admitted read finishes', as
             ],
           },
         },
+      });
+      const chain = Effect.runSync(
+        AggregateChain.getRepo({
+          key: {
+            systemId,
+            aggregateName: organization.aggregateName,
+            aggregateId: 'acme',
+          },
+        }),
+      );
+      const repoName = chain.id.name;
+      assert(repoName);
+      const registration = {
+        release: organization,
+        repoType: 'AggregateChain',
+        repoName,
+        durableObjectId: chain.id.toString(),
+        registrationId: crypto.randomUUID(),
+      } as const;
+      expect((await repo.registerChainDrain(registration)).result._tag).toBe(
+        'Success',
+      );
+      expect(
+        (
+          await chain.admitFromAggregateChain({
+            source: {
+              systemId,
+              aggregateName: organization.aggregateName,
+              aggregateId: 'acme',
+            },
+            position: { sourceIndex: 1, operationIndex: 0 },
+            command: {
+              ...organization,
+              aggregateId: 'acme',
+              commandName: 'sendMessage',
+              contractVersion: 1,
+              payload: '{}',
+            },
+          })
+        ).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'owner-release-retired' },
+      });
+      expect(
+        (await chain.getAggregateCommand({ aggregateIndex: 1 })).result,
+      ).toEqual({
+        _tag: 'Success',
+        success: null,
       });
       const read = vi.fn(
         async () => ({ _tag: 'Success', success: ['later read'] }) as const,

@@ -33,7 +33,7 @@ const enrollmentPrefix = 'pending-selection-enrollment/';
 const aggregatePrefix = enrollmentPrefix + 'aggregate/';
 const servicePrefix = enrollmentPrefix + 'service/';
 
-function hasRetiredRelease(kv: SyncKvStorage, binding: ISelectionBinding) {
+function hasClosedRelease(kv: SyncKvStorage, binding: ISelectionBinding) {
   const { aggregateName, aggregateVersion, serviceName, serviceVersion } =
     binding;
   return (
@@ -88,7 +88,7 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
         )
         .find(
           ({ binding, catalogHash, subscriber }) =>
-            !hasRetiredRelease(kv, binding) &&
+            !hasClosedRelease(kv, binding) &&
             (catalogHash === hash ||
               kv.get(selectionReadinessKey(subscriber)) !== 'pending'),
         );
