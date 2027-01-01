@@ -9,7 +9,7 @@ import {
 } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { asc, desc, eq, gt, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
@@ -112,7 +112,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         return yield* makeZerospinError('service-version-unsupported');
       }
       const actor = serviceRelease.actors[actorName];
-      if (!actor?.session && !actor?.ownerWide) {
+      if (!actor?.session && !actor?.ownerWide && !actor?.membership) {
         return yield* makeZerospinError({
           code: 'actor-version-unsupported',
           message: `Unsupported actor ${actorName} in ${this.key.serviceName}@${this.key.serviceVersion}`,
@@ -201,6 +201,40 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  async withdrawActorSubscription(
+    input: Omit<typeof ImportedActorEnrollment.Type, 'checkpoint'>,
+  ) {
+    await this.activate();
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          const { actorName, actorVersion, identity } = input;
+          const actor = yield* this.#resolveFanoutActor(actorName);
+          if (actor.version !== actorVersion) {
+            return yield* makeZerospinError('actor-version-unsupported');
+          }
+          if (actor.ownerWide) {
+            return yield* makeZerospinError('actor-capability-mismatch');
+          }
+          const identityKey = yield* encodeSubscriberIdentity({
+            actor,
+            identity,
+          });
+          const table = this.schema.actorVersionRepoFanoutSubscribers;
+          this.db
+            .delete(table)
+            .where(
+              and(
+                eq(table.actorName, actorName),
+                eq(table.identityKey, identityKey),
+              ),
+            )
+            .run();
+        }),
+      ),
     );
   }
 

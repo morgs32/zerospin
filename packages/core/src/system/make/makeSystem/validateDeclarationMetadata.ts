@@ -115,6 +115,14 @@ export function validateDeclarationMetadata(system: ISystem): void {
         throw new Error(`Actor key ${actorName} must match ${actor.name}`);
       }
       validateActor(actor, sources, contracts);
+      if (
+        actor.membership &&
+        !Object.hasOwn(release.models, actor.membership)
+      ) {
+        throw new Error(
+          `Actor ${actorName} membership must use a model owned by ${context}`,
+        );
+      }
       mapValues(actor.db.models, (model, modelName) => {
         if (models[modelName] !== model) {
           throw new Error(

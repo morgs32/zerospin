@@ -1,4 +1,4 @@
-import { makeShapeCodecs } from '@zerospin/shapes';
+import { encodeShape, makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import '@zerospin/server-only';
 import * as Schema from 'effect/Schema';
@@ -36,6 +36,7 @@ import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
 import { serializeAccessSchema } from './ActorAccessSchema.ts';
 import { isBackgroundActor } from './isSubscriptionActor.ts';
+import { matchesMembershipIdentity } from './matchesMembershipIdentity.ts';
 import type { IAccessSchema } from './types.ts';
 
 class ActorRelease {
@@ -105,6 +106,7 @@ const OwnerWide = Schema.Struct({
 });
 const ActorFields = {
   ownerWide: Schema.optionalKey(OwnerWide),
+  membership: Schema.optionalKey(Schema.NonEmptyString),
   version: VersionSchema,
   db: QueryDbSchema,
   selections: Schema.Record(
@@ -227,10 +229,12 @@ function captureActor(props: {
     guards = {},
     authorize,
     ownerWide,
+    membership,
   } = decoded;
   if (ownerWide) {
     if (
       authentication ||
+      membership ||
       session ||
       decoded.subscribable ||
       decoded.exposedModels ||
@@ -253,6 +257,21 @@ function captureActor(props: {
     Object.freeze(ownerWide.identity);
     Object.freeze(ownerWide);
     return Object.assign(actor, { ...decoded, guards, capturedSelections: {} });
+  }
+  if (membership) {
+    const model = db.models[membership];
+    if (
+      !authentication ||
+      !model ||
+      !matchesMembershipIdentity(
+        encodeShape(authentication.identity),
+        encodeShape(model.propertiesShape),
+      )
+    ) {
+      throw new Error(
+        `Actor ${name} membership must supply its complete identity`,
+      );
+    }
   }
   if (session?.initialize) {
     const { command } = session.initialize;

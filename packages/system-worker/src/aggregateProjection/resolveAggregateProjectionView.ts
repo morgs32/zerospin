@@ -25,7 +25,7 @@ export const resolveAggregateProjectionView = Effect.fn(
     { [aggregateRelease.version]: aggregateRelease },
     key,
   );
-  if (actor.ownerWide) {
+  if (actor.ownerWide || (actor.membership && !actor.session)) {
     yield* validateActorIdentity({ actor, identity: key.identity });
     return (_db: IDb) => Effect.succeed([]);
   }

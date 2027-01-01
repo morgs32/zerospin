@@ -22,6 +22,7 @@ export const memberV1 = makeActor({
   definition: defineAggregateActor({ name: 'member' }),
   version: 1,
   authentication,
+  membership: 'membership',
   db,
   exposedModels: models,
   session: {},

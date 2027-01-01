@@ -67,6 +67,9 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     builds?: ReadonlyMap<string, IAnyServiceRelease> | undefined;
     execution: Semaphore.Semaphore;
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
+    captureMemberships?: Parameters<
+      typeof materializeCommandTx
+    >[1]['captureMemberships'];
     replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;
   }) {
     const {
@@ -221,6 +224,7 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
         return yield* materializeCommandTx(db, {
           originalActorClaims,
           row,
+          captureMemberships: props.captureMemberships,
           commitWithRecovery,
           serviceRelease,
           key,

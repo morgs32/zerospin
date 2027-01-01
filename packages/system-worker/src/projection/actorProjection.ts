@@ -17,6 +17,7 @@ export type IProjectionActor = Pick<
   | 'session'
   | 'authentication'
   | 'ownerWide'
+  | 'membership'
 >;
 
 /** Only exposed queries need identity bindings. The Aggregate address already binds aggregateId. */
@@ -67,7 +68,7 @@ export const validateActorIdentity = Effect.fn('validateActorIdentity')(
       return;
     }
     if (
-      !actor.session ||
+      !(actor.session || actor.membership) ||
       !actor.authentication ||
       Object.keys(actor.authentication.identity).length !==
         Object.keys(identity).length

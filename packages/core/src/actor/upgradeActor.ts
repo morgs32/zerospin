@@ -214,6 +214,7 @@ export function upgradeActor<
         ? true
         : never;
       db?: DB;
+      membership?: (keyof DB['models'] & string) | null;
       selections?: SELECTIONS &
         IExistingRemovals<ACTOR['selections'], SELECTIONS>;
       contracts?: CONTRACTS &
@@ -290,6 +291,7 @@ export function upgradeActor<
           authorize?: never;
           aggregateApis?: never;
           session?: never;
+          membership?: never;
           contracts?: never;
           guards?: never;
         }) &
@@ -352,6 +354,7 @@ const ActorChangesSchema = Schema.Struct({
   version: Schema.optionalKey(Schema.Number),
   subscribable: Schema.optionalKey(Schema.Literal(true)),
   db: Schema.optionalKey(Schema.Unknown),
+  membership: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
   exposedModels: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.NullOr(Schema.declare(isModel))),
   ),
@@ -379,6 +382,7 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     version = actor.version + 1,
     exposedModels,
     session,
+    membership = actor.membership,
     selections,
     contracts,
     guards,
@@ -424,6 +428,7 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     version,
     db,
     ...(actor.subscribable ? { subscribable: true } : {}),
+    ...(membership ? { membership } : {}),
     ...(actor.authentication
       ? { authentication: actor.authentication, authorize: actor.authorize }
       : {}),

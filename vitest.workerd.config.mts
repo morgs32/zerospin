@@ -1322,6 +1322,17 @@ async function makeFixturePlacement(
       }),
       ...(selectionPublisher &&
         bindNamespaces(selectionPublisher.namespaces, selectionPublisher.name)),
+      ...(project === 'team-chatroom-http' &&
+        bindNamespaces(
+          {
+            TEAM_MEMBER_ACTOR_REPO:
+              workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
+          },
+          getOwnerReleaseWorkerName('test-system', {
+            aggregateName: 'team',
+            aggregateVersion: 2,
+          }),
+        )),
       ...(aggregateRestoreOwner === undefined
         ? {}
         : {
