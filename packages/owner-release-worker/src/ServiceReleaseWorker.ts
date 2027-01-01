@@ -396,6 +396,15 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.getEvaluatedCommandPage(...args));
     }
 
+    async setServiceActorSessionDemand(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['setServiceActorSessionDemand']
+      >
+    ): ReturnType<IServiceOperations['setServiceActorSessionDemand']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.setSessionDemand(...args));
+    }
+
     async getServiceActorInitializationStatus(
       ...[key, ...args]: Parameters<
         IServiceOperations['getServiceActorInitializationStatus']

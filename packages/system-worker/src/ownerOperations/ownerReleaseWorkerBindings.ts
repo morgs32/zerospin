@@ -127,6 +127,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionChainNameUtils.makeName,
     AggregateVersionChain['getEvaluatedCommandPage']
   >;
+  setAggregateActorSessionDemand: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['setSessionDemand']
+  >;
   getAggregateActorInitializationStatus: IAddressed<
     typeof aggregateActorVersionRepoNameUtils.makeName,
     AggregateActorVersionRepo['getInitializationStatus']
@@ -261,6 +265,10 @@ export interface IServiceOperations {
   getServiceEvaluatedCommandPage: IAddressed<
     typeof serviceVersionChainNameUtils.makeName,
     ServiceVersionChain['getEvaluatedCommandPage']
+  >;
+  setServiceActorSessionDemand: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['setSessionDemand']
   >;
   getServiceActorInitializationStatus: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,

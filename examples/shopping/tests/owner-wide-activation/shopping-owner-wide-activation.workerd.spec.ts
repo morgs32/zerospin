@@ -448,24 +448,27 @@ testIn('shopping-owner-wide-activation-service')(
       actorName: catalogMemberV1.name,
       actorVersion: catalogMemberV1.version,
     };
-    const access = await new ServiceApi({
-      systemName: system.name,
-      ...owner,
-    }).admit({ ...address, credentials: { region: 'east' } });
-    const session = await access.authorize({
-      sessionName,
-      serviceSessionLock: makeServiceSessionLock({
-        kind: 'service',
+    const openSession = async (region: 'east' | 'visitor') => {
+      const access = await new ServiceApi({
+        systemName: system.name,
         ...owner,
-        ...address,
+      }).admit({ ...address, credentials: { region } });
+      return access.authorize({
         sessionName,
-        identity: authentication.identity,
-        claimsSchema,
-        models: exposedModels,
-        modelNames: Object.keys(exposedModels),
-        contracts,
-      }),
-    });
+        serviceSessionLock: makeServiceSessionLock({
+          kind: 'service',
+          ...owner,
+          ...address,
+          sessionName,
+          identity: authentication.identity,
+          claimsSchema,
+          models: exposedModels,
+          modelNames: Object.keys(exposedModels),
+          contracts,
+        }),
+      });
+    };
+    const session = await openSession('east');
     const snapshotRequest: Parameters<typeof session.getSnapshot>[0] = {
       args: [{ nodeId: null }],
       traceContext: null,
@@ -485,9 +488,30 @@ testIn('shopping-owner-wide-activation-service')(
         ]),
       },
     });
-    expect(
-      (await east.setSessionDemand('catalog-connection', true)).result._tag,
-    ).toBe('Success');
+    const openSocket = async (connection: typeof session) => {
+      const { result: ticket } = await connection.createWebSocketTicket({
+        args: [{ serviceVersion: owner.serviceVersion }],
+        traceContext: null,
+      });
+      if (ticket._tag === 'Failure') expect.fail(ticket.failure.code);
+      const upgrade = await env.SYSTEM_REPO.getByName('system').fetch(
+        new Request(
+          `https://system/ws-service-session-commands?ticket=${ticket.success.ticket}`,
+          { headers: { Upgrade: 'websocket' } },
+        ),
+      );
+      expect(upgrade.status).toBe(101);
+      const socket = upgrade.webSocket;
+      if (!socket) expect.fail('Expected a Marketplace Session socket');
+      socket.accept();
+      return socket;
+    };
+    const socket = await openSocket(session);
+    using _connection = {
+      [Symbol.dispose]() {
+        if (socket.readyState === 1) socket.close(1000);
+      },
+    };
     expect(
       (
         await source.executeDirectCommand({
@@ -546,10 +570,30 @@ testIn('shopping-owner-wide-activation-service')(
     await expect
       .poll(subscribers, { timeout: 8000 })
       .toEqual([subscriber('east', 5)]);
-    expect(
-      (await east.setSessionDemand('catalog-connection', false)).result._tag,
-    ).toBe('Success');
+    const setSessionDemand = ServiceActorVersionRepo.prototype.setSessionDemand;
+    let droppedCloseReply = false;
+    using withdrawDemand = vi
+      .spyOn(ServiceActorVersionRepo.prototype, 'setSessionDemand')
+      .mockImplementationOnce(
+        async function (this: ServiceActorVersionRepo, connectionId, wanted) {
+          expect(wanted).toBe(false);
+          await setSessionDemand.call(this, connectionId, wanted);
+          droppedCloseReply = true;
+          throw new Error('Fixture lost the Session close acknowledgement');
+        },
+      );
+    socket.close(1000);
+    await expect.poll(() => droppedCloseReply, { timeout: 8000 }).toBe(true);
+    const transport = Effect.runSync(
+      getServiceActorChain({
+        key: { ...actorKey, identity: { userId, region: 'east' } },
+      }),
+    );
+    await evictDurableObject(transport);
     await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
+    await expect
+      .poll(() => withdrawDemand.mock.calls.length, { timeout: 8000 })
+      .toBe(2);
     expect(
       await east.getRepoTableRows({ tableName: 'materializationHead' }),
     ).toMatchObject({
@@ -685,6 +729,17 @@ testIn('shopping-owner-wide-activation-service')(
         vi.mocked(storage.setAlarm).mockRestore();
       });
     }
+    const visitor = await openSession('visitor');
+    expect(await subscribers()).toEqual([]);
+    const visitorSocket = await openSocket(visitor);
+    try {
+      await expect
+        .poll(subscribers, { timeout: 8000 })
+        .toEqual([subscriber('visitor', 8)]);
+    } finally {
+      visitorSocket.close(1000);
+    }
+    await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
   },
   40000,
 );

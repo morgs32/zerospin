@@ -59,7 +59,7 @@ export function aggregateSocket(
   key: IAggregateActorKey,
 ): Omit<
   IOptions,
-  'db' | 'history' | 'getConnection' | 'getConnections' | 'alarms'
+  'db' | 'history' | 'getConnection' | 'getConnections' | 'alarms' | 'recovery'
 > {
   return {
     indexField: 'aggregateIndex',
@@ -101,6 +101,18 @@ export function aggregateSocket(
         },
       };
     },
+    hasMembershipProjection: sourceKey =>
+      readExecutingSystemSpec().aggregates[sourceKey.aggregateName]
+        ?.actorVersions[sourceKey.actorName]?.[sourceKey.actorVersion]
+        ?.membership !== undefined,
+    setSessionDemand: (sourceKey, connectionId, wanted) =>
+      Effect.gen(function* () {
+        if (wanted) yield* requireActiveActor(sourceKey);
+        const repo = yield* getAggregateActorVersionRepo({ key: sourceKey });
+        yield* Effect.promise(() =>
+          repo.setSessionDemand(connectionId, wanted),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
     status: sourceKey =>
       Effect.gen(function* () {
         yield* requireActiveActor(sourceKey);

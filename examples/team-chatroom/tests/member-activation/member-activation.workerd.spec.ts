@@ -13,6 +13,7 @@ import { beforeAll, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Use the real Worker Session and the test-only Actor Repo binding. */
 import { AggregateActorChain } from '../../../../packages/system-worker/src/AggregateActorChain/AggregateActorChain.ts';
+import { getAggregateActorChain } from '../../../../packages/system-worker/src/AggregateActorChain/getAggregateActorChain.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../../../packages/system-worker/src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../../../packages/system-worker/src/AggregateChain/AggregateChain.ts';
@@ -219,16 +220,20 @@ it('activates one ordered Member feed before the first Session and resumes after
       ]),
     },
   });
-  for (const [connectionId, open] of [
-    ['first', true],
-    ['last', true],
-    ['first', false],
-    ['last', false],
-  ] as const) {
-    expect((await actor.setSessionDemand(connectionId, open)).result._tag).toBe(
-      'Success',
+  const openSocket = async () => {
+    const { result } = await session.createWebSocketTicket(ticketRequest);
+    if (result._tag === 'Failure') expect.fail(result.failure.code);
+    const response = await SELF.fetch(
+      `https://api.team-chatroom.zerospin.localhost/ws-aggregate-session-commands?ticket=${result.success.ticket}`,
+      { headers: { Upgrade: 'websocket' } },
     );
-  }
+    expect(response.status).toBe(101);
+    const socket = response.webSocket;
+    if (!socket) expect.fail('Expected a Team Session socket');
+    socket.accept();
+    return socket;
+  };
+  (await openSocket()).close(1000);
   expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
     'Success',
   );
@@ -240,9 +245,26 @@ it('activates one ordered Member feed before the first Session and resumes after
         subscriber('user_alice', 4),
       ]),
     );
-  expect((await actor.setSessionDemand('reopened', true)).result._tag).toBe(
-    'Success',
+  const firstConnection = await openSocket();
+  const lastConnection = await openSocket();
+  const transport = Effect.runSync(
+    getAggregateActorChain({ key: { ...key, identity: { userId } } }),
   );
+  const liveLocks = async () => {
+    const response = await transport.getRepoTableRows({
+      tableName: 'connectionLocks',
+    });
+    return Schema.decodeUnknownSync(rowsSchema)(
+      await Effect.runPromise(readRpcEnvelope(response)),
+    ).rows;
+  };
+  await expect.poll(liveLocks, { timeout: 8000 }).toHaveLength(2);
+  using _connections = {
+    [Symbol.dispose]() {
+      if (firstConnection.readyState === 1) firstConnection.close(1000);
+      if (lastConnection.readyState === 1) lastConnection.close(1000);
+    },
+  };
   // Lose Bob's publication reply after the Chain commits Alice's message.
   const append = AggregateActorChain.prototype.appendExposedCommands;
   type IPublication = Parameters<typeof append>[0]['commands'][number];
@@ -288,14 +310,8 @@ it('activates one ordered Member feed before the first Session and resumes after
     expect(result).not.toHaveProperty('success');
   }
 
-  expect((await actor.setSessionDemand('reopened', false)).result._tag).toBe(
-    'Success',
-  );
-  await expect
-    .poll(subscribers, { timeout: 8000 })
-    .toEqual([subscriber('user_alice', 5)]);
-  const retained = await materializationHead();
-  expect(retained).toMatchObject([{ aggregateIndex: 5 }]);
+  firstConnection.close(1000);
+  await expect.poll(liveLocks, { timeout: 8000 }).toHaveLength(1);
   await evictDurableObject(actor);
   expect(
     (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
@@ -303,8 +319,17 @@ it('activates one ordered Member feed before the first Session and resumes after
   ).toBe('Success');
   await expect
     .poll(subscribers, { timeout: 8000 })
+    .toEqual(
+      expect.arrayContaining([
+        subscriber(userId, 6),
+        subscriber('user_alice', 6),
+      ]),
+    );
+  lastConnection.close(1000);
+  await expect
+    .poll(subscribers, { timeout: 8000 })
     .toEqual([subscriber('user_alice', 6)]);
-  expect(await materializationHead()).toEqual(retained);
+  expect(await materializationHead()).toMatchObject([{ aggregateIndex: 6 }]);
 
   expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
     'Success',

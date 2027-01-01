@@ -41,7 +41,7 @@ export const catalogMemberV1 = makeActor({
   authentication: {
     identity,
     credentialsSchema: Schema.Struct({
-      region: Schema.Literals(['east', 'west']),
+      region: Schema.Literals(['east', 'west', 'visitor']),
     }),
     authenticate: ({ credentials }) =>
       Effect.succeed({
@@ -52,6 +52,7 @@ export const catalogMemberV1 = makeActor({
   accessSchema: Schema.Struct({ region: Schema.String }),
   authorize: ({ db, identity }) =>
     Effect.gen(function* () {
+      if (identity.region === 'visitor') return { region: identity.region };
       const membership = yield* db.findFirst(catalogMembershipV1, {
         where: {
           userId: { eq: identity.userId },

@@ -53,7 +53,12 @@ export function serviceActorSocket(
   key: IServiceActorKey,
   options: Pick<
     IServiceSocketOptions,
-    'db' | 'history' | 'alarms' | 'getConnection' | 'getConnections'
+    | 'db'
+    | 'history'
+    | 'alarms'
+    | 'recovery'
+    | 'getConnection'
+    | 'getConnections'
   >,
 ) {
   return makeActorSocket<
@@ -109,6 +114,18 @@ export function serviceActorSocket(
       requireActiveActor(sourceKey).pipe(
         Effect.andThen(() => requireServiceAccess({ ...sourceKey, claims })),
       ),
+    hasMembershipProjection: sourceKey =>
+      readExecutingSystemSpec().services[sourceKey.serviceName]?.actorVersions[
+        sourceKey.actorName
+      ]?.[sourceKey.actorVersion]?.membership !== undefined,
+    setSessionDemand: (sourceKey, connectionId, wanted) =>
+      Effect.gen(function* () {
+        if (wanted) yield* requireActiveActor(sourceKey);
+        const repo = yield* getServiceActorVersionRepo({ key: sourceKey });
+        yield* Effect.promise(() =>
+          repo.setSessionDemand(connectionId, wanted),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
     status: Effect.fn('ServiceActorChain.status')(function* (
       sourceKey: IServiceActorVersionKey,
     ) {

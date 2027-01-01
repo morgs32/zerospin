@@ -366,6 +366,15 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.getEvaluatedCommandPage(...args));
     }
 
+    async setAggregateActorSessionDemand(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['setAggregateActorSessionDemand']
+      >
+    ): ReturnType<IAggregateOperations['setAggregateActorSessionDemand']> {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.setSessionDemand(...args));
+    }
+
     async getAggregateActorInitializationStatus(
       ...[key, ...args]: Parameters<
         IAggregateOperations['getAggregateActorInitializationStatus']

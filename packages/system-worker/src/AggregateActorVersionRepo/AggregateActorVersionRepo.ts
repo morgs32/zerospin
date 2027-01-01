@@ -235,7 +235,9 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
-  async setSessionDemand(...input: [connectionId: string, wanted: boolean]) {
+  async setSessionDemand(
+    ...input: [connectionId: string, wanted: boolean]
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       setActorSessionDemand({
         input,

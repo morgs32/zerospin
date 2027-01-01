@@ -11,6 +11,7 @@ import type { Server, WSMessage } from 'partyserver';
 
 import type { IActorRow } from '../actorVersionHistory/actorRows.js';
 import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { IActorInitializationStatus } from '../projection/makeActorEnrollment.js';
 import type { ISessionAdmission } from '../SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.js';
 
@@ -98,12 +99,19 @@ export type ISocketOptions<K, C, P> = {
   getConnection: Server['getConnection'];
   getConnections: Server['getConnections'];
   alarms: Pick<IRepoAlarms<never>, 'commitWithRecovery' | 'start' | 'attach'>;
+  recovery: Pick<IRecoveryRegistry<never>, 'register'>;
   indexField: 'aggregateIndex' | 'serviceIndex';
   toRow: (command: C) => IActorRow;
   admit: (
     ticket: ISessionAdmission,
   ) => { admission: IAdmission; lock: ILock } | null;
-  sourceKey: (state: IAdmission) => K;
+  sourceKey: (versions: Pick<IAdmission, 'ownerVersion' | 'actorVersion'>) => K;
+  hasMembershipProjection: (key: K) => boolean;
+  setSessionDemand: (
+    key: K,
+    connectionId: string,
+    wanted: boolean,
+  ) => IOperation<void>;
   status: (key: K) => IOperation<IActorInitializationStatus>;
   authorize: (key: K, state: IAdmission) => IOperation<unknown>;
   register: (key: K, state: IReplaying) => IOperation<boolean>;

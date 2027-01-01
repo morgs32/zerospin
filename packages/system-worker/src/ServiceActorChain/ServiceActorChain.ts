@@ -18,6 +18,7 @@ import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js
 import { notifyActorEnrollment } from '../actorVersionHistory/notifyActorEnrollment.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
+import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -72,6 +73,7 @@ export class ServiceActorChain extends makeMigratableDORepo(
     db: this.db,
     history: this.#history,
     alarms: this.repoAlarms,
+    recovery: makeRecoveryRegistry(this.repoAlarms),
     getConnection: this.getConnection.bind(this),
     getConnections: this.getConnections.bind(this),
   });
@@ -105,8 +107,7 @@ export class ServiceActorChain extends makeMigratableDORepo(
 
   override async onError(connection: Connection<IState>) {
     await this.activate();
-    this.#socket.close(connection);
-    connection.close(1011, 'service-session-connection-error');
+    this.#socket.close(connection, 1011, 'service-session-connection-error');
   }
 
   async notifyReady(input: { sourceKey: IServiceActorVersionKey }) {
