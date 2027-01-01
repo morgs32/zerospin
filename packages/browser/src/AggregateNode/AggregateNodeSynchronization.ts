@@ -188,7 +188,9 @@ export class AggregateNodeSynchronization {
       }
       const needsView =
         requiresView &&
-        (state.failure === null || state.admissionRejection !== null) &&
+        (state.failure === null ||
+          state.failure.code === 'node-persistence-failed' ||
+          state.admissionRejection !== null) &&
         state.authentication !== 'signed-out' &&
         state.authentication !== 'rejected';
       if (state.blockedWork && !needsView) {

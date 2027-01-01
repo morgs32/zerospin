@@ -238,11 +238,20 @@ export class AggregateNode {
         throw makeZerospinError('node-authentication-identity-mismatch');
       }
     };
-    const { base } = await this.gate.run(async () => {
+    return this.gate.run(async () => {
       assertCurrent();
-      return readConfirmedBase(this.storage, nodeId, this.needsSnapshot);
+      const { base } = await readConfirmedBase(
+        this.storage,
+        nodeId,
+        this.needsSnapshot,
+      );
+      return {
+        base,
+        nodeId,
+        assertCurrent,
+        persistenceFailure: this.persistenceFailure,
+      };
     });
-    return { base, nodeId, assertCurrent };
   }
 
   /** Stage the authorized selection and private results without holding the SQL gate over RPC. */
@@ -273,7 +282,12 @@ export class AggregateNode {
   }
 
   private async installChanges(
-    captured: { nodeId: string; base: IConfirmedBase; assertCurrent(): void },
+    captured: {
+      nodeId: string;
+      base: IConfirmedBase;
+      persistenceFailure: unknown;
+      assertCurrent(): void;
+    },
     changes: IConfirmedChanges,
     live: {
       liveRangeEndpoints?: readonly IAggregateCheckpoint[];
@@ -293,6 +307,12 @@ export class AggregateNode {
       );
       if (!batch) return;
       this.pagedStorage = 'ready';
+      if (
+        changes.replace &&
+        captured.persistenceFailure === this.persistenceFailure
+      ) {
+        this.persistenceFailure = null;
+      }
       if (!this.publisher.progress) return;
       if (changes.replace) {
         this.publisher.reset();
