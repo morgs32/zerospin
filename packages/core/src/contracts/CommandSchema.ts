@@ -109,7 +109,7 @@ export const AgentCommandSchema = Schema.Struct({
 export const ActorScheduleSchema = Schema.Struct({
   actorName: authenticatedName,
   actorVersion: VersionSchema,
-  identity: Schema.JsonObject.check(Schema.isMinProperties(1)),
+  identity: encodedFacts.check(Schema.isMinProperties(1)),
   key: Schema.NonEmptyString,
   sourceIndex: positiveIndexSchema,
 });
