@@ -167,7 +167,7 @@ A newly pinned consumer stays closed to application queries, direct commands and
 
 Once SystemRepo grants application access, ordinary queries and named reads can use the addressed VersionRepo’s committed materialization after eviction. Startup preparation still checks registration, storage and predecessor initialization. The read acquires its release-use pin before accessing rows, but does not wait for replay through a later finalized position. Explicit finalized reads and Session access checks still catch up to the finalized prefix they require.
 
-VersionRepos pin Session authorization and access checks before replaying for freshness. If the required prefix cannot be applied, the Session reports temporary unavailability without a snapshot or an authorization decision based on older rows. Replay for a finalized view does not execute a pending authored command. The Chain still applies preceding commands before executing that original.
+VersionRepos prepare startup and obtain a release-use pin before replaying for Session authorization or access. If the required prefix cannot be applied, the Session reports temporary unavailability and withholds snapshots, WebSocket tickets, and protected browser-command pages. The VersionRepo releases the pin after its covered checks finish. Freshness replay stops at the captured finalized position. The Chain still applies preceding commands before executing an already admitted original.
 
 The first application request for a new Organization’s profiles waits for that instance. Other ready Organizations remain available while it catches up.
 

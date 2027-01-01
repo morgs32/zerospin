@@ -4,12 +4,17 @@ import {
   type ReadDescription,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { ServiceSocketServerMessageSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { prepareSystemAggregateCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemAggregateCommand';
 import { prepareSystemServiceCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemServiceCommand';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
+import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
+import { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
+import { getHostedReleases } from '@zerospin/system-worker/hostedBundleManifest';
+/* oxlint-disable eslint/no-restricted-imports -- Exercise the gateway and inspect exact-release evidence in the owning System Worker. */
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { registeredReleaseUses } from '@zerospin/system-worker/SystemRepo/releaseUse/releaseUse';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -22,13 +27,10 @@ import {
 import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
+import * as Schema from 'effect/Schema';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
-/* oxlint-disable eslint/no-restricted-imports -- Exercise the gateway and inspect exact-release evidence in the owning System Worker. */
-import { getAggregateVersionRepo } from '../../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts';
-import { GatewayApi } from '../../../../packages/system-worker/src/GatewayApi/GatewayApi.ts';
 import { GatewayRequest } from '../../../../packages/system-worker/src/GatewayApi/GatewayRequest.ts';
-import { getHostedReleases } from '../../../../packages/system-worker/src/hostedBundleManifest.ts';
 import { ServiceApi } from '../../../../packages/system-worker/src/ServiceApi/ServiceApi.ts';
 import { readServiceEnrollment } from '../../../../packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
@@ -46,7 +48,12 @@ import {
 } from '../../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts';
 import { rows } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
 import { membershipV1 } from '../../src/zerospin/models/membershipV1.ts';
+import {
+  acceptHostedSuccessor,
+  acceptInitialHostedCatalog,
+} from '../selection-hosted/hostedSelectionSetup.ts';
 import type { HostedSelectionServiceRepo } from '../selection-hosted/hostedSelectionTestRepo.ts';
+import { observeSessionSocket } from '../selection-hosted/observeSessionSocket.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { profile } from '../selection/profileV1.ts';
 
@@ -69,6 +76,21 @@ const users = { serviceName: 'users', serviceVersion: 1 } as const;
 const successor = { ...users, serviceVersion: 2 } as const;
 const baseline = makeSystemSpec({ system: pinnedOlderConfig().system });
 const candidate = makeSystemSpec({ system });
+const pins = getHostedReleases(candidate).map((release, index) => ({
+  release,
+  buildSha256: (index + 1).toString(16).repeat(64),
+  installationId: crypto.randomUUID(),
+  versionId: `release-${index + 1}`,
+  namespaceIds: { Repo: 'owner' },
+}));
+const incumbentPins = pins.filter(
+  ({ release }) =>
+    !(
+      'serviceVersion' in release &&
+      release.serviceName === successor.serviceName &&
+      release.serviceVersion === successor.serviceVersion
+    ),
+);
 const catalog = () => exports.SystemRepo.getByName('system');
 const deploy = (input: unknown) =>
   catalog().hostedDeployment('selection-hosted-workerd', input);
@@ -100,6 +122,37 @@ function manualCatalogAlarm() {
   });
 }
 
+async function authenticateViewer(release: typeof users | typeof successor) {
+  const actor =
+    system.services.users.releases[release.serviceVersion].actors
+      .readinessViewer;
+  const actorAddress = {
+    ...release,
+    actorName: actor.name,
+    actorVersion: actor.version,
+  };
+  const sessionName = 'readinessViewer';
+  const lock = makeServiceSessionLock({
+    ...actorAddress,
+    kind: 'service',
+    sessionName,
+    identity: actor.authentication.identity,
+    claimsSchema: actor.claimsSchema,
+    models: actor.exposedModels,
+    modelNames: Object.keys(actor.exposedModels),
+    contracts: actor.contracts,
+  });
+  const access = await new ServiceApi({
+    systemName: system.name,
+    ...actorAddress,
+  }).admit({
+    credentials: { token: 'fixture-readiness-token' },
+    actorName: actor.name,
+    actorVersion: actor.version,
+  });
+  return { access, sessionRequest: { sessionName, serviceSessionLock: lock } };
+}
+
 afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
@@ -113,46 +166,12 @@ it.each([
   async ({ waitForAlarm }) => {
     await manualCatalogAlarm();
     const systemId = getInstanceSystemId();
-    const pins = getHostedReleases(candidate).map((release, index) => ({
-      release,
-      buildSha256: (index + 1).toString(16).repeat(64),
-      installationId: crypto.randomUUID(),
-      versionId: `release-${index + 1}`,
-      namespaceIds: { Repo: 'owner' },
-    }));
-    const incumbentPins = pins.filter(
-      ({ release }) =>
-        !(
-          'serviceVersion' in release &&
-          release.serviceName === successor.serviceName &&
-          release.serviceVersion === successor.serviceVersion
-        ),
+    const initial = await acceptInitialHostedCatalog(
+      baseline,
+      incumbentPins,
+      team.aggregateName,
+      [team.aggregateId],
     );
-    const initial = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
-    expect(
-      await deploy({
-        action: 'begin',
-        ...initial,
-        spec: baseline,
-        modules: incumbentPins.map(({ release, buildSha256 }) => ({
-          release,
-          buildSha256,
-        })),
-        expectedServingOrder: 0,
-        expectedCatalogOrder: 0,
-      }),
-    ).toMatchObject({ status: 'ready' });
-    expect(
-      (
-        await catalog().registerAggregate({
-          aggregateName: team.aggregateName,
-          aggregateId: team.aggregateId,
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect(
-      await deploy({ action: 'commit', ...initial, pins: incumbentPins }),
-    ).toMatchObject({ outcome: 'activated', servingOrder: 1 });
 
     const key = { systemId, ...successor };
     const sourceKey = { systemId, ...team };
@@ -198,36 +217,6 @@ it.each([
             use.repoName === consumerName,
         ),
       );
-    async function openViewer(release: typeof users | typeof successor) {
-      const actor =
-        system.services.users.releases[release.serviceVersion].actors
-          .readinessViewer;
-      const actorAddress = {
-        ...release,
-        actorName: actor.name,
-        actorVersion: actor.version,
-      };
-      const sessionName = 'readinessViewer';
-      const lock = makeServiceSessionLock({
-        ...actorAddress,
-        kind: 'service',
-        sessionName,
-        identity: actor.authentication.identity,
-        claimsSchema: actor.claimsSchema,
-        models: actor.exposedModels,
-        modelNames: Object.keys(actor.exposedModels),
-        contracts: actor.contracts,
-      });
-      const access = await new ServiceApi({
-        systemName: system.name,
-        ...actorAddress,
-      }).admit({
-        credentials: { token: 'fixture-readiness-token' },
-        actorName: actor.name,
-        actorVersion: actor.version,
-      });
-      return access.authorize({ sessionName, serviceSessionLock: lock });
-    }
     const snapshot = {
       args: [{ nodeId: null }] as [{ nodeId: null }],
       traceContext: null,
@@ -236,14 +225,13 @@ it.each([
       _tag: 'Failure',
       failure: { code: 'session-access-unavailable' },
     };
-    const incumbentSession = await openViewer(users);
+    const incumbentSession = await authenticateViewer(users).then(viewer =>
+      viewer.access.authorize(viewer.sessionRequest),
+    );
     expect((await incumbentSession.getSnapshot(snapshot)).result).toMatchObject(
       { _tag: 'Success', success: { serviceIndex: 1 } },
     );
-    async function expectNamedRefusal() {
-      await expect(gateway.getServiceApi(candidateAddress)).rejects.toThrow(
-        'owner-release-not-ready',
-      );
+    function observeNamedRegistration() {
       const attempts: unknown[] = [];
       const register = SystemRepo.prototype.registerReleaseUse;
       const registrationSpy = vi
@@ -260,28 +248,7 @@ it.each([
             return reply;
           },
         );
-      try {
-        await expect(
-          async () => await consumer.readReleaseApi('memberships', 'all'),
-        ).rejects.toThrow('owner-release-not-ready');
-      } finally {
-        registrationSpy.mockRestore();
-      }
-      expect(attempts).toMatchObject([
-        {
-          registration: {
-            release: successor,
-            repoType: 'ServiceVersionRepo',
-            repoName: consumerName,
-            durableObjectId: local().id.toString(),
-          },
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'owner-release-not-ready' },
-          },
-        },
-      ]);
-      expect(await appPins()).toEqual([]);
+      return { attempts, registrationSpy };
     }
     expect(await incumbentNamed.memberships!('all')).toEqual({
       _tag: 'Success',
@@ -537,11 +504,38 @@ it.each([
         failure: { code: 'owner-release-not-ready' },
       };
       expect(await queryService(successor, query)).toMatchObject(refused);
-      const pendingSession = await openViewer(successor);
+      const pendingSession = await authenticateViewer(successor).then(viewer =>
+        viewer.access.authorize(viewer.sessionRequest),
+      );
       expect((await pendingSession.getSnapshot(snapshot)).result).toMatchObject(
         unavailable,
       );
-      await expectNamedRefusal();
+      await expect(gateway.getServiceApi(candidateAddress)).rejects.toThrow(
+        'owner-release-not-ready',
+      );
+      const { attempts, registrationSpy } = observeNamedRegistration();
+      try {
+        await expect(
+          async () => await consumer.readReleaseApi('memberships', 'all'),
+        ).rejects.toThrow('owner-release-not-ready');
+      } finally {
+        registrationSpy.mockRestore();
+      }
+      expect(attempts).toMatchObject([
+        {
+          registration: {
+            release: successor,
+            repoType: 'ServiceVersionRepo',
+            repoName: consumerName,
+            durableObjectId: local().id.toString(),
+          },
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'owner-release-not-ready' },
+          },
+        },
+      ]);
+      expect(await appPins()).toEqual([]);
       expect(await incumbentNamed.memberships!('all')).toMatchObject({
         _tag: 'Success',
         success: requiredRows,
@@ -666,7 +660,32 @@ it.each([
         });
         expect(await evaluated(3)).toMatchObject(missing);
         expect(await queryService(successor, query)).toMatchObject(refused);
-        await expectNamedRefusal();
+        await expect(gateway.getServiceApi(candidateAddress)).rejects.toThrow(
+          'owner-release-not-ready',
+        );
+        const { attempts, registrationSpy } = observeNamedRegistration();
+        try {
+          await expect(
+            async () => await consumer.readReleaseApi('memberships', 'all'),
+          ).rejects.toThrow('owner-release-not-ready');
+        } finally {
+          registrationSpy.mockRestore();
+        }
+        expect(attempts).toMatchObject([
+          {
+            registration: {
+              release: successor,
+              repoType: 'ServiceVersionRepo',
+              repoName: consumerName,
+              durableObjectId: local().id.toString(),
+            },
+            result: {
+              _tag: 'Failure',
+              failure: { code: 'owner-release-not-ready' },
+            },
+          },
+        ]);
+        expect(await appPins()).toEqual([]);
         expect(await incumbentNamed.memberships!('all')).toMatchObject({
           _tag: 'Success',
           success: allRows,
@@ -713,23 +732,6 @@ it.each([
         rows: requiredRows,
       });
       const candidateNamed = await gateway.getServiceApi(candidateAddress);
-      const sessionWhileHeld = await openViewer(successor);
-      expect(
-        (await sessionWhileHeld.getSnapshot(snapshot)).result,
-      ).toMatchObject(unavailable);
-      expect(
-        (
-          await sessionWhileHeld.createWebSocketTicket({
-            args: [{ serviceVersion: successor.serviceVersion }],
-            traceContext: null,
-          })
-        ).result,
-      ).toMatchObject(unavailable);
-      expect(
-        await runInDurableObject(catalog(), ({ db, schema }) =>
-          db.select().from(schema.sessionWebSocketTickets).all(),
-        ),
-      ).toEqual([]);
       const namedPins: ReturnType<typeof registeredReleaseUses> = [];
       await runInDurableObject(catalog(), (_, { storage: { kv } }) => {
         const put = kv.put.bind(kv);
@@ -820,8 +822,90 @@ it.each([
       expect((await local().materializationFaultState()).refused).toContain(3);
       expect(await evaluated(3)).toMatchObject(missing);
 
+      const previousIncarnation = (await local().materializationFaultState())
+        .incarnation;
+      await evictDurableObject(local());
+      const cold = await local().materializationFaultState();
+      expect(cold.incarnation).not.toBe(previousIncarnation);
+
+      expect(cold.prepared).toBe(false);
+      await local().pauseReplayReply(3);
+      let preparedAtRegistration: boolean | undefined;
+      const registerUse = SystemRepo.prototype.registerReleaseUse;
+      const observeRegistration = vi
+        .spyOn(SystemRepo.prototype, 'registerReleaseUse')
+        .mockImplementation(
+          async function (this: SystemRepo, registration, hosted) {
+            if (
+              registration.repoType === pin.repoType &&
+              registration.repoName === pin.repoName
+            ) {
+              preparedAtRegistration = (
+                await local().materializationFaultState()
+              ).prepared;
+            }
+            return registerUse.call(this, registration, hosted);
+          },
+        );
+      const viewer = await authenticateViewer(successor);
+      const heldAdmission = viewer.access.authorize(viewer.sessionRequest);
+      try {
+        await expect
+          .poll(
+            async () =>
+              (await local().materializationFaultState()).replayReplyHeld,
+          )
+          .toBe(true);
+        expect(preparedAtRegistration).toBe(true);
+        const activePins = await appPins();
+        expect(activePins).toMatchObject([pin]);
+        const [activePin] = activePins;
+        assert(activePin);
+        expect(
+          await local().inspectPinnedReads(activePin.registrationId),
+        ).toMatchObject({
+          result: {
+            _tag: 'Success',
+            success: {
+              durableObjectId: pin.durableObjectId,
+              reads: [{ method: 'authorizeServiceSession', count: 1 }],
+            },
+          },
+        });
+      } finally {
+        observeRegistration.mockRestore();
+        await local().resumeReplayReply();
+        await heldAdmission;
+      }
+      const refusedSession = await heldAdmission;
+      expect((await refusedSession.getSnapshot(snapshot)).result).toMatchObject(
+        unavailable,
+      );
+      expect((await local().materializationFaultState()).refused).toEqual([3]);
+      expect(await appPins()).toEqual([]);
+      expect(
+        (
+          await refusedSession.createWebSocketTicket({
+            args: [{ serviceVersion: successor.serviceVersion }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject(unavailable);
+      expect(
+        await runInDurableObject(catalog(), ({ db, schema }) =>
+          db.select().from(schema.sessionWebSocketTickets).all(),
+        ),
+      ).toEqual([]);
+      expect(await appPins()).toEqual([]);
+      expect(await progress()).toEqual({ admitted: 4, finalized: 3 });
+
       await local().holdMaterialization([]);
-      expect((await consumer.catchupCommands(3)).result._tag).toBe('Success');
+      const retainedSession = await viewer.access.authorize(
+        viewer.sessionRequest,
+      );
+      expect(
+        (await retainedSession.getSnapshot(snapshot)).result,
+      ).toMatchObject({ _tag: 'Success', success: { serviceIndex: 3 } });
       expect(await evaluated(3)).toMatchObject({
         _tag: 'Success',
         success: {
@@ -838,6 +922,24 @@ it.each([
         'Success',
       );
       expect(await progress()).toEqual({ admitted: 4, finalized: 4 });
+      const authoredRows = await runInDurableObject(chain, ({ db, schema }) =>
+        db
+          .select()
+          .from(schema.commands)
+          .all()
+          .filter(row => row.id === admitted.id),
+      );
+      expect(authoredRows).toMatchObject([
+        {
+          id: admitted.id,
+          serviceIndex: 4,
+          serviceVersion: admitted.serviceVersion,
+          origin: admitted.origin,
+          commandName: admitted.commandName,
+          contractVersion: admitted.contractVersion,
+          payload: admitted.payload,
+        },
+      ]);
       expect(await evaluated(4)).toMatchObject({
         _tag: 'Success',
         success: {
@@ -856,9 +958,8 @@ it.each([
         _tag: 'Success',
         success: allRows,
       });
-      const recoveredSession = await openViewer(successor);
       expect(
-        (await recoveredSession.getSnapshot(snapshot)).result,
+        (await retainedSession.getSnapshot(snapshot)).result,
       ).toMatchObject({ _tag: 'Success', success: { serviceIndex: 4 } });
       expect(await consumer.readReleaseApi('memberships', 'all')).toMatchObject(
         { _tag: 'Success', success: allRows },
@@ -887,39 +988,6 @@ it.each([
       expect(await assignments()).toEqual(laterAssignments);
       expect(await subscriptions()).toEqual(laterSubscriptions);
       expect(await pendingChanges()).toEqual([]);
-      await local().holdMaterialization([5]);
-      const nextMembers = Effect.runSync(
-        prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
-          aggregateId: team.aggregateId,
-          contractName: 'addMembers',
-          payload: { suffix: 'session-refresh' },
-        }),
-      );
-      expect(
-        (
-          await api.executeSystemAggregateCommand({
-            args: [{ command: nextMembers }],
-            traceContext: null,
-          })
-        ).result,
-      ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
-      await expect
-        .poll(assignments)
-        .toContainEqual(
-          expect.objectContaining({ sourceIndex: 3, destinationIndex: 5 }),
-        );
-      expect((await chain.executeCommandsThrough(5)).result._tag).toBe(
-        'Success',
-      );
-      expect(
-        (await recoveredSession.getSnapshot(snapshot)).result,
-      ).toMatchObject(unavailable);
-      expect((await local().materializationFaultState()).refused).toContain(5);
-      expect(await evaluated(5)).toMatchObject(missing);
-      await local().holdMaterialization([]);
-      expect(
-        (await recoveredSession.getSnapshot(snapshot)).result,
-      ).toMatchObject({ _tag: 'Success', success: { serviceIndex: 5 } });
     } finally {
       publishRequired.resolve();
       resumeRecovery.resolve();
@@ -928,3 +996,240 @@ it.each([
   },
   30_000,
 );
+
+it('withholds a retained Users Session during a post-grant Team update', async () => {
+  await manualCatalogAlarm();
+  await acceptInitialHostedCatalog(
+    baseline,
+    incumbentPins,
+    team.aggregateName,
+    [team.aggregateId],
+  );
+  await acceptHostedSuccessor(candidate, pins);
+  const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
+  assert(zerospinSecretKey);
+  const gateway = new GatewayApi(
+    Layer.succeed(GatewayRequest, { signal: undefined }),
+  );
+  const api = await gateway.getSystemApi({ zerospinSecretKey });
+  const key = { systemId: getInstanceSystemId(), ...successor };
+  const chain = Effect.runSync(getServiceChain({ key }));
+  const consumer = await Effect.runPromise(getServiceVersionRepo({ key }));
+  const local = env.HOSTED_SELECTION_SERVICE_CONSUMER.getByName(
+    Effect.runSync(serviceVersionRepoNameUtils.makeName(key)),
+  );
+  for (const suffix of ['one', 'two', 'three']) {
+    const command = Effect.runSync(
+      prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
+        aggregateId: team.aggregateId,
+        contractName: 'addMembers',
+        payload: { suffix },
+      }),
+    );
+    expect(
+      (
+        await api.executeSystemAggregateCommand({
+          args: [{ command }],
+          traceContext: null,
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  }
+  await expect.poll(() => rows(chain, 'selectionAssignments')).toHaveLength(4);
+  expect((await chain.executeCommandsThrough(4)).result._tag).toBe('Success');
+  const viewer = await authenticateViewer(successor);
+  const session = await viewer.access.authorize(viewer.sessionRequest);
+  const snapshot = {
+    args: [{ nodeId: 'node_readiness_viewer' }] as [{ nodeId: string }],
+    traceContext: null,
+  };
+  // The first connected snapshot starts real Actor enrollment. Wait for
+  // its published checkpoint before making the retained replay request.
+  await expect
+    .poll(async () => (await session.getSnapshot(snapshot)).result, {
+      timeout: 10_000,
+    })
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        serviceIndex: 4,
+        claims: { identity: { userId: 'fixture-reader' } },
+      },
+    });
+
+  const { result: checkpoint } = await session.getSnapshot(snapshot);
+  assert(
+    checkpoint._tag === 'Success',
+    checkpoint._tag === 'Failure' ? checkpoint.failure.code : undefined,
+  );
+  const resume = JSON.stringify({
+    type: 'resume',
+    nodeId: snapshot.args[0].nodeId,
+    outcomeIndex: 0,
+    serviceIndex: checkpoint.success.serviceIndex,
+    dispositionChainHash: checkpoint.success.dispositionChainHash,
+  });
+
+  const ticketRequest = {
+    args: [{ serviceVersion: 2 }] as [{ serviceVersion: number }],
+    traceContext: null,
+  };
+  const upgradeRequest = (ticket: string) =>
+    new Request(`https://system/ws-service-session-commands?ticket=${ticket}`, {
+      headers: { Upgrade: 'websocket' },
+    });
+  const decodeFrame = Schema.decodeUnknownSync(
+    Schema.fromJsonString(ServiceSocketServerMessageSchema),
+    { onExcessProperty: 'error' },
+  );
+
+  const browserPage = {
+    args: [{ serviceVersion: 2, afterServiceIndex: 4 }] as [
+      { serviceVersion: number; afterServiceIndex: number },
+    ],
+    traceContext: null,
+  };
+  const initialPage = (await session.getBrowserCommands(browserPage)).result;
+  assert(
+    initialPage._tag === 'Success',
+    initialPage._tag === 'Failure' ? initialPage.failure.code : undefined,
+  );
+  expect(initialPage.success.serviceIndex).toBe(4);
+
+  const { result: retainedTicket } =
+    await session.createWebSocketTicket(ticketRequest);
+  assert(
+    retainedTicket._tag === 'Success',
+    retainedTicket._tag === 'Failure' ? retainedTicket.failure.code : undefined,
+  );
+  const retainedUpgrade = await catalog().fetch(
+    upgradeRequest(retainedTicket.success.ticket),
+  );
+  expect(retainedUpgrade.status).toBe(101);
+  using retainedSocket = observeSessionSocket(retainedUpgrade, decodeFrame);
+  await expect.poll(() => retainedSocket.frames.at(-1)?.type).toBe('ready');
+  const readyFrames = retainedSocket.frames.slice();
+  await local.holdMaterialization([5]);
+  const command = Effect.runSync(
+    prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
+      aggregateId: team.aggregateId,
+      contractName: 'addMembers',
+      payload: { suffix: 'session-refresh' },
+    }),
+  );
+  expect(
+    (
+      await api.executeSystemAggregateCommand({
+        args: [{ command }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  await expect
+    .poll(() => rows(chain, 'selectionAssignments'))
+    .toContainEqual(
+      expect.objectContaining({ sourceIndex: 4, destinationIndex: 5 }),
+    );
+  expect((await chain.executeCommandsThrough(5)).result._tag).toBe('Success');
+  retainedSocket.socket.send(resume);
+  await expect
+    .poll(() => retainedSocket.closed)
+    .toEqual([{ code: 1011, reason: 'session-access-unavailable' }]);
+  expect(retainedSocket.frames).toEqual(readyFrames);
+  const unavailable = {
+    _tag: 'Failure',
+    failure: { code: 'session-access-unavailable' },
+  };
+  expect((await session.getSnapshot(snapshot)).result).toMatchObject(
+    unavailable,
+  );
+  expect(
+    (
+      await session.createWebSocketTicket({
+        args: [{ serviceVersion: 2 }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject(unavailable);
+  expect((await session.getBrowserCommands(browserPage)).result).toMatchObject(
+    unavailable,
+  );
+  const held = await local.materializationFaultState();
+  expect(held.refused).toContain(5);
+  expect(
+    (await consumer.readEvaluatedCommand({ serviceIndex: 5 })).result,
+  ).toMatchObject(missing);
+  const fencing = () =>
+    runInDurableObject(catalog(), ({ db, schema }, { storage: { kv } }) => ({
+      pins: registeredReleaseUses(kv, successor).filter(
+        use => use.repoType === 'ServiceVersionRepo',
+      ),
+      tickets: db.select().from(schema.sessionWebSocketTickets).all(),
+    }));
+  expect(await fencing()).toEqual({ pins: [], tickets: [] });
+  await local.holdMaterialization([]);
+  await expect
+    .poll(async () => (await session.getSnapshot(snapshot)).result, {
+      timeout: 10_000,
+    })
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        serviceIndex: 5,
+        claims: { identity: { userId: 'fixture-reader' } },
+      },
+    });
+  const recoveredPage = (await session.getBrowserCommands(browserPage)).result;
+  assert(
+    recoveredPage._tag === 'Success',
+    recoveredPage._tag === 'Failure' ? recoveredPage.failure.code : undefined,
+  );
+  const assignment = (await rows(chain, 'selectionAssignments')).find(
+    row => row.destinationIndex === 5,
+  );
+  assert(assignment);
+  expect(recoveredPage.success).toMatchObject({
+    serviceIndex: 5,
+    commands: [{ id: assignment.id, serviceIndex: 5 }],
+  });
+  const { result: recoveredTicket } =
+    await session.createWebSocketTicket(ticketRequest);
+  assert(
+    recoveredTicket._tag === 'Success',
+    recoveredTicket._tag === 'Failure'
+      ? recoveredTicket.failure.code
+      : undefined,
+  );
+  const recoveredUpgrade = await catalog().fetch(
+    upgradeRequest(recoveredTicket.success.ticket),
+  );
+  expect(recoveredUpgrade.status).toBe(101);
+  using recoveredSocket = observeSessionSocket(recoveredUpgrade, decodeFrame);
+  await expect.poll(() => recoveredSocket.frames.at(-1)?.type).toBe('ready');
+  const readyCount = recoveredSocket.frames.length;
+  recoveredSocket.socket.send(resume);
+  await expect
+    .poll(() => recoveredSocket.frames.at(-1))
+    .toMatchObject({
+      type: 'replay-complete',
+      serviceIndex: 5,
+      outcomeIndex: 0,
+    });
+  const { result: freshCheckpoint } = await session.getSnapshot(snapshot);
+  assert(
+    freshCheckpoint._tag === 'Success',
+    freshCheckpoint._tag === 'Failure'
+      ? freshCheckpoint.failure.code
+      : undefined,
+  );
+  expect(recoveredSocket.frames.slice(readyCount)).toEqual([
+    { type: 'commands', commands: recoveredPage.success.commands },
+    {
+      type: 'replay-complete',
+      serviceIndex: 5,
+      dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
+      outcomeIndex: 0,
+    },
+  ]);
+  expect(await fencing()).toEqual({ pins: [], tickets: [] });
+}, 30_000);
