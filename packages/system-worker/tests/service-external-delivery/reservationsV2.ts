@@ -45,6 +45,7 @@ export const reservationsV2 = upgradeService({
       },
     ),
   },
+  api: reservationsV1.api,
   actors: {
     operator: operatorV2,
   },

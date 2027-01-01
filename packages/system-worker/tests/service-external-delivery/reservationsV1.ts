@@ -1,6 +1,7 @@
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
@@ -93,6 +94,15 @@ export const reservationsV1 = makeService({
         }),
       },
     ),
+  },
+  api: {
+    readReservation: {
+      input: Schema.Struct({
+        id: Schema.TemplateLiteral(['rsv_', Schema.String]),
+      }),
+      execute: (db, { id }) =>
+        db.findFirst(reservationV1, { where: { id: { eq: id } } }),
+    },
   },
   external: {
     probeReservedUser: probeReservedUserV1,
