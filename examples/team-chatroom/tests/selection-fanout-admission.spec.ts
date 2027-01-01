@@ -1195,7 +1195,10 @@ const publisherBatchCases = [
 ] as const;
 
 function linkedPublisherDeltas(
-  resource: ISelectionInput['changes']['upserted'][number],
+  resource: Extract<
+    ISelectionInput,
+    { _tag: 'Delta' }
+  >['changes']['upserted'][number],
   count: number,
 ) {
   return Array.from({ length: count }, (_, i) => ({

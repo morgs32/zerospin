@@ -58,6 +58,10 @@ export const selectionDbConfig = makeDbConfig({
         enrolledAt: primitives.integer(),
         acknowledgedIndex: primitives.integer({ nullable: true }),
         destinationIndex: primitives.integer(),
+        acknowledgedCommandId: primitives.id({
+          abbreviation: 'cmd',
+          nullable: true,
+        }),
         previousEndCommandId: primitives.id({
           abbreviation: 'cmd',
           nullable: true,
@@ -336,6 +340,7 @@ function* enrollSelection(
       enrolledAt,
       acknowledgedIndex: null,
       destinationIndex: previous?.destinationIndex ?? 0,
+      acknowledgedCommandId: previous?.endCommandId ?? null,
       previousEndCommandId: previous?.endCommandId ?? null,
       startCommandId: null,
       stopSourceIndex: null,

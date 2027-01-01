@@ -137,11 +137,19 @@ If the reply for 42 is lost, Users retries the same snapshot at 42. AggregateCha
 
 Each source VersionRepo runs one `makeSelectionFanoutQueue` for all its subscribers. It closes the read transaction before calling the Chain. Each subscription has at most one delivery in flight. A missing reply frees the slot after 30 seconds. A failed delivery cools down independently and stays visible to the Repo alarm. Other subscribers and other Teams can still make progress.
 
-The source advances the subscriber’s acknowledgement and deletes covered deltas in one transaction. For each selection it retains everything above the lowest subscriber acknowledgement, using `enrolledAt` for a subscriber still waiting for its first reply. This keeps changes made during baseline delivery available for retry.
+The publishing VersionRepo commits the latest admitted assignment and deletes changes that no destination still needs in one transaction. A destination waiting for its baseline still needs every change after `enrolledAt`. A stopping destination needs only changes through its frozen selected position. A released destination no longer holds payloads for other subscribers.
 
 The Chain records `origin: 'subscription'`, `publisherName`, `publisherVersion`, `sourceIndex` and the private command with its payload. It assigns the ID, destination position and `admittedAt` once. The admitted update has no consuming release or original outcome.
 
 Each VersionRepo evaluates the retained input in order so an intervening application command sees the selection at its original position. A release with a matching subscription applies the changes atomically. If the subscription is absent or pinned to another publisher release, that position advances with no operations. Each successful evaluation records `success: null` and the admission time as `finalizedAt`. An error applying a required update rolls back the transaction and blocks progress at that position. While an executable release keeps the exact subscription live, another release on the same destination Chain can evaluate that retained stream without starting another one. This also applies when an intervening release omits the subscription.
+
+### Retire the last consumer
+
+SystemRepo closes the retiring release to new application reads, writes and enrollments before it asks the publishing VersionRepo to stop. Already admitted work and internal delivery can continue. If another executable release still needs the stream, the VersionRepo keeps its original delivery binding and progress. Where there is no enrolled interval, there is no end to deliver.
+
+The publisher freezes the current materialization position and the latest selected position owed to the destination in one transaction. The owed position includes the subscription’s own baseline even when it is ahead of the shared selection tip. The publisher drains only that prefix, then sends `endSubscription` at the frozen materialization position. It uses the acknowledged start command ID to identify the interval. Retirement waits for the publisher to record the Chain’s End assignment.
+
+A successor after the stop waits for that acknowledgement, then freezes a new snapshot and sends its start with the acknowledged end command ID. The destination Chain can recover exact old retries using the original command IDs, even when the old start, end and successor start have the same source position. The two predecessor IDs belong to private delivery. The admitted commands retain their ordinary payloads.
 
 ### Change a release pin
 
@@ -151,7 +159,7 @@ Each Team 3 instance captures a snapshot for the new pin. The snapshot replaces 
 
 ### When the application can use a selection
 
-The Repo alarm and `catchupSelection` share the same sender. For initialization, SystemRepo names the attempt when it requests enrollment. The publishing VersionRepo records the materialization position and the last required selected position in the same storage transaction as enrollment. Both positions are stored under the exact binding and initialization ID. If the reply is lost or the publisher is evicted, the same request recovers that record without taking a new snapshot or reading a newer tip. The records contain only positions, not pending payloads, and remain with the publisher so a delayed request cannot recapture the bound.
+The Repo alarm and `catchupSelection` share the same sender. For initialization, SystemRepo names the attempt when it requests enrollment. The publishing VersionRepo records the materialization position and the last required selected position in the same storage transaction as enrollment. The publisher stores both positions and the interval under the exact binding and initialization ID. If the reply is lost or the publisher is evicted, the same request recovers that record without taking a new snapshot or reading a newer tip. The publisher keeps the bound across retries so a delayed request cannot recapture it or use another interval’s progress.
 
 The last required selected position can be earlier than the materialization position. If writes through 9 last changed a selection at 5, an existing subscriber needs the command at 5, while a subscriber enrolled at 9 needs its frozen start at 9. No command is needed for unchanged source positions. Catch-up waits for durable admission through the recorded selected position; even zero requires a non-null acknowledgement. Changes after the bound continue through ordinary delivery.
 
@@ -159,7 +167,7 @@ During hosted startup SystemRepo waits for catch-up, then asks the consuming Cha
 
 A pending SystemRepo record identifies one local or hosted attempt for the current SystemSpec. Read-only deployment preflight rejects records that cannot identify that attempt, including any pending record in a provisioned catalog with no accepted snapshots. Replacing the pending attempt clears its SystemRepo startup checkpoints in the catalog transaction. The publisher keeps its bounds, and an obsolete owner reply cannot recreate a cleared checkpoint.
 
-When release Workers run behind a hosted router, the router must forward `subscribeAggregateSelection` and `catchupAggregateSelection` to the source Aggregate release. It forwards `subscribeServiceSelection` and `catchupServiceSelection` to the source Service release. Each call carries the source address and the complete subscription. The catch-up calls also carry the caller’s lifetime stream so a disconnection releases only that wait.
+When release Workers run behind a hosted router, route `subscribeAggregateSelection`, `catchupAggregateSelection` and `stopAggregateSelection` by the source Aggregate address. Route `subscribeServiceSelection`, `catchupServiceSelection` and `stopServiceSelection` by the source Service address. Subscribe takes the source address and the complete subscription. Catch-up takes those arguments and the caller’s lifetime stream so a disconnection releases only that wait. Stop takes the source address and `{ binding, keepStream }`, where `binding` names the exact retiring evaluator. Its reply reports whether the stop obligation is complete.
 
 For a subscription lookup, the hosted registration issuer must pass both the source Worker’s version ID and the requested subscriber from `getAcceptedSystemSpec(versionId, subscriber)` to `InstanceWorker.getHostedSystemSpec(scope, versionId, subscriber)`. SystemRepo can then check both pins and the declaration in the subscriber’s retained catalog, even when the serving catalog omits that subscriber.
 

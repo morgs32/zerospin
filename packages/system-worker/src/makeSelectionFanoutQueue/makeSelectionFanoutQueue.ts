@@ -215,7 +215,8 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     !row ||
     row.subscription.endCommandId !== null ||
     row.subscription.destinationIndex !== expectedDestinationIndex ||
-    admitted.destinationIndex <= expectedDestinationIndex
+    admitted.destinationIndex <= expectedDestinationIndex ||
+    admitted.id === row.subscription.acknowledgedCommandId
   ) {
     return yield* makeZerospinError('selection-acknowledgement-mismatch');
   }
@@ -233,6 +234,7 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     if (
       startCommandId !== firstInput.startCommandId ||
       sourceIndex !== stopSourceIndex ||
+      stopSelectedThrough === null ||
       acknowledgedIndex !== stopSelectedThrough ||
       id === startCommandId ||
       id === previousEndCommandId
@@ -240,7 +242,7 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
       return yield* makeZerospinError('selection-acknowledgement-mismatch');
     }
     tx.update(subscriptions)
-      .set({ endCommandId: id, destinationIndex })
+      .set({ endCommandId: id, destinationIndex, acknowledgedCommandId: id })
       .where(eq(subscriptions.subscriberId, subscriberId))
       .run();
   } else if (firstInput._tag === 'Initial') {
@@ -255,6 +257,7 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     tx.update(subscriptions)
       .set({
         startCommandId: id,
+        acknowledgedCommandId: id,
         acknowledgedIndex: sourceIndex,
         destinationIndex,
       })
@@ -273,12 +276,16 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
       return yield* makeZerospinError('selection-acknowledgement-mismatch');
     }
     tx.update(subscriptions)
-      .set({ acknowledgedIndex: sourceIndex, destinationIndex })
+      .set({
+        acknowledgedIndex: sourceIndex,
+        destinationIndex,
+        acknowledgedCommandId: id,
+      })
       .where(eq(subscriptions.subscriberId, subscriberId))
       .run();
   }
   reclaimSelectionChanges(tx, selectionId);
-  return firstInput._tag === 'End' ? acknowledgedIndex! : sourceIndex;
+  return firstInput._tag === 'End' ? stopSelectedThrough! : sourceIndex;
 });
 
 export function makeSelectionFanoutQueue(

@@ -183,7 +183,7 @@ describe('Invitation selection during replay', () => {
   );
 
   it.effect(
-    'reuses the original start for an exact inherited subscription and refuses a conflicting start',
+    'recovers the exact original start and refuses mismatched retry bindings',
     () =>
       Effect.gen(function* () {
         const {
@@ -199,18 +199,24 @@ describe('Invitation selection during replay', () => {
           ...props,
           delivery: { source, binding: invitations, input },
         });
-        const [retry, conflict] = yield* Effect.all(
+        const [retry, wrongBinding, conflict] = yield* Effect.all(
           [
             admitAggregateSelection({
               ...props,
-              delivery: { source, binding: inherited, input },
+              delivery: { source, binding: invitations, input },
             }),
+            Effect.exit(
+              admitAggregateSelection({
+                ...props,
+                delivery: { source, binding: inherited, input },
+              }),
+            ),
             Effect.exit(
               admitAggregateSelection({
                 ...props,
                 delivery: {
                   source,
-                  binding: inherited,
+                  binding: invitations,
                   input: { ...input, sourceIndex: 1 },
                 },
               }),
@@ -218,7 +224,10 @@ describe('Invitation selection during replay', () => {
           ],
           { concurrency: 2 },
         );
-        expect(retry).toEqual({ ...original, binding: inherited });
+        expect(retry).toEqual(original);
+        expect(Exit.findErrorOption(wrongBinding)).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
         expect(original).toMatchObject({
           binding: invitations,
           sourceIndex: 0,
