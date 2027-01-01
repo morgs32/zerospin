@@ -105,15 +105,28 @@ export const resolveAggregateSubscription = Effect.fn(
     subscription: IAggregateSelectionSubscription;
   },
 ) {
-  const { key, subscription, getSystemSpec, activate } = props;
-  const { subscriber, binding } = yield* Schema.decodeUnknownEffect(
-    AggregateSubscription,
-  )(subscription, { onExcessProperty: 'error' }).pipe(
+  const subscription = yield* Schema.decodeUnknownEffect(AggregateSubscription)(
+    props.subscription,
+    { onExcessProperty: 'error' },
+  ).pipe(
     mapParseError({
       code: 'selection-binding-invalid',
       prefix: 'Invalid Aggregate selection subscription',
     }),
   );
+  return yield* validateAggregateSubscription({ ...props, subscription });
+});
+
+export const validateAggregateSubscription = Effect.fn(
+  'AggregateVersionRepo.validateSubscription',
+)(function* (
+  props: ISubscriptionLookup & {
+    key: typeof AggregateAddress.Type;
+    subscription: IAggregateSelectionSubscription;
+  },
+) {
+  const { key, subscription, getSystemSpec, activate } = props;
+  const { subscriber, binding } = subscription;
   if (subscriber.systemId !== key.systemId) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }
@@ -164,15 +177,28 @@ export const resolveServiceSubscription = Effect.fn(
     subscription: IServiceSelectionSubscription;
   },
 ) {
-  const { key, subscription, getSystemSpec, activate } = props;
-  const { subscriber, binding } = yield* Schema.decodeUnknownEffect(
-    ServiceSubscription,
-  )(subscription, { onExcessProperty: 'error' }).pipe(
+  const subscription = yield* Schema.decodeUnknownEffect(ServiceSubscription)(
+    props.subscription,
+    { onExcessProperty: 'error' },
+  ).pipe(
     mapParseError({
       code: 'selection-binding-invalid',
       prefix: 'Invalid Service selection subscription',
     }),
   );
+  return yield* validateServiceSubscription({ ...props, subscription });
+});
+
+export const validateServiceSubscription = Effect.fn(
+  'ServiceVersionRepo.validateSubscription',
+)(function* (
+  props: ISubscriptionLookup & {
+    key: typeof ServiceAddress.Type;
+    subscription: IServiceSelectionSubscription;
+  },
+) {
+  const { key, subscription, getSystemSpec, activate } = props;
+  const { subscriber, binding } = subscription;
   if (subscriber.systemId !== key.systemId) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }

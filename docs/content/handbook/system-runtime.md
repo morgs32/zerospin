@@ -257,13 +257,11 @@ same capability is active.
 SystemRepo records an enrollment's stable stream before calling the publisher,
 including during first use of an Aggregate that has yet to register. The
 retirement fence records which of those streams another executable consumer
-still shares. The publisher retains a shared stream under its original binding.
-For the last consumer, it freezes the stop at its current materialization index
-and drains the selected changes owed through that position. It retains the
-destination Chain's admitted end command ID before confirming the stop. A
-successor waits for that confirmation before requesting a fresh start. SystemRepo
-can finish retirement once the stop obligations and earlier uses are cleared.
-Alarms can retry the exact obligations after eviction.
+still shares. SystemRepo dispatches the resulting
+[publisher stop obligations](#retire-the-last-consumer) and waits for their
+confirmation before authorizing a successor enrollment. SystemRepo can finish
+retirement once the stop obligations and earlier uses are cleared. Alarms can
+retry the exact obligations after eviction.
 
 An executable consumer pins the exact publisher release named in its retained
 subscription declaration, even if no consumer instance has enrolled. This is a

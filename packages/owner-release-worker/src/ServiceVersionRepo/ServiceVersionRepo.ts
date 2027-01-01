@@ -49,6 +49,7 @@ import {
   catchupSelectionReadiness,
   resolveServiceSubscription,
   subscribeServiceSelection,
+  validateServiceSubscription,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
 import {
   readSelectionReadinessBound,
@@ -643,7 +644,7 @@ export class ServiceVersionRepo
         Effect.flatMap(({ binding, keepStream }) => {
           const { systemId, aggregateName, aggregateVersion, aggregateId } =
             binding;
-          return resolveServiceSubscription({
+          return validateServiceSubscription({
             subscription: {
               binding,
               subscriber: {
