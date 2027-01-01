@@ -8,10 +8,10 @@ import { AggregateChain } from '@zerospin/system-worker/AggregateChain/Aggregate
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { reset } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { reset, runInDurableObject } from 'cloudflare:test';
+import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import { afterEach, assert, expect, it } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import {
@@ -22,15 +22,23 @@ import {
   verifyAggregateSelection,
   verifyServiceSelection,
 } from '../../../../packages/system-worker/src/SystemRepo/initialize/verifySelectionOutcomes.ts';
+import { markReleaseRetired } from '../../../../packages/system-worker/src/SystemRepo/retireRelease/retiredRelease.ts';
+import { selectionReadinessKey } from '../../../../packages/system-worker/src/SystemRepo/selectionReadiness.ts';
 import {
   initializeSelectionSystem,
   rows,
 } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
+import { searchV1 } from './searchV1.ts';
+import { searchV3 } from './searchV3.ts';
+import { searchV7 } from './searchV7.ts';
 import { system } from './system.ts';
 
-afterEach(reset);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await reset();
+});
 
 it('Users → Acme: V3 reuses the V1 start across a V2 without the subscription', async () => {
   const spec = await initializeSelectionSystem(system);
@@ -358,4 +366,159 @@ it('keeps the first V3 enrollment when the next catalog lists a sibling V7 inste
   await Effect.runPromise(verifyServiceSelection({ binding: v7, through: 0 }));
   expect(await rows(publisher, 'subscriptions')).toEqual(enrollment);
   expect(await rows(chain, 'selectionAssignments')).toEqual(history);
+});
+
+it('registers a new Team for a ready omitted Service even if its earlier sibling is pending', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    const setAlarm = storage.setAlarm.bind(storage);
+    vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
+      setAlarm(Date.now() + 60_000),
+    );
+    const earlier = makeSystemSpec({
+      system: makeSystem({
+        name: system.name,
+        aggregates: { team: system.aggregates.team },
+        services: { search: { releases: { 1: searchV1, 7: searchV7 } } },
+      }),
+    });
+    expect((await repo.registerSystemSpec({ spec: earlier })).result._tag).toBe(
+      'Success',
+    );
+    storage.kv.put(
+      selectionReadinessKey({ serviceName: 'search', serviceVersion: 7 }),
+      'ready',
+    );
+    const deploying = makeSystemSpec({
+      system: makeSystem({
+        name: system.name,
+        aggregates: { team: system.aggregates.team },
+        services: {
+          search: { releases: { 1: searchV1, 3: searchV3, 7: searchV7 } },
+        },
+      }),
+    });
+    expect(
+      (await repo.registerSystemSpec({ spec: deploying })).result._tag,
+    ).toBe('Success');
+    storage.kv.put(
+      selectionReadinessKey({ serviceName: 'search', serviceVersion: 3 }),
+      'pending',
+    );
+    const superseding = makeSystemSpec({
+      system: makeSystem({
+        name: system.name,
+        aggregates: { team: system.aggregates.team },
+        services: {},
+      }),
+    });
+    expect(
+      (await repo.registerSystemSpec({ spec: superseding })).result._tag,
+    ).toBe('Success');
+
+    expect(
+      (
+        await repo.registerAggregate({
+          aggregateName: 'team',
+          aggregateId: 'atlas',
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect([
+      ...Array.from(
+        storage.kv.list({ prefix: 'pending-selection-enrollment/aggregate/' }),
+        ([, binding]) => binding,
+      ),
+    ]).toMatchObject([
+      {
+        aggregateName: 'team',
+        aggregateId: 'atlas',
+        aggregateVersion: 2,
+        serviceName: 'search',
+        serviceVersion: 7,
+        actorName: 'directoryPublisher',
+      },
+    ]);
+  });
+});
+
+it('registers an Organization for its ready omitted successor after the canonical binding retires', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const { releases } = system.aggregates.organization;
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    const setAlarm = storage.setAlarm.bind(storage);
+    vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
+      setAlarm(Date.now() + 60_000),
+    );
+    const earlier = makeSystemSpec({
+      system: makeSystem({
+        ...system,
+        aggregates: {
+          ...system.aggregates,
+          organization: {
+            releases: { 1: releases[1], 2: releases[2], 7: releases[7] },
+          },
+        },
+      }),
+    });
+    expect((await repo.registerSystemSpec({ spec: earlier })).result._tag).toBe(
+      'Success',
+    );
+    storage.kv.put(
+      selectionReadinessKey({
+        aggregateName: 'organization',
+        aggregateVersion: 7,
+      }),
+      'ready',
+    );
+    const deploying = makeSystemSpec({ system });
+    expect(
+      (await repo.registerSystemSpec({ spec: deploying })).result._tag,
+    ).toBe('Success');
+    storage.kv.put(
+      selectionReadinessKey({
+        aggregateName: 'organization',
+        aggregateVersion: 3,
+      }),
+      'pending',
+    );
+    const superseding = makeSystemSpec({
+      system: makeSystem({
+        name: system.name,
+        aggregates: { team: system.aggregates.team },
+        services: system.services,
+      }),
+    });
+    expect(
+      (await repo.registerSystemSpec({ spec: superseding })).result._tag,
+    ).toBe('Success');
+    markReleaseRetired(storage.kv, {
+      aggregateName: 'organization',
+      aggregateVersion: 1,
+    });
+
+    expect(
+      (
+        await repo.registerAggregate({
+          aggregateName: 'organization',
+          aggregateId: 'atlas',
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect([
+      ...Array.from(
+        storage.kv.list({ prefix: 'pending-selection-enrollment/service/' }),
+        ([, binding]) => binding,
+      ),
+    ]).toMatchObject([
+      {
+        aggregateName: 'organization',
+        aggregateId: 'atlas',
+        aggregateVersion: 7,
+        serviceName: 'users',
+        serviceVersion: 1,
+        actorName: 'memberProfilePublisher',
+      },
+    ]);
+  });
 });

@@ -4,7 +4,10 @@ import * as Semaphore from 'effect/Semaphore';
 
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
-import type { ISelectionBinding } from '../../models/selectionBinding.ts';
+import {
+  selectionStreamKey,
+  type ISelectionBinding,
+} from '../../models/selectionBinding.ts';
 import { resolveModels } from '../../models/selectionModels.ts';
 import { makeSystemSpec } from '../../system/make/makeSystemSpec.ts';
 import {
@@ -34,16 +37,6 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
     // Enrollment belongs to the publisher selection and destination Chain.
     // Remember it after end so another release cannot enqueue a second start.
     const enrolledServiceSelections = new Set<string>();
-    const serviceSelectionKey = (binding: ISelectionBinding) =>
-      JSON.stringify([
-        binding.serviceName,
-        binding.serviceVersion,
-        binding.actorName,
-        binding.actorVersion,
-        binding.namespace,
-        binding.aggregateName,
-        binding.aggregateId,
-      ]);
     const executionByChain = new Map<string, Semaphore.Semaphore>();
     const acquisition = yield* Semaphore.make(1);
 
@@ -132,7 +125,11 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
             binding => ({ source: store, binding }),
           );
           for (const binding of getServiceSelectionBindings(spec, key)) {
-            if (enrolledServiceSelections.has(serviceSelectionKey(binding))) {
+            if (
+              enrolledServiceSelections.has(
+                selectionStreamKey(binding, binding.serviceVersion),
+              )
+            ) {
               continue;
             }
             const source = yield* openService(binding);
@@ -161,7 +158,9 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
             for (const { source, binding, upserted, sourceIndex } of initial) {
               const subscription = { binding, acknowledgedIndex: null };
               if (source.kind === 'service') {
-                enrolledServiceSelections.add(serviceSelectionKey(binding));
+                enrolledServiceSelections.add(
+                  selectionStreamKey(binding, binding.serviceVersion),
+                );
               }
               source.subscriptions.push(subscription);
               queue.push({

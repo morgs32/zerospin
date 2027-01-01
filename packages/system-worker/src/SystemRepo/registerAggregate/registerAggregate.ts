@@ -1,11 +1,14 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
+import {
+  selectionStreamKey,
+  type ISelectionBinding,
+} from '@zerospin/core/models/selectionBinding';
 import type { IAggregateId } from '@zerospin/core/models/types';
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import {
-  getAggregateSelectionSubscriptions,
-  getServiceSelectionSubscriptions,
+  getAggregateSelectionConsumers,
+  getServiceSelectionBindings,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -35,6 +38,14 @@ function hasRetiredRelease(kv: SyncKvStorage, binding: ISelectionBinding) {
   );
 }
 
+type ISelectionEnrollment = {
+  binding: ISelectionBinding;
+  subscriber: IOwnerRelease;
+  subscriberVersion: number;
+  catalogHash: string;
+  prefix: string;
+};
+
 const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
   tx: ITx<typeof systemRepoDbConfig>,
   props: {
@@ -42,7 +53,7 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
     aggregateId: IAggregateId;
     kv: SyncKvStorage;
     hash: string | undefined;
-    enrollments: ReadonlyMap<string, ISelectionBinding>;
+    enrollments: ReadonlyMap<string, readonly ISelectionEnrollment[]>;
   },
 ) {
   const { aggregateName, aggregateId, kv, hash, enrollments } = props;
@@ -56,8 +67,22 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
     .returning()
     .get();
   if (inserted) {
-    for (const [key, binding] of enrollments) {
-      if (!hasRetiredRelease(kv, binding)) kv.put(key, binding);
+    for (const candidates of enrollments.values()) {
+      // An omitted pending release has never served this subscription. Choose
+      // the earliest executable candidate after checking retirement here, so
+      // losing the first binding cannot strand another dependent's stream.
+      const enrollment = candidates
+        .toSorted((a, b) => a.subscriberVersion - b.subscriberVersion)
+        .find(
+          ({ binding, catalogHash, subscriber }) =>
+            !hasRetiredRelease(kv, binding) &&
+            (catalogHash === hash ||
+              kv.get(selectionReadinessKey(subscriber)) !== 'pending'),
+        );
+      if (enrollment) {
+        const { prefix, binding } = enrollment;
+        kv.put(prefix + JSON.stringify(binding), binding);
+      }
     }
   }
   return true;
@@ -119,32 +144,45 @@ export const registerAggregate = Effect.fn('SystemRepo.registerAggregate')(
         hash === undefined
           ? []
           : yield* readSubscriptionCatalogs(db, hash, aggregateName);
-      const enrollments = new Map<string, ISelectionBinding>();
+      const enrollments = new Map<string, ISelectionEnrollment[]>();
+      const add = (
+        publisherVersion: number,
+        enrollment: ISelectionEnrollment,
+      ) => {
+        const key =
+          enrollment.prefix +
+          selectionStreamKey(enrollment.binding, publisherVersion);
+        const candidates = enrollments.get(key);
+        if (candidates) candidates.push(enrollment);
+        else enrollments.set(key, [enrollment]);
+      };
       for (const { spec } of catalogs) {
-        const include = (consumer: IOwnerRelease) =>
-          spec.hash === hash ||
-          kv.get(selectionReadinessKey(consumer)) !== 'pending';
         const releases = spec.aggregates[aggregateName]?.releases ?? {};
-        for (const { version } of Object.values(releases)) {
+        for (const { version: aggregateVersion } of Object.values(releases)) {
           const key = {
             systemId,
             aggregateName,
             aggregateId,
-            aggregateVersion: version,
+            aggregateVersion,
           };
-          for (const binding of getAggregateSelectionSubscriptions(spec, key)) {
-            const { serviceName, serviceVersion } = binding;
-            if (include({ serviceName, serviceVersion })) {
-              enrollments.set(
-                aggregatePrefix + JSON.stringify(binding),
-                binding,
-              );
-            }
+          for (const route of getAggregateSelectionConsumers(spec, key)) {
+            const { serviceName, serviceVersion } = route;
+            add(aggregateVersion, {
+              binding: { ...route, systemId, aggregateId },
+              subscriber: { serviceName, serviceVersion },
+              subscriberVersion: serviceVersion,
+              catalogHash: spec.hash,
+              prefix: aggregatePrefix,
+            });
           }
-          if (include(key)) {
-            for (const binding of getServiceSelectionSubscriptions(spec, key)) {
-              enrollments.set(servicePrefix + JSON.stringify(binding), binding);
-            }
+          for (const binding of getServiceSelectionBindings(spec, key)) {
+            add(binding.serviceVersion, {
+              binding,
+              subscriber: { aggregateName, aggregateVersion },
+              subscriberVersion: aggregateVersion,
+              catalogHash: spec.hash,
+              prefix: servicePrefix,
+            });
           }
         }
       }
