@@ -149,7 +149,7 @@ SystemRepo closes the retiring release to new application reads, writes and enro
 
 The publisher freezes the current materialization position and the latest selected position owed to the destination in one transaction. The owed position includes the subscription’s own baseline even when it is ahead of the shared selection tip. The publisher drains only that prefix, then sends `endSubscription` at the frozen materialization position. It uses the acknowledged start command ID to identify the interval. Retirement waits for the publisher to record the Chain’s End assignment.
 
-A successor after the stop waits for that acknowledgement, then freezes a new snapshot and sends its start with the acknowledged end command ID. The destination Chain can recover exact old retries using the original command IDs, even when the old start, end and successor start have the same source position. The two predecessor IDs belong to private delivery. The admitted commands retain their ordinary payloads.
+A successor after the stop waits for that acknowledgement, then freezes a new snapshot and sends its start with the acknowledged end command ID. When the successor enrollment commits, the publisher replaces the old delivery progress and retains the completed stop for evaluator retries. The destination Chain can recover exact old retries using the original command IDs, even when the old start, end and successor start have the same source position. The two predecessor IDs belong to private delivery. The admitted commands retain their ordinary payloads.
 
 ### Change a release pin
 

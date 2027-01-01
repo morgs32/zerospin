@@ -55,6 +55,7 @@ import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
 import { invitationUsersV3 } from './selection/invitationUsersV3.ts';
+import { invitationUsersV4 } from './selection/invitationUsersV4.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { openSelectionStorage } from './selection/openSelectionStorage.ts';
@@ -108,7 +109,14 @@ const openInheritedSubscription = Effect.gen(function* () {
     system: makeSystem({
       ...system,
       services: {
-        users: { releases: { 1: usersV1, 2: usersV2, 3: invitationUsersV3 } },
+        users: {
+          releases: {
+            1: usersV1,
+            2: usersV2,
+            3: invitationUsersV3,
+            4: invitationUsersV4,
+          },
+        },
       },
     }),
   });
@@ -295,7 +303,10 @@ describe('Invitation selection during replay', () => {
         yield* enrollFixtureSelection(store.db, inherited, teamV2, readIndex);
         const [original] = firstQueue.due();
         const staleStart = yield* Effect.forkChild(
-          firstQueue.deliver(original!),
+          firstQueue.catchup(invitations, undefined, {
+            subscriberId: original!,
+            selectedThrough: 5,
+          }),
         );
         yield* Deferred.await(started);
         const [start] = db.select().from(selectionAssignments).all();
@@ -318,19 +329,21 @@ describe('Invitation selection during replay', () => {
           value: { code: 'owner-release-retired' },
         });
         const reopened = yield* openSelectionAlarms;
-        const queue = makeSelectionFanoutQueue({
-          db: store.db,
-          recoveryRegistry: reopened.recoveryRegistry,
-          admitAggregateSelection: ({ binding, inputs }) =>
-            admitAggregateSelectionBatch({
-              ...props,
-              delivery: { source, binding, inputs },
-            }).pipe(
-              Effect.provideService(ServiceVersionChains, {
-                getRepo: () => Effect.die('Unexpected history read'),
-              }),
-            ),
-        });
+        const connect = (recoveryRegistry: typeof reopened.recoveryRegistry) =>
+          makeSelectionFanoutQueue({
+            db: store.db,
+            recoveryRegistry,
+            admitAggregateSelection: ({ binding, inputs }) =>
+              admitAggregateSelectionBatch({
+                ...props,
+                delivery: { source, binding, inputs },
+              }).pipe(
+                Effect.provideService(ServiceVersionChains, {
+                  getRepo: () => Effect.die('Unexpected history read'),
+                }),
+              ),
+          });
+        const queue = connect(reopened.recoveryRegistry);
         yield* reopened.alarms.run();
         yield* reopened.settled;
         expect(queue.due()).toEqual([]);
@@ -363,6 +376,19 @@ describe('Invitation selection during replay', () => {
         yield* enrollFixtureSelection(store.db, successor, teamV2, readIndex);
         const [next] = queue.due();
         expect(next).not.toBe(original);
+        const { subscriptions } = selectionDbConfig.schema;
+        expect(store.db.select().from(subscriptions).all()).toMatchObject([
+          { subscriberId: next, previousEndCommandId: end?.id },
+        ]);
+        const staleCatchup = yield* Effect.exit(
+          queue.catchup(invitations, undefined, {
+            subscriberId: original!,
+            selectedThrough: 5,
+          }),
+        );
+        expect(Exit.findErrorOption(staleCatchup)).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
         yield* queue.deliver(next!);
         const [, , fresh] = db.select().from(selectionAssignments).all();
         expect(fresh).toMatchObject({
@@ -371,6 +397,7 @@ describe('Invitation selection during replay', () => {
           destinationIndex: 3,
         });
         expect(fresh?.id).not.toBe(end?.id);
+        expect(staleStart.pollUnsafe()).toBeUndefined();
         yield* Deferred.succeed(lateReply, undefined);
         for (const stale of [staleStart, staleEnd]) {
           expect(Exit.findErrorOption(yield* Fiber.await(stale))).toMatchObject(
@@ -386,6 +413,31 @@ describe('Invitation selection during replay', () => {
           { id: end?.id, commandName: 'endSubscription' },
           { id: fresh?.id, commandName: 'startSubscription' },
         ]);
+        const secondStop = { binding: successor, keepStream: false };
+        expect(yield* queue.stop(secondStop, readIndex)).toBe(false);
+        yield* queue.deliver(next!);
+        const secondEnd = db.select().from(selectionAssignments).all().at(-1);
+        expect(secondEnd).toMatchObject({
+          sourceIndex: 5,
+          destinationIndex: 4,
+        });
+
+        yield* store.reopen;
+        const restarted = connect(
+          (yield* openSelectionAlarms).recoveryRegistry,
+        );
+        const latest = { ...successor, serviceVersion: 4 };
+        yield* enrollFixtureSelection(store.db, latest, teamV2, readIndex);
+        const [latestId] = restarted.due();
+        expect(latestId).toBeGreaterThan(next!);
+        expect(store.db.select().from(subscriptions).all()).toMatchObject([
+          { subscriberId: latestId, previousEndCommandId: secondEnd?.id },
+        ]);
+        expect(yield* restarted.stop(stop, readIndex)).toBe(true);
+        expect(yield* restarted.stop(secondStop, readIndex)).toBe(true);
+        expect(restarted.due()).toEqual([latestId]);
+        expect(yield* restarted.catchup(latest)).toBe(5);
+        expect(db.select().from(selectionAssignments).all()).toHaveLength(5);
       }),
   );
 

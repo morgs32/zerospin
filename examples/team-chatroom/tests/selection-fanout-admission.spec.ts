@@ -1212,6 +1212,65 @@ function linkedPublisherDeltas(
 
 describe.each(publisherBatchCases)('$name batch recovery', testCase => {
   const { open, publisher, admitSelection, index } = testCase;
+  it.effect('recovers the committed start when its first reply is lost', () =>
+    Effect.gen(function* () {
+      const chain = yield* open;
+      const { binding, history, assignments } = chain;
+      const { storage, subscriberId, cursor } = yield* openBatchPublisher({
+        binding,
+        publisher,
+      });
+      let loseReply = true;
+      const send = ({ inputs }: { inputs: readonly ISelectionInput[] }) =>
+        Effect.gen(function* () {
+          expect(inputs[0]?._tag).toBe('Initial');
+          const reply = yield* chain.admitBatch(inputs);
+          return loseReply
+            ? yield* Effect.fail('lost committed start reply')
+            : reply;
+        });
+      const connect = (recoveryRegistry: IRecoveryRegistry) =>
+        makeSelectionFanoutQueue({
+          db: storage.db,
+          recoveryRegistry,
+          ...(admitSelection === 'admitServiceSelection'
+            ? { admitServiceSelection: send }
+            : { admitAggregateSelection: send }),
+        });
+      const queue = connect((yield* openSelectionAlarms).recoveryRegistry);
+      expect(
+        Exit.findErrorOption(yield* Effect.exit(queue.deliver(subscriberId))),
+      ).toMatchObject({
+        value: 'lost committed start reply',
+      });
+      const admitted = history();
+      const retained = assignments();
+      expect(admitted).toMatchObject([
+        {
+          commandName: 'startSubscription',
+          sourceIndex: 0,
+          admittedAt: expect.any(Date),
+        },
+      ]);
+      expect(retained).toMatchObject([
+        { id: admitted[0]?.id, destinationIndex: 1 },
+      ]);
+      expect(cursor()).toBeNull();
+      expect(queue.due()).toEqual([subscriberId]);
+      yield* storage.reopen;
+      loseReply = false;
+      const recovered = connect((yield* openSelectionAlarms).recoveryRegistry);
+      expect(yield* recovered.deliver(subscriberId)).toBe(0);
+      expect(history()).toEqual(admitted);
+      expect(assignments()).toEqual(retained);
+      expect(
+        storage.db.select().from(selectionDbConfig.schema.subscriptions).all(),
+      ).toMatchObject([
+        { subscriberId, startCommandId: admitted[0]?.id, destinationIndex: 1 },
+      ]);
+      expect(recovered.due()).toEqual([]);
+    }),
+  );
   it.effect(
     'times out the original start and end requests, then recovers their late Chain assignments',
     () =>

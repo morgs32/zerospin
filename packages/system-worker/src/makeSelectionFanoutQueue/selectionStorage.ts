@@ -15,7 +15,6 @@ import { makeTable, primitives } from '@zerospin/shapes';
 import {
   and,
   countDistinct,
-  desc,
   eq,
   gt,
   isNull,
@@ -290,7 +289,6 @@ function* enrollSelection(
     .select()
     .from(subscriptions)
     .where(streamWhere(subscriptions, binding))
-    .orderBy(desc(subscriptions.subscriberId))
     .get();
   // Keep the first enrollment's immutable delivery binding while its interval
   // is live. Only a durably acknowledged End makes a new baseline possible.
@@ -335,7 +333,7 @@ function* enrollSelection(
   if (enrolledAt < Math.max(selection.tip, previous?.stopSourceIndex ?? 0)) {
     return yield* makeZerospinError('selection-predecessor-mismatch');
   }
-  return tx
+  const subscription = tx
     .insert(subscriptions)
     .values({
       ...binding,
@@ -353,6 +351,25 @@ function* enrollSelection(
     })
     .returning({ subscriberId: subscriptions.subscriberId })
     .get();
+  // Insert before deleting the previous SQLite row so a delayed response or
+  // readiness bound can never address the successor with the old subscriber ID.
+  // The successor carries the End assignment. Tombstones keep the old stop's
+  // terminal success after its delivery progress is removed.
+  if (previous) {
+    tx.update(retiredSelectionEvaluators)
+      .set({ stoppedSubscriberId: null })
+      .where(
+        eq(
+          retiredSelectionEvaluators.stoppedSubscriberId,
+          previous.subscriberId,
+        ),
+      )
+      .run();
+    tx.delete(subscriptions)
+      .where(eq(subscriptions.subscriberId, previous.subscriberId))
+      .run();
+  }
+  return subscription;
 }
 
 /** Freeze the selected rows and their position in the enrollment transaction.
