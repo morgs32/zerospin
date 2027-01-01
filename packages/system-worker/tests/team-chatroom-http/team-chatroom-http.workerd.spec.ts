@@ -3,7 +3,6 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
-import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import { whereSource } from '@zerospin/sdk';
 import { makeSystemApi } from '@zerospin/sdk/server';
@@ -27,8 +26,6 @@ import {
 } from '../../../../examples/team-chatroom/src/server/attachments.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Read the same model in Team and its subscribers.
 import { teamInvitationV1 } from '../../../../examples/team-chatroom/src/zerospin/models/teamInvitationV1.ts';
-import type { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
-import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
@@ -44,7 +41,7 @@ import { makeCallerLifetime } from '../../src/SystemApi/makeCallerLifetime.ts';
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
-import { system, teamV1 } from './system.ts';
+import { system } from './system.ts';
 
 const teamV2 = system.aggregates.team.releases[2];
 
@@ -52,7 +49,6 @@ declare global {
   namespace Cloudflare {
     interface Env {
       PUBLIC_FILES: R2Bucket;
-      TEAM_MEMBER_ACTOR_REPO: DurableObjectNamespace<AggregateActorVersionRepo>;
       TEST_CLERK_SESSIONS: { alice: string; bob: string; expired: string };
     }
   }
@@ -978,198 +974,6 @@ it.each([
     }
   },
 );
-
-it('activates one ordered Member feed before the first Session and resumes after withdrawal', async () => {
-  const aggregateId = 'member-activation';
-  const key = { systemId: getInstanceSystemId(), ...owner, aggregateId };
-  const userId = 'user_bob';
-  const actor = env.TEAM_MEMBER_ACTOR_REPO.getByName(
-    Effect.runSync(
-      aggregateActorVersionRepoNameUtils.makeName({
-        ...key,
-        identity: { userId },
-      }),
-    ),
-  );
-  const history = await Effect.runPromise(getAggregateVersionChain({ key }));
-  const team = instance.getAggregateApi(teamV2, aggregateId);
-  const subscribers = async () => {
-    const result = await history.getRepoTableRows({
-      tableName: 'actorVersionRepoFanoutSubscribers',
-    });
-    return (await Effect.runPromise(readRpcEnvelope(result))).rows;
-  };
-  const subscriber = (userId: string, acknowledgedAggregateIndex: number) => ({
-    actorName: 'member',
-    identityKey: JSON.stringify({ userId }),
-    acknowledgedAggregateIndex,
-  });
-  const materializationHead = async () => {
-    const result = await actor.getRepoTableRows({
-      tableName: 'materializationHead',
-    });
-    return Schema.decodeUnknownSync(
-      Schema.Struct({ rows: Schema.Array(Schema.Unknown) }),
-    )(await Effect.runPromise(readRpcEnvelope(result))).rows;
-  };
-
-  for (let index = 1; index <= 2; index++) {
-    expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
-      'Success',
-    );
-    await expect
-      .poll(subscribers, { timeout: 8000 })
-      .toEqual([subscriber(userId, index)]);
-  }
-  const otherId = 'another-member-activation';
-  expect(
-    (
-      await Effect.runPromise(
-        instance.getAggregateApi(teamV2, otherId).addTeamMember({ userId }),
-      )
-    )._tag,
-  ).toBe('Success');
-  const other = await Effect.runPromise(
-    getAggregateVersionChain({ key: { ...key, aggregateId: otherId } }),
-  );
-  await expect
-    .poll(
-      () =>
-        other.getRepoTableRows({
-          tableName: 'actorVersionRepoFanoutSubscribers',
-        }),
-      { timeout: 8000 },
-    )
-    .toMatchObject({
-      result: { _tag: 'Success', success: { rows: [subscriber(userId, 1)] } },
-    });
-  expect(
-    (
-      await Effect.runPromise(
-        instance.getAggregateApi(teamV1, otherId).addTeamMember({ userId }),
-      )
-    )._tag,
-  ).toBe('Success');
-  const otherV1 = await Effect.runPromise(
-    getAggregateVersionChain({
-      key: { ...key, aggregateId: otherId, aggregateVersion: teamV1.version },
-    }),
-  );
-  for (const release of [otherV1, other]) {
-    await expect
-      .poll(
-        () =>
-          release.getRepoTableRows({
-            tableName: 'actorVersionRepoFanoutSubscribers',
-          }),
-        { timeout: 8000 },
-      )
-      .toMatchObject({
-        result: { _tag: 'Success', success: { rows: [subscriber(userId, 2)] } },
-      });
-  }
-  expect(
-    (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
-      ._tag,
-  ).toBe('Success');
-  await expect
-    .poll(subscribers, { timeout: 8000 })
-    .toEqual(
-      expect.arrayContaining([
-        subscriber(userId, 3),
-        subscriber('user_alice', 3),
-      ]),
-    );
-
-  const access = await memberApi.authenticate({
-    aggregateId,
-    credentials: credentials(bob),
-  });
-  const session = await access.openSession(sessionRequest);
-  expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
-    'Success',
-  );
-  for (const [connectionId, open] of [
-    ['first', true],
-    ['last', true],
-    ['first', false],
-    ['last', false],
-  ] as const) {
-    expect((await actor.setSessionDemand(connectionId, open)).result._tag).toBe(
-      'Success',
-    );
-  }
-  expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
-    'Success',
-  );
-  await expect
-    .poll(subscribers, { timeout: 8000 })
-    .toEqual(
-      expect.arrayContaining([
-        subscriber(userId, 4),
-        subscriber('user_alice', 4),
-      ]),
-    );
-  expect((await actor.setSessionDemand('reopened', true)).result._tag).toBe(
-    'Success',
-  );
-  await evictDurableObject(actor);
-  expect(
-    (await Effect.runPromise(team.removeTeamMember({ userId })))._tag,
-  ).toBe('Success');
-  await expect
-    .poll(subscribers, { timeout: 8000 })
-    .toEqual(
-      expect.arrayContaining([
-        subscriber(userId, 5),
-        subscriber('user_alice', 5),
-      ]),
-    );
-  for (const { result } of [
-    await session.getSnapshot(snapshotRequest),
-    await session.createWebSocketTicket(ticketRequest),
-  ]) {
-    expect(result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'session-access-revoked' },
-    });
-    expect(result).not.toHaveProperty('success');
-  }
-
-  expect((await actor.setSessionDemand('reopened', false)).result._tag).toBe(
-    'Success',
-  );
-  await expect
-    .poll(subscribers, { timeout: 8000 })
-    .toEqual([subscriber('user_alice', 5)]);
-  const retained = await materializationHead();
-  expect(retained).toMatchObject([{ aggregateIndex: 5 }]);
-  await evictDurableObject(actor);
-  expect(
-    (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
-      ._tag,
-  ).toBe('Success');
-  await expect
-    .poll(subscribers, { timeout: 8000 })
-    .toEqual([subscriber('user_alice', 6)]);
-  expect(await materializationHead()).toEqual(retained);
-
-  expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
-    'Success',
-  );
-  await expect
-    .poll(subscribers, { timeout: 8000 })
-    .toEqual(
-      expect.arrayContaining([
-        subscriber(userId, 7),
-        subscriber('user_alice', 7),
-      ]),
-    );
-  expect(await materializationHead()).toMatchObject([{ aggregateIndex: 7 }]);
-  expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
-    'Success',
-  );
-}, 40000);
 
 it('rejects a stale grant and a forged sender before admitting the verified member', async () => {
   const aggregateId = 'actor-team';

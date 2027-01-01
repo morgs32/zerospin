@@ -1,3 +1,4 @@
+import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
@@ -8,6 +9,7 @@ import {
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { ServiceActorVersionRepo } from '@zerospin/system-worker/ServiceActorVersionRepo/ServiceActorVersionRepo';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
+import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -19,9 +21,12 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { beforeEach, expect, vi } from 'vitest';
 
+// oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the normal native Service Session admission.
+import { ServiceApi } from '../../../../packages/system-worker/src/ServiceApi/ServiceApi.ts';
 import { testIn } from '../../../../packages/system-worker/tests/workerdProject.ts';
 
 import { cartObserverV1 } from './cartObserverV1.ts';
+import { catalogMemberV1 } from './catalogMemberV1.ts';
 import { catalogObserverV1 } from './catalogObserverV1.ts';
 import { marketplaceV1 } from './marketplaceV1.ts';
 import { system } from './system.ts';
@@ -253,7 +258,7 @@ testIn('shopping-owner-wide-activation-service')(
     const transitionCalls: [boolean, number][] = [];
     const releaseWestGrant = Promise.withResolvers<void>();
     const releaseWestWithdrawal = Promise.withResolvers<void>();
-    let eastWithdrawalApplied = false;
+    const appliedWithdrawals = new Set<number>();
     const setDemand = ServiceActorVersionRepo.prototype.setMembershipDemand;
     using _demand = vi
       .spyOn(ServiceActorVersionRepo.prototype, 'setMembershipDemand')
@@ -271,8 +276,8 @@ testIn('shopping-owner-wide-activation-service')(
           }
           if (through === 3) await releaseWestWithdrawal.promise;
           const reply = await setDemand.call(this, wanted, through);
-          if (through === 4 && !wanted && reply.result._tag === 'Success') {
-            eastWithdrawalApplied = true;
+          if (!wanted && reply.result._tag === 'Success') {
+            appliedWithdrawals.add(through);
           }
           return reply;
         },
@@ -345,6 +350,38 @@ testIn('shopping-owner-wide-activation-service')(
       .poll(subscribers, { timeout: 8000 })
       .toEqual([subscriber('east', 3)]);
 
+    const sessionName = 'catalogMember';
+    const { authentication, claimsSchema, exposedModels, contracts } =
+      catalogMemberV1;
+    const address = {
+      actorName: catalogMemberV1.name,
+      actorVersion: catalogMemberV1.version,
+    };
+    const access = await new ServiceApi({
+      systemName: system.name,
+      ...owner,
+    }).admit({ ...address, credentials: { region: 'east' } });
+    const session = await access.authorize({
+      sessionName,
+      serviceSessionLock: makeServiceSessionLock({
+        kind: 'service',
+        ...owner,
+        ...address,
+        sessionName,
+        identity: authentication.identity,
+        claimsSchema,
+        models: exposedModels,
+        modelNames: Object.keys(exposedModels),
+        contracts,
+      }),
+    });
+    const snapshotRequest: Parameters<typeof session.getSnapshot>[0] = {
+      args: [{ nodeId: null }],
+      traceContext: null,
+    };
+    expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
+      'Success',
+    );
     expect(
       (await east.setSessionDemand('catalog-connection', true)).result._tag,
     ).toBe('Success');
@@ -368,8 +405,21 @@ testIn('shopping-owner-wide-activation-service')(
       ).result,
     ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
     await expect
-      .poll(() => eastWithdrawalApplied, { timeout: 8000 })
+      .poll(() => appliedWithdrawals.has(4), { timeout: 8000 })
       .toBe(true);
+    for (const { result } of [
+      await session.getSnapshot(snapshotRequest),
+      await session.createWebSocketTicket({
+        args: [{ serviceVersion: owner.serviceVersion }],
+        traceContext: null,
+      }),
+    ]) {
+      expect(result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'session-access-revoked' },
+      });
+      expect(result).not.toHaveProperty('success');
+    }
     await evictDurableObject(east);
     expect(
       (
@@ -402,6 +452,102 @@ testIn('shopping-owner-wide-activation-service')(
     ).toMatchObject({
       result: { _tag: 'Success', success: { rows: [{ serviceIndex: 5 }] } },
     });
+
+    const localChain = Effect.runSync(
+      ServiceVersionChain.getRepo({ key: owner }),
+    );
+    expect(
+      await localChain.withdrawActorSubscription({
+        actorName: '',
+        actorVersion: address.actorVersion,
+        identity: { userId, region: 'east' },
+      }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Failure',
+        failure: { code: 'actor-subscription-withdrawal-invalid' },
+      },
+    });
+    await expect
+      .poll(() => chain.getRepoTableRows({ tableName }), { timeout: 8000 })
+      .toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: {
+            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 5 }],
+          },
+        },
+      });
+    await runInDurableObject(localChain, (_instance, { storage }) => {
+      const setAlarm = storage.setAlarm.bind(storage);
+      vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
+        setAlarm(Date.now() + 60_000),
+      );
+    });
+    try {
+      // The new feed starts at the retained position even though position 6
+      // has already been evaluated and published.
+      for (const active of [true, false, false]) {
+        const outcome = await source.executeDirectCommand({
+          command: {
+            serviceName: owner.serviceName,
+            serviceVersion: owner.serviceVersion,
+            origin: 'direct',
+            commandName: 'setCatalogMembership',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              resourceId: 'cme_east',
+              userId,
+              region: 'east',
+              active,
+            }),
+          },
+        });
+        expect(outcome.result).toMatchObject({
+          _tag: 'Success',
+          success: { _tag: 'Success' },
+        });
+        if (active) {
+          await expect
+            .poll(subscribers, { timeout: 8000 })
+            .toEqual([subscriber('east', 5)]);
+          await runDurableObjectAlarm(localChain);
+          await expect
+            .poll(subscribers, { timeout: 8000 })
+            .toEqual([subscriber('east', 6)]);
+          expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
+            'Success',
+          );
+        }
+      }
+      await expect
+        .poll(() => appliedWithdrawals.has(7), { timeout: 8000 })
+        .toBe(true);
+      const rows = await Promise.all(
+        [7, 8].map(serviceIndex =>
+          vi.waitUntil(async () => {
+            const response = await chain.getEvaluatedCommand({ serviceIndex });
+            return Effect.runPromise(readRpcEnvelope(response));
+          }, 8000),
+        ),
+      );
+      const page = { rows: rows.filter(row => row !== null), lastIndex: 8 };
+      expect(page.rows.map(row => row.serviceIndex)).toEqual([7, 8]);
+      using receiver = await east.actorVersionRepoFanoutSubscriber(owner);
+      expect(await receiver.receive(page)).toMatchObject({
+        result: { _tag: 'Failure', failure: { code: 'actor-demand-inactive' } },
+      });
+      await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
+      expect(
+        await east.getRepoTableRows({ tableName: 'materializationHead' }),
+      ).toMatchObject({
+        result: { _tag: 'Success', success: { rows: [{ serviceIndex: 7 }] } },
+      });
+    } finally {
+      await runInDurableObject(localChain, (_instance, { storage }) => {
+        vi.mocked(storage.setAlarm).mockRestore();
+      });
+    }
   },
   40000,
 );

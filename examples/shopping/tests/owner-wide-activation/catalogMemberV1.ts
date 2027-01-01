@@ -1,4 +1,4 @@
-import { makeZerospinError } from '@zerospin/error';
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import * as sdk from '@zerospin/sdk';
 import { defineServiceActor, makeActor } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
@@ -31,9 +31,27 @@ export const catalogMemberV1 = makeActor({
   membership: 'catalogMembership',
   authentication: {
     identity,
-    credentialsSchema: Schema.Struct({ token: Schema.String }),
-    authenticate: () => makeZerospinError('fixture-authentication-disabled'),
+    credentialsSchema: Schema.Struct({
+      region: Schema.Literals(['east', 'west']),
+    }),
+    authenticate: ({ credentials }) =>
+      Effect.succeed({
+        identity: { userId: 'same-account', region: credentials.region },
+        claims: {},
+      }),
   },
+  authorize: ({ db, identity }) =>
+    Effect.gen(function* () {
+      const membership = yield* db.findFirst(catalogMembershipV1, {
+        where: {
+          userId: { eq: identity.userId },
+          region: { eq: identity.region },
+        },
+      });
+      if (!membership) {
+        return yield* new ActorAccessDenied();
+      }
+    }),
   exposedModels: models,
   session: {},
   selections: { catalogMembership: db.findMany(catalogMembershipV1) },
