@@ -1761,10 +1761,68 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
         ]),
       );
       expect(await instanceGrant(predecessorGrantKey)).toBe('ready');
-      const beforeRequiredReplay = (
+      const beforeAlarmReplay = (
         await beaconRepo.materializationFaultState()
       ).refused.filter(index => index === 2).length;
       const beforeCatchup = beaconCatchups.length;
+      // Replay may advance the ready V1 while V2 still owes its fixed bound.
+      const replayAt = Date.now() + 1_001;
+      const replayClock = vi.spyOn(Date, 'now').mockReturnValue(replayAt);
+      try {
+        expect(await runDurableObjectAlarm(chain)).toBe(true);
+        await expect
+          .poll(
+            async () =>
+              (await beaconRepo.materializationFaultState()).refused.filter(
+                index => index === 2,
+              ).length,
+          )
+          .toBeGreaterThan(beforeAlarmReplay);
+      } finally {
+        replayClock.mockRestore();
+      }
+      const [, , laterAssignment] = await rows(chain, 'selectionAssignments');
+      assert(laterAssignment);
+      const predecessor = await Effect.runPromise(
+        getAggregateVersionRepo({ key: { ...beaconKey, ...organization } }),
+      );
+      await expect
+        .poll(
+          async () =>
+            (await predecessor.readEvaluatedCommand({ aggregateIndex: 3 }))
+              .result,
+        )
+        .toMatchObject({
+          _tag: 'Success',
+          success: { id: laterAssignment.id, outcome: { _tag: 'Success' } },
+        });
+      const laterPredecessorRead = (
+        await api.executeAggregateQuery({
+          args: [{ ...beaconPredecessor, ...read.request }],
+          traceContext: null,
+        })
+      ).result;
+      assert(laterPredecessorRead._tag === 'Success');
+      const laterPredecessorRows = read.mapRows(
+        laterPredecessorRead.success.rows,
+      );
+      expect(laterPredecessorRows).toMatchObject([
+        { id: 'pro_alice-replacement', username: 'Alice' },
+        { id: 'pro_alice-while-recovering', username: 'Alice' },
+        { id: 'pro_bob-replacement', username: 'Bob' },
+        { id: 'pro_bob-while-recovering', username: 'Bob' },
+      ]);
+      const requiredProfiles = ['pro_alice-replacement', 'pro_bob-replacement'];
+      expect(
+        laterPredecessorRows.filter(row => requiredProfiles.includes(row.id)),
+      ).toEqual(
+        read
+          .mapRows(predecessorRead.success.rows)
+          .filter(row => requiredProfiles.includes(row.id)),
+      );
+      const beforeRequiredReplay = (
+        await beaconRepo.materializationFaultState()
+      ).refused.filter(index => index === 2).length;
       expect(
         (
           await api.executeAggregateQuery({
@@ -1826,15 +1884,12 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       ];
       expect(read.mapRows(v2.result.success.rows)).toMatchObject(required);
       expect(read.mapRows(v1.result.success.rows)).toEqual(
-        read.mapRows(predecessorRead.success.rows),
+        laterPredecessorRows,
       );
       expect(await instanceGrant(predecessorGrantKey)).toBe('ready');
       expect(await instanceGrant()).toBe('ready');
       const evaluated = await Effect.runPromise(
         getAggregateVersionRepo({ key: beaconKey }),
-      );
-      const predecessor = await Effect.runPromise(
-        getAggregateVersionRepo({ key: { ...beaconKey, ...organization } }),
       );
       for (const repo of [evaluated, predecessor]) {
         expect(
@@ -1914,7 +1969,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
       // The deliberate replay refusal can leave a one-second cooldown
       // after index 4 finalizes. Run AggregateChain's real recovery alarm
       // past that deadline before testing ordinary reads.
-      const deliveryTime = Date.now();
+      const deliveryTime = Math.max(Date.now(), replayAt);
       const deliveryClock = vi
         .spyOn(Date, 'now')
         .mockReturnValue(deliveryTime + 1_001);
