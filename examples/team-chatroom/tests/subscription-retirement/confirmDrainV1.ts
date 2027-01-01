@@ -1,4 +1,4 @@
-import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
+import { makeExternalContract } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 
 import { confirmDrainDefinitionV1 } from './confirmDrainDefinitionV1.ts';

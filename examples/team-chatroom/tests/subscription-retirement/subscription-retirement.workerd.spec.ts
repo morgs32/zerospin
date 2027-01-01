@@ -444,17 +444,20 @@ it('settles an admitted Aggregate external continuation while its release is fen
       _tag: 'Failure',
       failure: { code: 'owner-release-retired' },
     });
-    // Retirement can admit the subscription end while the original work drains.
-    expect(
-      (
-        await chain.getAggregateCommand({
-          aggregateIndex: parentAggregateIndex + 1,
-        })
-      ).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { commandName: 'endSubscription' },
-    });
+    // The publisher can admit the subscription end while the original work drains.
+    await expect
+      .poll(
+        async () =>
+          (
+            await chain.getAggregateCommand({
+              aggregateIndex: parentAggregateIndex + 1,
+            })
+          ).result,
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: { commandName: 'endSubscription' },
+      });
     // The assignment exists, but only the matching parent can authorize it.
     const mismatched = await chain.admitExternalContinuation({
       ...submission,
@@ -714,8 +717,9 @@ function mixedDependencyCandidates() {
   const moduleUsersV2 = { release: usersV2, buildSha256: 'e'.repeat(64) };
   const mixedModules = [...modules, moduleV3, moduleUsersV2];
   const subscription = org!.releases[1]!.subscriptions!.memberProfilePublisher!;
+  const { branchFrom: _branchFrom, ...predecessor } = org!.releases[2]!;
   const subscribedAggregate = {
-    ...org!.releases[1]!,
+    ...predecessor,
     version: 3,
     rebuildFrom: 2,
     apiMethods: ['profiles'],
