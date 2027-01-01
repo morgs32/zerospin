@@ -1,6 +1,8 @@
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { glob } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
@@ -9,10 +11,11 @@ import * as NodePath from '@effect/platform-node-shared/NodePath';
 import * as NodeTerminal from '@effect/platform-node-shared/NodeTerminal';
 import { it } from '@effect/vitest';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getOwnerReleaseWorkerName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import type { IAnyError } from '@zerospin/error';
-import { Deferred, Effect, FileSystem, Layer } from 'effect';
+import { Deferred, Effect, FileSystem, Layer, Schema } from 'effect';
 import { expect } from 'vitest';
 
 import type * as ProjectLoader from '../dist/deploy/loadZerospinConfigFn.js';
@@ -39,6 +42,7 @@ const prepareProject = Effect.gen(function* () {
     `
       import { defineService } from '@zerospin/core/service/defineService';
       import { makeService } from '@zerospin/core/service/make/makeService';
+      console.debug('restart-original-reservations-source');
       export const reservations = makeService({
         definition: defineService({ name: 'reservations' }),
         version: 1, models: {}, contracts: {},
@@ -84,44 +88,167 @@ const prepareProject = Effect.gen(function* () {
   };
 });
 
+const open = (activeProject: Effect.Success<typeof prepareProject>) =>
+  Effect.gen(function* () {
+    const stopped = yield* Deferred.make<void, IAnyError>();
+    const workspace = yield* openDevelopmentWorkspace(
+      activeProject,
+      { clean: false },
+      stopped,
+    );
+    workspace.environment.WRANGLER_LOG = 'error';
+    const url = yield* openDevelopmentWorker(activeProject, workspace, stopped);
+    const api = yield* getApi<ISystemGatewayRpc>(url)(gateway =>
+      gateway.getSystemApi({ zerospinSecretKey: 'sk_dev' }),
+    );
+    return {
+      api,
+      url,
+      persistPath: workspace.persistPath,
+      configPaths: workspace.configPaths,
+    };
+  });
+const start = (activeProject: Effect.Success<typeof prepareProject>) =>
+  Effect.gen(function* () {
+    const { api, url, persistPath, configPaths } = yield* open(activeProject);
+    yield* initializeDevelopmentSystem(url);
+    const { acceptedOwnerReleases } = yield* api.preflightDeployment({
+      systemSpec: activeProject.systemSpec,
+    });
+    const registrations = yield* api.getRepoRegistrations({
+      repoType: 'ServiceVersionRepo',
+    });
+    const fs = yield* FileSystem.FileSystem;
+    const ownerName = getOwnerReleaseWorkerName(
+      basename(configPaths[0]!, '.json'),
+      {
+        serviceName: 'reservations',
+        serviceVersion: 1,
+      },
+    );
+    const ownerConfig = yield* fs.readFileString(
+      join(dirname(configPaths[0]!), ownerName + '.json'),
+    );
+    const { main } = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.Struct({ main: Schema.String })),
+    )(ownerConfig);
+    const bundle = yield* fs.readFile(main);
+    return {
+      acceptedOwnerReleases,
+      registrations,
+      persistPath,
+      v1Main: main,
+      v1BundleHash: createHash('sha256').update(bundle).digest('hex'),
+      v1BundleHasOriginalSource: Buffer.from(bundle).includes(
+        'restart-original-reservations-source',
+      ),
+    };
+  }).pipe(Effect.scoped);
+
+const platform = Layer.mergeAll(
+  NodeFileSystem.layer,
+  NodePath.layer,
+  NodeTerminal.layer,
+);
+
 it.live(
-  'restarts with the accepted Service Worker pin and checks its retained storage',
+  'retains the accepted Service Worker pin when adding a release and restarting',
   () =>
     Effect.gen(function* () {
       const project = yield* prepareProject;
-      const open = Effect.gen(function* () {
-        const stopped = yield* Deferred.make<void, IAnyError>();
-        const workspace = yield* openDevelopmentWorkspace(
-          project,
-          { clean: false },
-          stopped,
-        );
-        workspace.environment.WRANGLER_LOG = 'error';
-        const url = yield* openDevelopmentWorker(project, workspace, stopped);
-        const api = yield* getApi<ISystemGatewayRpc>(url)(gateway =>
-          gateway.getSystemApi({ zerospinSecretKey: 'sk_dev' }),
-        );
-        return { api, url, persistPath: workspace.persistPath };
-      });
-      const start = Effect.gen(function* () {
-        const { api, url, persistPath } = yield* open;
-        yield* initializeDevelopmentSystem(url);
-        const { acceptedOwnerReleases } = yield* api.preflightDeployment({
-          systemSpec: project.systemSpec,
-        });
-        const registrations = yield* api.getRepoRegistrations({
-          repoType: 'ServiceVersionRepo',
-        });
-        return { acceptedOwnerReleases, registrations, persistPath };
-      }).pipe(Effect.scoped);
       // Close the Workers before each restart to force a cold catalog read.
-      const first = yield* start;
+      const first = yield* start(project);
       expect(first.acceptedOwnerReleases).toHaveLength(1);
       expect(first.registrations).toHaveLength(1);
-      expect(yield* start).toEqual(first);
 
-      // Only the bound Service Worker can inspect this database. Pin discovery
-      // still succeeds, then acceptance must stop without changing storage.
+      expect(first.v1BundleHasOriginalSource).toBe(true);
+      const fs = yield* FileSystem.FileSystem;
+      const v1Path = join(project.cwd, 'reservations.ts');
+      const v1Source = yield* fs.readFileString(v1Path);
+      yield* fs.writeFileString(
+        v1Path,
+        v1Source.replace(
+          'restart-original-reservations-source',
+          'restart-edited-reservations-source',
+        ),
+      );
+      yield* fs.writeFileString(
+        join(project.cwd, 'reservationsV2.ts'),
+        `
+          import { upgradeService } from '@zerospin/core/service/make/makeService';
+          import { reservations } from './reservations';
+          export const reservationsV2 = upgradeService({
+            branchFrom: reservations, version: 2,
+          });
+        `,
+      );
+      yield* fs.writeFileString(
+        join(project.cwd, 'system.ts'),
+        `
+          import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+          import { reservations } from './reservations';
+          import { reservationsV2 } from './reservationsV2';
+          export const system = makeSystem({
+            name: 'restart', aggregates: {},
+            services: { reservations: { releases: { 1: reservations, 2: reservationsV2 } } },
+          });
+        `,
+      );
+      const { config, ownerReleases } = yield* loadZerospinProject({
+        cwd: project.cwd,
+        resolveReleaseSources: true,
+      });
+      const expanded = {
+        ...project,
+        config,
+        ownerReleases,
+        systemSpec: makeSystemSpec({ system: config.system }),
+      };
+      const { v1Main, ...added } = yield* start(expanded);
+      const [v1] = first.acceptedOwnerReleases;
+      const v2 = added.acceptedOwnerReleases.find(
+        pin =>
+          'serviceVersion' in pin.release && pin.release.serviceVersion === 2,
+      );
+      expect(added.persistPath).toBe(first.persistPath);
+      expect(added.acceptedOwnerReleases).toHaveLength(2);
+      expect(added.acceptedOwnerReleases).toContainEqual(v1);
+      expect(added.v1BundleHasOriginalSource).toBe(true);
+      expect(added.v1BundleHash).toBe(first.v1BundleHash);
+      expect(v2).toMatchObject({
+        release: { serviceName: 'reservations', serviceVersion: 2 },
+        systemId: v1!.systemId,
+        specHash: expanded.systemSpec.hash,
+      });
+      expect(v2!.versionId).not.toBe(v1!.versionId);
+      expect(added.registrations).toHaveLength(2);
+      expect(added.registrations).toContainEqual(first.registrations[0]);
+      const restarted = yield* start(expanded);
+      expect(restarted).toMatchObject(added);
+
+      const hiddenMain = v1Main + '.missing';
+      yield* fs.rename(v1Main, hiddenMain);
+      try {
+        expect(
+          yield* Effect.result(open(expanded).pipe(Effect.scoped)),
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'zerospin-dev-owner-bundle-unavailable' },
+        });
+      } finally {
+        yield* fs.rename(hiddenMain, v1Main);
+      }
+      expect(yield* start(expanded)).toMatchObject(added);
+    }).pipe(Effect.scoped, Effect.provide(platform)),
+  120_000,
+);
+
+it.live(
+  'rejects an incompatible retained Service Version Repo without changing its storage',
+  () =>
+    Effect.gen(function* () {
+      const project = yield* prepareProject;
+      const first = yield* start(project);
       const files = yield* Effect.promise(() =>
         Array.fromAsync(
           glob('v3/do/*-ServiceVersionRepo/*.sqlite', {
@@ -131,6 +258,9 @@ it.live(
       );
       const retained = files.filter(file => !file.endsWith('/metadata.sqlite'));
       expect(retained).toHaveLength(1);
+
+      // Only the bound Service Worker can inspect this database. Pin discovery
+      // still succeeds, then acceptance must stop without changing storage.
       const path = join(first.persistPath, retained[0]!);
       {
         using db = new DatabaseSync(path);
@@ -149,7 +279,7 @@ it.live(
       };
       const before = storage();
       yield* Effect.gen(function* () {
-        const { api } = yield* open;
+        const { api } = yield* open(project);
         const refusal = {
           _tag: 'Failure',
           failure: {
@@ -169,15 +299,6 @@ it.live(
         );
       }).pipe(Effect.scoped);
       expect(storage()).toEqual(before);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeFileSystem.layer,
-          NodePath.layer,
-          NodeTerminal.layer,
-        ),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(platform)),
   120_000,
 );

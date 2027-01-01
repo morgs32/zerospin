@@ -15,8 +15,14 @@ import * as Schema from 'effect/Schema';
 
 import type { loadDevelopmentProject } from './loadDevelopmentProject.js';
 
+interface IDevelopmentOwnerBundle {
+  directory: string;
+  retained: boolean;
+}
+
 export interface IDevelopmentWorkerWorkspace {
   configPaths: string[];
+  ownerBundles?: ReadonlyMap<string, IDevelopmentOwnerBundle>;
   persistPath: string;
   environment: NodeJS.ProcessEnv;
 }
@@ -33,12 +39,14 @@ const readReadyMessage = Schema.decodeUnknownOption(
 
 async function buildDevelopmentWorker({
   configPath,
+  ownerBundle,
   cwd,
   environment,
   signal,
   wranglerBinPath,
 }: {
   configPath: string;
+  ownerBundle: IDevelopmentOwnerBundle | undefined;
   cwd: string;
   environment: NodeJS.ProcessEnv;
   signal: AbortSignal;
@@ -53,24 +61,46 @@ async function buildDevelopmentWorker({
   ) {
     throw new Error('Generated Wrangler configuration has no entrypoint.');
   }
-  const outDir = await fs.mkdtemp(
-    path.join(path.dirname(configPath), 'bundle-'),
-  );
-  await run(
-    process.execPath,
-    [
-      wranglerBinPath,
-      'deploy',
-      '--dry-run',
-      '--config',
-      configPath,
-      '--outdir',
-      outDir,
-    ],
-    { cwd, env: environment, signal, maxBuffer: 8 * 1024 * 1024 },
-  );
-  const main = path.join(outDir, path.parse(config.main).name + '.js');
-  await fs.access(main);
+  const filename = path.parse(config.main).name + '.js';
+  let outDir = ownerBundle?.directory;
+  if (!ownerBundle?.retained) {
+    const parent = path.dirname(outDir ?? configPath);
+    if (ownerBundle) await fs.mkdir(parent, { recursive: true, mode: 0o700 });
+    const staged = await fs.mkdtemp(path.join(parent, 'bundle-'));
+    try {
+      await run(
+        process.execPath,
+        [
+          wranglerBinPath,
+          'deploy',
+          '--dry-run',
+          '--config',
+          configPath,
+          '--outdir',
+          staged,
+        ],
+        { cwd, env: environment, signal, maxBuffer: 8 * 1024 * 1024 },
+      );
+      await fs.access(path.join(staged, filename));
+      // The catalog can accept the pin as soon as Workerd starts. Publish all
+      // its executable modules together before exposing that executable.
+      if (ownerBundle) {
+        signal.throwIfAborted();
+        await fs.rename(staged, ownerBundle.directory);
+        if (signal.aborted) {
+          await fs.rm(ownerBundle.directory, { recursive: true, force: true });
+          signal.throwIfAborted();
+        }
+      }
+      outDir = ownerBundle?.directory ?? staged;
+    } finally {
+      if (staged !== outDir) {
+        await fs.rm(staged, { recursive: true, force: true });
+      }
+    }
+  }
+  if (!outDir) throw new Error('Missing local Worker bundle directory.');
+  const main = path.join(outDir, filename);
   await fs.writeFile(
     configPath,
     JSON.stringify({
@@ -94,7 +124,7 @@ export const openDevelopmentWorker = Effect.fn('openDevelopmentWorker')(
     mode: 'serving' | 'bootstrap' = 'serving',
   ) {
     const { cwd, port, wranglerBinPath } = project;
-    const { configPaths, environment, persistPath } = workspace;
+    const { configPaths, ownerBundles, environment, persistPath } = workspace;
     yield* Effect.forEach(
       configPaths,
       configPath =>
@@ -102,6 +132,7 @@ export const openDevelopmentWorker = Effect.fn('openDevelopmentWorker')(
           try: signal =>
             buildDevelopmentWorker({
               configPath,
+              ownerBundle: ownerBundles?.get(configPath),
               cwd,
               environment,
               signal,
@@ -115,6 +146,20 @@ export const openDevelopmentWorker = Effect.fn('openDevelopmentWorker')(
             }),
         }),
       { concurrency: 2, discard: true },
+    ).pipe(
+      Effect.onError(() => {
+        if (!ownerBundles) return Effect.void;
+        // No serving Workerd has opened yet, so none of these new pins can be accepted.
+        return Effect.promise(() =>
+          Promise.all(
+            [...ownerBundles.values()]
+              .filter(bundle => !bundle.retained)
+              .map(bundle =>
+                fs.rm(bundle.directory, { recursive: true, force: true }),
+              ),
+          ),
+        ).pipe(Effect.ignoreCause);
+      }),
     );
 
     const failure = (cause: unknown) =>

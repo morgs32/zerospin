@@ -129,16 +129,20 @@ pnpm nx run shopping:zerospin:dev
 pnpm nx run shopping:dev
 ```
 
-`zerospin dev` builds `SystemWorker`, the registered Aggregate and Service
-release Workers from the checkout and runs them in one
-local Workerd session. `SystemWorker` owns the gateway, catalog, and root
-Chains. The release Workers host their own Repos and Actor projections.
+`zerospin dev` builds `SystemWorker` and Workers for any new Aggregate or
+Service release from the checkout. It runs them with the retained release
+Workers in one local Workerd session. `SystemWorker` owns the gateway,
+catalog, and root Chains. The release Workers host their own Repos and Actor projections.
 `zerospin deploy`
 publishes versions and promotes traffic in Cloudflare.
 
-On restart, the CLI checks a copy of the SystemRepo catalog to recover the
-accepted release Worker versions. Once those Workers are bound, SystemRepo
-checks the registered Repos in the selected history before accepting the
+Before starting Workerd, the CLI saves each new owner release Worker bundle
+with the local history. On restart, the CLI reads a copy of the SystemRepo
+catalog and reuses the saved bundle for each accepted release pin. Adding a
+release builds its own bundle and leaves the accepted executables in place.
+If an accepted pin has no saved bundle, startup stops. Restore the bundle or
+use a separate `--state-dir` to preserve that history. Once the release Workers
+are bound, SystemRepo checks the registered Repos before accepting the
 SystemSpec. Incompatible storage stops startup.
 
 State defaults to `.wrangler/zerospin/dev-worker/<encoded-System-name>`. An empty
