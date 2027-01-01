@@ -101,64 +101,99 @@ const openTeam = Effect.gen(function* () {
 
 describe('Invitation selection during replay', () => {
   it.effect(
-    'refuses fresh deliveries to a release that only inherits the import for replay',
+    'refuses an undeclared Actor and reuses the original start for an exact inherited subscription',
     () =>
       Effect.gen(function* () {
-        const spec = makeSystemSpec({
+        const registered = makeSystemSpec({
           system: makeSystem({
             ...system,
             services: { users: { releases: { 1: usersV1, 2: usersV2 } } },
           }),
         });
         const db = yield* openHarnessDb(serviceChainDbConfig);
-        const systemId = 'chatroom';
+        const { commands, selectionAssignments } = serviceChainDbConfig.schema;
+        const { systemId, aggregateName, aggregateVersion, aggregateId } =
+          invitations;
         const source = {
           systemId,
-          aggregateName: 'team',
-          aggregateVersion: 2,
-          aggregateId: 'red',
+          aggregateName,
+          aggregateVersion,
+          aggregateId,
         };
+        const props = {
+          db,
+          key: { systemId, serviceName: 'users' },
+          registered,
+          commitWithRecovery: identity,
+        };
+        const input = {
+          _tag: 'Initial',
+          sourceIndex: 0,
+          changes: { upserted: [], deleted: [] },
+        } as const;
+        const inherited = { ...invitations, serviceVersion: 2 };
         const refusal = yield* Effect.exit(
           admitAggregateSelection({
-            db,
-            key: { systemId, serviceName: 'users' },
-            registered: spec,
-            commitWithRecovery: identity,
+            ...props,
             delivery: {
               source,
-              binding: {
-                ...source,
-                actorName: 'invitationPublisher',
-                actorVersion: 1,
-                namespace: 'invitationPublisher',
-                serviceName: 'users',
-                serviceVersion: 2,
-              },
-              input: {
-                _tag: 'Initial',
-                sourceIndex: 0,
-                changes: { upserted: [], deleted: [] },
-              },
+              binding: { ...inherited, actorVersion: 7 },
+              input,
             },
-          }).pipe(
-            Effect.provideService(ServiceVersionChains, {
-              getRepo: () => Effect.die('Unexpected history read'),
-            }),
-          ),
+          }),
         );
         expect(Exit.findErrorOption(refusal)).toMatchObject({
           value: { code: 'selection-binding-mismatch' },
         });
-        expect(
-          db.select().from(serviceChainDbConfig.schema.commands).all(),
-        ).toEqual([]);
-        expect(
-          db
-            .select()
-            .from(serviceChainDbConfig.schema.selectionAssignments)
-            .all(),
-        ).toEqual([]);
-      }),
+        expect(db.select().from(commands).all()).toEqual([]);
+        expect(db.select().from(selectionAssignments).all()).toEqual([]);
+
+        const original = yield* admitAggregateSelection({
+          ...props,
+          delivery: { source, binding: invitations, input },
+        });
+        const [retry, conflict] = yield* Effect.all(
+          [
+            admitAggregateSelection({
+              ...props,
+              delivery: { source, binding: inherited, input },
+            }),
+            Effect.exit(
+              admitAggregateSelection({
+                ...props,
+                delivery: {
+                  source,
+                  binding: inherited,
+                  input: { ...input, sourceIndex: 1 },
+                },
+              }),
+            ),
+          ],
+          { concurrency: 2 },
+        );
+        expect(retry).toEqual({ ...original, binding: inherited });
+        expect(original).toMatchObject({
+          binding: invitations,
+          sourceIndex: 0,
+          destinationIndex: 1,
+        });
+        expect(Exit.findErrorOption(conflict)).toMatchObject({
+          value: { code: 'selection-initial-conflict' },
+        });
+        expect(db.select().from(commands).all()).toHaveLength(1);
+        expect(db.select().from(selectionAssignments).all()).toMatchObject([
+          {
+            ...invitations,
+            id: original.id,
+            sourceIndex: 0,
+            destinationIndex: 1,
+          },
+        ]);
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: () => Effect.die('Unexpected history read'),
+        }),
+      ),
   );
   it.effect('captures the inherited branch rows in the pending baseline', () =>
     Effect.gen(function* () {
