@@ -3,6 +3,14 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      PINNED_PROVIDER: R2Bucket;
+    }
+  }
+}
+
 type IExternalProbePayload = {
   reservationId: `rsv_${string}`;
   mode: 'success' | 'failure' | 'invalid-response' | 'held';

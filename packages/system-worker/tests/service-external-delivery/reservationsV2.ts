@@ -2,11 +2,11 @@ import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 import { upgradeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 
+import { externalProbeLayer } from '../../../../tests/support/controlledExternalProbe.ts';
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
 import { operatorV2 } from '../declarations/serviceActors/operatorV2.ts';
 
 import { dispatchReservationProbeV2 } from './dispatchReservationProbeV2.ts';
-import { externalProbeLayer } from './externalProbeControls.ts';
 import { failingProbeExtensionV2, failingProbeV2 } from './failingProbeV2.ts';
 import { probeActivityV1 } from './probeActivityV1.ts';
 import { probeReservationWorkDefinitionV2 } from './probeReservationWorkDefinitionV2.ts';
@@ -45,7 +45,6 @@ export const reservationsV2 = upgradeService({
       },
     ),
   },
-  api: reservationsV1.api,
   actors: {
     operator: operatorV2,
   },

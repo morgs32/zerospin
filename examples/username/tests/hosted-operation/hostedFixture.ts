@@ -15,17 +15,18 @@ import {
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { expect } from 'vitest';
 
-import type { ICloudBundle } from '../../../dist/deploy/sendCloudBundle.js';
+import type { ICloudBundle } from '../../../../packages/cli/dist/deploy/sendCloudBundle.js';
 
-const require = createRequire(import.meta.url);
+const cliEntry = new URL(
+  '../../../../packages/cli/dist/cli.js',
+  import.meta.url,
+);
+const require = createRequire(cliEntry);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
   require.resolve('wrangler'),
 )('miniflare');
 const fixture = new URL('./', import.meta.url);
-const declarations = new URL(
-  '../../../../system-worker/tests/service-external-delivery/',
-  import.meta.url,
-);
+const declarations = new URL('./declarations/', import.meta.url);
 export const secretKey = 'sk_dev';
 const digest = (value: string | Buffer) =>
   createHash('sha256').update(value).digest('hex');
@@ -133,11 +134,7 @@ export async function stageDeployments(
     await writeProject(cwd, version);
     return promisify(execFile)(
       process.execPath,
-      [
-        fileURLToPath(new URL('../../../dist/cli.js', import.meta.url)),
-        'cloud',
-        'deploy',
-      ],
+      [fileURLToPath(cliEntry), 'cloud', 'deploy'],
       {
         cwd,
         env: {
@@ -442,11 +439,11 @@ async function writeProject(cwd: string, version: number) {
       join(cwd, 'system.ts'),
       `
       import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
-      import { accountV1 } from ${JSON.stringify(fileURLToPath(new URL('../declarations/aggregates/accountV1.ts', declarations)))};
+      ${imports(['unrelatedUserV1'])}
       ${imports(version === 1 ? ['reservationsV1', 'usersV1'] : ['reservationsV1', 'reservationsV2', 'usersV1', 'usersV2'])}
       export const system = makeSystem({
         name: 'service-publication',
-        aggregates: { account: { releases: { 1: accountV1 } } },
+        aggregates: { user: { releases: { 1: unrelatedUserV1 } } },
         services: {
           reservations: { releases: { 1: reservationsV1${version === 2 ? ', 2: reservationsV2' : ''} } },
           users: { releases: { 1: usersV1${version === 2 ? ', 2: usersV2' : ''} } },

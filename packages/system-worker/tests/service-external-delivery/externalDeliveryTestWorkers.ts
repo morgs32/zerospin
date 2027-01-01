@@ -4,13 +4,12 @@ import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
+import { waitForProviderRelease } from '../../../../tests/support/controlledExternalProbe.ts';
 import {
   recordReservationWorkFailures,
   recordReservationWorkRequests,
   resetRecordReservationWork,
 } from '../declarations/contracts/recordReservationWorkV1.ts';
-
-import { waitForProviderRelease } from './externalProbeControls.ts';
 
 const isLookup42 = Schema.is(
   Schema.Struct({ userId: Schema.Literal('usr_42') }),

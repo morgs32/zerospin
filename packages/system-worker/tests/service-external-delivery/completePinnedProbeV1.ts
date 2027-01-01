@@ -2,9 +2,9 @@ import { defineServiceContract } from '@zerospin/core/contracts/defineServiceCon
 import { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 import * as Effect from 'effect/Effect';
 
+import { ExternalProbe } from '../../../../tests/support/controlledExternalProbe.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
-import { ExternalProbe } from './externalProbeControls.ts';
 import { probeReservationWorkDefinitionV2 } from './probeReservationWorkDefinitionV2.ts';
 
 export const completePinnedProbeV1 = makeContinuation({

@@ -1,6 +1,7 @@
 import { upgradeService } from '@zerospin/core/service/make/makeService';
 
-import { externalProbeLayer } from './externalProbeControls.ts';
+import { externalProbeLayer } from '../../../../tests/support/controlledExternalProbe.ts';
+
 import { reservationsV1 } from './reservationsV1.ts';
 
 export const branchedReservationsV2 = upgradeService({

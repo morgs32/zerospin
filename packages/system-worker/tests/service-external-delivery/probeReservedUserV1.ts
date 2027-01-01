@@ -5,7 +5,8 @@ import * as Effect from 'effect/Effect';
 import {
   ExternalProbe,
   requestExternalProbe,
-} from './externalProbeControls.ts';
+} from '../../../../tests/support/controlledExternalProbe.ts';
+
 import { finishReservedProbeV1 } from './finishReservedProbeV1.ts';
 import { probeReservedUserDefinitionV1 } from './probeReservedUserDefinitionV1.ts';
 

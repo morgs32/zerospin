@@ -12,17 +12,14 @@ import { serviceVersionRepoNameUtils } from '@zerospin/system-worker/ServiceVers
 import * as Effect from 'effect/Effect';
 import { expect, it, vi } from 'vitest';
 
-import { accountV1 } from '../../system-worker/tests/declarations/aggregates/accountV1.ts';
-import { reservationsV1 } from '../../system-worker/tests/service-external-delivery/reservationsV1.ts';
-import { reservationsV2 } from '../../system-worker/tests/service-external-delivery/reservationsV2.ts';
-import { usersV1 } from '../../system-worker/tests/service-external-delivery/usersV1.ts';
-import { usersV2 } from '../../system-worker/tests/service-external-delivery/usersV2.ts';
+import { userId as exampleUserId } from '../../src/userId';
 
-import {
-  secretKey,
-  stageDeployments,
-  startInstance,
-} from './fixtures/operation-deployment/hostedFixture.ts';
+import { reservationsV1 } from './declarations/reservationsV1.ts';
+import { reservationsV2 } from './declarations/reservationsV2.ts';
+import { unrelatedUserV1 } from './declarations/unrelatedUserV1.ts';
+import { usersV1 } from './declarations/usersV1.ts';
+import { usersV2 } from './declarations/usersV2.ts';
+import { secretKey, stageDeployments, startInstance } from './hostedFixture.ts';
 
 const deadline = { timeout: 15_000, interval: 50 };
 const release1 = { serviceName: 'reservations', serviceVersion: 1 };
@@ -34,7 +31,7 @@ it('serves the next hosted deployment while the original external operation is o
     join(tmpdir(), 'zerospin-operation-deployment-'),
   );
   await symlink(
-    fileURLToPath(new URL('../../../node_modules', import.meta.url)),
+    fileURLToPath(new URL('../../../../node_modules', import.meta.url)),
     join(workspace.path, 'node_modules'),
   );
   await using cleanup = new globalThis.AsyncDisposableStack();
@@ -88,9 +85,11 @@ it('serves the next hosted deployment while the original external operation is o
     ),
   ).toMatchObject({ _tag: 'Success' });
 
-  const aggregateId = 'account_unrelated';
-  const unrelated = api.getAggregateApi(accountV1, aggregateId);
-  expect(await Effect.runPromise(unrelated.receiveCommand({}))).toMatchObject({
+  const aggregateId = 'unrelated-user';
+  const unrelated = api.getAggregateApi(unrelatedUserV1, aggregateId);
+  expect(
+    await Effect.runPromise(unrelated.createUser({ id: exampleUserId })),
+  ).toMatchObject({
     _tag: 'Success',
   });
   const aggregateChain = (
@@ -100,7 +99,7 @@ it('serves the next hosted deployment while the original external operation is o
       aggregateChainNameUtils.makeName({
         systemId,
         aggregateId,
-        aggregateName: 'account',
+        aggregateName: 'user',
       }),
     ),
   );
@@ -108,7 +107,7 @@ it('serves the next hosted deployment while the original external operation is o
     await aggregateChain.getAggregateCommand({ aggregateIndex: 1 })
   ).result;
   expect(aggregateBefore).toMatchObject({
-    success: { commandName: 'receiveCommand', outcome: { _tag: 'Success' } },
+    success: { commandName: 'createUser', outcome: { _tag: 'Success' } },
   });
   expect(
     await Effect.runPromise(
@@ -377,8 +376,6 @@ it('serves the next hosted deployment while the original external operation is o
     await Effect.runPromise(
       successor.performReservationWork({
         reservationId: freshId,
-        mode: 'noop',
-        expiresAt: 1,
       }),
     ),
   ).toMatchObject({ _tag: 'Success' });
