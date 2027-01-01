@@ -8,6 +8,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { prepareSystemAggregateCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemAggregateCommand';
 import { prepareSystemServiceCommand } from '@zerospin/core/utils/getSystemApi/prepareSystemServiceCommand';
+import type { ServiceVersionRepo } from '@zerospin/owner-release-worker/ServiceVersionRepo/ServiceVersionRepo';
 /* oxlint-disable eslint/no-restricted-imports -- Inspect the hosted catalog and exact release's durable evidence. */
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
@@ -33,6 +34,8 @@ import { aggregateVersionRepoNameUtils } from '../../../../packages/system-worke
 import { GatewayRequest } from '../../../../packages/system-worker/src/GatewayApi/GatewayRequest.ts';
 import { getAggregateVersionChain } from '../../../../packages/system-worker/src/ownerOperations/releaseRepoNamespaces.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
+import { serviceVersionRepoNameUtils } from '../../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoName.ts';
+import { isReleaseRetired } from '../../../../packages/system-worker/src/SystemRepo/retireRelease/retiredRelease.ts';
 import {
   ownerInitializationId,
   ownerStartupCheckpointPrefix,
@@ -60,6 +63,7 @@ declare global {
   namespace Cloudflare {
     interface Env {
       HOSTED_SELECTION_CONSUMER: DurableObjectNamespace<HostedSelectionAggregateRepo>;
+      HOSTED_SELECTION_USERS_PUBLISHER: DurableObjectNamespace<ServiceVersionRepo>;
     }
   }
 }
@@ -2318,3 +2322,593 @@ it('branches Acme through its evaluation at 79 and applies the next Users update
     (await branch.readEvaluatedCommand({ aggregateIndex: 79 })).result,
   ).toEqual(boundary.result);
 }, 60_000);
+
+it.each([
+  {
+    schedule: 'later Users work',
+    publishAfterStop: true,
+    nextSourceIndex: 2,
+    profileIds: [
+      'pro_aliceafter-stop',
+      'pro_alicebefore-stop',
+      'pro_bobafter-stop',
+      'pro_bobbefore-stop',
+    ],
+  },
+  {
+    schedule: 'unchanged Users source position',
+    publishAfterStop: false,
+    nextSourceIndex: 1,
+    profileIds: ['pro_alicebefore-stop', 'pro_bobbefore-stop'],
+  },
+])(
+  'fences Acme during a frozen Users stop and restores its profiles through one fresh start ($schedule)',
+  async ({ publishAfterStop, nextSourceIndex, profileIds }) => {
+    await manualCatalogAlarm();
+    const aggregateId = 'acme';
+    const systemId = getInstanceSystemId();
+    await acceptInitialHostedCatalog(
+      baseline,
+      incumbentPins,
+      organization.aggregateName,
+      [aggregateId],
+    );
+    const incumbentAddress = { ...organization, aggregateId };
+    const successorAddress = { ...successor, aggregateId };
+    const sourceKey = { systemId, ...users };
+    const chain = Effect.runSync(
+      AggregateChain.getRepo({ key: { systemId, ...incumbentAddress } }),
+    );
+    const source = Effect.runSync(getServiceChain({ key: sourceKey }));
+    const publisher = await Effect.runPromise(
+      getServiceVersionRepo({ key: sourceKey }),
+    );
+    const publisherStub = env.HOSTED_SELECTION_USERS_PUBLISHER.getByName(
+      Effect.runSync(serviceVersionRepoNameUtils.makeName(sourceKey)),
+    );
+    const assignments = () => rows(chain, 'selectionAssignments');
+    const streams = () => rows(publisher, 'subscriptions');
+    const progress = () =>
+      runInDurableObject(chain, ({ db, schema }) =>
+        db.select().from(schema.commandProgress).get(),
+      );
+    const retired = () =>
+      runInDurableObject(catalog(), (_, { storage: { kv } }) =>
+        isReleaseRetired(kv, organization),
+      );
+    const gateway = new GatewayApi(
+      Layer.succeed(GatewayRequest, { signal: undefined }),
+    );
+    const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
+    assert(zerospinSecretKey);
+    const api = await gateway.getSystemApi({ zerospinSecretKey });
+    const incumbent = await gateway.getAggregateApi({
+      ...incumbentAddress,
+      zerospinSecretKey,
+    });
+
+    expect((await catalog().retireRelease(users)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        blockers: [expect.objectContaining({ binding: 'subscription' })],
+      },
+    });
+    const initialProfiles = Effect.runSync(
+      prepareSystemServiceCommand(system.services.users.releases[1], {
+        contractName: 'saveProfiles',
+        payload: { organizationId: aggregateId, suffix: 'before-stop' },
+      }),
+    );
+    expect(
+      (
+        await api.executeServiceCommand({
+          args: [{ command: initialProfiles }],
+          traceContext: null,
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { _tag: 'Success' },
+    });
+    await expect.poll(assignments).toMatchObject([
+      {
+        inputTag: 'Initial',
+        sourceIndex: 0,
+        destinationIndex: 1,
+        predecessorCommandId: null,
+      },
+      { inputTag: 'Delta', sourceIndex: 1, destinationIndex: 2 },
+    ]);
+    const [start, delta] = await assignments();
+    assert(start && delta);
+    await expect.poll(streams).toMatchObject([
+      {
+        enrolledAt: 0,
+        acknowledgedIndex: 1,
+        startCommandId: start.id,
+        endCommandId: null,
+      },
+    ]);
+    const incumbentRepo = await Effect.runPromise(
+      getAggregateVersionRepo({ key: { systemId, ...incumbentAddress } }),
+    );
+    expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
+    expect((await incumbentRepo.catchupCommands(2)).result._tag).toBe(
+      'Success',
+    );
+    expect(await incumbent.profiles!('all')).toMatchObject({
+      _tag: 'Success',
+      success: [{ id: 'pro_alicebefore-stop' }, { id: 'pro_bobbefore-stop' }],
+    });
+
+    const authorized = Effect.runSync(
+      prepareSystemAggregateCommand(
+        system.aggregates.organization.releases[1],
+        {
+          aggregateId,
+          contractName: 'addTeamMember',
+          payload: { userId: 'before-fence' },
+        },
+      ),
+    );
+    expect(
+      (
+        await api.executeSystemAggregateCommand({
+          args: [{ command: authorized }],
+          traceContext: null,
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+
+    const originalAdmit = AggregateChain.prototype.admitServiceSelection;
+    const keepReceiverWork = await runInDurableObject(
+      chain,
+      (_, state) => (work: Promise<unknown>) => state.waitUntil(work),
+    );
+    const originalCanAdmit = Promise.withResolvers<void>();
+    type IEndReply = Awaited<ReturnType<typeof originalAdmit>>['result'];
+    let originalResult: IEndReply | undefined;
+    let droppedResult: IEndReply | undefined;
+    let recoveredResult: IEndReply | undefined;
+    let endCalls = 0;
+    let admitRetry = false;
+    let acknowledgeEnd = false;
+    const admit = vi
+      .spyOn(AggregateChain.prototype, 'admitServiceSelection')
+      .mockImplementation(async function (this: AggregateChain, delivery) {
+        if (
+          delivery.binding.aggregateId !== aggregateId ||
+          delivery.inputs[0]?._tag !== 'End'
+        ) {
+          return originalAdmit.call(this, delivery);
+        }
+        endCalls += 1;
+        if (endCalls === 1) {
+          // The call reached AggregateChain, but the caller lost its transport.
+          // Preserve that same received request before admission until after recovery.
+          keepReceiverWork(
+            originalCanAdmit.promise.then(async () => {
+              originalResult = (await originalAdmit.call(this, delivery))
+                .result;
+            }),
+          );
+          throw new Error('interrupt original End transport before admission');
+        }
+        if (!admitRetry) throw new Error('hold End before admission');
+        const reply = await originalAdmit.call(this, delivery);
+        if (!acknowledgeEnd) {
+          droppedResult = reply.result;
+          throw new Error('drop committed End reply');
+        }
+        recoveredResult = reply.result;
+        return reply;
+      });
+    try {
+      expect(
+        (await catalog().retireRelease(organization)).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: {
+          status: 'blocked',
+          blockers: expect.arrayContaining([
+            expect.objectContaining({ status: 'selection-stop-pending' }),
+          ]),
+        },
+      });
+      await expect.poll(() => endCalls).toBeGreaterThan(0);
+      expect(await assignments()).toEqual([start, delta]);
+      expect(await streams()).toMatchObject([
+        {
+          stopSourceIndex: 1,
+          stopSelectedThrough: 1,
+          startCommandId: start.id,
+          endCommandId: null,
+        },
+      ]);
+      expect(await retired()).toBe(false);
+
+      const beforeRefusal = await progress();
+      await expect(incumbent.profiles!('all')).rejects.toMatchObject({
+        code: 'owner-release-retired',
+      });
+      const refused = Effect.runSync(
+        prepareSystemAggregateCommand(
+          system.aggregates.organization.releases[1],
+          {
+            aggregateId,
+            contractName: 'addTeamMember',
+            payload: { userId: 'after-fence' },
+          },
+        ),
+      );
+      expect(
+        (
+          await api.executeSystemAggregateCommand({
+            args: [{ command: refused }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'owner-release-retired' },
+      });
+      expect(await progress()).toEqual(beforeRefusal);
+      expect((await catalog().retireRelease(users)).result).toMatchObject({
+        _tag: 'Success',
+        success: {
+          status: 'blocked',
+          blockers: [expect.objectContaining({ binding: 'subscription' })],
+        },
+      });
+
+      const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+      expect(
+        await deploy({
+          action: 'begin',
+          ...attempt,
+          spec: candidate,
+          modules: pins.map(({ release, buildSha256 }) => ({
+            release,
+            buildSha256,
+          })),
+          expectedServingOrder: 1,
+          expectedCatalogOrder: 1,
+        }),
+      ).toMatchObject({ status: 'ready' });
+      const commit = { action: 'commit', ...attempt, pins };
+      const beforeEnd = await deploy(commit).then(
+        value => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+      expect(beforeEnd).toMatchObject({
+        error: { code: 'selection-enrollment-stop-pending' },
+      });
+      await expect
+        .poll(() => deploy({ action: 'read' }))
+        .toMatchObject({ servingOrder: 1, catalogOrder: 2 });
+      await expect(
+        gateway.getAggregateApi({ ...successorAddress, zerospinSecretKey }),
+      ).rejects.toThrow('owner-release-not-ready');
+      expect(await streams()).toHaveLength(1);
+      expect(await assignments()).toEqual([start, delta]);
+
+      if (publishAfterStop) {
+        expect(
+          (
+            await source.executeDirectCommand({
+              command: {
+                ...users,
+                origin: 'direct',
+                commandName: 'saveProfiles',
+                contractVersion: 1,
+                payload: '{"organizationId":"acme","suffix":"after-stop"}',
+              },
+            })
+          ).result,
+        ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+      }
+      expect(await streams()).toMatchObject([
+        { stopSourceIndex: 1, stopSelectedThrough: 1 },
+      ]);
+
+      await evictDurableObject(publisherStub);
+      admitRetry = true;
+      await expect
+        .poll(() => droppedResult, { timeout: 10_000 })
+        .toMatchObject({ _tag: 'Success' });
+      const end = (await assignments()).at(-1);
+      assert(end);
+      expect(end).toMatchObject({
+        inputTag: 'End',
+        sourceIndex: 1,
+        destinationIndex: 4,
+        predecessorCommandId: start.id,
+      });
+      expect(await streams()).toMatchObject([{ endCommandId: null }]);
+      expect(await retired()).toBe(false);
+      expect(
+        (await catalog().retireRelease(organization)).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: {
+          status: 'blocked',
+          blockers: expect.arrayContaining([
+            expect.objectContaining({ status: 'selection-stop-pending' }),
+          ]),
+        },
+      });
+
+      await evictDurableObject(publisherStub);
+      acknowledgeEnd = true;
+      // Only the publisher alarm can send the End retry while this test just
+      // observes AggregateChain. Inspect the publisher's acknowledgement next.
+      await expect
+        .poll(() => recoveredResult, { timeout: 10_000 })
+        .toEqual(droppedResult);
+      await expect.poll(streams, { timeout: 10_000 }).toMatchObject([
+        {
+          aggregateVersion: 1,
+          stopSourceIndex: 1,
+          stopSelectedThrough: 1,
+          startCommandId: start.id,
+          endCommandId: end.id,
+        },
+      ]);
+      expect(await assignments()).toEqual([start, delta, end]);
+      await evictDurableObject(catalog());
+      await manualCatalogAlarm();
+      expect(await runDurableObjectAlarm(catalog())).toBe(true);
+      await expect.poll(retired, { timeout: 10_000 }).toBe(true);
+      await expect
+        .poll(
+          async () => {
+            try {
+              return await deploy(commit);
+            } catch {
+              return undefined;
+            }
+          },
+          { timeout: 10_000 },
+        )
+        .toMatchObject({ outcome: 'activated', servingOrder: 2 });
+
+      const next = (await assignments()).at(-1);
+      assert(next);
+      expect(next).toMatchObject({
+        inputTag: 'Initial',
+        sourceIndex: nextSourceIndex,
+        destinationIndex: 5,
+        predecessorCommandId: end.id,
+      });
+      expect(new Set([start.id, end.id, next.id]).size).toBe(3);
+      expect(await assignments()).toEqual([start, delta, end, next]);
+      expect(
+        (await streams()).filter(stream => stream.endCommandId === null),
+      ).toMatchObject([
+        {
+          aggregateVersion: 2,
+          enrolledAt: nextSourceIndex,
+          acknowledgedIndex: nextSourceIndex,
+          previousEndCommandId: end.id,
+          startCommandId: next.id,
+          stopSourceIndex: null,
+        },
+      ]);
+      const current = await gateway.getAggregateApi({
+        ...successorAddress,
+        zerospinSecretKey,
+      });
+      expect(await current.profiles!('all')).toMatchObject({
+        _tag: 'Success',
+        success: profileIds.map(id => ({ id })),
+      });
+      const successorRepo = await Effect.runPromise(
+        getAggregateVersionRepo({ key: { systemId, ...successorAddress } }),
+      );
+      expect(
+        (await successorRepo.readEvaluatedCommand({ aggregateIndex: 4 }))
+          .result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: {
+          id: end.id,
+          operations: [
+            { operationName: 'delete' },
+            { operationName: 'delete' },
+          ],
+        },
+      });
+      expect(
+        (await successorRepo.readEvaluatedCommand({ aggregateIndex: 5 }))
+          .result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: {
+          id: next.id,
+          operations: profileIds.map(() => ({
+            operationName: 'create',
+          })),
+        },
+      });
+
+      originalCanAdmit.resolve();
+      await expect.poll(() => originalResult).toEqual(droppedResult);
+      expect(await assignments()).toEqual([start, delta, end, next]);
+      await expect(incumbent.profiles!('all')).rejects.toMatchObject({
+        code: 'owner-release-retired',
+      });
+      expect(
+        (
+          await source.executeDirectCommand({
+            command: {
+              ...users,
+              origin: 'direct',
+              commandName: 'saveProfiles',
+              contractVersion: 1,
+              payload: '{"organizationId":"acme","suffix":"after-delayed-end"}',
+            },
+          })
+        ).result,
+      ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+      await expect.poll(assignments).toMatchObject([
+        start,
+        delta,
+        end,
+        next,
+        {
+          inputTag: 'Delta',
+          sourceIndex: nextSourceIndex + 1,
+          destinationIndex: 6,
+          aggregateVersion: 2,
+        },
+      ]);
+      expect((await chain.executeCommandsThrough(6)).result._tag).toBe(
+        'Success',
+      );
+      expect((await successorRepo.catchupCommands(6)).result._tag).toBe(
+        'Success',
+      );
+      expect(await current.profiles!('all')).toMatchObject({
+        _tag: 'Success',
+        success: expect.arrayContaining([
+          expect.objectContaining({
+            id: 'pro_aliceafter-delayed-end',
+            username: 'Alice',
+          }),
+          expect.objectContaining({
+            id: 'pro_bobafter-delayed-end',
+            username: 'Bob',
+          }),
+        ]),
+      });
+      const after = Effect.runSync(
+        prepareSystemAggregateCommand(
+          system.aggregates.organization.releases[2],
+          {
+            aggregateId,
+            contractName: 'addTeamMember',
+            payload: { userId: 'after-recovery' },
+          },
+        ),
+      );
+      expect(
+        (
+          await api.executeSystemAggregateCommand({
+            args: [{ command: after }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    } finally {
+      originalCanAdmit.resolve();
+      admit.mockRestore();
+    }
+  },
+  30_000,
+);
+
+it('continues the original Users stream after Organization@1 retires and ends it after Organization@2 retires', async () => {
+  const aggregateId = 'acme';
+  const systemId = getInstanceSystemId();
+  await acceptInitialHostedCatalog(
+    baseline,
+    incumbentPins,
+    organization.aggregateName,
+    [aggregateId],
+  );
+  await acceptHostedSuccessor(candidate, pins);
+  const key = { systemId, ...successor, aggregateId };
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const source = Effect.runSync(
+    getServiceChain({ key: { systemId, ...users } }),
+  );
+  const publisher = await Effect.runPromise(
+    getServiceVersionRepo({ key: { systemId, ...users } }),
+  );
+  const consumer = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  const [start] = await rows(chain, 'selectionAssignments');
+  assert(start);
+  expect(start).toMatchObject({
+    inputTag: 'Initial',
+    aggregateVersion: 1,
+    destinationIndex: 1,
+  });
+
+  expect((await catalog().retireRelease(organization)).result).toMatchObject({
+    _tag: 'Success',
+    success: { status: 'retired', release: organization },
+  });
+  expect(await rows(publisher, 'subscriptions')).toMatchObject([
+    {
+      aggregateVersion: 1,
+      startCommandId: start.id,
+      stopSourceIndex: null,
+      endCommandId: null,
+    },
+  ]);
+  expect(
+    (
+      await source.executeDirectCommand({
+        command: {
+          ...users,
+          origin: 'direct',
+          commandName: 'saveProfiles',
+          contractVersion: 1,
+          payload: '{"organizationId":"acme","suffix":"with-live-sibling"}',
+        },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  await expect
+    .poll(() => rows(chain, 'selectionAssignments'))
+    .toMatchObject([
+      start,
+      {
+        inputTag: 'Delta',
+        aggregateVersion: 1,
+        sourceIndex: 1,
+        destinationIndex: 2,
+      },
+    ]);
+  const [, delta] = await rows(chain, 'selectionAssignments');
+  assert(delta);
+  expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
+  expect((await consumer.catchupCommands(2)).result._tag).toBe('Success');
+  expect(
+    (await consumer.readEvaluatedCommand({ aggregateIndex: 2 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { id: delta.id, outcome: { _tag: 'Success' } },
+  });
+  expect(await rows(consumer, 'profile')).toHaveLength(2);
+
+  await expect
+    .poll(async () => (await catalog().retireRelease(successor)).result, {
+      timeout: 10_000,
+    })
+    .toMatchObject({
+      _tag: 'Success',
+      success: { status: 'retired', release: successor },
+    });
+  const final = await rows(chain, 'selectionAssignments');
+  expect(final).toMatchObject([
+    start,
+    delta,
+    {
+      inputTag: 'End',
+      aggregateVersion: 1,
+      sourceIndex: 1,
+      destinationIndex: 3,
+      predecessorCommandId: start.id,
+    },
+  ]);
+  expect(await rows(publisher, 'subscriptions')).toMatchObject([
+    {
+      stopSourceIndex: 1,
+      stopSelectedThrough: 1,
+      startCommandId: start.id,
+      endCommandId: final[2]!.id,
+    },
+  ]);
+}, 20_000);

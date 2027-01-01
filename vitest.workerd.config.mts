@@ -478,7 +478,7 @@ const fixturePlacements: Readonly<
         ...aggregateRelease(
           'organization',
           1,
-          '../selection/organizationV1.ts',
+          './organizationV1.ts',
           'organization',
         ),
         retained: true,
