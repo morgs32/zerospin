@@ -69,12 +69,16 @@ export const resolveAggregateExecution = makeFn(
       );
     }
     if (preparedReplayPayload._tag === 'Refused') {
+      const reverseActor =
+        'schedule' in command
+          ? (executionAggregateRelease.actors[command.schedule.actorName]
+              ?.version ?? Infinity) < command.schedule.actorVersion
+          : 'actorName' in command &&
+            actor !== undefined &&
+            actor.version < command.actorVersion;
       if (
         executionContract === undefined ||
-        (command.contractVersion <= executionContract.version &&
-          (!('actorName' in command) ||
-            actor === undefined ||
-            command.actorVersion <= actor.version))
+        (command.contractVersion <= executionContract.version && !reverseActor)
       ) {
         return yield* makeZerospinError(
           'aggregate-replay-prepared-payload-invalid',

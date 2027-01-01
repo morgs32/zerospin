@@ -91,15 +91,27 @@ export function prepareServiceReplaySource(
         command.schedule,
       );
       if (command.actorAccess?._tag === 'Authorized') {
-        scheduledFacts = {
-          identity,
-          down: yield* prepareScheduledDownFacts(
+        const down = yield* Effect.result(
+          prepareScheduledDownFacts(
             actor,
             receivingActorVersion,
             identity,
             command.actorAccess.access,
           ),
-        };
+        );
+        if (down._tag === 'Failure') {
+          if (
+            down.failure === DownAdapterRefused &&
+            receivingActorVersion !== null
+          ) {
+            return {
+              _tag: 'ActorAdapterRefused',
+              actorVersion: receivingActorVersion,
+            } as const;
+          }
+          return yield* Effect.fail(down.failure);
+        }
+        scheduledFacts = { identity, down: down.success };
       }
       yield* validateScheduledActorAccess(
         actor.accessSchema,
