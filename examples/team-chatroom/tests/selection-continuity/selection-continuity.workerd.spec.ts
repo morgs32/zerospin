@@ -9,7 +9,11 @@ import { AggregateChain } from '@zerospin/system-worker/AggregateChain/Aggregate
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { reset, runInDurableObject } from 'cloudflare:test';
+import {
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, assert, expect, it, vi } from 'vitest';
@@ -603,7 +607,7 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
   const command = {
     ...release,
     origin: 'direct',
-    commandName: 'saveProfiles',
+    commandName: 'recordProfiles',
     contractVersion: 1,
     payload: '{"organizationId":"acme","suffix":""}',
   } as const;
@@ -666,6 +670,50 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
   expect((await chain.executeCommandsThrough(serviceIndex)).result._tag).toBe(
     'Success',
   );
+  expect(await runDurableObjectAlarm(chain)).toBe(true);
+  await expect
+    .poll(
+      async () =>
+        (
+          await chain.getServiceCommand({
+            serviceIndex: serviceIndex + 1,
+          })
+        ).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        commandName: 'saveProfiles',
+        origin: 'operation',
+        sourceIndex: serviceIndex,
+        operationIndex: 0,
+        outcome: { _tag: 'Success' },
+      },
+    });
+  expect(
+    (await chain.getServiceCommand({ serviceIndex })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { id: admitted.success.id, outcome: { _tag: 'Success' } },
+  });
+  expect(
+    (await chain.getServiceCommand({ serviceIndex: serviceIndex + 2 })).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  const owner = await Effect.runPromise(
+    getServiceVersionRepo({
+      key: { ...release, systemId: getInstanceSystemId() },
+    }),
+  );
+  const profiles = await rows(owner, 'profile');
+  expect(
+    profiles.toSorted((a, b) => String(a.id).localeCompare(String(b.id))),
+  ).toMatchObject([
+    { id: 'pro_alice', organizationId: 'acme', username: 'Alice' },
+    { id: 'pro_bob', organizationId: 'acme', username: 'Bob' },
+  ]);
   await expect
     .poll(async () => (await catalog.retireRelease(release)).result)
     .toEqual({ _tag: 'Success', success: { status: 'retired', release } });
@@ -675,6 +723,105 @@ it('closes a cached ServiceChain grant while a previously admitted command drain
       failure: { code: 'owner-release-retired' },
     },
   );
+});
+
+it('drains the recorded Organization operations to its own and a peer Chain during retirement inspection', async () => {
+  const spec = makeSystemSpec({ system });
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    deferCatalogAlarm(storage);
+    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+  });
+  const release = { aggregateName: 'organization', aggregateVersion: 7 };
+  const systemId = getInstanceSystemId();
+  const chain = Effect.runSync(
+    AggregateChain.getRepo({
+      key: { ...release, systemId, aggregateId: 'acme' },
+    }),
+  );
+  const peer = Effect.runSync(
+    AggregateChain.getRepo({
+      key: { ...release, systemId, aggregateId: 'beacon' },
+    }),
+  );
+  for (const repo of [chain, peer]) {
+    await runInDurableObject(repo, (_, { storage }) => {
+      deferCatalogAlarm(storage);
+    });
+  }
+  const command = {
+    ...release,
+    aggregateId: 'acme',
+    origin: 'direct',
+    commandName: 'recordOrdinaryMessages',
+    contractVersion: 1,
+    payload: '{"peer":"beacon"}',
+  } as const;
+  const admitted = (await chain.admitDirectCommand({ command })).result;
+  assert(admitted._tag === 'Success');
+  expect((await catalog.retireRelease(release)).result).toMatchObject({
+    _tag: 'Success',
+    success: { status: 'blocked', release, blockers: [{ status: 'active' }] },
+  });
+  expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+  const { aggregateIndex } = admitted.success;
+  expect((await chain.executeCommandsThrough(aggregateIndex)).result._tag).toBe(
+    'Success',
+  );
+  expect(await runDurableObjectAlarm(chain)).toBe(true);
+  for (const { repo, aggregateId, operationIndex } of [
+    { repo: chain, aggregateId: 'acme', operationIndex: 0 },
+    { repo: peer, aggregateId: 'beacon', operationIndex: 1 },
+  ]) {
+    await expect
+      .poll(async () => {
+        const result = (await repo.readReplayPage({ afterIndex: 0 })).result;
+        assert(result._tag === 'Success');
+        return result.success.rows.filter(
+          row => row.commandName === 'writeOrdinaryMessage',
+        );
+      })
+      .toMatchObject([
+        {
+          sourceIndex: aggregateIndex,
+          operationIndex,
+          origin: 'operation',
+          outcome: { _tag: 'Success' },
+        },
+      ]);
+    const owner = await Effect.runPromise(
+      getAggregateVersionRepo({ key: { ...release, systemId, aggregateId } }),
+    );
+    const messages = (await owner.getRepoTableRows({ tableName: 'message' }))
+      .result;
+    expect(messages).toMatchObject({
+      _tag: 'Success',
+      success: {
+        rows: [
+          aggregateId === 'acme'
+            ? { id: 'msg_same', body: 'Same Organization' }
+            : { id: 'msg_peer', body: 'Peer Organization' },
+        ],
+      },
+    });
+  }
+  expect(
+    (await chain.getAggregateCommand({ aggregateIndex })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { id: admitted.success.id, outcome: { _tag: 'Success' } },
+  });
+  await expect
+    .poll(async () => (await catalog.retireRelease(release)).result)
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
 });
 
 it('keeps Team open for the omitted Users V3 that re-adds its exact subscription', async () => {

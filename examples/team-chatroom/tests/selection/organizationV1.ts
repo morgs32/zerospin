@@ -13,8 +13,12 @@ import { memberProfilePublisherV1 } from './memberProfilePublisherV1.ts';
 import { organizationMemberV1 } from './organizationMemberV1.ts';
 import { users } from './profileServiceV1.ts';
 
+export const organizationDefinition = sdk.defineAggregate({
+  name: 'organization',
+});
+
 export const organization = server.makeAggregate({
-  definition: sdk.defineAggregate({ name: 'organization' }),
+  definition: organizationDefinition,
   version: 1,
   models: { membership: membershipV1, message: messageV1 },
   actors: {
