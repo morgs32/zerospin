@@ -21,7 +21,7 @@ export const membershipViewerV1 = makeActor({
     credentialsSchema: Schema.Struct({ token: Schema.Literal('reader') }),
     claimsSchema: Schema.Struct({}),
     authenticate: () =>
-      Effect.succeed({ identity: { id: 'rsv_member' }, claims: {} }),
+      Effect.succeed({ identity: { id: 'rsv_member' as const }, claims: {} }),
   },
   selections: { reservation: db.findMany(reservation) },
 });

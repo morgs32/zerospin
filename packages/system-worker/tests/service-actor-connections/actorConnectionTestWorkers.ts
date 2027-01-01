@@ -25,15 +25,22 @@ export async function waitForInitializerTestRelease(
 }
 
 export class ActorConnectionTestSystemRepo extends SystemRepo {
-  async readServiceActorSubscribers(key: {
+  async countServiceActorSubscriptions(key: {
     systemId: string;
     serviceName: string;
     serviceVersion: number;
-  }) {
+    actorName: string;
+    identityKey: string;
+  }): Promise<number> {
     const chain = await Effect.runPromise(getServiceVersionChain({ key }));
-    return chain.getRepoTableRows({
+    const { result } = await chain.getRepoTableRows({
       tableName: 'actorVersionRepoFanoutSubscribers',
     });
+    if (result._tag === 'Failure') throw result.failure;
+    return result.success.rows.filter(
+      row =>
+        row.actorName === key.actorName && row.identityKey === key.identityKey,
+    ).length;
   }
 
   async clearAcceptedDevelopmentSpec(): Promise<void> {

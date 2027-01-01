@@ -687,7 +687,6 @@ it.each([1, 2] as const)(
           systemId: key.systemId,
           ...address,
           actorName: actor.name,
-          actorVersion: actor.version,
           identity: memberClaims.identity,
         }),
       ),
@@ -781,21 +780,16 @@ it.each([1, 2] as const)(
         commands: [expect.objectContaining({ serviceIndex: 3 })],
       });
 
-    const subscriptions = async () => {
-      const { result } = await systemRepo.readServiceActorSubscribers({
+    const subscriptions = () =>
+      systemRepo.countServiceActorSubscriptions({
         systemId: key.systemId,
         ...address,
+        actorName: actor.name,
+        identityKey: '{"id":"rsv_member"}',
       });
-      if (result._tag === 'Failure') throw result.failure;
-      return result.success.rows.filter(
-        row =>
-          row.actorName === actor.name &&
-          row.identityKey === '{"id":"rsv_member"}',
-      );
-    };
-    expect(await subscriptions()).toHaveLength(1);
+    expect(await subscriptions()).toBe(1);
     second.socket.close();
-    await expect.poll(subscriptions, { timeout: 5000 }).toEqual([]);
+    await expect.poll(subscriptions, { timeout: 5000 }).toBe(0);
     if (serviceVersion === 1) {
       const readDemand = () =>
         runInDurableObject(memberRepo, (_, state) =>
@@ -806,8 +800,8 @@ it.each([1, 2] as const)(
       const settled = await readDemand();
       expect(settled).toMatchObject({ wanted: false });
       expect(
-        (await memberRepo.setSessionDemand(settled!.revision - 1, true)).result
-          ._tag,
+        (await memberRepo.setSessionPresence(settled!.revision - 1, true))
+          .result._tag,
       ).toBe('Success');
       expect(await readDemand()).toEqual(settled);
     }

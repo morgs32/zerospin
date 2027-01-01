@@ -37,7 +37,7 @@ const SessionPresenceInput = Schema.Tuple([
 
 /** The Service Actor Chain reports whether this release still has an authorized socket. */
 export const setActorSessionPresence = Effect.fn(
-  'ServiceActorVersionRepo.setSessionDemand',
+  'ServiceActorVersionRepo.setSessionPresence',
 )(function* <E, R>(
   props: IContext & {
     input: unknown;

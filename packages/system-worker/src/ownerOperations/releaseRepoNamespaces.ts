@@ -135,8 +135,8 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
     ({
       getInitializationStatus: () =>
         worker.getServiceActorInitializationStatus(key),
-      setSessionDemand: (...args) =>
-        worker.setServiceActorSessionDemand(key, ...args),
+      setSessionPresence: (...args) =>
+        worker.setServiceActorSessionPresence(key, ...args),
       getSnapshot: (...args) => worker.getServiceActorSnapshot(key, ...args),
       inspectPinnedReads: (...args) =>
         worker.inspectServiceActorPinnedReads(key, ...args),
@@ -146,7 +146,7 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
     }) satisfies Pick<
       ServiceActorVersionRepo,
       | 'getInitializationStatus'
-      | 'setSessionDemand'
+      | 'setSessionPresence'
       | 'getSnapshot'
       | 'inspectPinnedReads'
       | 'preflightStorage'

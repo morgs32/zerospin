@@ -75,7 +75,7 @@ export function serviceSessionDemand<R>(options: {
             });
       const repo = yield* getServiceActorVersionRepo({ key });
       yield* Effect.promise(() =>
-        repo.setSessionDemand(entry.revision, entry.wanted),
+        repo.setSessionPresence(entry.revision, entry.wanted),
       ).pipe(Effect.flatMap(readRpcEnvelope));
       if (entry.wanted || hasSocket(key)) {
         kv.put(marker, { ...entry, applied: true });

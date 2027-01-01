@@ -19,6 +19,7 @@ import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegist
 import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import {
   setActorMembershipDemand,
+  setActorSessionDemand,
   setActorSessionPresence,
 } from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
@@ -154,7 +155,19 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
-  async setSessionDemand(
+  async setSessionDemand(...input: [connectionId: string, wanted: boolean]) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      setActorSessionDemand({
+        input,
+        actor: () => this.#declaredActor(),
+        identity: this.key.identity,
+        activate: this.activate,
+        set: this.#demand.setSession,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async setSessionPresence(
     ...input: [revision: number, wanted: boolean]
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
