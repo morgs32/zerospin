@@ -162,12 +162,19 @@ afterEach(async () => {
   await reset();
 });
 
+// 1. Serve Users@1 and record its original Team selection.
+// 2. Pause successor startup, admit the required update and keep its application pending.
+// 3. Publish a later update while Users@2 is still fenced.
+// 4. Restart Users@2 and SystemRepo, then recover readiness through the original bound.
+// 5. Admit authored work behind the held update and verify its position survives restart.
+// 6. Release the materialization barrier and verify ordinary reads and command completion.
 it.each([
   { schedule: 'overlapping alarm and commit', waitForAlarm: false },
   { schedule: 'alarm completes before commit retry', waitForAlarm: true },
 ])(
   'Team → Users retains the original hosted obligation and activates before the later update ($schedule)',
   async ({ waitForAlarm }) => {
+    // 1 — Serve Users@1 and record its original Team selection.
     await manualCatalogAlarm();
     const systemId = getInstanceSystemId();
     const initial = await acceptInitialHostedCatalog(
@@ -334,6 +341,7 @@ it.each([
       rows: [],
     });
 
+    // 2 — Pause successor startup, admit the required update and keep its application pending.
     const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     expect(
       await deploy({
@@ -569,6 +577,7 @@ it.each([
       expect(await progress()).toEqual(progressBeforeRefusal);
       expect(await evaluated(2)).toMatchObject(missing);
 
+      // 3 — Publish a later update while Users@2 is still fenced.
       const laterCommand = Effect.runSync(
         prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
           aggregateId: team.aggregateId,
@@ -617,6 +626,7 @@ it.each([
       });
       expect(await evaluated(3)).toMatchObject(missing);
 
+      // 4 — Restart Users@2 and SystemRepo, then recover readiness through the original bound.
       await evictDurableObject(local());
       const coldFault = await local().materializationFaultState();
       expect(coldFault.incarnation).not.toBe(fault.incarnation);
@@ -793,6 +803,7 @@ it.each([
       });
       expect(await evaluated(3)).toMatchObject(missing);
 
+      // 5 — Admit authored work behind the held update and verify its position survives restart.
       const payload = {
         organizationId: 'acme-authored',
         suffix: '-after-grant',
@@ -920,6 +931,7 @@ it.each([
       expect(await appPins()).toEqual([]);
       expect(await progress()).toEqual({ admitted: 4, finalized: 3 });
 
+      // 6 — Release the materialization barrier and verify ordinary reads and command completion.
       await local().holdMaterialization([]);
       const retainedSession = await viewer.access.authorize(
         viewer.sessionRequest,
@@ -1542,9 +1554,15 @@ it('branches Users through its evaluation at 79 and applies the next Team update
   });
 }, 60_000);
 
+// 1. Establish both Team scopes and retain authorized Users@1 callers.
+// 2. Delay the original End or lose its committed reply and verify the retirement fence.
+// 3. Attempt successor activation while the stop is pending.
+// 4. Recover the End after publisher eviction, restart SystemRepo and retry activation.
+// 5. Check the original reply, scoped history and subsequent Team updates after reopening.
 it.each(['delayed-request', 'lost-reply'] as const)(
   'recovers stopped Team selections before activating the next Users release (%s)',
   async fault => {
+    // 1 — Establish both Team scopes and retain authorized Users@1 callers.
     await manualCatalogAlarm();
     const blue = { ...team, aggregateId: 'blue' };
     const systemId = getInstanceSystemId();
@@ -1678,6 +1696,7 @@ it.each(['delayed-request', 'lost-reply'] as const)(
     const [originalRed] = await subscriptions();
     assert(originalRed);
 
+    // 2 — Delay the original End or lose its committed reply and verify the retirement fence.
     const resumeEnd = Promise.withResolvers<void>();
     const keepReceiving = await runInDurableObject(
       chain,
@@ -1799,6 +1818,7 @@ it.each(['delayed-request', 'lost-reply'] as const)(
         },
       );
 
+      // 3 — Attempt successor activation while the stop is pending.
       const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
       expect(
         await deploy({
@@ -1871,6 +1891,7 @@ it.each(['delayed-request', 'lost-reply'] as const)(
         ]);
       }
 
+      // 4 — Recover the End after publisher eviction, restart SystemRepo and retry activation.
       permitRetry = true;
       await evictDurableObject(localPublisher);
       await expect
@@ -1908,6 +1929,8 @@ it.each(['delayed-request', 'lost-reply'] as const)(
       expect(recovered).toHaveLength(8);
       expect(new Set(recovered.map(row => row.id)).size).toBe(8);
       expect(recovered).toContainEqual(redEnd);
+
+      // 5 — Check the original reply, scoped history and subsequent Team updates after reopening.
       resumeEnd.resolve();
       await expect
         .poll(() => endReply)
@@ -2107,7 +2130,11 @@ it.each(['delayed-request', 'lost-reply'] as const)(
   25_000,
 );
 
+// 1. Activate both Users releases on the same Team stream.
+// 2. Retire the original evaluator and refuse its retained Session.
+// 3. Publish a delta and verify Users@2 reads it through the original binding.
 it('keeps delivering an exact Team selection after its first Users evaluator retires', async () => {
+  // 1 — Activate both Users releases on the same Team stream.
   await manualCatalogAlarm();
   await acceptInitialHostedCatalog(
     baseline,
@@ -2156,6 +2183,7 @@ it('keeps delivering an exact Team selection after its first Users evaluator ret
     stopSourceIndex: null,
   });
 
+  // 2 — Retire the original evaluator and refuse its retained Session.
   expect((await catalog().retireRelease(users)).result).toMatchObject({
     _tag: 'Success',
     success: { status: 'retired' },
@@ -2164,6 +2192,8 @@ it('keeps delivering an exact Team selection after its first Users evaluator ret
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },
   });
+
+  // 3 — Publish a delta and verify Users@2 reads it through the original binding.
   const command = Effect.runSync(
     prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
       aggregateId: team.aggregateId,
@@ -2207,7 +2237,13 @@ it('keeps delivering an exact Team selection after its first Users evaluator ret
     });
 }, 15_000);
 
+// 1. Install receiver barriers for the original Start and End calls.
+// 2. Hold the original Start through sender expiry, then lose a committed retry reply.
+// 3. Hold the original End through sender expiry and observe its acknowledged retry.
+// 4. Run catalog recovery and reopen the selection at the same source position.
+// 5. Release both originals and verify exact assignments and continued delivery after eviction.
 it('recovers expired Team deliveries and a lost Start reply at source zero', async () => {
+  // 1 — Install receiver barriers for the original Start and End calls.
   await manualCatalogAlarm();
   const systemId = getInstanceSystemId();
   const source = { systemId, ...team };
@@ -2292,6 +2328,7 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
     return admit.call(this, request);
   });
   try {
+    // 2 — Hold the original Start through sender expiry, then lose a committed retry reply.
     const commit = { action: 'commit', ...initial, pins: incumbentPins };
     const startIssuedAt = Date.now();
     const interrupted = deploy(commit).then(
@@ -2333,6 +2370,7 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
       servingOrder: 1,
     });
 
+    // 3 — Hold the original End through sender expiry and observe its acknowledged retry.
     const stopIssuedAt = Date.now();
     expect((await catalog().retireRelease(users)).result).toMatchObject({
       _tag: 'Success',
@@ -2360,6 +2398,8 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
       destinationIndex: 2,
       predecessorCommandId: start.id,
     });
+
+    // 4 — Run catalog recovery and reopen the selection at the same source position.
     await evictDurableObject(catalog());
     expect(await runDurableObjectAlarm(catalog())).toBe(true);
     expect((await catalog().retireRelease(users)).result).toMatchObject({
@@ -2384,6 +2424,7 @@ it('recovers expired Team deliveries and a lost Start reply at source zero', asy
       endCommandId: null,
     });
 
+    // 5 — Release both originals and verify exact assignments and continued delivery after eviction.
     expect(lateStart).toBeUndefined();
     expect(lateEnd).toBeUndefined();
     resumeStart.resolve();
