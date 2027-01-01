@@ -1,4 +1,6 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { runOwnerEvaluatedCommandHook } from '@zerospin/core/commandSchedule/runOwnerEvaluatedCommandHook';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
@@ -18,7 +20,6 @@ import {
   prepareAggregateReplayInput,
   validateAggregateReplayDecision,
 } from '../aggregateReplayAdapter/prepareAggregateReplaySource.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { captureSelectionChanges } from '../makeSelectionFanoutQueue/captureSelectionChanges.js';
 import { aggregateSelectionBacklogLimit } from '../makeSelectionFanoutQueue/selectionStorage.js';
@@ -106,6 +107,10 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           restored.operations,
         );
       }
+      yield* runOwnerEvaluatedCommandHook(tx, {
+        aggregateRelease,
+        command: restored,
+      });
       return restored;
     }
 
@@ -200,6 +205,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
         command.operations,
       );
     }
+    yield* runOwnerEvaluatedCommandHook(tx, { aggregateRelease, command });
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );

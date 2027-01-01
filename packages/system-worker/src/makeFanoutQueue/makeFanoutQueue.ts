@@ -42,7 +42,6 @@ export type IFanoutEnrollmentError = IZerospinError<
   | 'aggregate-version-unsupported'
   | 'service-version-unsupported'
   | 'actor-version-unsupported'
-  | 'agent-version-unsupported'
   | 'fanout-subscriber-unavailable'
   | 'fanout-subscriber-enroll-failed'
   | 'fanout-subscriber-index-invalid'
@@ -431,7 +430,6 @@ export function makeFanoutQueue<
         | 'aggregate-version-unsupported'
         | 'service-version-unsupported'
         | 'actor-version-unsupported'
-        | 'agent-version-unsupported'
       >
     >;
     subscriberKeyFromIdentity(
@@ -443,7 +441,6 @@ export function makeFanoutQueue<
         | 'aggregate-version-unsupported'
         | 'service-version-unsupported'
         | 'actor-version-unsupported'
-        | 'agent-version-unsupported'
       >
     >;
     openReceiver(

@@ -13,7 +13,6 @@ import { makeFn, type IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import type { IAgentCatalogSelection } from '../SystemRepo/getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 function readCatalogSystemSpec(
@@ -51,17 +50,18 @@ export function findExecutableOwnerSpec(props: IExecutableOwner) {
   );
 }
 
-export const getAcceptedAgentSpec = Effect.fn('getAcceptedAgentSpec')(
-  function* (selection: IAgentCatalogSelection) {
-    const spec = yield* readCatalogSystemSpec(() =>
-      env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(selection),
-    );
-    if (spec === null) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    return spec;
-  },
-);
+/** Dispatch authority follows the current catalog, including when an old release remains listed. */
+export const getCurrentAcceptedSystemSpec = Effect.fn(
+  'getCurrentAcceptedSystemSpec',
+)(function* () {
+  const spec = yield* readCatalogSystemSpec(() =>
+    env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(),
+  );
+  if (spec === null) {
+    return yield* makeZerospinError('system-spec-not-accepted');
+  }
+  return spec;
+});
 
 export const requireExecutableQueryRelease = Effect.fn(
   'requireExecutableQueryRelease',

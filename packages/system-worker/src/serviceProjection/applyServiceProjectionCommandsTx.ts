@@ -1,4 +1,5 @@
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
@@ -11,7 +12,6 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { prepareServiceProjectionOccurrence } from './prepareServiceProjectionOccurrence.js';
 import { serviceProjectionDbConfig } from './serviceProjectionDbConfig.js';
@@ -25,7 +25,7 @@ export type IServiceSelectedPublication = {
 };
 
 /*
- * Service Actor and Agent projections share the evaluated operation order.
+ * Service Actor projections follow the evaluated operation order.
  * Each supplies the selection and the private progress to store with its delta.
  *
  * 1. Check capacity before modifying resources.
@@ -39,6 +39,9 @@ export function applyServiceProjectionCommandsTx<E, R>(
     rows: readonly IEvaluatedServiceCommand[];
     serviceRelease: IAnyServiceRelease;
     key: { serviceName: string; serviceVersion: number };
+    observe?: (
+      command: IEvaluatedServiceCommand,
+    ) => Effect.Effect<boolean, E, R>;
     readResources: () => Effect.Effect<IEncodedResourceShape[], E, R>;
     publish: (
       output: IServiceSelectedPublication,
@@ -48,7 +51,7 @@ export function applyServiceProjectionCommandsTx<E, R>(
 ) {
   const readResources = props.readResources.bind(props);
   const publish = props.publish.bind(props);
-  const { rows, serviceRelease, key } = props;
+  const { rows, serviceRelease, key, observe } = props;
   return Effect.gen(function* () {
     const { materializationHead, exposedCommandOutbox } =
       serviceProjectionDbConfig.schema;
@@ -82,7 +85,7 @@ export function applyServiceProjectionCommandsTx<E, R>(
     }
     let dispositionChainHash =
       head?.dispositionChainHash ?? genesisDispositionChainHash();
-    let graph = yield* readResources();
+    let graph = head?.selectionDenied ? [] : yield* readResources();
     tx.run(sql.raw('PRAGMA defer_foreign_keys = ON;'));
 
     // 2 — Preparation preserves model order while leaving outgoing work to the owner.
@@ -118,8 +121,11 @@ export function applyServiceProjectionCommandsTx<E, R>(
         });
       }
 
-      // 3 — A changed relation can expose untouched rows. Compare the full selection.
-      const nextGraph = yield* readResources();
+      const authorized = observe ? yield* observe(command) : true;
+
+      // 3 — Denial clears the selection while keeping all materialized rows.
+      // Regrant compares the full selection against the empty graph.
+      const nextGraph = authorized ? yield* readResources() : [];
       const identities = new Set(
         nextGraph.map(resource => `${resource.modelName}\0${resource.id}`),
       );
@@ -146,12 +152,14 @@ export function applyServiceProjectionCommandsTx<E, R>(
           singletonId: 1,
           serviceIndex: input.serviceIndex,
           dispositionChainHash: nextHash,
+          selectionDenied: !authorized,
         })
         .onConflictDoUpdate({
           target: materializationHead.singletonId,
           set: {
             serviceIndex: input.serviceIndex,
             dispositionChainHash: nextHash,
+            selectionDenied: !authorized,
           },
         })
         .run();

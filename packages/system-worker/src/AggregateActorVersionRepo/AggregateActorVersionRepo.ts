@@ -19,8 +19,10 @@ import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
 import { registerSessionNode } from '../AggregateChain/requireSessionAccess.js';
+import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { applyEvaluatedCommands } from '../aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommands.js';
 import { evaluatedCommandsFanoutSubscriber } from '../aggregateProjection/evaluatedCommandsFanoutSubscriber/evaluatedCommandsFanoutSubscriber.js';
 import { getSnapshot } from '../aggregateProjection/getSnapshot/getSnapshot.js';
@@ -38,6 +40,7 @@ import type { AggregateVersionChain } from '../AggregateVersionChain/AggregateVe
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { makeWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
 import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
 import {
@@ -51,6 +54,7 @@ import {
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
 import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
+import { registerCommandScheduleWake } from '../projection/registerCommandScheduleWake.js';
 import { AggregateChains } from '../repoServices/AggregateChains.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
@@ -123,6 +127,10 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     recoveryRegistry: this.recoveryRegistry,
     storage: this.ctx.storage,
     indexColumn: this.schema.materializationHead.aggregateIndex,
+    genesis: () =>
+      this.#declaredActor()?.onEvaluatedCommand
+        ? genesisDispositionChainHash()
+        : undefined,
     resources: Effect.gen({ self: this }, function* () {
       const system = yield* System;
       const release = yield* getByKeyOrThrow({
@@ -146,6 +154,54 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     }),
     actor: this.key,
     ownerRepo: getAggregateVersionRepo({ key: this.key }),
+  });
+
+  readonly #scheduleWake = registerCommandScheduleWake({
+    db: () => this.db,
+    key: this.key,
+    hook: `actor:${this.key.actorName}`,
+    wake: makeWakeRegistry(this.repoAlarms),
+    caughtUp: Effect.gen({ self: this }, function* () {
+      const { systemId, aggregateName, aggregateId } = this.key;
+      const chain = yield* getAggregateChain({
+        key: { systemId, aggregateName, aggregateId },
+      });
+      const { lastIndex } = yield* Effect.promise(() =>
+        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      const through = this.#materializedIndex();
+      return (
+        through >=
+        Math.min(lastIndex, this.#demand.withdrawalBound() ?? lastIndex)
+      );
+    }),
+    recover: occurrence =>
+      Effect.gen({ self: this }, function* () {
+        const { systemId, aggregateName, aggregateId } = this.key;
+        const chain = yield* getAggregateChain({
+          key: { systemId, aggregateName, aggregateId },
+        });
+        const admission = yield* Effect.promise(() =>
+          chain.readScheduledCommandAdmission(occurrence),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+        return admission !== null;
+      }),
+    admit: offer =>
+      Effect.gen({ self: this }, function* () {
+        const { systemId, aggregateName, aggregateVersion, aggregateId } =
+          this.key;
+        const chain = yield* getAggregateChain({
+          key: { systemId, aggregateName, aggregateId },
+        });
+        return yield* Effect.promise(() =>
+          chain.admitScheduledAggregateCommand({
+            ...offer,
+            aggregateName,
+            aggregateVersion,
+            aggregateId,
+          }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
   });
 
   readonly #socket = aggregateRepoSocket({
@@ -214,7 +270,9 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
-  async setSessionDemand(...input: [connectionId: string, wanted: boolean]) {
+  async setSessionDemand(
+    ...input: [connectionId: string, wanted: boolean]
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       setActorSessionDemand({
         input,
@@ -226,12 +284,29 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
+  async wakeActorSchedules(): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   async getInitializationStatus(): Promise<
     IRpcEnvelope<IActorInitializationStatus, IZerospinErrorJson>
   > {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(Effect.sync(() => this.#enrollment.status())),
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          if (
+            this.#declaredActor()?.onEvaluatedCommand &&
+            this.#demand.active()
+          ) {
+            yield* this.#enrollment.start();
+          }
+          return this.#enrollment.status();
+        }),
+      ),
     );
   }
 
@@ -262,8 +337,12 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
+  #materializedHead() {
+    return this.db.select().from(this.schema.materializationHead).get();
+  }
+
   #materializedCheckpoint() {
-    const head = this.db.select().from(this.schema.materializationHead).get();
+    const head = this.#materializedHead();
     if (!head) return null;
     return {
       aggregateIndex: head.aggregateIndex,
@@ -467,13 +546,22 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
               key: this.key,
               requested,
               readOwnerHead: () => {
-                const checkpoint = this.#materializedCheckpoint();
-                if (!checkpoint) {
+                const head = this.#materializedHead();
+                if (!head) {
                   throw new Error(
                     'Ready Actor projection is missing its checkpoint',
                   );
                 }
-                return checkpoint;
+                const {
+                  aggregateIndex,
+                  dispositionChainHash,
+                  selectionDenied,
+                } = head;
+                return {
+                  aggregateIndex,
+                  dispositionChainHash,
+                  selectionDenied,
+                };
               },
             }),
           ),

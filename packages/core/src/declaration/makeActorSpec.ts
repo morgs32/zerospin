@@ -52,6 +52,23 @@ export function makeActorSpec(
       actor.historicalContracts,
       (contract: IContractRelease) => contract.version,
     ),
+    ...(actor.scheduledContracts
+      ? {
+          scheduledContracts: projectSortedRecord(
+            actor.scheduledContracts,
+            (contract: IContractRelease) => contract.version,
+          ),
+        }
+      : {}),
+    ...(actor.onEvaluatedCommand
+      ? {
+          onEvaluatedCommand: true as const,
+          ownedModels: projectSortedRecord(
+            actor.ownedModels ?? {},
+            projectModelSpec,
+          ),
+        }
+      : {}),
     models: projectSortedRecord(actor.db.models, model => model.version),
     guards: Object.keys(actor.guards).sort(),
     contracts: projectSortedRecord(

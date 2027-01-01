@@ -35,7 +35,6 @@ export const SubscriptionContractsSpecSchema = Schema.Struct({
         contract.version !== 1 ||
         contract.continues !== undefined ||
         contract.external !== undefined ||
-        contract.agentResource !== undefined ||
         contract.protectedKeys !== undefined ||
         contract.resultJsonSchema !== null ||
         contract.failureJsonSchema !== null ||

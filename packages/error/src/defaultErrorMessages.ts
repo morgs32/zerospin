@@ -41,26 +41,6 @@ export const defaultErrorMessages = new Map<string, string>([
     "This actor's authentication policy requires credentials in the request.",
   ],
   [
-    'agent-aggregate-not-registered',
-    'The selected aggregate instance is not registered for this agent.',
-  ],
-  [
-    'agent-aggregate-unavailable',
-    'The aggregate release selected by the agent is unavailable in this system.',
-  ],
-  [
-    'agent-outcome-recovery-gap',
-    'The retained agent outcomes do not form the complete requested recovery history.',
-  ],
-  [
-    'agent-unavailable',
-    'The requested agent name or version is unavailable in this system.',
-  ],
-  [
-    'agent-version-owner-unavailable',
-    'The agent version does not belong to the selected aggregate release.',
-  ],
-  [
     'aggregate-admission-receipt-invalid',
     'The aggregate admission receipt does not match the submitted command and its valid push position.',
   ],

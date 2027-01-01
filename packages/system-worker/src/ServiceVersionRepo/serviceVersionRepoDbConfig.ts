@@ -1,3 +1,4 @@
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives, type IAnyTables } from '@zerospin/shapes';
 
@@ -8,6 +9,7 @@ import { evaluatedServiceCommandShape } from '../ServiceVersionChain/evaluatedSe
 
 export const serviceVersionRepoDbConfig = makeDbConfig({
   tables: {
+    ...commandScheduleDbConfig.tables,
     materializationHead: makeTable({
       name: 'materializationHead',
       shape: {

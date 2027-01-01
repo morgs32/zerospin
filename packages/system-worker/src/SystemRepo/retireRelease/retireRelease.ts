@@ -22,6 +22,7 @@ import {
 } from '../releaseUse/releaseUse.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
+import { isScheduleDispatcher } from './isScheduleDispatcher.js';
 import {
   readExecutableReleaseDependencies,
   type IExecutableReleaseDependency,
@@ -42,6 +43,7 @@ import {
 export type IReleaseRetirementBlocker =
   | IReleaseUseBlocker
   | IExecutableReleaseDependency
+  | { status: 'schedule-dispatcher' }
   | { status: 'selection-stop-pending'; binding: ISelectionStop['binding'] };
 
 export type IReleaseRetirementResult =
@@ -59,9 +61,21 @@ const decideRetirementTx = makeTx('SystemRepo.decideRetirementTx')(function* (
   observations: ReadonlyMap<string, IReleaseUseBlocker>,
 ): Effect.fn.Return<
   IReleaseRetirementResult | { uninspected: IReleaseUseRegistration[] },
-  Effect.Error<ReturnType<typeof readExecutableReleaseDependencies>>
+  | Effect.Error<ReturnType<typeof readExecutableReleaseDependencies>>
+  | Effect.Error<ReturnType<typeof getAcceptedSystemSpec>>
 > {
   if (isReleaseRetired(kv, release)) return { status: 'retired', release };
+  const current = yield* getAcceptedSystemSpec({
+    db: tx,
+    selection: undefined,
+  });
+  if (isScheduleDispatcher(current, release)) {
+    return {
+      status: 'blocked',
+      release,
+      blockers: [{ status: 'schedule-dispatcher' }],
+    };
+  }
   const uninspected: IReleaseUseRegistration[] = [];
   const uses: IReleaseUseBlocker[] = [];
   for (const registration of registeredReleaseUses(kv, release)) {
@@ -97,6 +111,13 @@ const fenceSelectionConsumer = makeTx('SystemRepo.fenceSelectionConsumer')(
   ) {
     const key = pendingReleaseRetirementKey(release);
     if (isReleaseRetired(kv, release) || kv.get(key) !== undefined) return;
+    const current = yield* getAcceptedSystemSpec({
+      db: tx,
+      selection: undefined,
+    });
+    if (isScheduleDispatcher(current, release)) {
+      return [{ status: 'schedule-dispatcher' as const }];
+    }
     const spec = yield* getAcceptedSystemSpec({ db: tx, selection: release });
     if (!spec) return yield* makeZerospinError('owner-release-not-accepted');
     const incoming = yield* readExecutableReleaseDependencies(tx, kv, release);

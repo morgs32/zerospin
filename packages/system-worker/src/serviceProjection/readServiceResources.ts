@@ -29,7 +29,7 @@ export const readServiceResources = Effect.fn('readServiceResources')(
     const { exposedModels } = actor;
     return yield* readSelectedResources({
       db,
-      models: visibleModels(serviceRelease),
+      models: { ...visibleModels(serviceRelease), ...actor.ownedModels },
       exposedModels,
       selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
       identity: yield* bindProjection({ actor, identity }),

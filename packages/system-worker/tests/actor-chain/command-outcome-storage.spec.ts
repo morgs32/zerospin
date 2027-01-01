@@ -3,6 +3,8 @@ import {
   decodeCommandOutcomeColumns,
   encodeCommandOutcomeColumns,
 } from '@zerospin/core/contracts/commandOutcomeColumns';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -12,7 +14,6 @@ import { aggregateVersionArchiveDbConfig } from '../../src/AggregateVersionArchi
 import {
   decodeAggregateEvaluatedCommandRow,
   encodeAggregateEvaluatedCommandRow,
-  type IEvaluatedAggregateCommand,
 } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.js';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.js';
 import {
@@ -24,7 +25,6 @@ import { serviceVersionArchiveDbConfig } from '../../src/ServiceVersionArchive/s
 import {
   decodeServiceEvaluatedCommandRow,
   encodeServiceEvaluatedCommandRow,
-  type IEvaluatedServiceCommand,
 } from '../../src/ServiceVersionChain/evaluatedServiceCommand.js';
 import { serviceVersionRepoDbConfig } from '../../src/ServiceVersionRepo/serviceVersionRepoDbConfig.js';
 

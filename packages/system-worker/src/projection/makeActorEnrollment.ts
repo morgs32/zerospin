@@ -1,3 +1,4 @@
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -8,6 +9,7 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import { getColumnTable, sql } from 'drizzle-orm';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
 
@@ -36,6 +38,29 @@ type IEnrollmentRpc<A> = Promise<IRpcEnvelope<A, IZerospinErrorJson>>;
 type IEnrollingActor = Omit<typeof ImportedActorEnrollment.Type, 'checkpoint'>;
 
 const { actorEnrollment, resourceChangeIndex } = actorEnrollmentDbConfig.schema;
+
+const commitActorEnrollmentReady = makeTx('ActorEnrollment.commitReady')(
+  function* (
+    tx: ITx,
+    indexColumn: AnySQLiteColumn<{ data: number }>,
+    genesis: string | undefined,
+  ) {
+    if (genesis !== undefined) {
+      tx.run(sql`INSERT INTO ${getColumnTable(indexColumn)}
+        (singletonId, ${sql.identifier(indexColumn.name)}, dispositionChainHash)
+        VALUES (1, 0, ${genesis}) ON CONFLICT DO NOTHING`);
+    }
+    // A snapshot may have advanced the head before demand began. Genesis
+    // still defines the earliest checkpoint for incremental resource reads.
+    tx.update(actorEnrollment)
+      .set(
+        genesis === undefined
+          ? { ready: true }
+          : { ready: true, caughtUpThrough: 0, dispositionChainHash: genesis },
+      )
+      .run();
+  },
+);
 
 function initializationStatus(db: IDb): IActorInitializationStatus {
   const row = db.select().from(actorEnrollment).get();
@@ -89,6 +114,7 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
   indexColumn: AnySQLiteColumn<{ data: number }>;
   recoveryRegistry: IRecoveryRegistry<R>;
   storage: Pick<DurableObjectStorage, 'sync'>;
+  genesis(): string | undefined;
   resources: Effect.Effect<
     {
       models: IAnyModels;
@@ -225,13 +251,17 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
             resourceId: row.resourceId,
           }
         : null;
+    // Owner snapshots cannot reconstruct prior authored Actor activity.
+    const genesis = props.genesis();
     const checkpoint =
-      row.caughtUpThrough !== null && row.dispositionChainHash !== null
-        ? {
-            caughtUpThrough: row.caughtUpThrough,
-            dispositionChainHash: row.dispositionChainHash,
-          }
-        : yield* importPage(cursor);
+      genesis !== undefined
+        ? { caughtUpThrough: 0, dispositionChainHash: genesis }
+        : row.caughtUpThrough !== null && row.dispositionChainHash !== null
+          ? {
+              caughtUpThrough: row.caughtUpThrough,
+              dispositionChainHash: row.dispositionChainHash,
+            }
+          : yield* importPage(cursor);
     if (checkpoint === null) return;
 
     // 2 — Use the same inclusive position even if more commands have since arrived.
@@ -255,7 +285,7 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
     }
 
     // 3 — The separate notified flag keeps a lost notification retryable.
-    db.update(actorEnrollment).set({ ready: true }).run();
+    yield* commitActorEnrollmentReady(db, props.indexColumn, genesis);
     yield* Effect.promise(() => props.storage.sync());
   });
 

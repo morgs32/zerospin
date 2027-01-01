@@ -1,5 +1,7 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { modelId } from '@zerospin/core/models/modelId';
+import { primitives } from '@zerospin/shapes';
 
 import {
   reservation,
@@ -9,7 +11,10 @@ import {
 export const expireServiceReservationV1 = makeContract({
   definition: defineServiceContract('expireReservation'),
   version: 1,
-  resource: reservation,
+  payload: {
+    resourceId: modelId({ model: reservation }),
+    dueAt: primitives.integer(),
+  },
   operations: { remove: reservationV1.operations.delete },
   program: ({ payload, operations }) =>
     operations.remove({ resourceId: payload.resourceId }),

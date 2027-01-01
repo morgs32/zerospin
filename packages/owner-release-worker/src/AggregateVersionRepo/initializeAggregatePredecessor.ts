@@ -12,6 +12,7 @@ import {
   importBranchPage,
   readBranchImport,
 } from '@zerospin/system-worker/resourceBranch/importBranchPage';
+import { stageBranchSchedules } from '@zerospin/system-worker/resourceBranch/stageBranchSchedules';
 import * as Effect from 'effect/Effect';
 
 import type { replayCommand } from './replayCommands/replayCommand.js';
@@ -164,6 +165,29 @@ const importAggregateBranch = Effect.fn(
         cursor,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
+    const staged = yield* stageBranchSchedules({
+      db,
+      terminal: page,
+      ...(release.scheduledContracts
+        ? { contracts: release.scheduledContracts }
+        : {}),
+      read: schedule =>
+        Effect.promise(() =>
+          source.readAggregateBranchPage({
+            aggregateVersion: key.aggregateVersion,
+            cursor,
+            schedule,
+          }),
+        ).pipe(Effect.flatMap(readRpcEnvelope)),
+    }).pipe(
+      Effect.as(true),
+      Effect.catch(error =>
+        error.code === 'branch-schedule-checkpoint-changed'
+          ? Effect.succeed(false)
+          : Effect.fail(error),
+      ),
+    );
+    if (!staged) continue;
     importBranchPage(
       db,
       visibleModels(release),

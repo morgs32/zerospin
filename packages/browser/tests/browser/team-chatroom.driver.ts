@@ -72,7 +72,18 @@ export async function open(actor: 'member' | 'moderator') {
         );
         return { aggregateIndex, pushIndex, payload, failure };
       });
-    return { ...nodeState, aggregateIndex, message, messages, commands };
+    const scheduleMarker = db.query.membership
+      .findMany()
+      .sync()
+      .find(row => row.userId === 'user_schedule_marker');
+    return {
+      ...nodeState,
+      aggregateIndex,
+      message,
+      messages,
+      commands,
+      scheduleMarker,
+    };
   };
   let droppedPatch: Promise<void> | undefined;
   return {

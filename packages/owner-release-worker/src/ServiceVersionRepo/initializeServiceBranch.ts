@@ -8,6 +8,7 @@ import {
   importBranchPage,
   readBranchImport,
 } from '@zerospin/system-worker/resourceBranch/importBranchPage';
+import { stageBranchSchedules } from '@zerospin/system-worker/resourceBranch/stageBranchSchedules';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Effect from 'effect/Effect';
 
@@ -47,6 +48,25 @@ export const initializeServiceBranch = Effect.fn(
     const page = yield* Effect.promise(() =>
       chain.readServiceBranchPage({ serviceVersion, cursor }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
+    const staged = yield* stageBranchSchedules({
+      db,
+      terminal: page,
+      ...(release.scheduledContracts
+        ? { contracts: release.scheduledContracts }
+        : {}),
+      read: schedule =>
+        Effect.promise(() =>
+          chain.readServiceBranchPage({ serviceVersion, cursor, schedule }),
+        ).pipe(Effect.flatMap(readRpcEnvelope)),
+    }).pipe(
+      Effect.as(true),
+      Effect.catch(error =>
+        error.code === 'branch-schedule-checkpoint-changed'
+          ? Effect.succeed(false)
+          : Effect.fail(error),
+      ),
+    );
+    if (!staged) continue;
     importBranchPage(
       db,
       visibleModels(release),

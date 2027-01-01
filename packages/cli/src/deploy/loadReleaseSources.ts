@@ -21,11 +21,6 @@ export interface ILoadedOwnerRelease {
   source: IReleaseSource;
 }
 
-export interface ILoadedAgentRelease {
-  release: IOwnerRelease & { agentName: string; agentVersion: number };
-  source: IReleaseSource;
-}
-
 async function namedImports(modulePath: string) {
   const source = ts.createSourceFile(
     modulePath,
@@ -67,7 +62,7 @@ export async function loadReleaseSources(props: {
     !Object.keys(system.aggregates).length &&
     !Object.keys(system.services).length
   ) {
-    return { ownerReleases: [], agentReleases: [] };
+    return { ownerReleases: [] };
   }
   let systemPath: string | undefined;
   for (const entry of await namedImports(configPath)) {
@@ -126,7 +121,6 @@ export async function loadReleaseSources(props: {
       releaseSpec: makeReleaseSpec(release),
     });
   }
-  const agentReleases: ILoadedAgentRelease[] = [];
   mapValues(system.aggregates, (owner, aggregateName) => {
     mapValues(owner.releases, (release, version) =>
       addOwner(
@@ -135,16 +129,6 @@ export async function loadReleaseSources(props: {
         `aggregates.${aggregateName}.releases[${version}]`,
       ),
     );
-    mapValues(owner.agents ?? {}, (agent, agentName) => {
-      const { aggregateVersion, agentVersion } = agent;
-      agentReleases.push({
-        release: { aggregateName, aggregateVersion, agentName, agentVersion },
-        source: requireSource(
-          agent,
-          `aggregates.${aggregateName}.agents.${agentName}`,
-        ),
-      });
-    });
   });
   mapValues(system.services, (owner, serviceName) => {
     mapValues(owner.releases, (release, version) =>
@@ -154,16 +138,6 @@ export async function loadReleaseSources(props: {
         `services.${serviceName}.releases[${version}]`,
       ),
     );
-    mapValues(owner.agents ?? {}, (agent, agentName) => {
-      const { serviceVersion, agentVersion } = agent;
-      agentReleases.push({
-        release: { serviceName, serviceVersion, agentName, agentVersion },
-        source: requireSource(
-          agent,
-          `services.${serviceName}.agents.${agentName}`,
-        ),
-      });
-    });
   });
-  return { ownerReleases, agentReleases };
+  return { ownerReleases };
 }

@@ -414,8 +414,7 @@ export const prepareOwnerReleaseBindings = makeFn(
     originalBindings.some(
       binding =>
         binding.type === 'durable_object_namespace' &&
-        /_(?:ACTOR_)?VERSION_(?:REPO|CHAIN|ARCHIVE)$/.test(binding.name) &&
-        !binding.name.includes('_AGENT_'),
+        /_(?:ACTOR_)?VERSION_(?:REPO|CHAIN|ARCHIVE)$/.test(binding.name),
     )
   ) {
     return yield* makeZerospinError({

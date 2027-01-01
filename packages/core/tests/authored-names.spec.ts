@@ -3,12 +3,9 @@ import * as Schema from 'effect/Schema';
 import { describe, expect, it } from 'vitest';
 
 import { makeActor } from '../src/actor/makeActor.ts';
-import { makeAggregateAgentRelease } from '../src/agent/makeAggregateAgentRelease.ts';
-import { makeServiceAgentRelease } from '../src/agent/makeServiceAgentRelease.ts';
 import { defineAggregate } from '../src/aggregate/defineAggregate.ts';
 import { makeAggregate } from '../src/aggregate/make/makeAggregate.ts';
 import { defineAggregateContract } from '../src/contracts/defineAggregateContract.ts';
-import { defineServiceContract } from '../src/contracts/defineServiceContract.ts';
 import { makeContract } from '../src/contracts/make/makeContract.ts';
 import { makeAggregateContractExtension } from '../src/contracts/makeAggregateContractExtension.ts';
 import { ReleaseSpecSchema } from '../src/declaration/ReleaseSpecSchemas.ts';
@@ -17,7 +14,6 @@ import { makeModel } from '../src/models/make/makeModel.ts';
 import { makeQueryDbVersion } from '../src/models/make/makeQueryDbVersion.ts';
 import { makeServicePublisherSubscriptionContracts } from '../src/models/makeSubscriptionContracts.ts';
 import { defineService } from '../src/service/defineService.ts';
-import { makeService } from '../src/service/make/makeService.ts';
 import { defineServiceActor } from '../src/serviceActor/defineServiceActor.ts';
 import { makeSystem } from '../src/system/make/makeSystem/makeSystem.ts';
 import { makeSystemSpec } from '../src/system/make/makeSystemSpec.ts';
@@ -30,22 +26,14 @@ const order = makeModel({
   attributes: {},
   indexes: [],
 });
-const props = { resource, version: 1, program: () => Effect.void } as const;
 const expire = makeContract({
   definition: defineAggregateContract('expire'),
-  ...props,
+  version: 1,
+  payload: {},
+  operations: { create: order.operations.create },
+  program: ({ operations }) =>
+    operations.create({ resourceId: 'ord_one', attributes: {} }),
 });
-const discard = makeContract({
-  definition: defineServiceContract('discard'),
-  ...props,
-});
-const schedule = { model: order, fields: [], dueAt: () => null } as const;
-const agent = {
-  agentName: 'purchases',
-  agentVersion: 2,
-  commandSchedules: { expire: { ...schedule, contract: expire } },
-} as const;
-const owner = { aggregateName: 'user', aggregateVersion: 1 } as const;
 const user = makeAggregate({
   definition: defineAggregate({ name: 'user' }),
   version: 1,
@@ -79,29 +67,15 @@ describe('authored names', () => {
     expect(defineService({ name }).name).toBe(name);
     expect(() => defineService({ name: 'Purchase' })).toThrow(invalid);
   });
-  it('checks Agent names', () => {
-    const purchases = makeAggregateAgentRelease({
-      ...agent,
-      ...owner,
-      agentName: name,
-    });
-    expect(purchases.agentName).toBe(name);
-    expect(() =>
-      makeAggregateAgentRelease({ ...agent, ...owner, agentName: 'Purchase' }),
-    ).toThrow(invalid);
-  });
-
   it.each([
     { systemName: 'Bad-Name' },
-    { aggregateAgents: { 'Bad-Name': {} } },
-    { serviceAgents: { 'Bad-Name': {} } },
+    { aggregates: { 'Bad-Name': {} } },
+    { services: { 'Bad-Name': {} } },
   ])('checks registry names even with empty metadata %j', changed => {
     const spec = {
       systemName: 'shop',
       aggregates: {},
       services: {},
-      aggregateAgents: {},
-      serviceAgents: {},
     };
     expect(() =>
       Schema.decodeUnknownSync(SystemSpecBodySchema)({ ...spec, ...changed }),
@@ -224,60 +198,4 @@ describe('reserved subscription names', () => {
       ).toThrow(`Subscription reserves command ${commandName}`);
     },
   );
-});
-
-describe('Agent registration', () => {
-  const aggregateError =
-    'Aggregate Agent must bind its exact registered owner release';
-  it('checks the Aggregate Agent key against the declaration', () => {
-    const orders = makeAggregateAgentRelease({ ...agent, ...owner });
-    const user = { releases, agents: { orders } };
-    // @ts-expect-error The registered name must be purchases.
-    expect(() => makeSystem({ name: 'shop', aggregates: { user } })).toThrow(
-      aggregateError,
-    );
-  });
-
-  it.each([{ aggregateName: 'other' }, { aggregateVersion: 2 }] as const)(
-    'refuses an Aggregate Agent bound to %j',
-    changed => {
-      const purchases = makeAggregateAgentRelease({
-        ...agent,
-        ...owner,
-        ...changed,
-      });
-      const user = { releases, agents: { purchases } };
-      // @ts-expect-error The Agent must bind user@1.
-      expect(() => makeSystem({ name: 'shop', aggregates: { user } })).toThrow(
-        aggregateError,
-      );
-    },
-  );
-
-  const stock = makeService({
-    definition: { name: 'stock' },
-    version: 1,
-    models: { order },
-    contracts: { discard },
-  });
-  it.each([
-    { agentName: 'other' },
-    { serviceName: 'other' },
-    { serviceVersion: 2 },
-  ] as const)('refuses a Service Agent bound to %j', changed => {
-    const purchases = makeServiceAgentRelease({
-      ...agent,
-      commandSchedules: { discard: { ...schedule, contract: discard } },
-      serviceName: 'stock',
-      serviceVersion: 1,
-      ...changed,
-    });
-    const services = {
-      stock: { releases: { 1: stock }, agents: { purchases } },
-    };
-    // @ts-expect-error Only purchases bound to stock@1 may be registered here.
-    expect(() => makeSystem({ ...shop, services })).toThrow(
-      'Service Agent must bind its exact registered owner release',
-    );
-  });
 });

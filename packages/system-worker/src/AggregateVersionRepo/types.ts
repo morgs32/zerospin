@@ -1,6 +1,7 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { IAggregateSessionSnapshot } from '@zerospin/core/aggregateSession/types';
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import type { IIdentityBindings } from '@zerospin/core/identity/IdentityBindingsSchema';
 import type {
   IReadQuery,
@@ -15,7 +16,6 @@ import type { RpcTarget } from 'cloudflare:workers';
 import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IAggregateActorProjectionSnapshotRequest } from '../aggregateProjection/types.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type {
   AggregateExternalContinuationSchema,
   AggregateInvocation,
@@ -26,6 +26,7 @@ import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IAggregateSelectionSubscription } from '../makeSelectionFanoutQueue/selectionEnrollment.js';
 import type { ISelectionStop } from '../makeSelectionFanoutQueue/selectionStorage.js';
 import type {
+  IBranchScheduleRead,
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
@@ -42,6 +43,7 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
+  reconcileScheduleWake(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   inspectPendingInvocations(): Promise<
     IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
   >;
@@ -97,6 +99,7 @@ export interface IAggregateVersionRepo {
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,
+    schedule?: IBranchScheduleRead,
   ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
   deliverCommands: IAggregateOriginalCommandSubscriber['receive'];
   readonly finalizeCommandSubscriber: IAggregateOriginalCommandSubscriber;

@@ -3,11 +3,6 @@ import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import {
-  aggregateAgentBindings,
-  serviceAgentBindings,
-} from '../../makeWranglerConfig.js';
-
 import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
 import { runWranglerCommand } from './runWranglerCommand.js';
 
@@ -66,39 +61,23 @@ export const readWorkerVersion = makeFn('readWorkerVersion')(function* (
   });
 });
 
-const agentNamespaces = [...aggregateAgentBindings, ...serviceAgentBindings];
-
 export const readWorkerVersionBindings = makeFn('readWorkerVersionBindings')(
   function* (workspace: IWranglerDeploymentWorkspace, versionId: string) {
     const {
       resources: { bindings },
     } = yield* readWorkerVersion(workspace, versionId);
-    // Inspect every Agent namespace, including installations absent from the
-    // next declaration. Dropping a binding could strand their durable work.
-    for (const binding of bindings) {
-      if (binding.type !== 'durable_object_namespace') continue;
-      if (
-        !/^(AGGREGATE|SERVICE)_AGENT_/.test(binding.name) &&
-        !/^(Aggregate|Service)Agent/.test(binding.class_name ?? '')
-      ) {
-        continue;
-      }
-      const [name, suffix, ...extra] = binding.name.split('__');
-      if (
-        !binding.namespace_id ||
-        extra.length > 0 ||
-        (suffix !== undefined && !/^[A-F0-9]{64}$/.test(suffix)) ||
-        !agentNamespaces.some(
-          expected =>
-            expected.name === name &&
-            expected.class_name === binding.class_name,
-        )
-      ) {
-        return yield* makeZerospinError({
-          code: 'zerospin-agent-worker-namespace-unverified',
-          message: `Worker version ${versionId} cannot retain Agent namespace ${binding.name} (${binding.class_name ?? 'missing class'}).`,
-        });
-      }
+    // A retained namespace can be stranded even if it has no current catalog entry.
+    const retired = bindings.find(
+      binding =>
+        binding.type === 'durable_object_namespace' &&
+        (/^(AGGREGATE|SERVICE)_AGENT_/.test(binding.name) ||
+          /^(Aggregate|Service)Agent/.test(binding.class_name ?? '')),
+    );
+    if (retired) {
+      return yield* makeZerospinError({
+        code: 'zerospin-worker-legacy-agent-namespace',
+        message: `Worker version ${versionId} retains retired Agent namespace ${retired.name}.`,
+      });
     }
     return bindings;
   },

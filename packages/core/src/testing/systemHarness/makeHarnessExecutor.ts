@@ -16,6 +16,7 @@ import {
   authorizeActor,
   requireUnexpired,
 } from '../../actor/authorizeActor.ts';
+import { runOwnerEvaluatedCommandHook } from '../../commandSchedule/runOwnerEvaluatedCommandHook.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import { applyAdmittedSubscriptionTx } from '../../contracts/applyAdmittedSubscriptionTx.ts';
 import {
@@ -30,6 +31,7 @@ import type {
 import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import { encodePayload } from '../../contracts/encodePayload.ts';
+import type { IEvaluatedAggregateOperation } from '../../contracts/evaluatedAggregateCommand.ts';
 import { buildExternalContinuation } from '../../contracts/externalExecution/buildExternalContinuation.ts';
 import type { IExternalOutcome } from '../../contracts/ExternalOutcomeSchema.ts';
 import { encodeCommandRefusal } from '../../contracts/failureCodec.ts';
@@ -51,9 +53,11 @@ import type {
 } from '../../contracts/types.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
+import { withSavepoint } from '../../drizzle/withSavepoint.ts';
 import type { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import { validateIdentityPayload } from '../../identity/validateIdentityPayload.ts';
 import type { ISystem } from '../../system/types.ts';
+import { sha256 } from '../../utils/sha256.ts';
 
 import {
   executeHarnessCommand,
@@ -67,7 +71,6 @@ import type {
 } from './executionTypes.ts';
 import { harnessAddress } from './harnessAddress.ts';
 import type { makeHarnessStores } from './makeHarnessStores.ts';
-import type { makeHarnessAgents } from './reconcileHarnessAgents.ts';
 import { runHarnessExternal } from './runHarnessExternal.ts';
 import type { ISystemHarnessCommand } from './types.ts';
 
@@ -110,12 +113,33 @@ const applyHarnessSubscriptionTx = makeTx('systemHarness.applySubscription')(
     },
   ) {
     const { store, admitted } = props;
-    return yield* applyAdmittedSubscriptionTx({
+    const operations = yield* applyAdmittedSubscriptionTx({
       tx,
       release: store.release,
       command: admitted,
       aggregateId: store.kind === 'aggregate' ? store.aggregateId : undefined,
     });
+    const evaluation = {
+      outcome: {
+        _tag: 'Success' as const,
+        success: null,
+        finalizedAt: admitted.admittedAt,
+      },
+      operations,
+      dispositionChainHash: sha256(JSON.stringify([admitted.id, operations])),
+    };
+    if (store.kind === 'aggregate' && 'aggregateIndex' in admitted) {
+      yield* runOwnerEvaluatedCommandHook(tx, {
+        aggregateRelease: store.release,
+        command: { ...admitted, ...evaluation },
+      });
+    } else if (store.kind === 'service' && 'serviceIndex' in admitted) {
+      yield* runOwnerEvaluatedCommandHook(tx, {
+        serviceRelease: store.release,
+        command: { ...admitted, ...evaluation },
+      });
+    }
+    return operations;
   },
 );
 
@@ -123,7 +147,6 @@ const applyHarnessSubscriptionTx = makeTx('systemHarness.applySubscription')(
 export function makeHarnessExecutor(props: {
   system: ISystem;
   readAggregateApi: IAggregateApiRead;
-  agents: Effect.Success<ReturnType<typeof makeHarnessAgents>>;
   stores: Effect.Success<ReturnType<typeof makeHarnessStores>>;
   queue: IQueuedHarnessWork[];
   indexByChain: Map<string, number>;
@@ -137,7 +160,6 @@ export function makeHarnessExecutor(props: {
     indexByChain,
     countExecution,
     readAggregateApi,
-    agents,
     provideReleaseLayer,
   } = props;
   const cache = new Map<string, IHarnessExecution>();
@@ -351,7 +373,6 @@ export function makeHarnessExecutor(props: {
     store: IHarnessOwnerStore;
     command: ISystemHarnessCommand;
     encoded: IEncodedHarnessCommand;
-    scheduled: boolean;
     principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
     access: Effect.Effect<IActorAccess, IAnyError> | undefined;
   }) {
@@ -360,30 +381,6 @@ export function makeHarnessExecutor(props: {
     const key = commandKey(store, command.id);
     const previous = yield* lookupExecution(store, encoded);
 
-    // The store pins one owner instance and release. Each Agent name has
-    // one installed version there, verified by resolveHarnessPrincipal.
-    if (previous === undefined && command.origin === 'scheduled') {
-      const progress = store.agentProgress.get(command.agentName);
-      // An interrupted flush still owns each position it enqueued.
-      const reserved = command.pushIndex <= (progress?.enqueued ?? 0);
-      if (
-        command.pushIndex !== (progress?.admitted ?? 0) + 1 ||
-        reserved !== props.scheduled
-      ) {
-        return yield* makeZerospinError(
-          'system-harness-agent-producer-index-invalid',
-        );
-      }
-    }
-
-    yield* agents
-      .initialize([store])
-      .pipe(
-        Effect.mapError(() =>
-          makeZerospinError('system-harness-agent-initialization-failed'),
-        ),
-      );
-    yield* agents.catchUp(store);
     if (previous !== undefined) {
       if (previous.outcome._tag === 'Success') {
         const value =
@@ -411,82 +408,124 @@ export function makeHarnessExecutor(props: {
       actorAccess?._tag === 'ActorAccessDenied'
         ? makeZerospinError('actor-access-denied')
         : undefined;
-    const execution = yield* store.publication.withPermits(1)(
-      Effect.gen(function* () {
-        const exit = denied
-          ? Exit.fail(denied)
-          : yield* provideReleaseLayer(
-              store.release,
-              Effect.exit(
-                executeHarnessCommand({
+    const sourceIndex = (indexByChain.get(store.chainAddress) ?? 0) + 1;
+    const finalize = makeTx('systemHarness.finalize')(function* (tx: ITx) {
+      const exit = denied
+        ? Exit.fail(denied)
+        : yield* Effect.exit(
+            withSavepoint({
+              tx,
+              program: ({ tx: nested }) =>
+                executeHarnessCommand(nested, {
                   store,
                   command,
                   principal: { ...principal, actorAccess },
                 }),
-              ),
-            );
-        const finalizedAt = new Date(yield* Clock.currentTimeMillis);
-        let outcome: ICommandOutcome;
-        let resultExit: IHarnessExecution['exit'];
-        if (Exit.isSuccess(exit)) {
-          outcome = {
-            _tag: 'Success',
-            success: exit.value.encodedResult,
-            finalizedAt,
-          };
-          resultExit = Exit.succeed(exit.value.value);
-        } else if (denied) {
-          outcome = {
-            _tag: 'Failure',
-            failure: yield* encodeError(denied),
-            finalizedAt,
-          };
-          resultExit = exit;
-        } else {
-          const failure = yield* encodeCommandRefusal({
-            contract,
-            cause: exit.cause,
+            }),
+          );
+      const finalizedAt = new Date(yield* Clock.currentTimeMillis);
+      let outcome: ICommandOutcome;
+      let resultExit: IHarnessExecution['exit'];
+      if (Exit.isSuccess(exit)) {
+        outcome = {
+          _tag: 'Success',
+          success: exit.value.encodedResult,
+          finalizedAt,
+        };
+        resultExit = Exit.succeed(exit.value.value);
+      } else if (denied) {
+        outcome = {
+          _tag: 'Failure',
+          failure: yield* encodeError(denied),
+          finalizedAt,
+        };
+        resultExit = exit;
+      } else {
+        const failure = yield* encodeCommandRefusal({
+          contract,
+          cause: exit.cause,
+        });
+        outcome = { _tag: 'Failure', failure, finalizedAt };
+        resultExit = Exit.failCause(exit.cause);
+      }
+      const work = Exit.isSuccess(exit) ? exit.value.work : [];
+      const operations: IEvaluatedAggregateOperation[] = Exit.isSuccess(exit)
+        ? [...exit.value.modelOperations]
+        : [];
+      for (const entry of work) {
+        if (entry.kind === 'command') {
+          const reference = entry.continuation;
+          operations.push({
+            operationName: 'command',
+            operationIndex: entry.operationIndex,
+            command: entry.command,
+            ...(reference === undefined ? {} : { continuation: reference }),
           });
-          outcome = { _tag: 'Failure', failure, finalizedAt };
-          resultExit = Exit.failCause(exit.cause);
         }
+        if (entry.kind === 'external') {
+          operations.push({
+            operationName: 'external',
+            operationIndex: entry.externalOrigin.operationIndex,
+            externalContractName: entry.contract.commandName,
+            externalContractVersion: entry.contract.version,
+            payload: entry.payload,
+            ...(entry.continuation ? { continuation: entry.continuation } : {}),
+          });
+        }
+      }
+      operations.sort((a, b) => a.operationIndex - b.operationIndex);
+      const evaluation = {
+        outcome,
+        dispositionChainHash: sha256(
+          JSON.stringify([encoded.id, sourceIndex, outcome]),
+        ),
+        operations,
+        ...(actorAccess ? { actorAccess } : {}),
+      };
+      if (store.kind === 'aggregate' && 'aggregateName' in encoded) {
+        yield* runOwnerEvaluatedCommandHook(tx, {
+          aggregateRelease: store.release,
+          command: { ...encoded, ...evaluation, aggregateIndex: sourceIndex },
+        });
+      } else if (store.kind === 'service' && 'serviceName' in encoded) {
+        yield* runOwnerEvaluatedCommandHook(tx, {
+          serviceRelease: store.release,
+          command: { ...encoded, ...evaluation, serviceIndex: sourceIndex },
+        });
+      }
+      return { outcome, resultExit, work };
+    });
+    return yield* store.publication.withPermits(1)(
+      Effect.gen(function* () {
+        const {
+          outcome,
+          resultExit,
+          work: emitted,
+        } = yield* provideReleaseLayer(store.release, finalize(store.db));
         const execution: IHarnessExecution = {
           command: structuredClone(encoded),
           exit: resultExit,
           outcome: structuredClone(outcome),
         };
         cache.set(key, execution);
-        const sourceIndex = advanceChain(store);
-        if (Exit.isSuccess(exit)) {
-          for (const work of exit.value.work) {
-            const queued = { ...work, sourceIndex };
-            if (queued.kind !== 'selection') {
-              // Snapshot the recorded operation without cloning the live owner store.
-              const input =
-                queued.kind === 'command' ? queued.command : queued.payload;
-              if (queued.kind === 'external') {
-                Object.freeze(queued.externalOrigin);
-              }
-              Object.freeze(queued);
-              settlements.set(queued, { input: structuredClone(input) });
+        advanceChain(store);
+        for (const work of emitted) {
+          const queued = { ...work, sourceIndex };
+          if (queued.kind !== 'selection') {
+            // Snapshot the recorded operation without cloning the live owner store.
+            const input =
+              queued.kind === 'command' ? queued.command : queued.payload;
+            if (queued.kind === 'external') {
+              Object.freeze(queued.externalOrigin);
             }
-            queue.push(queued);
+            Object.freeze(queued);
+            settlements.set(queued, { input: structuredClone(input) });
           }
-        }
-        // A refusal also consumes the position. A later projection
-        // failure must not allow another command to reuse that position.
-        if (command.origin === 'scheduled') {
-          store.agentProgress.set(command.agentName, {
-            admitted: command.pushIndex,
-            enqueued: store.agentProgress.get(command.agentName)?.enqueued ?? 0,
-          });
+          queue.push(queued);
         }
         return execution;
       }),
     );
-    agents.retainConfirmation(store);
-    yield* agents.catchUp(store);
-    return execution;
   });
 
   const execute = (
@@ -510,6 +549,23 @@ export function makeHarnessExecutor(props: {
         }),
       };
       return yield* executeResolved({ store, encoded, source, principal });
+    });
+
+  const executeScheduled = (encoded: IEncodedHarnessCommand) =>
+    Effect.gen(function* () {
+      const store = yield* stores.forCommand(encoded);
+      const principal = yield* resolveHarnessPrincipal({
+        store,
+        command: encoded,
+        system,
+        framework: true,
+      });
+      return yield* executeResolved({
+        store,
+        encoded,
+        source: 'scheduled',
+        principal,
+      });
     });
 
   const executeResolved = Effect.fn('systemHarness.executeResolved')(
@@ -581,14 +637,13 @@ export function makeHarnessExecutor(props: {
       }
 
       // The policy read can be interrupted. Keep the owner outcome and its
-      // Agent confirmations together once execution starts.
+      // the local schedule changes together once execution starts.
       return yield* store.execution.withPermits(1)(
         Effect.uninterruptibleMask(restore =>
           executeAtStore({
             store,
             command,
             encoded,
-            scheduled: source === 'scheduled',
             principal,
             access: access && restore(access),
           }),
@@ -805,6 +860,7 @@ export function makeHarnessExecutor(props: {
     executeExternal,
     executeRecorded,
     pendingContinuation,
+    executeScheduled,
   };
 }
 

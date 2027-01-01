@@ -1,10 +1,6 @@
 import type { IInferIdFromAbbreviation } from '@zerospin/shapes';
 import type { ManagedRuntime, Schema } from 'effect';
 
-import type {
-  IAggregateAgentRelease,
-  IServiceAgentRelease,
-} from '../agent/types.ts';
 import type { IAggregateRegistry } from '../aggregate/types.ts';
 import type { IRef } from '../models/types.ts';
 import type { IServiceRegistry } from '../service/types.ts';
@@ -43,13 +39,13 @@ export type IAggregateRegistryEntry<
   RELEASES extends IAggregateRegistry = IAggregateRegistry,
 > = Readonly<{
   releases: RELEASES;
-  agents?: Readonly<Record<string, IAggregateAgentRelease>>;
+  scheduleDispatcher?: number;
 }>;
 export type IServiceRegistryEntry<
   RELEASES extends IServiceRegistry = IServiceRegistry,
 > = Readonly<{
   releases: RELEASES;
-  agents?: Readonly<Record<string, IServiceAgentRelease>>;
+  scheduleDispatcher?: number;
 }>;
 
 export type ISystem<

@@ -1,4 +1,8 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import {
+  EvaluatedAggregateCommandSchema,
+  type IEvaluatedAggregateCommand,
+} from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { prepareBoundReplayAppliedOperation } from '@zerospin/core/contracts/prepareReplayAppliedOperation';
 import {
   isSubscribed,
@@ -9,10 +13,6 @@ import { makeFn } from '@zerospin/logger';
 import * as Schema from 'effect/Schema';
 
 import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
-import {
-  EvaluatedAggregateCommandSchema,
-  type IEvaluatedAggregateCommand,
-} from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 
 /** Decode the source-owned release output and bind portable model operations to that release. */
 export const prepareEvaluatedCommandForReplay = makeFn(

@@ -16,11 +16,6 @@ const columns: { type: IDeclarationType; title: string; icon: string }[] = [
     icon: 'M16 7a4 4 0 1 1-8 0a4 4 0 0 1 8 0 M4 21v-2a8 8 0 0 1 16 0v2',
   },
   {
-    type: 'agent',
-    title: 'Agents',
-    icon: 'M12 3v3 M5 7h14v13H5z M9 12h.01 M15 12h.01 M9 16h6 M2 11v5 M22 11v5',
-  },
-  {
     type: 'model',
     title: 'Models',
     icon: 'M4 5c0-4 16-4 16 0s-16 4-16 0 M4 5v14c0 4 16 4 16 0V5 M4 12c0 4 16 4 16 0',

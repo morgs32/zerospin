@@ -66,12 +66,13 @@ export const resolveAggregateExecution = makeFn(
       );
     }
     if (preparedReplayPayload._tag === 'Refused') {
+      const reverseActor =
+        'actorName' in command &&
+        actor !== undefined &&
+        actor.version < command.actorVersion;
       if (
         executionContract === undefined ||
-        (command.contractVersion <= executionContract.version &&
-          (!('actorName' in command) ||
-            actor === undefined ||
-            command.actorVersion <= actor.version))
+        (command.contractVersion <= executionContract.version && !reverseActor)
       ) {
         return yield* makeZerospinError(
           'aggregate-replay-prepared-payload-invalid',
@@ -139,7 +140,10 @@ export const resolveAggregateExecution = makeFn(
             contract: executionContract,
             payload,
           })
-        : { actorClaims: undefined, access: undefined };
+        : {
+            actorClaims: undefined,
+            access: undefined,
+          };
     return {
       executionContract,
       ...receivingFacts,

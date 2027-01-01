@@ -1,3 +1,4 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
@@ -6,8 +7,8 @@ import * as Effect from 'effect/Effect';
 
 import { serviceCommandResolution } from '../actorVersionHistory/commandResolution.js';
 import { encodePendingResolution } from '../actorVersionHistory/resolutionStorage.js';
+import { runEvaluatedCommandHook } from '../projection/runEvaluatedCommandHook.js';
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { applyServiceProjectionCommandsTx } from './applyServiceProjectionCommandsTx.js';
 import { readServiceResources } from './readServiceResources.js';
@@ -31,6 +32,14 @@ export const applyEvaluatedCommandsTx = makeTx(
   );
   yield* applyServiceProjectionCommandsTx(tx, {
     ...props,
+    observe: command =>
+      runEvaluatedCommandHook({
+        tx,
+        release: serviceRelease,
+        actor,
+        command,
+        identity: key.identity,
+      }).pipe(Effect.map(result => result._tag === 'Authorized')),
     readResources: () =>
       readServiceResources(tx, serviceRelease, actor, key.identity),
     publish: (output, command) =>

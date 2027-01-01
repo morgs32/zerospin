@@ -1,6 +1,6 @@
 ---
 title: Test authored behavior
-description: Execute commands, query disposable SQLite and test Agent schedules with a controlled clock in the Node-only System harness.
+description: Execute commands, query disposable SQLite and test scheduled commands with a controlled clock in the Node-only System harness.
 order: 14
 ---
 
@@ -22,7 +22,7 @@ center square. A second query sees both moves. Both tests live with the
 ## Execute a command and query its owner
 
 This example assumes a Promotion Service that reserves for ten minutes
-and an [Agent schedule](/reference/sdk#agent-command-schedules) for
+and a [Marketplace scheduling hook](/reference/sdk#schedule-commands-from-evaluated-hooks) for
 `expireReservation`. The imports follow Shopping’s layout.
 
 ```ts
@@ -87,15 +87,7 @@ carry `actorName`, `actorVersion`, captured `claims`, `nodeId`, `sessionName` an
 scopes reads to the Actor’s selected rows and exposed columns. Exercise
 external continuations through emitted work and `flush()`.
 
-To test Agent admission directly, call `harness.push()` with `origin: 'scheduled'`,
-the owner name and version, the Aggregate ID when applicable, `agentName`,
-`agentVersion`, a stable
-command `id`, the scheduled `commandName` and `contractVersion`, and
-`payload: { resourceId, dueAt }`. Omit claims. Start `pushIndex` at 1 for
-each Agent installation. A rejected submission leaves that position available.
-An admitted business refusal consumes the position. Retrying the same command
-with its original ID returns its retained result or failure without running
-the program again. The owner uses the contract’s own read permissions.
+Schedule through the release hook and use `harness.flush()` to exercise its due command. Use Workerd to test real Chain admission, dispatcher handoff and recovery.
 
 Direct pushes supply a command explicitly. To test whether a committed row
 actually schedules it, [control time and flush](#control-time-and-external-services).
@@ -180,7 +172,7 @@ are committed and immediately readable. Here `outcome.success` is `null`.
 An authored business rejection returns `outcome._tag === 'Failure'` and
 `outcome.failure`. Both branches include `outcome.finalizedAt`. Admission
 refusals fail the Effect. Call `flush()` separately when the test needs the effects of
-emitted commands, external work or scheduled Agent commands.
+emitted commands, external work or scheduled commands.
 
 ## Test a reminder across a settings change
 
@@ -188,29 +180,17 @@ For the [reminder example](/guides/server-and-external-work#schedule-a-reminder)
 supply a test provider that records reminder IDs. Disable notifications
 before the deadline, advance the test clock past it, enable notifications
 and call `harness.flush()`. Query the reminder and check that `notifyAt` is
-still `null` and the provider received no request. Push the old Agent command
-directly to exercise a delivery already in flight and check the same facts.
+still `null` and the provider received no request. In Workerd, hold the original while an eligibility change commits, then release the original and check the same facts.
 
 For an eligible reminder, advance past the scheduled time and flush. Check
 the provider ID, the owner’s `sentAt` and the cleared deadline. A second
-command with the same payload and a fresh producer position must leave those
+command with the same payload and a fresh occurrence must leave those
 facts unchanged. Retrying the same command ID would only check duplicate
 handling.
 
 ## Control time and external services
 
-`harness.flush()` runs queued work and due Agent commands until nothing is
-runnable at the current time. The harness projects committed owner rows.
-For each due occurrence it queues a command for the exact Agent-only
-contract with the resource ID and original deadline. The harness assigns a command ID before
-owner execution. The Agent makes no optimistic changes and receives no
-execution callback.
-
-To test a [live schedule failure](/handbook/checkpointed-agent-initialization#recover-from-interrupted-delivery),
-make `dueAt` throw after a successful import. Push another owner command
-and flush again. The affected Agent keeps its earlier deadlines and never
-retries the callback. Other Agents still observe the new command.
-A failure during initial import leaves that Agent without a schedule.
+`harness.flush()` runs queued work and due owner schedules until nothing is runnable at the current time. Observe the original command’s model changes and any recorded work. Use a test provider to count actual external requests.
 
 Provide the same test Clock around the complete program. Advance it explicitly
 and flush again. For a late alarm, advance past the deadline and check that

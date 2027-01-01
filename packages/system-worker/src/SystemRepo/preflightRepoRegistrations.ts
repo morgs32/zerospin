@@ -21,8 +21,6 @@ import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive
 import { aggregateActorArchiveNameUtils } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { getAggregateActorExposedArchive } from '../AggregateActorExposedArchive/getAggregateActorExposedArchive.js';
 import { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
-import { aggregateAgentRepoDbConfig } from '../AggregateAgentRepo/aggregateAgentRepoDbConfig.js';
-import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import { aggregateChainDbConfig } from '../AggregateChain/aggregateChainDbConfig.js';
 import { aggregateChainNameUtils } from '../AggregateChain/aggregateChainName.js';
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
@@ -50,8 +48,6 @@ import { serviceActorCommandArchiveNameUtils } from '../ServiceActorCommandArchi
 import { getServiceActorExposedArchive } from '../ServiceActorExposedArchive/getServiceActorExposedArchive.js';
 import { serviceActorArchiveNameUtils } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
-import { serviceAgentRepoDbConfig } from '../ServiceAgentRepo/serviceAgentRepoDbConfig.js';
-import { serviceAgentRepoMigratableDORepoConfig } from '../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
 import { getServiceChain } from '../ServiceChain/getServiceChain.js';
 import { serviceChainDbConfig } from '../ServiceChain/serviceChainDbConfig.js';
 import { serviceChainNameUtils } from '../ServiceChain/serviceChainName.js';
@@ -66,7 +62,7 @@ import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersio
 
 import { systemRepoDbConfig } from './systemRepoDbConfig.js';
 
-interface IStorageReader {
+export interface IStorageReader {
   preflightStorage(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
 }
 
@@ -74,7 +70,7 @@ function layout<KEY extends { systemId: string }>(props: {
   names: IRepoNameUtils<KEY>;
   config: IDbConfig;
   includesModels?: boolean;
-  getRepo?: (props: { key: KEY }) => Effect.Effect<IStorageReader, IAnyError>;
+  getRepo: (props: { key: KEY }) => Effect.Effect<IStorageReader, IAnyError>;
 }) {
   const { names, config, includesModels, getRepo } = props;
   const fixed = Object.values(config.schema).map(getTableName);
@@ -97,7 +93,7 @@ function layout<KEY extends { systemId: string }>(props: {
       }
       // Resolve children only outside the catalog gate. A child can be waiting
       // for its own registration to finish on this same SystemRepo.
-      return getRepo ? () => getRepo({ key }) : undefined;
+      return () => getRepo({ key });
     }),
   };
 }
@@ -125,10 +121,6 @@ export const releaseRepoLayouts = {
     getRepo: getAggregateActorVersionRepo,
     includesModels: true,
   }),
-  AggregateAgentRepo: layout({
-    names: aggregateAgentRepoMigratableDORepoConfig.nameUtils,
-    config: aggregateAgentRepoDbConfig,
-  }),
   ServiceVersionRepo: layout({
     names: serviceVersionRepoNameUtils,
     config: serviceVersionRepoDbConfig,
@@ -150,10 +142,6 @@ export const releaseRepoLayouts = {
     config: serviceProjectionDbConfig,
     getRepo: getServiceActorVersionRepo,
     includesModels: true,
-  }),
-  ServiceAgentRepo: layout({
-    names: serviceAgentRepoMigratableDORepoConfig.nameUtils,
-    config: serviceAgentRepoDbConfig,
   }),
 };
 const layouts = {

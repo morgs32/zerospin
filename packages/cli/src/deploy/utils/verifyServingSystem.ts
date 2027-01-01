@@ -19,9 +19,7 @@ import type {
   IWranglerDeploymentWorkspace,
 } from './deploymentTypes.js';
 import { openRemoteWorkerBinding } from './openRemoteWorkerBinding.js';
-import { retainAgentPlacements } from './prepareAgentWorker.js';
 import { readWorkerDeployment } from './readWorkerDeployment.js';
-import { readWorkerVersionBindings } from './readWorkerVersionBindings.js';
 import { hasServingWorkerVersion } from './stageSystemWorkerUpdate.js';
 import {
   canResumeSystemPromotion,
@@ -223,16 +221,6 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(
             'The serving System identity, current SystemSpec or accepted owner pins changed since review.',
         });
       }
-    }
-    // Verify both ends of the serving bindings before retrying a traffic
-    // write and again before accepting an already promoted candidate.
-    if (recovery?.specHash === project.systemSpec.hash) {
-      yield* retainAgentPlacements({
-        workspace,
-        servingBindings: yield* readWorkerVersionBindings(workspace, versionId),
-        incumbentSystemSpec,
-        staged: recovery.agents,
-      });
     }
     return {
       deployment,

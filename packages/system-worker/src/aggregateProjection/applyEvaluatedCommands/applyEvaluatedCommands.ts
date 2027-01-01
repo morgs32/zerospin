@@ -1,10 +1,10 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import * as Effect from 'effect/Effect';
 
 import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
-import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 
 import { applyEvaluatedCommandsTx } from './applyEvaluatedCommandsTx.js';
 

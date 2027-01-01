@@ -115,7 +115,7 @@ Team Chatroom uses the Clerk user ID as the stable suffix for a Team membership.
 
 ## Query against model declarations
 
-An Actor release captures a whole-row selection with `db.findMany(itemV1, options)` on a `makeQueryDbVersion({ models })` database. An [Agent schedule](/reference/sdk#agent-command-schedules) names a registered model and the specific fields its deadline calculation needs.
+An Actor release captures a whole-row selection with `db.findMany(itemV1, options)` on a `makeQueryDbVersion({ models })` database.
 
 Contract and extension programs pass the same imported declaration to their scoped read-only `db` using `db.findFirst(model, options)`, `db.findFirstOrThrow(model, options)` or `db.findMany(model, options)`. These scoped methods return synchronous Effects. For a missing row, the optional read succeeds with `undefined` and the required read fails with `sdk.RowNotFound.make()`. Declare `failures: { rowNotFound: sdk.RowNotFound }` in a contract that propagates this refusal. `findMany` returns an array.
 

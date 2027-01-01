@@ -167,11 +167,13 @@ function* resolvePreparedServiceReplay(props: {
     originalAccess,
     preparedReplayInput,
   } = props;
+  const sourceActorVersion =
+    'actorName' in command ? command.actorVersion : undefined;
   const reverseActorVersion =
     executionContract !== undefined &&
-    'actorName' in command &&
+    sourceActorVersion !== undefined &&
     receivingActor !== undefined &&
-    command.actorVersion > receivingActor.version
+    sourceActorVersion > receivingActor.version
       ? receivingActor.version
       : undefined;
   if (preparedReplayInput._tag === 'ActorAdapterRefused') {

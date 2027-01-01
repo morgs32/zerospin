@@ -1,13 +1,11 @@
+import { EvaluatedServiceCommandSchema } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import { validateServiceReplayDecision } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
-import {
-  decodeServiceEvaluatedCommandRow,
-  EvaluatedServiceCommandSchema,
-} from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { decodeServiceEvaluatedCommandRow } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';

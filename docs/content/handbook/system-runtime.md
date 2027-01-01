@@ -12,7 +12,7 @@ deployed code. The same portable description can be produced by two builds
 with different callback bodies, so a deployment needs both identities.
 
 1. `makeSystem` checks declarations, release predecessors, commands, read
-   dependencies, Actors, model ownership and Agents. After validation it
+   dependencies, Actors, model ownership and scheduled grants. After validation it
    finalizes the contract lineages the releases can reach.
 2. `makeSystemSpec` projects those declarations into a portable snapshot.
    Each owner has its own version registries. A release selects exact versions
@@ -25,8 +25,7 @@ with different callback bodies, so a deployment needs both identities.
    stay out of the snapshot.
 3. The CLI resolves named release imports. The framework SystemWorker
    routes calls and owns the catalog and Chains. An owner release Worker
-   supplies its executable declarations and materialization. Each selected
-   Agent has its own Worker. A **pin** binds a release to the deployed
+   supplies its executable declarations and materialization. A **pin** binds a release to the deployed
    executable that must handle its work, including recovery.
 
 ## What deployment success means
@@ -56,8 +55,7 @@ layout markers and registrations inside the catalog write guard.
 See [storage inspection](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout).
 
 The CLI waits for SystemRepo to run that
-version, activates the staged Agents and calls `initialize`. It rechecks
-the serving deployment and Agents before reporting success. First deployment
+version and calls `initialize`. It rechecks the serving deployment before reporting success. First deployment
 also verifies public ingress. After interruption, retain the deployment
 records and [resume from the same project](/guides/develop-and-deploy#deploy-the-backend-then-connect-the-frontend).
 A traffic change can already have happened when readiness fails.
@@ -68,8 +66,7 @@ digest, waits for readiness and confirms that the resulting deployment ID
 matches the one serving at the Instance. A repeated attempt can recover its
 recorded outcome even if another deployment has since taken over.
 
-In SystemRepo, `hostedDeployment` checks retained owner builds and Agent
-selections before committing the catalog and exact pins. For each affected
+In SystemRepo, `hostedDeployment` checks retained owner builds and dispatch selections before committing the catalog and exact pins. For each affected
 Service, `initializeServices` sends the full release membership to
 `ServiceChain.enrollServiceReleases`, including when the Chain is warm.
 The Chain applies changes in **catalog commit order** and acknowledges
@@ -88,16 +85,15 @@ catalog and become the serving deployment.
 `SystemRepo.registerSystemSpec` decodes the supplied snapshot and recomputes
 its hash. `prepareSystemSpecRegistration` compares immutable facts with prior
 accepted snapshots and checks name reservations, Worker pins, executable
-dependencies and Agent schedule declarations. Reusing a version with different facts
+dependencies and scheduled grants. Reusing a version with different facts
 is a conflict even if an intervening deployment omitted it.
 
 `registerSystemSpecTx` saves the new snapshot when needed, updates the current
-hash, records Agent installations and retirements and marks owner initialization
+hash and marks owner initialization
 pending. Losing the reply after commit leaves enough information to resume.
-Repeating the current hash can retry a failed installation without creating
+Repeating the current hash can retry failed initialization without creating
 another snapshot. `initializeOwners` rechecks the selection after remote calls
-and clears only the pending request it covered. See
-[Agent initialization](/handbook/checkpointed-agent-initialization).
+and clears only the pending request it covered. Initialization rearms the designated release’s pending schedules.
 
 ## Deliver an Actor selection
 
@@ -116,7 +112,7 @@ Each entry in `release.subscriptions` owns three private version-1 contracts for
 - `applySubscriptionDelta` links to `previousSourceIndex` and applies `upserted` and `deleted` together.
 - `endSubscription` clears only this source’s scope.
 
-Both directions preserve original IDs, model versions and publisher timestamps. Users keeps invitations from distinct Teams in separate scopes even when their original IDs match. A timestamp change alone updates that row. Replay and Actor and Agent projections use the same times.
+Both directions preserve original IDs, model versions and publisher timestamps. Users keeps invitations from distinct Teams in separate scopes even when their original IDs match. A timestamp change alone updates that row. Replay and Actor projections use the same times.
 
 SystemRepo opens the required owners and wakes each existing Organization once during startup. New instances initialize on first use. When AggregateChain registers a new instance, `SystemRepo.registerAggregate` records pending enrollments for both directions in the registration transaction. Its alarm calls the source VersionRepos once AggregateChain can accept callbacks. Each source arms its own alarm before committing enrollment. Repeating enrollment preserves the original position and any acknowledgement.
 
@@ -202,7 +198,7 @@ VersionRepos even though they share an AggregateChain.
    check.
 2. Before registration can change the catalog, `preflightRepoStorage` checks
    the migration ledger and expected source tables. Child registration
-   checks the applicable deployment or Agent installation. A mismatch stops
+   checks the applicable deployment. A mismatch stops
    startup before applying schema changes.
 3. `initializeMigratableSchema` rechecks the source. Empty storage gets the
    current graph and its represented migration history together. Existing
@@ -230,7 +226,7 @@ startup replay.
 ## Why work resumes after eviction
 
 A Repo has one physical alarm. `makeRecoveryRegistry` attaches delivery
-drains. `makeWakeRegistry` contributes Agent deadlines and installation work.
+drains. `makeWakeRegistry` contributes pending command deadlines.
 The SQL rows and cursors tell a new activation what remains to do.
 
 A producer calls `repoAlarms.commitWithRecovery`. Under the scheduling permit

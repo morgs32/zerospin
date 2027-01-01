@@ -3,7 +3,10 @@ import { visibleModels } from '@zerospin/core/models/selectionModels';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError } from '@zerospin/error';
 import { readResourceChangePage } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
-import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
+import type {
+  IBranchScheduleRead,
+  IResourceBranchCursor,
+} from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import { genesisDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 
@@ -11,7 +14,8 @@ export function readPage(
   db: IDb,
   release: IAnyServiceRelease,
   cursor: IResourceBranchCursor | null,
-  minimumServiceIndex = 0,
+  minimumServiceIndex?: number,
+  schedule?: IBranchScheduleRead,
 ) {
   const { materializationHead } = serviceVersionRepoDbConfig.schema;
   return readResourceChangePage(
@@ -26,7 +30,7 @@ export function readPage(
     (materializedThrough, branchThrough) => {
       if (
         (release.branchFrom !== undefined && branchThrough === null) ||
-        materializedThrough < minimumServiceIndex
+        materializedThrough < (minimumServiceIndex ?? 0)
       ) {
         throw makeZerospinError({
           code: 'service-branch-predecessor-pending',
@@ -34,5 +38,8 @@ export function readPage(
         });
       }
     },
+    schedule,
+    minimumServiceIndex !== undefined &&
+      Object.keys(release.scheduledContracts ?? {}).length > 0,
   );
 }

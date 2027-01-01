@@ -17,11 +17,6 @@ import * as Schema from 'effect/Schema';
 import { compileWorker } from './compileWorker.js';
 import { loadZerospinProject } from './loadZerospinConfigFn.js';
 import { sendCloudBundle, type ICloudBundle } from './sendCloudBundle.js';
-import {
-  selectedAgentRelease,
-  selectedAgents,
-} from './utils/planAgentWorkers.js';
-import { compileAgentWorker } from './utils/writeAgentWorkerEntrypoint.js';
 import { makeOwnerReleaseEntrypoint } from './utils/writeOwnerReleaseEntrypoint.js';
 
 const require = createRequire(import.meta.url);
@@ -37,8 +32,7 @@ export function getCloudDeployUrl() {
  *
  * 1. Resolve the project and attempt identity.
  * 2. Compile each owner release.
- * 3. Compile selected Agents.
- * 4. Submit and dispose of the build directory.
+ * 3. Submit and dispose of the build directory.
  */
 export const deployCloud = Effect.fn('deployCloud')(function* (props: {
   cwd: string;
@@ -58,7 +52,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (props: {
       message: 'Set ZEROSPIN_SECRET_KEY before deploying to Cloud.',
     });
   }
-  const { config, agentReleases, ownerReleases } = yield* loadZerospinProject({
+  const { config, ownerReleases } = yield* loadZerospinProject({
     cwd,
     resolveReleaseSources: true,
   }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
@@ -68,7 +62,6 @@ export const deployCloud = Effect.fn('deployCloud')(function* (props: {
       const systemSpec = Schema.decodeUnknownSync(SystemSpecSchema)(
         makeSystemSpec({ system: config.system }),
       );
-      const agents = selectedAgents(systemSpec);
       const root = path.join(cwd, '.wrangler', 'zerospin');
       await fs.mkdir(root, { recursive: true });
       const directory = await fs.mkdtemp(path.join(root, 'cloud-'));
@@ -102,29 +95,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (props: {
           });
         }
 
-        // 3 — The Agent selection pins its owner without importing that release.
-        for (const agent of agents) {
-          const aggregate = 'aggregateName' in agent;
-          const workerName = [
-            aggregate ? 'aggregate' : 'service',
-            aggregate ? agent.aggregateName : agent.serviceName,
-            agent.agentName,
-          ].join('--');
-          const selection = selectedAgentRelease(systemSpec, agent);
-          if (!selection) {
-            throw new Error('Missing selection for ' + workerName);
-          }
-          const javascript = await compileAgentWorker({
-            directory: cwd,
-            agent: selection,
-            agentReleases,
-            workerName,
-            entrypoint: path.join(directory, workerName + '.js'),
-          });
-          modules.push({ ...selection, javascript });
-        }
-
-        // 4 — Stop following the attempt on interrupt. Cloud continues accepted work.
+        // 3 — Stop following the attempt on interrupt. Cloud continues accepted work.
         const stopped = new globalThis.AbortController();
         const interrupt = () => stopped.abort();
         process.on('SIGINT', interrupt);

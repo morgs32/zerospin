@@ -1,4 +1,5 @@
 import { aggregateExposedCommandsTable } from '@zerospin/core/aggregateSession/aggregateExposedCommandsTable';
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
@@ -12,6 +13,7 @@ const materializationHead = makeTable({
     singletonId: primitives.integer({ primaryKey: true }),
     aggregateIndex: primitives.integer(),
     dispositionChainHash: primitives.text(),
+    selectionDenied: primitives.boolean({ defaultValue: false }),
   },
 });
 
@@ -19,6 +21,7 @@ const materializationHead = makeTable({
 export const aggregateProjectionDbConfig = makeDbConfig({
   tables: {
     ...actorEnrollmentDbConfig.tables,
+    ...commandScheduleDbConfig.tables,
     resourceChangeIndex: actorResourceChangeIndex,
     exposedCommandOutbox: makeTable({
       name: 'exposedCommandOutbox',

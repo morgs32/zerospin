@@ -1,8 +1,8 @@
 import type { IModelSpec } from '@zerospin/core/models/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { mapValues, pick } from 'es-toolkit';
+import { mapValues } from 'es-toolkit';
 
-export type IDeclarationType = 'actor' | 'agent' | 'model' | 'contract';
+export type IDeclarationType = 'actor' | 'model' | 'contract';
 
 export interface IDeclarationCard {
   id: string;
@@ -79,13 +79,7 @@ function projectDeclarationSection(
   name: string,
   owner: IOwner,
 ): IDeclarationSection {
-  const {
-    releases,
-    modelVersions,
-    actorVersions,
-    agentVersions,
-    contractVersions,
-  } = owner;
+  const { releases, modelVersions, actorVersions, contractVersions } = owner;
   const resolveModels = (
     bindings: Readonly<Record<string, number>>,
   ): IModelSpec[] =>
@@ -116,44 +110,6 @@ function projectDeclarationSection(
     return card;
   };
 
-  mapValues(agentVersions, versions =>
-    mapValues(versions, agent => {
-      if (agent === undefined) {
-        throw new Error(`SystemSpec has no Agent declaration`);
-      }
-      const card = register('agent', agent.name, agent.agentVersion);
-      card.scopes ??= [];
-      if (!card.scopes.some(scope => scope.version === agent.agentVersion)) {
-        const fieldsByModel = new Map<string, Set<string>>();
-        const models: Record<string, number> = Object.create(null);
-        const contracts = mapValues(agent.commandSchedules, schedule => {
-          const { modelName, modelVersion, fields } = schedule;
-          models[modelName] = modelVersion;
-          const selected = fieldsByModel.get(modelName) ?? new Set(['id']);
-          for (const field of fields) selected.add(field);
-          fieldsByModel.set(modelName, selected);
-          return schedule.contractVersion;
-        });
-        card.scopes.push(
-          projectDeclarationScope({
-            version: agent.agentVersion,
-            models: resolveModels(models).map(model => {
-              const fields = fieldsByModel.get(model.modelName)!;
-              return {
-                ...model,
-                attributes: model.attributes.filter(field => fields.has(field)),
-                propertiesShape: pick(model.propertiesShape, [...fields]),
-                attributesShape: pick(model.attributesShape, [...fields]),
-                indexes: [],
-              };
-            }),
-            contracts,
-            contractVersions,
-          }),
-        );
-      }
-    }),
-  );
   Object.values<IOwner['releases'][number]>(releases).forEach(release => {
     mapValues(release.actors, (version, actorName) => {
       const actor = actorVersions[actorName]?.[version];
@@ -167,7 +123,7 @@ function projectDeclarationSection(
           projectDeclarationScope({
             version: actor.version,
             models: Object.values(actor.exposedModels ?? {}),
-            contracts: actor.contracts,
+            contracts: { ...actor.contracts, ...actor.scheduledContracts },
             contractVersions,
           }),
         );

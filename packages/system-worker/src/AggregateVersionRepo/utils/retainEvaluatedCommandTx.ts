@@ -1,10 +1,8 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 
-import {
-  encodeAggregateEvaluatedCommandRow,
-  type IEvaluatedAggregateCommand,
-} from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { encodeAggregateEvaluatedCommandRow } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { recordResourceChanges } from '../../resourceBranch/resourceBranch.js';
 import { aggregateVersionRepoDbConfig } from '../aggregateVersionRepoDbConfig.js';
 

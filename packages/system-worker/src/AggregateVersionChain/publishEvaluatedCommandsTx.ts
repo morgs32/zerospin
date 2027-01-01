@@ -1,3 +1,4 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -5,10 +6,7 @@ import { eq } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
 import { aggregateVersionChainDbConfig } from './aggregateVersionChainDbConfig.js';
-import {
-  originalSessionPush,
-  type IEvaluatedAggregateCommand,
-} from './evaluatedAggregateCommand.js';
+import { originalSessionPush } from './evaluatedAggregateCommand.js';
 
 export interface IArchiveAppend {
   firstAggregateIndex: number;

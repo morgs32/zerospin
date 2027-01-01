@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
@@ -20,7 +21,6 @@ import { ServiceVersionChains } from '../../../packages/system-worker/src/repoSe
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { readServiceCommand } from '../../../packages/system-worker/src/ServiceChain/readServiceCommand.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
-import type { IEvaluatedServiceCommand } from '../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import {
   verifyAggregateSelection,
   verifyServiceSelection,

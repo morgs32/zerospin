@@ -12,7 +12,6 @@ export function reportActorInitialization<State extends { phase: string }>(
   if (state?.phase !== 'initializing' || connection.readyState !== 1) return;
   try {
     if (status.status === 'failed') {
-      connection.setState(null);
       connection.send(
         JSON.stringify({ type: 'initialization-failed', code: status.code }),
       );

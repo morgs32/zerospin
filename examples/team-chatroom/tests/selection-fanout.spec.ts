@@ -47,6 +47,7 @@ const fanoutSystem = makeSystem({
   aggregates: {
     ...system.aggregates,
     team: {
+      scheduleDispatcher: 2,
       releases: { ...system.aggregates.team.releases, 3: dualPublisherTeamV3 },
     },
   },

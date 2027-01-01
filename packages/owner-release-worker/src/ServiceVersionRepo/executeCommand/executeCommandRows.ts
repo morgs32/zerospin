@@ -1,9 +1,9 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import {
   makeZerospinError,
   prettyUnknownFailure,
   type IZerospinError,
 } from '@zerospin/error';
-import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import * as Effect from 'effect/Effect';
 
 import { executeCommand } from './executeCommand.js';

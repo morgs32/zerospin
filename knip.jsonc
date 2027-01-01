@@ -71,9 +71,6 @@
     "packages/cli": {
       "entry": ["src/cli.tsx", "src/commands/**/*.tsx", "src/commands/**/*.ts"],
     },
-    "packages/agent-worker": {
-      "entry": ["src/*.ts"],
-    },
     "packages/owner-release-worker": {
       "entry": ["src/*.ts"],
     },

@@ -24,7 +24,6 @@ import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
-import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
 import { authorizeSelectionEnrollment } from '../retireRelease/selectionRetirement.js';
@@ -41,9 +40,8 @@ import {
   type systemRepoDbConfig,
 } from '../systemRepoDbConfig.js';
 
-import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { initializeInstanceSelections } from './initializeSelections.js';
-import { retireAgentProducers } from './retireAgents.js';
+import { wakeScheduledReleases } from './wakeScheduledReleases.js';
 
 const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
   function* (db: IDb<typeof systemRepoDbConfig>) {
@@ -98,8 +96,9 @@ const initializeAggregateReleases = Effect.fn(
   hosted: IOwnerInitialization['hosted'];
   kv: SyncKvStorage;
   pending: IOwnerInitialization;
+  scheduledOnly: boolean;
 }) {
-  const { db, systemId, system, hosted, kv, pending } = props;
+  const { db, systemId, system, hosted, kv, pending, scheduledOnly } = props;
   const initializationId = ownerInitializationId(pending);
   const checkpointPrefix = ownerStartupCheckpointPrefix(pending);
 
@@ -108,22 +107,25 @@ const initializeAggregateReleases = Effect.fn(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
       Effect.gen(function* () {
         // Hosted readiness covers every release. A local or self-hosted deployment
-        // opens only releases participating in subscriptions.
+        // opens releases participating in subscriptions or Actor dispatch.
         const isAggregateEligible = (aggregateVersion: number) =>
           !isReleaseClosed(kv, { aggregateName, aggregateVersion });
         const isServiceEligible = (
           serviceName: string,
           serviceVersion: number,
         ) => !isReleaseClosed(kv, { serviceName, serviceVersion });
+        const dispatcher = aggregate.scheduleDispatcher;
         const releases = Object.values(aggregate.releases).filter(
-          release =>
-            isAggregateEligible(release.version) &&
-            (hosted !== undefined ||
-              Object.keys(release.subscriptions ?? {}).length > 0 ||
-              getAggregateSelectionConsumers(system, {
-                aggregateName,
-                aggregateVersion: release.version,
-              }).length > 0),
+          ({ version, subscriptions }) =>
+            isAggregateEligible(version) &&
+            (dispatcher === version ||
+              (!scheduledOnly &&
+                (hosted !== undefined ||
+                  Object.keys(subscriptions ?? {}).length > 0 ||
+                  getAggregateSelectionConsumers(system, {
+                    aggregateName,
+                    aggregateVersion: version,
+                  }).length > 0))),
         );
         if (releases.length === 0) return;
         const ids = yield* getAggregateIds({ db, aggregateName });
@@ -244,25 +246,42 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     pending: IOwnerInitialization,
     kv: SyncKvStorage,
     db: IDb<typeof systemRepoDbConfig>,
+    scheduledOnly: boolean,
   ) {
     const { hosted } = pending;
     const prefix = ownerStartupCheckpointPrefix(pending);
     // 1 — Use the deployment's recorded work when present. An omitted Service can
     // still require an empty membership update.
-    const services =
-      hosted?.owners?.services ??
-      Object.values(
-        mapValues(system.services, (service, serviceName) => ({
-          serviceName,
-          startupVersions: Object.values(service.releases).map(
-            release => release.version,
-          ),
-        })),
-      );
+    const services = scheduledOnly
+      ? []
+      : (hosted?.owners?.services ??
+        Object.values(
+          mapValues(system.services, (service, serviceName) => ({
+            serviceName,
+            startupVersions: Object.values(service.releases).map(
+              release => release.version,
+            ),
+          })),
+        ));
+
+    const serviceStartups = new Map(
+      services.map(service => [
+        service.serviceName,
+        new Set(service.startupVersions),
+      ]),
+    );
+    mapValues(system.services, (service, serviceName) => {
+      const version = service.scheduleDispatcher;
+      if (version !== undefined) {
+        const versions = serviceStartups.get(serviceName) ?? new Set<number>();
+        versions.add(version);
+        serviceStartups.set(serviceName, versions);
+      }
+    });
 
     // 2 — A self-hosted Chain reads its static declaration at startup. Hosted
     // replies must match the catalog commit and the deploying attempt.
-    for (const { serviceName } of services) {
+    for (const serviceName of serviceStartups.keys()) {
       const chain = yield* getServiceChain({ key: { systemId, serviceName } });
       yield* requireOwnerAttempt(kv, pending);
       if (!hosted) {
@@ -298,7 +317,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
 
     // 3 — Each startup captures its own finalized prefix. Later replay cannot
     // extend this wait.
-    for (const { serviceName, startupVersions } of services) {
+    for (const [serviceName, startupVersions] of serviceStartups) {
       for (const serviceVersion of startupVersions) {
         if (isReleaseClosed(kv, { serviceName, serviceVersion })) continue;
         const checkpoint =
@@ -346,7 +365,7 @@ const completeOwnerStartup = makeTx('SystemRepo.completeOwnerStartup')(
       if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
     }
     // Local applications can open after owner readiness. Hosted applications
-    // wait for deployment activation, and Agent recovery retains the attempt.
+    // wait for deployment activation.
     if (!pending.hosted) {
       recordSelectionReadiness(kv, system, 'ready');
       return pending;
@@ -384,15 +403,13 @@ type IJoinOwnerStartup = (
  *
  * 1. Read the current selection.
  * 2. Initialize pending owners.
- * 3. Reconcile Agent installations.
- * 4. Clear only the covered request.
+ * 3. Clear only the covered request.
  */
 export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
   function* (props: {
     systemId: string;
     kv: DurableObjectStorage['kv'];
     db: IDb<typeof systemRepoDbConfig>;
-    recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
     system?: ISystemSpec;
     attempt?: IHostedDeploymentAttempt;
     observed?: IOwnerInitialization;
@@ -403,7 +420,6 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       db,
       kv,
       attempt,
-      recoveryRegistry,
       joinOwnerStartup,
       observed,
       system: supplied,
@@ -442,20 +458,33 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
           const startOwners = hosted
             ? hosted.owners !== null
             : !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
-          if (startOwners) {
-            yield* initializeServices(systemId, system, pending, kv, db);
+          const schedules = [
+            ...Object.values(system.aggregates),
+            ...Object.values(system.services),
+          ].some(owner => owner.scheduleDispatcher !== undefined);
+          if (startOwners || schedules) {
+            yield* initializeServices(
+              systemId,
+              system,
+              pending,
+              kv,
+              db,
+              !startOwners,
+            );
           }
           yield* requireOwnerAttempt(kv, pending);
-          const initialized = startOwners
-            ? yield* initializeAggregateReleases({
-                db,
-                systemId,
-                system,
-                hosted,
-                kv,
-                pending,
-              })
-            : undefined;
+          const initialized =
+            startOwners || schedules
+              ? yield* initializeAggregateReleases({
+                  db,
+                  systemId,
+                  system,
+                  hosted,
+                  kv,
+                  pending,
+                  scheduledOnly: !startOwners,
+                })
+              : undefined;
           if (initialized) {
             return yield* completeOwnerStartup(db, {
               kv,
@@ -471,26 +500,16 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       );
       yield* requireCurrentSystemSpec(db, system.hash);
     }
-    // Verified reuse can still retry an Agent that failed on a later Aggregate.
+    if (pending) yield* wakeScheduledReleases(db, system);
 
-    // 3 — Retire outgoing producers first. An unchanged deployment can still have
-    // a failed installation on a later Aggregate.
-    const catalog = { db, system, systemId, kv, recoveryRegistry };
-    yield* retireAgentProducers(catalog);
-    const { failures, covered } = yield* initializeAgentRepos(catalog);
-
-    // 4 — After the remote calls, a newer initialization request must keep its own
+    // 3 — After the remote calls, a newer initialization request must keep its own
     // recovery marker.
     yield* requireCurrentSystemSpec(db, system.hash);
     const current = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
     if (pending && current && !isEqual(current, pending)) {
       return yield* makeZerospinError('system-spec-not-accepted');
     }
-    if (
-      covered &&
-      pending &&
-      isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)
-    ) {
+    if (pending && isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
       db.transaction(() => {
         if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) return;
         if (pending && !pending.hosted) {
@@ -499,7 +518,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
         kv.delete(PENDING_OWNER_INITIALIZATION);
       });
     }
-    return failures;
+    return [];
   },
   effect =>
     effect.pipe(
@@ -519,21 +538,13 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
 );
 
 export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
-  explicitRetry: boolean;
   joinOwnerStartup: IJoinOwnerStartup;
   systemId: string;
   kv: DurableObjectStorage['kv'];
   db: IDb<typeof systemRepoDbConfig>;
   recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
 }) {
-  const {
-    systemId,
-    recoveryRegistry,
-    db,
-    kv,
-    explicitRetry,
-    joinOwnerStartup,
-  } = props;
+  const { systemId, recoveryRegistry, db, kv, joinOwnerStartup } = props;
   const system = yield* readInitializationSpec(db);
   const observed = yield* requireCurrentSystemSpec(db, system.hash).pipe(
     Effect.map(() =>
@@ -547,7 +558,6 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
             localAttemptId: crypto.randomUUID(),
           });
         }
-        if (explicitRetry) requestAgentImportAttempt(kv, system);
         return kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
       }),
     ),
@@ -557,7 +567,6 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
     systemId,
     db,
     kv,
-    recoveryRegistry,
     joinOwnerStartup,
     ...(observed && { observed }),
     system,

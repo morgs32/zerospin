@@ -30,8 +30,7 @@ membership-activated Actor current. When all demand ends,
 Repo retains its view and checkpoint for the next activation. A
 one-off snapshot creates no continuing subscription.
 
-[Agent projections](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
-derive their fields from command schedules on committed rows.
+The owner and Actor projections calculate [pending schedules](/handbook/actors-and-authorization#schedule-a-command-from-an-evaluation) from committed evaluations.
 
 | Responsibility             | Aggregate                   | Service                   |
 | -------------------------- | --------------------------- | ------------------------- |

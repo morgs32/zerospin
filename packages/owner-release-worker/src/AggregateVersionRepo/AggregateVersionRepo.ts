@@ -2,6 +2,7 @@ import {
   AdmittedAggregateCommandSchema,
   type IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { OWNER_RELEASE_BINDING_PREFIX } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -19,10 +20,7 @@ import { type IRpcEnvelope } from '@zerospin/logger';
 import { getAggregateChain } from '@zerospin/system-worker/AggregateChain/getAggregateChain';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import { getSnapshot } from '@zerospin/system-worker/aggregateProjection/getSnapshot/getSnapshot';
-import {
-  decodeAggregateEvaluatedCommandRow,
-  type IEvaluatedAggregateCommand,
-} from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
+import { decodeAggregateEvaluatedCommandRow } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import { aggregateVersionRepoName } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoName';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
@@ -68,16 +66,21 @@ import {
   readSelectionReadinessBound,
   SelectionStopSchema,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
+import { makeWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
 import {
   getAggregateVersionChain,
   getLocalAggregateActorVersionRepo,
   getLocalAggregateVersionChain,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import { registerCommandScheduleWake } from '@zerospin/system-worker/projection/registerCommandScheduleWake';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
 import { resourcePageRequest } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
-import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
+import type {
+  IBranchScheduleRead,
+  IResourceBranchCursor,
+} from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import {
   makeWorkerRpcEnvelope,
@@ -189,6 +192,61 @@ export class AggregateVersionRepo
     }>
 {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #scheduleWake = registerCommandScheduleWake({
+    db: () => this.db,
+    key: this.key,
+    hook: 'owner',
+    wake: makeWakeRegistry(this.repoAlarms),
+    caughtUp: Effect.gen({ self: this }, function* () {
+      const { systemId, aggregateName, aggregateId } = this.key;
+      const chain = yield* getAggregateChain({
+        key: { systemId, aggregateName, aggregateId },
+      });
+      const { lastIndex } = yield* Effect.promise(() =>
+        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      return (
+        readAggregateMaterializationHead(this.db).aggregateIndex >= lastIndex
+      );
+    }),
+    recover: occurrence =>
+      Effect.gen({ self: this }, function* () {
+        const { systemId, aggregateName, aggregateId } = this.key;
+        const chain = yield* getAggregateChain({
+          key: { systemId, aggregateName, aggregateId },
+        });
+        const admission = yield* Effect.promise(() =>
+          chain.readScheduledCommandAdmission(occurrence),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+        return admission !== null;
+      }),
+    admit: offer =>
+      Effect.gen({ self: this }, function* () {
+        const { systemId, aggregateName, aggregateId, aggregateVersion } =
+          this.key;
+        const chain = yield* getAggregateChain({
+          key: { systemId, aggregateName, aggregateId },
+        });
+        return yield* Effect.promise(() =>
+          chain.admitScheduledAggregateCommand({
+            ...offer,
+            aggregateName,
+            aggregateId,
+            aggregateVersion,
+          }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
+  });
+
+  async reconcileScheduleWake(): Promise<
+    IRpcEnvelope<void, IZerospinErrorJson>
+  > {
+    await this.activate();
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
+    );
+  }
 
   readonly #membershipActivation = makeMembershipActivation({
     db: this.db,
@@ -593,6 +651,7 @@ export class AggregateVersionRepo
   async readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,
+    schedule?: IBranchScheduleRead,
   ) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
@@ -600,6 +659,7 @@ export class AggregateVersionRepo
           !Schema.is(resourcePageRequest)({
             cursor,
             index: minimumAggregateIndex,
+            ...(schedule ? { schedule } : {}),
           })
         ) {
           return yield* makeZerospinError('aggregate-branch-cursor-invalid');
@@ -613,7 +673,8 @@ export class AggregateVersionRepo
           return yield* makeZerospinError('aggregate-version-unsupported');
         }
         const page = yield* Effect.try({
-          try: () => readPage(this.db, release, cursor, minimumAggregateIndex),
+          try: () =>
+            readPage(this.db, release, cursor, minimumAggregateIndex, schedule),
           catch: error =>
             ensureZerospinError({
               code: 'aggregate-branch-page-failed',

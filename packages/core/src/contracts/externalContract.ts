@@ -55,10 +55,7 @@ export function assertOrdinaryContracts(
   contracts: Readonly<
     Record<
       string,
-      Pick<
-        IContractRelease,
-        'commandName' | 'external' | 'agentResource' | 'continues'
-      >
+      Pick<IContractRelease, 'commandName' | 'external' | 'continues'>
     >
   >,
   context: string,
@@ -68,8 +65,7 @@ export function assertOrdinaryContracts(
       name !== contract.commandName ||
       isPrivateSubscriptionCommandName(name) ||
       contract.continues !== undefined ||
-      contract.external !== undefined ||
-      contract.agentResource !== undefined
+      contract.external !== undefined
     ) {
       throw new Error(
         `${context} contract ${name} must be an exact ordinary contract`,

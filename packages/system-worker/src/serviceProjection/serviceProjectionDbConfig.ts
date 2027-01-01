@@ -1,3 +1,4 @@
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
@@ -11,12 +12,14 @@ import type { ServiceExposedPublicationSchema } from './serviceExposedPublicatio
 export const serviceProjectionDbConfig = makeDbConfig({
   tables: {
     ...actorEnrollmentDbConfig.tables,
+    ...commandScheduleDbConfig.tables,
     materializationHead: makeTable({
       name: 'materializationHead',
       shape: {
         singletonId: primitives.integer({ primaryKey: true }),
         serviceIndex: primitives.integer(),
         dispositionChainHash: primitives.text(),
+        selectionDenied: primitives.boolean({ defaultValue: false }),
       },
     }),
     exposedCommandOutbox: makeTable({

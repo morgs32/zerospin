@@ -1,12 +1,10 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, asc, gt, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
-import {
-  decodeServiceEvaluatedCommandRow,
-  type IEvaluatedServiceCommand,
-} from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import { decodeServiceEvaluatedCommandRow } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { serviceVersionArchiveDbConfig } from './serviceVersionArchiveDbConfig.js';
 

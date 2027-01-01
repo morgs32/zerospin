@@ -1,4 +1,5 @@
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type {
   IReadQuery,
   IReadQueryResult,
@@ -22,13 +23,13 @@ import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IServiceSelectionSubscription } from '../makeSelectionFanoutQueue/selectionEnrollment.js';
 import type { ISelectionStop } from '../makeSelectionFanoutQueue/selectionStorage.js';
 import type {
+  IBranchScheduleRead,
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
 import type { IServiceSnapshotRequest } from '../serviceProjection/captureServiceSnapshot.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
 import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
 
@@ -52,6 +53,7 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  reconcileScheduleWake(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   inspectPendingInvocations(): Promise<
     IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
   >;
@@ -113,6 +115,7 @@ export interface IServiceVersionRepo {
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumServiceIndex?: number,
+    schedule?: IBranchScheduleRead,
   ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
   replayCommandsFanoutSubscriber(sourceKey: {
     systemId: string;

@@ -20,7 +20,10 @@ export const system = makeSystem({
   },
   services: {
     dispatcher: { releases: { 1: dispatcherV1 } },
-    marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
+    marketplace: {
+      releases: { 1: marketplaceServiceReleaseV1 },
+      scheduleDispatcher: 1,
+    },
     reservations: { releases: { 2: reservationsV2 } },
   },
 });

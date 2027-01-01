@@ -1,9 +1,8 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import type { IPreparedExternalOperation } from '@zerospin/core/contracts/externalOperation';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-
-import type { IPreparedExternalOperation } from './externalOperation.js';
 
 /** Pending work resolves only in the containing repo's authored release. */
 export const resolveWorkContract = Effect.fn('resolveWorkContract')(function* (

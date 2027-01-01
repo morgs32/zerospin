@@ -54,6 +54,7 @@ const system = makeSystem({
   aggregates: {
     ...chatroom.aggregates,
     team: {
+      scheduleDispatcher: 2,
       releases: {
         ...chatroom.aggregates.team.releases,
         3: dualPublisherTeamV3,

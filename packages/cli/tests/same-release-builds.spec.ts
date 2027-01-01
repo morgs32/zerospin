@@ -7,23 +7,16 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { mapValues } from 'es-toolkit';
-import { build } from 'esbuild';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { compileWorker } from '../dist/deploy/compileWorker.js';
-import type {
-  ILoadedAgentRelease,
-  ILoadedOwnerRelease,
-} from '../dist/deploy/loadReleaseSources.js';
-import { compileAgentWorker } from '../dist/deploy/utils/writeAgentWorkerEntrypoint.js';
+import type { ILoadedOwnerRelease } from '../dist/deploy/loadReleaseSources.js';
 import type { prepareOwnerReleaseWranglerConfig } from '../dist/deploy/utils/writeOwnerReleaseEntrypoint.js';
-import { makeDevelopmentAgentEntrypoint } from '../dist/dev/makeDevelopmentAgentEntrypoint.js';
 
 const resolveDir = fileURLToPath(
   new URL('./fixtures/same-release/', import.meta.url),
@@ -55,20 +48,6 @@ async function writeModules(
   await Promise.all(Object.values(writes));
 }
 
-async function bundle(entrypoint: string) {
-  const { outputFiles } = await build({
-    entryPoints: [entrypoint],
-    write: false,
-    bundle: true,
-    format: 'esm',
-    platform: 'browser',
-    target: 'es2022',
-    conditions: ['workerd', 'worker'],
-    external: ['node:*', 'cloudflare:*'],
-  });
-  return outputFiles[0]!.text;
-}
-
 async function packageOwners() {
   await using workspace = await mkdtempDisposable(
     join(resolveDir, '.declarations-'),
@@ -94,24 +73,21 @@ async function packageOwners() {
           operations.create({ resourceId: payload.id, attributes: {} }),
       });
     `,
-    'remind.mjs': `
-      import * as sdk from '@zerospin/sdk';
-      import { cart } from './cart.mjs';
-      export const remind = sdk.makeContract({ definition: sdk.defineAggregateContract('remind'), version: 1, resource: cart });
-    `,
     'checkout.mjs': `
       import * as sdk from '@zerospin/sdk';
       import * as server from '@zerospin/sdk/server';
       import assert from 'node:assert/strict';
+      import * as Effect from 'effect/Effect';
       import { cartV1 } from './cart.mjs';
       import { addToCartV1 } from './addToCart.mjs';
-      import { remind } from './remind.mjs';
       export const checkout = server.makeAggregate({
         definition: sdk.defineAggregate({ name: 'checkout' }),
         version: 1,
         models: { cart: cartV1 },
         actors: {},
-        contracts: { addToCart: addToCartV1, remind },
+        contracts: { addToCart: addToCartV1 },
+        scheduledContracts: { addToCart: addToCartV1 },
+        onEvaluatedCommand: () => Effect.void,
       });
       assert.equal(checkout.contracts.addToCart, addToCartV1);
       assert.equal(checkout.models.cart, cartV1);
@@ -127,49 +103,23 @@ async function packageOwners() {
         }, indexes: [],
       });
     `,
-    'expire.mjs': `
-      import * as sdk from '@zerospin/sdk';
-      import { resource } from './reservation.mjs';
-      export const expire = sdk.makeContract({ definition: sdk.defineServiceContract('expire'), version: 1, resource });
-    `,
     'reservations.mjs': `
       import * as sdk from '@zerospin/sdk';
       import * as server from '@zerospin/sdk/server';
       import { reservation } from './reservation.mjs';
-      import { expire } from './expire.mjs';
       export const reservations = server.makeService({
         definition: sdk.defineService({ name: 'reservations' }),
-        version: 1, models: { reservation }, contracts: { expire },
-      });
-    `,
-    'remindersV2.mjs': `
-      import * as sdk from '@zerospin/sdk/server';
-      import { cartV1 } from './cart.mjs';
-      import { remind } from './remind.mjs';
-      export const remindersV2 = sdk.makeAggregateAgentRelease({
-        aggregateName: 'checkout', aggregateVersion: 1, agentName: 'reminders', agentVersion: 2,
-        commandSchedules: { remind: {contract:remind,model:cartV1,fields:[],dueAt:()=>null} },
-      });
-    `,
-    'expiryV3.mjs': `
-      import * as sdk from '@zerospin/sdk/server';
-      import { reservation } from './reservation.mjs';
-      import { expire } from './expire.mjs';
-      export const expiryV3 = sdk.makeServiceAgentRelease({
-        serviceName: 'reservations', serviceVersion: 1, agentName: 'expiry', agentVersion: 3,
-        commandSchedules: { expire: {contract:expire,model:reservation,fields:[],dueAt:()=>null} },
+        version: 1, models: { reservation },
       });
     `,
     'system.ts': `
       import * as sdk from '@zerospin/sdk/server';
-      import { remindersV2 } from './remindersV2.mjs';
-      import { expiryV3 } from './expiryV3.mjs';
       import { checkout } from './checkout.mjs';
       import { reservations } from './reservations.mjs';
       export const system = sdk.makeSystem({
         name: 'comparison',
-        aggregates: { checkout: { releases: { 1: checkout }, agents: { reminders: remindersV2 } } },
-        services: { reservations: { releases: { 1: reservations }, agents: { expiry: expiryV3 } } },
+        aggregates: { checkout: { releases: { 1: checkout }, scheduleDispatcher: 1 } },
+        services: { reservations: { releases: { 1: reservations } } },
       });
     `,
     'zerospin.config.ts': `
@@ -193,7 +143,7 @@ async function packageOwners() {
       import { makeWranglerConfig } from ${JSON.stringify(new URL('../dist/makeWranglerConfig.js', import.meta.url).href)};
       import { loadZerospinProject } from ${JSON.stringify(new URL('../dist/deploy/loadZerospinConfigFn.js', import.meta.url).href)};
       import { prepareOwnerReleaseWranglerConfig } from ${JSON.stringify(new URL('../dist/deploy/utils/writeOwnerReleaseEntrypoint.js', import.meta.url).href)};
-      const { config, ownerReleases, agentReleases } = await Effect.runPromise(
+      const { config, ownerReleases } = await Effect.runPromise(
         loadZerospinProject({ cwd: process.cwd(), resolveReleaseSources: true }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
       );
       const systemSpec = makeSystemSpec({ system: config.system });
@@ -208,7 +158,7 @@ async function packageOwners() {
             : ${JSON.stringify(require.resolve('@zerospin/owner-release-worker/ServiceReleaseWorker'))},
         }),
       })));
-      console.log(JSON.stringify({ systemSpec, workers, agentReleases, instance: stable.name }));
+      console.log(JSON.stringify({ systemSpec, workers, instance: stable.name }));
     `,
     ],
     { cwd: directory },
@@ -216,50 +166,12 @@ async function packageOwners() {
   const loaded: {
     systemSpec: { hash: string };
     instance: string;
-    agentReleases: ILoadedAgentRelease[];
     workers: {
       loaded: ILoadedOwnerRelease;
       worker: Awaited<ReturnType<typeof prepareOwnerReleaseWranglerConfig>>;
     }[];
   } = JSON.parse(stdout);
   const serviceChain = { className: 'ServiceChain', useSQLite: true };
-  const devMain = join(directory, 'development.mjs');
-  await writeFile(
-    devMain,
-    makeDevelopmentAgentEntrypoint(
-      require.resolve('@zerospin/agent-worker/AgentWorker'),
-      configPath,
-    ),
-  );
-  const aggregateRepo = { className: 'AggregateAgentRepo', useSQLite: true };
-  const serviceRepo = { className: 'ServiceAgentRepo', useSQLite: true };
-  const agents = [];
-  for (const { release } of loaded.agentReleases) {
-    const entrypoint = join(directory, release.agentName + '.mjs');
-    const script = await compileAgentWorker({
-      directory,
-      entrypoint,
-      workerName: release.agentName,
-      agentReleases: loaded.agentReleases,
-      agent: release,
-    });
-    agents.push({
-      name: release.agentName,
-      script,
-      durableObjects:
-        'aggregateName' in release
-          ? { AGGREGATE_AGENT_REPO: aggregateRepo }
-          : { SERVICE_AGENT_REPO: serviceRepo },
-      bindings: {
-        ZEROSPIN_SYSTEM_NAME: 'comparison',
-        ZEROSPIN_SYSTEM_SPEC_HASH: loaded.systemSpec.hash,
-        ZEROSPIN_VERSION_METADATA: { id: 'agent-build' },
-        ZEROSPIN_BUILD_SHA256: createHash('sha256')
-          .update(script)
-          .digest('hex'),
-      },
-    });
-  }
   const owners = [];
   for (const { worker } of loaded.workers) {
     const script = await compileWorker({
@@ -310,8 +222,6 @@ async function packageOwners() {
           CHECKOUT: owners[0]!.name,
           HOSTED: 'hosted',
           RESERVATIONS: owners[1]!.name,
-          REMINDERS: 'reminders',
-          EXPIRY: 'expiry',
         },
       },
       ...owners,
@@ -342,20 +252,12 @@ async function packageOwners() {
             .digest('hex'),
         },
       },
-      ...agents,
-      {
-        name: 'development',
-        script: await bundle(devMain),
-        durableObjects: {
-          AGGREGATE_AGENT_REPO: aggregateRepo,
-          SERVICE_AGENT_REPO: serviceRepo,
-        },
-      },
     ]),
   );
   try {
-    const { SYSTEM_REPO, CHECKOUT, RESERVATIONS, REMINDERS, EXPIRY } =
-      await flare.getBindings(loaded.instance);
+    const { SYSTEM_REPO, CHECKOUT, RESERVATIONS } = await flare.getBindings(
+      loaded.instance,
+    );
     const systemId =
       'sys_' + (await SYSTEM_REPO.idFromName('system')).toString();
     const deployment = {
@@ -367,13 +269,6 @@ async function packageOwners() {
       flare,
       CHECKOUT,
       RESERVATIONS,
-      REMINDERS,
-      EXPIRY,
-      agentEntrypoints: await Promise.all(
-        agents.map(({ name }) =>
-          readFile(join(directory, name + '.mjs'), 'utf8'),
-        ),
-      ),
       deployment,
       ...loaded,
       owners,
@@ -393,37 +288,14 @@ describe('packaged owners', () => {
     return () => packaged.flare.dispose();
   }, 60_000);
 
-  it('resolves the registered owner and Agent exports in Node', () => {
+  it('resolves the registered owner exports and scheduled grant in Node', () => {
     expect(packaged.workers.map(({ loaded }) => loaded.release)).toEqual([
       checkout,
       service,
     ]);
-    expect(packaged.agentReleases).toMatchObject([
-      {
-        release: { ...checkout, agentName: 'reminders', agentVersion: 2 },
-        source: { exportName: 'remindersV2' },
-      },
-      {
-        release: { ...service, agentName: 'expiry', agentVersion: 3 },
-        source: { exportName: 'expiryV3' },
-      },
-    ]);
-  });
-
-  it('loads only the selected Agent and binds its pinned identity in workerd', async () => {
-    const { REMINDERS, EXPIRY, agentEntrypoints, agentReleases } = packaged;
-    for (const [index, worker] of [REMINDERS, EXPIRY].entries()) {
-      const { release, source } = agentReleases[index]!;
-      const family = 'aggregateName' in release ? 'Aggregate' : 'Service';
-      const module = agentEntrypoints[index]!;
-      expect(module).toContain(`make${family}AgentWorker({ agentRelease })`);
-      expect(module).toContain(`export { ${family}AgentRepo };`);
-      expect(module).toContain(JSON.stringify(source.exportName));
-      expect(module).not.toMatch(/checkout\.mjs|reservations\.mjs/);
-      expect((await worker.getHostedReleaseIdentity()).release).toEqual(
-        release,
-      );
-    }
+    expect(packaged.workers[0]?.loaded.releaseSpec).toMatchObject({
+      aggregate: { scheduledContracts: { addToCart: 1 } },
+    });
   });
 
   it('keeps declarations and the System hash out of Worker artifacts', () => {
@@ -520,35 +392,4 @@ describe('packaged owners', () => {
       );
     },
   );
-});
-
-it('isolates the two Agent Workers when their declarations share a module and barrel exports', async () => {
-  await using workspace = await mkdtempDisposable(
-    join(tmpdir(), 'zerospin-selected-agent-'),
-  );
-  const directory = workspace.path;
-  await writeModules(directory, {
-    'agents.mjs': `
-      export const reminders = globalThis.declareRelease("reminders initializer");
-      export const expiry = globalThis.declareRelease("expiry initializer");
-    `,
-    'index.mjs': 'export * from "./agents.mjs";',
-    'barrel.mjs': `
-      import { reminders } from "./index.mjs";
-      export { reminders as remindersV2 };
-      export { expiry as expiryV3 } from "./index.mjs";
-    `,
-    'worker.mjs': 'export { expiryV3 } from "./barrel.mjs";',
-  });
-  const javascript = await compileWorker({
-    projectDirectory: directory,
-    entrypoint: join(directory, 'worker.mjs'),
-    workerName: 'selected-agent',
-    agentSources: ['expiryV3', 'remindersV2'].map(exportName => ({
-      modulePath: join(directory, 'barrel.mjs'),
-      exportName,
-    })),
-  });
-  expect(javascript).toContain('expiry initializer');
-  expect(javascript).not.toContain('reminders initializer');
 });

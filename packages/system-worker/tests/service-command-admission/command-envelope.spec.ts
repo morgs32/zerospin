@@ -30,12 +30,10 @@ const actor = {
   sessionIndex: 1,
   pushIndex: 1,
 };
-const agent = {
+const scheduled = {
   origin: 'scheduled',
-  agentName: 'expiry',
-  agentVersion: 1,
-  pushIndex: 1,
-};
+  schedule: { key: 'expiry', sourceIndex: 1 },
+} as const;
 const trusted = { origin: 'direct' };
 const operation = {
   origin: 'operation',
@@ -82,7 +80,7 @@ describe.each([
   });
   it.each([
     ['Session', actor],
-    ['scheduled Agent', agent],
+    ['scheduled', scheduled],
     ['trusted direct', trusted],
     ['operation', operation],
     ['command continuation', continuation],
@@ -143,10 +141,13 @@ describe.each([
     ['zero push', { ...actor, pushIndex: 0 }],
     ['fractional push', { ...actor, pushIndex: 1.5 }],
     ['unsafe push', { ...actor, pushIndex: Number.MAX_SAFE_INTEGER + 1 }],
-    ['empty Agent', { ...agent, agentName: '' }],
+    [
+      'empty schedule key',
+      { ...scheduled, schedule: { key: '', sourceIndex: 1 } },
+    ],
     ['external outcome', { ...actor, externalOutcome: observation }],
     ['nested origin', { ...actor, origin: { kind: 'actor' } }],
-    ['Agent and Actor', { ...actor, agentName: 'expiry' }],
+    ['schedule and Actor', { ...actor, schedule: scheduled.schedule }],
     [
       'external command',
       {

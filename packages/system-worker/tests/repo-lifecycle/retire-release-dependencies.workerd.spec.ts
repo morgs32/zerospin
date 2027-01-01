@@ -33,7 +33,10 @@ import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { organizationV1 } from '../native-system-api/organizationV1.ts';
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
 import { system as directory } from '../team-chatroom-http/directory-recovery/system.ts';
-import { system as chatroom } from '../team-chatroom-http/system.ts';
+import {
+  chatroom,
+  system as withoutSearch,
+} from '../team-chatroom-http/system.ts';
 
 import { accountV1 } from './accountV1.ts';
 import { eventsV1 } from './eventsV1.ts';
@@ -86,11 +89,11 @@ it('allows Search to retire while its exact Team publisher remains executable', 
   const catalog = exports.SystemRepo.getByName('system');
   const search = { serviceName: 'search', serviceVersion: 1 };
   const team = { aggregateName: 'team', aggregateVersion: 2 };
-  for (const system of [chatroom, directory, chatroom]) {
+  for (const system of [chatroom, directory, withoutSearch]) {
     const spec = makeSystemSpec({ system });
-    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
-      'Success',
-    );
+    expect((await catalog.registerSystemSpec({ spec })).result).toMatchObject({
+      _tag: 'Success',
+    });
   }
   expect((await catalog.retireRelease(team)).result).toMatchObject({
     _tag: 'Success',
@@ -505,8 +508,6 @@ function spec(
     systemName: 'shop',
     aggregates,
     services,
-    aggregateAgents: {},
-    serviceAgents: {},
   };
   return { ...body, hash: hashSystemSpec(body) };
 }

@@ -5,13 +5,17 @@ import { makeZerospinError } from '@zerospin/error';
 import { genesisDispositionChainHash } from '@zerospin/system-worker/aggregateDispositionChainHash/aggregateDispositionChainHash';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import { readResourceChangePage } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
-import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
+import type {
+  IBranchScheduleRead,
+  IResourceBranchCursor,
+} from '@zerospin/system-worker/resourceBranch/resourceBranch';
 
 export function readPage(
   db: IDb,
   release: IAnyAggregateRelease,
   cursor: IResourceBranchCursor | null,
-  minimumAggregateIndex = 0,
+  minimumAggregateIndex?: number,
+  schedule?: IBranchScheduleRead,
 ) {
   const { materializationHead } = aggregateVersionRepoDbConfig.schema;
   return readResourceChangePage(
@@ -26,7 +30,7 @@ export function readPage(
     (materializedThrough, branchThrough) => {
       if (
         (release.branchFrom !== undefined && branchThrough === null) ||
-        materializedThrough < minimumAggregateIndex
+        materializedThrough < (minimumAggregateIndex ?? 0)
       ) {
         throw makeZerospinError({
           code: 'aggregate-branch-predecessor-pending',
@@ -38,5 +42,8 @@ export function readPage(
         });
       }
     },
+    schedule,
+    minimumAggregateIndex !== undefined &&
+      Object.keys(release.scheduledContracts ?? {}).length > 0,
   );
 }

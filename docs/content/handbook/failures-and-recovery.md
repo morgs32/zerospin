@@ -164,7 +164,7 @@ Confirmed command IDs settle matching pending optimism even when no rows
 changed. A nonnull `aggregateIndex` or `serviceIndex` distinguishes a confirmed
 command from a pending row whose failure is also null.
 
-[Agent commands](/handbook/command-lifecycle#admit-an-agent-command) have
+[Scheduled commands](/handbook/command-lifecycle#admit-a-scheduled-command) have
 no optimistic result or execution callback. The owner records a failed
 `outcome` for a declared refusal even when the projected row stays unchanged.
 

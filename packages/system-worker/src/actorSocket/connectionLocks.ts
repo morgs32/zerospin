@@ -26,6 +26,11 @@ function binding(id: string, state: IAdmission, lock: ILock) {
 export function connectionLocks(db: IDb) {
   const table = actorChainDbConfig.schema.connectionLocks;
   const codec = actorChainDbConfig.tables.connectionLocks;
+  const coordinates = {
+    connectionId: table.connectionId,
+    ownerVersion: table.ownerVersion,
+    actorVersion: table.actorVersion,
+  };
   function remove(id: string) {
     db.delete(table).where(eq(table.connectionId, id)).run();
   }
@@ -72,13 +77,16 @@ export function connectionLocks(db: IDb) {
     const { modelNames, contractVersions } = result.value;
     return { modelNames, contractVersions };
   }
-  function prune(ids: Set<string>) {
-    for (const { id } of db
-      .select({ id: table.connectionId })
-      .from(table)
-      .all()) {
-      if (!ids.has(id)) remove(id);
-    }
-  }
-  return { install, read, remove, prune };
+  return {
+    install,
+    read,
+    remove,
+    find: (id: string) =>
+      db
+        .select(coordinates)
+        .from(table)
+        .where(eq(table.connectionId, id))
+        .get(),
+    list: () => db.select(coordinates).from(table).all(),
+  };
 }

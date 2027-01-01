@@ -18,34 +18,24 @@ export interface ISystemDiagramsProps {
 }
 
 interface IDeclarationSelection {
-  type: 'actor' | 'agent';
   name: string;
   version: number;
 }
 
 function readDeclarationFilter(location: string) {
   const query = new URLSearchParams(location.split('#')[0]);
-  const requested =
-    query.has('actor') || query.has('agent') || query.has('version');
+  const requested = query.has('actor') || query.has('version');
   const actors = query.getAll('actor');
-  const agents = query.getAll('agent');
   const versions = query.getAll('version');
-  const type =
-    actors.length === 1 && agents.length === 0
-      ? 'actor'
-      : agents.length === 1 && actors.length === 0
-        ? 'agent'
-        : undefined;
-  const name = type === 'actor' ? actors[0] : agents[0];
+  const name = actors.length === 1 ? actors[0] : undefined;
   const version = Number(versions[0]);
   const selection: IDeclarationSelection | undefined =
-    type !== undefined &&
     name !== undefined &&
     name !== '' &&
     versions.length === 1 &&
     /^[1-9]\d*$/.test(versions[0] ?? '') &&
     Number.isSafeInteger(version)
-      ? { type, name, version }
+      ? { name, version }
       : undefined;
   return { requested, selection };
 }
@@ -57,10 +47,9 @@ function declarationHref(location: string, selection?: IDeclarationSelection) {
   );
   const hash = hashIndex < 0 ? '' : location.slice(hashIndex);
   query.delete('actor');
-  query.delete('agent');
   query.delete('version');
   if (selection) {
-    query.set(selection.type, selection.name);
+    query.set('actor', selection.name);
     query.set('version', String(selection.version));
   }
   return `?${query.toString()}${hash}`;
@@ -130,8 +119,7 @@ export function SystemDiagrams(props: ISystemDiagramsProps) {
                   selection &&
                   section.declarations.find(
                     card =>
-                      card.type === selection.type &&
-                      card.name === selection.name,
+                      card.type === 'actor' && card.name === selection.name,
                   );
                 const scope = selectedCard?.scopes?.find(
                   scope => scope.version === selection?.version,
@@ -186,7 +174,6 @@ export function SystemDiagrams(props: ISystemDiagramsProps) {
                       {(
                         [
                           'actor',
-                          'agent',
                           'model',
                           'contract',
                         ] satisfies IDeclarationType[]
@@ -194,29 +181,22 @@ export function SystemDiagrams(props: ISystemDiagramsProps) {
                         <DeclarationColumn
                           key={type}
                           type={type}
-                          declarations={(type === 'actor' || type === 'agent'
+                          declarations={(type === 'actor'
                             ? section.declarations
                             : visibleDeclarations
                           ).filter(card => card.type === type)}
                           getCardView={card => {
-                            if (
-                              card.type !== 'actor' &&
-                              card.type !== 'agent'
-                            ) {
+                            if (card.type !== 'actor') {
                               return undefined;
                             }
-                            const cardType = card.type;
                             const href = (version: number) =>
                               declarationHref(location, {
-                                type: cardType,
                                 name: card.name,
                                 version,
                               });
                             return {
                               selectedVersion:
-                                scope &&
-                                selection?.type === card.type &&
-                                selection.name === card.name
+                                scope && selection?.name === card.name
                                   ? selection.version
                                   : undefined,
                               href,

@@ -1,20 +1,13 @@
 import type { ComponentProps } from 'react';
 
-import { agentContractPayload } from '@zerospin/core/contracts/agentContract';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { encodeShape, PrimitiveKind } from '@zerospin/shapes';
+import { PrimitiveKind } from '@zerospin/shapes';
 import type { DeclarationCard, SystemOutline } from '@zerospin/system-diagrams';
 
 export const actorCard = {
   id: 'mentor',
   type: 'actor',
   name: 'mentor',
-  versions: [1],
-} satisfies ComponentProps<typeof DeclarationCard>['card'];
-export const agentCard = {
-  id: 'notification',
-  type: 'agent',
-  name: 'notification',
   versions: [1],
 } satisfies ComponentProps<typeof DeclarationCard>['card'];
 export const modelCard = {
@@ -158,15 +151,10 @@ const updateRosterV2 = {
   version: 2,
   payloadShape: { message: textProperty },
 } satisfies IStoryContract;
-const digest = {
-  name: digestModel.modelName,
-  abbreviation: digestModel.abbreviation,
-};
 const sendDigestV1 = {
   ...updateRosterV1,
   commandName: 'sendDigest',
-  agentResource: digest,
-  payloadShape: encodeShape(agentContractPayload(digest)),
+  payloadShape: { recipientId: textProperty },
 } satisfies IStoryContract;
 const mentorV1 = {
   name: 'mentor',
@@ -206,20 +194,6 @@ const administratorV1 = {
   name: 'administrator',
   contracts: { updateRoster: 1 },
 } satisfies IStoryActor;
-const digestWorkerV1 = {
-  name: 'digestWorker',
-  agentVersion: 1,
-  ownerReleaseVersion: 1,
-  commandSchedules: {
-    sendDigest: {
-      modelName: 'digest',
-      modelVersion: 1,
-      contractVersion: 1,
-      fields: ['queuedMessage'],
-    },
-  },
-} satisfies ISystemSpec['aggregates'][string]['agentVersions'][string][number];
-
 const organizationReleaseV2 = {
   name: 'organization',
   version: 2,
@@ -227,6 +201,7 @@ const organizationReleaseV2 = {
   models: { roster: 2, audit: 1 },
   actors: { mentor: 2 },
   contracts: { updateRoster: 2, sendDigest: 1 },
+  scheduledContracts: { sendDigest: 1 },
   trustedContracts: {},
   external: {},
 } satisfies ISystemSpec['aggregates'][string]['releases'][number];
@@ -236,6 +211,7 @@ export const filteringSystemSpec = {
   hash: '0'.repeat(64),
   aggregates: {
     organization: {
+      scheduleDispatcher: 3,
       releases: {
         1: {
           name: 'organization',
@@ -262,7 +238,6 @@ export const filteringSystemSpec = {
         mentor: { 1: mentorV1, 2: mentorV2 },
         administrator: { 1: administratorV1 },
       },
-      agentVersions: { digestWorker: { 1: digestWorkerV1 } },
       contractVersions: {
         updateRoster: { 1: updateRosterV1, 2: updateRosterV2 },
         sendDigest: { 1: sendDigestV1 },
@@ -270,8 +245,4 @@ export const filteringSystemSpec = {
     },
   },
   services: {},
-  aggregateAgents: {
-    organization: { digestWorker: { aggregateVersion: 1, agentVersion: 1 } },
-  },
-  serviceAgents: {},
 } satisfies ISystemSpec;

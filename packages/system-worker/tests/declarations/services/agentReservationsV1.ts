@@ -1,7 +1,6 @@
 import { makeService } from '@zerospin/core/service/make/makeService';
 
 import { changeServiceReservationV1 } from '../contracts/service/changeServiceReservationV1.ts';
-import { expireServiceReservationV1 } from '../contracts/service/expireServiceReservationV1.ts';
 import { agentReservationV1 } from '../models/agentReservationV1.ts';
 
 export const agentReservationsV1 = makeService({
@@ -10,7 +9,6 @@ export const agentReservationsV1 = makeService({
   models: { agentReservation: agentReservationV1 },
 
   contracts: {
-    expireServiceReservation: expireServiceReservationV1,
     changeServiceReservation: changeServiceReservationV1,
   },
   external: {},

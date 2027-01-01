@@ -724,7 +724,7 @@ describe('Explicit model ownership on upgrade', () => {
         server.makeSystem({
           name: 'chatroom',
           aggregates: {
-            team: { releases: { 1: teamV1, 2: teamV2 } },
+            team: { scheduleDispatcher: 2, releases: { 1: teamV1, 2: teamV2 } },
             user: { releases: { 1: userV1 } },
           },
           services: { users: { releases: { 1: usersV1, 2: next } } },

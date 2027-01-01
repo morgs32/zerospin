@@ -97,7 +97,7 @@ export const prepareAggregateReplayInput = Effect.fn(
     if ('actorName' in command && actor?.version !== command.actorVersion) {
       return yield* makeZerospinError('actor-version-unsupported');
     }
-    // The stable AggregateChain already validated the Agent grant at admission.
+    // The stable AggregateChain already validated the admission grant at admission.
     const contract =
       'actorName' in command
         ? command.origin === 'initialization'

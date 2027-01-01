@@ -70,21 +70,21 @@ job [generates its Swift resources](../packages/native/README.md#generate-swift-
 from the same revision, then builds SwiftPM, both simulator apps and the
 Tic-Tac-Toe UI tests.
 
-Seven runners each execute Vitest once per attempt. Run `service`, `agents`,
+Seven runners each execute Vitest once per attempt. Run `service`, `service-actors`,
 `aggregate` or `runtime` with `pnpm nx run zerospin:ci-worker -- service`, replacing `service`
 with the group name. These groups build only the release Workers, SDK, media
 library and their dependencies. Other groups use the full library graph through
 `pnpm nx run zerospin:ci-vitest -- core`.
 
-| Group       | Scope                                                                   |
-| ----------- | ----------------------------------------------------------------------- |
-| `service`   | System Worker `service-*` directories except `service-actor-*`          |
-| `agents`    | System Worker `agent-*` and `service-actor-*` directories               |
-| `aggregate` | System Worker `aggregate-*` directories                                 |
-| `runtime`   | Remaining System Worker tests except `team-chatroom-*` and `repo-names` |
-| `core`      | Core, Browser and System Worker `team-chatroom-*`                       |
-| `tools`     | CLI, SDK, Native and System Worker `native-system-api` and `repo-names` |
-| `remaining` | Examples, scripts and all other packages                                |
+| Group            | Scope                                                                   |
+| ---------------- | ----------------------------------------------------------------------- |
+| `service`        | System Worker `service-*` directories except `service-actor-*`          |
+| `service-actors` | System Worker `service-actor-*` directories                             |
+| `aggregate`      | System Worker `aggregate-*` directories                                 |
+| `runtime`        | Remaining System Worker tests except `team-chatroom-*` and `repo-names` |
+| `core`           | Core, Browser and System Worker `team-chatroom-*`                       |
+| `tools`          | CLI, SDK, Native and System Worker `native-system-api` and `repo-names` |
+| `remaining`      | Examples, scripts and all other packages                                |
 
 Nx can reuse the library builds. Only the head of a main push uses the
 read-write environment. Trusted PRs use read-only access. Forks and earlier
@@ -96,13 +96,13 @@ Each runner builds the fixture and runs its share of the connected Session,
 Team Chatroom workerd and Standalone sync tests. Run the full suite locally
 with `pnpm nx run zerospin:test:browser`.
 
-| Owner                                                   | Runtime coverage                                                                                                                                           |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Shopping](../examples/shopping/tests/)                 | Cart and Product behavior, reservation ownership, capacity, expiry, cancellation, checkout, payment evidence and redemption.                               |
-| [Tic-Tac-Toe](../examples/tic-tac-toe/tests/)           | Guest credentials, game rules, computer moves and connected Session guarantees in Chromium.                                                                |
-| [Core](../packages/core/tests/receipt-delivery.spec.ts) | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                             |
-| [Browser](../packages/browser/tests/browser/)           | SharedWorker fixtures, Team Chatroom with workerd and two-tab Standalone sync.                                                                             |
-| [System Worker](../packages/system-worker/tests/)       | Real Durable Object admission, execution, retained history, projections, sockets, Agent deadlines and durable retry; direct `cloudflare:test` and Drizzle. |
+| Owner                                                   | Runtime coverage                                                                                                                                              |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Shopping](../examples/shopping/tests/)                 | Cart and Product behavior, reservation ownership, capacity, expiry, cancellation, checkout, payment evidence and redemption.                                  |
+| [Tic-Tac-Toe](../examples/tic-tac-toe/tests/)           | Guest credentials, game rules, computer moves and connected Session guarantees in Chromium.                                                                   |
+| [Core](../packages/core/tests/receipt-delivery.spec.ts) | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                                |
+| [Browser](../packages/browser/tests/browser/)           | SharedWorker fixtures, Team Chatroom with workerd and two-tab Standalone sync.                                                                                |
+| [System Worker](../packages/system-worker/tests/)       | Real Durable Object admission, execution, retained history, projections, sockets, scheduled commands and durable retry; direct `cloudflare:test` and Drizzle. |
 
 Keep Node tests for an example's authored contracts in `examples/<name>/tests/`.
 Use [the System harness](../docs/content/guides/test-authored-behavior.md)

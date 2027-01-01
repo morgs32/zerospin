@@ -2,6 +2,7 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Semaphore from 'effect/Semaphore';
 
+import { commandScheduleDbConfig } from '../../commandSchedule/commandScheduleTables.ts';
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
 import {
@@ -47,7 +48,10 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
             ? [owner.release.name, owner.aggregateId]
             : [owner.release.name];
         const db = yield* openHarnessDb(
-          makeResourceDbConfig(resolveModels(owner.release)),
+          makeResourceDbConfig({
+            ...resolveModels(owner.release),
+            otherTables: commandScheduleDbConfig.tables,
+          }),
         );
         const chainAddress = JSON.stringify(chain);
         const execution =
@@ -59,7 +63,6 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(
           db,
           execution,
           publication: Semaphore.makeUnsafe(1),
-          agentProgress: new Map(),
           subscriptions: [],
         };
         return store;

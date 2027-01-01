@@ -2,6 +2,7 @@ import { mapValues } from 'es-toolkit';
 
 import { isOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
+import { protectedKeys } from '../identity/makeIdentity.ts';
 import { isPrivateSubscriptionCommandName } from '../models/selectionInput.ts';
 
 import {
@@ -40,31 +41,31 @@ export function validateReleaseContractGrants(
       throw new Error(`Reserved trusted command name ${name}`);
     }
   }
-  for (const name of Object.keys(release.scheduled)) {
-    if (isPrivateSubscriptionCommandName(name)) {
-      throw new Error(`Subscription reserves command ${name}`);
-    }
-  }
   validate(release.contracts, 'Trusted grant', 'ordinary', isOrdinaryContract);
   validate(
     release.external,
     'External grant',
     'external',
     contract =>
-      contract.external !== undefined &&
-      contract.agentResource === undefined &&
-      contract.continues === undefined,
+      contract.external !== undefined && contract.continues === undefined,
   );
+  const canSchedule = (contract: IContractRelease) =>
+    isOrdinaryContract(contract) &&
+    !protectedKeys(contract.payload).length &&
+    !isPrivateSubscriptionCommandName(contract.commandName);
   validate(
-    release.scheduled,
-    'Scheduled registration',
-    'Agent-only',
-    contract =>
-      contract.agentResource !== undefined &&
-      contract.external === undefined &&
-      contract.continues === undefined,
+    release.scheduledContracts ?? {},
+    'Owner schedule',
+    'ordinary and free of protected payload fields',
+    canSchedule,
   );
   mapValues(release.actors, (actor, name) => {
+    validate(
+      actor.scheduledContracts ?? {},
+      `Actor ${name} schedule`,
+      'ordinary',
+      canSchedule,
+    );
     validate(actor.contracts, `Actor ${name}`, 'ordinary', isOrdinaryContract);
     const initializer = actor.session?.initialize?.command;
     if (initializer) {

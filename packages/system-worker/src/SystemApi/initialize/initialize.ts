@@ -37,7 +37,7 @@ export const initialize = rpcMethod({
     ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
     if (failures.length > 0) {
       return yield* makeZerospinError({
-        code: 'agent-initialization-failed',
+        code: 'owner-initialization-failed',
         message: failures.join('\n'),
       });
     }

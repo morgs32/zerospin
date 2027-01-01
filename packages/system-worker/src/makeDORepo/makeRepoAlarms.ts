@@ -6,10 +6,10 @@ import * as Semaphore from 'effect/Semaphore';
 type IRepoAlarmSource<SERVICES> = {
   readonly readNextWakeAt: () => number | null;
   readonly background?: () => Iterable<() => void>;
-  readonly agentWakes?: () => Iterable<Effect.Effect<void, unknown, SERVICES>>;
+  readonly wakes?: () => Iterable<Effect.Effect<void, unknown, SERVICES>>;
 };
 
-/** A Durable Object has one physical alarm for all attached recovery and Agent work. */
+/** A Durable Object has one physical alarm for all attached recovery and scheduled work. */
 export function makeRepoAlarms<SERVICES>(
   storage: Pick<DurableObjectStorage, 'getAlarm' | 'setAlarm' | 'deleteAlarm'>,
   start: (operation: Effect.Effect<void, unknown, SERVICES>) => void,
@@ -92,7 +92,7 @@ export function makeRepoAlarms<SERVICES>(
     },
     reconcile,
     /*
-     * One alarm dispatches recovery drains and due Agent wakes. Scheduling shares a
+     * One alarm dispatches recovery drains and due scheduled wakes. Scheduling shares a
      * permit with producers so an idle pass cannot clear a newly armed alarm.
      *
      * 1. Protect and sample attached sources.
@@ -109,7 +109,7 @@ export function makeRepoAlarms<SERVICES>(
             ...(source.background?.() ?? []),
           ]);
           const operations = sources.flatMap(source => [
-            ...(source.agentWakes?.() ?? []),
+            ...(source.wakes?.() ?? []),
           ]);
           running = operations.length > 0;
           retryAt = 0;
@@ -119,7 +119,7 @@ export function makeRepoAlarms<SERVICES>(
         }).pipe(scheduling.withPermits(1));
 
         // 2 — Background drains own their promises. Collect every wake's Exit so
-        // one failing Agent does not prevent another from running.
+        // one failing wake does not prevent another from running.
         for (const launch of ready) launch();
         if (!operations.length) return;
         const exits = yield* Effect.forEach(operations, Effect.exit, {

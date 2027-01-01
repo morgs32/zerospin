@@ -136,6 +136,26 @@ export const checkExecutableReleaseDependencies = Effect.fn(
   kv: SyncKvStorage;
 }) {
   const { spec, retained, kv } = props;
+  const dispatchers: IOwnerRelease[] = [];
+  mapValues(spec.aggregates, ({ scheduleDispatcher }, aggregateName) => {
+    if (scheduleDispatcher !== undefined) {
+      dispatchers.push({ aggregateName, aggregateVersion: scheduleDispatcher });
+    }
+  });
+  mapValues(spec.services, ({ scheduleDispatcher }, serviceName) => {
+    if (scheduleDispatcher !== undefined) {
+      dispatchers.push({ serviceName, serviceVersion: scheduleDispatcher });
+    }
+  });
+  for (const dispatcher of dispatchers) {
+    if (isReleaseClosed(kv, dispatcher)) {
+      return yield* new ExecutableReleaseDependencyError({
+        code: 'owner-release-retired',
+        message: `Cannot designate retired ${describeRelease(dispatcher)} as schedule dispatcher.`,
+      });
+    }
+  }
+
   const incoming = [...executableReleaseDependencies([spec], kv)];
   for (const dependency of incoming) {
     if (!isReleaseClosed(kv, dependency.release)) continue;

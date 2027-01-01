@@ -25,6 +25,7 @@ import {
 import { getAggregateActorExposedArchive } from '../AggregateActorExposedArchive/getAggregateActorExposedArchive.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
+import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -74,6 +75,7 @@ export class AggregateActorChain extends makeMigratableDORepo(
     db: this.db,
     history: this.#history,
     alarms: this.repoAlarms,
+    recovery: makeRecoveryRegistry(this.repoAlarms),
     getConnection: <T>(id: string) => this.getConnection<T>(id),
     getConnections: <T>() => this.getConnections<T>(),
   });

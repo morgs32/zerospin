@@ -214,15 +214,11 @@ const adaptFactRecord = Effect.fn('adaptActorFactRecord')(function* (props: {
   });
 });
 
-/** Replay validates the original grant and protected payload before adapting its facts. */
-export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
-  newest: IActor;
-  toVersion: number;
-  fromVersion: number;
-  original: IFactRecord;
-  originalAccess?: IFactRecord | undefined;
-}) {
-  const { newest, fromVersion, toVersion, original, originalAccess } = props;
+const actorFactSteps = Effect.fn('actorFactSteps')(function* (
+  newest: IActor,
+  fromVersion: number,
+  toVersion: number,
+) {
   const upward = fromVersion < toVersion;
   const oldestVersion = Math.min(fromVersion, toVersion);
   if (newest.version !== Math.max(fromVersion, toVersion)) {
@@ -239,6 +235,24 @@ export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
     });
     current = edge.previous;
   }
+  if (upward) steps.reverse();
+  return { upward, current, steps };
+});
+
+/** Replay validates the original grant and protected payload before adapting its facts. */
+export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
+  newest: IActor;
+  toVersion: number;
+  fromVersion: number;
+  original: IFactRecord;
+  originalAccess?: IFactRecord | undefined;
+}) {
+  const { newest, fromVersion, toVersion, original, originalAccess } = props;
+  const { upward, current, steps } = yield* actorFactSteps(
+    newest,
+    fromVersion,
+    toVersion,
+  );
   const fields = factSchemas(upward ? current : newest);
   if (!fields) return yield* makeZerospinError('actor-facts-invalid');
   let facts = yield* decodeFactRecords({
@@ -251,7 +265,6 @@ export const adaptActorFacts = Effect.fn('adaptActorFacts')(function* (props: {
     code: 'actor-facts-invalid',
   });
 
-  if (upward) steps.reverse();
   for (const { destination, adapters } of steps) {
     const fields = factSchemas(destination);
     if (!fields) return yield* makeZerospinError('actor-facts-invalid');

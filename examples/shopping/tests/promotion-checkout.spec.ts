@@ -117,9 +117,10 @@ const pricingMarketplace = server.makeService({
   models: marketplaceServiceReleaseV1.models,
   contracts: {
     ...marketplaceServiceReleaseV1.contracts,
-    ...marketplaceServiceReleaseV1.scheduled,
     changeCatalogPrice,
   },
+  scheduledContracts: marketplaceServiceReleaseV1.scheduledContracts,
+  onEvaluatedCommand: marketplaceServiceReleaseV1.onEvaluatedCommand,
   extensions: marketplaceServiceReleaseV1.extensions,
   external: marketplaceServiceReleaseV1.external,
   actors: marketplaceServiceReleaseV1.actors,

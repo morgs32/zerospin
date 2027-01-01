@@ -26,6 +26,7 @@ describe('Team member grants', () => {
             services: { users: { releases: { 1: usersV1 } } },
             aggregates: {
               team: {
+                scheduleDispatcher: 2,
                 releases: { 1: teamV1, 2: teamV2, 3: teamV3, 4: teamV4 },
               },
               user: { releases: { 1: userV1 } },

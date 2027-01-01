@@ -6,16 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
 import Seed from '@zerospin/cli/dist/commands/seed.js';
 import {
-  aggregateAgentBindings,
-  makeAgentWranglerConfig,
   makeOwnerReleaseWranglerConfig,
   makeWranglerConfig,
-  serviceAgentBindings,
 } from '@zerospin/cli/dist/makeWranglerConfig.js';
 import { seedFn } from '@zerospin/cli/dist/seed/seedFn.js';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
-import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
@@ -71,18 +67,14 @@ import { receiptsServiceReleaseV1 as receipts } from '../../../core/tests/fixtur
 import { receiptV1 } from '../../../core/tests/fixtures/receipts/receiptV1.ts';
 import { sendExternalReceiptV1 } from '../../../core/tests/fixtures/receipts/sendExternalReceiptV1.ts';
 import { aggregateActorVersionRepoNameUtils as aggregateActors } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
-import { aggregateAgentRepoMigratableDORepoConfig } from '../../src/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.ts';
 import { aggregateVersionRepoNameUtils as versions } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { validateAggregateSessionLock } from '../../src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts';
 import { serviceActorVersionRepoNameUtils as serviceActors } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
-import { serviceAgentRepoMigratableDORepoConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts';
 import type { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
-import { serviceExpiryV1 } from '../declarations/agents/serviceExpiryV1.ts';
 import { accountV1 } from '../declarations/aggregates/accountV1.ts';
 import { agentAccountV1 } from '../declarations/aggregates/agentAccountV1.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
-import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
 
 import { limitedV1 } from './projected/limitedV1.ts';
@@ -170,19 +162,7 @@ describe('Worker bindings', () => {
     SERVICE_VERSION_ARCHIVE: 'ServiceVersionArchive',
     SERVICE_ACTOR_VERSION_REPO: 'ServiceActorVersionRepo',
   });
-  const aggregateAgents = namespaces({
-    AGGREGATE_AGENT_REPO: 'AggregateAgentRepo',
-  });
-  const serviceAgents = namespaces({
-    SERVICE_AGENT_REPO: 'ServiceAgentRepo',
-  });
-  const all = [
-    ...roots,
-    ...aggregate,
-    ...service,
-    ...aggregateAgents,
-    ...serviceAgents,
-  ];
+  const all = [...roots, ...aggregate, ...service];
   const remote = shared.map(binding => ({
     ...binding,
     script_name: 'test--bindings-zerospin',
@@ -227,28 +207,6 @@ describe('Worker bindings', () => {
       expect(generated.version_metadata).toEqual(metadata);
     },
   );
-  it.each([
-    ['account', aggregateAgentBindings, aggregateAgents],
-    ['reservations', serviceAgentBindings, serviceAgents],
-  ] as const)('isolates %s Agent namespaces', (name, localBindings, local) => {
-    const agent = makeAgentWranglerConfig({
-      stable,
-      name,
-      localBindings,
-      main: 'agent.js',
-      application: undefined,
-    });
-    expect(agent.name).toBe(name);
-    expect(agent.durable_objects.bindings).toHaveLength(
-      local.length + remote.length,
-    );
-    expect(agent.durable_objects.bindings).toEqual(
-      expect.arrayContaining([...local, ...remote]),
-    );
-    expect(Object.keys(agent.exports).sort()).toEqual(
-      local.map(binding => binding.class_name).sort(),
-    );
-  });
   it.each([
     [{ aggregateName: 'account', aggregateVersion: 1 }, aggregate],
     [{ serviceName: 'reservations', serviceVersion: 1 }, service],
@@ -432,24 +390,6 @@ describe('Repo names and integer revisions', () => {
       });
     }),
   );
-  it.effect('keeps AggregateAgentRepo independent of release', () =>
-    Effect.gen(function* () {
-      const { nameUtils } = aggregateAgentRepoMigratableDORepoConfig;
-      const key = { ...aggregate, agentName: 'expiry' };
-      const name = yield* nameUtils.makeName(key);
-      expect(name).toBe('aanr_sys_one/game/game_one/expiry');
-      expect(yield* nameUtils.parseName(name)).toEqual(key);
-    }),
-  );
-  it.effect('keeps ServiceAgentRepo independent of release', () =>
-    Effect.gen(function* () {
-      const { nameUtils } = serviceAgentRepoMigratableDORepoConfig;
-      const key = { ...service, agentName: 'expiry' };
-      const name = yield* nameUtils.makeName(key);
-      expect(name).toBe('sanr_sys_one/promotion/expiry');
-      expect(yield* nameUtils.parseName(name)).toEqual(key);
-    }),
-  );
   const actor = { actorName: 'reader', actorVersion: 2 };
   const users = ['..', 'a/b', 'a%2Fb'];
   it.effect.each([
@@ -520,7 +460,7 @@ describe('Actor Release specs', () => {
     models: reservationsV1.models,
     contracts: {
       observeReservationExpiry:
-        reservationsV1.scheduled.observeReservationExpiry,
+        reservationsV1.contracts.observeReservationExpiry,
     },
     external: reservationsV1.external,
   };
@@ -1076,10 +1016,6 @@ describe('SystemSpec bindings', () => {
     aggregates: { account: { releases: { 1: accountV1 } } },
     services: {
       reservations: { releases: { 1: reservationsV1 } },
-      'agent-reservations': {
-        releases: { 1: agentReservationsV1 },
-        agents: { 'service-expiry': serviceExpiryV1 },
-      },
     },
   });
   const spec = makeSystemSpec({ system });
@@ -1088,8 +1024,6 @@ describe('SystemSpec bindings', () => {
   const release = owner.releases[1]!;
   const operator = owner.actorVersions.operator![1]!;
   const contract = owner.contractVersions.createReservation![1]!;
-  const expiry =
-    spec.services['agent-reservations']!.agentVersions['service-expiry']![1]!;
   it('projects Actor metadata and explicit System and external grants', () => {
     const account = spec.aggregates.account!;
     expect(account.actorVersions.viewer![1]!.authentication).toEqual({
@@ -1103,14 +1037,6 @@ describe('SystemSpec bindings', () => {
     });
     expect(operator.authentication).toHaveProperty('credentialsJsonSchema');
     expect(operator.authentication).toHaveProperty('claimsJsonSchema');
-    expect(expiry.commandSchedules).toEqual({
-      expireServiceReservation: {
-        contractVersion: 1,
-        modelName: 'agentReservation',
-        modelVersion: 1,
-        fields: ['expiresAt'],
-      },
-    });
     expect(operator.contracts.createReservation).toBe(1);
     expect(operator.selections.reservation?.modelName).toBe('reservation');
     expect(account.releases[1]!.trustedContracts.receiveCommand).toBe(1);
@@ -1142,20 +1068,6 @@ describe('SystemSpec bindings', () => {
     ['contract version', contract, { version: 2 }, identity],
     ['Actor name', operator, { name: 'other' }, identity],
     ['Actor version', operator, { version: 2 }, identity],
-    ['Agent name', expiry, { name: 'other' }, identity],
-    ['Agent version', expiry, { agentVersion: 2 }, identity],
-    [
-      'Agent owner',
-      expiry,
-      { ownerReleaseVersion: 2 },
-      'requires its exact owner release',
-    ],
-    [
-      'Agent contract',
-      expiry.commandSchedules.expireServiceReservation!,
-      { contractVersion: 2 },
-      'must match its owner contract, model and fields',
-    ],
     ['release name', release, { name: 'other' }, identity],
     ['release version', release, { version: 2 }, identity],
     ['model', owner, { modelVersions: {} }, missing + ' model reservation@1'],
@@ -1227,15 +1139,6 @@ describe('SystemSpec bindings', () => {
       );
     },
   );
-  it.each([
-    ['constructor', 'has no registered Agent'],
-    ['__proto__', 'Expected a lowercase kebab-case name'],
-  ])('refuses %s as an unregistered Agent', (name, error) => {
-    const serviceAgents = {
-      reservations: { [name]: { serviceVersion: 1, agentVersion: 1 } },
-    };
-    expect(() => decode({ ...spec, serviceAgents })).toThrow(error);
-  });
   const obsolete = {
     ...system,
     aggregates: { account: { ...system.aggregates.account, canonical: 1 } },
@@ -1355,26 +1258,6 @@ function receiptHistory() {
   return { v2, actor, oldRelease };
 }
 describe('Actor contract history', () => {
-  it('rejects ordinary Actor contracts in Agent schedules', () => {
-    const { v2 } = receiptHistory();
-    expect(() =>
-      makeServiceAgentRelease({
-        serviceName: 'receipt-history',
-        serviceVersion: 2,
-        agentName: 'invalid',
-        agentVersion: 1,
-        // @ts-expect-error Only Agent contracts can be scheduled.
-        commandSchedules: {
-          recordReceipt: {
-            contract: v2,
-            model: receiptV1,
-            fields: [],
-            dueAt: () => null,
-          },
-        },
-      }),
-    ).toThrow(/recordReceipt.*contract/s);
-  });
   it('captures every replay codec while keeping exact release bindings', () => {
     const { v2, actor, oldRelease } = receiptHistory();
     const v3 = upgradeContract({ from: v2, version: 3 });
@@ -1659,12 +1542,6 @@ describe('SDK command preparation', () => {
       grant: { external: {} },
       code: unavailable,
     },
-    {
-      name: 'Agent-only grant',
-      change: {},
-      grant: { agentResource: { name: 'reservation', abbreviation: 'res' } },
-      code: unavailable,
-    },
     { name: 'forged ID', change: { id: 'cmd_forged' }, code: invalid },
     {
       name: 'invalid payload',
@@ -1706,7 +1583,7 @@ describe('SDK command preparation', () => {
     ...denied,
     { name: 'empty ID', change: { aggregateId: '' }, code: invalid },
     {
-      name: 'Agent-only contract',
+      name: 'scheduled-only contract',
       change: { contractName: 'expireScheduledReservation' },
       code: unavailable,
     },

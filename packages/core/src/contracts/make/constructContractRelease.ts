@@ -22,15 +22,12 @@ import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { patchRecord } from '../../declaration/patchRecord.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { isIdentityField } from '../../identity/makeIdentity.ts';
-import { Model, ModelIdentitySchema } from '../../models/defineModel.ts';
+import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
 import { isPrivateSubscriptionCommandName } from '../../models/selectionInput.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
-import { agentContractPayload } from '../agentContract.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
 import {
-  AgentAggregateSubmissionSchema,
-  AgentServiceSubmissionSchema,
   DecodedAggregateCommandSchema,
   DecodedServiceCommandSchema,
   EncodedAggregateSessionSubmissionSchema,
@@ -140,7 +137,7 @@ export function isServiceContract(
 export function isContract(value: unknown): value is IContractRelease {
   return isAggregateContract(value) || isServiceContract(value);
 }
-// Owner execution and replay run both ordinary and Agent-only programs.
+// Owner execution and replay share contract implementations.
 export function isNonExternalContract<CONTRACT extends IContractRelease>(
   value: CONTRACT,
 ): value is CONTRACT & { readonly external?: undefined } {
@@ -150,13 +147,11 @@ export function isOrdinaryContract<CONTRACT extends IContractRelease>(
   value: CONTRACT,
 ): value is CONTRACT & {
   readonly external?: never;
-  readonly agentResource?: never;
   readonly continues?: never;
 } {
   return (
     isNonExternalContract(value) &&
     !isPrivateSubscriptionCommandName(value.commandName) &&
-    value.agentResource === undefined &&
     value.continues === undefined
   );
 }
@@ -282,18 +277,6 @@ const evaluationCommandSchema = Schema.Union([
   DecodedServiceCommandSchema,
   SessionSubmissionSchema,
   ServiceSessionSubmissionSchema,
-  Schema.Struct({
-    ...AgentAggregateSubmissionSchema.fields,
-    payload: Schema.Unknown,
-    id: Schema.optionalKey(Schema.Never),
-    pushIndex: Schema.optionalKey(Schema.Never),
-  }),
-  Schema.Struct({
-    ...AgentServiceSubmissionSchema.fields,
-    payload: Schema.Unknown,
-    id: Schema.optionalKey(Schema.Never),
-    pushIndex: Schema.optionalKey(Schema.Never),
-  }),
 ]);
 function invocationError(
   contract: IContractRelease,
@@ -316,18 +299,7 @@ function invocationError(
   ) {
     return makeZerospinError('command-continuation-unregistered');
   }
-  if (contract.agentResource === undefined) return;
-  if (
-    'agentName' in command &&
-    !('claims' in command) &&
-    (!('origin' in command) || command.origin === 'scheduled')
-  ) {
-    return;
-  }
-  return makeZerospinError({
-    code: 'agent-contract-invocation-invalid',
-    message: `Contract ${contract.commandName} requires a claims-free Agent command`,
-  });
+  return undefined;
 }
 
 function makeKnownCommandSchema(contract: IContractRelease) {
@@ -387,34 +359,9 @@ export function constructContractRelease(
   return finishContractDefinition(definition, props);
 }
 
-const MakeAgentContractPropsSchema = Schema.Struct({
-  ...Struct.omit(MakeReleasePropsSchema.fields, ['payload']),
-  resource: ModelIdentitySchema,
-});
-
-export function constructAgentContractRelease(
-  definition: IContractDefinition,
-  input: unknown,
-) {
-  checkModels(input);
-  const { resource, ...props } = Schema.decodeUnknownSync(
-    MakeAgentContractPropsSchema,
-    {
-      onExcessProperty: 'error',
-    },
-  )(input);
-  return finishContractDefinition(definition, {
-    ...props,
-    payload: agentContractPayload(resource),
-    agentResource: Object.freeze(resource),
-  });
-}
-
 function finishContractDefinition(
   definition: IContractDefinition,
-  props: typeof MakeReleasePropsSchema.Type & {
-    agentResource?: IContractRelease['agentResource'];
-  },
+  props: typeof MakeReleasePropsSchema.Type,
   external?: IExternalContractDefinition,
   continuation?: Readonly<{
     source: IContinuationSource;
@@ -426,7 +373,6 @@ function finishContractDefinition(
     definition.name,
   );
   const {
-    agentResource,
     payload: inputPayload,
     models: inputModels,
     operations: inputOperations,
@@ -472,10 +418,6 @@ function finishContractDefinition(
   const instance = aggregate
     ? new AggregateContractRelease()
     : new ServiceContractRelease();
-  Object.defineProperty(instance, 'agentResource', {
-    value: agentResource,
-    enumerable: agentResource !== undefined,
-  });
   attachLineage(instance);
   (aggregate ? completedAggregateContracts : completedServiceContracts).add(
     instance,
@@ -544,47 +486,11 @@ const UpgradeReleasePropsSchema = Schema.Struct({
   down: Schema.optionalKey(PayloadAdapterSchema),
 });
 
-const UpgradeAgentContractPropsSchema = Schema.Struct(
-  Struct.omit(UpgradeReleasePropsSchema.fields, ['payload', 'up', 'down']),
-);
-
-function identityPayload(props: { payload: unknown }) {
-  const { payload } = props;
-  return Effect.succeed(payload);
-}
-
-export function constructUpgradedAgentContractRelease(
-  contract: IContractRelease,
-  input: unknown,
-) {
-  if (contract.agentResource === undefined) {
-    throw new Error('An Agent-only command requires a new contract name');
-  }
-  checkModels(input);
-  const props = Schema.decodeUnknownSync(UpgradeAgentContractPropsSchema, {
-    onExcessProperty: 'error',
-  })(input);
-  // Replay starts at the numerically newer version and follows previous.
-  if (props.version <= contract.version) {
-    throw new Error(
-      `Upgrading Agent-only contract ${contract.commandName} requires a higher version`,
-    );
-  }
-  return upgradeContract(contract, {
-    ...props,
-    up: identityPayload,
-    down: identityPayload,
-  });
-}
-
 export function constructUpgradedContractRelease(
   contract: IContractRelease,
   input: unknown,
 ): IContractRelease {
-  if (
-    contract.agentResource !== undefined ||
-    contract.continues !== undefined
-  ) {
+  if (contract.continues !== undefined) {
     throw new Error('An ordinary command requires a new contract name');
   }
   checkModels(input);
@@ -670,7 +576,6 @@ function upgradeContract(
     {
       ...(contract.result === undefined ? {} : { result: contract.result }),
       ...contractProps,
-      agentResource: contract.agentResource,
       models,
       payload: Schema.decodeUnknownSync(MakeReleasePropsSchema.fields.payload)(
         payload,
@@ -683,7 +588,7 @@ function upgradeContract(
   );
   upgradeEdges.set(next, {
     parent: contract,
-    up: up ?? identityPayload,
+    up: up ?? (({ payload }) => Effect.succeed(payload)),
     ...(down === undefined ? {} : { down }),
   });
   nextVersions.set(contract, next);

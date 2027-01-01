@@ -23,7 +23,7 @@ export const makeWakeRegistry = <SERVICES>(
       }
       return next;
     },
-    agentWakes: () =>
+    wakes: () =>
       Array.from(registrations.values(), registration => registration.run),
   });
 

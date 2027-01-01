@@ -25,7 +25,6 @@ function aggregate(name: string) {
   return {
     modelVersions: {},
     actorVersions: {},
-    agentVersions: {},
     contractVersions: {},
     releases: {
       1: {
@@ -48,8 +47,6 @@ function snapshot(aggregates: ISystemSpec['aggregates']) {
     systemName: 'directory',
     services: {},
     aggregates,
-    aggregateAgents: {},
-    serviceAgents: {},
   };
   return { ...body, hash: hashSystemSpec(body) };
 }

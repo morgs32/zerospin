@@ -30,7 +30,6 @@ import type {
 export type IContinuationSource =
   | (IContractRelease & {
       readonly external?: never;
-      readonly agentResource?: never;
       readonly continues?: never;
     })
   | IExternalContractDefinition['definition'];
@@ -46,7 +45,6 @@ export type IContinuationBinding<SOURCE extends IContinuationSource> = {
     Schema.Codec<IContinuationInput<SOURCE>, unknown>
   >;
   readonly external?: never;
-  readonly agentResource?: never;
 };
 
 export type IContinuationInput<SOURCE extends IContinuationSource> = Readonly<{

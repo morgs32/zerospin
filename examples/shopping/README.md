@@ -46,8 +46,8 @@ Shopping handles Clerk handshake redirects and returns a signed-out top-level vi
 ## Verify promotion expiry
 
 Run `pnpm nx test shopping -- --project node examples/shopping/tests/promotion.spec.ts`
-from the workspace root. The [reservations Agent](src/zerospin/agents/reservationsAgentV1.ts)
-schedules expiry from committed reservation rows. Marketplace’s
+from the workspace root. The [Marketplace Service hook](src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts)
+schedules expiry at the stored deadline and cancels it when the hold ends. Marketplace’s
 [expiry contract](src/zerospin/services/marketplace/ExpireReservationV1.ts)
 reads the reservation at execution and checks its status, recorded deadline
 and the current time before marking the hold expired. A stale expiry leaves
@@ -63,7 +63,7 @@ reservation separately from the cart selection. A selected promotion stays
 pending until Marketplace records a grant or denial. Removing the selection
 keeps the reservation reference available to observe the release after sync.
 The ten-minute hold starts
-at grant and stops consuming capacity at its deadline, even while the Agent’s
+at grant and stops consuming capacity at its deadline, even while the Service’s
 expiry command is still pending.
 
 ## Check out offline

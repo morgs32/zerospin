@@ -1,9 +1,30 @@
 import { mapValues } from 'es-toolkit';
 
+import { checkScheduleDispatcher } from '../../checkScheduleDispatcher.ts';
 import type { ISystem } from '../../types.ts';
 
 /** Validate actor registration names and historical object identity. */
 export function validateActorVersions(system: ISystem): void {
+  for (const owner of [
+    ...Object.values(system.aggregates),
+    ...Object.values(system.services),
+  ]) {
+    const error = checkScheduleDispatcher(
+      owner.scheduleDispatcher,
+      Object.values(owner.releases)
+        .filter(
+          release =>
+            Object.keys(release.scheduledContracts ?? {}).length > 0 ||
+            Object.keys(release.actors).some(
+              name =>
+                Object.keys(release.actors[name]?.scheduledContracts ?? {})
+                  .length > 0,
+            ),
+        )
+        .map(release => release.version),
+    );
+    if (error) throw new Error(error);
+  }
   mapValues(system.aggregates, (aggregateRegistry, aggregateName) => {
     const actors = new Map<string, object>();
     mapValues(aggregateRegistry.releases, aggregateRelease => {

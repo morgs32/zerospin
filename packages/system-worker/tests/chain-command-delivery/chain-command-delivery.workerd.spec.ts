@@ -3396,37 +3396,6 @@ it('refuses an oversized Node page before advancing the producer', async () => {
 });
 
 it.each([
-  { field: 'source.systemId', source: { systemId: 'sys_other' } },
-  { field: 'grant', code: 'command-admission-grant-invalid' },
-])(
-  'refuses a mismatched Aggregate Agent $field',
-  async ({ source, code = 'aggregate-producer-binding-invalid' }) => {
-    const chain = await openAccount(receive.aggregateId);
-    const agent = { agentName: 'background', agentVersion: 1 };
-    expect((await chain.activateAgentVersion(agent)).result._tag).toBe(
-      'Success',
-    );
-    const before = await runInDurableObject(chain, readAdmission);
-    const rejected = await chain.admitFromAggregateAgentNode({
-      source: {
-        systemId: getInstanceSystemId(),
-        aggregateName: 'account',
-        aggregateId: receive.aggregateId,
-        agentName: agent.agentName,
-        ...source,
-      },
-      pushIndex: 1,
-      command: { ...receive, ...agent },
-    });
-    expect(rejected.result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code },
-    });
-    expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
-  },
-);
-
-it.each([
   {
     field: 'System',
     source: { systemId: 'sys_other' },

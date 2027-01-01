@@ -8,7 +8,10 @@ export const system = makeSystem({
   name: 'marketplace-payment',
   aggregates: {},
   services: {
-    marketplace: { releases: { 1: marketplaceV1, 2: marketplaceV2 } },
+    marketplace: {
+      scheduleDispatcher: 1,
+      releases: { 1: marketplaceV1, 2: marketplaceV2 },
+    },
   },
 });
 

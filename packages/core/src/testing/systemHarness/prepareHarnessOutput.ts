@@ -3,6 +3,7 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { continuationRef } from '../../contracts/commandOperation.ts';
 import { isAggregateExternalContractDefinition } from '../../contracts/defineAggregateExternalContract.ts';
 import { isServiceExternalContractDefinition } from '../../contracts/defineServiceExternalContract.ts';
 import { isExternalContract } from '../../contracts/make/constructContractRelease.ts';
@@ -45,6 +46,7 @@ export const prepareHarnessOutput = Effect.fn('prepareHarnessOutput')(
       if (operation.operationName === 'command') {
         work.push({
           kind: 'command',
+          ...continuationRef(operation.continuation),
           operationIndex,
           command: yield* prepareCommandOperation({
             operation,
@@ -112,6 +114,7 @@ export const prepareHarnessOutput = Effect.fn('prepareHarnessOutput')(
       );
       work.push({
         kind: 'external',
+        ...continuationRef(registered.external.continuation),
         store,
         contract: registered,
         payload,

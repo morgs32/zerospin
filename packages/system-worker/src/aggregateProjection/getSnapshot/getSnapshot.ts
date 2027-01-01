@@ -17,6 +17,7 @@ import { readSelectedResourcesAndCheckpoint } from './readSelectedResourcesAndCh
 type IAggregateSnapshotCheckpoint = {
   aggregateIndex: number;
   dispositionChainHash: string;
+  selectionDenied?: boolean;
 };
 
 /** Capture selected rows with the checkpoint of their materialized view. */
@@ -66,7 +67,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
 
     const { checkpoint, resources } = yield* readSelectedResourcesAndCheckpoint(
       Effect.sync(() => props.readOwnerHead(db)),
-      () => readResources(db),
+      head => (head.selectionDenied ? Effect.succeed([]) : readResources(db)),
     );
     return yield* Schema.decodeUnknownEffect(
       Schema.toType(AggregateSessionSnapshotSchema),

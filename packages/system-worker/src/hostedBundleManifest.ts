@@ -17,16 +17,6 @@ export function getHostedReleases(spec: ISystemSpec) {
       releases.push({ serviceName, serviceVersion: version }),
     ),
   );
-  mapValues(spec.aggregateAgents, (agents, aggregateName) =>
-    mapValues(agents, (selection, agentName) =>
-      releases.push({ aggregateName, agentName, ...selection }),
-    ),
-  );
-  mapValues(spec.serviceAgents, (agents, serviceName) =>
-    mapValues(agents, (selection, agentName) =>
-      releases.push({ serviceName, agentName, ...selection }),
-    ),
-  );
   return releases;
 }
 

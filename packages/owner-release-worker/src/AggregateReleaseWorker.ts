@@ -198,6 +198,16 @@ export function makeAggregateReleaseWorker(
       );
     }
 
+    async reconcileAggregateScheduleWake(
+      key: Parameters<
+        IAggregateOperations['reconcileAggregateScheduleWake']
+      >[0],
+    ): ReturnType<IAggregateOperations['reconcileAggregateScheduleWake']> {
+      return ownerReply(
+        this.#getAggregateVersionRepo(key).reconcileScheduleWake(),
+      );
+    }
+
     async awaitAggregateStartup(
       ...[key, ...args]: Parameters<
         IAggregateOperations['awaitAggregateStartup']
@@ -374,22 +384,13 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.getEvaluatedCommandPage(...args));
     }
 
-    async retireAggregateAgentSubscription(
+    async setAggregateActorSessionDemand(
       ...[key, ...args]: Parameters<
-        IAggregateOperations['retireAggregateAgentSubscription']
+        IAggregateOperations['setAggregateActorSessionDemand']
       >
-    ): ReturnType<IAggregateOperations['retireAggregateAgentSubscription']> {
-      const repo = this.#getAggregateVersionChain(key);
-      return ownerReply(repo.retireAgentSubscription(...args));
-    }
-
-    async enrollAggregateAgent(
-      ...[key, ...args]: Parameters<
-        IAggregateOperations['enrollAggregateAgent']
-      >
-    ): ReturnType<IAggregateOperations['enrollAggregateAgent']> {
-      const repo = this.#getAggregateVersionChain(key);
-      return ownerReply(repo.enrollAgentFromImportedCheckpoint(...args));
+    ): ReturnType<IAggregateOperations['setAggregateActorSessionDemand']> {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.setSessionDemand(...args));
     }
 
     async getAggregateActorInitializationStatus(
@@ -474,6 +475,13 @@ export function makeAggregateReleaseWorker(
     ): ReturnType<IAggregateOperations['getAggregateVersionArchiveTableRows']> {
       const repo = this.#getAggregateVersionArchive(key);
       return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async wakeAggregateActorSchedules(
+      ...[key]: Parameters<IAggregateOperations['wakeAggregateActorSchedules']>
+    ): ReturnType<IAggregateOperations['wakeAggregateActorSchedules']> {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.wakeActorSchedules());
     }
 
     async getAggregateActorVersionRepoTableRows(

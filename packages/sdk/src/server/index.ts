@@ -11,8 +11,6 @@ export { Unrecorded } from '@zerospin/core/actor/Unrecorded';
 export { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 export { makeContinuation } from '@zerospin/core/contracts/make/makeContinuation';
 export { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
-export { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
-export { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 export { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 export { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 export { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';

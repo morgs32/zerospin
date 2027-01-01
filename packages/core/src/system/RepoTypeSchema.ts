@@ -14,11 +14,9 @@ export const RepoTypeSchema = Schema.Literals([
   'AggregateVersionChain',
   'AggregateVersionArchive',
   'AggregateActorVersionRepo',
-  'AggregateAgentRepo',
   'ServiceChain',
   'ServiceVersionRepo',
   'ServiceVersionChain',
   'ServiceVersionArchive',
   'ServiceActorVersionRepo',
-  'ServiceAgentRepo',
 ]);

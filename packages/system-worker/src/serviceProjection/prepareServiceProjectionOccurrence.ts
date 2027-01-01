@@ -1,3 +1,7 @@
+import {
+  EvaluatedServiceCommandSchema,
+  type IEvaluatedServiceCommand,
+} from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { prepareBoundReplayAppliedOperation } from '@zerospin/core/contracts/prepareReplayAppliedOperation';
 import {
   isSubscribed,
@@ -7,11 +11,6 @@ import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Schema from 'effect/Schema';
-
-import {
-  EvaluatedServiceCommandSchema,
-  type IEvaluatedServiceCommand,
-} from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 /** Decode the source-owned release output and bind portable model operations to that release. */
 export const prepareServiceProjectionOccurrence = makeFn(

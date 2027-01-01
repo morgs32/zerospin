@@ -22,7 +22,6 @@ type ISource = {
 type IMembershipDemand = { wanted: boolean; through: number };
 
 const membership = 'actor-demand/membership';
-const sessionPresence = 'actor-demand/session-presence';
 const explicitSessions = 'actor-demand/sessions';
 const ownerWide = 'actor-demand/owner-wide';
 const sessionPrefix = 'actor-demand/session/';
@@ -50,10 +49,7 @@ export function makeActorDemand<R>(props: {
     !kv.list({ prefix: sessionPrefix, limit: 1 })[Symbol.iterator]().next()
       .done;
   const hasSession = () =>
-    props.sessionSockets?.() === true ||
-    kv.get<{ revision: number; wanted: boolean }>(sessionPresence)?.wanted ===
-      true ||
-    hasExplicitSession();
+    props.sessionSockets?.() === true || hasExplicitSession();
   const hasIndependentDemand = () => kv.get(ownerWide) === true;
   const hasDemand = () => {
     const member = kv.get<IMembershipDemand>(membership);
@@ -147,15 +143,6 @@ export function makeActorDemand<R>(props: {
           const previous = kv.get<IMembershipDemand>(membership);
           if (previous === undefined || previous.through < through) {
             kv.put(membership, { wanted, through } satisfies IMembershipDemand);
-          }
-        }),
-      ),
-    setSessionPresence: (revision: number, wanted: boolean) =>
-      props.recovery.commitWithRecovery(
-        Effect.sync(() => {
-          const previous = kv.get<{ revision: number }>(sessionPresence);
-          if (!previous || revision > previous.revision) {
-            kv.put(sessionPresence, { revision, wanted });
           }
         }),
       ),

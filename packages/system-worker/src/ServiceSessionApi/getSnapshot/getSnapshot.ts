@@ -13,6 +13,10 @@ import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersio
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { sessionFailure } from '../../sessionFailure.js';
 import { serviceSessionIdentity } from '../../sessionIdentity.js';
+import {
+  readAuthoredWorkerConfig,
+  readExecutingSystemSpec,
+} from '../../workerConfiguration/workerConfiguration.js';
 import { Initialized } from '../Initialized.js';
 /** Acquire the admitted selected owner and decode its single coherent snapshot at the wire boundary. */
 export const getSnapshot = rpcMethod({
@@ -68,9 +72,17 @@ export const getSnapshot = rpcMethod({
       sessionName: session.sessionName,
       serviceSessionLock: session.serviceSessionLock,
     };
-    // Stateless reads use the owner checkpoint and never acquire an Actor feed.
+    // Owner-only snapshots do not need an Actor projection.
     const snapshot = yield* Effect.gen(function* () {
-      if (nodeId === null) {
+      const authored = readAuthoredWorkerConfig();
+      const hooked = authored
+        ? authored.system.services[owner.serviceName]?.releases[
+            owner.serviceVersion
+          ]?.actors[actor.actorName]?.onEvaluatedCommand
+        : readExecutingSystemSpec().services[owner.serviceName]?.actorVersions[
+            actor.actorName
+          ]?.[actor.actorVersion]?.onEvaluatedCommand;
+      if (nodeId === null && !hooked) {
         const repo = yield* getServiceVersionRepo({ key: owner });
         return yield* Effect.promise(() =>
           repo.readStatelessActorSnapshot(actor, request),

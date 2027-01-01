@@ -8,6 +8,7 @@ import {
 import { SQLiteSession } from 'drizzle-orm/sqlite-core/session';
 import { mapValues } from 'es-toolkit';
 
+import { actorOwnerModels } from '../../actor/actorOwnerModels.ts';
 import { bindDatabaseDefinition } from '../../drizzle/definition/bindDatabaseDefinition.ts';
 import { renderDrizzleRelations } from '../../drizzle/definition/renderDrizzleRelations.ts';
 import { renderDrizzleSchemas } from '../../drizzle/definition/renderDrizzleSchemas.ts';
@@ -20,6 +21,7 @@ import {
   resourceTable,
   type IModelSources,
 } from '../../models/selectionModels.ts';
+import type { IAnyModels } from '../../models/types.ts';
 import {
   makeProjectedReadModels,
   type IReadProjections,
@@ -79,6 +81,7 @@ export function makeActorContractReadDb(
     db: Pick<IDb, '_'>;
     actor: {
       db: IAnyQueryDbVersion;
+      ownedModels?: IAnyModels;
       capturedSelections: Readonly<Record<string, ISelection>>;
     };
     models: IReadProjections;
@@ -103,7 +106,7 @@ export function makeActorContractReadDb(
   });
   const definition = bindDatabaseDefinition(
     mapValues(projected, model => resourceTable(props, model)),
-    { physicalTableNames: names, projectedModels: actor.db.models },
+    { physicalTableNames: names, projectedModels: actorOwnerModels(actor) },
   );
   const schemas = renderDrizzleSchemas(definition, true);
   const relations = renderDrizzleRelations(definition, schemas);

@@ -10,7 +10,7 @@ export const system = makeSystem({
   name: 'team-chatroom',
   aggregates: {
     room: { releases: { 1: roomV1, 2: roomV2 } },
-    team: { releases: { 2: teamV2 } },
+    team: { scheduleDispatcher: 2, releases: { 2: teamV2 } },
     user: { releases: { 1: userV1 } },
   },
   services: {},

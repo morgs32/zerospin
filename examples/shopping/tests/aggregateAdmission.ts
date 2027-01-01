@@ -31,7 +31,7 @@ export function readAdmission({
       .orderBy(schema.commands.aggregateIndex)
       .all(),
     nodes: db.select().from(schema.nodeProducers).all(),
-    agents: db.select().from(schema.agentNodeProducers).all(),
+    scheduled: db.select().from(schema.scheduledCommandAdmissions).all(),
     recorded: db.select().from(schema.recordedCommandCheckpoints).all(),
   };
 }

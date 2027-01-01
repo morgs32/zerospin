@@ -1,4 +1,5 @@
 import * as server from '@zerospin/sdk/server';
+import * as Effect from 'effect/Effect';
 
 import { ShoppingProvidersLive } from '../../ShoppingProvidersLive';
 
@@ -18,10 +19,15 @@ import { productV1 } from './models/product/ProductV1';
 import { promotionReservationV1 } from './models/promotionReservation/PromotionReservationV1';
 import { placeOrderExtensionV1 } from './PlaceOrderExtensionV1';
 import { placeOrder } from './PlaceOrderV1';
+import { reservationExpiry } from './promotionPolicy';
 import { releasePromotion } from './ReleasePromotionV1';
 import { reservePromotion } from './ReservePromotionV1';
 import { retryCheckoutExtensionV1 } from './RetryCheckoutExtensionV1';
 import { retryPaymentExtensionV1 } from './RetryPaymentExtensionV1';
+
+function isReservationId(value: string): value is `prv_${string}` {
+  return value.startsWith(`${promotionReservationV1.abbreviation}_`);
+}
 
 export const marketplaceServiceReleaseV1 = server.makeService({
   definition: marketplaceService,
@@ -38,10 +44,50 @@ export const marketplaceServiceReleaseV1 = server.makeService({
     placeOrder,
     reservePromotion,
     releasePromotion,
-    expireReservation: expireReservationV1,
     createTrackingLabel: createTrackingLabelV1,
     updateTrackingInfo: updateTrackingInfoV1,
   },
+  scheduledContracts: { expireReservation: expireReservationV1 },
+  onEvaluatedCommand: ({
+    command,
+    db,
+    scheduleCommand,
+    cancelScheduledCommand,
+  }) =>
+    Effect.gen(function* () {
+      if (
+        command.outcome._tag !== 'Success' ||
+        command.commandName === expireReservationV1.commandName
+      ) {
+        return;
+      }
+      const changed = new Set<`prv_${string}`>();
+      for (const operation of command.operations) {
+        if (
+          'modelName' in operation &&
+          operation.modelName === promotionReservationV1.modelName &&
+          isReservationId(operation.resourceId)
+        ) {
+          changed.add(operation.resourceId);
+        }
+      }
+      for (const resourceId of changed) {
+        const reservation = yield* db.findFirst(promotionReservationV1, {
+          where: { id: { eq: resourceId } },
+        });
+        const dueAt = reservation ? reservationExpiry(reservation) : null;
+        const key = `expiry/${resourceId}`;
+        if (dueAt === null) {
+          yield* cancelScheduledCommand(key);
+        } else {
+          yield* scheduleCommand(expireReservationV1, {
+            key,
+            at: dueAt,
+            payload: { resourceId, dueAt },
+          });
+        }
+      }
+    }),
   extensions: {
     placeOrder: placeOrderExtensionV1,
     retryCheckout: retryCheckoutExtensionV1,

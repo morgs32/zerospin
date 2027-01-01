@@ -122,10 +122,6 @@ it.each([
   [
     'missing local contract',
     {
-      origin: 'scheduled',
-      agentName: 'expiry',
-      agentVersion: 1,
-      pushIndex: 1,
       commandName: 'observeReservationExpiry',
       payload: JSON.stringify({ resourceId: 'rsv_replay', dueAt: 60_000 }),
     },

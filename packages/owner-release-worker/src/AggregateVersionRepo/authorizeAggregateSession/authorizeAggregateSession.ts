@@ -1,3 +1,4 @@
+import { actorOwnerModels } from '@zerospin/core/actor/actorOwnerModels';
 import {
   authorizeActor,
   requireUnexpired,
@@ -140,7 +141,7 @@ export const authorizeAggregateSession = Effect.fn(
           claims: claims.claims,
           db: makeContractReadDb({
             db,
-            models: actor.db.models,
+            models: actorOwnerModels(actor),
             serviceModels: resolveModels(aggregateRelease).serviceModels,
           }),
         }),

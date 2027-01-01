@@ -4,6 +4,7 @@ import {
   makeZerospinError,
   type IAnyError,
 } from '@zerospin/error';
+import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -13,6 +14,7 @@ import type * as Scope from 'effect/Scope';
 import * as Semaphore from 'effect/Semaphore';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
+import { readDueCommandSchedule } from '../../commandSchedule/applyCommandSchedules.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import {
   UnknownAggregateCommandSchema,
@@ -41,7 +43,6 @@ import { openHarnessAggregateSession } from './harnessAggregateSession.ts';
 import { makeHarnessExecutor } from './makeHarnessExecutor.ts';
 import { makeHarnessStores } from './makeHarnessStores.ts';
 import { readHarnessReleaseApi } from './readHarnessReleaseApi.ts';
-import { makeHarnessAgents } from './reconcileHarnessAgents.ts';
 import type {
   ISystemHarness,
   ISystemHarnessApi,
@@ -86,7 +87,6 @@ export function makeSystemHarness(
     const queue: IQueuedHarnessWork[] = [];
     const indexByChain = new Map<string, number>();
     const stores = yield* makeHarnessStores({ system, queue, indexByChain });
-    const agents = yield* makeHarnessAgents(system);
     const flushing = yield* Semaphore.make(1);
     let flushExecutions: number | null = null;
 
@@ -142,7 +142,6 @@ export function makeSystemHarness(
       queue,
       indexByChain,
       countExecution,
-      agents,
       provideReleaseLayer,
     });
 
@@ -288,11 +287,6 @@ export function makeSystemHarness(
         .withPermits(1)(
           Effect.gen(function* () {
             flushExecutions = 0;
-            for (const service of Object.values(system.services)) {
-              for (const agent of Object.values(service.agents ?? {})) {
-                yield* stores.forService(agent);
-              }
-            }
             while (true) {
               while (queue.length > 0) {
                 const work = queue[0];
@@ -316,15 +310,48 @@ export function makeSystemHarness(
                   yield* executor.executeRecorded(work);
                 } else {
                   work.id ??= executor.assignCommandId(work.command);
-                  yield* executor.execute(
-                    { ...work.command, id: work.id },
-                    'scheduled',
-                  );
+                  yield* executor.executeScheduled({
+                    ...work.command,
+                    id: work.id,
+                  });
                 }
                 queue.shift();
               }
               yield* executor.flushSubscriptions();
-              yield* agents.reconcile(stores.list(), queue);
+              const now = yield* Clock.currentTimeMillis;
+              for (const store of stores.list()) {
+                const { name, version } = store.release;
+                const owner =
+                  store.kind === 'aggregate'
+                    ? system.aggregates[name]
+                    : system.services[name];
+                if (owner?.scheduleDispatcher !== version) continue;
+                const due = readDueCommandSchedule(store.db, now);
+                if (!due) continue;
+                const input = {
+                  origin: 'scheduled' as const,
+                  commandName: due.commandName,
+                  contractVersion: due.contractVersion,
+                  payload: due.payload,
+                  schedule: { key: due.key, sourceIndex: due.sourceIndex },
+                };
+                queue.push({
+                  kind: 'scheduled',
+                  command:
+                    store.kind === 'aggregate'
+                      ? {
+                          ...input,
+                          aggregateName: name,
+                          aggregateVersion: version,
+                          aggregateId: store.aggregateId,
+                        }
+                      : {
+                          ...input,
+                          serviceName: name,
+                          serviceVersion: version,
+                        },
+                });
+              }
               if (queue.length === 0) return;
             }
           }).pipe(

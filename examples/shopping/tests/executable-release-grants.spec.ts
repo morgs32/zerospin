@@ -1,4 +1,7 @@
 import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { isContractFinalized } from '@zerospin/core/contracts/make/constructContractRelease';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
@@ -17,14 +20,14 @@ import { executeCommand } from '@zerospin/owner-release-worker/ServiceVersionRep
 import { readEvaluatedCommand as readServiceEvaluation } from '@zerospin/owner-release-worker/ServiceVersionRepo/readEvaluatedCommand';
 import { replayCommand as replayServiceCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/replayCommands/replayCommand';
 import { prepareAggregateReplaySource } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
-import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
+import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
 import { prepareServiceReplaySource } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
-import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
+import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Schema from 'effect/Schema';
@@ -36,7 +39,6 @@ import { reserveBatch } from '../../../packages/system-worker/tests/aggregate-ti
 import { createReservationV1 } from '../../../packages/system-worker/tests/declarations/contracts/createReservationV1.ts';
 import { reservationV1 } from '../../../packages/system-worker/tests/declarations/models/reservationV1.ts';
 
-import { accountExpiryV1 } from './executable-release-grants/accountExpiryV1.ts';
 import { accountMemberV1 } from './executable-release-grants/accountMemberV1.ts';
 import { accountV1 } from './executable-release-grants/accountV1.ts';
 import { accountV2 } from './executable-release-grants/accountV2.ts';
@@ -45,7 +47,6 @@ import { conflictingInboxV1 } from './executable-release-grants/conflictingInbox
 import { conflictingSendMessageV1 } from './executable-release-grants/conflictingSendMessageV1.ts';
 import { expireAggregateReservationV1 } from './executable-release-grants/expireAggregateReservationV1.ts';
 import { expireServiceReservationV1 } from './executable-release-grants/expireServiceReservationV1.ts';
-import { reservationsExpiryV1 } from './executable-release-grants/reservationsExpiryV1.ts';
 import { reservationsMemberV1 } from './executable-release-grants/reservationsMemberV1.ts';
 import { reservationsV1 } from './executable-release-grants/reservationsV1.ts';
 import { reservationsV2 } from './executable-release-grants/reservationsV2.ts';
@@ -89,8 +90,8 @@ const provisionService = makeProvisionedInMemorySqljsDb({
 });
 
 it.each([
-  { owner: 'Aggregate', upgrade: upgradeAggregate, predecessor: accountV1 },
-  { owner: 'Service', upgrade: upgradeService, predecessor: reservationsV1 },
+  { owner: 'Aggregate', upgrade: upgradeAggregate, predecessor: accountV2 },
+  { owner: 'Service', upgrade: upgradeService, predecessor: reservationsV2 },
 ])(
   'refuses withdrawing a scheduled registration in the $owner trusted patch',
   ({ upgrade, predecessor }) => {
@@ -98,7 +99,7 @@ it.each([
       Reflect.apply(upgrade, undefined, [
         {
           rebuildFrom: predecessor,
-          version: 2,
+          version: 3,
           contracts: { expireReservation: null },
         },
       ]),
@@ -106,7 +107,7 @@ it.each([
   },
 );
 
-it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal', async () => {
+it('preserves Aggregate Actor replay and owner-scheduled expiry after trusted withdrawal', async () => {
   const withoutSpec = decodeReleaseSpec(
     makeReleaseSpec(accountWithoutTrustedGrantV1),
   );
@@ -182,7 +183,7 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
   } = original;
   expect(accountV2.contracts).toEqual({});
   expect(accountV2.actors.member.contracts.reserveBatch).toBe(reserveBatch);
-  expect(accountV2.scheduled.expireReservation).toBe(
+  expect(accountV2.scheduledContracts.expireReservation).toBe(
     expireAggregateReservationV1,
   );
   const systemSpec = decodeSystemSpec(
@@ -192,7 +193,7 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
         aggregates: {
           account: {
             releases: { 1: accountV1, 2: accountV2 },
-            agents: { expiry: accountExpiryV1 },
+            scheduleDispatcher: 2,
           },
         },
       }),
@@ -263,24 +264,33 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
           aggregateVersion: replayKey.aggregateVersion,
           id: 'cmd_expire',
           origin: 'scheduled',
-          agentName: 'expiry',
-          agentVersion: 1,
           commandName: 'expireReservation',
           contractVersion: 1,
           payload: JSON.stringify({ resourceId: 'rsv_42', dueAt: 42 }),
-          pushIndex: 1,
+          schedule: { key: 'expiry/rsv_42', sourceIndex: 1 },
           aggregateIndex: 2,
           outcome: null,
         } as const;
         expect(
           yield* Effect.flip(
             checkAdmissionGrant({
-              command: { ...scheduledCommand, aggregateVersion: 1 },
+              command: {
+                ...scheduledCommand,
+                hook: 'owner',
+                aggregateVersion: 1,
+              },
               systemSpec,
             }),
           ),
-        ).toMatchObject({ code: 'command-admission-grant-invalid' });
-        yield* checkAdmissionGrant({ command: scheduledCommand, systemSpec });
+        ).toMatchObject({ code: 'command-schedule-dispatcher-inactive' });
+        yield* checkAdmissionGrant({
+          command: { ...scheduledCommand, hook: 'owner' },
+          systemSpec,
+        });
+        const timers = commandScheduleDbConfig.schema.commandSchedules;
+        expect(
+          db.select().from(timers).where(eq(timers.key, 'expiry/rsv_42')).all(),
+        ).toMatchObject([{ sourceIndex: 1, dueAt: 42 }]);
         expect(
           yield* finalizeCommand({
             db,
@@ -289,11 +299,25 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
             execution: yield* Semaphore.make(1),
             commitWithRecovery: identity,
             replayThrough,
-          }),
+          }).pipe(
+            Effect.provideService(AggregateChains, {
+              getRepo: vi.fn().mockReturnValue(
+                Effect.succeed({
+                  getAggregateCommand: async () => ({
+                    result: { _tag: 'Success', success: scheduledCommand },
+                    telemetry: emptyTelemetryBatch(),
+                  }),
+                }),
+              ),
+            }),
+          ),
         ).toMatchObject({
           ...scheduledCommand,
           outcome: { _tag: 'Success', success: null },
         });
+        expect(
+          db.select().from(timers).where(eq(timers.key, 'expiry/rsv_42')).all(),
+        ).toEqual([]);
         const remaining = db.select().from(reservationV1.drizzleSchema).all();
         expect(remaining).toHaveLength(64);
         expect(remaining).not.toContainEqual(
@@ -312,7 +336,7 @@ it('preserves Aggregate Actor replay and Agent expiry after trusted withdrawal',
   );
 });
 
-it('preserves Service Actor replay and Agent expiry after trusted withdrawal', async () => {
+it('preserves Service Actor replay and owner-scheduled expiry after trusted withdrawal', async () => {
   const withoutSpec = decodeReleaseSpec(
     makeReleaseSpec(reservationsWithoutTrustedGrantV1),
   );
@@ -399,7 +423,7 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
   expect(reservationsV2.actors.member.contracts.createReservation).toBe(
     createReservationV1,
   );
-  expect(reservationsV2.scheduled.expireReservation).toBe(
+  expect(reservationsV2.scheduledContracts.expireReservation).toBe(
     expireServiceReservationV1,
   );
   const systemSpec = decodeSystemSpec(
@@ -410,7 +434,7 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
         services: {
           reservations: {
             releases: { 1: reservationsV1, 2: reservationsV2 },
-            agents: { expiry: reservationsExpiryV1 },
+            scheduleDispatcher: 2,
           },
         },
       }),
@@ -485,24 +509,37 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
           serviceVersion: replayKey.serviceVersion,
           id: 'cmd_expire',
           origin: 'scheduled',
-          agentName: 'expiry',
-          agentVersion: 1,
           commandName: 'expireReservation',
           contractVersion: 1,
           payload: JSON.stringify({ resourceId: 'rsv_one', dueAt: 42 }),
-          pushIndex: 1,
+          schedule: { key: 'expiry/rsv_one', sourceIndex: 1 },
           serviceIndex: 2,
           outcome: null,
         } as const;
         expect(
           yield* Effect.flip(
             checkAdmissionGrant({
-              command: { ...scheduledCommand, serviceVersion: 1 },
+              command: {
+                ...scheduledCommand,
+                hook: 'owner',
+                serviceVersion: 1,
+              },
               systemSpec,
             }),
           ),
-        ).toMatchObject({ code: 'command-admission-grant-invalid' });
-        yield* checkAdmissionGrant({ command: scheduledCommand, systemSpec });
+        ).toMatchObject({ code: 'command-schedule-dispatcher-inactive' });
+        yield* checkAdmissionGrant({
+          command: { ...scheduledCommand, hook: 'owner' },
+          systemSpec,
+        });
+        const timers = commandScheduleDbConfig.schema.commandSchedules;
+        expect(
+          db
+            .select()
+            .from(timers)
+            .where(eq(timers.key, 'expiry/rsv_one'))
+            .all(),
+        ).toMatchObject([{ sourceIndex: 1, dueAt: 42 }]);
         expect(
           yield* executeCommand({
             db,
@@ -511,11 +548,29 @@ it('preserves Service Actor replay and Agent expiry after trusted withdrawal', a
             execution: yield* Semaphore.make(1),
             commitWithRecovery: identity,
             replayThrough,
-          }),
+          }).pipe(
+            Effect.provideService(ServiceChains, {
+              getRepo: vi.fn().mockReturnValue(
+                Effect.succeed({
+                  getServiceCommand: async () => ({
+                    result: { _tag: 'Success', success: scheduledCommand },
+                    telemetry: emptyTelemetryBatch(),
+                  }),
+                }),
+              ),
+            }),
+          ),
         ).toMatchObject({
           ...scheduledCommand,
           outcome: { _tag: 'Success', success: null },
         });
+        expect(
+          db
+            .select()
+            .from(timers)
+            .where(eq(timers.key, 'expiry/rsv_one'))
+            .all(),
+        ).toEqual([]);
         expect(db.select().from(reservationV1.drizzleSchema).all()).toEqual([]);
       }),
     )

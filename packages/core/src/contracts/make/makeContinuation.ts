@@ -101,8 +101,7 @@ export function makeContinuation<
     Record<VERSION, FAILURE>,
     never,
     IScope<DEFINITION>,
-    OPERATIONS,
-    undefined
+    OPERATIONS
   > & {
     readonly knownCommandSchema: Schema.Codec<
       Omit<

@@ -1,11 +1,9 @@
-import { encodedShapeSchema, encodeShape } from '@zerospin/shapes';
+import { encodedShapeSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
-import { isEqual, mapValues } from 'es-toolkit';
+import { mapValues } from 'es-toolkit';
 
 import { VersionSchema } from '../declaration/VersionSchema.ts';
-import { ModelIdentitySchema } from '../models/defineModel.ts';
 
-import { agentContractPayload } from './agentContract.ts';
 import {
   CommandOperationsSchema,
   ContinuationReferenceSchema,
@@ -21,7 +19,6 @@ const jsonSchema = Schema.Unknown.check(
 export const ContractSpecSchema = Schema.Struct({
   commandName: Schema.NonEmptyString,
   version: VersionSchema,
-  agentResource: Schema.optionalKey(ModelIdentitySchema),
   payloadShape: encodedShapeSchema,
   continues: Schema.optionalKey(
     Schema.Struct({
@@ -68,12 +65,7 @@ export const ContractSpecSchema = Schema.Struct({
 export function checkContractLineage(
   versions: Readonly<Record<string, typeof ContractSpecSchema.Type>>,
 ) {
-  const resource = Object.values(versions)[0]?.agentResource;
   const privateContract = Object.values(versions)[0]?.continues !== undefined;
-  const payload =
-    resource === undefined
-      ? undefined
-      : encodeShape(agentContractPayload(resource));
   let failure: string | undefined;
   mapValues(versions, contract => {
     if ((contract.continues !== undefined) !== privateContract) {
@@ -83,7 +75,6 @@ export function checkContractLineage(
     if (
       contract.continues !== undefined &&
       (contract.external !== undefined ||
-        contract.agentResource !== undefined ||
         Object.keys(contract.payloadShape).length !== 0 ||
         contract.resultJsonSchema !== null ||
         Object.keys(contract.commandOperations).length > 0 ||
@@ -103,15 +94,6 @@ export function checkContractLineage(
     ) {
       failure ??=
         'Protected fields must be distinct required payload fields without defaults';
-    }
-    if (!isEqual(contract.agentResource, resource)) {
-      failure ??= `Changing the Agent-only status or resource of ${contract.commandName} requires a new contract name`;
-    } else if (
-      payload !== undefined &&
-      (contract.external !== undefined ||
-        !isEqual(contract.payloadShape, payload))
-    ) {
-      failure ??= `Agent-only contract ${contract.commandName} must use the scheduled payload`;
     }
   });
   return failure ?? true;

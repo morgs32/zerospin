@@ -75,7 +75,6 @@ export function makeCommandOperation<
   destination: DESTINATION;
   contract: CONTRACT & {
     readonly external?: never;
-    readonly agentResource?: never;
     readonly continues?: never;
   };
   continuation?: CONTINUATION;

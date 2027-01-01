@@ -644,7 +644,10 @@ describe('ServiceChain admission', () => {
       name: 'shopping',
       aggregates: { user: { releases: { 1: userAggregateReleaseV1 } } },
       services: {
-        marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
+        marketplace: {
+          releases: { 1: marketplaceServiceReleaseV1 },
+          scheduleDispatcher: 1,
+        },
       },
     }),
   });

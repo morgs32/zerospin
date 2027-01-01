@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from '@effect/vitest';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
@@ -38,7 +39,6 @@ import {
 import { readReplayCommandsPage } from '../../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import type { IServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/types.ts';
-import type { IEvaluatedServiceCommand } from '../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';

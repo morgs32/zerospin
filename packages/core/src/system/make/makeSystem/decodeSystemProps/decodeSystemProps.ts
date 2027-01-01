@@ -1,12 +1,11 @@
 import * as Schema from 'effect/Schema';
 
-import { AggregateAgentReleaseSchema } from '../../../../agent/AggregateAgentReleaseSchema.ts';
-import { ServiceAgentReleaseSchema } from '../../../../agent/ServiceAgentReleaseSchema.ts';
 import { AggregateReleaseSchema } from '../../../../aggregate/AggregateReleaseSchema.ts';
 import {
   AuthoredNameSchema,
   makeAuthoredNameRegistry,
 } from '../../../../declaration/AuthoredNameSchema.ts';
+import { VersionSchema } from '../../../../declaration/VersionSchema.ts';
 import { ServiceReleaseSchema } from '../../../../service/make/makeService.ts';
 import type { ISystem } from '../../../types.ts';
 
@@ -17,17 +16,13 @@ export const SystemSchema = Schema.Struct({
       releases: Schema.Record(Schema.String, AggregateReleaseSchema).check(
         Schema.isMinProperties(1),
       ),
-      agents: Schema.optionalKey(
-        makeAuthoredNameRegistry(AggregateAgentReleaseSchema),
-      ),
+      scheduleDispatcher: Schema.optionalKey(VersionSchema),
     }),
   ),
   services: makeAuthoredNameRegistry(
     Schema.Struct({
       releases: Schema.Record(Schema.String, ServiceReleaseSchema),
-      agents: Schema.optionalKey(
-        makeAuthoredNameRegistry(ServiceAgentReleaseSchema),
-      ),
+      scheduleDispatcher: Schema.optionalKey(VersionSchema),
     }),
   ),
 });

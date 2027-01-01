@@ -1,7 +1,9 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getAggregateActorVersion';
 import type { IAggregateResourceRange } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import type { IActorDelta } from '@zerospin/core/aggregateSession/types';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
@@ -16,7 +18,7 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { runEvaluatedCommandHook } from '../../projection/runEvaluatedCommandHook.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import { recordSelectionChanges } from '../recordSelectionChanges.js';
 import { resolveAggregateProjectionView } from '../resolveAggregateProjectionView.js';
@@ -45,6 +47,10 @@ export const applyEvaluatedCommandsTx = makeTx(
   },
 ) {
   const { rows, aggregateRelease, key, publishLegacy = true } = props;
+  const actor = yield* resolveAggregateActorVersion(
+    { [aggregateRelease.version]: aggregateRelease },
+    key,
+  );
   const readResources = yield* resolveAggregateProjectionView({
     key,
     aggregateRelease,
@@ -83,7 +89,8 @@ export const applyEvaluatedCommandsTx = makeTx(
   }
 
   // 2 — A relation can change visibility even for a row the command never touched.
-  const before = yield* readResources(tx);
+  let selectionDenied = head?.selectionDenied ?? false;
+  const before = selectionDenied ? [] : yield* readResources(tx);
   let after = before;
   const empty: IActorDelta = { upserted: [], deleted: [] };
   let batchDelta: IActorDelta | undefined = empty;
@@ -125,19 +132,34 @@ export const applyEvaluatedCommandsTx = makeTx(
       yield* applyDeferredOperationTx({ tx, operation, appliedAt });
     }
 
+    const observation = yield* runEvaluatedCommandHook({
+      tx,
+      release: aggregateRelease,
+      actor,
+      command: evaluatedCommand,
+      aggregateId: key.aggregateId,
+      identity: key.identity,
+    });
+
     through = {
       aggregateIndex,
       dispositionChainHash: nextDispositionChainHash,
     };
 
+    // A denied position publishes no resources. Regrant compares with the
+    // empty graph even when the denial was committed in a previous page.
+    const wasDenied = selectionDenied;
+    selectionDenied = observation._tag === 'ActorAccessDenied';
     if (!publishLegacy) continue;
 
-    // AggregateActorChain still publishes each intermediate position. Only
-    // mutations can change that position's selected resources.
     let delta = empty;
-    if (modelOperations.length > 0) {
+    if (
+      wasDenied !== selectionDenied ||
+      (observation._tag === 'Authorized' &&
+        (modelOperations.length > 0 || observation.changed))
+    ) {
       const previous = after;
-      after = yield* readResources(tx);
+      after = selectionDenied ? [] : yield* readResources(tx);
       delta = makeSelectedResourceDelta({ before: previous, after });
       // A single mutating command already compared both batch boundaries.
       batchDelta = previous === before ? delta : undefined;
@@ -163,13 +185,16 @@ export const applyEvaluatedCommandsTx = makeTx(
   if (through === from) return null;
   const delta = publishLegacy
     ? (batchDelta ?? makeSelectedResourceDelta({ before, after }))
-    : makeSelectedResourceDelta({ before, after: yield* readResources(tx) });
+    : makeSelectedResourceDelta({
+        before,
+        after: selectionDenied ? [] : yield* readResources(tx),
+      });
   recordSelectionChanges(tx, through.aggregateIndex, delta);
   tx.insert(schema.materializationHead)
-    .values({ singletonId: 1, ...through })
+    .values({ singletonId: 1, ...through, selectionDenied })
     .onConflictDoUpdate({
       target: schema.materializationHead.singletonId,
-      set: through,
+      set: { ...through, selectionDenied },
     })
     .run();
   return { from, through, delta } satisfies IAggregateResourceRange;

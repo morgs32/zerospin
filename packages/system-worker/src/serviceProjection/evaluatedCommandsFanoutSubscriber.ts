@@ -1,3 +1,4 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -11,7 +12,6 @@ import { makeFanoutSubscriber } from '../makeFanoutSubscriber/makeFanoutSubscrib
 import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IWorkerRpcEncoder } from '../runWorkerInvocation/runWorkerInvocation.js';
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
 
 import { serviceProjectionDbConfig } from './serviceProjectionDbConfig.js';

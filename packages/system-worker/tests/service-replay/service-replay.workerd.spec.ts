@@ -608,7 +608,10 @@ const sameSlot = JSON.stringify({
 
 historical.each([
   ['missing authorization decision', {}],
-  ['contradictory agent provenance', { agentName: 'scheduler' }],
+  [
+    'contradictory scheduled provenance',
+    { schedule: { key: 'scheduler', sourceIndex: 1 } },
+  ],
   ['command ID', { id: 'cmd_other' }],
   ['position', { serviceIndex: 2 }],
   ['name', { serviceName: 'another' }],
@@ -667,7 +670,7 @@ historical.each([
       failure: {
         code:
           field === 'missing authorization decision' ||
-          field === 'contradictory agent provenance'
+          field === 'contradictory scheduled provenance'
             ? 'service-evaluated-command-invalid'
             : 'service-command-identity-mismatch',
       },

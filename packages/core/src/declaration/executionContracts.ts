@@ -15,50 +15,38 @@ import {
   type IReservedTrustedCommandName,
 } from './trustedCommandName.ts';
 
-type IAgentOnly = { readonly agentResource: unknown };
-type INonExplicitContract =
-  | { readonly continues: unknown }
-  | { readonly external: unknown };
-
-export type ITrustedContracts<CONTRACTS> = {
-  [K in keyof CONTRACTS as CONTRACTS[K] extends IAgentOnly
-    ? never
-    : K]: CONTRACTS[K];
-};
-
-export type IScheduledContracts<CONTRACTS> = {
-  [K in keyof CONTRACTS as CONTRACTS[K] extends IAgentOnly
-    ? K
-    : never]: CONTRACTS[K];
-};
-
 export type IExplicitContracts<CONTRACTS> = {
-  [K in keyof CONTRACTS]: CONTRACTS[K] extends INonExplicitContract
-    ? never
-    : CONTRACTS[K] extends IAgentOnly | null
-      ? CONTRACTS[K]
-      : K extends IReservedTrustedCommandName
-        ? never
-        : CONTRACTS[K];
-};
-
-export type ITrustedContractPatch<CONTRACTS> = {
   [K in keyof CONTRACTS]: Extract<
     CONTRACTS[K],
-    IAgentOnly | INonExplicitContract
+    { readonly continues: unknown } | { readonly external: unknown }
   > extends never
-    ? CONTRACTS[K]
+    ? K extends IReservedTrustedCommandName
+      ? never
+      : CONTRACTS[K]
     : never;
 };
 
-export type IScheduledContractPatch<CONTRACTS> = {
-  [K in keyof CONTRACTS]: CONTRACTS[K] extends IAgentOnly | null
-    ? CONTRACTS[K]
-    : never;
-};
+/** Validate and retain only the explicitly granted ordinary contracts. */
+export function trustedContracts(declarations: IAnyContracts): IAnyContracts {
+  const contracts: Record<string, IContractRelease> = Object.create(null);
+  mapValues(declarations, (contract, name) => {
+    if (contract.continues !== undefined) {
+      throw new Error(
+        'A continuation cannot have an explicit invocation grant',
+      );
+    }
+    if (contract.external !== undefined) {
+      throw new Error('External implementations must be declared in external');
+    }
+    if (!isTrustedCommandName(name)) {
+      throw new Error(`Reserved trusted command name ${name}`);
+    }
+    contracts[name] = contract;
+  });
+  return Object.freeze(contracts);
+}
 
 type IOrdinaryContract = IContractRelease & {
-  readonly agentResource?: never;
   readonly continues?: never;
   readonly external?: never;
 };
@@ -72,6 +60,12 @@ type IActorContracts<ACTOR, KEY extends 'contracts' | 'historicalContracts'> =
   ACTOR extends Record<KEY, IAnyContracts>
     ? ACTOR[KEY][keyof ACTOR[KEY]]
     : never;
+
+type IScheduleContracts<ACTOR> = ACTOR extends {
+  readonly scheduledContracts?: infer C extends IAnyContracts;
+}
+  ? C[keyof C]
+  : never;
 
 type IContractNames<CONTRACT> = CONTRACT extends IContractRelease
   ? CONTRACT['commandName']
@@ -141,7 +135,8 @@ export type IOrdinaryExecutionInventory<
     | IPreviousInventory<PREDECESSOR>['endedSupport'],
   CURRENT = Extract<
     | CONTRACTS[keyof CONTRACTS]
-    | IActorContracts<ACTORS[keyof ACTORS], 'contracts'>,
+    | IActorContracts<ACTORS[keyof ACTORS], 'contracts'>
+    | IScheduleContracts<ACTORS[keyof ACTORS]>,
     IOrdinaryContract
   >,
   HISTORY = Extract<
@@ -159,62 +154,11 @@ export type IOrdinaryExecutionInventory<
   readonly endedSupport: ENDED_SUPPORT;
 };
 
-/** Creation classifies a single input. Upgrades provide separate patched maps. */
-export function resolveDeclaredContracts(
-  declarations: IAnyContracts,
-  scheduledDeclarations?: IAnyContracts,
-) {
-  const initialRelease = scheduledDeclarations === undefined;
-  const contracts: Record<string, IContractRelease> = Object.create(null);
-  const scheduled: Record<string, IContractRelease> = Object.create(null);
-  mapValues(declarations, (contract, name) => {
-    if (contract.continues !== undefined) {
-      throw new Error(
-        'A continuation cannot have an explicit invocation grant',
-      );
-    }
-    if (contract.external !== undefined) {
-      throw new Error('External implementations must be declared in external');
-    }
-    if (contract.agentResource === undefined) {
-      if (!isTrustedCommandName(name)) {
-        throw new Error(`Reserved trusted command name ${name}`);
-      }
-      contracts[name] = contract;
-    } else if (initialRelease) {
-      scheduled[name] = contract;
-    } else {
-      throw new Error(
-        'Agent-only implementations must be patched in scheduled',
-      );
-    }
-  });
-  mapValues(scheduledDeclarations ?? {}, (contract, name) => {
-    if (
-      contract.agentResource === undefined ||
-      contract.external !== undefined ||
-      contract.continues !== undefined
-    ) {
-      throw new Error('Scheduled registrations require an Agent-only contract');
-    }
-    if (Object.hasOwn(contracts, name)) {
-      throw new Error(
-        `Contract "${name}" cannot be both trusted and scheduled`,
-      );
-    }
-    scheduled[name] = contract;
-  });
-  return {
-    contracts: Object.freeze(contracts),
-    scheduled: Object.freeze(scheduled),
-  };
-}
-
 export type IExecutionDeclarations = {
   readonly branchFrom?: IExecutionPredecessor | undefined;
   readonly rebuildFrom?: IExecutionPredecessor | undefined;
   readonly contracts: IAnyContracts;
-  readonly scheduled: IAnyContracts;
+  readonly scheduledContracts?: IAnyContracts;
   readonly endSupport: readonly string[];
   readonly deprecatedContracts: readonly string[];
   readonly actors: Readonly<
@@ -223,6 +167,7 @@ export type IExecutionDeclarations = {
       {
         readonly contracts: IAnyContracts;
         readonly historicalContracts: IAnyContracts;
+        readonly scheduledContracts?: IAnyContracts;
         readonly session?:
           | {
               readonly initialize?: { readonly command: IContractRelease };
@@ -260,7 +205,7 @@ export function findExecutionPredecessor(
 export function declaredExecutionContracts(
   release: IExecutionDeclarations,
 ): IAnyContracts {
-  const { actors, contracts, scheduled, external } = release;
+  const { actors, contracts, external } = release;
   const current: Record<string, IContractRelease> = Object.assign(
     Object.create(null),
     external,
@@ -271,11 +216,11 @@ export function declaredExecutionContracts(
     }
   });
   mapValues(actors, actor => {
-    Object.assign(current, actor.contracts);
+    Object.assign(current, actor.scheduledContracts, actor.contracts);
     const command = actor.session?.initialize?.command;
     if (command) current[command.commandName] = command;
   });
-  return Object.assign(current, scheduled, contracts);
+  return Object.assign(current, release.scheduledContracts, contracts);
 }
 
 /** Resolve operations from an emitting release's current declarations. */

@@ -130,7 +130,9 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
         preparedReplayInput = yield* prepareServiceReplaySource(sourceRelease, {
           command,
           receivingActorVersion: null,
-          receivingContractVersion: null,
+          receivingContractVersion:
+            findServiceExecutionContract(serviceRelease, command)?.version ??
+            null,
         });
       } else if (
         retainedCommand === null &&

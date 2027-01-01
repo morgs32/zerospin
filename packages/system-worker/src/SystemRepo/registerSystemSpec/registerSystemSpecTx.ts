@@ -29,14 +29,11 @@ import {
   findAuthoredNameConflict,
   reserveAuthoredNames,
 } from './authoredNameReservations.js';
-import { checkAgentSelections } from './checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './checkSystemSpecCompatibility.js';
-import { readAcceptedSystemSpecs } from './readAcceptedSystemSpecs.js';
 import {
-  recordAgentInstallations,
-  requestAgentImportAttempt,
-} from './recordAgentInstallations.js';
-import { recordAgentRetirements } from './recordAgentRetirements.js';
+  findCurrentSystemSpec,
+  readAcceptedSystemSpecs,
+} from './readAcceptedSystemSpecs.js';
 
 /** Compare all immutable facts before retaining one complete accepted SystemSpec. */
 export const prepareSystemSpecRegistration = Effect.fn(
@@ -111,7 +108,7 @@ export const prepareSystemSpecRegistration = Effect.fn(
     incomingPins.add(bindingName);
   }
   yield* checkExecutableReleaseDependencies({ spec, retained, kv });
-  const previous = yield* checkAgentSelections(spec, retained, currentHash);
+  const previous = yield* findCurrentSystemSpec(retained, currentHash);
   if (currentHash === spec.hash) return null;
   let row:
     | typeof systemRepoDbConfig.schema.acceptedSystemSpecs.$inferInsert
@@ -131,7 +128,11 @@ export const prepareSystemSpecRegistration = Effect.fn(
         }),
       );
   }
-  return { previous, row, spec };
+  return {
+    previous,
+    row,
+    spec,
+  };
 });
 
 export const writeSystemSpecRegistration = Effect.fn(
@@ -140,7 +141,6 @@ export const writeSystemSpecRegistration = Effect.fn(
   tx: ITx<typeof systemRepoDbConfig>,
   kv: DurableObjectStorage['kv'],
   {
-    previous,
     row,
     spec,
   }: NonNullable<
@@ -153,8 +153,6 @@ export const writeSystemSpecRegistration = Effect.fn(
   if (row) {
     tx.insert(systemRepoDbConfig.schema.acceptedSystemSpecs).values(row).run();
   }
-  recordAgentInstallations(tx, kv, previous, spec);
-  if (previous) recordAgentRetirements(tx, kv, previous, spec);
   const current = systemRepoDbConfig.schema.currentSystemSpec;
   tx.insert(current)
     .values({ singletonId: 1, currentSystemSpecHash: spec.hash })
@@ -197,6 +195,5 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
       hash: registration.spec.hash,
       localAttemptId,
     });
-    requestAgentImportAttempt(kv, registration.spec);
   },
 );

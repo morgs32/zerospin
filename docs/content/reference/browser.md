@@ -53,7 +53,7 @@ These six functions are exported by both `@zerospin/sdk` and `@zerospin/react`:
 | `validateServiceSessionCommand`   | Same inputs                          | Synchronous `IResult<void, ...>` from a rehearsal that retains no operations                      |
 | `makeServiceSessionModelId`       | `{ session, model }`                 | Typed prefixed resource ID from the initialized service session                                   |
 
-Standalone sessions use the Aggregate helpers. Backend Agents [schedule commands](/reference/sdk#agent-command-schedules) from committed owner rows. Browser predictions cannot trigger or cancel a schedule.
+Standalone sessions use the Aggregate helpers. Backend hooks [schedule commands](/reference/sdk#schedule-commands-from-evaluated-hooks) from committed evaluations. Browser predictions cannot trigger or cancel a schedule.
 
 Successful staging commits the original command, local changes and inverses
 in the Session replica. Read `success.sessionId`, `success.sessionIndex` and
@@ -125,14 +125,12 @@ AggregateChain or ServiceChain independently records the original execution's
 
 ## Session definitions
 
-A definition factory validates and captures executable declarations; it does not open storage or start connections. The [Agent release factories](/reference/sdk#agent-command-schedules) declare backend schedules independently of browser Sessions.
+A definition factory validates and captures executable declarations; it does not open storage or start connections.
 
 | Export from `@zerospin/browser`  | Configuration                                                                                          | Instance use                                                          |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
 | `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, `identity`, models and contracts | Shared executable session definition for tab, Node and worker         |
 | `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, `identity`, models and contracts   | Shared executable service session definition for tab, Node and worker |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, aggregateName, aggregateVersion, commandSchedules }`                       | Register in `aggregates[name].agents` under the Agent name            |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, serviceName, serviceVersion, commandSchedules }`                           | Register in `services[name].agents` under the Agent name              |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 

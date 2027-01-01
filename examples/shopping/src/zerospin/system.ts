@@ -1,6 +1,5 @@
 import * as sdk from '@zerospin/sdk/server';
 
-import { reservationsAgentV1 } from './agents/reservationsAgentV1';
 import { userAggregateReleaseV1 } from './aggregates/user/userAggregateReleaseV1';
 import { userAggregateReleaseV2 } from './aggregates/user/userAggregateReleaseV2';
 import { userAggregateReleaseV3 } from './aggregates/user/userAggregateReleaseV3';
@@ -27,7 +26,7 @@ export const system = sdk.makeSystem({
   services: {
     marketplace: {
       releases: { 1: marketplaceServiceReleaseV1 },
-      agents: { reservations: reservationsAgentV1 },
+      scheduleDispatcher: 1,
     },
   },
 });

@@ -28,7 +28,6 @@ import type { IQueuedHarnessWork } from '@zerospin/core/testing/systemHarness/ex
 import { makeHarnessExecutor } from '@zerospin/core/testing/systemHarness/makeHarnessExecutor';
 import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
-import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcileHarnessAgents';
 import {
   ContractError,
   makeZerospinError,
@@ -261,7 +260,6 @@ describe('Aggregate operation inventory', () => {
           stores,
           queue,
           indexByChain,
-          agents: yield* makeHarnessAgents(system),
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           countExecution,
           provideReleaseLayer: makeOwnerReleaseLayerProvider(

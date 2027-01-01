@@ -26,15 +26,37 @@ Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-o
 
 Set `membership` to the name of a model owned by the Actor's Aggregate or Service release. Include the model in the Actor's `db`. Each row supplies every declared identity field from a required, same-named column. For example, Team Chatroom's Member Actor uses `membership: 'membership'` to activate each `userId` as soon as that Team grants membership, including members who have never signed in.
 
-The owner commits membership transitions with its model changes and passes them in order to the Actor's projection. Each full identity in each owner release has one evaluation feed. The Session transport can register independent connection demand on that feed. After the Actor processes the membership withdrawal and the last connection releases its demand, the Actor keeps its committed checkpoint for reactivation. A Node-less snapshot creates no ongoing demand. Access to an Actor's protected operations still requires a verified identity and the current authorization policy.
-
-For a Service Actor that declares membership and a Session, `ServiceActorChain` checks access before registering socket demand with the addressed `ServiceActorVersionRepo`. The hibernating attachments tell `ServiceActorChain` whether any authorized socket remains for that release. It retries the latest revision until the Actor Repo acknowledges it. The revision prevents delayed calls from restoring withdrawn demand. A surviving connection keeps the subscription active across membership withdrawal.
+The owner commits membership transitions with its model changes and passes them in order to the Actor's projection. Each full identity in each owner release has one evaluation feed. Aggregate Session sockets are owned by the Actor VersionRepo and contribute demand directly. For a Service Session, the Actor Chain registers each socket with the Actor VersionRepo and retains the connection lock until the VersionRepo acknowledges withdrawal. After the Actor processes the membership withdrawal and the last connection releases its demand, the Actor keeps its committed checkpoint for reactivation. A Node-less snapshot creates no ongoing demand. Access to an Actor's protected operations still requires a verified identity and the current authorization policy.
 
 ## Activate an owner-wide Actor
 
 Declare `ownerWide` with an `identityShape` from `makeIdentity` and its exact `identity`. The Aggregate or Service release can start this Actor when its VersionRepo opens, before anyone signs in. An Aggregate instance’s address is separate from the identity. Every instance gets its own Actor and checkpoint, even when the declared identity values match.
 
-An owner-wide Actor needs no Session or selection model. Its activation does not grant credentials, a Session, command execution, or consumer subscription access. This activation follows the owner’s ordered evaluation feed; it does not schedule commands or run authored activity hooks.
+An owner-wide Actor needs no Session or selection model. Its activation does not grant credentials, a Session, command execution, or consumer subscription access. This activation follows the owner’s ordered evaluation feed and runs any declared activity hook.
+
+## Schedule a command from an evaluation
+
+Grant the exact contract in `scheduledContracts` on the Actor that owns the Member hook. Declare the grant on the Aggregate or Service release for its own `onEvaluatedCommand` hook. The owner hook runs once per evaluation on that release. Each authorized Actor hook also runs against its own view at that position.
+
+```ts
+onEvaluatedCommand: ({ command, identity, scheduleCommand }) =>
+  command.commandName === 'sendMessage' && command.outcome._tag === 'Success'
+    ? scheduleCommand(sendDigestV1, {
+        key: `digest/${identity.userId}`,
+        at: command.outcome.finalizedAt.getTime() + 600_000,
+        payload: {
+          recipientId: identity.userId,
+          throughIndex: command.aggregateIndex,
+        },
+      })
+    : Effect.void,
+```
+
+The deadline is an absolute time in milliseconds since the Unix epoch. An authored key is scoped to the Aggregate instance or Service across all hooks. Use distinct keys for independent work, such as `digest/team` for a Team-wide digest. A later call with the same key replaces that hook's pending schedule. Call `cancelScheduledCommand` with the same key to cancel it. The observer commits its rows, pending schedules and checkpoint together.
+
+Set `scheduleDispatcher: 2` alongside the Team registry's `releases`. Team release 2 can offer its due schedules to `AggregateChain.admitScheduledAggregateCommand`. A Service uses `ServiceChain.admitScheduledServiceCommand`. Team issues the command under its stable Aggregate address. The Member hook identifies the recipient in the payload. During original execution, the digest contract checks that the recipient is still a Team member before recording external delivery.
+
+If release 1 schedules Bob's digest for 10:10 and release 2 replays it with a 10:20 deadline, switching dispatchers before Chain admission selects release 2's deadline and payload. The [Chain commits the occurrence with the admitted command](/handbook/command-lifecycle#admit-a-scheduled-command). Retries and other releases preserve that admission.
 
 ## Publish to other releases
 
@@ -245,8 +267,39 @@ the selected models and grants. It cannot prove continuing membership.
 An idle socket receives no immediate notification when another Aggregate
 changes membership. If a phone observes denial, a laptop that stayed
 offline through removal and restoration can still resume from its own
-checkpoint, including selected history from the interval. Each queued
-command must pass current access checks.
+checkpoint. For Actors without an activity hook, this can include selected
+history from the interval. Each queued command must pass current access checks.
+
+### Activity at each evaluated position
+
+An Aggregate or Service Actor can declare `onEvaluatedCommand` to maintain its
+own activity. Its VersionRepo applies each recorded owner evaluation before
+running the Actor's local `authorize` policy against the owner rows at that
+position. This policy must run synchronously and use the verified identity,
+local reads and the evaluation time. An owner-wide Actor observes its own owner
+under the declared identity. A membership activation does not authorize the
+observer.
+
+The hook receives `command`, `identity`, private `access`, a scoped read
+`db` and the declared `operations`. The command includes failed outcomes and
+commands sent by other identities. Declare ordinary models in `ownedModels`
+and choose which of their operations the hook can use. Use ordinary selections
+to expose chosen rows. The author decides which evaluations to keep and when to
+delete them. Owner authorization and guards read only owner models.
+
+An explicit denial skips the hook and keeps the Actor's existing rows. The
+projection records the denial with the checkpoint and clears the selected view.
+While access is denied, new positions carry no selected rows. Regrant publishes
+the full current selection, including retained activity the author still exposes.
+The [public position fields](/handbook/selected-views) remain available on resume.
+
+Failed required reads abort the projection transaction even if authored code catches
+the failure. Actor rows, selected changes and the checkpoint commit together.
+A fresh Actor with a hook replays the retained VersionChain from genesis,
+including an inherited branch prefix. A Session Snapshot can catch up through a
+fixed history bound without enrolling a continuing feed.
+
+### Authorizing the original command
 
 `AggregateChain` and `ServiceChain` check access and expiry at admission.
 Expiry after admission leaves the command eligible to run.
@@ -317,7 +370,7 @@ Declare scoped error schemas at their actual use sites: `ContractError` for cont
 
 ## Keep exact release capabilities explicit
 
-Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and the owner release may grant the same ordinary command. The Actor binds protected payload fields from verified identity. System callers supply every payload field. External implementations belong in the owner’s `external` map. An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate Agent-only command.
+Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and the owner release may grant the same ordinary command. The Actor binds protected payload fields from verified identity. System callers supply every payload field. External implementations belong in the owner’s `external` map.
 
 Give every shared read and mutation an explicit selection, including write-only models, private models and deprecated commands. Use `db.findMany(model)` for all rows. Placeholders may reference string fields from the declared identity. Aggregate Actors and Service publishers can also use `aggregateId`. The query for a public model may depend on a private relation. That relation stays private.
 

@@ -1,4 +1,8 @@
 import {
+  EvaluatedAggregateCommandSchema,
+  type IEvaluatedAggregateCommand,
+} from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import {
   ensureZerospinError,
   makeZerospinError,
   mapParseError,
@@ -15,11 +19,7 @@ import {
   readLocalAggregateHistoryCommand,
   readLocalAggregateHistoryPage,
 } from '../AggregateVersionChain/aggregateHistoryStorage.js';
-import {
-  EvaluatedAggregateCommandSchema,
-  hasInvalidActorIdentity,
-  type IEvaluatedAggregateCommand,
-} from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { hasInvalidActorIdentity } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import {

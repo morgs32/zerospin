@@ -13,9 +13,10 @@ export async function serveTeamWorkerd() {
     cwd: fileURLToPath(new URL('../../../../', import.meta.url)),
     command: ['node', 'packages/browser/tests/browser/teamWorkerd.mjs'],
   });
-  async function control(action) {
+  async function control(action, body) {
     const response = await fetch(origin + '/fixture/' + action, {
       method: 'POST',
+      ...(body ? { body: JSON.stringify(body) } : {}),
       tls: { rejectUnauthorized: false },
     });
     if (!response.ok) {
@@ -29,6 +30,9 @@ export async function serveTeamWorkerd() {
       url,
       expire: () => control('expire'),
       history: () => control('history'),
+      schedule: () => control('schedule'),
+      scheduledAdmission: sourceIndex =>
+        control('scheduled-admission', { sourceIndex }),
       [Symbol.asyncDispose]: server[Symbol.asyncDispose],
     };
   } catch (error) {

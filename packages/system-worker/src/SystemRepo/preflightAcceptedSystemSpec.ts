@@ -5,9 +5,11 @@ import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
-import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSpecCompatibility.js';
-import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
+import {
+  findCurrentSystemSpec,
+  readAcceptedSystemSpecs,
+} from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from './retireRelease/readExecutableReleaseDependencies.js';
 import { pendingOwnerInitializationConflict } from './selectionReadiness.js';
@@ -93,8 +95,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     }
   }
 
-  // 3 — Compare against every retained version, then use the current selection to
-  // check Agent transitions and any unfinished installation.
+  // 3 — Compare against every retained version and check unfinished initialization.
   if (retained.length > 0) {
     const columns = db.all<{ name: string }>(
       sql`PRAGMA table_info(currentSystemSpec)`,
@@ -125,11 +126,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       });
     }
     yield* checkSystemSpecCompatibility(incoming, retained);
-    const incumbent = yield* checkAgentSelections(
-      incoming,
-      retained,
-      currentHash,
-    );
+    const incumbent = yield* findCurrentSystemSpec(retained, currentHash);
     const pendingConflict = pendingOwnerInitializationConflict(
       props.kv,
       currentHash,

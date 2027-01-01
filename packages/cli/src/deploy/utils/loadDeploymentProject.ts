@@ -52,12 +52,10 @@ export const loadDeploymentProject = makeFn('loadDeploymentProject')(
           'Set ZEROSPIN_INSTANCE_ID to a stable lowercase alphanumeric ID for this deployment environment. Single hyphens may separate words.',
       });
     }
-    const { config, ownerReleases, agentReleases } = yield* loadZerospinProject(
-      {
-        cwd,
-        resolveReleaseSources: true,
-      },
-    ).pipe(
+    const { config, ownerReleases } = yield* loadZerospinProject({
+      cwd,
+      resolveReleaseSources: true,
+    }).pipe(
       Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
     );
     const project = yield* Effect.try({
@@ -93,7 +91,6 @@ export const loadDeploymentProject = makeFn('loadDeploymentProject')(
           serviceReleaseWorkerMain:
             require.resolve('@zerospin/owner-release-worker/ServiceReleaseWorker'),
           ownerReleases,
-          agentReleases,
           keys: { publishableKey, secretKey },
           telemetrySecretBindingNames,
           telemetrySecrets,

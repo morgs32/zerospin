@@ -1,7 +1,7 @@
 import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import { encodeOperation } from '@zerospin/core/contracts/encodeOperation';
+import type { IEvaluatedServiceOperation } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeFn } from '@zerospin/logger';
-import type { IEvaluatedServiceOperation } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import type * as Effect from 'effect/Effect';
 import * as Struct from 'effect/Struct';
 

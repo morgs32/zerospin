@@ -1,5 +1,3 @@
-import { isEqual } from 'es-toolkit';
-
 import type { IContractRelease } from '../../../contracts/types.ts';
 import {
   releaseContractDefinitions,
@@ -14,7 +12,7 @@ export function validateOwnerContractVersions(
   const versions = new Map<string, IContractRelease>();
   const roots = new Map<string, IContractRelease>();
   const validate = (contract: IContractRelease): void => {
-    const { commandName, version, agentResource } = contract;
+    const { commandName, version } = contract;
     const identity = `${commandName}@${version}`;
     const previous = versions.get(identity);
     if (previous === contract) return;
@@ -32,16 +30,6 @@ export function validateOwnerContractVersions(
       ) {
         throw new Error(
           'A continuation cannot share a contract name with an invocation grant',
-        );
-      }
-      if (root !== undefined && !isEqual(root.agentResource, agentResource)) {
-        throw new Error(
-          `Changing the Agent-only status or resource of ${context}.${commandName} requires a new contract name`,
-        );
-      }
-      if (root !== undefined && agentResource !== undefined) {
-        throw new Error(
-          `Disconnected ${context}.${commandName} versions must use the Agent-only upgrade factory`,
         );
       }
       roots.set(commandName, contract);

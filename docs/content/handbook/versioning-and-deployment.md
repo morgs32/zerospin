@@ -37,8 +37,8 @@ Keep current-source examples on one workspace revision. These docs do not promis
 
 Compose a new Aggregate or Service release with the new contract. Grant
 ordinary commands to the intended Actor or System entry point. For scheduled
-work, register an [Agent-only contract](/handbook/contracts-and-operations#agent-only-contracts)
-and bind the Agent to that release. Recorded provider work
+work, grant the contract to its [evaluation hook](/reference/sdk#schedule-commands-from-evaluated-hooks)
+and designate that release as dispatcher. Recorded provider work
 also needs its exact backend external implementation in that release's
 `external` map. Keep the existing releases registered while consumers adopt the
 new release.
@@ -93,7 +93,7 @@ Each upgrade creates a new declaration. Import the preceding declaration and nam
 | Factory                                                 | Effect                                                                                                                                                                                                                                        |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `upgradeModel({ from, version, attributes, indexes? })` | Patch descriptors by name and recheck retained indexes.                                                                                                                                                                                       |
-| `upgradeContract({ from, version, ... })`               | Record the executable edge. Ordinary contracts can supply `up` and `down`. Agent-only contracts keep the same resource and get identity adapters.                                                                                             |
+| `upgradeContract({ from, version, ... })`               | Record the executable edge. Contracts can supply `up` and `down` adapters.                                                                                                                                                                    |
 | `upgradeActor({ from, ... })`                           | Patch exposed models, contracts and selections by key. Omit `version` to advance by one.                                                                                                                                                      |
 | `upgradeAggregate` and `upgradeService`                 | Choose exactly one predecessor. `branchFrom` requires matching model names, versions, ownership and publishing Actor names. Use [`rebuildFrom`](/reference/sdk#pin-a-source-and-name-its-models) to change these or switch source Aggregates. |
 
@@ -309,8 +309,8 @@ after the affected catalog and owner storage have been explicitly cleared.
 Changing an ID selects another System and leaves the old System's data in place.
 
 Author each initial Aggregate and Service release with the intended models,
-contracts, Actors, Agents and external implementations. Bind sessions, System
-API callers, AgentRepos and command destinations to the new System and its
+contracts, Actors and external implementations. Bind sessions, System
+API callers and command destinations to the new System and its
 exact release versions. Seed the fresh System and use commands for subsequent
 model changes. Starting at version 1 is appropriate for a new history. Retained
 history requires the original declarations and their evolution paths.

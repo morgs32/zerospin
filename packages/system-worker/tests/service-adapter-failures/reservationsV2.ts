@@ -14,8 +14,9 @@ export const reservationsV2 = upgradeService({
   },
 
   external: { recordReservationWork: null },
-  scheduled: { observeReservationExpiry: null },
+  endSupport: ['observeReservationExpiry'],
   contracts: {
+    observeReservationExpiry: null,
     createReservation: createReservationV2,
     performReservationWork: independentReservationWorkV4,
   },

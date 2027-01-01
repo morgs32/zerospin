@@ -27,10 +27,6 @@ export const getAggregateVersionChain = bindReleaseRepoNamespace(
         worker.getAggregateEvaluatedCommand(key, ...args),
       getEvaluatedCommandPage: (...args) =>
         worker.getAggregateEvaluatedCommandPage(key, ...args),
-      retireAgentSubscription: (...args) =>
-        worker.retireAggregateAgentSubscription(key, ...args),
-      enrollAgentFromImportedCheckpoint: (...args) =>
-        worker.enrollAggregateAgent(key, ...args),
       preflightStorage: () => worker.preflightAggregateVersionChain(key),
       getRepoTableRows: (...args) =>
         worker.getAggregateVersionChainTableRows(key, ...args),
@@ -38,8 +34,6 @@ export const getAggregateVersionChain = bindReleaseRepoNamespace(
       AggregateVersionChain,
       | 'getEvaluatedCommand'
       | 'getEvaluatedCommandPage'
-      | 'retireAgentSubscription'
-      | 'enrollAgentFromImportedCheckpoint'
       | 'preflightStorage'
       | 'getRepoTableRows'
     >,
@@ -66,6 +60,9 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
   'AGGREGATE_ACTOR_VERSION_REPO',
   (worker, key) =>
     ({
+      setSessionDemand: (...args) =>
+        worker.setAggregateActorSessionDemand(key, ...args),
+      wakeActorSchedules: () => worker.wakeAggregateActorSchedules(key),
       getInitializationStatus: () =>
         worker.getAggregateActorInitializationStatus(key),
       getSnapshot: (...args) => worker.getAggregateActorSnapshot(key, ...args),
@@ -76,6 +73,8 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
         worker.getAggregateActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       AggregateActorVersionRepo,
+      | 'setSessionDemand'
+      | 'wakeActorSchedules'
       | 'getInitializationStatus'
       | 'getSnapshot'
       | 'inspectPinnedReads'
@@ -94,10 +93,6 @@ export const getServiceVersionChain = bindReleaseRepoNamespace(
         worker.getServiceEvaluatedCommand(key, ...args),
       getEvaluatedCommandPage: (...args) =>
         worker.getServiceEvaluatedCommandPage(key, ...args),
-      retireAgentSubscription: (...args) =>
-        worker.retireServiceAgentSubscription(key, ...args),
-      enrollAgentFromImportedCheckpoint: (...args) =>
-        worker.enrollServiceAgent(key, ...args),
       preflightStorage: () => worker.preflightServiceVersionChain(key),
       getRepoTableRows: (...args) =>
         worker.getServiceVersionChainTableRows(key, ...args),
@@ -105,8 +100,6 @@ export const getServiceVersionChain = bindReleaseRepoNamespace(
       ServiceVersionChain,
       | 'getEvaluatedCommand'
       | 'getEvaluatedCommandPage'
-      | 'retireAgentSubscription'
-      | 'enrollAgentFromImportedCheckpoint'
       | 'preflightStorage'
       | 'getRepoTableRows'
     >,
@@ -133,10 +126,11 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
   'SERVICE_ACTOR_VERSION_REPO',
   (worker, key) =>
     ({
+      setSessionDemand: (...args) =>
+        worker.setServiceActorSessionDemand(key, ...args),
+      wakeActorSchedules: () => worker.wakeServiceActorSchedules(key),
       getInitializationStatus: () =>
         worker.getServiceActorInitializationStatus(key),
-      setSessionPresence: (...args) =>
-        worker.setServiceActorSessionPresence(key, ...args),
       getSnapshot: (...args) => worker.getServiceActorSnapshot(key, ...args),
       inspectPinnedReads: (...args) =>
         worker.inspectServiceActorPinnedReads(key, ...args),
@@ -145,8 +139,9 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
         worker.getServiceActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       ServiceActorVersionRepo,
+      | 'setSessionDemand'
+      | 'wakeActorSchedules'
       | 'getInitializationStatus'
-      | 'setSessionPresence'
       | 'getSnapshot'
       | 'inspectPinnedReads'
       | 'preflightStorage'

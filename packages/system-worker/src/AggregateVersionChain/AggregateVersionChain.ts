@@ -1,3 +1,7 @@
+import {
+  EvaluatedAggregateCommandSchema,
+  type IEvaluatedAggregateCommand,
+} from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
@@ -15,20 +19,12 @@ import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
 import {
-  AggregateAgentProjectionKeySchema,
-  enrollAgentFromImportedCheckpoint,
-  retireAgentSubscription,
-  type AgentSubscription,
-  type ImportedAgentEnrollment,
-} from '../agentSubscriptions/agentSubscriptions.js';
-import {
   AggregateActorVersionKeySchema,
   type IAggregateActorVersionKey,
 } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import {
   makeFanoutQueue,
-  type IFanoutDelivery,
   type IFanoutQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
@@ -60,11 +56,7 @@ import {
 
 import { aggregateVersionChainDbConfig } from './aggregateVersionChainDbConfig.js';
 import { aggregateVersionChainName } from './aggregateVersionChainName.js';
-import {
-  EvaluatedAggregateCommandSchema,
-  hasInvalidActorIdentity,
-  type IEvaluatedAggregateCommand,
-} from './evaluatedAggregateCommand.js';
+import { hasInvalidActorIdentity } from './evaluatedAggregateCommand.js';
 import { initializeBranchHistory } from './initializeBranchHistory/initializeBranchHistory.js';
 import {
   publishEvaluatedCommandsTx,
@@ -90,7 +82,7 @@ const { historyHead, archives } = aggregateVersionChainDbConfig.schema;
 
 type IAggregateHistoryError = IZerospinError | IZerospinErrorJson;
 
-/** Immutable evaluated commands supply actor and agent fanout delivery. */
+/** Immutable evaluated commands supply Actor fanout delivery. */
 export class AggregateVersionChain extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
   {
@@ -234,82 +226,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   > {
     void this.activate();
     return this.#actorVersionRepoFanout;
-  }
-
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
-    super(ctx, env);
-    makeFanoutQueue({
-      RpcTarget,
-      managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
-      runInvocation: runWorkerInvocation,
-      background: promise => this.ctx.waitUntil(promise),
-      encodeRpcOutcome: makeWorkerRpcEnvelope,
-      concurrency: 100,
-      name: 'agentVersionChainFanout',
-      db: this.db,
-      key: this.key,
-      recoveryRegistry: this.recoveryRegistry,
-      subscriberTable: this.schema.agentVersionChainFanoutSubscribers,
-      subscriberIdentityColumns: {
-        agentName: this.schema.agentVersionChainFanoutSubscribers.agentName,
-        agentVersion:
-          this.schema.agentVersionChainFanoutSubscribers.agentVersion,
-      },
-      subscriberIndexColumn:
-        this.schema.agentVersionChainFanoutSubscribers
-          .acknowledgedAggregateIndex,
-      subscriberIdentityFromKey: ({
-        agentName,
-        agentVersion,
-      }: typeof AggregateAgentProjectionKeySchema.Type) =>
-        Effect.succeed({ agentName, agentVersion }),
-      subscriberKeyFromIdentity: identity =>
-        Effect.succeed({ ...this.key, ...identity }),
-      subscriberKeySchema: AggregateAgentProjectionKeySchema,
-      readTip: () => this.#readHead()?.aggregateIndex ?? 0,
-      readPage: page => this.#readPage(page),
-      openReceiver: ({ aggregateId, agentName, agentVersion }) =>
-        Effect.succeed({
-          receive: (page: IFanoutDelivery<IEvaluatedAggregateCommand>) =>
-            this.env.INSTANCE_ROUTER.deliverAggregateAgentProjection(
-              { aggregateId, agentName, agentVersion },
-              page,
-            ),
-        }),
-    });
-  }
-
-  async retireAgentSubscription(agent: typeof AgentSubscription.Type) {
-    await this.activate();
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      retireAgentSubscription(
-        this.db,
-        this.schema.retiredAgentSubscriptions,
-        this.schema.agentVersionChainFanoutSubscribers,
-        agent,
-        this.repoAlarms.commitWithRecovery,
-      ).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  async enrollAgentFromImportedCheckpoint(
-    enrollment: typeof ImportedAgentEnrollment.Type,
-  ) {
-    await this.activate();
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      enrollAgentFromImportedCheckpoint({
-        db: this.db,
-        retirements: this.schema.retiredAgentSubscriptions,
-        commitWithRecovery: this.repoAlarms.commitWithRecovery,
-        enrollment,
-        insert: (tx, agent, acknowledgedAggregateIndex) =>
-          tx
-            .insert(this.schema.agentVersionChainFanoutSubscribers)
-            .values({ ...agent, acknowledgedAggregateIndex })
-            .onConflictDoNothing()
-            .run(),
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
   }
 
   readonly #append = Semaphore.makeUnsafe(1);
@@ -529,7 +445,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   }
 
   /*
-   * AggregateVersionChain publishes a page to Actor and Agent subscribers
+   * AggregateVersionChain publishes a page to Actor subscribers
    * only after AggregateVersionArchive holds the entire fresh suffix.
    *
    * 1. Validate the publication request.

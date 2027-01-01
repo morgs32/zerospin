@@ -25,11 +25,11 @@ changing `system.ts`.
 
 **Start with the domain.** Describe one real action in the words of the person
 performing it. Name the models they would recognize, the command that records
-their intent, and any deadline that should cause an Agent to schedule a command. If a proposed command only describes a storage operation, find the
+their intent, and any deadline that should cause an owner or Actor hook to schedule a command. If a proposed command only describes a storage operation, find the
 domain action that should own that operation.
 
 Trace that action through existing models, commands, session selections and
-queries, and Agent behaviors. Identify what each consumer needs to observe and
+queries, and scheduling hooks. Identify what each consumer needs to observe and
 which actions must execute durably.
 Session selections may already expose the required domain facts; verify which
 component owns subsequent execution rather than assuming observation supplies
@@ -89,7 +89,7 @@ pending work or continuation history in application models.
 4. Register every contract with its owner release using the exact shared
    declarations.
    If the contract is not on an aggregate/service release it's not supported.
-   Actor, Agent and session exposure and runtime lineage do not grant
+   Actor and session exposure and runtime lineage do not grant
    support independently. New commands use the exact contract version registered
    on their addressed release; replay may adapt historical payloads. An Actor grants
    active commands in `contracts`. Its Session selects a subset compatible
@@ -135,62 +135,21 @@ model authority. Generic SQL tables declare scalar `references` metadata using
 logical table/column names. Keep model and operation declarations exact within
 the owner.
 
-## Independent Agent releases
+## Scheduled commands
 
-Use an Agent when a committed owner row determines when to request work.
-Define an Agent-only contract with `sdk.makeContract`. Pass the unversioned `defineModel`
-identity as `resource`. Register the exact contract in the owner release’s
-`contracts` map. Only a schedule can grant fresh invocation. Keep Actor and
-System contracts ordinary. A private `makeContinuation` belongs to its
-recorded operation and can only change local models.
+Declare an ordinary contract in the exact hook’s `scheduledContracts` map. In
+`onEvaluatedCommand`, read the observer’s committed view and call
+`scheduleCommand(contract, { key, at, payload })` or
+`cancelScheduledCommand(key)`. Use a stable key scoped to the owner and an
+absolute millisecond deadline. The hook must derive its choices deterministically
+from the evaluation and local rows.
 
-Bind the Agent to the exact registered Aggregate or Service release. Import
-the contract and versioned model as values. For example, schedule expiry
-only for reservations still awaiting a purchase.
+An Aggregate or Service owner hook runs once per evaluation per release. Use an
+authorized Actor hook for member-specific decisions. Use distinct keys for
+independent jobs and recipients. Set the owner's `scheduleDispatcher` to the
+release that offers due work. The Aggregate instance or Service issues the
+command and the contract checks current eligibility at original execution.
 
-```ts
-import * as server from '@zerospin/sdk/server';
-export const reservationsAgentV1 = server.makeServiceAgentRelease({
-  serviceName: 'promotion',
-  serviceVersion: 1,
-  agentName: 'reservations',
-  agentVersion: 1,
-  commandSchedules: {
-    expireReservation: {
-      contract: expireReservationV1,
-      model: promotionReservationV1,
-      fields: ['status', 'purchaseId', 'expiresAt'],
-      dueAt: ({ row }) =>
-        row.status === 'reserved' && row.purchaseId === null
-          ? row.expiresAt
-          : null,
-    },
-  },
-});
-```
-
-Use `server.makeAggregateAgentRelease` with `aggregateName` and `aggregateVersion`
-for an Aggregate. Put the Agent under its `agentName` in the owner’s `agents`
-map alongside `releases`. Require at least one schedule. Each key equals
-`contract.commandName`. Multiple Agents can schedule the same contract.
-
-Keep `dueAt({ row })` synchronous and deterministic. Return an absolute
-millisecond timestamp as a safe integer or `null`. Each calculation sees
-only `id` and its own declared fields. Maintain cross-row facts with owner
-commands. Declare the contract’s reads, operations and dependencies separately.
-
-Zerospin supplies the claims-free payload `{ resourceId, dueAt }`. Check
-eligibility at owner execution because a cancellation or extension can race
-the original deadline. Use `sdk.upgradeContract` for upgrades. Zerospin preserves
-both payload fields in either direction. A different resource or a change
-to ordinary invocation requires a new contract name.
-
-Increase `agentVersion` when behavior changes, including changes to `dueAt`.
-Persist obligations and any once-only completion facts in owner models.
-For notifications, clear pending deadlines on disable and skip missed times
-on re-enable. Check those settings again at execution. A delayed command can
-satisfy a later occurrence with the same payload. Record durable progress
-with the requested work so another delivery observes it.
-See [the reminder example](https://github.com/morgs32/zerospin/blob/main/docs/content/guides/server-and-external-work.md#schedule-a-reminder).
-Test the schedule by executing an owner command, advancing the test Clock
-and calling `harness.flush()`. See the [Agent initialization and delivery walkthrough](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/checkpointed-agent-initialization.md).
+In a harness test, execute an owner command, advance the test clock, and call
+`harness.flush()`. Cover cancellation and the exact deadline when they affect
+the authored behavior.

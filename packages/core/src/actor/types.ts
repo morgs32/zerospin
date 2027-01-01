@@ -8,6 +8,10 @@ import type {
   IBoundAggregateApis,
 } from '../contracts/aggregateApiDependencies.ts';
 import type { IContractReadDb } from '../contracts/make/makeContractReadDb.ts';
+import type {
+  ILocalOperations,
+  IRecordsOperation,
+} from '../contracts/operationDefinition.ts';
 import type { IAnyOwnerGuard } from '../contracts/ownerGuards.ts';
 import type {
   IAggregateContracts,
@@ -80,6 +84,18 @@ export type IAuthorization<
   },
 ) => Effect.Effect<ACCESS, IAnyError | ActorAccessDenied, R>;
 
+export type ILocalAuthorization<
+  K,
+  MODELS extends IAnyModels,
+  IDENTITY extends IIdentityShape,
+  ACCESS,
+> = (
+  props: IAddress<K> & {
+    identity: IInferDecodedRow<IDENTITY>;
+    db: IContractReadDb<MODELS>;
+  },
+) => Effect.Effect<ACCESS, IAnyError | ActorAccessDenied>;
+
 export type IInitialization<
   K,
   MODELS extends IAnyModels,
@@ -110,11 +126,13 @@ export type IActorRelease<
   DEPENDENCIES extends IAggregateApiDependencies,
   POLICIES extends 'authorize' | 'initialize',
   SUBSCRIBABLE extends true | undefined,
+  OWNED extends IAnyModels = {},
 > = {
   readonly kind: K;
   readonly name: NAME;
   readonly version: VERSION;
   readonly db: DB;
+  readonly ownedModels?: OWNED;
   readonly selections: SELECTIONS;
   readonly capturedSelections: ICapturedSelections<DB['models'], SELECTIONS>;
   readonly contracts: CONTRACTS;
@@ -144,7 +162,7 @@ export type IActorRelease<
         readonly accessSchema: ACCESS;
         readonly authorize: IAuthorization<
           K,
-          DB['models'],
+          Omit<DB['models'], keyof OWNED>,
           IDENTITY,
           EXTRA['Type'],
           IAccessFacts<ACCESS>,
@@ -158,7 +176,7 @@ export type IActorRelease<
           ? {
               readonly initialize?: IInitialization<
                 K,
-                DB['models'],
+                Omit<DB['models'], keyof OWNED>,
                 IDENTITY,
                 EXTRA['Type']
               >;
@@ -172,6 +190,14 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly name: string;
   readonly version: number;
   readonly db: IAnyQueryDbVersion;
+  readonly ownedModels?: IAnyModels;
+  readonly scheduledContracts?: IActorContracts<K>;
+  readonly operations?: ILocalOperations;
+  readonly onEvaluatedCommand?: {
+    bivarianceHack(
+      props: unknown,
+    ): Effect.Effect<void, unknown, IRecordsOperation>;
+  }['bivarianceHack'];
   readonly selections: IQuerySelections;
   readonly capturedSelections: Readonly<Record<string, ISelection>>;
   readonly contracts: IActorContracts<K>;

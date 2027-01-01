@@ -109,21 +109,20 @@ describe('Original Session resolution ownership', () => {
             command: team,
           }),
         ).toBeNull();
-        const agent = {
+        const scheduled = {
           origin: 'scheduled',
-          agentName: 'notify',
-          agentVersion: 1,
+          schedule: { key: 'notify', sourceIndex: 1 },
         } as const;
         expect(
           serviceCommandResolution({
             key: service,
-            command: { ...mail, ...agent },
+            command: { ...mail, ...scheduled },
           }),
         ).toBeNull();
         expect(
           aggregateCommandResolution({
             key: aggregate,
-            command: { ...team, ...agent },
+            command: { ...team, ...scheduled },
           }),
         ).toBeNull();
         const direct = {

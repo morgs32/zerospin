@@ -56,7 +56,7 @@ declarations for the root model and every relation the selection or filter
 traverses. Actor selections accept `findMany(model, options?)` with
 complete rows and optional `where`, `orderBy`, `limit`, or `offset`. Published
 selected resources reconstruct the bound `modelName` and `version`.
-An [Agent schedule](/reference/sdk#agent-command-schedules) declares the
+A [scheduling hook](/reference/sdk#schedule-commands-from-evaluated-hooks) declares the
 specific fields it reads from each committed row.
 
 `db.findFirstOrThrow` fails with `sdk.RowNotFound.make()` when the row is missing. Use `db.findFirst` when absence is an ordinary empty state and the view should keep watching. Mount the reader inside `SessionReady` after the Session initializes. An uncaught query failure reaches the nearest React error boundary as the original value and sibling components keep using the Session. Resetting the boundary retries the read.

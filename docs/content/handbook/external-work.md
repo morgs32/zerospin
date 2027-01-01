@@ -15,8 +15,7 @@ both codecs.
 
 The emitting release includes that implementation in its execution inventory
 even when an extension declares the operation. Only that recorded operation
-can issue it. Leave it out of explicit `contracts`, Actor grants and Agent
-schedules. A continuation can read current local state and record local model
+can issue it. Leave it out of explicit `contracts`, Actor grants and scheduled grants. A continuation can read current local state and record local model
 operations. It cannot declare an extension, send a command or request external
 work. A committed change can update selections or make separately scheduled work due.
 
@@ -114,8 +113,7 @@ See [why retries stop after a definitive failure](/handbook/questionable-decisio
 Use `makeAggregateContractExtension` or `makeServiceContractExtension` to add a
 server-only program to an ordinary contract. The extension declares its own
 projections and operations, including a command operation that names a private
-continuation. Agent-only contracts declare their operations
-directly and cannot be extended. Register the extension under
+continuation. Register the extension under
 `extensions` on the source release. Shared model operations apply before the
 extension reads, and both batches and recorded outgoing work commit together.
 A failure rolls them back. On first replay in another release, its extension

@@ -20,6 +20,8 @@ import {
 } from '@zerospin/core/service/make/makeService';
 import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { SystemSpecBodySchema } from '@zerospin/core/system/SystemSpecSchema';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -241,4 +243,63 @@ it.each(changes)('checks Service trusted grants after %s', change => {
       upgradeService({ rebuildFrom: directoryV2, version: 3 }).contracts,
     ).toEqual({});
   }
+});
+
+it('compiles an owner-only Service grant and validates the portable dispatcher and binding', () => {
+  const notice = makeContract({
+    definition: defineServiceContract('sendNotice'),
+    ...send,
+    program: ({ payload, operations }) =>
+      operations.create({
+        resourceId: 'msg_notice',
+        attributes: { author: 'owner', body: payload.body },
+      }),
+  });
+  const directory = makeService({
+    definition: defineService({ name: 'directory' }),
+    version: 1,
+    models: db.models,
+    scheduledContracts: { sendNotice: notice },
+    onEvaluatedCommand: ({ command, scheduleCommand }) =>
+      scheduleCommand(notice, {
+        key: 'notice',
+        at: command.outcome.finalizedAt.getTime() + 1,
+        payload: { body: 'welcome' },
+      }),
+  });
+  const compose = (scheduleDispatcher: number) =>
+    makeSystem({
+      name: 'notices',
+      aggregates: {},
+      services: {
+        directory: { releases: { 1: directory }, scheduleDispatcher },
+      },
+    });
+  expect(() => compose(2)).toThrow(/Schedule dispatcher/);
+
+  const spec = makeSystemSpec({ system: compose(1) });
+  const owner = spec.services.directory!;
+  const release = owner.releases[1]!;
+  expect(release.scheduledContracts).toEqual({ sendNotice: 1 });
+  expect(release.trustedContracts).toEqual({});
+  const decode = Schema.decodeUnknownSync(SystemSpecBodySchema);
+  expect(() =>
+    decode({
+      ...spec,
+      services: { directory: { ...owner, scheduleDispatcher: 2 } },
+    }),
+  ).toThrow(/Schedule dispatcher/);
+  expect(() =>
+    decode({
+      ...spec,
+      services: {
+        directory: {
+          ...owner,
+          releases: {
+            1: { ...release, scheduledContracts: { sendNotice: 2 } },
+          },
+        },
+      },
+    }),
+  ).toThrow(/Owner schedule contract must match its release binding/);
 });

@@ -6,6 +6,7 @@ import type {
   CommandSchema,
   IExternalOperationPosition,
 } from '../../contracts/CommandSchema.ts';
+import type { IContinuationReference } from '../../contracts/ContractOperationsSchema.ts';
 import type { IExternalContractDefinition } from '../../contracts/externalContract.ts';
 import type { IRecordedCommand } from '../../contracts/RecordedCommandSchema.ts';
 import type {
@@ -49,7 +50,6 @@ export type IHarnessOwnerStore = IHarnessStore &
     subscriptions: IHarnessSubscription[];
     execution: Semaphore.Semaphore;
     publication: Semaphore.Semaphore;
-    agentProgress: Map<string, { admitted: number; enqueued: number }>;
   }>;
 
 export type IHarnessContinuation = IEncodedCommand<
@@ -68,6 +68,7 @@ export type IHarnessWork =
   | {
       readonly kind: 'command';
       readonly operationIndex: number;
+      readonly continuation?: IContinuationReference;
       readonly command: IRecordedCommand;
       readonly store: IHarnessStore;
     }
@@ -78,15 +79,21 @@ export type IHarnessWork =
         readonly external: IExternalContractDefinition;
       };
       readonly payload: typeof Schema.Json.Type;
+      readonly continuation?: IContinuationReference;
       readonly externalOrigin: IExternalOperationPosition;
     };
 
 export type IQueuedHarnessWork =
   | (IHarnessWork & { sourceIndex: number })
   | {
-      readonly kind: 'agent';
-      readonly command: ICommandAdmissionInput<
-        Extract<ISystemHarnessCommand, { origin: 'scheduled' }>
+      readonly kind: 'scheduled';
+      readonly command: IEncodedCommand<
+        ICommandAdmissionInput<
+          Extract<
+            ISystemHarnessCommand,
+            { origin: 'scheduled'; schedule: unknown }
+          >
+        >
       >;
       id?: ICommand['id'];
     };

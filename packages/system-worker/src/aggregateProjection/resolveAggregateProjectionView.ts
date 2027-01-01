@@ -38,7 +38,7 @@ export const resolveAggregateProjectionView = Effect.fn(
   return (db: IDb) =>
     readSelectedResources({
       db,
-      models: visibleModels(aggregateRelease),
+      models: { ...visibleModels(aggregateRelease), ...actor.ownedModels },
       exposedModels,
       selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
       identity: { ...projection, aggregateId: key.aggregateId },

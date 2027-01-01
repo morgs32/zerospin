@@ -25,17 +25,12 @@ import {
   readPredecessorRelease,
 } from '../deploy/utils/writeOwnerReleaseEntrypoint.js';
 import {
-  configureDevelopmentAgentPlacement,
-  developmentAgentBindings,
   getApplicationResourceBindingNames,
-  getDevelopmentAgentWorkerName,
-  makeAgentWranglerConfig,
   makeWranglerConfig,
 } from '../makeWranglerConfig.js';
 
 import type { IDevelopmentOptions } from './devFn.js';
 import type { loadDevelopmentProject } from './loadDevelopmentProject.js';
-import { makeDevelopmentAgentEntrypoint } from './makeDevelopmentAgentEntrypoint.js';
 import { openDevelopmentStorage } from './openDevelopmentStorage.js';
 import { preflightDevelopmentAggregateBranches } from './preflightDevelopmentAggregateBranches.js';
 import { readDevelopmentOwnerPins } from './readDevelopmentOwnerPins.js';
@@ -81,25 +76,6 @@ async function prepareDevelopmentWorkers(
   const bindingsByRelease = new Map(
     bindings.map(binding => [binding.binding, binding]),
   );
-  const agentMain = path.join(directory, 'AgentWorker.mjs');
-  await fs.writeFile(
-    agentMain,
-    makeDevelopmentAgentEntrypoint(
-      require.resolve('@zerospin/agent-worker/AgentWorker'),
-      configModulePath,
-    ),
-    { mode: 0o600 },
-  );
-  const agent = {
-    ...makeAgentWranglerConfig({
-      name: getDevelopmentAgentWorkerName(stable.name),
-      localBindings: developmentAgentBindings,
-      stable,
-      main: agentMain,
-      application: config.wrangler,
-    }),
-    no_bundle: false,
-  };
   const ownerConfigs = await Promise.all(
     owners.map(async owner => {
       const releaseConfig = await prepareOwnerReleaseWranglerConfig({
@@ -145,15 +121,11 @@ async function prepareDevelopmentWorkers(
       vars: { ...systemVars, ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true },
     },
     system: {
-      ...configureDevelopmentAgentPlacement(stable),
+      ...stable,
       workers_dev: true,
       preview_urls: false,
       services: bindings,
       vars: systemVars,
-    },
-    agent: {
-      ...agent,
-      services: [...agent.services, ...bindings],
     },
     owners: ownerConfigs,
   };
@@ -163,7 +135,7 @@ type IDevelopmentWorkers = Awaited<
   ReturnType<typeof prepareDevelopmentWorkers>
 >;
 type IDevelopmentWorker =
-  | IDevelopmentWorkers['bootstrap' | 'system' | 'agent']
+  | IDevelopmentWorkers['bootstrap' | 'system']
   | IDevelopmentWorkers['owners'][number];
 
 export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
@@ -218,16 +190,12 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
             : { WRANGLER_REGISTRY_PATH: project.registry }),
         };
         const reserved = new Set([
-          ...[
-            workers.bootstrap,
-            workers.system,
-            workers.agent,
-            ...workers.owners,
-          ].flatMap(worker => [
-            ...Object.keys(worker.vars),
-            ...worker.durable_objects.bindings.map(binding => binding.name),
-          ]),
-          'ZEROSPIN_AGENT_OWNER',
+          ...[workers.bootstrap, workers.system, ...workers.owners].flatMap(
+            worker => [
+              ...Object.keys(worker.vars),
+              ...worker.durable_objects.bindings.map(binding => binding.name),
+            ],
+          ),
           'ZEROSPIN_DEV_HISTORY',
           'ZEROSPIN_VERSION_METADATA',
         ]);
@@ -389,7 +357,6 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
         await writeSpec(owners.map(({ pin }) => pin));
         return Promise.all([
           writeConfig(workers.system, telemetrySecrets, randomUUID()),
-          writeConfig(workers.agent, secrets, randomUUID()),
           ...owners.map(({ worker, pin }) =>
             writeConfig(worker, secrets, pin.versionId, pin.specHash),
           ),

@@ -3,6 +3,8 @@ import type {
   CommandSchema,
   IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedAggregateOperation } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceOperation } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import {
   makeZerospinError,
   prettyUnknownFailure,
@@ -10,8 +12,6 @@ import {
 } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import type { IEvaluatedAggregateOperation } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
-import type { IEvaluatedServiceOperation } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import { withCallerLifetime } from '../SystemApi/makeCallerLifetime.js';
 
 import type { IInvocationInspection } from './invocationStorage.js';

@@ -1,8 +1,8 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import type { IErrorJson, IZerospinError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IFanoutEnrollmentError } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IFanoutSubscriberCapability } from '../makeFanoutSubscriber/makeFanoutSubscriber.js';
 

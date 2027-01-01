@@ -2,6 +2,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import * as Struct from 'effect/Struct';
 
 import type { IActorAccess } from '../../actor/ActorAccessSchema.ts';
 import {
@@ -11,6 +12,7 @@ import {
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
 import { checkActorWrites } from '../../contracts/checkActorWrites.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
+import { encodeOperation } from '../../contracts/encodeOperation.ts';
 import {
   evaluatePreparedContract,
   isAggregateContract,
@@ -33,7 +35,6 @@ import { validateServiceCommand } from '../../contracts/validateServiceCommand.t
 import { executionContracts } from '../../declaration/executionContracts.ts';
 import { isTrustedCommandName } from '../../declaration/trustedCommandName.ts';
 import { validateContractModels } from '../../declaration/validateActorContracts.ts';
-import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
 import { makeSelectedResourceDelta } from '../../models/reads/makeSelectedResourceDelta.ts';
 import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
@@ -113,20 +114,15 @@ export const resolveHarnessPrincipal = Effect.fn(
     return yield* makeZerospinError('contract-payload-version-unsupported');
   }
   if (command.origin === 'scheduled') {
-    const agent =
+    const owner =
       store.kind === 'aggregate'
-        ? system.aggregates[store.release.name]?.agents?.[command.agentName]
-        : system.services[store.release.name]?.agents?.[command.agentName];
+        ? system.aggregates[store.release.name]
+        : system.services[store.release.name];
     if (
-      agent === undefined ||
-      agent.agentName !== command.agentName ||
-      agent.agentVersion !== command.agentVersion ||
-      ('aggregateVersion' in agent
-        ? agent.aggregateVersion
-        : agent.serviceVersion) !== store.release.version ||
-      agent.commandSchedules[command.commandName]?.contract !== contract ||
-      contract.agentResource === undefined ||
-      'claims' in command
+      !framework ||
+      owner?.scheduleDispatcher !== store.release.version ||
+      store.release.scheduledContracts?.[command.commandName] !== contract ||
+      !store.release.onEvaluatedCommand
     ) {
       return yield* forbidden();
     }
@@ -240,7 +236,7 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
 );
 
 /** Evaluate, freeze emitted work and apply every model operation in one synchronous transaction. */
-const executeCommandTx = makeTx('executeHarnessCommand')(function* (
+export const executeCommandTx = Effect.fn('executeHarnessCommand')(function* (
   tx: ITx,
   props: {
     store: IHarnessStore;
@@ -277,6 +273,10 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   });
   const appliedAt = new Date(yield* Clock.currentTimeMillis);
   const work = [...prepared.work];
+  const modelOperations: Omit<
+    Effect.Success<ReturnType<typeof encodeOperation>>,
+    'commandId'
+  >[] = [];
   const graphs = yield* Effect.forEach(store.subscriptions, subscription =>
     Effect.gen(function* () {
       const read = readEnrolledSelection({
@@ -293,12 +293,14 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
     operations: evaluated.operations,
   };
   yield* checkActorWrites({ ...shared, phase: 'before' });
-  for (const { operation } of prepared.modelOperations) {
-    yield* applyOperationTx({
-      tx,
-      operation,
-      appliedAt,
+  for (const { operation, operationIndex } of prepared.modelOperations) {
+    const applied = yield* applyOperationTx({ tx, operation, appliedAt });
+    const encoded = yield* encodeOperation({
+      commandId: command.id,
+      operationIndex,
+      operation: applied,
     });
+    modelOperations.push(Struct.omit(encoded, ['commandId']));
   }
   yield* checkActorWrites({ ...shared, phase: 'after' });
   const extensionInput = {
@@ -326,8 +328,17 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
       operations,
       extensionOffset: evaluated.operations.length,
     });
-    for (const { operation } of extensionOutput.modelOperations) {
-      yield* applyOperationTx({ tx, operation, appliedAt });
+    for (const {
+      operation,
+      operationIndex,
+    } of extensionOutput.modelOperations) {
+      const applied = yield* applyOperationTx({ tx, operation, appliedAt });
+      const encoded = yield* encodeOperation({
+        commandId: command.id,
+        operationIndex,
+        operation: applied,
+      });
+      modelOperations.push(Struct.omit(encoded, ['commandId']));
     }
     work.push(...extensionOutput.work);
   }
@@ -348,13 +359,15 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
     value: evaluated.result,
     encodedResult: evaluated.encodedResult,
     work,
+    modelOperations,
   };
 });
 
 export function executeHarnessCommand(
+  tx: ITx,
   props: Parameters<typeof executeCommandTx>[1],
 ) {
-  return executeCommandTx(props.store.db, props).pipe(
+  return executeCommandTx(tx, props).pipe(
     Effect.catchCause(cause =>
       isSoleAsyncSuspension(cause)
         ? Effect.fail(makeZerospinError('program-must-be-synchronous'))

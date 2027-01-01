@@ -1,4 +1,3 @@
-export type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';
 export { makeConnectedAggregateSession } from './makeConnectedAggregateSession.ts';
 export { makeConnectedServiceSession } from './makeConnectedServiceSession.ts';
 export { makeStandaloneAggregateSession } from './makeStandaloneAggregateSession.ts';
@@ -19,12 +18,6 @@ export type {
   ISessionFailureReporter,
 } from '@zerospin/core/sessionFailure/types';
 
-export { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
-export { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
-export type {
-  IAggregateAgentRelease,
-  IServiceAgentRelease,
-} from '@zerospin/core/agent/types';
 export {
   clearConnectedUser,
   readConnectedUser,

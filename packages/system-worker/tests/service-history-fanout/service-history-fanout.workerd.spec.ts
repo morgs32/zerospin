@@ -1,3 +1,4 @@
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeZerospinError } from '@zerospin/error';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
@@ -15,7 +16,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
-import { serviceAgentRepoMigratableDORepoConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts';
 import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
@@ -23,7 +23,6 @@ import {
 import type { IServiceProjectionSubscriber } from '../../src/serviceProjection/types.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { serviceVersionArchiveNameUtils } from '../../src/ServiceVersionArchive/serviceVersionArchiveName.ts';
-import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
@@ -104,102 +103,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
-});
-
-const agents = () =>
-  runInDurableObject(history, ({ db, schema }) => {
-    const table = schema.agentVersionRepoFanoutSubscribers;
-    return db.select().from(table).orderBy(table.agentName).all();
-  });
-it('permanently retires only the exact Agent enrollment across eviction', async () => {
-  const active = await agents();
-  const old = { agentName: 'expired', agentVersion: 1 };
-  const selected = { ...old, agentVersion: 2 };
-  const other = { ...old, agentName: 'other' };
-  const checkpoint = {
-    caughtUpThrough: 121,
-    dispositionChainHash: 'a'.repeat(64),
-  };
-  for (const agent of [old, selected, other]) {
-    expect(
-      (
-        await history.enrollAgentFromImportedCheckpoint({
-          ...agent,
-          checkpoint,
-        })
-      ).result._tag,
-    ).toBe('Success');
-  }
-  expect((await history.retireAgentSubscription(old)).result._tag).toBe(
-    'Success',
-  );
-  await evictDurableObject(history);
-  expect((await history.retireAgentSubscription(old)).result._tag).toBe(
-    'Success',
-  );
-  expect(
-    (await history.enrollAgentFromImportedCheckpoint({ ...old, checkpoint }))
-      .result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'fanout-subscriber-unavailable' },
-  });
-  expect(await agents()).toEqual([
-    { ...selected, acknowledgedServiceIndex: 121 },
-    { ...other, acknowledgedServiceIndex: 121 },
-    ...active,
-  ]);
-});
-
-it.each([{ agentVersion: 0 }, { agentName: '' }, { serviceVersion: 2 }])(
-  'refuses a malformed Agent key %j before enrollment or retirement',
-  async change => {
-    const active = await agents();
-    const agent = { agentName: 'expired', agentVersion: 1, ...change };
-    expect(
-      (
-        await history.enrollAgentFromImportedCheckpoint({
-          ...agent,
-          checkpoint: {
-            caughtUpThrough: 0,
-            dispositionChainHash: genesisDispositionChainHash(),
-          },
-        })
-      ).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'fanout-subscriber-index-invalid' },
-    });
-    expect((await history.retireAgentSubscription(agent)).result).toMatchObject(
-      { _tag: 'Failure', failure: { code: 'repo-key-encode-failed' } },
-    );
-    expect(await agents()).toEqual(active);
-    await runInDurableObject(history, ({ db, schema }) => {
-      expect(db.select().from(schema.retiredAgentSubscriptions).all()).toEqual(
-        [],
-      );
-    });
-  },
-);
-
-it('restricts the Instance router to the bound release', async () => {
-  const agent = { agentName: 'expired', agentVersion: 1 };
-  const forged = { ...agent, serviceVersion: 2 };
-  const page = { rows: [], lastIndex: 0 };
-  await expect(
-    async () =>
-      await env.INSTANCE_ROUTER.deliverServiceAgentProjection(forged, page),
-  ).rejects.toThrow('SchemaError');
-  await expect(
-    async () =>
-      await env.INSTANCE_ROUTER.deliverAggregateAgentProjection(
-        {
-          ...agent,
-          aggregateId: 'user',
-        },
-        page,
-      ),
-  ).rejects.toThrow('Expected a bound Aggregate release');
 });
 
 const enrollment = {
@@ -456,16 +359,6 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   await expect
     .poll(async () => (await slow.getInitializationStatus()).result)
     .toMatchObject({ success: { status: 'ready' } });
-  const agent = env.SERVICE_AGENT_REPO.getByName(
-    Effect.runSync(
-      serviceAgentRepoMigratableDORepoConfig.nameUtils.makeName({
-        systemId: release.systemId,
-        serviceName: release.serviceName,
-        agentName: 'projection-reader',
-      }),
-    ),
-  );
-  expect((await agent.initialize()).result._tag).toBe('Success');
   const commands: Extract<IEvaluatedServiceCommand, { origin: 'direct' }>[] =
     [];
   let previousDispositionChainHash = genesisDispositionChainHash();
@@ -577,7 +470,6 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     const point = await history.getEvaluatedCommand({ serviceIndex: 64 });
     expect(point.result).toEqual({ _tag: 'Success', success: null });
     expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
-    expect(await agents()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
     expect(attempts).toEqual([]);
   } finally {
     await runInDurableObject(archiveFor(1), () => releaseArchive?.());
@@ -619,7 +511,6 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     });
   }
   await runDurableObjectAlarm(history);
-  await expect.poll(agents).toMatchObject([{ acknowledgedServiceIndex: 128 }]);
   await expect.poll(cursors).toMatchObject([{ acknowledgedServiceIndex: 128 }]);
   // This fanout scenario supplies evaluated commands directly. Its imported
   // page must describe the same no-op prefix as those 128 publications.

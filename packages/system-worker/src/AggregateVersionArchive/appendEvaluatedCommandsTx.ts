@@ -1,3 +1,4 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { ensureZerospinError, makeZerospinError } from '@zerospin/error';
@@ -12,7 +13,6 @@ import {
 import {
   encodeAggregateEvaluatedCommandRow,
   originalSessionPush,
-  type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 
 import {

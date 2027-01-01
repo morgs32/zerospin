@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
+import { actorOwnerModels } from '../actor/actorOwnerModels.ts';
 import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
@@ -55,7 +56,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
           actor.guards[contract.commandName]?.({
             db: makeContractReadDb({
               db,
-              models: actor.db.models,
+              models: actorOwnerModels(actor),
               aggregateModels,
               queryDb: actor.db,
             }),

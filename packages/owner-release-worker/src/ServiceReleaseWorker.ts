@@ -208,6 +208,13 @@ export function makeServiceReleaseWorker(
       );
     }
 
+    async reconcileServiceScheduleWake(
+      key: Parameters<IServiceOperations['reconcileServiceScheduleWake']>[0],
+    ): ReturnType<IServiceOperations['reconcileServiceScheduleWake']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.reconcileScheduleWake());
+    }
+
     async awaitServiceStartup(
       ...[key, ...args]: Parameters<IServiceOperations['awaitServiceStartup']>
     ): ReturnType<IServiceOperations['awaitServiceStartup']> {
@@ -389,20 +396,13 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.getEvaluatedCommandPage(...args));
     }
 
-    async retireServiceAgentSubscription(
+    async setServiceActorSessionDemand(
       ...[key, ...args]: Parameters<
-        IServiceOperations['retireServiceAgentSubscription']
+        IServiceOperations['setServiceActorSessionDemand']
       >
-    ): ReturnType<IServiceOperations['retireServiceAgentSubscription']> {
-      const repo = await this.#getServiceVersionChain(key);
-      return ownerReply(repo.retireAgentSubscription(...args));
-    }
-
-    async enrollServiceAgent(
-      ...[key, ...args]: Parameters<IServiceOperations['enrollServiceAgent']>
-    ): ReturnType<IServiceOperations['enrollServiceAgent']> {
-      const repo = await this.#getServiceVersionChain(key);
-      return ownerReply(repo.enrollAgentFromImportedCheckpoint(...args));
+    ): ReturnType<IServiceOperations['setServiceActorSessionDemand']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.setSessionDemand(...args));
     }
 
     async getServiceActorInitializationStatus(
@@ -412,15 +412,6 @@ export function makeServiceReleaseWorker(
     ): ReturnType<IServiceOperations['getServiceActorInitializationStatus']> {
       const repo = await this.#getServiceActorVersionRepo(key);
       return ownerReply(repo.getInitializationStatus(...args));
-    }
-
-    async setServiceActorSessionPresence(
-      ...[key, ...args]: Parameters<
-        IServiceOperations['setServiceActorSessionPresence']
-      >
-    ): ReturnType<IServiceOperations['setServiceActorSessionPresence']> {
-      const repo = await this.#getServiceActorVersionRepo(key);
-      return ownerReply(repo.setSessionPresence(...args));
     }
 
     async getServiceActorSnapshot(
@@ -494,6 +485,13 @@ export function makeServiceReleaseWorker(
     ): ReturnType<IServiceOperations['getServiceVersionArchiveTableRows']> {
       const repo = await this.#getServiceVersionArchive(key);
       return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async wakeServiceActorSchedules(
+      ...[key]: Parameters<IServiceOperations['wakeServiceActorSchedules']>
+    ): ReturnType<IServiceOperations['wakeServiceActorSchedules']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.wakeActorSchedules());
     }
 
     async getServiceActorVersionRepoTableRows(

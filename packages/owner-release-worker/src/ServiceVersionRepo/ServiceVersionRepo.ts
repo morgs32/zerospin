@@ -2,6 +2,7 @@ import {
   AdmittedServiceCommandSchema,
   type IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
@@ -55,15 +56,20 @@ import {
   readSelectionReadinessBound,
   SelectionStopSchema,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
+import { makeWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
 import {
   getLocalServiceActorVersionRepo,
   getLocalServiceVersionChain,
   getServiceVersionChain,
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import { registerCommandScheduleWake } from '@zerospin/system-worker/projection/registerCommandScheduleWake';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
 import { resourcePageRequest } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
-import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
+import type {
+  IBranchScheduleRead,
+  IResourceBranchCursor,
+} from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -73,10 +79,7 @@ import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceC
 import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { captureServiceSnapshot } from '@zerospin/system-worker/serviceProjection/captureServiceSnapshot';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
-import {
-  decodeServiceEvaluatedCommandRow,
-  type IEvaluatedServiceCommand,
-} from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { decodeServiceEvaluatedCommandRow } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import type {
   IServiceOriginalCommandReceiver,
@@ -164,6 +167,55 @@ export class ServiceVersionRepo
     | undefined;
 
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #scheduleWake = registerCommandScheduleWake({
+    db: () => this.db,
+    key: this.key,
+    hook: 'owner',
+    wake: makeWakeRegistry(this.repoAlarms),
+    caughtUp: Effect.gen({ self: this }, function* () {
+      const { systemId, serviceName } = this.key;
+      const chain = yield* getServiceChain({ key: { systemId, serviceName } });
+      const { lastIndex } = yield* Effect.promise(() =>
+        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      return readServiceMaterializationHead(this.db).serviceIndex >= lastIndex;
+    }),
+    recover: occurrence =>
+      Effect.gen({ self: this }, function* () {
+        const { systemId, serviceName } = this.key;
+        const chain = yield* getServiceChain({
+          key: { systemId, serviceName },
+        });
+        const admission = yield* Effect.promise(() =>
+          chain.readScheduledCommandAdmission(occurrence),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+        return admission !== null;
+      }),
+    admit: offer =>
+      Effect.gen({ self: this }, function* () {
+        const { systemId, serviceName, serviceVersion } = this.key;
+        const chain = yield* getServiceChain({
+          key: { systemId, serviceName },
+        });
+        return yield* Effect.promise(() =>
+          chain.admitScheduledServiceCommand({
+            ...offer,
+            serviceName,
+            serviceVersion,
+          }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
+  });
+
+  async reconcileScheduleWake(): Promise<
+    IRpcEnvelope<void, IZerospinErrorJson>
+  > {
+    await this.activate();
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
+    );
+  }
 
   readonly #membershipActivation = makeMembershipActivation({
     db: this.db,
@@ -519,6 +571,7 @@ export class ServiceVersionRepo
   async readPage(
     cursor: IResourceBranchCursor | null,
     minimumServiceIndex?: number,
+    schedule?: IBranchScheduleRead,
   ) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
@@ -526,6 +579,7 @@ export class ServiceVersionRepo
           !Schema.is(resourcePageRequest)({
             cursor,
             index: minimumServiceIndex,
+            ...(schedule ? { schedule } : {}),
           })
         ) {
           return yield* makeZerospinError('service-branch-cursor-invalid');
@@ -540,7 +594,8 @@ export class ServiceVersionRepo
           return yield* makeZerospinError('service-version-unsupported');
         }
         const page = yield* Effect.try({
-          try: () => readPage(this.db, release, cursor, minimumServiceIndex),
+          try: () =>
+            readPage(this.db, release, cursor, minimumServiceIndex, schedule),
           catch: error =>
             ensureZerospinError({ code: 'service-branch-page-failed', error }),
         });

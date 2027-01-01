@@ -1,10 +1,10 @@
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import {
   ensureZerospinError,
   makeZerospinError,
   prettyUnknownFailure,
   type IAnyError,
 } from '@zerospin/error';
-import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 

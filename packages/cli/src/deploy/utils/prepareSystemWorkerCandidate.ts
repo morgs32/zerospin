@@ -13,11 +13,6 @@ import {
   listOwnerReleasePins,
   readOwnerReleaseBinding,
 } from './openCandidateSystemApi.js';
-import { selectedAgentRelease } from './planAgentWorkers.js';
-import {
-  prepareAgentWorker,
-  retainAgentPlacements,
-} from './prepareAgentWorker.js';
 import { prepareOwnerReleaseBindings } from './prepareOwnerReleaseBindings.js';
 import { readWorkerVersionBindings } from './readWorkerVersionBindings.js';
 import type { verifyServingSystem } from './verifyServingSystem.js';
@@ -29,13 +24,7 @@ export const prepareSystemWorkerCandidate = Effect.fn(
   serving: Effect.Success<ReturnType<typeof verifyServingSystem>>;
 }) {
   const { workspace, serving } = props;
-  const {
-    url,
-    versionId,
-    bootstrap,
-    acceptedOwnerReleases,
-    incumbentSystemSpec,
-  } = serving;
+  const { url, versionId, bootstrap, acceptedOwnerReleases } = serving;
   const { generatedConfig, systemSpec } = workspace.project;
   const servingBindings = yield* readWorkerVersionBindings(
     workspace,
@@ -52,19 +41,6 @@ export const prepareSystemWorkerCandidate = Effect.fn(
     servingBindings,
     serving.systemId,
     acceptedPins,
-  );
-  const { retainedAgents, changedPlans } = yield* retainAgentPlacements({
-    workspace,
-    servingBindings,
-    incumbentSystemSpec,
-  });
-  const agentWorkers = yield* Effect.forEach(changedPlans, plan =>
-    prepareAgentWorker({
-      workspace,
-      servingBindings,
-      plan,
-      priorOwner: selectedAgentRelease(incumbentSystemSpec, plan.agent),
-    }),
   );
   const incumbentPins = bootstrap
     ? []
@@ -110,15 +86,8 @@ export const prepareSystemWorkerCandidate = Effect.fn(
     }
   }
 
-  const incumbents = yield* Effect.forEach(
-    agentWorkers,
-    worker => worker.provision,
-  );
   const publishedOwners = yield* owners.publishOwnerReleases();
   const ownerPins = [...incumbentPins, ...publishedOwners];
-  const agents = yield* Effect.forEach(agentWorkers, (worker, index) =>
-    worker.stage({ incumbent: incumbents[index], services: owners.services }),
-  );
   yield* Effect.tryPromise({
     try: () =>
       Promise.all([
@@ -134,14 +103,6 @@ export const prepareSystemWorkerCandidate = Effect.fn(
           workspace.configPath,
           JSON.stringify({
             ...generatedConfig,
-            durable_objects: {
-              bindings: [
-                ...generatedConfig.durable_objects.bindings,
-                ...[...agents, ...retainedAgents].flatMap(
-                  agent => agent.bindings,
-                ),
-              ],
-            },
             services: owners.services,
           }),
           { mode: 0o600 },
@@ -163,17 +124,5 @@ export const prepareSystemWorkerCandidate = Effect.fn(
         '\n',
     );
   }
-  for (const { preparation } of agents) {
-    process.stdout.write(
-      `Agent Worker ${preparation.scriptName} version ${preparation.versionId}\n`,
-    );
-  }
-  return {
-    agents,
-    ownerPins,
-    namespaces: [
-      ...owners.namespaces,
-      ...[...agents, ...retainedAgents].flatMap(agent => agent.namespaces),
-    ],
-  };
+  return { ownerPins, namespaces: owners.namespaces };
 });

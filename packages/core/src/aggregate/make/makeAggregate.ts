@@ -13,19 +13,20 @@ import '@zerospin/server-only';
 
 import type {
   IAggregateContracts,
-  IUnscheduledGrants,
+  IInvocationGrants,
 } from '../../contracts/types.ts';
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   executionContracts,
-  resolveDeclaredContracts,
+  trustedContracts,
   type IExplicitContracts,
   type IOrdinaryExecutionInventory,
-  type IScheduledContractPatch,
-  type IScheduledContracts,
-  type ITrustedContractPatch,
-  type ITrustedContracts,
 } from '../../declaration/executionContracts.ts';
+import {
+  OwnerEvaluatedCommandHookSchema,
+  type IOwnerEvaluatedCommandHook,
+  type IOwnerScheduleDeclarations,
+} from '../../declaration/ownerEvaluatedCommandHook.ts';
 import {
   patchRecord,
   type IExistingRemovals,
@@ -106,7 +107,8 @@ const AggregateReleasePropsSchema = Schema.Struct({
   ),
   endSupport: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   deprecatedContracts: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
-  scheduled: Schema.optionalKey(
+  onEvaluatedCommand: Schema.optionalKey(OwnerEvaluatedCommandHookSchema),
+  scheduledContracts: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
   version: VersionSchema,
@@ -145,6 +147,7 @@ export function makeAggregate<
   const ACTORS extends IAnyAggregateRelease['actors'] = {},
   const VERSION extends number = number,
   const CONTRACTS extends IAggregateContracts = {},
+  const HOOK_CONTRACTS extends IAggregateContracts = {},
   const EXTENSIONS extends Readonly<
     Record<string, IAggregateContractExtension>
   > = {},
@@ -162,9 +165,15 @@ export function makeAggregate<
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     api?: IReleaseApiDefinition<IVisibleModels<MODELS, SOURCES>, API>;
     contracts?: CONTRACTS & IExplicitContracts<NoInfer<CONTRACTS>>;
+    scheduledContracts?: HOOK_CONTRACTS;
+    onEvaluatedCommand?: IOwnerEvaluatedCommandHook<
+      'aggregate',
+      NoInfer<IVisibleModels<MODELS, SOURCES>>,
+      NoInfer<HOOK_CONTRACTS>
+    >;
     models?: MODELS & IAssertValidModels<NoInfer<MODELS>>;
     subscriptions?: SOURCES;
-    external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
+    external?: EXTERNAL & IInvocationGrants<NoInfer<EXTERNAL>>;
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
     };
@@ -181,7 +190,10 @@ export function makeAggregate<
       };
     };
   } & IRequireRecordingExtensions<
-    IOrdinaryExecutionInventory<NoInfer<CONTRACTS>, NoInfer<ACTORS>>,
+    IOrdinaryExecutionInventory<
+      NoInfer<CONTRACTS & HOOK_CONTRACTS>,
+      NoInfer<ACTORS>
+    >,
     NoInfer<EXTENSIONS>
   > &
     IOwnerReleaseLayerProps<
@@ -193,6 +205,7 @@ export function makeAggregate<
       | IOwnerOperationRequirements<
           NoInfer<EXTENSIONS>[keyof EXTENSIONS]['operations']
         >
+      | IOwnerContractRequirements<NoInfer<HOOK_CONTRACTS>>
       | IOwnerContractRequirements<NoInfer<EXTERNAL>>
       | IOwnerContractRequirements<NoInfer<CONTRACTS>>
       | IOwnerActorRequirements<NoInfer<ACTORS>>
@@ -202,16 +215,16 @@ export function makeAggregate<
   MODELS,
   ACTORS,
   VERSION,
-  ITrustedContracts<CONTRACTS>,
+  CONTRACTS,
   EXTERNAL,
   { readonly branchFrom?: never; readonly rebuildFrom?: never },
   API,
   LAYER,
   EXTENSIONS,
   SOURCES,
-  IScheduledContracts<CONTRACTS>,
-  IOrdinaryExecutionInventory<CONTRACTS, ACTORS>
->;
+  IOrdinaryExecutionInventory<CONTRACTS & HOOK_CONTRACTS, ACTORS>
+> &
+  IOwnerScheduleDeclarations<'aggregate', HOOK_CONTRACTS>;
 
 export function makeAggregate({
   definition,
@@ -221,11 +234,6 @@ export function makeAggregate({
 }): unknown {
   if ('branchFrom' in props || 'rebuildFrom' in props) {
     throw new Error('Use upgradeAggregate to name a predecessor');
-  }
-  if ('scheduled' in props) {
-    throw new Error(
-      'Register Agent-only contracts in contracts when using makeAggregate',
-    );
   }
   return constructAggregate(definition, props);
 }
@@ -242,7 +250,7 @@ export function upgradeAggregate<
     {},
   const EXTERNAL extends IPatch<IAggregateContracts> = {},
   const CONTRACTS extends IPatch<IAggregateContracts> = {},
-  const SCHEDULED extends IPatch<IAggregateContracts> = {},
+  const HOOK_CONTRACTS extends IAggregateContracts = {},
   const EXTENSIONS extends IPatch<IAnyAggregateRelease['extensions']> = {},
   const API extends IPatch<IReleaseApi> = {},
   FROM extends IAnyAggregateRelease = BRANCH | REBUILD,
@@ -258,10 +266,6 @@ export function upgradeAggregate<
   NEXT_CONTRACTS extends IAggregateContracts = IPatched<
     FROM['contracts'],
     CONTRACTS
-  >,
-  NEXT_SCHEDULED extends IAggregateContracts = IPatched<
-    FROM['scheduled'],
-    SCHEDULED
   >,
   NEXT_EXTENSIONS extends IAnyAggregateRelease['extensions'] = IPatched<
     FROM['extensions'],
@@ -285,13 +289,16 @@ export function upgradeAggregate<
       IExistingRemovals<FROM['actors'], ACTORS>;
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
-      IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
-    contracts?: CONTRACTS &
-      ITrustedContractPatch<NoInfer<CONTRACTS>> &
-      IExistingRemovals<FROM['contracts'], CONTRACTS>;
-    scheduled?: SCHEDULED &
-      IScheduledContractPatch<NoInfer<SCHEDULED>> &
-      IExistingRemovals<FROM['scheduled'], SCHEDULED>;
+      IInvocationGrants<IPatched<{}, EXTERNAL>>;
+    contracts?: CONTRACTS & IExistingRemovals<FROM['contracts'], CONTRACTS>;
+    scheduledContracts?: HOOK_CONTRACTS;
+    onEvaluatedCommand?: IOwnerEvaluatedCommandHook<
+      'aggregate',
+      NoInfer<
+        IVisibleModels<NEXT_MODELS, IPatched<FROM['subscriptions'], SOURCES>>
+      >,
+      NoInfer<HOOK_CONTRACTS>
+    >;
     extensions?: EXTENSIONS & IExistingRemovals<FROM['extensions'], EXTENSIONS>;
     api?: API &
       IExistingRemovals<FROM['api'], API> &
@@ -304,7 +311,7 @@ export function upgradeAggregate<
       : { models: never }) &
     IRequireRecordingExtensions<
       IOrdinaryExecutionInventory<
-        NoInfer<NEXT_CONTRACTS>,
+        NoInfer<NEXT_CONTRACTS & HOOK_CONTRACTS>,
         NoInfer<NEXT_ACTORS>,
         NoInfer<END_SUPPORT>[number],
         NoInfer<FROM>
@@ -324,9 +331,9 @@ export function upgradeAggregate<
       | IOwnerOperationRequirements<
           NoInfer<NEXT_EXTENSIONS>[keyof NEXT_EXTENSIONS]['operations']
         >
+      | IOwnerContractRequirements<NoInfer<HOOK_CONTRACTS>>
       | IOwnerContractRequirements<NoInfer<NEXT_EXTERNAL>>
       | IOwnerContractRequirements<NoInfer<NEXT_CONTRACTS>>
-      | IOwnerContractRequirements<NoInfer<NEXT_SCHEDULED>>
       | IOwnerActorRequirements<NoInfer<NEXT_ACTORS>>
     >,
 ): IAggregateRelease<
@@ -343,14 +350,14 @@ export function upgradeAggregate<
   LAYER,
   NEXT_EXTENSIONS,
   IPatched<FROM['subscriptions'], SOURCES>,
-  NEXT_SCHEDULED,
   IOrdinaryExecutionInventory<
-    NEXT_CONTRACTS,
+    NEXT_CONTRACTS & HOOK_CONTRACTS,
     NEXT_ACTORS,
     END_SUPPORT[number],
     FROM
   >
->;
+> &
+  IOwnerScheduleDeclarations<'aggregate', HOOK_CONTRACTS>;
 export function upgradeAggregate(
   props: IPredecessor<IAnyAggregateRelease> & { subscriptions?: unknown },
 ): unknown {
@@ -412,7 +419,8 @@ function constructAggregate(
     models = {},
     subscriptions: sources = {},
     contracts: declaredContracts = {},
-    scheduled: declaredScheduled,
+    scheduledContracts,
+    onEvaluatedCommand,
     external = {},
     extensions = {},
     endSupport = [],
@@ -427,15 +435,15 @@ function constructAggregate(
     source => source.actor.exposedModels,
   );
   const selected = subscriptionModels(modelsByPublisher);
-  const { contracts, scheduled } = resolveDeclaredContracts(
-    declaredContracts,
-    declaredScheduled,
-  );
+  const contracts = trustedContracts(declaredContracts);
+  if (scheduledContracts && !onEvaluatedCommand) {
+    throw new Error('Owner schedule grants require onEvaluatedCommand');
+  }
   const inventory = executionContracts({
     branchFrom,
     rebuildFrom,
     contracts,
-    scheduled,
+    ...(scheduledContracts ? { scheduledContracts } : {}),
     endSupport,
     deprecatedContracts,
     actors: declaredActors,
@@ -471,7 +479,10 @@ function constructAggregate(
     ...(rebuildFrom === undefined ? {} : { rebuildFrom }),
     models: Object.freeze(models),
     contracts,
-    scheduled,
+    ...(scheduledContracts
+      ? { scheduledContracts: Object.freeze({ ...scheduledContracts }) }
+      : {}),
+    ...(onEvaluatedCommand ? { onEvaluatedCommand } : {}),
     endSupport: Object.freeze([...endSupport]),
     deprecatedContracts: Object.freeze([...deprecatedContracts]),
     external: externalGrants,

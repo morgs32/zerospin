@@ -123,11 +123,7 @@ export function getReleaseDependencies(
       });
     }
   }
-  const fresh = getFreshOperationContractNames(
-    declared,
-    owner.contractVersions,
-    actors,
-  );
+  const fresh = getFreshOperationContractNames(declared, actors);
   for (const caller of fresh) {
     const contractVersion = declared.contracts[caller]!;
     const contract = owner.contractVersions[caller]![contractVersion]!;

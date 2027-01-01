@@ -43,6 +43,10 @@ type IAddressed<NAME, METHOD> = NAME extends (key: infer K) => unknown
   : never;
 
 export interface IAggregateOperations {
+  reconcileAggregateScheduleWake: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['reconcileScheduleWake']
+  >;
   awaitAggregateStartup: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['awaitStartup']
@@ -123,13 +127,9 @@ export interface IAggregateOperations {
     typeof aggregateVersionChainNameUtils.makeName,
     AggregateVersionChain['getEvaluatedCommandPage']
   >;
-  retireAggregateAgentSubscription: IAddressed<
-    typeof aggregateVersionChainNameUtils.makeName,
-    AggregateVersionChain['retireAgentSubscription']
-  >;
-  enrollAggregateAgent: IAddressed<
-    typeof aggregateVersionChainNameUtils.makeName,
-    AggregateVersionChain['enrollAgentFromImportedCheckpoint']
+  setAggregateActorSessionDemand: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['setSessionDemand']
   >;
   getAggregateActorInitializationStatus: IAddressed<
     typeof aggregateActorVersionRepoNameUtils.makeName,
@@ -171,6 +171,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionArchiveNameUtils.makeName,
     AggregateVersionArchive['getRepoTableRows']
   >;
+  wakeAggregateActorSchedules: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['wakeActorSchedules']
+  >;
   getAggregateActorVersionRepoTableRows: IAddressed<
     typeof aggregateActorVersionRepoNameUtils.makeName,
     AggregateActorVersionRepo['getRepoTableRows']
@@ -178,6 +182,10 @@ export interface IAggregateOperations {
 }
 
 export interface IServiceOperations {
+  reconcileServiceScheduleWake: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['reconcileScheduleWake']
+  >;
   awaitServiceStartup: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['awaitStartup']
@@ -258,21 +266,13 @@ export interface IServiceOperations {
     typeof serviceVersionChainNameUtils.makeName,
     ServiceVersionChain['getEvaluatedCommandPage']
   >;
-  retireServiceAgentSubscription: IAddressed<
-    typeof serviceVersionChainNameUtils.makeName,
-    ServiceVersionChain['retireAgentSubscription']
-  >;
-  enrollServiceAgent: IAddressed<
-    typeof serviceVersionChainNameUtils.makeName,
-    ServiceVersionChain['enrollAgentFromImportedCheckpoint']
+  setServiceActorSessionDemand: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['setSessionDemand']
   >;
   getServiceActorInitializationStatus: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,
     ServiceActorVersionRepo['getInitializationStatus']
-  >;
-  setServiceActorSessionPresence: IAddressed<
-    typeof serviceActorVersionRepoNameUtils.makeName,
-    ServiceActorVersionRepo['setSessionPresence']
   >;
   getServiceActorSnapshot: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,
@@ -309,6 +309,10 @@ export interface IServiceOperations {
   getServiceVersionArchiveTableRows: IAddressed<
     typeof serviceVersionArchiveNameUtils.makeName,
     ServiceVersionArchive['getRepoTableRows']
+  >;
+  wakeServiceActorSchedules: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['wakeActorSchedules']
   >;
   getServiceActorVersionRepoTableRows: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,

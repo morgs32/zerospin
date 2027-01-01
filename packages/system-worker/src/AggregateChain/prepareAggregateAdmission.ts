@@ -16,7 +16,7 @@ export const prepareAggregateAdmission = Effect.fn(
   'AggregateChain.prepareAggregateAdmission',
 )(function* (
   tx: ITx,
-  command: ICommandAdmissionInput<IAggregateCommand>,
+  command: ICommandAdmissionInput<IAggregateCommand> & { hook?: string },
   registered: ISystemSpec | undefined,
 ) {
   if (!registered) {

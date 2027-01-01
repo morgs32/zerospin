@@ -7,10 +7,11 @@ import type {
 import type { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type * as Effect from 'effect/Effect';
-import type { Connection, Server, WSMessage } from 'partyserver';
+import type { Server, WSMessage } from 'partyserver';
 
 import type { IActorRow } from '../actorVersionHistory/actorRows.js';
 import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { IActorInitializationStatus } from '../projection/makeActorEnrollment.js';
 import type { ISessionAdmission } from '../SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.js';
 
@@ -25,11 +26,7 @@ export type ILock = {
   modelNames: readonly string[];
   contractVersions: Readonly<Record<string, number>>;
 };
-type IBound = IAdmission & {
-  binding: string;
-  sessionDemand?: true;
-  setupDeadline?: number;
-};
+type IBound = IAdmission & { binding: string };
 export type ILive = IBound & {
   phase: 'live';
   nodeId: string;
@@ -104,18 +101,19 @@ export type ISocketOptions<K, C, P> = {
   getConnection: Server['getConnection'];
   getConnections: Server['getConnections'];
   alarms: Pick<IRepoAlarms<never>, 'commitWithRecovery' | 'start' | 'attach'>;
+  recovery: Pick<IRecoveryRegistry<never>, 'register'>;
   indexField: 'aggregateIndex' | 'serviceIndex';
   toRow: (command: C) => IActorRow;
   admit: (
     ticket: ISessionAdmission,
   ) => { admission: IAdmission; lock: ILock } | null;
-  sourceKey: (state: IAdmission) => K;
-  beforeStatus?: (
+  sourceKey: (versions: Pick<IAdmission, 'ownerVersion' | 'actorVersion'>) => K;
+  hasMembershipProjection: (key: K) => boolean;
+  setSessionDemand: (
     key: K,
-    state: IState,
-    socket: Connection<IState>,
+    connectionId: string,
+    wanted: boolean,
   ) => IOperation<void>;
-  onClose?: () => void;
   status: (key: K) => IOperation<IActorInitializationStatus>;
   authorize: (key: K, state: IAdmission) => IOperation<unknown>;
   register: (key: K, state: IReplaying) => IOperation<boolean>;

@@ -11,7 +11,6 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import { makeActorSocket } from '../actorSocket/makeActorSocket.js';
 import type { ILive, ILock, ISocketOptions } from '../actorSocket/types.js';
-import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
 import { getServiceActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
 import { matchesProjection } from '../projection/actorProjection.js';
 import {
@@ -26,7 +25,6 @@ import { sessionFailureCode } from '../sessionFailure.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import type { IServiceActorKey } from './serviceActorChainName.js';
-import { serviceSessionDemand } from './serviceSessionDemand.js';
 
 type IServiceSocketOptions = ISocketOptions<
   IServiceActorVersionKey,
@@ -51,17 +49,18 @@ const requireActiveActor = Effect.fn('ServiceActorChain.requireActiveActor')(
   },
 );
 
-export function serviceActorSocket<R>(
+export function serviceActorSocket(
   key: IServiceActorKey,
   options: Pick<
     IServiceSocketOptions,
-    'db' | 'history' | 'getConnection' | 'getConnections'
-  > & {
-    storage: Pick<DurableObjectStorage, 'kv' | 'transactionSync'>;
-    alarms: IRepoAlarms<R>;
-  },
+    | 'db'
+    | 'history'
+    | 'alarms'
+    | 'recovery'
+    | 'getConnection'
+    | 'getConnections'
+  >,
 ) {
-  const demand = serviceSessionDemand(options);
   return makeActorSocket<
     IServiceActorVersionKey,
     IServiceExposedPublication,
@@ -69,7 +68,6 @@ export function serviceActorSocket<R>(
   >({
     ...options,
     indexField: 'serviceIndex',
-    deliverOriginalHistory: false,
     toRow: toServiceActorRow,
     admit(ticket) {
       if (ticket.kind !== 'serviceActor') return null;
@@ -116,18 +114,18 @@ export function serviceActorSocket<R>(
       requireActiveActor(sourceKey).pipe(
         Effect.andThen(() => requireServiceAccess({ ...sourceKey, claims })),
       ),
-    beforeStatus: (sourceKey, state, socket) =>
+    hasMembershipProjection: sourceKey =>
+      readExecutingSystemSpec().services[sourceKey.serviceName]?.actorVersions[
+        sourceKey.actorName
+      ]?.[sourceKey.actorVersion]?.membership !== undefined,
+    setSessionDemand: (sourceKey, connectionId, wanted) =>
       Effect.gen(function* () {
-        const service =
-          readExecutingSystemSpec().services[sourceKey.serviceName];
-        const actor =
-          service?.actorVersions[sourceKey.actorName]?.[sourceKey.actorVersion];
-        if (!actor?.membership) return;
-        yield* requireActiveActor(sourceKey);
-        yield* requireServiceAccess({ ...sourceKey, claims: state.claims });
-        yield* demand.connect(socket, state, sourceKey);
+        if (wanted) yield* requireActiveActor(sourceKey);
+        const repo = yield* getServiceActorVersionRepo({ key: sourceKey });
+        yield* Effect.promise(() =>
+          repo.setSessionDemand(connectionId, wanted),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
       }),
-    onClose: demand.wake,
     status: Effect.fn('ServiceActorChain.status')(function* (
       sourceKey: IServiceActorVersionKey,
     ) {

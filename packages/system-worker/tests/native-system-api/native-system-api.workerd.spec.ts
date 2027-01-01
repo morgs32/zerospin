@@ -85,7 +85,6 @@ import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSo
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
-import { aggregateExpiryV1 as aggregateExpiry1 } from '../declarations/agents/aggregateExpiryV1.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
@@ -1635,11 +1634,9 @@ describeSystem?.('Native typed SystemApi', () => {
   });
 
   it('binds the scheduled Aggregate contract without granting System execution', async () => {
-    const schedule =
-      aggregateExpiry1.commandSchedules.expireScheduledReservation;
-    expect(schedule.contract).toBe(
-      agentAccount.scheduled.expireScheduledReservation,
-    );
+    expect(
+      agentAccount.scheduledContracts.expireScheduledReservation,
+    ).toBeDefined();
     expect(agentAccount.contracts).not.toHaveProperty(
       'expireScheduledReservation',
     );
@@ -2225,7 +2222,11 @@ describeSystem?.('Native typed SystemApi', () => {
     },
     { origin: 'direct', actorName: 'viewer', actorVersion: 1 },
     { origin: 'direct', claims: { identity: { userId: 'one' }, claims: {} } },
-    { origin: 'scheduled', agentName: 'expiry', agentVersion: 1, pushIndex: 1 },
+    {
+      origin: 'scheduled',
+      hook: 'owner',
+      schedule: { key: 'expiry', sourceIndex: 1 },
+    },
     { origin: 'continuation', sourceIndex: 1, operationIndex: 0 },
     {
       origin: 'direct',

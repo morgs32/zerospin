@@ -1,6 +1,7 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { IAggregateExternalOperation } from '@zerospin/core/contracts/aggregateExternalOperation';
 import { continuationRef } from '@zerospin/core/contracts/commandOperation';
+import { PreparedExternalOperationSchema } from '@zerospin/core/contracts/externalOperation';
 import type { IServiceExternalOperation } from '@zerospin/core/contracts/serviceExternalOperation';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -8,7 +9,6 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { PreparedExternalOperationSchema } from './externalOperation.js';
 import { resolveWorkContract } from './resolveWorkContract.js';
 
 type IExternalOperationInput = {

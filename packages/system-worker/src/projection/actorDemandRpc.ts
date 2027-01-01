@@ -28,39 +28,6 @@ const SessionDemandInput = Schema.Tuple([
   Schema.Boolean,
 ]);
 
-const SessionPresenceInput = Schema.Tuple([
-  Schema.Int.check(
-    Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-  ),
-  Schema.Boolean,
-]);
-
-/** The Service Actor Chain reports whether this release still has an authorized socket. */
-export const setActorSessionPresence = Effect.fn(
-  'ServiceActorVersionRepo.setSessionPresence',
-)(function* <E, R>(
-  props: IContext & {
-    input: unknown;
-    set(revision: number, wanted: boolean): Effect.Effect<void, E, R>;
-  },
-) {
-  const [revision, wanted] = yield* Schema.decodeUnknownEffect(
-    SessionPresenceInput,
-  )(props.input).pipe(
-    mapParseError({
-      code: 'actor-session-demand-invalid',
-      prefix: 'Invalid Service Actor Session demand',
-    }),
-  );
-  const actor = props.actor();
-  if (!actor?.membership || !actor.session) {
-    return yield* makeZerospinError('actor-capability-mismatch');
-  }
-  yield* validateActorIdentity({ actor, identity: props.identity });
-  yield* Effect.promise(props.activate);
-  yield* props.set(revision, wanted);
-});
-
 /** The owner release hands off a committed membership transition. */
 export const setActorMembershipDemand = Effect.fn(
   'ActorVersionRepo.setMembershipDemand',

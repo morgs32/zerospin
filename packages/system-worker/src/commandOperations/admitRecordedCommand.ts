@@ -1,5 +1,7 @@
 import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
+import { EvaluatedAggregateCommandSchema } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import { EvaluatedServiceCommandSchema } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   encodeError,
@@ -14,9 +16,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { AggregateChain } from '../AggregateChain/AggregateChain.js';
-import { EvaluatedAggregateCommandSchema } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { ServiceChain } from '../ServiceChain/ServiceChain.js';
-import { EvaluatedServiceCommandSchema } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import type { ICommandDelivery } from './makeCommandDeliveryQueue.js';
 import {

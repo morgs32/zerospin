@@ -45,6 +45,46 @@ export class TeamBrowserWorker extends SystemWorker {
         Date.UTC(2100, 0, 1);
       return Response.json(true);
     }
+    if (pathname === '/fixture/schedule') {
+      const api = getNativeSystemApi(getInstanceSystemId());
+      const outcome = await Effect.runPromise(
+        api.executeSystemAggregateCommand(teamV2, {
+          aggregateId,
+          contractName: 'addTeamMember',
+          payload: { userId: 'user_schedule_trigger' },
+        }),
+      );
+      if (outcome._tag === 'Failure') {
+        throw new Error('Team schedule trigger failed');
+      }
+      return Response.json(true);
+    }
+    if (pathname === '/fixture/scheduled-admission') {
+      const key = {
+        systemId: getInstanceSystemId(),
+        aggregateId,
+        aggregateName: 'team',
+      };
+      const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+      const { sourceIndex } = await request.json<{ sourceIndex: number }>();
+      const occurrence = await Effect.runPromise(
+        readRpcEnvelope(
+          await chain.readScheduledCommandAdmission({
+            key: 'browser-journal',
+            sourceIndex,
+          }),
+        ),
+      );
+      if (!occurrence) return Response.json(null);
+      const command = await Effect.runPromise(
+        readRpcEnvelope(
+          await chain.getAggregateCommand({
+            aggregateIndex: occurrence.ownerIndex,
+          }),
+        ),
+      );
+      return Response.json({ occurrence, command });
+    }
     if (pathname === '/fixture/history') {
       const key = {
         systemId: getInstanceSystemId(),

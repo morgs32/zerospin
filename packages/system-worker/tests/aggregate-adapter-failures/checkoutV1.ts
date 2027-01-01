@@ -8,7 +8,6 @@ import { makeFinishCheckout } from './finishCheckoutV1.ts';
 import { paymentLayer } from './paymentLayer.ts';
 import { paymentRequestV1 } from './paymentRequestV1.ts';
 import { payment } from './paymentV1.ts';
-import { makeReviewScheduledPayment } from './reviewScheduledPaymentV1.ts';
 import { makeSettleCheckoutExtension } from './settleCheckoutExtensionV1.ts';
 import { makeSettleCheckout } from './settleCheckoutV1.ts';
 
@@ -32,7 +31,6 @@ function makeCheckoutV1() {
     contracts: {
       finishCheckout: makeFinishCheckout(),
       settleCheckout,
-      reviewScheduledPayment: makeReviewScheduledPayment(),
     },
   });
 }

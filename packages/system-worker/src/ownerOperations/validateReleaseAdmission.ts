@@ -2,21 +2,23 @@ import {
   isAuthenticatedActorCommand,
   resolveActorAdmission,
 } from '@zerospin/core/actor/resolveActorAdmission';
+import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import {
   AggregateInitializationInputSchema,
   AggregateNodePushSchema,
   DirectAggregateCommandSchema,
   DirectServiceCommandSchema,
-  EncodedAgentAggregateCommandSchema,
-  EncodedAgentServiceCommandSchema,
   RecordedAggregateAdmissionSchema,
   RecordedServiceAdmissionSchema,
+  ScheduledAggregateAdmissionSchema,
+  ScheduledServiceAdmissionSchema,
   ServiceInitializationInputSchema,
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { isPrivateSubscriptionCommandName } from '@zerospin/core/models/selectionInput';
+import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { getDeclaredOwnerRelease } from '@zerospin/core/system/getReleaseDependencies';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
@@ -33,15 +35,12 @@ import * as Schema from 'effect/Schema';
 import { checkAdmission } from '../checkAdmission.js';
 import {
   findExecutableOwnerSpec,
-  getAcceptedAgentSpec,
+  getCurrentAcceptedSystemSpec,
 } from '../getSystemSpec/getSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
-import {
-  matchesAgentInvocation,
-  resolveAdmissionGrant,
-} from './admissionGrant.js';
+import { resolveAdmissionGrant } from './admissionGrant.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
@@ -50,9 +49,7 @@ export const AggregateAdmissionInputSchema = Schema.Union([
   ...DirectAggregateCommandSchema.members,
   AggregateInitializationInputSchema,
   RecordedAggregateAdmissionSchema,
-  EncodedAgentAggregateCommandSchema.mapFields(
-    ({ id: _id, ...fields }) => fields,
-  ),
+  ScheduledAggregateAdmissionSchema,
   Schema.Struct({
     ...AggregateNodePushSchema.fields,
     origin: Schema.Literal('session'),
@@ -62,14 +59,33 @@ export const ServiceAdmissionInputSchema = Schema.Union([
   ...DirectServiceCommandSchema.members,
   ServiceInitializationInputSchema,
   RecordedServiceAdmissionSchema,
-  EncodedAgentServiceCommandSchema.mapFields(
-    ({ id: _id, ...fields }) => fields,
-  ),
+  ScheduledServiceAdmissionSchema,
   Schema.Struct({
     ...ServiceNodePushSchema.fields,
     origin: Schema.Literal('session'),
   }),
 ]);
+
+const validateScheduledAdmission = Effect.fn('validateScheduledAdmission')(
+  function* (
+    command:
+      | typeof ScheduledAggregateAdmissionSchema.Type
+      | typeof ScheduledServiceAdmissionSchema.Type,
+    release: IAnyAggregateRelease | IAnyServiceRelease | undefined,
+  ) {
+    const grant =
+      command.hook === 'owner'
+        ? release
+        : release?.actors[command.hook.slice('actor:'.length)];
+    if (
+      !grant?.onEvaluatedCommand ||
+      grant.scheduledContracts?.[command.commandName]?.version !==
+        command.contractVersion
+    ) {
+      return yield* makeZerospinError('command-admission-grant-invalid');
+    }
+  },
+);
 
 export const validateNativeAggregateAdmission = Effect.fn(
   'validateNativeAggregateAdmission',
@@ -111,6 +127,9 @@ export const validateNativeAggregateAdmission = Effect.fn(
     });
     return;
   }
+  if (command.origin === 'scheduled' && 'schedule' in command) {
+    yield* validateScheduledAdmission(command, release);
+  }
   const contract = release && executionContracts(release)[command.commandName];
   if (contract?.continues !== undefined) {
     return yield* makeZerospinError('command-admission-grant-invalid');
@@ -123,9 +142,6 @@ export const validateNativeAggregateAdmission = Effect.fn(
     return yield* makeZerospinError('aggregate-chain-command-invalid');
   }
   if (release && isPrivateSubscriptionCommandName(command.commandName)) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
-  if (!matchesAgentInvocation(command, contract.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   if (
@@ -171,11 +187,11 @@ export const validateNativeServiceAdmission = Effect.fn(
     });
     return;
   }
+  if (command.origin === 'scheduled' && 'schedule' in command) {
+    yield* validateScheduledAdmission(command, release);
+  }
   const contract = release && executionContracts(release)[command.commandName];
   if (contract?.continues !== undefined) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
-  if (!matchesAgentInvocation(command, contract?.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   // Selection commands can only originate from a verified subscription.
@@ -227,13 +243,8 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
       ),
     );
     let registered: ISystemSpec;
-    if (command.origin === 'scheduled') {
-      // The Chain rechecks this Agent's active producer inside the append transaction.
-      registered = yield* getAcceptedAgentSpec({
-        ...release,
-        agentName: command.agentName,
-        agentVersion: command.agentVersion,
-      });
+    if (command.origin === 'scheduled' && 'schedule' in command) {
+      registered = yield* getCurrentAcceptedSystemSpec();
     } else if (hostedApplication) {
       registered = yield* executable;
     } else {

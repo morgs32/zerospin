@@ -14,7 +14,6 @@ import { accountV2 } from './accountV2.ts';
 import { pinnedRebuildRelease } from './checkoutRebuildV2.ts';
 import { pinnedOlderRelease, stableOlderRelease } from './checkoutV1.ts';
 import { pinnedNewerRelease } from './checkoutV2.ts';
-import { paymentReviewer } from './paymentReviewerV1.ts';
 
 export const system = makeSystem({
   name: 'service-publication',
@@ -52,7 +51,6 @@ export function pinnedStableConfig() {
       aggregates: {
         checkout: {
           releases: { 1: stableOlderRelease, 2: pinnedNewerRelease },
-          agents: { 'payment-reviewer': paymentReviewer },
         },
       },
       services: { reservations },

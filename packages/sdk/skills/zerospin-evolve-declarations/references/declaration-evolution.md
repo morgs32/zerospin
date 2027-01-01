@@ -22,7 +22,7 @@ pre-release label is not that authorization.
 
 Each contract release owns complete singular portable facts: payload,
 failures, result, read models, operations and external response codecs and declared read dependencies.
-Aggregate, Service and Agent Release factories retain native declarations.
+Aggregate and Service release factories retain native declarations.
 `makeSystemSpec` compiles their detached portable metadata after System validation
 and contract-lineage finalization. Session locks carry owner and Actor versions, selected declarations, identity shape and protected field bindings.
 
@@ -32,10 +32,10 @@ later is refused, while reuse of the completed graph is valid. `makeSystemSpec`
 automatically compiles all reachable own version specs, including historical
 sources, intermediate codecs and descendants omitted from current release
 bindings. In the portable SystemSpec, each owner stores full definitions once in
-`modelVersions`, `contractVersions`, `actorVersions` and `agentVersions`. Release
+`modelVersions`, `contractVersions` and `actorVersions`. Release
 maps bind models, Contracts and Actors by name and exact version. Contract
 read projections carry model identity and selected field shapes without binding
-the source model version. Agent schedules bind an exact model version. Mutation
+the source model version. Each scheduling hook grants exact contract versions. Mutation
 operation metadata uses `{ modelName, version }`. Actor exposed-model projections stay inline because
 limited views may differ under the same canonical model identity. The compiler
 collects all reachable canonical models and rejects conflicting version facts;
@@ -47,7 +47,7 @@ release, each declared Aggregate predecessor and each Service's `canonical`
 selection.
 
 SystemRepo accepts or rejects that whole snapshot in one synchronous transaction,
-comparing immutable owner-local model, Contract, Actor, Agent and release facts
+comparing immutable owner-local model, Contract, Actor and release facts
 against all retained snapshots. Omitted versions
 remain protected by earlier snapshots. Startup and session-ticket issuance check
 acceptance of the actual executing compiled hash; replay adds no comparison RPC.
@@ -222,7 +222,7 @@ changing `system.ts`. The agent may then make the approved changes.
 4. **Present retirement evidence separately from adoption or promotion.**
    Present the proposed before-and-after omission for approval. Keep each
    Aggregate predecessor registered while a listed release names it. Establish
-   which instances, admitted commands, Actors, Agents, pending deliveries,
+   which instances, admitted commands, Actors, pending schedules and deliveries,
    external operations and live consumers still require the release. Preserve historical contract
    versions in a registered release's reachable runtime lineage and any exact
    owner-release references that remain in use. Removing an original owner
@@ -254,26 +254,11 @@ and retained-history behavior separately; typechecking alone proves neither.
 
 See the Handbook on [versioning and deployment](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/versioning-and-deployment.md).
 
-## Independent Agent declarations
+## Scheduled command declarations
 
-An Agent release binds one exact owner name and version. Each entry in
-`commandSchedules` names the Agent-only owner contract, its versioned model,
-the fields visible to `dueAt({ row })` and the deadline function.
-Assign the release directly to `aggregates[aggregateName].agents[agentName]`
-or `services[serviceName].agents[agentName]`. Replace the entry with a higher
-Agent version or remove it to retire the Agent. The owner can keep its existing
-release if it supports every granted contract. Registering a contract alone grants
-no System permission.
-
-Portable `agentVersions` remains scoped to the owner name. Each Agent spec
-retains its exact `ownerReleaseVersion` and `commandSchedules`. Each schedule
-binds the contract version, model name and version, and projected fields. SystemSpec acceptance checks immutable retained
-version facts independently of the active Agent selection.
-
-A replacement installs a fresh projected snapshot, processing position and
-deadlines together. The new installation uses a fresh producer sequence. Removal
-and replacement discard local pending work. An in-flight push can reach the
-Chain before activation changes. Previously admitted commands still execute.
-Keep obligations that must survive replacement in the owner's models.
-See [Agent initialization and retirement](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/checkpointed-agent-initialization.md).
-Any storage reset requires separate approval.
+Declare exact contract grants on each release hook and choose the owner’s
+`scheduleDispatcher`. A Branch inherits eligible pending rows through its
+resource checkpoint and requires matching grants for those rows. A Rebuild
+evaluates the new hook against ordered history. After handoff, the successor
+offers its pending occurrences. The Chain retains an admitted occurrence and
+its immutable command across retries and release changes.

@@ -5,7 +5,10 @@ import * as Effect from 'effect/Effect';
 
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import type { IResourceBranchCursor } from '../../resourceBranch/resourceBranch.js';
+import type {
+  IBranchScheduleRead,
+  IResourceBranchCursor,
+} from '../../resourceBranch/resourceBranch.js';
 import { readAggregateEnrollment } from '../readAggregateEnrollment.js';
 
 export const readAggregateBranchPage = Effect.fn(
@@ -16,6 +19,7 @@ export const readAggregateBranchPage = Effect.fn(
   aggregateVersion: number;
   recoveryRegistry: IRecoveryRegistry;
   cursor: IResourceBranchCursor | null;
+  schedule: IBranchScheduleRead | undefined;
 }) {
   const branch = yield* readAggregateEnrollment(
     props.db,
@@ -35,7 +39,7 @@ export const readAggregateBranchPage = Effect.fn(
     key: { ...props.key, aggregateVersion: branchFrom },
   });
   const readPage = Effect.promise(() =>
-    predecessor.readPage(props.cursor, pendingBranchFloor),
+    predecessor.readPage(props.cursor, pendingBranchFloor, props.schedule),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   return yield* readPage.pipe(
     Effect.catch(error => {

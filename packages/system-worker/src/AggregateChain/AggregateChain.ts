@@ -1,11 +1,13 @@
 import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import {
-  AgentAggregateSubmissionSchema,
   AggregateInitializationInputSchema,
+  CommandScheduleSchema,
   DirectAggregateCommandSchema,
   RecordedAggregateInputSchema,
+  ScheduledAggregateAdmissionSchema,
   type AggregateNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { PREPARE_AGGREGATE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -22,23 +24,17 @@ import { asc, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
 import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
-import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
-import {
-  AgentNodeVersionSchema,
-  type IAgentNodeVersion,
-} from '../agentNodeProducer/AgentNodeVersionSchema.js';
-import { transitionAgentNodeProducerTx } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
 import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import type { IAggregateReplayAdapterRequest } from '../aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.js';
 import {
   dispatchAggregateReplayAdapter,
   type ICallAggregateReplaySourceAdapter,
 } from '../aggregateReplayAdapter/dispatchAggregateReplayAdapter.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import type {
@@ -61,6 +57,7 @@ import {
   ServiceSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
 import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
+import { readScheduledCommandAdmission } from '../commandSchedule/scheduledCommandAdmissions.js';
 import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import {
@@ -82,10 +79,10 @@ import {
   validateReleaseAdmission,
   type AggregateAdmissionInputSchema,
 } from '../ownerOperations/validateReleaseAdmission.js';
-import { readPublishedPush } from '../readPublishedPush.js';
 import { AggregateVersionChains } from '../repoServices/AggregateVersionChains.js';
 import { resourcePageRequest } from '../resourceBranch/readResourceChangePage.js';
 import type {
+  IBranchScheduleRead,
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
@@ -94,6 +91,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
+import { commitScheduledAdmission } from '../SystemRepo/commitScheduledAdmission/commitScheduledAdmission.js';
 import {
   makeChainReleaseWork,
   type IChainWorkStep,
@@ -105,10 +103,6 @@ import {
 } from '../workerConfiguration/workerConfiguration.js';
 
 import { acknowledgeAggregateBranch } from './acknowledgeAggregateBranch/acknowledgeAggregateBranch.js';
-import {
-  admitAggregateAgentCommandTx,
-  matchesAggregateAgentProducer,
-} from './admitAggregateAgentCommandTx.js';
 import {
   admitCommandContinuation,
   readPendingCommandDelivery,
@@ -122,6 +116,7 @@ import {
 import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggregateNode.js';
 import { validateAggregateSubmission } from './admitFromAggregateNode/validateAggregateSubmission.js';
 import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.js';
+import { admitScheduledAggregateCommandTx } from './admitScheduledAggregateCommandTx.js';
 import {
   admitServiceSelectionBatch,
   requireServiceSelection,
@@ -134,7 +129,6 @@ import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggrega
 import { executeCommand } from './executeCommand/executeCommand.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectCommand } from './executeDirectCommand/executeDirectCommand.js';
-import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 import { readAggregateBranchPage } from './readAggregateBranchPage/readAggregateBranchPage.js';
@@ -162,6 +156,7 @@ export class AggregateChain
   implements IFanoutRepo<'replayCommandsFanout', IAggregateVersionRepo>
 {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+  readonly #scheduledAdmission = Semaphore.makeUnsafe(1);
   readonly #releaseWork = makeChainReleaseWork({
     repoType: 'AggregateChain',
     repoName: this.name,
@@ -233,11 +228,6 @@ export class AggregateChain
       this.#initializeBranches,
       () => !!pendingAggregateBranches(this.db).get(),
     );
-    this.recoveryRegistry.register(
-      'initializeAgentRepos',
-      this.#initializeAgentRepos,
-      () => !this.#scheduledAgentsInitialized,
-    );
   }
 
   /** Finish every durable import, including pins owned by a release removed from ordinary fanout. */
@@ -291,13 +281,6 @@ export class AggregateChain
       }
       return deserialize(await response.text());
     };
-
-  #scheduledAgentsInitialized = false;
-
-  readonly #initializeAgentRepos = Effect.gen({ self: this }, function* () {
-    yield* initializeAgentRepos({ key: this.key, db: this.db });
-    this.#scheduledAgentsInitialized = true;
-  });
 
   readonly #listedReleases: { aggregateVersion: number }[] = [];
 
@@ -686,25 +669,29 @@ export class AggregateChain
   async readAggregateBranchPage(props: {
     aggregateVersion: number;
     cursor: IResourceBranchCursor | null;
+    schedule?: IBranchScheduleRead;
   }): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        const { aggregateVersion, cursor } = yield* Schema.decodeUnknownEffect(
-          Schema.Struct({
-            aggregateVersion: VersionSchema,
-            cursor: resourcePageRequest.fields.cursor,
-          }),
-        )(props).pipe(
-          mapParseError({
-            code: 'aggregate-branch-cursor-invalid',
-            prefix: 'Invalid Aggregate branch page request',
-          }),
-        );
+        const { aggregateVersion, cursor, schedule } =
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              aggregateVersion: VersionSchema,
+              cursor: resourcePageRequest.fields.cursor,
+              schedule: resourcePageRequest.fields.schedule,
+            }),
+          )(props).pipe(
+            mapParseError({
+              code: 'aggregate-branch-cursor-invalid',
+              prefix: 'Invalid Aggregate branch page request',
+            }),
+          );
         yield* Effect.promise(this.activate);
         return yield* readAggregateBranchPage({
           recoveryRegistry: this.recoveryRegistry,
           aggregateVersion,
           cursor,
+          schedule,
           db: this.db,
           key: this.key,
         });
@@ -1309,154 +1296,6 @@ export class AggregateChain
     );
   }
 
-  async activateAgentVersion(props: IAgentNodeVersion) {
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
-        onExcessProperty: 'error',
-      }).pipe(
-        mapParseError({
-          code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent producer version',
-        }),
-        Effect.tap(Effect.promise(this.activate)),
-        Effect.flatMap(({ agentName, agentVersion }) =>
-          transitionAgentNodeProducerTx(
-            this.db,
-            { agentName, agentVersion },
-            'activate',
-          ),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  async retireAgentVersion(props: IAgentNodeVersion) {
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
-        onExcessProperty: 'error',
-      }).pipe(
-        mapParseError({
-          code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent producer version',
-        }),
-        Effect.tap(Effect.promise(this.activate)),
-        Effect.flatMap(({ agentName, agentVersion }) =>
-          transitionAgentNodeProducerTx(
-            this.db,
-            { agentName, agentVersion },
-            'retire',
-          ),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  async admitFromAggregateAgentNode(props: {
-    source: {
-      systemId: string;
-      aggregateName: string;
-      aggregateId: string;
-      agentName: string;
-    };
-    pushIndex: number;
-    command: typeof AgentAggregateSubmissionSchema.Type;
-  }) {
-    return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        const decoded = yield* Schema.decodeUnknownEffect(
-          Schema.Struct({
-            source: Schema.Struct({
-              systemId: Schema.NonEmptyString,
-              aggregateName: Schema.NonEmptyString,
-              aggregateId: Schema.NonEmptyString,
-              agentName: Schema.NonEmptyString,
-            }),
-            pushIndex: VersionSchema,
-            command: AgentAggregateSubmissionSchema,
-          }),
-        )(props, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'aggregate-producer-binding-invalid',
-            prefix: 'Invalid Aggregate Agent push',
-          }),
-        );
-        const { source, command } = decoded;
-        if (!matchesAggregateAgentProducer(this.key, source, command)) {
-          return yield* makeZerospinError('aggregate-producer-binding-invalid');
-        }
-        yield* Effect.promise(this.activate);
-        const readPosition = () =>
-          readActiveProducerPosition(
-            this.db,
-            source.agentName,
-            command.agentVersion,
-          );
-        const lastPushIndex = yield* readPosition();
-        if (decoded.pushIndex > lastPushIndex + 1) {
-          return yield* makeZerospinError(
-            'aggregate-agent-producer-index-invalid',
-          );
-        }
-        const registered =
-          decoded.pushIndex > lastPushIndex
-            ? yield* this.#validateFreshCommand({
-                ...command,
-                origin: 'scheduled',
-                pushIndex: decoded.pushIndex,
-              }).pipe(
-                Effect.catch(error =>
-                  readPosition().pipe(
-                    Effect.flatMap(position =>
-                      decoded.pushIndex <= position
-                        ? Effect.succeed(undefined)
-                        : Effect.fail(error),
-                    ),
-                  ),
-                ),
-              )
-            : undefined;
-        const submission = { ...decoded, key: this.key };
-        const result = yield* admitAggregateAgentCommandTx(
-          this.db,
-          submission,
-          registered,
-        ).pipe(
-          this.repoAlarms.commitWithRecovery,
-          Effect.catchTag('ReadPublishedAgentPush', () =>
-            Effect.succeed(undefined),
-          ),
-        );
-        if (result) return result;
-        // Compaction raced admission. Recheck the active installation under
-        // the transaction after retrieving the immutable published input.
-        const published = yield* readPublishedPush({
-          pushIndex: submission.pushIndex,
-          compactedThroughIndex:
-            this.db.select().from(this.schema.commandProgress).get()
-              ?.compactedThroughIndex ?? 0,
-          readPage: page => this.#readReplayPage(page),
-          matches: row =>
-            row.origin === 'scheduled' &&
-            row.agentName === command.agentName &&
-            row.agentVersion === command.agentVersion &&
-            row.pushIndex === submission.pushIndex,
-        });
-        return yield* admitAggregateAgentCommandTx(
-          this.db,
-          { ...submission, published },
-          registered,
-        ).pipe(
-          this.repoAlarms.commitWithRecovery,
-          Effect.catchTag('ReadPublishedAgentPush', () =>
-            Effect.fail(makeZerospinError('node-admission-checkpoint-invalid')),
-          ),
-        );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
   /** Arm recovery before appending the direct command. */
   async admitDirectCommand(props: {
     command: typeof DirectAggregateCommandSchema.Type;
@@ -1464,6 +1303,73 @@ export class AggregateChain
     return runWorkerPromise(
       this.#admitDirectCommand(props.command).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  async readScheduledCommandAdmission(
+    input: typeof CommandScheduleSchema.Type,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const occurrence = yield* Schema.decodeUnknownEffect(
+          CommandScheduleSchema,
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'system-command-input-invalid',
+            prefix: 'Invalid scheduled command occurrence',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return readScheduledCommandAdmission(this.db, occurrence) ?? null;
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async admitScheduledAggregateCommand(
+    input: typeof ScheduledAggregateAdmissionSchema.Type,
+  ): Promise<
+    IRpcEnvelope<
+      { id: `cmd_${string}`; aggregateIndex: number },
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const command = yield* Schema.decodeUnknownEffect(
+          ScheduledAggregateAdmissionSchema,
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'system-command-input-invalid',
+            prefix: 'Invalid scheduled command',
+          }),
+        );
+        if (!this.#isThisAggregate(command)) {
+          return yield* makeZerospinError('aggregate-command-scope-mismatch');
+        }
+        yield* Effect.promise(this.activate);
+        const admitted = readScheduledCommandAdmission(
+          this.db,
+          command.schedule,
+        );
+        if (admitted) {
+          return { id: admitted.id, aggregateIndex: admitted.ownerIndex };
+        }
+
+        yield* this.#validateFreshCommand(command);
+        // Arm Chain recovery before the catalog fences the synchronous append.
+        return yield* commitScheduledAdmission(
+          {
+            aggregateName: command.aggregateName,
+            aggregateVersion: command.aggregateVersion,
+          },
+          registered =>
+            admitScheduledAggregateCommandTx(this.db, command, registered),
+        ).pipe(this.repoAlarms.commitWithRecovery);
+      }).pipe(
+        Effect.scoped,
+        this.#scheduledAdmission.withPermits(1),
+        makeWorkerRpcEnvelope,
       ),
     );
   }

@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { guardAccess } from '../actor/ActorAccessSchema.ts';
+import { actorOwnerModels } from '../actor/actorOwnerModels.ts';
 import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IDb } from '../drizzle/types.ts';
@@ -65,7 +66,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
           guard?.({
             db: makeContractReadDb({
               db,
-              models: actor.db.models,
+              models: actorOwnerModels(actor),
               serviceModels,
             }),
             aggregateId,

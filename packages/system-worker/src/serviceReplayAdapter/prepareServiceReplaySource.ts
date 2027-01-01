@@ -74,7 +74,7 @@ export function prepareServiceReplaySource(
       'actorName' in command
         ? yield* validateServiceReplayActor(release, command)
         : undefined;
-    // The stable ServiceChain already validated the Agent grant at admission.
+    // The stable ServiceChain already validated the admission grant at admission.
     const contract =
       actorReplay?.contract ??
       (usesReleaseGrant(command)

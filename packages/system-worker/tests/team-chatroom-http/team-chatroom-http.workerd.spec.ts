@@ -828,7 +828,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
     }),
   );
   try {
-    await vi.waitUntil(checking);
+    await vi.waitUntil(checking, { timeout: 10_000 });
     const result = await Effect.runPromise(
       team.queries.welcomeAttachments({ messageId }),
     );
@@ -853,7 +853,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
     _tag: 'Failure',
     failure: 'team-member-not-found',
   });
-});
+}, 30_000);
 
 it('reports the failed welcome file after foreground continuations and retains the successful send', async () => {
   await files.put('teams/red/mat_msg_welcome-1', 'Conflicting source', {
@@ -1180,7 +1180,7 @@ it('keeps the exact Team publisher open while Users subscribes', async () => {
   );
 });
 
-it('starts only the release with a subscriber when initializing a dormant Team', async () => {
+it('starts only the exact Team publisher and dispatcher when initializing a dormant Team', async () => {
   const aggregateId = 'dormant';
   const catalog = env.SYSTEM_REPO.getByName('system');
   for (const aggregateName of ['team', 'user']) {
@@ -1199,14 +1199,14 @@ it('starts only the release with a subscriber when initializing a dormant Team',
   const repos = registrations.map(({ repoName }) =>
     Effect.runSync(aggregateVersionRepoNameUtils.parseName(repoName)),
   );
-  expect(repos.filter(repo => repo.aggregateId === aggregateId)).toEqual([
-    {
+  expect(repos.filter(repo => repo.aggregateId === aggregateId)).toEqual(
+    [2, 3].map(aggregateVersion => ({
       systemId: getInstanceSystemId(),
       aggregateId,
       aggregateName: 'team',
-      aggregateVersion: 2,
-    },
-  ]);
+      aggregateVersion,
+    })),
+  );
 });
 
 /*

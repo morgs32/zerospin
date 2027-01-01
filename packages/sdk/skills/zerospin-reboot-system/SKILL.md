@@ -33,8 +33,8 @@ and load `pnpm exec intent load @zerospin/sdk#zerospin-parallel-models`.
    storage. `zerospin dev --clean` removes the selected local backend state.
    Browser and external storage have separate lifecycles.
 3. Compose the intended initial Aggregate and Service releases with their
-   models, contracts, Actors, Agents, external implementations and seed behavior.
-   Align browser sessions, System API callers, AgentRepos and command
+   models, contracts, Actors, scheduling hooks, external implementations and seed behavior.
+   Align browser sessions, System API callers, scheduling hooks and command
    destinations with the new System identity and exact release bindings. Use
    command execution or replay for model changes after seed.
 4. Follow the [System registry rule](../zerospin-parallel-models/SKILL.md#system-registry-changes).
@@ -42,6 +42,6 @@ and load `pnpm exec intent load @zerospin/sdk#zerospin-parallel-models`.
    the user's approval. An agent may then make the approved changes. An
    independent new System has its own initial registry.
 5. Verify startup, seed, session admission and representative reads and writes
-   against the fresh System. Exercise any in-scope Agents and external effects;
+   against the fresh System. Exercise any in-scope scheduled commands and external effects;
    report which environments, persistent stores and consumer paths were actually
    checked. Report compatibility with prior history only when it was verified.

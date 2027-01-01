@@ -1,3 +1,4 @@
+import { commandScheduleDbConfig } from '@zerospin/core/commandSchedule/commandScheduleTables';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeEncodedRowFromResource } from '@zerospin/core/Node/resourceEnvelope';
@@ -13,7 +14,8 @@ import {
   type IResourceBranchPage,
 } from './resourceBranch.js';
 
-const { branchImport, resourceChangeIndex } = resourceBranchDbConfig.schema;
+const { branchImport, resourceChangeIndex, stagedBranchSchedules } =
+  resourceBranchDbConfig.schema;
 
 export function readBranchImport(db: IDb): {
   acknowledged: boolean;
@@ -75,6 +77,12 @@ export function importBranchPage(
     const checkpoint = page.checkpoint;
     if (checkpoint !== null) {
       installStagedResources(tx, models, checkpoint, indexColumn);
+      if (page.hasPendingSchedules) {
+        tx.insert(commandScheduleDbConfig.schema.commandSchedules)
+          .select(tx.select().from(stagedBranchSchedules))
+          .run();
+        tx.delete(stagedBranchSchedules).run();
+      }
       tx.update(resourceChangeIndex)
         .set({ pendingResource: null })
         .where(isNotNull(resourceChangeIndex.pendingResource))

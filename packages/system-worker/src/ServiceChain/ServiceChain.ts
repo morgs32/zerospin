@@ -1,11 +1,13 @@
 import {
   ActorFactsSchema,
-  AgentServiceSubmissionSchema,
+  CommandScheduleSchema,
   DirectServiceCommandSchema,
+  ScheduledServiceAdmissionSchema,
   ServiceInitializationInputSchema,
   ServiceNodePushSchema,
   type RecordedServiceInputSchema,
 } from '@zerospin/core/contracts/CommandSchema';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -23,16 +25,11 @@ import { asc, eq, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
 import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
-import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
-import {
-  AgentNodeVersionSchema,
-  type IAgentNodeVersion,
-} from '../agentNodeProducer/AgentNodeVersionSchema.js';
-import { transitionAgentNodeProducerTx } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
 import { admitRecordedCommandFromServiceChain } from '../commandOperations/admitRecordedCommand.js';
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import {
@@ -47,6 +44,7 @@ import {
   AggregateSelectionBatchSchema,
 } from '../commandOperations/selectionDelivery.js';
 import { restoreSettlementRow } from '../commandOperations/settlementStorage.js';
+import { readScheduledCommandAdmission } from '../commandSchedule/scheduledCommandAdmissions.js';
 import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
@@ -71,10 +69,10 @@ import {
   validateReleaseAdmission,
   type ServiceAdmissionInputSchema,
 } from '../ownerOperations/validateReleaseAdmission.js';
-import { readPublishedPush } from '../readPublishedPush.js';
 import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
 import { resourcePageRequest } from '../resourceBranch/readResourceChangePage.js';
 import type {
+  IBranchScheduleRead,
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
@@ -87,7 +85,6 @@ import {
   prepareServiceReplayInput,
   type IServiceReplayRequest,
 } from '../serviceReplayAdapter/prepareServiceReplayInput.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { requireServiceAccess } from '../ServiceVersionRepo/requireServiceAccess.js';
 import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
@@ -96,6 +93,7 @@ import type {
   IServiceOriginalCommandSubscriber,
   IServiceVersionRepo,
 } from '../ServiceVersionRepo/types.js';
+import { commitScheduledAdmission } from '../SystemRepo/commitScheduledAdmission/commitScheduledAdmission.js';
 import {
   makeChainReleaseWork,
   type IChainWorkStep,
@@ -123,10 +121,7 @@ import {
 } from './admitExternalContinuation.js';
 import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import { admitRecordedServiceCommand } from './admitRecordedServiceCommand.js';
-import {
-  admitServiceAgentCommandTx,
-  matchesServiceAgentProducer,
-} from './admitServiceAgentCommandTx.js';
+import { admitScheduledServiceCommandTx } from './admitScheduledServiceCommandTx.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import {
   enrollServiceReleases,
@@ -175,13 +170,20 @@ export class ServiceChain
   async readServiceBranchPage(props: {
     serviceVersion: number;
     cursor: IResourceBranchCursor | null;
+    schedule?: IBranchScheduleRead;
   }): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(VersionSchema)(props.serviceVersion)) {
           return yield* makeZerospinError('service-input-cursor-invalid');
         }
-        if (!Schema.is(resourcePageRequest.fields.cursor)(props.cursor)) {
+        if (
+          !Schema.is(resourcePageRequest)({
+            cursor: props.cursor,
+            index: undefined,
+            ...(props.schedule ? { schedule: props.schedule } : {}),
+          })
+        ) {
           return yield* makeZerospinError('service-branch-cursor-invalid');
         }
         yield* Effect.promise(this.activate);
@@ -213,7 +215,7 @@ export class ServiceChain
           key: { ...this.key, serviceVersion: predecessor },
         });
         const readPage = Effect.promise(() =>
-          repo.readPage(props.cursor, readFloor),
+          repo.readPage(props.cursor, readFloor, props.schedule),
         ).pipe(Effect.flatMap(readRpcEnvelope));
         return yield* readPage.pipe(
           Effect.catch(error => {
@@ -253,6 +255,7 @@ export class ServiceChain
 
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
+  readonly #scheduledAdmission = Semaphore.makeUnsafe(1);
   readonly #releaseWork = makeChainReleaseWork({
     repoType: 'ServiceChain',
     repoName: this.name,
@@ -1058,149 +1061,6 @@ export class ServiceChain
     );
   }
 
-  async activateAgentVersion(props: IAgentNodeVersion) {
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
-        onExcessProperty: 'error',
-      }).pipe(
-        mapParseError({
-          code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent producer version',
-        }),
-        Effect.tap(Effect.promise(this.activate)),
-        Effect.flatMap(({ agentName, agentVersion }) =>
-          transitionAgentNodeProducerTx(
-            this.db,
-            { agentName, agentVersion },
-            'activate',
-          ),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  async retireAgentVersion(props: IAgentNodeVersion) {
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
-        onExcessProperty: 'error',
-      }).pipe(
-        mapParseError({
-          code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent producer version',
-        }),
-        Effect.tap(Effect.promise(this.activate)),
-        Effect.flatMap(({ agentName, agentVersion }) =>
-          transitionAgentNodeProducerTx(
-            this.db,
-            { agentName, agentVersion },
-            'retire',
-          ),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  async admitFromServiceAgentNode(
-    input: Omit<
-      Parameters<typeof admitServiceAgentCommandTx>[1],
-      'key' | 'published'
-    >,
-  ) {
-    return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        const props = yield* Schema.decodeUnknownEffect(
-          Schema.Struct({
-            source: Schema.Struct({
-              systemId: Schema.NonEmptyString,
-              serviceName: Schema.NonEmptyString,
-              agentName: Schema.NonEmptyString,
-            }),
-            pushIndex: VersionSchema,
-            command: AgentServiceSubmissionSchema,
-          }),
-        )(input, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'service-command-producer-invalid',
-            prefix: 'Invalid Service Agent push',
-          }),
-        );
-        const { source, command } = props;
-        if (!matchesServiceAgentProducer(this.key, source, command)) {
-          return yield* makeZerospinError('service-command-producer-mismatch');
-        }
-        yield* Effect.promise(this.activate);
-        const readPosition = () =>
-          readActiveProducerPosition(
-            this.db,
-            props.source.agentName,
-            props.command.agentVersion,
-          );
-        const lastPushIndex = yield* readPosition();
-        if (props.pushIndex > lastPushIndex + 1) {
-          return yield* makeZerospinError(
-            'service-agent-producer-index-mismatch',
-          );
-        }
-        const registered =
-          props.pushIndex === lastPushIndex + 1
-            ? yield* this.#validateFreshCommand({
-                ...props.command,
-                origin: 'scheduled',
-                pushIndex: props.pushIndex,
-              }).pipe(
-                Effect.catch(error =>
-                  readPosition().pipe(
-                    Effect.flatMap(position =>
-                      props.pushIndex <= position
-                        ? Effect.succeed(undefined)
-                        : Effect.fail(error),
-                    ),
-                  ),
-                ),
-              )
-            : undefined;
-        const submission = { ...props, key: this.key };
-        const result = yield* admitServiceAgentCommandTx(
-          this.db,
-          submission,
-          registered,
-        ).pipe(
-          this.repoAlarms.commitWithRecovery,
-          Effect.catchTag('ReadPublishedAgentPush', () =>
-            Effect.succeed(undefined),
-          ),
-        );
-        if (result) return result;
-        // Compaction raced admission. Recheck the active installation under
-        // the transaction after retrieving the immutable published input.
-        const published = yield* readPublishedPush({
-          pushIndex: submission.pushIndex,
-          compactedThroughIndex:
-            this.db.select().from(this.schema.finalizedPosition).get()
-              ?.compactedThroughIndex ?? 0,
-          readPage: page => this.#readReplayPage(page),
-          matches: row =>
-            row.origin === 'scheduled' &&
-            row.agentName === command.agentName &&
-            row.agentVersion === command.agentVersion &&
-            row.pushIndex === submission.pushIndex,
-        });
-        return yield* admitServiceAgentCommandTx(
-          this.db,
-          { ...submission, published },
-          registered,
-        ).pipe(
-          this.repoAlarms.commitWithRecovery,
-          Effect.catchTag('ReadPublishedAgentPush', () =>
-            Effect.fail(makeZerospinError('node-admission-checkpoint-invalid')),
-          ),
-        );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
   /** Protect every available admitted command after the durable compaction floor. */
   async beginServiceBranch(props: {
     serviceVersion: number;
@@ -1295,6 +1155,73 @@ export class ServiceChain
     return runWorkerPromise(
       this.#admitDirectCommand(props.command).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  async readScheduledCommandAdmission(
+    input: typeof CommandScheduleSchema.Type,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const occurrence = yield* Schema.decodeUnknownEffect(
+          CommandScheduleSchema,
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'system-command-input-invalid',
+            prefix: 'Invalid scheduled command occurrence',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return readScheduledCommandAdmission(this.db, occurrence) ?? null;
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async admitScheduledServiceCommand(
+    input: typeof ScheduledServiceAdmissionSchema.Type,
+  ): Promise<
+    IRpcEnvelope<
+      { id: `cmd_${string}`; serviceIndex: number },
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const command = yield* Schema.decodeUnknownEffect(
+          ScheduledServiceAdmissionSchema,
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'system-command-input-invalid',
+            prefix: 'Invalid scheduled command',
+          }),
+        );
+        if (command.serviceName !== this.key.serviceName) {
+          return yield* makeZerospinError('service-command-scope-mismatch');
+        }
+        yield* Effect.promise(this.activate);
+        const admitted = readScheduledCommandAdmission(
+          this.db,
+          command.schedule,
+        );
+        if (admitted) {
+          return { id: admitted.id, serviceIndex: admitted.ownerIndex };
+        }
+
+        yield* this.#validateFreshCommand(command);
+        // Arm Chain recovery before the catalog fences the synchronous append.
+        return yield* commitScheduledAdmission(
+          {
+            serviceName: command.serviceName,
+            serviceVersion: command.serviceVersion,
+          },
+          registered =>
+            admitScheduledServiceCommandTx(this.db, command, registered),
+        ).pipe(this.repoAlarms.commitWithRecovery);
+      }).pipe(
+        Effect.scoped,
+        this.#scheduledAdmission.withPermits(1),
+        makeWorkerRpcEnvelope,
       ),
     );
   }

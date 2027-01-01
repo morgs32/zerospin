@@ -6,12 +6,11 @@ order: 1
 
 ## A Zerospin System must describe its domain
 
-**Someone who knows the work should recognize the models, explain who performs each action, and predict what the system does next.** Use the words those people use. Models describe the things and relationships they care about. Commands express the actions that change those models. Agents describe how the system reacts when model state calls for further action.
+**Someone who knows the work should recognize the models, explain who performs each action, and predict what the system does next.** Use the words those people use. Models describe the things and relationships they care about. Commands express the actions that change those models. Evaluation hooks can schedule further work from committed model state.
 
 Consider a team chatroom. A member says, “I sent a message with a photo.” In that workflow, `sendMessage` takes the attachments and records them with the message. If members can add files to a message after sending it, that is a distinct action, `attachFileToMessage`. A **Message** and its **Attachments** tell a teammate what happened and where to find the photo. A command such as `setFileReference(assetId, true)` loses both the member’s intent and the identity of the message. The contract that performs the member’s action should record the relationship itself.
 
-Give an Agent an equally concrete job. For example, a reservation awaiting a
-purchase can [schedule](/reference/sdk#agent-command-schedules)
+Give a schedule an equally concrete job. For example, a Service can [schedule](/reference/sdk#schedule-commands-from-evaluated-hooks)
 `expireReservation` for its expiry time. At execution, the Promotion Service
 checks that the reservation is still reserved without a purchase, the expiry
 has not changed and the deadline has arrived.
@@ -28,7 +27,7 @@ The important pieces are ordinary TypeScript declarations:
 | Contract             | What a command accepts, checks, changes, and returns     | Play a square or add an item to a cart                              |
 | Aggregate or service | Who owns those resources and commands                    | One game aggregate or the shared marketplace service                |
 | Actor                | Which authenticated identity may read and act            | Human player, shopper, or catalog reader                            |
-| Agent                | When a committed row schedules a command                 | Release an uncommitted promotion reservation at expiry              |
+| Scheduled command    | When an evaluation hook sets a deadline                  | Release an uncommitted promotion reservation at expiry              |
 | Release              | The exact versions wired together and their dependencies | `game@1` with models, contracts, a human Actor and a provider Layer |
 | Session definition   | What a browser needs for one capability                  | The human player's game session                                     |
 | Session instance     | The live connection for one resource and identity        | This tab's game and player                                          |
@@ -69,7 +68,7 @@ what the player sees, follow the same move across these boundaries.
    explains how a computer opponent can respond even after the tab closes.
 3. [Version history](/handbook/version-history) shows how each release publishes
    its evaluation. [Selected views](/handbook/selected-views) follows the
-   result back to the player and into backend Agent projections.
+   result back to the player and into backend Actor projections.
 4. [Reads and transactions](/handbook/reads-and-transactions) explains
    why the player's board and an administrative query can disagree briefly,
    and which changes trigger a new read.
