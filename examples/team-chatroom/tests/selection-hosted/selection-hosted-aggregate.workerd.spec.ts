@@ -3173,11 +3173,6 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
       .poll(() => rows(publisher, 'subscriptions'))
       .toMatchObject([{ endCommandId: end.id }]);
 
-    await evictDurableObject(
-      env.HOSTED_SELECTION_USERS_PUBLISHER.getByName(
-        Effect.runSync(serviceVersionRepoNameUtils.makeName(sourceKey)),
-      ),
-    );
     await evictDurableObject(catalog());
     await manualCatalogAlarm();
     expect(await runDurableObjectAlarm(catalog())).toBe(true);
@@ -3218,6 +3213,13 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
       },
     ]);
 
+    // Workerd eviction waits for outstanding transport, even after the sender
+    // has timed out. Both late replies have now left AggregateChain.
+    await evictDurableObject(
+      env.HOSTED_SELECTION_USERS_PUBLISHER.getByName(
+        Effect.runSync(serviceVersionRepoNameUtils.makeName(sourceKey)),
+      ),
+    );
     const source = Effect.runSync(getServiceChain({ key: sourceKey }));
     expect(
       (
