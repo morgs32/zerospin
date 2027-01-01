@@ -101,24 +101,31 @@ and clears only the pending request it covered. See
 
 ## Deliver an Actor selection
 
-[Users subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). In the [other direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), each Organization subscribes to the profiles Users selects for its ID. The source VersionRepo tracks each selection by Actor name, Actor version and Aggregate ID. In both directions the source VersionRepo and the consuming Chain check the binding against their addresses and the accepted declaration. The delivery stream identifies the exact publisher release and Actor, the destination Chain and, for an Aggregate publisher, the source instance. The subscription key is the Actor name. Each consuming release evaluates the admitted updates it declares.
+[Users subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). In the [other direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), each Organization subscribes to the profiles Users selects for its ID.
 
-Each subscription declares three private version-1 contracts. Only framework delivery can issue them. Each payload identifies the subscription by Actor name. When an Aggregate publishes, the payload also identifies the source instance with `sourceAggregateId`.
+```text
+Team AggregateVersionRepo → Users ServiceChain.admitAggregateSelection → each Users ServiceVersionRepo
+Users ServiceVersionRepo → Organization AggregateChain.admitServiceSelection → each Organization AggregateVersionRepo
+```
+
+SystemRepo resolves the exact publisher and consumer releases. The publishing VersionRepo and destination Chain verify the source and destination addresses, publisher opt-in, consumer declaration, Actor version and exposed model projection. The delivery stream belongs to the verified publisher release and Actor, the stable destination Chain and, for an Aggregate publisher, the source instance.
+
+Each entry in `release.subscriptions` owns three private version-1 contracts for its exposed models. They live outside authored `release.contracts` and have no public, trusted, Actor, extension or Session invocation path. The publisher can expose only its owned models. Each payload identifies the subscription by Actor name and, for an Aggregate publisher, carries the verified `sourceAggregateId`.
 
 - `startSubscription` replaces the selected rows for this source with the snapshot in `rows`.
 - `applySubscriptionDelta` links to `previousSourceIndex` and applies `upserted` and `deleted` together.
-- `endSubscription` removes the rows for this source.
+- `endSubscription` clears only this source’s scope.
 
-Both directions keep the publisher’s `createdAt` and `updatedAt` on each selected row. A timestamp change alone updates that row. Replay and Actor and Agent projections use the same times.
+Both directions preserve original IDs, model versions and publisher timestamps. Users keeps invitations from distinct Teams in separate scopes even when their original IDs match. A timestamp change alone updates that row. Replay and Actor and Agent projections use the same times.
 
-SystemRepo opens the required owners and enrolls existing instances during initialization. When AggregateChain registers a new instance, `SystemRepo.registerAggregate` records pending enrollments for both directions in the registration transaction. Its alarm calls the source VersionRepos once AggregateChain can accept callbacks. Each source arms its own alarm before committing enrollment. Repeating enrollment preserves the original position and any acknowledgement.
+SystemRepo opens the required owners and wakes each existing Organization once during startup. New instances initialize on first use. When AggregateChain registers a new instance, `SystemRepo.registerAggregate` records pending enrollments for both directions in the registration transaction. Its alarm calls the source VersionRepos once AggregateChain can accept callbacks. Each source arms its own alarm before committing enrollment. Repeating enrollment preserves the original position and any acknowledgement.
 
 ### From Team to Users
 
 1. **Capture the baseline.** `AggregateVersionRepo.subscribeSelection` saves all resources selected by `invitationPublisher@1` and the materialization position (`enrolledAt`) in one transaction per new subscription. Even a dormant Team supplies its existing rows, including inherited branch resources. The first send contains only this baseline. Retries use the same rows and position, even if Team has since committed more invitations.
 2. **Record each change.** During execution or first evaluation on replay, `captureSelectionChanges` compares each enrolled selection before and after all writes, including extensions. A related model can change which rows match. The transaction commits the model writes, materialization progress, new selection tip and one immutable delta per changed selection. Each delta contains every selected upsert and removal across models. Deleting a row and filtering it out have the same effect. Restoring an already evaluated command produces no new delta.
-3. **Send linked changes.** After acknowledging the baseline, AggregateVersionRepo sends available deltas to `ServiceChain.admitAggregateSelection` in batches of up to 16 per binding. Each delta links its `sourceIndex` to the previous selected position (`previousSourceIndex`). If invitation changes occur at 40 and 42, the second names 40 even though Team also committed an unrelated change at 41. An add and its removal in separate commits remain two entries even when sent together.
-4. **Admit in order.** ServiceChain checks the binding and exposed fields before admitting each subscription update. One transaction records the private command and its assignment, which maps the binding and source position to the command ID and `serviceIndex`.
+3. **Send linked changes.** After acknowledging the baseline, AggregateVersionRepo sends available deltas to `ServiceChain.admitAggregateSelection` in batches of up to 16 per binding. The publisher sets `previousSourceIndex` to the later of the preceding selected position and this destination’s enrollment position. If the last invitation change was at 40 and an unrelated write at 41 preceded a new enrollment, the delta at 42 links the existing destination to 40 and the new destination to 41. An add and its removal in separate commits remain two entries even when sent together.
+4. **Admit in order.** ServiceChain checks the binding and exposed fields before admitting each subscription update. It refuses a missing predecessor or conflicting retry without appending that update. One transaction records the private command and its assignment, which includes the command ID and `serviceIndex`.
 5. **Acknowledge the admitted prefix.** If ServiceChain commits 40 and refuses 42, it can return the assignment for 40. AggregateVersionRepo advances through 40 and retries from 42. A lost reply leaves the unacknowledged input available. ServiceChain verifies the retained input on retry, and an exact retry recovers the original assignment.
 
 AggregateVersionRepo deletes a saved baseline after ServiceChain confirms durable admission, including an empty selection at position zero. ServiceVersionRepo applies the admitted command atomically. SystemRepo checks application on the exact required release before granting readiness.
@@ -129,27 +136,27 @@ Startup replay can reach this limit before the Repo alarm can run. AggregateVers
 
 ### From Users to an Organization
 
-`ServiceVersionRepo.subscribeSelection` freezes the selected rows and materialization position in the enrollment transaction. It sends the baseline by itself and then offers up to 16 linked deltas to `AggregateChain.admitServiceSelection`. It advances through the prefix that the Chain durably admits. Each AggregateVersionRepo evaluates the update at its assigned Chain position. The initial input replaces that Organization’s subscription rows in one transaction, removing profiles absent from the frozen snapshot.
+`ServiceVersionRepo.subscribeSelection` freezes the selected rows and materialization position in the enrollment transaction. It sends the baseline by itself and then offers up to 16 linked deltas to `AggregateChain.admitServiceSelection`. It advances through the prefix that the Chain durably admits. The Service publisher queue has no source-commit cap. Both destination Chains enforce their own admission limits. Each AggregateVersionRepo evaluates the update at its assigned Chain position. The initial input replaces that Organization’s subscription rows in one transaction, removing profiles absent from the frozen snapshot.
 
 If the reply for 42 is lost, Users retries the same snapshot at 42. AggregateChain recovers that assignment only for the exact input. Users then sends any subsequent linked deltas.
 
 ### Recovery and replay
 
-Each source VersionRepo runs one `makeSelectionFanoutQueue` for all its subscribers. It closes the read transaction before calling the Chain. Each subscription has at most one delivery in flight. A missing reply frees the slot after 30 seconds. A failed delivery cools down independently and stays visible to the Repo alarm. Other subscribers and other Teams can still make progress.
+Each source VersionRepo runs one `makeSelectionFanoutQueue` for all its subscribers. It closes the read transaction before calling the Chain. Each subscription has at most one delivery in flight. A missing reply frees the slot after 30 seconds. The original request can still reach the Chain after the timeout and a successful retry. A failed delivery cools down independently and stays visible to the Repo alarm. Other subscribers and other Teams can still make progress.
 
 The publishing VersionRepo commits the latest admitted assignment and deletes changes that no destination still needs in one transaction. A destination waiting for its baseline still needs every change after `enrolledAt`. A stopping destination needs only changes through its frozen selected position. A released destination no longer holds payloads for other subscribers.
 
-The Chain records `origin: 'subscription'`, `publisherName`, `publisherVersion`, `sourceIndex` and the private command with its payload. It assigns the ID, destination position and `admittedAt` once. The admitted update has no consuming release or original outcome.
+The Chain records `origin: 'subscription'`, `publisherName`, `publisherVersion`, `sourceIndex` and the private command with its payload. It assigns the ID, destination position and `admittedAt` once. The Chain acknowledges durable admission, then finalizes positions in order as earlier positions permit. Admission and finalization require no consumer evaluation. The admitted update has no original consumer release or Chain-level application outcome.
 
-Each VersionRepo evaluates the retained input in order so an intervening application command sees the selection at its original position. A release with a matching subscription applies the changes atomically. If the subscription is absent or pinned to another publisher release, that position advances with no operations. Each successful evaluation records `success: null` and the admission time as `finalizedAt`. An error applying a required update rolls back the transaction and blocks progress at that position. While an executable release keeps the exact subscription live, another release on the same destination Chain can evaluate that retained stream without starting another one. This also applies when an intervening release omits the subscription.
+Each VersionRepo evaluates the retained input in order so an intervening application command sees the selection at its original position. A release with a matching subscription applies the changes atomically. If the subscription is absent or pinned to another publisher release, that position advances with no operations. Each successful evaluation records `success: null` and the admission time as `finalizedAt`. An error applying a required update rolls back the transaction and stalls only that release at the position. [Version history](/handbook/version-history#replay-a-finalized-command) explains how restart, branch and rebuild use the retained input and evaluations.
 
 ### Retire the last consumer
 
-SystemRepo closes the retiring release to new application reads, writes and enrollments before it asks the publishing VersionRepo to stop. Already admitted work and internal delivery can continue. If another executable release still needs the stream, the VersionRepo keeps its original delivery binding and progress. Where there is no enrolled interval, there is no end to deliver.
+SystemRepo closes the retiring release to new application reads, writes and enrollments before it asks the publishing VersionRepo to stop. Already admitted work and internal delivery can continue. If another executable release still needs the stream, the publisher keeps the stream’s delivery binding and progress and closes only the retiring evaluator. Where there is no enrolled interval, there is no end to deliver.
 
-The publisher freezes the current materialization position and the latest selected position owed to the destination in one transaction. The owed position includes the subscription’s own baseline even when it is ahead of the shared selection tip. The publisher drains only that prefix, then sends `endSubscription` at the frozen materialization position. It uses the acknowledged start command ID to identify the interval. Retirement waits for the publisher to record the Chain’s End assignment.
+The publisher freezes the current materialization position and the latest selected position owed to the destination in one transaction. The owed position includes the subscription’s own baseline even when it is ahead of the shared selection tip. The publisher drains only that prefix, then sends `endSubscription` at the frozen materialization position. It uses the acknowledged start command ID to identify the interval. Retirement waits for the publisher to record the Chain’s assignment for the end. After acknowledgement, that interval has no more delivery work. Eviction during the drain preserves the frozen stop and exact unacknowledged inputs.
 
-A successor after the stop waits for that acknowledgement, then freezes a new snapshot and sends its start with the acknowledged end command ID. When the successor enrollment commits, the publisher replaces the old delivery progress and retains the completed stop for evaluator retries. The destination Chain can recover exact old retries using the original command IDs, even when the old start, end and successor start have the same source position. The two predecessor IDs belong to private delivery. The admitted commands retain their ordinary payloads.
+A successor arriving after stop capture waits for that acknowledgement, then freezes a new snapshot. Its private start delivery carries `previousEndCommandId`, which is null for the first enrollment. The end delivery carries `startCommandId`. The Chain checks for an exact historical retry before testing the current interval’s predecessor. It retains the end assignment as evidence for the next start and returns the original assignment for an exact old retry. A delayed start cannot reopen an ended interval. A delayed end for start 40, already ended at 60, cannot close start 80 even when all three have the same source position. The predecessor IDs stay in the delivery and assignment records. Admitted subscription updates keep their regular payloads.
 
 ### Change a release pin
 
@@ -263,10 +270,11 @@ confirmation before authorizing a successor enrollment. SystemRepo can finish
 retirement once the stop obligations and earlier uses are cleared. Alarms can
 retry the exact obligations after eviction.
 
-An executable consumer pins the exact publisher release named in its retained
-subscription declaration, even if no consumer instance has enrolled. This is a
-consumer-to-publisher dependency: the subscription alone does not block
-retirement of the consumer. Authored command and read dependencies still apply.
+An executable consumer protects the exact publisher release named in its
+retained subscription declaration before any consumer instance enrolls. An
+active subscription also protects that publisher until its end is durably
+admitted. A blocked retirement leaves the publisher open. Authored command and
+read dependencies still apply.
 Deployment preflight checks the exact release graph across retained executable
 releases and pending declarations. It rejects cycles containing a subscription
 edge, including cycles that return through authored dependencies. A fresh hosted
@@ -275,7 +283,7 @@ dependency on a retired release. An already pending attempt settles through the
 ordered deployment receipt path when a retry finds either conflict. Catalog
 registration rechecks the decision before accepting the candidate.
 
-For rollout steps see [versioning and deployment](/handbook/versioning-and-deployment).
+For a fixed subscription storage change, follow the [read-only rollout preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout). It checks both retained declarations and physical layouts, including registrations for owners that can still open their first Chain. An incompatible result leaves the serving Worker and its storage available.
 For a command that committed before interruption, follow
 [publication and replay](/handbook/version-history) or
 [external invocation recovery](/handbook/external-work#foreground-execution-and-alarm-recovery).

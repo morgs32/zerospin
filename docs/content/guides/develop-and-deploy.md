@@ -290,12 +290,12 @@ recipient or outcome. Preflight checks these physical layouts before activation.
 Check the retained Actor declarations for publisher opt-in and each subscription
 key against the publishing Actor’s name. Check that each consuming release uses
 the original exposed model names. A retained alias or prefixed model name is
-incompatible with these declarations. Generated subscription contracts must
-include both `createdAt` and `updatedAt` so imported rows retain their publisher's
+incompatible with these declarations. Check the private subscription contracts
+and row codecs for the exact publisher pin, exposed models and publisher
 timestamps. Before staging and again before promotion, the CLI requires
-`SystemRepo.preflightDeployment` to verify those fields on every retained
-SystemSpec, including releases omitted from the current SystemSpec. An empty
-catalog has no declarations to check.
+`SystemRepo.preflightDeployment` to verify retained SystemSpecs, including
+releases omitted from the current SystemSpec. An empty catalog has no
+declarations to check.
 
 If the serving Worker cannot verify the retained subscriptions or Aggregate
 branch checkpoints, keep it serving. Inspecting Repo tables can start a cold
@@ -340,7 +340,9 @@ the [browser upgrade policy](/reference/browser#connected-browser-storage-upgrad
 Both `AggregateVersionRepo` and `ServiceVersionRepo` store selection tips,
 subscriptions and pending changes. Both `AggregateChain` and `ServiceChain`
 retain `selectionAssignments` so a retry can recover the original admitted
-command. The earlier `actor-projections-v2` layout lacks these guarantees.
+command. The assignments retain start and end predecessor IDs, and the
+publisher queue retains frozen snapshots and stop progress. The hosted
+layout marker includes `private-subscription-v2`.
 Check the retained owner declarations even when no Chain has opened yet.
 An owner can open its first Chain during the rollout.
 
