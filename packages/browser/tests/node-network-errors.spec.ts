@@ -39,6 +39,7 @@ import { recoverTabJournal } from '@zerospin/browser/stagedCommandJournal/tabJou
 import { makeStandaloneAggregateConnection } from '@zerospin/browser/StandaloneNode/makeStandaloneAggregateConnection';
 import { StandaloneSharedWorkerApi } from '@zerospin/browser/StandaloneNode/StandaloneSharedWorkerApi';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
@@ -234,14 +235,15 @@ function selectedFrame(
   commands: readonly object[],
 ) {
   if (family === 'service') return { type: 'commands', commands };
+  const through = {
+    aggregateIndex: commands.length,
+    dispositionChainHash: '1'.repeat(64),
+  };
   return {
     type: 'livePatch',
     from: { aggregateIndex: 0, dispositionChainHash: hash },
-    through: {
-      aggregateIndex: commands.length,
-      dispositionChainHash: '1'.repeat(64),
-    },
-    view: hash,
+    through,
+    view: aggregateCheckpointView(hash, through),
     delta: { upserted: [], deleted: [] },
     resolutions: [],
   };
@@ -301,7 +303,12 @@ function socketFixture(
           this.dispatchEvent(
             frame({
               type: 'resourcePage',
-              page: { checkpoint, cursor: null, view: hash, rows: [] },
+              page: {
+                checkpoint,
+                cursor: null,
+                view: aggregateCheckpointView(hash, checkpoint),
+                rows: [],
+              },
             }),
           ),
         );

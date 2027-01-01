@@ -915,19 +915,25 @@ export async function verifyAggregatePublicDiscovery(
     ).length,
     workerSnapshots: observed.events.filter(event => event.type === 'snapshot')
       .length,
+    resourcePages: observed.events.filter(
+      event => event.type === 'resource-page',
+    ).length,
     tickets: observed.events.filter(event => event.type === 'ticket').length,
     credentialCalls,
   });
   try {
     await first.initialize();
-    await observed.waitFor(() => requests().tickets === 1);
+    await observed.waitFor(
+      () => requests().tickets === 1 && requests().resourcePages === 1,
+    );
     const startup = requests();
     check(
       startup.pageSnapshots === 0 &&
-        startup.workerSnapshots === 1 &&
+        startup.workerSnapshots === 0 &&
+        startup.resourcePages === 1 &&
         startup.tickets === 1 &&
         startup.credentialCalls === 1,
-      'Aggregate normal startup did not use one SharedWorker snapshot and one credential callback: ' +
+      'Aggregate normal startup did not use one SharedWorker resource page and one credential callback: ' +
         JSON.stringify(startup),
     );
     const nodeId = readReplica(first).state.nodeState?.nodeId;
@@ -952,7 +958,9 @@ export async function verifyAggregatePublicDiscovery(
     await waitForHostClose(namespace);
     await retained.initialize();
     // Both online opens and the intervening disposal independently authenticate.
-    await observed.waitFor(() => requests().tickets === 3);
+    await observed.waitFor(
+      () => requests().tickets === 3 && requests().resourcePages === 2,
+    );
     const reopened = readReplica(retained);
     check(
       reopened.state.nodeState?.nodeId === nodeId &&
@@ -962,7 +970,8 @@ export async function verifyAggregatePublicDiscovery(
     const total = requests();
     check(
       total.pageSnapshots === 0 &&
-        total.workerSnapshots === 1 &&
+        total.workerSnapshots === 0 &&
+        total.resourcePages === 2 &&
         total.tickets === 3 &&
         total.credentialCalls === 3,
       'Aggregate retained startup repeated normal discovery: ' +

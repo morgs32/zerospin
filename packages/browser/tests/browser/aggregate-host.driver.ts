@@ -22,10 +22,7 @@ import {
   aggregateJournals,
   serviceJournals,
 } from '@zerospin/browser/Node/nodeJournals';
-import {
-  aggregateApplicationLock,
-  makeAggregateNodeNamespace,
-} from '@zerospin/browser/Node/nodeStorageNamespaces';
+import { makeAggregateNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
 import { openWaSqliteNodeStorage } from '@zerospin/browser/Node/openWaSqliteNodeStorage';
 import { makeServiceSharedWorkerRoutingKey } from '@zerospin/browser/ServiceNode/serviceNodeRequest';
 import {
@@ -54,7 +51,6 @@ import {
   connect,
   definition as counterSession,
   inspect,
-  invalidateHostRecovery,
   models,
   observeHostRecovery,
   prepare,
@@ -102,7 +98,7 @@ export async function openIsolationTab(previous?: IAggregateHostPrepared) {
     (await prepare(id, `https://plan283-production-${id}.invalid`, false));
   const session = makePublicAggregate(
     prepared,
-    `${bundledWorker.default}?isolation=${id}`,
+    `${bundledWorker.default}?isolation=${id}&empty`,
   );
   const channel = new BroadcastChannel(id);
   const held = Promise.withResolvers<void>();
@@ -119,7 +115,7 @@ export async function openIsolationTab(previous?: IAggregateHostPrepared) {
     wait: (index: number) =>
       waitForReplica(
         session,
-        () => session.store.getState().nodeState?.nodeIndex === index,
+        () => session.store.getState().nodeState?.pushIndex === index,
       ),
     read() {
       const { initialized } = session.store.getState();
@@ -153,7 +149,7 @@ export async function openAggregateEdits(
       restart !== undefined && restart !== 'conflict',
       restart !== 'conflict',
     ));
-  const url = `${bundledWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}`;
+  const url = `${bundledWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}${prepared.seedCounter ? '' : '&empty'}`;
   const peer =
     restart === 'resident'
       ? await connect(prepared, url, { ...prepared.attachment, offline: false })
@@ -226,7 +222,10 @@ export async function openServiceEdits(
   };
 }
 
-export async function retainedPositions(namespace: string) {
+export async function retainedPositions(
+  namespace: string,
+  domain?: 'Aggregate' | 'Service',
+) {
   const lease = makeNodeNamespaceLease(namespace);
   await lease.ready;
   let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
@@ -237,7 +236,9 @@ export async function retainedPositions(namespace: string) {
       create: false,
     });
     return await storage.db.values(
-      sql`SELECT nodeIndex, pushIndex FROM commands ORDER BY nodeIndex`,
+      domain === 'Aggregate'
+        ? sql`SELECT nodeIndex, pushIndex, aggregateIndex FROM commands ORDER BY nodeIndex`
+        : sql`SELECT nodeIndex, pushIndex FROM commands ORDER BY nodeIndex`,
     );
   } finally {
     await closeNodeStorageOwner({
@@ -594,17 +595,18 @@ export async function regrant(
     if (state.status !== 'ready') {
       throw new Error(JSON.stringify(state.failure));
     }
-    await observer.waitFor(() =>
-      observer.events.some(e => e.type === 'resume'),
-    );
     const nodeId = state.nodeState?.nodeId;
+    await observer.waitFor(() =>
+      ['register-new', 'resume', 'resource-page'].every(type =>
+        observer.events.some(
+          event => event.type === type && event.nodeId === nodeId,
+        ),
+      ),
+    );
     const settingsIdentity = await aggregateSessionDiscovery.find(
       settings,
       aggregateId,
       revision,
-    );
-    const snapshots = observer.events.filter(
-      event => event.type === 'snapshot',
     );
     return {
       commands,
@@ -615,9 +617,9 @@ export async function regrant(
       userId: request.localAccountId,
       aggregateId,
       fresh: !!nodeId && nodeId !== prepared.nodeId,
-      snapshot:
-        snapshots.length === (development ? 1 : 2) &&
-        snapshots.every(e => e.nodeId === nodeId),
+      recovered: observer.events.some(
+        event => event.type === 'resource-page' && event.nodeId === nodeId,
+      ),
       resumed: observer.events.some(
         e => e.type === 'resume' && e.nodeId === nodeId,
       ),
@@ -923,7 +925,7 @@ async function waitForExclusiveLock(name: string) {
 
 /*
  * 1. Hold a disposal or open denial, or queue cleanup behind the storage lock.
- * 2. Force production repair and drain the old producer's running application write.
+ * 2. Retire the producer on a separate current denial and drain the running write.
  * 3. Release the stale denial or storage lock and try both generations of writers.
  */
 export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
@@ -935,10 +937,13 @@ export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
   const peer = makePublicAggregate(prepared, bundledWorker.default);
   const observer = observeHostRecovery(apiUrl);
   const opening = makePublicAggregate(prepared, bundledWorker.default);
+  const retiring = makePublicAggregate(prepared, bundledWorker.default);
+  const current = makePublicAggregate(prepared, bundledWorker.default);
   const release = Promise.withResolvers<void>();
   let saving: Promise<void> | undefined;
   try {
     await peer.initialize();
+    await retiring.initialize();
     // 1 — Revoke access only for the delayed request.
     const write = peer.getLocalStorageWriter();
     setHostTicketsHeld(apiUrl, true);
@@ -957,49 +962,42 @@ export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
     await observer.waitFor(() =>
       observer.events.some(event => event.type === 'answer-held'),
     );
-    await setAccess(prepared);
+    const scope = aggregateStorageLock(
+      await makeAggregateSharedWorkerRoutingKey(
+        prepared.request,
+        prepared.aggregateId,
+      ),
+      prepared.request.localAccountId,
+    );
     if (phase === 'lock' || phase === 'open') {
       const entered = Promise.withResolvers<void>();
       const hold = async () => {
         entered.resolve();
         await release.promise;
       };
-      if (phase === 'lock') {
-        const scope = aggregateStorageLock(
-          await makeAggregateSharedWorkerRoutingKey(
-            prepared.request,
-            prepared.aggregateId,
-          ),
-          prepared.request.localAccountId,
-        );
-        saving = navigator.locks.request(scope, { mode: 'shared' }, hold);
-        await entered.promise;
-        setHostTicketsHeld(apiUrl, false);
-        await waitForExclusiveLock(scope);
-      } else {
-        saving = write(hold);
-        await entered.promise;
-      }
+      saving =
+        phase === 'lock'
+          ? navigator.locks.request(scope, { mode: 'shared' }, hold)
+          : write(hold);
+      await entered.promise;
     }
-    // 2 — A writer that has already started must finish before replacement.
-    invalidateHostRecovery(apiUrl);
-    if (phase === 'open') {
-      await waitForExclusiveLock(aggregateApplicationLock(prepared.key));
+    // A separate current denial retires the old producer while the stale answer waits.
+    const retirement = retiring.dispose();
+    if (saving) {
+      await waitForExclusiveLock(scope);
       release.resolve();
       await saving;
     }
-    await observer.waitFor(() =>
-      observer.events.some(
-        event => event.type === 'resume' && event.nodeId !== prepared.nodeId,
-      ),
-    );
-    // 3 — Wait for local publication before releasing the old denial or the lock.
-    await waitForReplica(peer, () => {
-      const state = peer.store.getState();
+    await retirement;
+    await setAccess(prepared);
+    await current.initialize();
+    await waitForReplica(current, () => {
+      const state = current.store.getState();
       return (
         state.status === 'ready' && state.nodeState?.nodeId !== prepared.nodeId
       );
     });
+    // 3 — Release the stale denial after the new producer is ready.
     if (settled) {
       throw new Error('The check expired before the replacement became ready');
     }
@@ -1011,19 +1009,19 @@ export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
     await checking;
     const staleWrite = await write(async () => true).catch(() => false);
     const currentWrite =
-      peer.store.getState().status === 'ready' &&
-      (await peer
+      current.store.getState().status === 'ready' &&
+      (await current
         .getLocalStorageWriter()(async () => true)
         .catch(() => false));
     const result = {
       retained: await retained(prepared),
-      status: peer.store.getState().status,
+      status: current.store.getState().status,
       staleWrite,
       currentWrite,
     };
     if (phase === 'disposal') {
       await setAccess(prepared, 'session-access-revoked');
-      await peer.dispose();
+      await current.dispose();
       if (await retained(prepared)) {
         throw new Error('Current denial ignored after repair');
       }
@@ -1034,6 +1032,8 @@ export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
     setHostTicketsHeld(apiUrl, false);
     await saving;
     await opening.dispose();
+    await retiring.dispose();
+    await current.dispose();
     observer.close();
     await tab.dispose();
     await peer.dispose();

@@ -17,9 +17,9 @@ test('only the frozen tab recaptures on overflow and a later gap', async () => {
   );
   expect(
     await slow.evaluate(
-      'tab.stage({session:tab.session,contractName:"createCounter",payload:{}})._tag',
+      'tab.stage({session:tab.session,contractName:"createCounter",payload:{}})',
     ),
-  ).toBe('Success');
+  ).toMatchObject({ _tag: 'Success' });
   await slow.evaluate('tab.held');
   await fast.evaluate(
     `driver.openIsolationTab(${JSON.stringify(prepared)}).then(tab=>{globalThis.tab=tab})`,
@@ -93,16 +93,19 @@ for (const domain of ['Aggregate', 'Service']) {
       const open = `open${domain}Edits`;
       await using writer = await openHostPage();
       await using peer = await openHostPage();
-      const prepared = await writer.evaluate(
-        `driver.${open}("conflict").then(edits=>{globalThis.edits=edits;return edits.prepared})`,
+      const { prepared, base } = await writer.evaluate(
+        `driver.${open}("conflict").then(edits=>{globalThis.edits=edits;return {prepared:edits.prepared,base:edits.session.store.getState().nodeState.nodeIndex}})`,
       );
 
       // 1 — Only the peer can deliver the original while the writer waits.
       expect(
         await writer.evaluate(
-          'edits.stage({session:edits.session,contractName:"createCounter",payload:{}}).success.stagingOutcome.result',
+          'edits.stage({session:edits.session,contractName:"createCounter",payload:{}})',
         ),
-      ).toBe(1);
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { stagingOutcome: { result: 1 } },
+      });
       await writer.evaluate('edits.wait("held")');
       expect(await writer.evaluate('edits.read()')).toMatchObject({
         amount: 1,
@@ -127,7 +130,7 @@ for (const domain of ['Aggregate', 'Service']) {
           amount: null,
           journal: [],
           uncertainHandoffs: 0,
-          positions: [[prepared.nodeId, 1, 1]],
+          positions: [[prepared.nodeId, base + 1, 1]],
         });
       }
       expect(await peer.evaluate('edits.read()')).toMatchObject({
@@ -138,17 +141,21 @@ for (const domain of ['Aggregate', 'Service']) {
         positions: [],
         uncertainHandoffs: 0,
       });
-      // 3 — Read the two durable entries under the producer lease.
+      // 3 — Read the retained original and final coordinates under the producer lease.
       await writer.evaluate('edits.close()');
       await peer.evaluate('edits.close()');
       expect(
         await peer.evaluate(
-          `driver.retainedPositions(${JSON.stringify(prepared.namespace)})`,
+          `driver.retainedPositions(${JSON.stringify(prepared.namespace)}, "${domain}")`,
         ),
-      ).toEqual([
-        [1, 1], // One retained original.
-        [2, null], // Its final, with no second push.
-      ]);
+      ).toEqual(
+        domain === 'Aggregate'
+          ? [[base + 1, 1, 1]]
+          : [
+              [1, 1],
+              [2, null],
+            ],
+      );
       expect(await writer.evaluate('edits.failures')).toEqual(
         lifetime === 'live' ? ['operation-unique-conflict'] : [],
       );

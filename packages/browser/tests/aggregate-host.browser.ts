@@ -21,6 +21,7 @@ import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/Aggrega
 import { aggregateNodeMetadata } from '@zerospin/core/AggregateNode/aggregateNodeTables';
 import { readAggregateNodeMetadata } from '@zerospin/core/AggregateNode/readAggregateNodeMetadata';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
@@ -384,6 +385,7 @@ export async function prepare(
   }
   return {
     runId,
+    seedCounter,
     request,
     claims,
     aggregateId,
@@ -586,6 +588,7 @@ const HostRecoveryMessageSchema = Schema.Struct({
   ),
 
   type: Schema.String,
+  view: Schema.optional(Schema.String),
   nodeId: Schema.optional(Schema.String),
   aggregateIndex: Schema.optional(Schema.Number),
   serviceIndex: Schema.optional(Schema.Number),
@@ -871,7 +874,7 @@ export function installHostRecoveryTransport(props: {
       resolutions: Record<string, unknown>[];
     }
   >();
-  const view = 'a'.repeat(64);
+  const viewBinding = 'a'.repeat(64);
   const initialCheckpoint = {
     aggregateIndex: 0,
     dispositionChainHash: '0'.repeat(64),
@@ -1100,7 +1103,10 @@ export function installHostRecoveryTransport(props: {
             type: 'livePatch',
             from,
             through,
-            view: step === 'wrong-view' ? 'b'.repeat(64) : view,
+            view: aggregateCheckpointView(
+              step === 'wrong-view' ? 'b'.repeat(64) : viewBinding,
+              through,
+            ),
             delta,
             resolutions,
           }),
@@ -1165,7 +1171,12 @@ export function installHostRecoveryTransport(props: {
           );
         emit({
           type: 'resourcePage',
-          page: { checkpoint: history.checkpoint, rows, cursor: null, view },
+          page: {
+            checkpoint: history.checkpoint,
+            rows,
+            cursor: null,
+            view: aggregateCheckpointView(viewBinding, history.checkpoint),
+          },
         });
         if (this.advanceAfterCapture) {
           this.advanceAfterCapture = false;
@@ -1225,7 +1236,8 @@ export function installHostRecoveryTransport(props: {
           type:
             checkpoint?.aggregateIndex === history.checkpoint.aggregateIndex &&
             checkpoint.dispositionChainHash ===
-              history.checkpoint.dispositionChainHash
+              history.checkpoint.dispositionChainHash &&
+            message.view === aggregateCheckpointView(viewBinding, checkpoint)
               ? 'following'
               : 'recovery-required',
         });
@@ -1434,7 +1446,7 @@ export function installHostRecoveryTransport(props: {
               type: 'livePatch',
               from,
               through,
-              view,
+              view: aggregateCheckpointView(viewBinding, through),
               delta: final.delta,
               resolutions: [resolution],
             };
@@ -1761,6 +1773,7 @@ export function counterDeliveryFields(
 
 export function installAggregateRecoveryBackend(
   finalize: boolean | 'conflict' = false,
+  seedCounter = true,
 ) {
   const history = makeHostHistory();
   let firstSnapshot = true;
@@ -1967,7 +1980,9 @@ export function installAggregateRecoveryBackend(
   }
   const assignmentFor = hostCommandAssignments(definition.aggregateName);
   return installHostRecoveryTransport({
-    aggregateSeed: counterDeliveryFields(true, 'cnt_host', 0).delta.upserted,
+    aggregateSeed: seedCounter
+      ? counterDeliveryFields(true, 'cnt_host', 0).delta.upserted
+      : [],
 
     gateway: (url, observation) =>
       new Gateway(
