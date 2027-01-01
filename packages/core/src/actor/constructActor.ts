@@ -139,12 +139,18 @@ const ActorFields = {
 };
 const AggregateProps = Schema.Struct({
   ...ActorFields,
+  scheduledContracts: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.declare(isAggregateContract)),
+  ),
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isAggregateContract)),
   ),
 });
 const ServiceProps = Schema.Struct({
   ...ActorFields,
+  scheduledContracts: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.declare(isServiceContract)),
+  ),
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isServiceContract)),
   ),
@@ -266,6 +272,11 @@ function captureActor(props: {
       );
     }
   });
+  if (decoded.scheduledContracts) {
+    if (!onEvaluatedCommand)
+      throw new Error('Scheduled contracts require an Actor evaluation hook');
+    assertOrdinaryContracts(decoded.scheduledContracts, 'Actor schedule');
+  }
   if (ownerWide) {
     if (
       authentication ||

@@ -10,9 +10,9 @@ import type {
   IRecordsOperation,
 } from '../contracts/operationDefinition.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-import type { IAnyModels } from '../models/types.ts';
+import type { IAnyModels, IInferCommandPayload } from '../models/types.ts';
 
-import type { IAccessSchema } from './types.ts';
+import type { IAccessSchema, IActorContracts } from './types.ts';
 
 export type IActorEvaluation<K> = K extends 'aggregate'
   ? IEvaluatedAggregateCommand
@@ -24,6 +24,7 @@ export type IEvaluatedCommandHook<
   IDENTITY extends IIdentityShape,
   ACCESS,
   OPERATIONS extends ILocalOperations,
+  SCHEDULES extends IActorContracts<K>,
 > = (props: {
   command: IActorEvaluation<K>;
   identity: IInferDecodedRow<IDENTITY>;
@@ -32,6 +33,17 @@ export type IEvaluatedCommandHook<
     : Readonly<Record<string, never>>;
   db: IContractReadDb<MODELS>;
   operations: IRecordingOperations<OPERATIONS>;
+  scheduleCommand: <C extends SCHEDULES[keyof SCHEDULES]>(
+    contract: C,
+    request: {
+      key: string;
+      at: number;
+      payload: IInferCommandPayload<NoInfer<C['payload']>>;
+    },
+  ) => Effect.Effect<void, never, IRecordsOperation>;
+  cancelScheduledCommand: (
+    key: string,
+  ) => Effect.Effect<void, never, IRecordsOperation>;
 }) => Effect.Effect<void, unknown, IRecordsOperation>;
 
 export type IActorActivity<
@@ -41,8 +53,10 @@ export type IActorActivity<
   ACCESS,
   OWNED extends IAnyModels,
   OPERATIONS extends ILocalOperations,
+  SCHEDULES extends IActorContracts<K>,
 > = {
   ownedModels?: OWNED;
+  scheduledContracts?: SCHEDULES;
   operations?: OPERATIONS & {
     [P in keyof OPERATIONS]: OPERATIONS[P]['model'] extends OWNED[keyof OWNED]
       ? OPERATIONS[P]
@@ -53,6 +67,7 @@ export type IActorActivity<
     DB,
     IDENTITY,
     ACCESS,
-    OPERATIONS
+    OPERATIONS,
+    NoInfer<SCHEDULES>
   >;
 };

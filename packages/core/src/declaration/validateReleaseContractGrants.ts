@@ -2,6 +2,7 @@ import { mapValues } from 'es-toolkit';
 
 import { isOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
+import { protectedKeys } from '../identity/makeIdentity.ts';
 import { isPrivateSubscriptionCommandName } from '../models/selectionInput.ts';
 
 import {
@@ -65,6 +66,15 @@ export function validateReleaseContractGrants(
       contract.continues === undefined,
   );
   mapValues(release.actors, (actor, name) => {
+    validate(
+      actor.scheduledContracts ?? {},
+      `Actor ${name} schedule`,
+      'ordinary',
+      contract =>
+        isOrdinaryContract(contract) &&
+        !protectedKeys(contract.payload).length &&
+        !isPrivateSubscriptionCommandName(contract.commandName),
+    );
     validate(actor.contracts, `Actor ${name}`, 'ordinary', isOrdinaryContract);
     const initializer = actor.session?.initialize?.command;
     if (initializer) {

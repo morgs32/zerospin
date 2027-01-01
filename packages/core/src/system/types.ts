@@ -43,12 +43,14 @@ export type IAggregateRegistryEntry<
   RELEASES extends IAggregateRegistry = IAggregateRegistry,
 > = Readonly<{
   releases: RELEASES;
+  scheduleDispatchers?: Readonly<Record<string, number>>;
   agents?: Readonly<Record<string, IAggregateAgentRelease>>;
 }>;
 export type IServiceRegistryEntry<
   RELEASES extends IServiceRegistry = IServiceRegistry,
 > = Readonly<{
   releases: RELEASES;
+  scheduleDispatchers?: Readonly<Record<string, number>>;
   agents?: Readonly<Record<string, IServiceAgentRelease>>;
 }>;
 

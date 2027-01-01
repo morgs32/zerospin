@@ -380,6 +380,11 @@ export function upgradeActor<
   const CHANGES extends object = {},
   const OWNED extends IAnyModels = {},
   const OPERATIONS extends ILocalOperations = {},
+  const SCHEDULES extends IActorContracts<ACTOR['kind']> = ACTOR extends {
+    scheduledContracts?: infer C extends IActorContracts<ACTOR['kind']>;
+  }
+    ? C
+    : {},
   CLAIMS extends IClaimsSchema = [CREDENTIALS] extends [never]
     ? NonNullable<ILogin<ACTOR>['claimsSchema']>
     : EXTRA,
@@ -406,7 +411,8 @@ export function upgradeActor<
       IDENTITY,
       NoInfer<ACCESS>,
       OWNED,
-      OPERATIONS
+      OPERATIONS,
+      SCHEDULES
     > & {
       authorize?: ILocalAuthorization<
         ACTOR['kind'],
@@ -441,6 +447,7 @@ export function upgradeActor<
     never,
     {}
   > & {
+    readonly scheduledContracts?: SCHEDULES;
     readonly onEvaluatedCommand: NonNullable<
       IAnyActorRelease<ACTOR['kind']>['onEvaluatedCommand']
     >;
@@ -547,6 +554,7 @@ const ActorChangesSchema = Schema.Struct({
   contracts: Schema.optionalKey(PatchSchema),
   accessSchema: Schema.optionalKey(Schema.Unknown),
   authorize: Schema.optionalKey(Schema.Unknown),
+  scheduledContracts: Schema.optionalKey(Schema.Unknown),
   ownedModels: Schema.optionalKey(Schema.Unknown),
   operations: Schema.optionalKey(Schema.Unknown),
   onEvaluatedCommand: Schema.optionalKey(Schema.Unknown),
@@ -631,6 +639,10 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
       ? { exposedModels: patchRecord(actor.exposedModels ?? {}, exposedModels) }
       : {}),
     ...(nextSession ? { session: nextSession } : {}),
+    ...(actor.ownerWide ? { ownerWide: actor.ownerWide } : {}),
+    ...(actor.scheduledContracts
+      ? { scheduledContracts: actor.scheduledContracts }
+      : {}),
     ...(actor.ownedModels ? { ownedModels: actor.ownedModels } : {}),
     ...(actor.operations ? { operations: actor.operations } : {}),
     ...(actor.onEvaluatedCommand

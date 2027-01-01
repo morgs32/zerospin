@@ -54,6 +54,9 @@ export const ActorSpecSchema = Schema.Struct({
   ownedModels: Schema.optionalKey(
     Schema.Record(Schema.String, ModelSpecSchema),
   ),
+  scheduledContracts: Schema.optionalKey(
+    Schema.Record(Schema.String, VersionSchema),
+  ),
   onEvaluatedCommand: Schema.optionalKey(Schema.Literal(true)),
   guards: Schema.Array(Schema.String),
   identityBindings: Schema.optionalKey(IdentityBindingsSchema),
@@ -251,7 +254,8 @@ export function checkActorSpec(
   if (
     (actor.onEvaluatedCommand &&
       (actor.authorize || (!actor.ownerWide && !actor.authentication))) ||
-    (!actor.onEvaluatedCommand && actor.ownedModels) ||
+    (!actor.onEvaluatedCommand &&
+      (actor.ownedModels || actor.scheduledContracts)) ||
     Object.keys(ownedModels).some(name => {
       const model = ownedModels[name];
       return (
@@ -646,6 +650,7 @@ export function getFreshOperationContractNames(
     ...Object.keys(release.external),
     ...actors.flatMap(actor => [
       ...Object.keys(actor.contracts),
+      ...Object.keys(actor.scheduledContracts ?? {}),
       ...(actor.session?.initialize
         ? [actor.session.initialize.commandName]
         : []),
@@ -670,6 +675,14 @@ export function checkReleaseOperations(
   actors: readonly IActorSpec[],
   externalFamily: 'aggregate' | 'service',
 ) {
+  for (const actor of actors) {
+    for (const [name, version] of Object.entries(
+      actor.scheduledContracts ?? {},
+    )) {
+      if (contracts[name]?.[version]?.protectedKeys?.length)
+        return 'Scheduled payload cannot require Session bindings';
+    }
+  }
   const fresh = getFreshOperationContractNames(release, contracts, actors);
   let failure: string | undefined;
   const bound = new Set<string>();
@@ -823,6 +836,9 @@ export const ReleaseSpecSchema = Schema.Union([
         (actor.session?.initialize !== undefined &&
           release.contracts[actor.session.initialize.commandName] !==
             actor.session.initialize.contractVersion) ||
+        Object.keys(actor.scheduledContracts ?? {}).some(
+          name => release.contracts[name] !== actor.scheduledContracts?.[name],
+        ) ||
         Object.keys(actor.contracts).some(
           name => release.contracts[name] !== actor.contracts[name],
         ) ||

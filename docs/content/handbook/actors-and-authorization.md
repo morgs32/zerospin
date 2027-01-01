@@ -34,6 +34,28 @@ Declare `ownerWide` with an `identityShape` from `makeIdentity` and its exact `i
 
 An owner-wide Actor needs no Session or selection model. Its activation does not grant credentials, a Session, command execution, or consumer subscription access. This activation follows the owner’s ordered evaluation feed and runs any declared activity hook.
 
+## Schedule a command from an evaluation
+
+Grant the Actor `scheduledContracts: { sendDigest: sendDigestV1 }`. The grant is independent of Session and direct command grants. Use ordinary payload fields. The runtime supplies the scheduling identity separately and checks current access at execution. A revoked member cannot send a digest.
+
+```ts
+onEvaluatedCommand: ({ command, identity, scheduleCommand }) =>
+  command.commandName === 'addTeamMember'
+    ? scheduleCommand(sendDigestV1, {
+        key: 'digest',
+        at: command.outcome.finalizedAt.getTime() + 600_000,
+        payload: {
+          recipientId: identity.userId,
+          throughIndex: command.aggregateIndex,
+        },
+      })
+    : Effect.void,
+```
+
+The deadline is an absolute time in milliseconds since the Unix epoch. A repeated key replaces only that Actor instance’s pending work. Use `yield* cancelScheduledCommand('digest')` in the hook to cancel it. Local rows, timer changes and progress commit together.
+
+Set `scheduleDispatchers: { member: 2 }` alongside the Team registry’s `releases` to let Team release 2 enqueue Member commands. All releases rebuild their own plans. If release 1 schedules Bob for 10:10 and release 2 calculates 10:20, switching to release 2 before enqueue selects its 10:20 deadline and payload. After enqueue the original command keeps its identity and payload through retries. Its evaluation retires only that occurrence, leaving any newer digest pending.
+
 ## Publish to other releases
 
 We recommend the `*Publisher` suffix for Aggregate and Service Actors that publish selections. The suffix is optional. The subscribing release must use the Actor’s exact name as its subscription key.

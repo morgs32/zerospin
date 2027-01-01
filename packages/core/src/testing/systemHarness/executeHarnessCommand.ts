@@ -112,7 +112,7 @@ export const resolveHarnessPrincipal = Effect.fn(
   if (contract.version !== command.contractVersion) {
     return yield* makeZerospinError('contract-payload-version-unsupported');
   }
-  if (command.origin === 'scheduled') {
+  if (command.origin === 'scheduled' && 'agentName' in command) {
     const agent =
       store.kind === 'aggregate'
         ? system.aggregates[store.release.name]?.agents?.[command.agentName]

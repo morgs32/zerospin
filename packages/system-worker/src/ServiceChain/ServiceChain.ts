@@ -1308,7 +1308,12 @@ export class ServiceChain
 
   async admitScheduledServiceCommand(
     input: typeof ScheduledActorServiceAdmissionSchema.Type,
-  ) {
+  ): Promise<
+    IRpcEnvelope<
+      { id: `cmd_${string}`; serviceIndex: number },
+      IZerospinErrorJson
+    >
+  > {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const command = yield* Schema.decodeUnknownEffect(

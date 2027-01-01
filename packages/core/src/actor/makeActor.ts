@@ -78,6 +78,7 @@ export function makeActor<
   const IDENTITY extends IIdentityShape,
   const K extends 'aggregate' | 'service' =
     DEFINITION extends AggregateActorDefinition ? 'aggregate' : 'service',
+  const SCHEDULES extends IActorContracts<K> = {},
 >(
   props: {
     definition: DEFINITION &
@@ -90,7 +91,15 @@ export function makeActor<
         (keyof IDENTITY extends never ? never : unknown);
       identity: IInferPortableRow<NoInfer<IDENTITY>> & Schema.JsonObject;
     };
-  } & IActorActivity<K, DB['models'], IDENTITY, undefined, OWNED, OPERATIONS>,
+  } & IActorActivity<
+    K,
+    DB['models'],
+    IDENTITY,
+    undefined,
+    OWNED,
+    OPERATIONS,
+    SCHEDULES
+  >,
 ): IActorRelease<
   K,
   DEFINITION['name'],
@@ -110,7 +119,10 @@ export function makeActor<
   never,
   undefined,
   OWNED
-> & { readonly ownerWide: IOwnerWideActor<IDENTITY> };
+> & {
+  readonly ownerWide: IOwnerWideActor<IDENTITY>;
+  readonly scheduledContracts?: SCHEDULES;
+};
 
 export function makeActor<
   const DEFINITION extends IDefinition,
@@ -130,6 +142,7 @@ export function makeActor<
   INITIALIZE = unknown,
   const OWNED extends IAnyModels = {},
   const OPERATIONS extends ILocalOperations = {},
+  const SCHEDULES extends IActorContracts<K> = {},
 >(
   props: {
     definition: DEFINITION &
@@ -172,7 +185,8 @@ export function makeActor<
     IDENTITY,
     NoInfer<ACCESS>,
     OWNED,
-    OPERATIONS
+    OPERATIONS,
+    SCHEDULES
   > & {
       onEvaluatedCommand: NonNullable<
         IActorActivity<
@@ -181,7 +195,8 @@ export function makeActor<
           IDENTITY,
           NoInfer<ACCESS>,
           OWNED,
-          OPERATIONS
+          OPERATIONS,
+          SCHEDULES
         >['onEvaluatedCommand']
       >;
     } & NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
@@ -222,7 +237,10 @@ export function makeActor<
     | (unknown extends INITIALIZE ? never : 'initialize'),
     undefined,
     OWNED
-  > & { readonly onEvaluatedCommand: NonNullable<IActorReleaseHook<K>> }
+  > & {
+    readonly scheduledContracts?: SCHEDULES;
+    readonly onEvaluatedCommand: NonNullable<IActorReleaseHook<K>>;
+  }
 >;
 export function makeActor<
   const DEFINITION extends IDefinition,

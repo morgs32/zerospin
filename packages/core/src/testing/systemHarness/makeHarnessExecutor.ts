@@ -362,7 +362,11 @@ export function makeHarnessExecutor(props: {
 
     // The store pins one owner instance and release. Each Agent name has
     // one installed version there, verified by resolveHarnessPrincipal.
-    if (previous === undefined && command.origin === 'scheduled') {
+    if (
+      previous === undefined &&
+      command.origin === 'scheduled' &&
+      'agentName' in command
+    ) {
       const progress = store.agentProgress.get(command.agentName);
       // An interrupted flush still owns each position it enqueued.
       const reserved = command.pushIndex <= (progress?.enqueued ?? 0);
@@ -475,7 +479,7 @@ export function makeHarnessExecutor(props: {
         }
         // A refusal also consumes the position. A later projection
         // failure must not allow another command to reuse that position.
-        if (command.origin === 'scheduled') {
+        if (command.origin === 'scheduled' && 'agentName' in command) {
           store.agentProgress.set(command.agentName, {
             admitted: command.pushIndex,
             enqueued: store.agentProgress.get(command.agentName)?.enqueued ?? 0,

@@ -191,6 +191,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly version: number;
   readonly db: IAnyQueryDbVersion;
   readonly ownedModels?: IAnyModels;
+  readonly scheduledContracts?: IActorContracts<K>;
   readonly operations?: ILocalOperations;
   readonly onEvaluatedCommand?: {
     bivarianceHack(

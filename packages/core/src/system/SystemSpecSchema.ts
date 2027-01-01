@@ -34,6 +34,8 @@ import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { isPrivateSubscriptionCommandName } from '../models/selectionInput.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
+import { checkScheduleDispatchers } from './checkScheduleDispatchers.ts';
+
 const modelVersions = Schema.Record(
   Schema.String,
   Schema.Record(Schema.String, ModelSpecSchema),
@@ -57,6 +59,9 @@ const aggregateOwner = Schema.Struct({
     Schema.String,
     Schema.Record(Schema.String, ActorSpecSchema),
   ),
+  scheduleDispatchers: Schema.optionalKey(
+    Schema.Record(Schema.String, VersionSchema),
+  ),
   agentVersions,
 });
 const serviceOwner = Schema.Struct({
@@ -66,6 +71,9 @@ const serviceOwner = Schema.Struct({
   actorVersions: Schema.Record(
     Schema.String,
     Schema.Record(Schema.String, ActorSpecSchema),
+  ),
+  scheduleDispatchers: Schema.optionalKey(
+    Schema.Record(Schema.String, VersionSchema),
   ),
   agentVersions,
 });
@@ -323,6 +331,20 @@ function validateOwner(
       }
     }
   }
+  const dispatcherError = checkScheduleDispatchers(
+    owner.scheduleDispatchers,
+    Object.values(owner.releases).flatMap(release =>
+      Object.entries<number>(release.actors)
+        .filter(
+          ([name, version]) =>
+            Object.keys(
+              owner.actorVersions[name]?.[version]?.scheduledContracts ?? {},
+            ).length,
+        )
+        .map(([name]) => ({ name, version: release.version })),
+    ),
+  );
+  if (dispatcherError) reject(dispatcherError);
   mapValues(owner.releases, (release, version) => {
     for (const grant of release.aggregateApiGrants ?? []) {
       const api =
@@ -482,6 +504,7 @@ function validateOwner(
           validateContractModels(contract, release, actor);
         }
       });
+      validateGrants(actor.scheduledContracts ?? {}, 'Actor schedule', false);
       validateGrants(actor.contracts, 'Actor grant', false, actor);
       const initializer = actor.session?.initialize;
       if (

@@ -85,6 +85,9 @@ export type IOwnerActorRequirements<
     | IRequiredOwnerServices<NonNullable<ACTORS[K]['__authorizeRequirements']>>
     | IActorGuardRequirements<ACTORS[K]>
     | IOwnerContractRequirements<ACTORS[K]['contracts']>
+    | (ACTORS[K] extends { scheduledContracts?: infer C }
+        ? IOwnerContractRequirements<NonNullable<C>>
+        : never)
     | (ACTORS[K] extends { historicalContracts: infer C }
         ? IOwnerContractRequirements<C>
         : never);

@@ -183,15 +183,34 @@ export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
     })),
     aggregates: projectSortedRecord(
       system.aggregates,
-      ({ releases, agents }) => ({
+      ({ releases, agents, scheduleDispatchers }) => ({
+        ...(scheduleDispatchers
+          ? {
+              scheduleDispatchers: projectSortedRecord(
+                scheduleDispatchers,
+                version => version,
+              ),
+            }
+          : {}),
         releases: projectSortedRecord(releases, makeAggregateSpec),
         ...compileOwnerFacts(releases, agents, agent => agent.aggregateVersion),
       }),
     ),
-    services: projectSortedRecord(system.services, ({ releases, agents }) => ({
-      releases: projectSortedRecord(releases, makeServiceSpec),
-      ...compileOwnerFacts(releases, agents, agent => agent.serviceVersion),
-    })),
+    services: projectSortedRecord(
+      system.services,
+      ({ releases, agents, scheduleDispatchers }) => ({
+        ...(scheduleDispatchers
+          ? {
+              scheduleDispatchers: projectSortedRecord(
+                scheduleDispatchers,
+                version => version,
+              ),
+            }
+          : {}),
+        releases: projectSortedRecord(releases, makeServiceSpec),
+        ...compileOwnerFacts(releases, agents, agent => agent.serviceVersion),
+      }),
+    ),
   };
   return { ...body, hash: hashSystemSpec(body) };
 }

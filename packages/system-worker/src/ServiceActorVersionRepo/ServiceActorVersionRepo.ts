@@ -195,7 +195,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
-  async wakeActorSchedules() {
+  async wakeActorSchedules(): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#scheduleWake.pipe(makeWorkerRpcEnvelope),

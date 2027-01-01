@@ -1477,7 +1477,12 @@ export class AggregateChain
 
   async admitScheduledAggregateCommand(
     input: typeof ScheduledActorAggregateAdmissionSchema.Type,
-  ) {
+  ): Promise<
+    IRpcEnvelope<
+      { id: `cmd_${string}`; aggregateIndex: number },
+      IZerospinErrorJson
+    >
+  > {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const command = yield* Schema.decodeUnknownEffect(

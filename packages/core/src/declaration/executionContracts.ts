@@ -73,6 +73,12 @@ type IActorContracts<ACTOR, KEY extends 'contracts' | 'historicalContracts'> =
     ? ACTOR[KEY][keyof ACTOR[KEY]]
     : never;
 
+type IScheduleContracts<ACTOR> = ACTOR extends {
+  readonly scheduledContracts?: infer C extends IAnyContracts;
+}
+  ? C[keyof C]
+  : never;
+
 type IContractNames<CONTRACT> = CONTRACT extends IContractRelease
   ? CONTRACT['commandName']
   : never;
@@ -141,7 +147,8 @@ export type IOrdinaryExecutionInventory<
     | IPreviousInventory<PREDECESSOR>['endedSupport'],
   CURRENT = Extract<
     | CONTRACTS[keyof CONTRACTS]
-    | IActorContracts<ACTORS[keyof ACTORS], 'contracts'>,
+    | IActorContracts<ACTORS[keyof ACTORS], 'contracts'>
+    | IScheduleContracts<ACTORS[keyof ACTORS]>,
     IOrdinaryContract
   >,
   HISTORY = Extract<
@@ -223,6 +230,7 @@ export type IExecutionDeclarations = {
       {
         readonly contracts: IAnyContracts;
         readonly historicalContracts: IAnyContracts;
+        readonly scheduledContracts?: IAnyContracts;
         readonly session?:
           | {
               readonly initialize?: { readonly command: IContractRelease };
@@ -271,7 +279,7 @@ export function declaredExecutionContracts(
     }
   });
   mapValues(actors, actor => {
-    Object.assign(current, actor.contracts);
+    Object.assign(current, actor.scheduledContracts, actor.contracts);
     const command = actor.session?.initialize?.command;
     if (command) current[command.commandName] = command;
   });

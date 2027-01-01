@@ -7,6 +7,7 @@ import {
   AuthoredNameSchema,
   makeAuthoredNameRegistry,
 } from '../../../../declaration/AuthoredNameSchema.ts';
+import { VersionSchema } from '../../../../declaration/VersionSchema.ts';
 import { ServiceReleaseSchema } from '../../../../service/make/makeService.ts';
 import type { ISystem } from '../../../types.ts';
 
@@ -17,6 +18,9 @@ export const SystemSchema = Schema.Struct({
       releases: Schema.Record(Schema.String, AggregateReleaseSchema).check(
         Schema.isMinProperties(1),
       ),
+      scheduleDispatchers: Schema.optionalKey(
+        Schema.Record(Schema.String, VersionSchema),
+      ),
       agents: Schema.optionalKey(
         makeAuthoredNameRegistry(AggregateAgentReleaseSchema),
       ),
@@ -25,6 +29,9 @@ export const SystemSchema = Schema.Struct({
   services: makeAuthoredNameRegistry(
     Schema.Struct({
       releases: Schema.Record(Schema.String, ServiceReleaseSchema),
+      scheduleDispatchers: Schema.optionalKey(
+        Schema.Record(Schema.String, VersionSchema),
+      ),
       agents: Schema.optionalKey(
         makeAuthoredNameRegistry(ServiceAgentReleaseSchema),
       ),

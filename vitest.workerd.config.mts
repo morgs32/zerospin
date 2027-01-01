@@ -411,6 +411,13 @@ const fixturePlacements: Readonly<
     releases: teamHttpReleases,
     runner: 'system',
   },
+  'team-digest': {
+    releases: [
+      ...teamHttpReleases,
+      aggregateRelease('team', 3, './teamV3.ts', 'teamV3'),
+    ],
+    runner: 'system',
+  },
   'member-activation': {
     releases: [
       ...teamHttpReleases,
@@ -661,6 +668,13 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'agent-node-aggregate': { releases: aggregateAgentReleases, runner: 'agent' },
+  'service-scheduled-admission': {
+    releases: [
+      serviceRelease('reservations', 1, 'reservationsV1.ts', 'reservationsV1'),
+      serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
+    ],
+    runner: 'system',
+  },
   'service-projections': {
     releases: projectionReleases,
     runner: sharedReservationsV1.release,
