@@ -54,8 +54,12 @@ export const memberV2 = upgradeActor({
   },
   contracts: { sendMessage: sendMessageV2 },
   guards: {
-    sendMessage: ({ access }) =>
+    sendMessage: input =>
       Effect.gen(function* () {
+        if (Object.hasOwn(input, 'claims')) {
+          return yield* Effect.die('unexpected authored claims');
+        }
+        const { access } = input;
         const { department } = access;
         if ((yield* access.note) !== null) {
           return yield* Effect.die('wrong adapted facts');

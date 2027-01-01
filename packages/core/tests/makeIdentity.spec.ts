@@ -1504,6 +1504,7 @@ describe('historical Actor facts', () => {
         });
         expect(receiving).toEqual({
           actorClaims: original,
+          identity: original.identity,
           access: {
             ...originalAccess,
             legacyDesk: Unrecorded,

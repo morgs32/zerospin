@@ -64,7 +64,6 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
             ...(actor.authentication
               ? {
                   identity: guardFacts(identity),
-                  claims: guardFacts(claims?.claims),
                   ...guardAccess(
                     actor.accessSchema,
                     actorAccess?._tag === 'Authorized'

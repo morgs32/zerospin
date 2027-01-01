@@ -74,7 +74,6 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
             ...(actor.authentication
               ? {
                   identity: guardFacts(identity),
-                  claims: guardFacts(claims?.claims),
                   ...guardAccess(
                     actor.accessSchema,
                     actorAccess?._tag === 'Authorized'

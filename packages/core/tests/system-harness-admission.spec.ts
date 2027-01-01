@@ -143,6 +143,12 @@ describe('Service harness admission', () => {
             Effect.sync(() => {
               calls.push('authorize');
             }),
+          guards: {
+            recordAuthor: input =>
+              Effect.sync(() => {
+                expect(Object.hasOwn(input, 'claims')).toBe(false);
+              }),
+          },
           contracts: { recordAuthor },
         });
         const release = makeService({
