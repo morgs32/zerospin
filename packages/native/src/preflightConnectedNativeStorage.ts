@@ -4,8 +4,10 @@ import {
   pagedAggregateNodeDatabase,
 } from '@zerospin/core/AggregateNode/aggregateNodeDatabase';
 import { aggregateView } from '@zerospin/core/AggregateNode/aggregateNodeTables';
-import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
-import { readAggregateNodeMetadata } from '@zerospin/core/AggregateNode/readAggregateNodeMetadata';
+import {
+  readAggregateNodeMetadata,
+  readAggregateNodeProducerMetadata,
+} from '@zerospin/core/AggregateNode/readAggregateNodeMetadata';
 import type { IAggregateNodeDefinition } from '@zerospin/core/AggregateNode/types';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
 import type { IDatabaseDefinition } from '@zerospin/core/drizzle/types';
@@ -42,29 +44,34 @@ export async function preflightConnectedNativeStorage(props: {
   const hasNode = await inspectNativeStorage(
     `node_${fileKey}`,
     async (db, version) => {
-      const database =
-        version === aggregateNodeBaselineVersion
-          ? aggregateNodeDatabase
-          : pagedAggregateNodeDatabase;
+      const legacyLayout = version === aggregateNodeBaselineVersion;
+      const database = legacyLayout
+        ? aggregateNodeDatabase
+        : pagedAggregateNodeDatabase;
       await database.assertCurrentSchema(db);
       // Native checks both physical files before opening them for writes.
       const tables = Object.values(
         makeNodeResourceTables(sessionDefinition),
       ).map(table => compileSqliteTableDefinition(table));
-      const metadata = await readAggregateNodeMetadata(db);
+      // The paged Node can replace a damaged derived checkpoint after authenticating.
+      const metadata = await (legacyLayout
+        ? readAggregateNodeMetadata(db)
+        : readAggregateNodeProducerMetadata(db));
       if (metadata.sessionKey !== key || metadata.aggregateId !== aggregateId) {
         throw makeZerospinError('node-storage-identity-mismatch');
       }
-      const ready = hasAggregateNodeCheckpoint(metadata);
-      if (projection === undefined && ready) {
+      const hasStoredProgress =
+        metadata.aggregateIndex !== null ||
+        metadata.dispositionChainHash !== null;
+      if (projection === undefined && hasStoredProgress) {
         throw makeZerospinError('native-session-storage-reset-required');
       }
-      if (version === aggregateNodeBaselineVersion) {
+      if (legacyLayout) {
         await assertFixedConnectedReadTables(
           db,
           tables,
           sessionDefinition.models,
-          ready ? projection : undefined,
+          hasStoredProgress ? projection : undefined,
         );
         return;
       }
