@@ -163,7 +163,7 @@ jobs:
         env: *cloud-token
         run: |
           case "${{ matrix.group }}" in
-            service|agents|aggregate|runtime) task=ci-worker ;;
+            service|service-actors|aggregate|runtime) task=ci-worker ;;
             *) task=ci-vitest ;;
           esac
           pnpm exec nx run "zerospin:$task" --outputStyle=stream -- ${{ matrix.group }}
