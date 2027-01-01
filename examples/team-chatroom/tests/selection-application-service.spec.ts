@@ -124,7 +124,13 @@ describe('Users directory history', () => {
           source,
         );
         assert.isDefined(binding);
-        const commitWithRecovery = vi.fn(identity);
+        const armRecovery = vi.fn();
+        const commitWithRecovery = <A, E, R>(
+          transaction: Effect.Effect<A, E, R>,
+        ) => {
+          armRecovery();
+          return transaction;
+        };
         const admission = { db, registered, key, commitWithRecovery };
         const delivery = { source, binding };
         const initial = {
@@ -229,7 +235,7 @@ describe('Users directory history', () => {
           stopped.destinationIndex,
           resumed.destinationIndex,
         ]).toEqual([1, 2, 3]);
-        const beforeRetries = commitWithRecovery.mock.calls.length;
+        const beforeRetries = armRecovery.mock.calls.length;
         // Let both pre-admission requests run after the successor commits.
         yield* Deferred.succeed(releaseOriginals, undefined);
         expect(yield* Fiber.join(delayedInitial)).toEqual(first);
@@ -240,7 +246,7 @@ describe('Users directory history', () => {
             delivery: { ...delivery, input: successor },
           }),
         ).toEqual(resumed);
-        expect(commitWithRecovery.mock.calls).toHaveLength(beforeRetries);
+        expect(armRecovery.mock.calls).toHaveLength(beforeRetries);
 
         const conflictingEnd = yield* Effect.exit(
           admitAggregateSelection({
