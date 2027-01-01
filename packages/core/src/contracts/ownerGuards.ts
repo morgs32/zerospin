@@ -19,7 +19,6 @@ export type IGuardAccessFields<ACCESS> = {
 export type IOwnerGuards<
   CONTRACTS extends IAnyContracts,
   MODELS extends IAnyModels,
-  CLAIMS,
   K extends 'aggregate' | 'service',
   IDENTITY extends IIdentityShape,
   ACCESS,
@@ -30,7 +29,6 @@ export type IOwnerGuards<
       payload: IInferCommandPayload<CONTRACTS[COMMAND]['payload']>;
       failures: CONTRACTS[COMMAND]['failures'];
       identity: IInferDecodedRow<IDENTITY>;
-      claims: CLAIMS;
     } & (ACCESS extends void ? {} : { access: IGuardAccessFields<ACCESS> }),
   ) => Effect.Effect<
     void,

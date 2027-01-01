@@ -20,10 +20,10 @@ export const readerV2 = upgradeActor({
     }),
   },
   guards: {
-    reserve: ({ identity, claims, access }) =>
+    reserve: ({ identity, access }) =>
       Effect.gen(function* () {
         const role = yield* access.role;
-        replayGuard(identity, claims, role);
+        replayGuard(identity, role);
         if (role !== 'historical-reader') {
           return yield* makeZerospinError('reader-required');
         }

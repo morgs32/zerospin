@@ -281,7 +281,6 @@ testReplayClock.each(['original', 'replay'] as const)(
       ),
     );
     expect(evaluation.times).toEqual([
-      ...(mode === 'replay' ? [{ phase: 'adapter', millis: 1_000 }] : []),
       { phase: 'guard', millis: 1_000 },
       { phase: 'program', millis: 1_000 },
     ]);

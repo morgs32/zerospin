@@ -40,7 +40,6 @@ describe('Aggregate Actor access', () => {
   const bob = {
     aggregateId,
     identity: { userId: 'bob' },
-    claims: {},
     identityBindings: {},
     projection: {},
   };

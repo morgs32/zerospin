@@ -31,7 +31,6 @@ describe('Actor inputs in the System harness', () => {
           claims: {
             aggregateId: 'acme',
             identity: { userId: 'jo' },
-            claims: {},
             projection: {},
             identityBindings: organization.actors.member.identityBindings,
           },

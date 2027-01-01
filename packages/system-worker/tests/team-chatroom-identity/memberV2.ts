@@ -31,7 +31,7 @@ export const memberV2 = makeActor({
       if (credentials.token !== 'alice-member') {
         return yield* makeZerospinError('member-token-invalid');
       }
-      return { identity: { userId: 'user_alice' }, claims: {} };
+      return { identity: { userId: 'user_alice' } };
     }),
   },
   authorize: props =>

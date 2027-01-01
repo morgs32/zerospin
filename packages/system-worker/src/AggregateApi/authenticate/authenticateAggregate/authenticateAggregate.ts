@@ -10,7 +10,7 @@ import { authenticateAggregateClaims } from './utils/authenticateAggregateClaims
  * Authenticate one exact aggregate actor and return its verified user.
  *
  * 1. Resolve the requested aggregate and actor version.
- * 2. Authenticate and validate the complete claims for the requested aggregate ID.
+ * 2. Authenticate and validate the verified identity and expiry for the requested aggregate ID.
  */
 export const authenticateAggregate = makeFn(
   'AggregateApi.authenticateAggregate',
@@ -40,7 +40,7 @@ export const authenticateAggregate = makeFn(
     return yield* makeZerospinError('actor-version-unsupported');
   }
 
-  // 2 — authenticate and validate the complete claims for the requested aggregate ID
+  // 2 — authenticate and validate the verified identity and expiry for the requested aggregate ID
   return yield* authenticateAggregateClaims({
     actor,
     request,

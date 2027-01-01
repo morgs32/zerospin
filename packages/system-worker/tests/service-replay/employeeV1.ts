@@ -13,7 +13,7 @@ export const employeeV1 = makeActor({
   db: operatorV1.db,
   authentication: operatorV1.authentication,
   accessSchema: Schema.Struct({ department: Schema.String }),
-  authorize: ({ claims }) => Effect.succeed({ department: claims.department }),
+  authorize: () => Effect.succeed({ department: 'billing' }),
   selections: {},
   contracts: { preferences: preferencesV1 },
 });

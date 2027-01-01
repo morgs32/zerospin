@@ -42,10 +42,7 @@ export const decodeSessionAccess = Effect.fn(
   }
   const schema =
     subject.origin === 'direct'
-      ? actorIdentityClaims(
-          actor.authentication.identity,
-          actor.authentication.claimsSchema ?? Schema.Struct({}),
-        )
+      ? actorIdentityClaims(actor.authentication.identity)
       : actor.claimsSchema;
   const facts = yield* Schema.decodeUnknownEffect(schema)(claims, {
     onExcessProperty: 'error',

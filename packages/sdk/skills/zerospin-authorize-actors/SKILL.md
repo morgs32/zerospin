@@ -4,7 +4,7 @@ description: >-
   Use when defining Zerospin actor authentication, admission authorization,
   selected read exposure, or authoritative write guards for application users.
 metadata:
-  purpose: Keep verified claims, read visibility, admission and canonical write policy in their owning boundaries.
+  purpose: Keep verified identity, read visibility, admission and canonical write policy in their owning boundaries.
   type: core
   library: '@zerospin/sdk'
   library_version: '37.1.0'
@@ -17,8 +17,8 @@ requires:
 First load `pnpm exec intent load @zerospin/sdk#zerospin-parallel-models` and
 apply its model-data invariant throughout this task.
 
-1. Define connected Actors through `@zerospin/sdk/server`. Require credentials and verify the user in `authentication.authenticate`. Return `{ identity, claims, expiresAt? }` and verify the requested Aggregate in policy.
-2. Share one pure `makeIdentity` shape between `authentication.identity` and each Session definition. Declare any private policy facts in `authentication.claimsSchema`. Keep provider code on the backend. Standalone Aggregate Sessions take local `identity` and `aggregateId`.
+1. Define connected Actors through `@zerospin/sdk/server`. Require credentials and verify the user in `authentication.authenticate`. Return `{ identity, expiresAt? }` and verify the requested Aggregate in policy.
+2. Share one pure `makeIdentity` shape between `authentication.identity` and each Session definition. Keep provider code on the backend. Standalone Aggregate Sessions take local `identity` and `aggregateId`.
 3. Declare each actor's `selections` object directly in its version declaration.
    Never extract selection maps into separate files, import or spread shared
    selection maps, or assemble them through selection builders. Keep actor-specific
@@ -46,7 +46,7 @@ apply its model-data invariant throughout this task.
    provisioning use `session.initialize` on fresh open. See
    [admission and visibility](references/admission-and-visibility.md).
 5. Put canonical write policy in `actor.guards[commandName]` for both families.
-   Check the complete payload against verified identity, claims and any private
+   Check the complete payload against verified identity and any private
    facts from `authorize` such as `yield* access.role`. Shared guards and
    programs read through the Actor's selection and declared contract fields.
    Zerospin checks the existing written rows against the initial selection
@@ -61,7 +61,7 @@ apply its model-data invariant throughout this task.
    `upgradeAggregate` or `upgradeService`. Only an owner upgrade with
    `endSupport` can end replay support for the command. Keep the historical
    Actor until its commands lose support on the adopting release.
-7. Adapt historical identity, claims and access independently with pure
+7. Adapt historical identity and access independently with pure
    synchronous `up` and `down` callbacks, for example
    `up: { access: ({ role }) => ({ role, department: Unrecorded }) }`.
    Import `Unrecorded` from `@zerospin/sdk/server`. Check existing markers

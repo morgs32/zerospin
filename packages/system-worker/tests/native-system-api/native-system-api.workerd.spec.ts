@@ -164,7 +164,6 @@ const viewerRequest = {
 const viewerClaims = {
   aggregateId: 'acc_admitted',
   identity: { userId: 'reader/../space' },
-  claims: {},
   projection: {},
   identityBindings: {},
 };
@@ -181,7 +180,6 @@ const operatorAddress = {
 };
 const operatorClaims = {
   identity: { userId: 'service reader' },
-  claims: { department: 'finance' },
 };
 const operatorLock = makeServiceSessionLock({
   identity: operator.authentication.identity,
@@ -565,7 +563,7 @@ describeSystem?.('Organization access to Mailbox', () => {
           command: {
             ...append,
             ...webAddress,
-            claims: { identity: { userId: 'outsider' }, claims: {} },
+            claims: { identity: { userId: 'outsider' } },
             payload: JSON.stringify({ value: 'forbidden' }),
           },
         })
@@ -788,7 +786,6 @@ describeSystem?.('Organization access to Mailbox', () => {
           aggregateId: subject.aggregateId,
           identity: { userId: subject.userId },
           identityBindings: request.aggregateSessionLock.identityBindings,
-          claims: {},
           projection: {},
         },
         sessionName: 'reader',
@@ -1616,7 +1613,6 @@ describeSystem?.('Native typed SystemApi', () => {
     const bound = api.getServiceApi(service);
     const facts = {
       identity: { userId: 'alice' },
-      claims: { department: 'finance' },
     };
     const operator = bound.actors.operator(facts);
     expect(fetch).not.toHaveBeenCalled();
@@ -1688,7 +1684,6 @@ describeSystem?.('Native typed SystemApi', () => {
   } as const;
   const operatorFacts = {
     identity: { userId: 'alice' },
-    claims: { department: 'finance' },
   };
   const trustedApi = makeSystemApi({ url, secretKey: 'sk_dev' }).getServiceApi(
     service,
@@ -1731,10 +1726,11 @@ describeSystem?.('Native typed SystemApi', () => {
     },
   );
 
-  it('rejects undeclared Service claims at the RPC boundary without advancing admission', async () => {
+  it('rejects obsolete authored Service claims at the RPC boundary without advancing admission', async () => {
     await initializeApi();
     const chain = serviceChain();
     const before = await serviceProgress(chain);
+    const obsoleteFacts = { ...operatorFacts, claims: { admin: true } };
     const invalid = await new SystemApi(
       getInstanceSystemId(),
     ).executeServiceCommand({
@@ -1749,10 +1745,7 @@ describeSystem?.('Native typed SystemApi', () => {
             actorName: 'operator',
             actorVersion: 1,
             origin: 'direct',
-            claims: {
-              ...operatorFacts,
-              claims: { ...operatorFacts.claims, admin: true },
-            },
+            claims: obsoleteFacts,
             payload: JSON.stringify(reservationInput),
           },
         },
@@ -1760,7 +1753,7 @@ describeSystem?.('Native typed SystemApi', () => {
     });
     expect(invalid.result).toMatchObject({
       _tag: 'Failure',
-      failure: { code: 'service-command-claims-invalid' },
+      failure: { code: 'system-api-arguments-invalid' },
     });
     expect(await serviceProgress(chain)).toEqual(before);
   });
@@ -1770,7 +1763,7 @@ describeSystem?.('Native typed SystemApi', () => {
     routeHttp();
     const observer = trustedApi.actors.operator({
       ...operatorFacts,
-      claims: { department: 'audit' },
+      identity: { userId: 'audit reader' },
     });
     const refused = await Effect.runPromise(
       observer.createReservation(reservationInput),
@@ -1788,7 +1781,7 @@ describeSystem?.('Native typed SystemApi', () => {
   it('binds the customer on a direct-only Service grant without authenticating credentials', async () => {
     await initializeApi();
     const fetch = routeHttp();
-    const facts = { identity: { userId: 'alice' }, claims: {} };
+    const facts = { identity: { userId: 'alice' } };
     const customer = trustedApi.actors.customer(facts);
     const payload = { expiresAt: 60_000 } as const;
     // @ts-expect-error Even the correct booking identity belongs to the Actor.
@@ -1834,7 +1827,6 @@ describeSystem?.('Native typed SystemApi', () => {
     );
     const operator = api.actors.operator({
       identity: { userId: 'alice' },
-      claims: { department: 'finance' },
     });
     const outage = await runInDurableObject(chain, instance =>
       vi
@@ -2087,7 +2079,7 @@ describeSystem?.('Native typed SystemApi', () => {
       id: 'cmd_admin_rejection',
     },
     { origin: 'direct', actorName: 'viewer', actorVersion: 1 },
-    { origin: 'direct', claims: { identity: { userId: 'one' }, claims: {} } },
+    { origin: 'direct', claims: { identity: { userId: 'one' } } },
     {
       origin: 'scheduled',
       hook: 'owner',
@@ -2569,7 +2561,6 @@ aggregateSocketTest.each(aggregateSocketRoutes)(
     const actorClaims = {
       aggregateId: 'acc_forwarded',
       identity: { userId: '雪/../viewer' },
-      claims: {},
       projection: {},
       identityBindings: {},
     };
@@ -3118,9 +3109,12 @@ const operatorActor = (actorName: string, actorVersion: number) => ({
 const serviceMismatch = 'service-actor-target-mismatch';
 serviceTest.each([
   [
-    'department',
+    'identity',
     {
-      expectedClaims: { ...operatorClaims, claims: { department: 'support' } },
+      expectedClaims: {
+        ...operatorClaims,
+        identity: { userId: 'support reader' },
+      },
     },
     claimsMismatch,
   ],

@@ -20,7 +20,7 @@ export const authorV1 = makeActor({
     identity: authorIdentity,
     credentialsSchema: Schema.String,
     authenticate: ({ credentials }) =>
-      Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+      Effect.succeed({ identity: { userId: credentials } }),
   },
   authorize: () => Effect.void,
   exposedModels: { draft: draftV1 },

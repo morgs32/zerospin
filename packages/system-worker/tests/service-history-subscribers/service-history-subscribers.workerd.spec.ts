@@ -49,7 +49,6 @@ const outcome = {
 } as const;
 const originalClaims = {
   identity: { userId: 'one' },
-  claims: { department: 'billing' },
 };
 const command = Schema.decodeUnknownSync(
   Schema.toType(EvaluatedServiceCommandSchema),
@@ -166,7 +165,7 @@ async function startActor(key: typeof actorKey) {
       serviceVersion: key.serviceVersion,
       projection: {},
       nodeId: null,
-      claims: { identity: key.identity, claims: { department: 'billing' } },
+      claims: { identity: key.identity },
       serviceSessionLock: sessionLock(key),
     },
   });

@@ -162,7 +162,6 @@ const mentorV1 = {
   authentication: {
     identity: { userId: textProperty },
     credentialsJsonSchema: {},
-    claimsJsonSchema: {},
   },
   identityBindings: {},
   guards: [],

@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
@@ -477,15 +478,14 @@ describe('Service contract evaluation', () => {
       version: 1,
       payload: { name: primitives.text() },
     });
-    const adapt = vi.fn((name: string) =>
-      Effect.succeed({ name, suffix: 'new' }),
-    );
+    const adapt = vi.fn((name: string) => ({ name, suffix: 'new' }));
     const guard = vi.fn(() => Effect.void);
     const upgraded = upgradeContract({
       from: original,
       version: 2,
       payload: { suffix: primitives.text() },
       up: ({ payload }) => adapt(payload.name),
+      down: (): typeof AdapterRefused => AdapterRefused,
       guard,
     });
     return { original, upgraded, adapt, guard };

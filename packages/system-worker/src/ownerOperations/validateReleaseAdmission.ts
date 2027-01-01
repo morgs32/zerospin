@@ -101,7 +101,9 @@ export const validateNativeAggregateAdmission = Effect.fn(
       command,
     });
     const payload = yield* validateSubmittedPayload(contract, command.payload);
-    const claims = yield* Schema.decodeUnknownEffect(claimsSchema)(
+    const actorClaimsSchema: Schema.Decoder<Readonly<Record<string, unknown>>> =
+      claimsSchema;
+    const claims = yield* Schema.decodeUnknownEffect(actorClaimsSchema)(
       command.claims,
       {
         onExcessProperty: 'error',
@@ -167,7 +169,9 @@ export const validateNativeServiceAdmission = Effect.fn(
       command,
     });
     const payload = yield* checkAdmission({ command, contract });
-    const claims = yield* Schema.decodeUnknownEffect(claimsSchema)(
+    const actorClaimsSchema: Schema.Decoder<Readonly<Record<string, unknown>>> =
+      claimsSchema;
+    const claims = yield* Schema.decodeUnknownEffect(actorClaimsSchema)(
       command.claims,
       {
         onExcessProperty: 'error',

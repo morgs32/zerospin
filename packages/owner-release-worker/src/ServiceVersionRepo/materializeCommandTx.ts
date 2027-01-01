@@ -20,6 +20,7 @@ import * as Effect from 'effect/Effect';
 import { executeServiceOccurrence } from './utils/executeServiceOccurrence.js';
 import { makeEvaluatedServiceCommand } from './utils/makeEvaluatedServiceCommand.js';
 import { readServiceOccurrenceTx } from './utils/readServiceOccurrenceTx.js';
+import type { IPreparedReceivingServiceFacts } from './utils/resolveServiceExecution.js';
 import { restoreEvaluatedCommandTx } from './utils/restoreEvaluatedCommandTx.js';
 import { retainEvaluatedCommandTx } from './utils/retainEvaluatedCommandTx.js';
 
@@ -54,12 +55,14 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
           originalActorClaims?: Readonly<Record<string, unknown>> | undefined;
           retainedCommand?: never;
           preparedReplayInput?: never;
+          preparedReceivingFacts?: never;
         }
       | {
           mode: 'replay';
           originalActorClaims?: never;
           retainedCommand: IEvaluatedServiceCommand | null;
           preparedReplayInput?: IPreparedServiceReplayInput | undefined;
+          preparedReceivingFacts?: IPreparedReceivingServiceFacts | undefined;
         }
     ),
   ) {
@@ -125,6 +128,7 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
       mode,
       props.preparedReplayInput,
       props.originalActorClaims,
+      props.preparedReceivingFacts,
     );
 
     // 3 — An advanced cursor without the complete evaluated command would

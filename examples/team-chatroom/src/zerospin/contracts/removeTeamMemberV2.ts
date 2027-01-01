@@ -9,7 +9,7 @@ import { removeTeamMemberV1 } from './removeTeamMemberV1.ts';
 export const removeTeamMemberV2 = sdk.upgradeContract({
   from: removeTeamMemberV1,
   version: 2,
-  down: ({ payload }) => Effect.succeed(payload),
+  down: ({ payload }) => payload,
   models: { teamAdmin: { model: teamAdminV1, fields: [] } },
   operations: { removeAdmin: teamAdminV1.operations.delete },
   program: Effect.fn('removeTeamMember')(function* (input) {

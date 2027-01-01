@@ -1,11 +1,23 @@
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
+import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 
 import { refuseReplayV1 } from './refuseReplayV1.ts';
 
-export const refuseReplayV2 = upgradeContract({
+// Emulate a declaration from untyped code that omitted the required adapter.
+const upgradeWithoutDown = new Proxy(upgradeContract, {
+  apply(upgrade, receiver, [input]) {
+    Reflect.deleteProperty(input, 'down');
+    return Reflect.apply(upgrade, receiver, [input]);
+  },
+});
+
+export const refuseReplayV2 = upgradeWithoutDown({
   from: refuseReplayV1,
   version: 2,
+  payload: { note: primitives.text({ nullable: true }) },
+  up: ({ payload }) => ({ ...payload, note: null }),
+  down: ({ payload }) => ({ phase: payload.phase }),
   guard: ({ payload, failures }) =>
     payload.phase === 'guard'
       ? failures.refused.make({ message: 'Guard refused replay' })

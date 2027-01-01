@@ -11,8 +11,8 @@ export const evaluation = makeTimeProbe();
 export const observeTimeV2 = upgradeContract({
   from: observeTimeV1,
   version: 2,
-  up: () => evaluation.sample('adapter').pipe(Effect.as({})),
-  down: ({ payload }) => Effect.succeed(payload),
+  up: () => ({}),
+  down: ({ payload }) => payload,
   guard: () => evaluation.sample('guard').pipe(Effect.asVoid),
   program: ({ db, operations }) =>
     evaluation

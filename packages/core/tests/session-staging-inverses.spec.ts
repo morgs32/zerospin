@@ -975,7 +975,7 @@ describe('Aggregate Actor Session staging', () => {
         identity,
         credentialsSchema: Schema.String,
         authenticate: ({ credentials }) =>
-          Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+          Effect.succeed({ identity: { userId: credentials } }),
       },
       db: dbVersion,
       exposedModels: models,

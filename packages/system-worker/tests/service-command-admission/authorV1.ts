@@ -15,8 +15,7 @@ export const authorV1 = makeActor({
   authentication: {
     identity: authorIdentity,
     credentialsSchema: Schema.Struct({ token: Schema.String }),
-    authenticate: () =>
-      Effect.succeed({ identity: { userId: 'one' }, claims: {} }),
+    authenticate: () => Effect.succeed({ identity: { userId: 'one' } }),
   },
   contracts: { recordAuthor: recordAuthorV1 },
   exposedModels: {},

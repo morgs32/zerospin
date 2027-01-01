@@ -1,4 +1,4 @@
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
@@ -9,6 +9,7 @@ import {
 } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import type { IAggregateReplayAdapterRequest } from '@zerospin/system-worker/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema';
+import { prepareAggregateReplayInputForRelease } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplayInputForRelease';
 import { findRetainedAggregateReplaySource } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
 import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
@@ -134,6 +135,9 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     // A pinned source still validates a denial before any authored evaluation
     // can be skipped.
     let preparedReplayPayload: IPreparedAggregateReplayPayload | undefined;
+    let preparedReceivingFacts: Effect.Success<
+      ReturnType<typeof prepareAggregateReplayInputForRelease>
+    >['receivingFacts'];
     if (command.origin !== 'subscription') {
       const sourceRelease = registry.releases[command.aggregateVersion];
       const retainedSource =
@@ -161,44 +165,53 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
             sourceRelease?.actors[command.actorName]?.version !==
               command.actorVersion);
         if (needsDownAdapter || needsSourceProvenance) {
-          preparedReplayPayload = yield* Effect.tryPromise({
-            try: signal =>
-              prepareReplayPayload(
-                {
-                  systemId: key.systemId,
-                  aggregateId: key.aggregateId,
-                  aggregateName: key.aggregateName,
-                  aggregateIndex: command.aggregateIndex,
-                  commandId: command.id,
-                  receivingAggregateVersion: key.aggregateVersion,
-                },
-                signal,
-              ),
-            catch: error =>
-              ensureZerospinError({
-                code: 'aggregate-replay-adapter-failed',
-                error,
-              }),
-          }).pipe(
-            Effect.timeoutOrElse({
-              duration: '1 second',
-              orElse: () =>
-                Effect.fail(
-                  makeZerospinError('aggregate-replay-adapter-timeout'),
-                ),
-            }),
-            Effect.flatMap(reply =>
-              Schema.decodeUnknownEffect(PreparedAggregateReplayPayloadSchema)(
-                reply,
-                { onExcessProperty: 'error' },
-              ).pipe(
-                mapParseError({
-                  code: 'aggregate-replay-adapter-output-invalid',
-                  prefix: 'Invalid Aggregate replay adapter output',
+          const request = {
+            systemId: key.systemId,
+            aggregateId: key.aggregateId,
+            aggregateName: key.aggregateName,
+            aggregateIndex: command.aggregateIndex,
+            commandId: command.id,
+            receivingAggregateVersion: key.aggregateVersion,
+          };
+          const prepare = (input: IAggregateReplayAdapterRequest) =>
+            Effect.tryPromise({
+              try: signal => prepareReplayPayload(input, signal),
+              catch: error =>
+                ensureZerospinError({
+                  code: 'aggregate-replay-adapter-failed',
+                  error,
                 }),
+            }).pipe(
+              Effect.timeoutOrElse({
+                duration: '1 second',
+                orElse: () =>
+                  Effect.fail(
+                    makeZerospinError('aggregate-replay-adapter-timeout'),
+                  ),
+              }),
+              Effect.flatMap(reply =>
+                Schema.decodeUnknownEffect(
+                  PreparedAggregateReplayPayloadSchema,
+                )(reply, { onExcessProperty: 'error' }).pipe(
+                  mapParseError({
+                    code: 'aggregate-replay-adapter-output-invalid',
+                    prefix: 'Invalid Aggregate replay adapter output',
+                  }),
+                ),
               ),
-            ),
-          );
+            );
+          const result = yield* prepareAggregateReplayInputForRelease({
+            command,
+            release: aggregateRelease,
+            prepare: receivingIdentity =>
+              prepare(
+                receivingIdentity === undefined
+                  ? request
+                  : { ...request, receivingIdentity },
+              ),
+          });
+          preparedReplayPayload = result.prepared;
+          preparedReceivingFacts = result.receivingFacts;
         }
       }
     }
@@ -216,6 +229,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
         mode: 'replay',
         retainedCommand,
         preparedReplayPayload,
+        preparedReceivingFacts,
       }).pipe(Effect.provideContext(context)),
     );
     // Startup must finish this pull before the alarm can deliver a full
@@ -224,7 +238,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     const committed = yield* materialize.pipe(
       Effect.catch(error => {
         if (
-          error === DownAdapterRefused ||
+          error === AdapterRefused ||
           error.code !== 'selection-backlog-full' ||
           source !== 'pull' ||
           !selectionFanout

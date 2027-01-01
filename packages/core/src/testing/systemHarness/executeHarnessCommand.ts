@@ -9,9 +9,9 @@ import {
   isAuthenticatedActorCommand,
   resolveActorAdmission,
 } from '../../actor/resolveActorAdmission.ts';
+import { AdapterRefused } from '../../contracts/AdapterRefused.ts';
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
 import { checkActorWrites } from '../../contracts/checkActorWrites.ts';
-import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import { encodeOperation } from '../../contracts/encodeOperation.ts';
 import {
   evaluatePreparedContract,
@@ -161,6 +161,7 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
     const invocation = yield* prepareAggregateInvocation({
       contract,
       command,
+      identity: claims?.identity,
     });
     const selection = yield* validateAggregateCommand({
       aggregateRelease: store.release,
@@ -207,6 +208,7 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
     const invocation = yield* prepareServiceInvocation({
       contract,
       command,
+      identity: claims?.identity,
     });
     const selection = yield* validateServiceCommand({
       serviceRelease: store.release,
@@ -249,7 +251,7 @@ export const executeCommandTx = Effect.fn('executeHarnessCommand')(function* (
     Effect.Success<
       ReturnType<typeof evaluateAggregate | typeof evaluateService>
     >,
-    IContractFailure | typeof DownAdapterRefused,
+    IContractFailure | typeof AdapterRefused,
     unknown
   > {
     if (store.kind === 'aggregate' && 'aggregateName' in command) {
@@ -261,7 +263,7 @@ export const executeCommandTx = Effect.fn('executeHarnessCommand')(function* (
     return yield* makeZerospinError('contract-family-mismatch');
   }).pipe(
     Effect.mapError(failure =>
-      failure === DownAdapterRefused
+      failure === AdapterRefused
         ? makeZerospinError('contract-down-adapter-refused')
         : failure,
     ),

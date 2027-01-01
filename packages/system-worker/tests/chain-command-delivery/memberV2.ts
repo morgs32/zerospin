@@ -16,10 +16,10 @@ export const memberV2 = upgradeActor({
   up: { access: ({ role }) => ({ permission: role }) },
   down: { access: ({ permission }) => ({ role: permission }) },
   guards: {
-    update: ({ identity, claims, access }) =>
+    update: ({ identity, access }) =>
       Effect.gen(function* () {
         const permission = yield* access.permission;
-        replayGuard(identity, claims, permission);
+        replayGuard(identity, permission);
         if (permission === 'writer') {
           return yield* makeZerospinError('review-required');
         }

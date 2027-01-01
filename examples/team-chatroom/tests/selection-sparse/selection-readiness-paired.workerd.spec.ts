@@ -58,7 +58,7 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
     ...direct,
     actorName: 'admin',
     actorVersion: 1,
-    claims: { identity: { userId }, claims: {} },
+    claims: { identity: { userId } },
   } as const;
   const invitation = { invitationId: 'inv_acme', requestedByUserId: userId };
   const succeeded = { _tag: 'Success', success: { _tag: 'Success' } };

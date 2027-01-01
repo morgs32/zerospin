@@ -99,7 +99,7 @@ async function startActor(actorName: 'operator' | 'auditor') {
       serviceName: release.serviceName,
       serviceVersion: release.serviceVersion,
       nodeId: null,
-      claims: { identity: actor.identity, claims: { department: 'billing' } },
+      claims: { identity: actor.identity },
       projection: {},
       serviceSessionLock: makeServiceSessionLock({
         kind: 'service',

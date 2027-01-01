@@ -35,7 +35,6 @@ export const encodeInitializationFacts = Effect.fn('encodeInitializationFacts')(
       directActorFacts(actor.authentication),
     )({
       identity: facts.identity,
-      claims: facts.claims,
       ...(facts.expiresAt === undefined ? {} : { expiresAt: facts.expiresAt }),
     }).pipe(parse);
     return yield* Schema.decodeUnknownEffect(ActorFactsSchema)(encoded, {

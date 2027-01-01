@@ -31,7 +31,6 @@ export const shopper = {
   claims: {
     aggregateId: user.aggregateId,
     identity: { userId: user.aggregateId },
-    claims: {},
     projection: {},
     identityBindings: {},
   },
@@ -48,7 +47,7 @@ export const catalog = {
   origin: 'session',
   actorName: 'catalog',
   actorVersion: 1,
-  claims: { identity: { userId: user.aggregateId }, claims: {} },
+  claims: { identity: { userId: user.aggregateId } },
   nodeId: 'node_catalog',
   sessionName: 'catalogSession',
   sessionId: 'sesn_catalog',

@@ -22,11 +22,9 @@ export const reader = makeActor({
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.String,
-    claimsSchema: Schema.Struct({ organization: Schema.String }),
     authenticate: ({ credentials }) =>
       Effect.succeed({
         identity: { userId: credentials },
-        claims: { organization: 'red' },
       }),
   },
   aggregateApis: { directory },
@@ -34,15 +32,15 @@ export const reader = makeActor({
     role: Schema.NonEmptyString,
     permissions: Schema.mutable(Schema.Array(Schema.NonEmptyString)),
   }),
-  authorize: ({ identity, claims, aggregateApis }) =>
+  authorize: ({ identity, aggregateApis }) =>
     Effect.gen(function* () {
       const result = yield* aggregateApis
-        .directory(claims.organization)
+        .directory('red')
         .role({ userId: identity.userId });
       if (result._tag === 'Failure') return yield* Effect.fail(result.failure);
       const role = result.success;
       if (role === 'removed') return yield* new ActorAccessDenied();
-      return { role, permissions: [role], ignored: claims.organization };
+      return { role, permissions: [role], ignored: 'red' };
     }),
   selections: { reservation: queries.findMany(reservation) },
   exposedModels: { reservation },

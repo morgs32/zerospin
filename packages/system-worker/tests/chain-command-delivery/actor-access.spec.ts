@@ -138,7 +138,6 @@ const bob = {
   claims: {
     aggregateId: key.aggregateId,
     identity: { userId: 'arv_bob' },
-    claims: {},
     projection: {},
     identityBindings: {},
   },

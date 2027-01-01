@@ -34,10 +34,7 @@ export function matchesAggregateOriginal(
   );
 }
 
-export const AggregateActorFactsSchema = Schema.Struct({
-  ...SessionIdentityClaimsSchema.fields,
-  claims: Schema.Record(Schema.String, Schema.Json),
-});
+export const AggregateActorFactsSchema = SessionIdentityClaimsSchema;
 
 export function aggregateSessionClaims<I extends IIdentityShape>(
   shape: I,

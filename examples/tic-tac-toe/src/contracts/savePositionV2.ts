@@ -17,10 +17,7 @@ export const savePositionV2 = sdk.upgradeContract({
     },
   },
   operations: { createSavedPosition: savedPositionV2.operations.create },
-  down: Effect.fn('savePositionV2.down')(function* (props) {
-    const { payload } = props;
-    return payload;
-  }),
+  down: ({ payload }) => payload,
   program: Effect.fn('savePositionV2.program')(function* (props) {
     const { db, payload, failures, operations } = props;
     const current = yield* db.findFirst(game, {

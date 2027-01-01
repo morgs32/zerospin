@@ -32,7 +32,6 @@ import type {
 } from '../../contracts/make/makeContractReadDb.ts';
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IDb, IDbConfig, IResourceDbConfig } from '../../drizzle/types.ts';
-import type { IClaimsSchema } from '../../identity/types.ts';
 import {
   captureSelectionDefinition,
   trustedIdentityEncoder,
@@ -339,9 +338,13 @@ function snapshotSelectionCallbacks(props: {
   return { config: snapshot(props.config, props.table, []), aliases };
 }
 
+type ISelectionIdentitySchema = Schema.Struct<
+  Readonly<Record<string, Schema.Codec<unknown, unknown>>>
+>;
+
 function describeSelectionBindings(
   parameters: readonly unknown[],
-  identity?: IClaimsSchema,
+  identity?: ISelectionIdentitySchema,
 ): ISelectionQuery['bindings'] {
   return parameters.map(parameter => {
     const placeholder = is(parameter, Placeholder)
@@ -472,7 +475,7 @@ export function captureProjectionSource(
   description: IProjectionDescription,
   db = description[queryDb],
   key = description.model.modelName,
-  identity?: IClaimsSchema,
+  identity?: ISelectionIdentitySchema,
 ) {
   const model = description.model;
   // An Actor can be authored before the consuming release is known. Retain
@@ -790,7 +793,7 @@ export type IValidQuerySelections<
 export function captureSelections<
   DB extends IAnyQueryDbVersion,
   SELECTIONS extends IQuerySelections,
-  S extends IClaimsSchema | undefined = undefined,
+  S extends ISelectionIdentitySchema | undefined = undefined,
 >(
   db: DB,
   selections: SELECTIONS,
@@ -818,7 +821,9 @@ export function captureSelections<
       ICapturedSelections<
         DB['models'],
         SELECTIONS,
-        S extends IClaimsSchema ? S['Type'] : Readonly<Record<never, never>>
+        S extends ISelectionIdentitySchema
+          ? S['Type']
+          : Readonly<Record<never, never>>
       >
     >(
       (
@@ -826,7 +831,9 @@ export function captureSelections<
       ): value is ICapturedSelections<
         DB['models'],
         SELECTIONS,
-        S extends IClaimsSchema ? S['Type'] : Readonly<Record<never, never>>
+        S extends ISelectionIdentitySchema
+          ? S['Type']
+          : Readonly<Record<never, never>>
       > => value === captured,
     ),
   )(captured);

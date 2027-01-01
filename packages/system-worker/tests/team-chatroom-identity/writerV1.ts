@@ -17,7 +17,7 @@ export const writerV1 = makeActor({
     identity: chatIdentity,
     credentialsSchema: Schema.Struct({ userId: Schema.String }),
     authenticate: ({ credentials }) =>
-      Effect.succeed({ identity: credentials, claims: {} }),
+      Effect.succeed({ identity: credentials }),
   },
   exposedModels: { message: messageV1 },
   session: {},

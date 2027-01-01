@@ -1,8 +1,8 @@
 import { UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { applyAdmittedSubscriptionTx } from '@zerospin/core/contracts/applyAdmittedSubscriptionTx';
 import { checkActorWrites } from '@zerospin/core/contracts/checkActorWrites';
 import { commandRefusalCodes } from '@zerospin/core/contracts/commandRefusalCodes';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeBusinessFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
@@ -49,6 +49,7 @@ export const executeAggregateCommandTx = makeFn(
   mode: 'original' | 'replay',
   preparedReplayPayload?: IPreparedAggregateReplayPayload,
   originalActorClaims?: Readonly<Record<string, unknown>>,
+  preparedReceivingFacts?: Parameters<typeof resolveAggregateExecution>[4],
 ) {
   const { command } = commandContext;
   if (command.origin === 'subscription') {
@@ -81,6 +82,7 @@ export const executeAggregateCommandTx = makeFn(
           executionAggregateRelease,
           preparedReplayPayload,
           originalActorClaims,
+          preparedReceivingFacts,
         );
         executionContract = execution.executionContract;
         const evaluated = yield* evaluateAggregateCommand(
@@ -193,7 +195,7 @@ export const executeAggregateCommandTx = makeFn(
           : undefined;
   if (failure === undefined) return yield* Effect.failCause(exit.cause);
   // Source provenance and input were checked before a local support refusal.
-  if (failure === DownAdapterRefused) {
+  if (failure === AdapterRefused) {
     if (mode !== 'replay' || executionContract !== undefined) {
       return yield* makeZerospinError('contract-down-adapter-refused');
     }

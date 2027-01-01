@@ -1,6 +1,5 @@
 import {
   makeZerospinError,
-  type IAnyError,
   type IFrameworkError,
   type IScopedError,
 } from '@zerospin/error';
@@ -16,7 +15,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
-import { mapValues } from 'es-toolkit';
+import { isEqual, mapValues } from 'es-toolkit';
 
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { patchRecord } from '../../declaration/patchRecord.ts';
@@ -78,6 +77,7 @@ import type {
   IContractProgram,
   IContractRelease,
   IKnownCommand,
+  IPayloadAdapterInput,
   IPreparedInvocation,
   IServiceContractRelease,
 } from '../types.ts';
@@ -91,8 +91,8 @@ const upgradeEdges = new WeakMap<
   object,
   {
     parent: IContractRelease;
-    up?: (props: { payload: unknown }) => Effect.Effect<unknown, IAnyError>;
-    down?: (props: { payload: unknown }) => Effect.Effect<unknown, IAnyError>;
+    up?: (props: IPayloadAdapterInput<unknown>) => unknown;
+    down?: (props: IPayloadAdapterInput<unknown>) => unknown;
   }
 >();
 const nextVersions = new WeakMap<object, IContractRelease>();
@@ -177,9 +177,8 @@ export const PayloadFieldDescriptorSchema = Schema.declare(
 const PayloadAdapterSchema = Schema.declare(
   (
     input: unknown,
-  ): input is (props: {
-    payload: unknown;
-  }) => Effect.Effect<unknown, IAnyError> => typeof input === 'function',
+  ): input is (props: IPayloadAdapterInput<unknown>) => unknown =>
+    typeof input === 'function',
 );
 const ContractProgramSchema = Schema.declare(
   (input: unknown): input is IContractProgram => typeof input === 'function',
@@ -486,6 +485,10 @@ const UpgradeReleasePropsSchema = Schema.Struct({
   down: Schema.optionalKey(PayloadAdapterSchema),
 });
 
+function identityPayload({ payload }: IPayloadAdapterInput<unknown>) {
+  return payload;
+}
+
 export function constructUpgradedContractRelease(
   contract: IContractRelease,
   input: unknown,
@@ -586,10 +589,18 @@ function upgradeContract(
       program: program ?? previousCallbacks.program,
     },
   );
+  const passthrough = isEqual(
+    Object.keys(contract.payload).sort(),
+    Object.keys(next.payload).sort(),
+  )
+    ? identityPayload
+    : undefined;
+  const adaptUp = up ?? passthrough;
+  const adaptDown = down ?? passthrough;
   upgradeEdges.set(next, {
     parent: contract,
-    up: up ?? (({ payload }) => Effect.succeed(payload)),
-    ...(down === undefined ? {} : { down }),
+    ...(adaptUp === undefined ? {} : { up: adaptUp }),
+    ...(adaptDown === undefined ? {} : { down: adaptDown }),
   });
   nextVersions.set(contract, next);
   return next;

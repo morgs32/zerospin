@@ -1,3 +1,4 @@
+import { PreparedFactFieldsSchema } from '@zerospin/core/actor/adaptActorFacts';
 import { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import * as Schema from 'effect/Schema';
@@ -12,6 +13,7 @@ export const AggregateReplayAdapterRequestSchema = Schema.Struct({
   ),
   commandId: ActorCommandSchema.fields.id,
   receivingAggregateVersion: VersionSchema,
+  receivingIdentity: Schema.optionalKey(PreparedFactFieldsSchema),
 });
 
 export type IAggregateReplayAdapterRequest =

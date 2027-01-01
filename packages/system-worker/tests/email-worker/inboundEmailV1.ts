@@ -18,7 +18,6 @@ export const inboundEmailV1 = makeActor({
   authentication: {
     identity: workerIdentity,
     credentialsSchema: Schema.Struct({ token: Schema.String }),
-    claimsSchema: Schema.Struct({ mailbox: Schema.String }),
     authenticate: Effect.fn('inboundEmail.authenticate')(function* (props) {
       const { aggregateId, credentials } = props;
       if (credentials.token !== 'delivery-token') {
@@ -31,14 +30,15 @@ export const inboundEmailV1 = makeActor({
       }
       return {
         identity: { workerId: 'inbound' },
-        claims: { mailbox: 'permitted' },
         expiresAt: Date.UTC(2100, 0, 1),
       };
     }),
   },
   authorize: Effect.fn('inboundEmail.authorize')(function* (props) {
-    const { claims, aggregateId } = props;
-    if (claims.mailbox !== aggregateId) return yield* new ActorAccessDenied();
+    const { identity, aggregateId } = props;
+    if (identity.workerId !== 'inbound' || aggregateId !== 'permitted') {
+      return yield* new ActorAccessDenied();
+    }
   }),
   db,
   selections: { delivery: db.findMany(deliveryV1) },

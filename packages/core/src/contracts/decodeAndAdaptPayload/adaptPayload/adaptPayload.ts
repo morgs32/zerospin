@@ -7,12 +7,11 @@ import {
 import { makeEffectSchema, PrimitiveKind, type IShape } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { cloneDeep, isPlainObject, mapValues } from 'es-toolkit';
 
-import { runAuthoredCallback } from '../../../execution/runAuthoredCallback.ts';
+import { guardFacts, UnrecordedFact } from '../../../actor/Unrecorded.ts';
 import type { IInferCommandPayload } from '../../../models/types.ts';
-import { DownAdapterRefused } from '../../DownAdapterRefused.ts';
-import type { IPayloadHistory } from '../../payloadHistory.ts';
+import { AdapterRefused } from '../../AdapterRefused.ts';
 import type { IContractRelease } from '../../types.ts';
 
 export function adaptPayload<
@@ -22,7 +21,7 @@ export function adaptPayload<
 >(
   contract: CONTRACT,
   props: {
-    history?: IPayloadHistory | undefined;
+    identity?: Readonly<Record<string, unknown>> | undefined;
     fromVersion: FROM;
     toVersion: TO;
     payload: IShape extends NonNullable<CONTRACT['__payloads']>[FROM]
@@ -35,7 +34,7 @@ export function adaptPayload<
   IShape extends NonNullable<CONTRACT['__payloads']>[TO]
     ? any
     : IInferCommandPayload<NonNullable<CONTRACT['__payloads']>[TO]>,
-  | typeof DownAdapterRefused
+  | typeof AdapterRefused
   | IZerospinError<
       | 'contract-payload-version-unsupported'
       | 'validate-command-payload-failed'
@@ -51,19 +50,19 @@ export function adaptPayload(
     fromVersion: number;
     toVersion: number;
     payload: unknown;
-    history?: IPayloadHistory | undefined;
+    identity?: Readonly<Record<string, unknown>> | undefined;
   },
-): Effect.Effect<unknown, typeof DownAdapterRefused | IZerospinError>;
+): Effect.Effect<unknown, typeof AdapterRefused | IZerospinError>;
 export function adaptPayload(
   contract: IContractRelease,
   props: {
     fromVersion: number;
     toVersion: number;
     payload: unknown;
-    history?: IPayloadHistory | undefined;
+    identity?: Readonly<Record<string, unknown>> | undefined;
   },
 ) {
-  const { fromVersion, toVersion, payload, history } = props;
+  const { fromVersion, toVersion, payload, identity } = props;
 
   return Effect.fn('contracts.adaptPayload')(function* () {
     const { commandName } = contract;
@@ -147,12 +146,26 @@ export function adaptPayload(
           }),
         );
       }
-      const result = yield* runAuthoredCallback({
-        program: Effect.suspend(() => adapter({ payload: adapted, history })),
-        code: 'contract-payload-adapter-failed',
+      const result = yield* Effect.try({
+        try: () =>
+          identity === undefined
+            ? adapter({ payload: adapted })
+            : adapter({
+                payload: adapted,
+                identity: guardFacts(cloneDeep(identity)),
+              }),
+        catch: error =>
+          error instanceof UnrecordedFact
+            ? AdapterRefused
+            : makeZerospinError('contract-payload-adapter-failed'),
       });
-      if (!upward && result === DownAdapterRefused) {
-        return yield* Effect.fail(DownAdapterRefused);
+      if (result === AdapterRefused) {
+        return yield* Effect.fail(AdapterRefused);
+      }
+      if (!isPlainObject(result) || Effect.isEffect(result)) {
+        return yield* makeZerospinError(
+          'contract-payload-adapter-output-invalid',
+        );
       }
       adapted = yield* Schema.decodeUnknownEffect(
         Schema.toType(makeEffectSchema(destination.payload)),

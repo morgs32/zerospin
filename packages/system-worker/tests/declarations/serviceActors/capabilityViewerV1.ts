@@ -24,17 +24,15 @@ export const capabilityViewerV1 = makeActor({
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ token: Schema.Literal('reader') }),
-    claimsSchema: Schema.Struct({ role: Schema.String }),
     authenticate: () =>
       Effect.succeed({
         identity: { userId: 'rsv_selected' },
-        claims: { role: 'reader' },
       }),
   },
   accessSchema: Schema.Struct({ role: Schema.String }),
   authorize: props =>
     Effect.gen(function* () {
-      const { db, identity, claims } = props;
+      const { db, identity } = props;
       if (
         'sessionName' in props ||
         'executeCommand' in props ||
@@ -45,10 +43,10 @@ export const capabilityViewerV1 = makeActor({
       const denied = yield* db.findFirst(reservation, {
         where: { id: 'rsv_selected', expiresAt: -1 },
       });
-      if (denied && identity.userId === denied.id && claims.role === 'reader') {
+      if (denied && identity.userId === denied.id) {
         return yield* new ActorAccessDenied();
       }
-      return { role: claims.role };
+      return { role: 'reader' };
     }),
   contracts: {
     createReservation,

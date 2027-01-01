@@ -8,7 +8,7 @@ import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-/** Validate the policy, authenticate once, and return the encoded authenticated claims. */
+/** Validate the policy, authenticate once, and encode the verified identity and optional expiry. */
 export const authenticateServiceClaims = makeFn(
   'ServiceApi.authenticateServiceClaims',
 )(function* (props: {
@@ -54,7 +54,7 @@ export const authenticateServiceClaims = makeFn(
   return yield* Schema.encodeEffect(actor.claimsSchema)(claims).pipe(
     mapParseError({
       code: 'identity-result-invalid',
-      prefix: 'Claims could not be encoded',
+      prefix: 'Identity could not be encoded',
     }),
   );
 });

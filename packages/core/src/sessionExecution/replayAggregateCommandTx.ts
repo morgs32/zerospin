@@ -72,7 +72,9 @@ export function replayAggregateCommandTx(
       return yield* makeZerospinError('pending-command-contract-missing');
     }
     if ('claimsSchema' in definition) {
-      yield* Schema.decodeUnknownEffect(definition.claimsSchema)(inputClaims);
+      yield* Schema.decodeUnknownEffect(definition.claimsSchema)(inputClaims, {
+        onExcessProperty: 'error',
+      });
     }
     const payload = yield* decodeAndAdaptPayload(contract, { command });
     const { models, serviceModels } = definition;

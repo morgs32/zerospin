@@ -8,8 +8,14 @@ export const createReservationV3 = upgradeContract({
   from: createReservationV2,
   version: 3,
   payload: { expiresAt: primitives.integer() },
-  up: ({ payload }) =>
-    Effect.succeed({ ...payload, expiresAt: Number(payload.expiresAt) + 5 }),
+  up: ({ payload }) => ({
+    ...payload,
+    expiresAt: Number(payload.expiresAt) + 5,
+  }),
+  down: ({ payload }) => ({
+    ...payload,
+    expiresAt: String(payload.expiresAt - 5),
+  }),
   program: Effect.fn(function* ({ payload, operations, failures }) {
     const expiresAt = payload.expiresAt;
     if (expiresAt === -2) {

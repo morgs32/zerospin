@@ -7,7 +7,7 @@ import type {
   IServiceActorSessionAdmission,
 } from './ownerOperations/validateNativeActorSession.js';
 
-/** Credentials, policy claims and authorization results never leave the release in a Session response. */
+/** Release responses keep credentials and private authorization results on the release. */
 export function aggregateSessionIdentity(
   claims: IAggregateActorSessionAdmission['claims'],
 ) {
@@ -31,7 +31,7 @@ export function serviceSessionIdentity(
   };
 }
 
-/** A fresh open has no bound Node yet. Identify the denied author without disclosing policy claims. */
+/** A fresh open has no bound Node yet. Identify the denied author by verified identity. */
 export function identifyDeniedSession(
   claims: Readonly<Record<string, unknown>>,
 ) {

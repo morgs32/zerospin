@@ -1,14 +1,15 @@
 import {
   DownFactsSchema,
+  PreparedFactFieldsSchema,
   prepareDownFacts,
+  readPreparedFactFields,
 } from '@zerospin/core/actor/adaptActorFacts';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { AdmittedServiceOriginalSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
-import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { executionContracts } from '@zerospin/core/declaration/executionContracts';
@@ -39,6 +40,7 @@ export const ServiceReplaySourceRequestSchema = Schema.Struct({
   command: Schema.toType(AdmittedServiceOriginalSchema),
   receivingActorVersion: Schema.NullOr(VersionSchema),
   receivingContractVersion: Schema.NullOr(VersionSchema),
+  receivingIdentity: Schema.optionalKey(PreparedFactFieldsSchema),
 });
 
 export const PreparedServiceReplayInputSchema = Schema.Union([
@@ -49,6 +51,10 @@ export const PreparedServiceReplayInputSchema = Schema.Union([
     adaptedPayload: Schema.String,
     downFacts: Schema.NullOr(DownFactsSchema),
     actorClaims: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+  Schema.Struct({
+    _tag: Schema.Literal('AwaitingReceivingIdentity'),
+    actorClaims: Schema.Record(Schema.String, Schema.Unknown),
   }),
   Schema.Struct({ _tag: Schema.Literal('Unsupported') }),
   Schema.Struct({
@@ -66,7 +72,12 @@ export function prepareServiceReplaySource(
   release: IAnyServiceRelease,
   request: typeof ServiceReplaySourceRequestSchema.Type,
 ) {
-  const { command, receivingContractVersion, receivingActorVersion } = request;
+  const {
+    command,
+    receivingContractVersion,
+    receivingActorVersion,
+    receivingIdentity,
+  } = request;
   const preparation = Effect.gen(function* () {
     yield* validateServiceReplayDecision(command);
     yield* validateContinuationGrant({ release, command });
@@ -89,6 +100,18 @@ export function prepareServiceReplaySource(
     ) {
       return yield* makeZerospinError('service-replay-adapter-source-invalid');
     }
+    const downgrade =
+      receivingContractVersion !== null &&
+      receivingContractVersion < command.contractVersion;
+    const needsReceivingIdentity =
+      downgrade &&
+      actorReplay !== undefined &&
+      receivingActorVersion !== null &&
+      receivingActorVersion > actorReplay.actor.version &&
+      command.actorAccess?._tag === 'Authorized';
+    if (receivingIdentity !== undefined && !needsReceivingIdentity) {
+      return yield* makeZerospinError('service-replay-adapter-request-invalid');
+    }
     if (command.actorAccess?._tag === 'ActorAccessDenied') {
       return { _tag: 'Denied' } as const;
     }
@@ -97,26 +120,17 @@ export function prepareServiceReplaySource(
       actorReplay === undefined
         ? yield* decodeAndAdaptPayload(contract, { command })
         : actorReplay.sourcePayload;
-    let adaptedPayload = command.payload;
     if (
-      receivingContractVersion !== null &&
-      receivingContractVersion < command.contractVersion
+      downgrade &&
+      !resolveContractVersion(contract, receivingContractVersion)
     ) {
-      if (
-        resolveContractVersion(contract, receivingContractVersion) === undefined
-      ) {
-        return { _tag: 'Unsupported' } as const;
-      }
-      const adapted = yield* adaptPayload(contract, {
-        fromVersion: command.contractVersion,
-        toVersion: receivingContractVersion,
-        payload: sourcePayload,
-        history: payloadHistory(command, actorClaims),
-      });
-      adaptedPayload = yield* encodePayload(contract, {
-        version: receivingContractVersion,
-        payload: adapted,
-      });
+      return { _tag: 'Unsupported' } as const;
+    }
+    if (needsReceivingIdentity && receivingIdentity === undefined) {
+      return {
+        _tag: 'AwaitingReceivingIdentity',
+        actorClaims: actorReplay.actorClaims,
+      } as const;
     }
     const downFacts = yield* Effect.result(
       prepareDownFacts({
@@ -129,7 +143,7 @@ export function prepareServiceReplaySource(
     );
     if (downFacts._tag === 'Failure') {
       if (
-        downFacts.failure === DownAdapterRefused &&
+        downFacts.failure === AdapterRefused &&
         receivingActorVersion !== null
       ) {
         return {
@@ -138,6 +152,29 @@ export function prepareServiceReplaySource(
         } as const;
       }
       return yield* Effect.fail(downFacts.failure);
+    }
+    let adaptedPayload = command.payload;
+    if (downgrade) {
+      if (actorReplay !== undefined && receivingActorVersion === null) {
+        return yield* makeZerospinError(
+          'service-replay-adapter-request-invalid',
+        );
+      }
+      const identityFields = receivingIdentity ?? downFacts.success?.identity;
+      const identity =
+        identityFields === undefined
+          ? actorReplay?.actorClaims.identity
+          : readPreparedFactFields(identityFields);
+      const adapted = yield* adaptPayload(contract, {
+        fromVersion: command.contractVersion,
+        toVersion: receivingContractVersion,
+        payload: sourcePayload,
+        identity,
+      });
+      adaptedPayload = yield* encodePayload(contract, {
+        version: receivingContractVersion,
+        payload: adapted,
+      });
     }
     return {
       _tag: 'Prepared',
@@ -156,7 +193,7 @@ export function prepareServiceReplaySource(
     } satisfies IPreparedServiceReplayInput;
   }).pipe(
     Effect.catchIf(
-      failure => failure === DownAdapterRefused,
+      failure => failure === AdapterRefused,
       () => Effect.succeed({ _tag: 'Unsupported' } as const),
     ),
   );

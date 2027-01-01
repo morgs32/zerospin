@@ -15,6 +15,7 @@ import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { ContractSpecSchema } from '@zerospin/core/contracts/ContractSpecSchema';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
@@ -617,7 +618,7 @@ describe('Actor Release specs', () => {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema,
       authenticate: props => {
-        return Effect.succeed({ identity: props.credentials, claims: {} });
+        return Effect.succeed({ identity: props.credentials });
       },
     } satisfies IAggregateAuthentication<typeof credentialsSchema>;
     const authorize = () => Effect.void;
@@ -712,7 +713,6 @@ describe('Actor Release specs', () => {
         authenticate: () =>
           Effect.succeed({
             identity: { userId: 'reader' },
-            claims: { department: 'sales' },
           }),
       },
       contracts: operator.contracts,
@@ -1012,12 +1012,9 @@ describe('SystemSpec bindings', () => {
       credentialsJsonSchema: Schema.toJsonSchemaDocument(
         accountV1.actors.viewer.authentication.credentialsSchema,
       ),
-      claimsJsonSchema: Schema.toJsonSchemaDocument(
-        accountV1.actors.viewer.claimsSchema,
-      ),
     });
     expect(operator.authentication).toHaveProperty('credentialsJsonSchema');
-    expect(operator.authentication).toHaveProperty('claimsJsonSchema');
+    expect(operator.authentication).not.toHaveProperty('claimsJsonSchema');
     expect(operator.contracts.createReservation).toBe(1);
     expect(operator.selections.reservation?.modelName).toBe('reservation');
     expect(account.releases[1]!.trustedContracts.receiveCommand).toBe(1);
@@ -1192,7 +1189,6 @@ function recordReceipt(
 }
 
 function receiptHistory() {
-  const claims = Schema.Struct({ userId: Schema.String });
   const v1 = makeContract({
     definition: defineServiceContract('recordReceipt'),
     version: 1,
@@ -1205,7 +1201,8 @@ function receiptHistory() {
     from: v1,
     version: 2,
     payload: { value: primitives.text() },
-    up: ({ payload }) => Effect.succeed({ value: String(payload.value) }),
+    up: ({ payload }) => ({ value: String(payload.value) }),
+    down: (): typeof AdapterRefused => AdapterRefused,
     program: ({ operations, payload }) =>
       recordReceipt(payload.value, operations),
   });
@@ -1220,11 +1217,9 @@ function receiptHistory() {
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Literal('reader'),
-      claimsSchema: claims,
       authenticate: () =>
         Effect.succeed({
           identity: { userId: 'reader' },
-          claims: { userId: 'reader' },
         }),
     },
     selections: { receipt: db.findMany(receiptV1) },

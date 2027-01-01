@@ -46,7 +46,11 @@ export const validateServiceReplayActor = Effect.fn(
     release,
     command,
   });
-  const actorClaims = yield* Schema.decodeUnknownEffect(claimsSchema)(
+  const actorClaimsSchema: Schema.Decoder<{
+    readonly identity: Readonly<Record<string, unknown>>;
+    readonly expiresAt?: number;
+  }> = claimsSchema;
+  const actorClaims = yield* Schema.decodeUnknownEffect(actorClaimsSchema)(
     command.claims,
     {
       onExcessProperty: 'error',

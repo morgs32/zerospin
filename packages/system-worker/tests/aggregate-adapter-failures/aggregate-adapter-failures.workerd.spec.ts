@@ -1,8 +1,8 @@
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { decodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
@@ -33,7 +33,6 @@ import {
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { getTableName, sql } from 'drizzle-orm';
-import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -881,7 +880,7 @@ testPinnedOwners(
         origin: 'direct',
         actorName: 'recorder',
         actorVersion: 2,
-        claims: { identity: { userId }, claims: {} },
+        claims: { identity: { userId } },
         commandName: 'recordCheckoutNote',
         contractVersion: 1,
         payload: JSON.stringify({ noteId }),
@@ -943,7 +942,7 @@ testPinnedOwners(
       origin: 'direct',
       actorName: 'recorder',
       actorVersion: 1,
-      claims: { identity: { userId: 'old-bob' }, claims: {} },
+      claims: { identity: { userId: 'old-bob' } },
       commandName: 'recordCheckoutNote',
       contractVersion: 1,
       payload: '{"noteId":"chs_bob"}',
@@ -1013,7 +1012,7 @@ testPinnedOwners(
         origin: 'direct',
         actorName: 'recorder',
         actorVersion: 2,
-        claims: { identity: { userId: 'new-revoked' }, claims: {} },
+        claims: { identity: { userId: 'new-revoked' } },
         commandName: 'recordCheckoutNote',
         contractVersion: 1,
         payload: '{"noteId":"chs_denied"}',
@@ -1096,7 +1095,6 @@ testGameReplay(
               identity: { userId: 'player' },
               identityBindings: {},
               projection: {},
-              claims: { instanceId: 'gam_replay' },
             },
             nodeId: 'node_game_replay',
             sessionName: 'game',
@@ -1417,7 +1415,7 @@ testGameReplay(
 );
 
 testFinishedGame(
-  'saves finished Games with no next turn and refuses unavailable or differently claimed Games',
+  'saves finished Games with no next turn and refuses a different Game address',
   async () => {
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
       `avr_${getInstanceSystemId()}/player.finished/game/3`,
@@ -1458,7 +1456,6 @@ testFinishedGame(
               identity: { userId: 'player' },
               identityBindings: {},
               projection: {},
-              claims: { instanceId: 'gam_finished' },
             },
             nodeId: 'node_finished',
             sessionName: 'game',
@@ -1562,39 +1559,28 @@ testFinishedGame(
             )(finished.content),
           ).toEqual({ board: 'XXXOO....', turn: null });
           const beforeRefusals = db.select().from(positions).all();
-          for (const [gameId, instanceId, positionId, code] of [
-            ['gam_missing', 'gam_missing', 'pos_missing', 'game-unavailable'],
-            [
-              'gam_finished',
-              'gam_other',
-              'pos_wrong_claim',
-              'aggregate-guard-failed',
-            ],
-          ] as const) {
-            const refused = yield* materializeCommandTx(db, {
-              ...originalInput,
-              row: {
-                ...create,
-                id: `cmd_refuse_${positionId}`,
-                aggregateIndex: ++aggregateIndex,
-                pushIndex: ++pushIndex,
-                sessionIndex: pushIndex,
-                commandName: 'savePosition',
-                contractVersion: 2,
-                claims: {
-                  ...create.claims,
-                  claims: { ...create.claims.claims, instanceId },
-                },
-                payload: JSON.stringify({ gameId, positionId }),
-              },
-            });
-            expect(refused?.outcome).toMatchObject({
-              _tag: 'Failure',
-              failure: { code },
-            });
-            expect(refused?.operations).toEqual([]);
-            expect(db.select().from(positions).all()).toEqual(beforeRefusals);
-          }
+          const refused = yield* materializeCommandTx(db, {
+            ...originalInput,
+            row: {
+              ...create,
+              id: 'cmd_refuse_other_game',
+              aggregateIndex: ++aggregateIndex,
+              pushIndex: ++pushIndex,
+              sessionIndex: pushIndex,
+              commandName: 'savePosition',
+              contractVersion: 2,
+              payload: JSON.stringify({
+                gameId: 'gam_other',
+                positionId: 'pos_other_game',
+              }),
+            },
+          });
+          expect(refused?.outcome).toMatchObject({
+            _tag: 'Failure',
+            failure: { code: 'aggregate-guard-failed' },
+          });
+          expect(refused?.operations).toEqual([]);
+          expect(db.select().from(positions).all()).toEqual(beforeRefusals);
         }),
       ),
     );
@@ -1624,7 +1610,6 @@ const viewer = {
   claims: {
     aggregateId: 'acc_replay',
     identity: { userId: 'one' },
-    claims: {},
     identityBindings: {},
     projection: {},
   },
@@ -2753,25 +2738,26 @@ for (const [name, adapter, code] of [
   [
     'failed',
     {
-      down: () =>
-        Effect.fail(makeZerospinError('contract-down-adapter-refused')),
+      down: () => {
+        throw new Error('contract down adapter failure');
+      },
     },
     'contract-payload-adapter-failed',
   ],
   [
     'invalid',
-    { down: () => Effect.succeed({ value: 1.5 }) },
+    { down: () => ({ value: 1.5 }) },
     'contract-payload-adapter-output-invalid',
   ],
   [
     'async',
-    { down: () => Effect.promise(() => Promise.resolve({ value: 0 })) },
-    null,
+    { down: () => Promise.resolve({ value: 0 }) },
+    'contract-payload-adapter-output-invalid',
   ],
   [
     'refused',
     {
-      down: () => Effect.succeed<typeof DownAdapterRefused>(DownAdapterRefused),
+      down: () => AdapterRefused,
     },
     'contract-down-adapter-refused',
   ],
@@ -2788,14 +2774,20 @@ for (const [name, adapter, code] of [
       expect((await repo.awaitStartup()).result._tag).toBe('Success');
       // refuseReplay has no down adapter. Other cases inject the fault in the V2 declaration.
       if ('down' in adapter) {
-        vi.spyOn(payloadAdapter, 'down').mockImplementation(adapter.down);
+        vi.spyOn(payloadAdapter, 'down').mockImplementation(
+          // @ts-expect-error Exercise an untyped callback returning a Promise.
+          adapter.down,
+        );
       }
       const row = {
         ...replayInput,
         aggregateId: 'acc_adapter',
         commandName: name === 'missing' ? 'refuseReplay' : 'adaptPayload',
         contractVersion: 2,
-        payload: name === 'missing' ? '{"phase":"program"}' : '{"value":0}',
+        payload:
+          name === 'missing'
+            ? '{"phase":"program","note":null}'
+            : '{"value":0}',
         origin: 'direct',
         aggregateVersion,
         outcome,
@@ -2869,19 +2861,9 @@ for (const [name, adapter, code] of [
           return;
         }
         assert(Exit.isFailure(exit));
-        if (code === null) {
-          expect(
-            exit.cause.reasons.some(
-              reason =>
-                Cause.isDieReason(reason) &&
-                Cause.isAsyncFiberError(reason.defect),
-            ),
-          ).toBe(true);
-        } else {
-          expect(exit.cause.reasons).toMatchObject([
-            { _tag: 'Fail', error: { code } },
-          ]);
-        }
+        expect(exit.cause.reasons).toMatchObject([
+          { _tag: 'Fail', error: { code } },
+        ]);
         expect(readMaterialization(instance)).toEqual({ head: [], outbox: [] });
       });
     },
@@ -3642,7 +3624,9 @@ describeOutbox?.('Aggregate external operation outbox', () => {
 
 const teamSystem = makeSystem({
   name: 'team-replay',
-  aggregates: { team: { releases: { 1: teamV1, 2: teamV2, 3: teamV3 } } },
+  aggregates: {
+    team: { releases: { 1: teamV1, 2: teamV2, 3: teamV3 } },
+  },
 });
 const message = {
   ...replayInput,
@@ -3651,29 +3635,31 @@ const message = {
   origin: 'direct',
   actorName: 'member',
   actorVersion: 1,
-  claims: { identity: { accountId: 'alice' }, claims: { role: 'writer' } },
+  claims: { identity: { accountId: 'alice' } },
   actorAccess: {
     _tag: 'Authorized',
     access: { permission: 'writer', note: null },
   },
-  payload: JSON.stringify({ sender: 'untrusted' }),
+  payload: JSON.stringify({ sender: 'Support' }),
 } as const;
 
 testAccountV2.each([
-  { row: message, sender: 'alice' },
+  { row: message, sender: 'alice', display: 'Support', submittedBy: 'alice' },
   {
     row: {
       ...replayInput,
       ...systemInput,
       aggregateName: 'team',
       commandName: 'sendMessage',
-      payload: '{"sender":"welcome"}',
+      payload: '{"sender":"Red"}',
     },
-    sender: 'welcome',
+    sender: 'Red',
+    display: 'Red',
+    submittedBy: null,
   },
 ])(
   'replays Team messages with the original sender $sender',
-  async ({ row, sender }) => {
+  async ({ row, sender, display, submittedBy }) => {
     await runInDurableObject(await openAccountRepo(2), async instance => {
       const evaluated = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
@@ -3688,6 +3674,18 @@ testAccountV2.each([
       expect(evaluated).toMatchObject({
         ...row,
         outcome: { _tag: 'Success', success: sender },
+        operations: [
+          { resourceId: `rpl_message_${sender}`, body: expect.any(String) },
+        ],
+      });
+      const operation = evaluated?.operations[0];
+      if (operation?.operationName !== 'create' || !('body' in operation)) {
+        throw new Error('Expected replay to record a message');
+      }
+      expect(JSON.parse(operation.body)).toEqual({
+        attributes: {
+          observation: JSON.stringify({ sender: display, submittedBy }),
+        },
       });
       expect(readMaterialization(instance).head).toMatchObject([
         { aggregateIndex: 1 },
@@ -3708,6 +3706,7 @@ testAccountV2.each([
         ...message.claims,
         identity: { accountId: 'Legacy-alice' },
       },
+      payload: '{"sender":"disagree"}',
     },
     code: 'command-payload-identity-mismatch',
   },
@@ -3754,7 +3753,8 @@ testAccountV2.each([
     row: {
       ...message,
       contractVersion: 2,
-      payload: '{"organizationId":"staff","senderUserId":"alice"}',
+      payload:
+        '{"organizationId":"staff","sender":"alice","senderUserId":"alice","submittedBy":"alice"}',
     },
     code: 'actor-contract-lineage-unsupported',
   },
@@ -3788,18 +3788,18 @@ const latestMessage = {
   contractVersion: 2,
   claims: {
     identity: { userId: 'alice', organizationId: 'staff' },
-    claims: { badge: 'writer' },
   },
   actorAccess: {
     _tag: 'Authorized',
     access: { role: 'writer', note: null, department: null },
   },
-  payload: '{"organizationId":"staff","senderUserId":"alice"}',
+  payload:
+    '{"organizationId":"staff","sender":"alice","senderUserId":"alice","submittedBy":"alice"}',
 } as const;
 
 testAccountV1.each([
   {
-    badge: 'writer',
+    userId: 'alice',
     result: { _tag: 'Success', success: 'alice' },
     operations: [
       {
@@ -3810,7 +3810,7 @@ testAccountV1.each([
     ],
   },
   {
-    badge: 'unknown',
+    userId: 'unrecorded',
     result: {
       _tag: 'Failure',
       failure: { code: 'aggregate-contract-unsupported' },
@@ -3818,11 +3818,17 @@ testAccountV1.each([
     operations: [],
   },
 ])(
-  'adapts Team facts and payload down in the V2 source release ($badge)',
-  async ({ badge, result, operations }) => {
+  'adapts Team facts and payload down in the V2 source release ($userId)',
+  async ({ userId, result, operations }) => {
     const row = {
       ...latestMessage,
-      claims: { ...latestMessage.claims, claims: { badge } },
+      claims: { identity: { userId, organizationId: 'staff' } },
+      payload: JSON.stringify({
+        organizationId: 'staff',
+        sender: 'alice',
+        senderUserId: userId,
+        submittedBy: userId,
+      }),
     };
     const prepared = prepareAggregateReplaySource(teamV2, {
       command: row,
@@ -3897,7 +3903,8 @@ testAccountV1(
     const prepared = prepareAggregateReplaySource(teamV2, {
       command: {
         ...latestMessage,
-        payload: '{"organizationId":"staff","senderUserId":"mallory"}',
+        payload:
+          '{"organizationId":"staff","sender":"alice","senderUserId":"mallory","submittedBy":"alice"}',
       },
       receivingContractVersion: 1,
       receivingActorVersion: 1,
@@ -3919,28 +3926,20 @@ testAccountV1(
 testAccountV2.each([
   {
     accountId: 'legacy-alice',
-    role: 'writer',
     consumer: 'protected organization binding',
     permission: 'writer',
   },
   {
     accountId: 'alice',
-    role: 'guest',
-    permission: 'writer',
-    consumer: 'guard claim',
-  },
-  {
-    accountId: 'alice',
-    role: 'writer',
     permission: 'reader',
     consumer: 'guard access',
   },
 ])(
   'advances Team replay without operations for an unrecorded $consumer',
-  async ({ accountId, role, permission }) => {
+  async ({ accountId, permission }) => {
     const row = {
       ...message,
-      claims: { identity: { accountId }, claims: { role } },
+      claims: { identity: { accountId } },
       actorAccess: {
         _tag: 'Authorized' as const,
         access: { permission, note: null },

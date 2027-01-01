@@ -1,8 +1,8 @@
 import { UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { applyAdmittedSubscriptionTx } from '@zerospin/core/contracts/applyAdmittedSubscriptionTx';
 import { checkActorWrites } from '@zerospin/core/contracts/checkActorWrites';
 import { commandRefusalCodes } from '@zerospin/core/contracts/commandRefusalCodes';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeBusinessFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
@@ -25,7 +25,10 @@ import { applyServiceOutputTx } from './applyServiceOutputTx.js';
 import { evaluateServiceCommand } from './evaluateServiceCommand.js';
 import { prepareServiceOutput } from './prepareServiceOutput.js';
 import type { readServiceOccurrenceTx } from './readServiceOccurrenceTx.js';
-import { resolveServiceExecution } from './resolveServiceExecution.js';
+import {
+  resolveServiceExecution,
+  type IPreparedReceivingServiceFacts,
+} from './resolveServiceExecution.js';
 
 /**
  * ServiceVersionRepo evaluates one command inside the materialization transaction.
@@ -46,6 +49,7 @@ export const executeServiceOccurrence = makeFn(
   mode: 'original' | 'replay',
   preparedReplayInput?: Parameters<typeof resolveServiceExecution>[2],
   originalActorClaims?: Readonly<Record<string, unknown>>,
+  preparedReceivingFacts?: IPreparedReceivingServiceFacts,
 ) {
   const { command } = occurrence;
   if (command.origin === 'subscription') {
@@ -78,6 +82,7 @@ export const executeServiceOccurrence = makeFn(
           executionRelease,
           preparedReplayInput,
           originalActorClaims,
+          preparedReceivingFacts,
         );
         executionContract = execution.executionContract;
         const evaluated = yield* evaluateServiceCommand(
@@ -175,7 +180,7 @@ export const executeServiceOccurrence = makeFn(
           : undefined;
   if (failure === undefined) return yield* Effect.failCause(exit.cause);
   // Source provenance and input were checked before a local support refusal.
-  if (failure === DownAdapterRefused) {
+  if (failure === AdapterRefused) {
     if (mode !== 'replay' || executionContract !== undefined) {
       return yield* makeZerospinError('contract-down-adapter-refused');
     }

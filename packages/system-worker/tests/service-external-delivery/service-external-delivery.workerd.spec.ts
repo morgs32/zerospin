@@ -1580,7 +1580,7 @@ it('records a provider failure in the private continuation and replays its local
     }),
     actorName: 'operator',
     actorVersion: 1,
-    claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
+    claims: { identity: { userId: 'one' } },
     nodeId: 'node_authored_failure',
     sessionName: 'operator',
     sessionId: 'sesn_authored_failure',

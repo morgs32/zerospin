@@ -180,7 +180,7 @@ export function constructAggregateActor(
     decoded,
     previous,
     address: { aggregateId: Schema.String },
-    makeClaims: aggregateIdentityClaims,
+    makeIdentityEnvelope: aggregateIdentityClaims,
   });
 }
 
@@ -203,7 +203,7 @@ export function constructServiceActor(
       decoded.exposedModels && !decoded.authentication
         ? { aggregateId: Schema.String }
         : {},
-    makeClaims: actorIdentityClaims,
+    makeIdentityEnvelope: actorIdentityClaims,
   });
 }
 
@@ -227,9 +227,11 @@ function captureActor(props: {
   decoded: typeof AggregateProps.Type | typeof ServiceProps.Type;
   previous: IAnyAggregateActorRelease | IAnyServiceActorRelease | undefined;
   address: Readonly<Record<string, typeof Schema.String>>;
-  makeClaims: typeof aggregateIdentityClaims | typeof actorIdentityClaims;
+  makeIdentityEnvelope:
+    | typeof aggregateIdentityClaims
+    | typeof actorIdentityClaims;
 }) {
-  const { actor, decoded, previous, address, makeClaims } = props;
+  const { actor, decoded, previous, address, makeIdentityEnvelope } = props;
   const { name, contracts } = actor;
   if (name === 'system') throw new Error('Reserved Actor name system');
   assertOrdinaryContracts(contracts, `Actor ${name}`);
@@ -394,9 +396,8 @@ function captureActor(props: {
   ) {
     assertInheritedActorPolicy(previous.authentication, authentication);
   }
-  const claims = authentication.claimsSchema ?? Schema.Struct({});
   return Object.assign(captured, {
-    claimsSchema: makeClaims(authentication.identity, claims),
+    claimsSchema: makeIdentityEnvelope(authentication.identity),
     authorize: authorize ?? allow,
   });
 }

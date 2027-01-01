@@ -36,7 +36,7 @@ const original = {
   origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { identity: { userId: 'one' }, department: 'billing' },
+  claims: { identity: { userId: 'one' } },
   nodeId: 'node_external',
   sessionName: 'operator',
   sessionId: 'sesn_external',

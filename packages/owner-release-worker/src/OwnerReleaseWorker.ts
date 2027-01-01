@@ -1,6 +1,6 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { prepareCommandSettlement } from '@zerospin/core/contracts/buildCommandContinuation';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import {
@@ -163,7 +163,7 @@ export function encodeReplayPreparation(
     reason !== undefined &&
     Cause.isFailReason(reason)
   ) {
-    if (reason.error === DownAdapterRefused) {
+    if (reason.error === AdapterRefused) {
       return new Response(serialize({ _tag: 'Refused' }));
     }
     if (isZerospinError(reason.error)) {

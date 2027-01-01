@@ -24,7 +24,7 @@ export const authentication = {
           env,
         );
         if (!userId) throw new Error('Invalid Clerk session');
-        return { identity: { userId }, claims: {} };
+        return { identity: { userId } };
       },
       catch: () => makeZerospinError('clerk-session-invalid'),
     }),

@@ -204,7 +204,7 @@ const reservationInput = {
   ...accountInput,
   actorName: 'reservationManager',
   actorVersion: 1,
-  claims: { identity: { userId: 'manager' }, claims: {} },
+  claims: { identity: { userId: 'manager' } },
   commandName: 'reserveBatch',
 } as const;
 
@@ -1051,7 +1051,6 @@ testV2.each(['original', 'replay'] as const)(
       ),
     );
     expect(evaluation.times).toEqual([
-      ...(mode === 'replay' ? [{ phase: 'adapter', millis: 1_000 }] : []),
       { phase: 'guard', millis: 1_000 },
       { phase: 'program', millis: 1_000 },
     ]);

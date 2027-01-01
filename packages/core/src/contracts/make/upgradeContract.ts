@@ -1,4 +1,3 @@
-import type { IAnyError } from '@zerospin/error';
 import type { Effect, Schema } from 'effect';
 
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
@@ -8,8 +7,8 @@ import type {
   IPatched,
 } from '../../declaration/patchRecord.ts';
 import type { IInferCommandPayload } from '../../models/types.ts';
+import type { AdapterRefused } from '../AdapterRefused.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
-import type { DownAdapterRefused } from '../DownAdapterRefused.ts';
 import type { IFailures } from '../failures.ts';
 import type {
   IAggregateOperationDefinitions,
@@ -17,7 +16,6 @@ import type {
   IRequiresRecordingProgram,
   IServiceOperationDefinitions,
 } from '../operationDefinition.ts';
-import type { IPayloadHistory } from '../payloadHistory.ts';
 import type {
   IAssertReadProjectionPatch,
   IProjectedReadModels,
@@ -31,6 +29,7 @@ import type {
   IContractProgramInput,
   IContractRelease,
   IInferContractExecutionRequirements,
+  IPayloadAdapterInput,
   IServiceContractRelease,
 } from '../types.ts';
 
@@ -116,6 +115,32 @@ type IUpgradedCallbackTypes<C extends IContractRelease, CALLBACKS, GUARD> = {
   >;
 };
 
+type IAdapterExtraKeys<OUTPUT, PAYLOAD> = OUTPUT extends object
+  ? Exclude<keyof OUTPUT, keyof PAYLOAD>
+  : never;
+
+type IAdapterOutputMatches<OUTPUT, PAYLOAD> = [OUTPUT] extends [
+  PAYLOAD | typeof AdapterRefused,
+]
+  ? [IAdapterExtraKeys<OUTPUT, PAYLOAD>] extends [never]
+    ? true
+    : false
+  : false;
+
+type IRequirePayloadAdapter<
+  DIRECTION extends 'up' | 'down',
+  SOURCE,
+  DESTINATION,
+> =
+  IAdapterOutputMatches<SOURCE, DESTINATION> extends true
+    ? unknown
+    : Record<DIRECTION, unknown>;
+
+type IExactAdapterResult<OUTPUT, PAYLOAD> = OUTPUT &
+  NoInfer<
+    IAdapterOutputMatches<OUTPUT, PAYLOAD> extends true ? unknown : never
+  >;
+
 type ISharedInput<
   C extends IContractRelease,
   PATCH extends Record<string, IPayloadFieldDescriptor | null>,
@@ -148,6 +173,13 @@ export function upgradeContract<
   const OPERATIONS extends IPatch<IOperations<C>> = {},
   PROGRAM extends Effect.Effect<unknown, IContractFailure, unknown> = never,
   CALLBACKS extends IContractCallbacks = {},
+  UP extends
+    | IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>
+    | typeof AdapterRefused =
+    | IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>
+    | typeof AdapterRefused,
+  DOWN extends IContractInput<C['payload']>['payload'] | typeof AdapterRefused =
+    IContractInput<C['payload']>['payload'] | typeof AdapterRefused,
 >(
   props: {
     from: C;
@@ -161,20 +193,17 @@ export function upgradeContract<
       IAssertReadProjectionPatch<C['models'], NoInfer<MODEL_PATCH>>;
     payload?: PATCH & IExistingRemovals<C['payload'], PATCH>;
     version: NEXT_VERSION;
-    up?: (props: {
-      history: IPayloadHistory | undefined;
-      payload: IContractInput<C['payload']>['payload'];
-    }) => Effect.Effect<
-      IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>,
-      IAnyError
+    up?: (
+      props: IPayloadAdapterInput<IContractInput<C['payload']>['payload']>,
+    ) => IExactAdapterResult<
+      UP,
+      IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>
     >;
-    down?: (props: {
-      history: IPayloadHistory | undefined;
-      payload: IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>;
-    }) => Effect.Effect<
-      IContractInput<C['payload']>['payload'] | typeof DownAdapterRefused,
-      IAnyError
-    >;
+    down?: (
+      props: IPayloadAdapterInput<
+        IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>
+      >,
+    ) => IExactAdapterResult<DOWN, IContractInput<C['payload']>['payload']>;
     result?: RESULT_SCHEMA;
     operations?: OPERATIONS & IExistingRemovals<C['operations'], OPERATIONS>;
     program?: (
@@ -197,6 +226,16 @@ export function upgradeContract<
         CALLBACKS,
         'from' | 'resource' | 'payload' | 'up' | 'down'
       > &
+        IRequirePayloadAdapter<
+          'up',
+          IContractInput<C['payload']>['payload'],
+          IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>
+        > &
+        IRequirePayloadAdapter<
+          'down',
+          IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>,
+          IContractInput<C['payload']>['payload']
+        > &
         IRequireCompatibleFailure<
           'guard',
           IPreviousCallbacks<C>['guard'],

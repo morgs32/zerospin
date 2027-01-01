@@ -1,6 +1,5 @@
 import { makeShapeCodecs, PrimitiveKind } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
-import * as SchemaAST from 'effect/SchemaAST';
 import { isEqual, mapValues } from 'es-toolkit';
 
 import { emptyObjectCheck } from '../utils/emptyObjectCheck.ts';
@@ -8,44 +7,32 @@ import { emptyObjectCheck } from '../utils/emptyObjectCheck.ts';
 import type { AuthenticationPolicySchema } from './AuthenticationPolicySchema.ts';
 import { IdentityBindingsSchema } from './IdentityBindingsSchema.ts';
 import type { IIdentityShape } from './makeIdentity.ts';
-import type { IClaimsSchema } from './types.ts';
 
-/** The connected protocol encodes identity independently of mutable policy claims. */
-export function aggregateIdentityClaims<
-  IDENTITY extends IIdentityShape,
-  EXTRA extends IClaimsSchema,
->(identity: IDENTITY, claims: EXTRA) {
+/** The connected protocol binds verified identity to the Aggregate Session. */
+export function aggregateIdentityClaims<IDENTITY extends IIdentityShape>(
+  identity: IDENTITY,
+) {
   return Schema.Struct({
     aggregateId: Schema.String,
     identity: makeShapeCodecs(identity).portableCompleteCodec,
-    claims,
     identityBindings: IdentityBindingsSchema,
     projection: Schema.Record(Schema.String, Schema.String),
     expiresAt: Schema.optionalKey(Schema.Finite),
   });
 }
 
-export function actorIdentityClaims<
-  IDENTITY extends IIdentityShape,
-  EXTRA extends IClaimsSchema,
->(identity: IDENTITY, claims: EXTRA) {
+export function actorIdentityClaims<IDENTITY extends IIdentityShape>(
+  identity: IDENTITY,
+) {
   return Schema.Struct({
     identity: makeShapeCodecs(identity).portableCompleteCodec,
-    claims,
     expiresAt: Schema.optionalKey(Schema.Finite),
   });
 }
 
-/** An empty Struct in Effect accepts any non-null value. A direct assertion must contain exactly the declared claims. */
-export function directActorFacts(authentication: {
-  identity: IIdentityShape;
-  claimsSchema?: IClaimsSchema;
-}) {
-  const { identity, claimsSchema = Schema.Struct({}) } = authentication;
-  const claims = Object.keys(claimsSchema.fields).length
-    ? claimsSchema
-    : claimsSchema.check(emptyObjectCheck);
-  const facts = actorIdentityClaims(identity, claims);
+export function directActorFacts(authentication: { identity: IIdentityShape }) {
+  const { identity } = authentication;
+  const facts = actorIdentityClaims(identity);
   if (Object.keys(identity).length) return facts;
   return Schema.Struct({
     ...facts.fields,
@@ -88,28 +75,6 @@ export function assertInheritedActorPolicy(
     if (!isEqual(field, after.identity[name])) {
       throw new Error(
         `Inherited Actor policy requires its original identity field ${name}`,
-      );
-    }
-  });
-  const previous = before.claimsSchema;
-  if (!previous || previous === after.claimsSchema) return;
-  const next: IClaimsSchema = after.claimsSchema ?? Schema.Struct({});
-  if (
-    previous.ast.checks !== undefined &&
-    !isEqual(previous.ast.checks, next.ast.checks)
-  ) {
-    throw new Error(
-      'Inherited Actor policy requires its original claims checks',
-    );
-  }
-  mapValues(previous.fields, (field, name) => {
-    const replacement = next.fields[name];
-    if (
-      replacement === undefined ||
-      !isEqual(SchemaAST.toType(field.ast), SchemaAST.toType(replacement.ast))
-    ) {
-      throw new Error(
-        `Inherited Actor policy requires its original claim ${name}`,
       );
     }
   });

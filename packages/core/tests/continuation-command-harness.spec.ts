@@ -379,7 +379,7 @@ describe('Aggregate operation inventory', () => {
             identity: makeIdentity({ userId: primitives.text() }),
             credentialsSchema: Schema.String,
             authenticate: ({ credentials }) =>
-              Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+              Effect.succeed({ identity: { userId: credentials } }),
           },
           contracts: { send },
         });
@@ -413,7 +413,6 @@ describe('Aggregate operation inventory', () => {
             claims: {
               aggregateId: 'one',
               identity: { userId: 'alice' },
-              claims: {},
               projection: {},
               identityBindings: {},
             },

@@ -3,10 +3,10 @@ import {
   receivingActorFacts,
 } from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
@@ -18,19 +18,21 @@ import { validateContinuationGrant } from '../../commandOperations/validateConti
 import { decodeAndValidateActorClaims } from './decodeAndValidateActorClaims.js';
 import { findExecutionContract } from './findExecutionContract.js';
 
+const AggregateReplayActorClaims = Schema.Struct({
+  aggregateId: Schema.String,
+  identity: Schema.Record(Schema.String, Schema.Unknown),
+});
 export const PreparedAggregateReplayPayloadSchema = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal('Prepared'),
     adaptedPayload: Schema.String,
     downFacts: Schema.NullOr(DownFactsSchema),
-    actorClaims: Schema.NullOr(
-      Schema.Struct({
-        aggregateId: Schema.String,
-        identity: Schema.Record(Schema.String, Schema.Unknown),
-        claims: Schema.Record(Schema.String, Schema.Unknown),
-      }),
-    ),
+    actorClaims: Schema.NullOr(AggregateReplayActorClaims),
     sourceHasExtension: Schema.Boolean,
+  }),
+  Schema.Struct({
+    _tag: Schema.Literal('AwaitingReceivingIdentity'),
+    actorClaims: AggregateReplayActorClaims,
   }),
   Schema.Struct({ _tag: Schema.Literal('Refused') }),
   Schema.Struct({ _tag: Schema.Literal('Denied') }),
@@ -46,6 +48,9 @@ export const resolveAggregateExecution = makeFn(
   executionAggregateRelease: IAnyAggregateRelease,
   preparedReplayPayload?: IPreparedAggregateReplayPayload,
   originalActorClaims?: Readonly<Record<string, unknown>>,
+  preparedReceivingFacts?: Effect.Success<
+    ReturnType<typeof receivingActorFacts>
+  >,
 ) {
   const executionContract = findExecutionContract(
     executionAggregateRelease,
@@ -60,7 +65,10 @@ export const resolveAggregateExecution = makeFn(
       ? command.actorAccess.access
       : undefined;
   if (preparedReplayPayload !== undefined) {
-    if (preparedReplayPayload._tag === 'Denied') {
+    if (
+      preparedReplayPayload._tag === 'Denied' ||
+      preparedReplayPayload._tag === 'AwaitingReceivingIdentity'
+    ) {
       return yield* makeZerospinError(
         'aggregate-replay-prepared-payload-invalid',
       );
@@ -78,7 +86,7 @@ export const resolveAggregateExecution = makeFn(
           'aggregate-replay-prepared-payload-invalid',
         );
       }
-      return yield* Effect.fail(DownAdapterRefused);
+      return yield* Effect.fail(AdapterRefused);
     }
     if (
       command.origin === 'continuation' &&
@@ -118,8 +126,22 @@ export const resolveAggregateExecution = makeFn(
     ) {
       return yield* makeZerospinError('aggregate-contract-unsupported');
     }
+    const receivingFacts =
+      preparedReceivingFacts ??
+      ('actorName' in command
+        ? yield* receivingActorFacts({
+            actor,
+            fromVersion: command.actorVersion,
+            original: actorClaims,
+            originalAccess,
+            downFacts: preparedReplayPayload.downFacts,
+          })
+        : { actorClaims: undefined, identity: undefined, access: undefined });
+    if ('actorName' in command && receivingFacts.identity === undefined) {
+      return yield* makeZerospinError('actor-facts-adapter-missing');
+    }
     const payload = yield* decodeAndAdaptPayload(executionContract, {
-      history: payloadHistory(command, actorClaims),
+      identity: receivingFacts.identity,
       command: {
         commandName: command.commandName,
         contractVersion: Math.min(
@@ -129,21 +151,15 @@ export const resolveAggregateExecution = makeFn(
         payload: preparedReplayPayload.adaptedPayload,
       },
     });
-    const receivingFacts =
-      'actorName' in command
-        ? yield* receivingActorFacts({
-            actor,
-            fromVersion: command.actorVersion,
-            original: actorClaims,
-            originalAccess,
-            downFacts: preparedReplayPayload.downFacts,
-            contract: executionContract,
-            payload,
-          })
-        : {
-            actorClaims: undefined,
-            access: undefined,
-          };
+    if (actor && receivingFacts.actorClaims) {
+      yield* validateIdentityPayload({
+        actor,
+        contract: executionContract,
+        claims: receivingFacts.actorClaims,
+        payload,
+        requireBindings: false,
+      });
+    }
     return {
       executionContract,
       ...receivingFacts,

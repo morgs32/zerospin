@@ -5,10 +5,10 @@ import {
   isNonExternalContract,
   isServiceContract,
 } from '@zerospin/core/contracts/make/constructContractRelease';
-import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { findExecutionPredecessor } from '@zerospin/core/declaration/executionContracts';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';
 import { System } from '@zerospin/core/system/System';
@@ -25,8 +25,13 @@ import {
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { decodeAndValidateActorClaims } from '@zerospin/system-worker/ServiceVersionRepo/utils/decodeAndValidateActorClaims';
 import { findServiceExecutionContract } from '@zerospin/system-worker/ServiceVersionRepo/utils/findServiceExecutionContract';
+import type * as Effect from 'effect/Effect';
 
 import { resolveSupportedServiceContract } from './resolveSupportedServiceContract.js';
+
+export type IPreparedReceivingServiceFacts = Effect.Success<
+  ReturnType<typeof receivingActorFacts>
+>;
 
 /** Resolve and prepare an ordinary command invocation. */
 export const resolveServiceExecution = makeFn(
@@ -36,6 +41,7 @@ export const resolveServiceExecution = makeFn(
   executionRelease: IAnyServiceRelease,
   preparedReplayInput?: IPreparedServiceReplayInput,
   originalActorClaims?: Readonly<Record<string, unknown>>,
+  preparedReceivingFacts?: IPreparedReceivingServiceFacts,
 ) {
   if (executionRelease.name !== command.serviceName) {
     return yield* makeZerospinError('service-version-unsupported');
@@ -59,6 +65,7 @@ export const resolveServiceExecution = makeFn(
       receivingActor,
       originalAccess,
       preparedReplayInput,
+      preparedReceivingFacts,
     });
   }
   const system = yield* System;
@@ -126,11 +133,6 @@ export const resolveServiceExecution = makeFn(
   ) {
     return yield* makeZerospinError('service-contract-unsupported');
   }
-  const invocation = yield* prepareServiceInvocation({
-    contract: executionContract,
-    command: { ...command, payload: decodedPayload },
-    history: replay ? payloadHistory(command, actorClaims) : undefined,
-  });
   const receivingFacts =
     'actorName' in command && replay
       ? yield* receivingActorFacts({
@@ -139,13 +141,26 @@ export const resolveServiceExecution = makeFn(
           fromVersion: command.actorVersion,
           original: actorClaims,
           originalAccess,
-          contract: executionContract,
-          payload: invocation.payload,
         })
-      : { actorClaims, access: originalAccess };
+      : { actorClaims, access: originalAccess, identity: undefined };
+  const invocation = yield* prepareServiceInvocation({
+    contract: executionContract,
+    command: { ...command, payload: decodedPayload },
+    identity: receivingFacts.identity,
+  });
+  if (replay && receivingActor && receivingFacts.actorClaims) {
+    yield* validateIdentityPayload({
+      actor: receivingActor,
+      contract: executionContract,
+      claims: receivingFacts.actorClaims,
+      payload: invocation.payload,
+      requireBindings: false,
+    });
+  }
   return {
     executionContract,
-    ...receivingFacts,
+    actorClaims: receivingFacts.actorClaims,
+    access: receivingFacts.access,
     invocation,
     sourceHasExtension:
       originatingRelease?.extensions[command.commandName] !== undefined,
@@ -159,6 +174,7 @@ function* resolvePreparedServiceReplay(props: {
   receivingActor: IAnyServiceRelease['actors'][string] | undefined;
   originalAccess: Readonly<Record<string, unknown>> | undefined;
   preparedReplayInput: IPreparedServiceReplayInput;
+  preparedReceivingFacts?: IPreparedReceivingServiceFacts | undefined;
 }) {
   const {
     command,
@@ -166,25 +182,38 @@ function* resolvePreparedServiceReplay(props: {
     receivingActor,
     originalAccess,
     preparedReplayInput,
+    preparedReceivingFacts,
   } = props;
   const sourceActorVersion =
     'actorName' in command ? command.actorVersion : undefined;
-  const reverseActorVersion =
+  const receivingActorVersion =
     executionContract !== undefined &&
     sourceActorVersion !== undefined &&
     receivingActor !== undefined &&
-    sourceActorVersion > receivingActor.version
+    sourceActorVersion !== receivingActor.version
       ? receivingActor.version
+      : undefined;
+  const reverseActorVersion =
+    sourceActorVersion !== undefined &&
+    receivingActorVersion !== undefined &&
+    sourceActorVersion > receivingActorVersion
+      ? receivingActorVersion
       : undefined;
   if (preparedReplayInput._tag === 'ActorAdapterRefused') {
     return yield* makeZerospinError(
       originalAccess !== undefined &&
-        preparedReplayInput.actorVersion === reverseActorVersion
+        preparedReplayInput.actorVersion === receivingActorVersion &&
+        (reverseActorVersion !== undefined ||
+          (executionContract !== undefined &&
+            command.contractVersion > executionContract.version))
         ? 'service-contract-unsupported'
         : 'service-replay-prepared-input-invalid',
     );
   }
-  if (preparedReplayInput._tag === 'Denied') {
+  if (
+    preparedReplayInput._tag === 'Denied' ||
+    preparedReplayInput._tag === 'AwaitingReceivingIdentity'
+  ) {
     return yield* makeZerospinError('service-replay-prepared-input-invalid');
   }
   if (preparedReplayInput._tag === 'Unsupported') {
@@ -223,8 +252,31 @@ function* resolvePreparedServiceReplay(props: {
   ) {
     return yield* makeZerospinError('service-contract-unsupported');
   }
+  const needsPreparedReceivingFacts =
+    sourceActorVersion !== undefined &&
+    receivingActorVersion !== undefined &&
+    receivingActorVersion > sourceActorVersion &&
+    executionContract.version < command.contractVersion;
+  if (
+    needsPreparedReceivingFacts !== (preparedReceivingFacts !== undefined) ||
+    (needsPreparedReceivingFacts &&
+      preparedReceivingFacts?.identity === undefined)
+  ) {
+    return yield* makeZerospinError('service-replay-prepared-input-invalid');
+  }
+  const receivingFacts =
+    preparedReceivingFacts ??
+    ('actorName' in command
+      ? yield* receivingActorFacts({
+          actor: receivingActor,
+          fromVersion: command.actorVersion,
+          original: actorClaims,
+          originalAccess,
+          downFacts: preparedReplayInput.downFacts,
+        })
+      : undefined);
   const payload = yield* decodeAndAdaptPayload(executionContract, {
-    history: payloadHistory(command, actorClaims),
+    identity: receivingFacts?.identity,
     command: {
       commandName: command.commandName,
       contractVersion: Math.min(
@@ -234,18 +286,15 @@ function* resolvePreparedServiceReplay(props: {
       payload: preparedReplayInput.adaptedPayload,
     },
   });
-  const receivingFacts =
-    'actorName' in command
-      ? yield* receivingActorFacts({
-          actor: receivingActor,
-          fromVersion: command.actorVersion,
-          original: actorClaims,
-          originalAccess,
-          downFacts: preparedReplayInput.downFacts,
-          contract: executionContract,
-          payload,
-        })
-      : undefined;
+  if (receivingActor && receivingFacts?.actorClaims) {
+    yield* validateIdentityPayload({
+      actor: receivingActor,
+      contract: executionContract,
+      claims: receivingFacts.actorClaims,
+      payload,
+      requireBindings: false,
+    });
+  }
   return {
     sourceHasExtension: preparedReplayInput.sourceHasExtension,
     executionContract,

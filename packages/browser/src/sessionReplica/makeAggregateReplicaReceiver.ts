@@ -211,7 +211,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
           }
           const decodedClaims = yield* Schema.decodeUnknownEffect(
             definition.claimsSchema,
-          )(identity.claims).pipe(
+          )(identity.claims, { onExcessProperty: 'error' }).pipe(
             mapParseError({
               code: 'session-claims-mismatch',
               prefix: 'Invalid AggregateNode claims',

@@ -38,7 +38,7 @@ describe('Team member grants', () => {
           aggregateName: 'team',
           aggregateId: 'red',
           actorName: 'member',
-          claims: { identity: { userId: 'alice' }, claims: {} },
+          claims: { identity: { userId: 'alice' } },
           commandName: 'sendMessage',
           contractVersion: 2,
           payload: JSON.stringify({

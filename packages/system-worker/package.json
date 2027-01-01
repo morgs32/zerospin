@@ -248,6 +248,12 @@
       "import": "./src/runWorkerInvocation/runWorkerInvocation.ts",
       "default": "./src/runWorkerInvocation/runWorkerInvocation.ts"
     },
+    "./aggregateReplayAdapter/prepareAggregateReplayInputForRelease": {
+      "types": "./dist/aggregateReplayAdapter/prepareAggregateReplayInputForRelease.d.ts",
+      "workerd": "./src/aggregateReplayAdapter/prepareAggregateReplayInputForRelease.ts",
+      "import": "./src/aggregateReplayAdapter/prepareAggregateReplayInputForRelease.ts",
+      "default": "./src/aggregateReplayAdapter/prepareAggregateReplayInputForRelease.ts"
+    },
     "./aggregateReplayAdapter/prepareAggregateReplaySource": {
       "types": "./dist/aggregateReplayAdapter/prepareAggregateReplaySource.d.ts",
       "workerd": "./src/aggregateReplayAdapter/prepareAggregateReplaySource.ts",

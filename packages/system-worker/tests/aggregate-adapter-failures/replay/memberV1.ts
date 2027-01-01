@@ -22,7 +22,6 @@ export const memberV1 = makeActor({
   db,
   authentication: {
     identity: makeIdentity({ accountId: primitives.text() }),
-    claimsSchema: Schema.Struct({ role: Schema.String }),
     credentialsSchema: Schema.String,
     authenticate,
   },
@@ -30,11 +29,10 @@ export const memberV1 = makeActor({
   authorize,
   selections: { replayProbe: db.findMany(replayProbeV1) },
   guards: {
-    sendMessage: ({ identity, claims, access }) =>
+    sendMessage: ({ identity, access }) =>
       Effect.gen(function* () {
         if (
           identity.accountId !== 'alice' ||
-          claims.role !== 'writer' ||
           (yield* access.permission) !== 'writer' ||
           (yield* access.note) !== null
         ) {

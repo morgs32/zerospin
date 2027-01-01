@@ -54,7 +54,6 @@ export function checkoutAuthority(api: ISystemApi) {
   const service = api.getServiceApi(system.services.marketplace.releases[1]);
   const shopper = service.actors.shopper({
     identity: { userId: 'user_one' },
-    claims: {},
   });
   expectTypeOf<keyof typeof shopper>().toEqualTypeOf<
     'retryCheckout' | 'retryPayment'

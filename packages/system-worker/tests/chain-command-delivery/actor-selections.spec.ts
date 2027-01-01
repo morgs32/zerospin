@@ -102,7 +102,7 @@ const original = {
   actorVersion: 1,
   actorName: 'editor',
   origin: 'direct',
-  claims: { identity: { userId: 'alice' }, claims: {} },
+  claims: { identity: { userId: 'alice' } },
   actorAccess: { _tag: 'Authorized', access: {} },
   commandName: 'edit',
   contractVersion: 1,
@@ -153,7 +153,7 @@ describe('Actor selections during command execution', () => {
     'Aggregate Actor $action gives identical public refusals for hidden and absent rows',
     ({ action }) =>
       Effect.gen(function* () {
-        const { identity, claims } = yield* authenticateAggregate({
+        const { identity } = yield* authenticateAggregate({
           ...aggregateAddress,
           actorName: 'editor',
           actorVersion: 1,
@@ -173,7 +173,7 @@ describe('Actor selections during command execution', () => {
               ...aggregateAddress,
               id: 'cmd_edit',
               aggregateIndex: 1,
-              claims: { identity, claims },
+              claims: { identity },
               payload: JSON.stringify({ action }),
             },
           });
@@ -363,7 +363,7 @@ describe('Actor selections during command execution', () => {
     ...serviceAddress,
     commandName: 'exportOrganizations',
     id: 'cmd_private',
-    claims: { identity: { userId: 'alice' }, claims: {} },
+    claims: { identity: { userId: 'alice' } },
   } as const;
   it.effect(
     'Service direct-only export records only selected private organizations',
@@ -727,7 +727,7 @@ describe('Actor selections during command execution', () => {
               ...aggregateAddress,
               id: `cmd_${index}`,
               aggregateIndex: index + 1,
-              claims: { identity: { userId }, claims: {} },
+              claims: { identity: { userId } },
               payload: JSON.stringify(payload),
             },
           });
@@ -830,7 +830,7 @@ describe('Actor selections during command execution', () => {
               ...serviceAddress,
               id: `cmd_${index}`,
               serviceIndex: index + 1,
-              claims: { identity: { userId }, claims: {} },
+              claims: { identity: { userId } },
               payload: JSON.stringify(payload),
             },
           });
@@ -935,7 +935,7 @@ describe('Actor selections during command execution', () => {
               commandName,
               serviceName: source.name,
               serviceVersion: source.version,
-              claims: { identity: { userId: allowed.userId }, claims: {} },
+              claims: { identity: { userId: allowed.userId } },
               payload: JSON.stringify(allowed.payload),
             }),
           ),

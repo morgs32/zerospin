@@ -9,11 +9,10 @@ export const replayGuardV3 = vi.fn();
 export const memberV3 = upgradeActor({
   from: memberV2,
   guards: {
-    update: ({ identity, claims, payload, access }) =>
+    update: ({ identity, payload, access }) =>
       Effect.gen(function* () {
         replayGuardV3(
           identity,
-          claims,
           payload,
           yield* access.permission,
           yield* Clock.currentTimeMillis,

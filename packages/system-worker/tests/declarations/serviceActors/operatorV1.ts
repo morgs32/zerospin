@@ -21,11 +21,9 @@ export const operatorV1 = makeActor({
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ token: Schema.Literal('operator') }),
-    claimsSchema: Schema.Struct({ department: Schema.String }),
     authenticate: () =>
       Effect.succeed({
         identity: { userId: 'one' },
-        claims: { department: 'billing' },
       }),
   },
   contracts: {

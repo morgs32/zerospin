@@ -21,33 +21,37 @@ export const authenticatedViewerV1 = makeActor({
   session: {
     initialize: {
       command: createReservationV1,
-      payload: ({ identity, claims }) =>
+      payload: ({ identity }) =>
         Effect.sync(() => {
-          if (claims.role !== 'provision' && claims.role !== 'failed-provision')
-            return;
+          if (identity.userId === 'rsv_authenticated') return;
           return {
             reservationId: identity.userId,
-            expiresAt: claims.role === 'failed-provision' ? -2 : 60000,
+            expiresAt: identity.userId === 'rsv_failed' ? -2 : 60000,
           };
         }),
     },
   },
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
-    claimsSchema: Schema.Struct({ role: Schema.String }),
     credentialsSchema: Schema.Struct({ token: Schema.String }),
     authenticate: ({ credentials }) => {
       if (
         credentials.token !== 'reader' &&
         credentials.token !== 'provision' &&
+        credentials.token !== 'untimed-provision' &&
         credentials.token !== 'failed-provision' &&
         credentials.token !== 'invalid-result'
       ) {
         return Effect.fail(makeZerospinError('fixture-credentials-refused'));
       }
       return Effect.succeed({
-        identity: { userId: 'rsv_authenticated' },
-        claims: { role: credentials.token },
+        identity: {
+          userId: ['provision', 'untimed-provision'].includes(credentials.token)
+            ? 'rsv_provision'
+            : credentials.token === 'failed-provision'
+              ? 'rsv_failed'
+              : 'rsv_authenticated',
+        },
         ...(credentials.token === 'provision'
           ? { expiresAt: Date.UTC(2100, 0, 1) }
           : {}),

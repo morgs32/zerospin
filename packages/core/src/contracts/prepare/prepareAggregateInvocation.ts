@@ -9,7 +9,6 @@ import {
   isAggregateContract,
   isNonExternalContract,
 } from '../make/constructContractRelease.ts';
-import type { IPayloadHistory } from '../payloadHistory.ts';
 import { resolveContractVersion } from '../resolveContractVersion.ts';
 import {
   usesPrivateSubscriptionEnvelope,
@@ -29,9 +28,9 @@ export function prepareAggregateInvocation<
 >(props: {
   contract: C & { readonly external?: undefined };
   command: COMMAND;
-  history?: IPayloadHistory | undefined;
+  identity?: Readonly<Record<string, unknown>> | undefined;
 }) {
-  const { contract, command, history } = props;
+  const { contract, command, identity } = props;
 
   return Effect.gen(function* () {
     assertSameCoreInstance({
@@ -73,7 +72,7 @@ export function prepareAggregateInvocation<
           fromVersion: source.version,
           toVersion: contract.version,
           payload: command.payload,
-          history,
+          identity,
         });
     const invocation = {
       contract,

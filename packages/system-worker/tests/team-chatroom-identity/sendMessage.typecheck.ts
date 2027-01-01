@@ -65,12 +65,11 @@ void team.copyAttachment;
 void team.finishAttachment;
 const direct = team.actors.member({
   identity: { userId: 'user_alice' },
-  claims: {},
 });
 direct.sendMessage(payload);
 team.actors.member({
   identity: { userId: 'user_alice' },
-  // @ts-expect-error A member has no policy claims.
+  // @ts-expect-error The direct Actor binding accepts verified identity and expiry.
   claims: { admin: true },
 });
 // @ts-expect-error A direct member also cannot supply the sender.
@@ -78,7 +77,6 @@ direct.sendMessage(supplied);
 team.actors.moderator({
   // @ts-expect-error The moderator requires an organization as well as a user.
   identity: { userId: 'user_bob' },
-  claims: { role: 'moderator' },
 });
 // @ts-expect-error The Actor only grants sendMessage.
 direct.addTeamMember({ userId: 'user_bob' });
@@ -90,7 +88,6 @@ service.queries.countReservations('all');
 service.queries.findAll();
 const operator = service.actors.operator({
   identity: { userId: 'alice' },
-  claims: { department: 'finance' },
   expiresAt: 123,
 });
 operator.createReservation({ reservationId: 'rsv_one', expiresAt: 100 });

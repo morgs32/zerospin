@@ -16,7 +16,7 @@ import type { IServiceCommandOccurrence } from './ServiceChain/types.js';
 
 const isCommandId = Schema.is(NodePushAdmissionSchema.members[0].fields.id);
 
-/** Verified policy claims may renew. The producer, stable identity and submitted bytes may not. */
+/** Verified identity may receive a new expiry. Preserve the producer, identity values and submitted bytes. */
 export const checkNodeRetry = Effect.fn('checkNodeRetry')(function* (props: {
   retained: IAdmittedAggregateCommand | IServiceCommandOccurrence;
   command:

@@ -112,7 +112,6 @@ describe('Service original execution', () => {
           payload: '{}',
           claims: {
             identity: { userId: 'alice' },
-            claims: { organization: 'red' },
             expiresAt: 5,
           },
         } as const;
@@ -263,7 +262,7 @@ describe('Service original execution', () => {
         expect(guardCalls).toEqual([
           {
             role: 'reader',
-            keys: ['access', 'claims', 'db', 'failures', 'identity', 'payload'],
+            keys: ['access', 'db', 'failures', 'identity', 'payload'],
           },
         ]);
         expect(refused).toMatchObject({
@@ -633,9 +632,9 @@ describe('Service original execution', () => {
         expect(authenticateSource).not.toHaveBeenCalled();
         expect(authenticateReplay).not.toHaveBeenCalled();
         expect(replayGuard.mock.calls).toEqual([
-          [input.claims.identity, input.claims.claims, 'historical-reader'],
-          [input.claims.identity, input.claims.claims, 'historical-writer'],
-          [input.claims.identity, input.claims.claims, 'historical-writer'],
+          [input.claims.identity, 'historical-reader'],
+          [input.claims.identity, 'historical-writer'],
+          [input.claims.identity, 'historical-writer'],
         ]);
 
         // Recover each result after the release outbox has handed off its last copy.

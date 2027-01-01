@@ -5,8 +5,8 @@ import { mapValues } from 'es-toolkit';
 import type { Sum } from 'type-fest';
 
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
+import type { AdapterRefused } from '../contracts/AdapterRefused.ts';
 import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
-import type { DownAdapterRefused } from '../contracts/DownAdapterRefused.ts';
 import type { ILocalOperations } from '../contracts/operationDefinition.ts';
 import {
   assertInheritedGuardInputs,
@@ -21,7 +21,7 @@ import {
   type IPatched,
 } from '../declaration/patchRecord.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-import type { IAuthentication, IClaimsSchema } from '../identity/types.ts';
+import type { IAuthentication } from '../identity/types.ts';
 import { isModel } from '../models/make/makeModel.ts';
 import {
   makeQueryDbVersion,
@@ -91,32 +91,22 @@ type IExposed<ACTOR extends IActor> = ACTOR extends {
   ? M
   : {};
 type ILogin<ACTOR extends IActor> = NonNullable<ACTOR['authentication']>;
-type IHistoricalFacts<
-  IDENTITY extends IIdentityShape,
-  CLAIMS extends IClaimsSchema,
-  ACCESS,
-> = {
+type IHistoricalFacts<IDENTITY extends IIdentityShape, ACCESS> = {
   identity: IInferDecodedRow<IDENTITY>;
-  claims: CLAIMS['Type'];
   access: ACCESS extends IAccessSchema ? ACCESS['Type'] : {};
 };
 type IPreviousFacts<ACTOR extends IActor> = IHistoricalFacts<
   ILogin<ACTOR>['identity'],
-  NonNullable<ILogin<ACTOR>['claimsSchema']>,
   ACTOR['accessSchema']
 >;
-type IFactRecord = { identity: unknown; claims: unknown; access: unknown };
+type IFactRecord = { identity: unknown; access: unknown };
 type IRequiredFactAdapters<FROM extends IFactRecord, TO extends IFactRecord> = {
-  [K in 'identity' | 'access']: [FROM[K]] extends [TO[K]] ? never : K;
-}['identity' | 'access'];
-type IFactAdapters<
-  FROM extends IFactRecord,
-  TO extends IFactRecord,
-  REFUSAL = never,
-> = {
+  [K in keyof IFactRecord]: [FROM[K]] extends [TO[K]] ? never : K;
+}[keyof IFactRecord];
+type IFactAdapters<FROM extends IFactRecord, TO extends IFactRecord> = {
   [K in keyof IFactRecord]?: (
     record: IHistoricalFields<FROM[K]>,
-  ) => (object & IHistoricalFields<TO[K]>) | REFUSAL;
+  ) => (object & IHistoricalFields<TO[K]>) | typeof AdapterRefused;
 } & Record<IRequiredFactAdapters<FROM, TO>, unknown>;
 type ISynchronousAdapters<CHANGES> = {
   [D in keyof CHANGES as D extends 'up' | 'down' ? D : never]: {
@@ -170,15 +160,11 @@ type IHistoricalGrants<ACTOR extends IActor, CONTRACTS> = Omit<
 >;
 
 // Default authorization and a Session without an initializer impose no
-// requirements on a later Actor's identity or claims.
+// requirements on a later Actor's identity.
 type IRequiredPolicyChanges<
   ACTOR extends IActor,
   IDENTITY extends IIdentityShape,
-  CLAIMS extends IClaimsSchema,
-> = [IDENTITY, CLAIMS['Type']] extends [
-  ILogin<ACTOR>['identity'],
-  NonNullable<ILogin<ACTOR>['claimsSchema']>['Type'],
-]
+> = [IDENTITY] extends [ILogin<ACTOR>['identity']]
   ? unknown
   : ('authorize' extends ACTOR['__authoredPolicies']
       ? { authorize: unknown }
@@ -200,11 +186,9 @@ type IActorUpgradeChanges<
   GUARDS extends Readonly<Record<string, unknown>>,
   CREDENTIALS extends Schema.Codec<unknown, unknown>,
   IDENTITY extends IIdentityShape,
-  EXTRA extends IClaimsSchema,
   ACCESS extends IAccessSchema | undefined,
   CHANGES extends object,
   OWNED extends IAnyModels,
-  CLAIMS extends IClaimsSchema,
 > = { [K in keyof CHANGES]: CHANGES[K] } & Record<
   Exclude<keyof CHANGES, keyof typeof ActorChangesSchema.fields | 'from'>,
   never
@@ -229,17 +213,15 @@ type IActorUpgradeChanges<
       >;
     up?: IFactAdapters<
       IPreviousFacts<ACTOR>,
-      IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>, NoInfer<ACCESS>>
+      IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<ACCESS>>
     >;
     down?: IFactAdapters<
-      IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>, NoInfer<ACCESS>>,
-      IPreviousFacts<ACTOR>,
-      typeof DownAdapterRefused
+      IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<ACCESS>>,
+      IPreviousFacts<ACTOR>
     >;
     authentication?: IAuthentication<
       IAddress<ACTOR['kind']>,
       CREDENTIALS,
-      EXTRA,
       IDENTITY
     >;
     accessSchema?: ACCESS;
@@ -248,8 +230,7 @@ type IActorUpgradeChanges<
       initialize?: IInitialization<
         ACTOR['kind'],
         IUpgradeOwnerModels<ACTOR, DB, OWNED>,
-        IDENTITY,
-        CLAIMS['Type']
+        IDENTITY
       >;
     };
     guards?: GUARDS &
@@ -267,7 +248,6 @@ type IActorUpgradeChanges<
           IPatched<ACTOR['contracts'], CONTRACTS> &
             IHistoricalGrants<ACTOR, CONTRACTS>,
           IUpgradeOwnerModels<ACTOR, DB, OWNED>,
-          CLAIMS['Type'],
           ACTOR['kind'],
           IDENTITY,
           IAccessFacts<NoInfer<ACCESS>>
@@ -277,7 +257,7 @@ type IActorUpgradeChanges<
     ? NoInfer<
         IRequiredDirections<
           IPreviousFacts<ACTOR>,
-          IHistoricalFacts<IDENTITY, CLAIMS, ACCESS>
+          IHistoricalFacts<IDENTITY, ACCESS>
         >
       >
     : {
@@ -293,7 +273,7 @@ type IActorUpgradeChanges<
         guards?: never;
       }) &
   NoInfer<ISynchronousAdapters<CHANGES>> &
-  NoInfer<IRequiredPolicyChanges<ACTOR, IDENTITY, CLAIMS>> &
+  NoInfer<IRequiredPolicyChanges<ACTOR, IDENTITY>> &
   NoInfer<IAccessPolicyChanges<ACTOR, CHANGES, ACCESS>> &
   (IPatched<ACTOR['selections'], SELECTIONS> extends IValidQuerySelections<
     DB['models'],
@@ -312,11 +292,9 @@ type IUpgradedActor<
   GUARDS extends Readonly<Record<string, unknown>>,
   CREDENTIALS extends Schema.Codec<unknown, unknown>,
   IDENTITY extends IIdentityShape,
-  EXTRA extends IClaimsSchema,
   ACCESS extends IAccessSchema | undefined,
   CHANGES extends object,
   OWNED extends IAnyModels,
-  CLAIMS extends IClaimsSchema,
   R,
   DEPENDENCIES extends IAggregateApiDependencies,
 > = IActorRelease<
@@ -341,7 +319,6 @@ type IUpgradedActor<
       : CREDENTIALS
     : never,
   IDENTITY,
-  CLAIMS,
   ACCESS,
   R,
   CHANGES extends { authorize: unknown }
@@ -371,7 +348,6 @@ export function upgradeActor<
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = ILogin<ACTOR>['identity'],
-  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   const ACCESS extends IAccessSchema | undefined = ACTOR extends {
     accessSchema: infer PREVIOUS extends IAccessSchema;
   }
@@ -385,9 +361,6 @@ export function upgradeActor<
   }
     ? C
     : {},
-  CLAIMS extends IClaimsSchema = [CREDENTIALS] extends [never]
-    ? NonNullable<ILogin<ACTOR>['claimsSchema']>
-    : EXTRA,
 >(
   props: IActorUpgradeChanges<
     ACTOR,
@@ -399,11 +372,9 @@ export function upgradeActor<
     GUARDS,
     CREDENTIALS,
     IDENTITY,
-    EXTRA,
     ACCESS,
     CHANGES,
-    OWNED,
-    CLAIMS
+    OWNED
   > &
     IActorActivity<
       ACTOR['kind'],
@@ -439,11 +410,9 @@ export function upgradeActor<
     GUARDS,
     CREDENTIALS,
     IDENTITY,
-    EXTRA,
     ACCESS,
     CHANGES,
     OWNED,
-    CLAIMS,
     never,
     {}
   > & {
@@ -464,7 +433,6 @@ export function upgradeActor<
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = ILogin<ACTOR>['identity'],
-  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   const ACCESS extends IAccessSchema | undefined = ACTOR extends {
     accessSchema: infer PREVIOUS extends IAccessSchema;
   }
@@ -473,9 +441,6 @@ export function upgradeActor<
   R = Effect.Services<IPreviousAuthorization<ACTOR>>,
   const DEPENDENCIES extends IAggregateApiDependencies = {},
   const CHANGES extends object = {},
-  CLAIMS extends IClaimsSchema = [CREDENTIALS] extends [never]
-    ? NonNullable<ILogin<ACTOR>['claimsSchema']>
-    : EXTRA,
 >(
   props: IActorUpgradeChanges<
     ACTOR,
@@ -487,11 +452,9 @@ export function upgradeActor<
     GUARDS,
     CREDENTIALS,
     IDENTITY,
-    EXTRA,
     ACCESS,
     CHANGES,
-    {},
-    CLAIMS
+    {}
   > & {
     onEvaluatedCommand?: never;
     ownedModels?: never;
@@ -500,7 +463,6 @@ export function upgradeActor<
       ACTOR['kind'],
       IUpgradeOwnerModels<ACTOR, DB, {}>,
       NoInfer<IDENTITY>,
-      CLAIMS['Type'],
       IAccessFacts<NoInfer<ACCESS>>,
       R,
       DEPENDENCIES
@@ -518,11 +480,9 @@ export function upgradeActor<
     GUARDS,
     CREDENTIALS,
     IDENTITY,
-    EXTRA,
     ACCESS,
     CHANGES,
     {},
-    CLAIMS,
     R,
     DEPENDENCIES
   >

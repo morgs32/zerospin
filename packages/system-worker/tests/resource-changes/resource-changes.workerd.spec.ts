@@ -66,7 +66,6 @@ function view(aggregateId: string, userId = 'alice') {
       aggregateId,
       identity,
       projection: identity,
-      claims: {},
       identityBindings: {},
     },
     nodeId: null,

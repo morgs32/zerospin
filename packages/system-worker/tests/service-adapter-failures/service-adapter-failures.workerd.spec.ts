@@ -1,9 +1,9 @@
+import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
 import { decodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
-import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import { isZerospinError } from '@zerospin/error';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import type { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -11,7 +11,7 @@ import { reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
-import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import type { IServiceCommandOccurrence } from '../../src/ServiceChain/types.ts';
 import {
@@ -89,7 +89,7 @@ const actor = {
   origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
+  claims: { identity: { userId: 'one' } },
   actorAccess: { _tag: 'Authorized', access: {} },
   nodeId: 'node_replay',
   sessionName: 'operator',
@@ -434,36 +434,44 @@ const original = {
   row: { ...newer, serviceVersion: 1, outcome: null },
 } as const;
 const replay = { mode: 'replay', retainedCommand: null, row: newer } as const;
-const refused = Effect.succeed<typeof DownAdapterRefused>(DownAdapterRefused);
 const failures = [
-  [
-    'missing',
-    3,
-    Effect.die('Unexpected V2 adapter call'),
-    { _tag: 'Fail', error: { code: 'contract-payload-adapter-missing' } },
-  ],
-  [
-    'failed',
-    2,
-    Effect.fail(makeZerospinError('contract-down-adapter-refused')),
-    { _tag: 'Fail', error: { code: 'contract-payload-adapter-failed' } },
-  ],
-  [
-    'invalid output',
-    2,
-    Effect.succeed({ ...workPayload, expiresAt: 1.5 }),
-    {
-      _tag: 'Fail',
-      error: { code: 'contract-payload-adapter-output-invalid' },
+  {
+    name: 'missing',
+    contractVersion: 3,
+    payload: JSON.stringify({
+      reservationId: workPayload.reservationId,
+      mode: workPayload.mode,
+      until: workPayload.expiresAt,
+    }),
+    adapt: () => {
+      throw new Error('Unexpected V2 adapter call');
     },
-  ],
-  [
-    'suspending',
-    2,
-    Effect.promise(() => Promise.resolve(workPayload)),
-    { _tag: 'Die', defect: expect.toSatisfy(Cause.isAsyncFiberError) },
-  ],
-] as const;
+    code: 'contract-payload-adapter-missing',
+  },
+  {
+    name: 'thrown error',
+    contractVersion: 2,
+    payload: work.payload,
+    adapt: () => {
+      throw new Error('Adapter failed');
+    },
+    code: 'contract-payload-adapter-failed',
+  },
+  {
+    name: 'invalid output',
+    contractVersion: 2,
+    payload: work.payload,
+    adapt: () => ({ ...workPayload, expiresAt: 1.5 }),
+    code: 'contract-payload-adapter-output-invalid',
+  },
+  {
+    name: 'asynchronous output',
+    contractVersion: 2,
+    payload: work.payload,
+    adapt: () => Promise.resolve(workPayload) as unknown as typeof workPayload,
+    code: 'contract-payload-adapter-output-invalid',
+  },
+];
 testV1(
   'rejects an original bound to an ungranted contract version before adaptation',
   async () => {
@@ -489,9 +497,9 @@ testV1(
 );
 
 testV1.each(failures)(
-  'aborts replay on down adapter error (%s)',
-  async (_, contractVersion, response, reason) => {
-    using _down = vi.spyOn(workAdapter, 'down').mockReturnValueOnce(response);
+  'aborts replay on down adapter error ($name)',
+  async ({ contractVersion, payload, adapt, code }) => {
+    using _down = vi.spyOn(workAdapter, 'down').mockImplementationOnce(adapt);
     await runInDurableObject(await openRepo(1), async instance => {
       const before = readMaterialization(instance);
       const exit = await runtime.runPromise(
@@ -504,13 +512,14 @@ testV1.each(failures)(
             ...replay.row,
             contractVersion,
             serviceVersion: contractVersion,
+            payload,
           },
         }).pipe(Effect.provideService(System, workHistory), Effect.exit),
       );
-      expect(exit).toMatchObject({
-        _tag: 'Failure',
-        cause: { reasons: [reason] },
-      });
+      assert(exit._tag === 'Failure');
+      expect(exit.cause.reasons).toMatchObject([
+        { _tag: 'Fail', error: { code } },
+      ]);
       expect(reservationWorkEvaluations).toBe(0);
       expect(recordReservationWorkRequests).toEqual([]);
       expect(readMaterialization(instance)).toEqual(before);
@@ -521,7 +530,9 @@ testV1.each(failures)(
 testV1(
   'retains an explicit down adapter refusal on replay and executes the next command',
   async () => {
-    using down = vi.spyOn(workAdapter, 'down').mockReturnValueOnce(refused);
+    using down = vi
+      .spyOn(workAdapter, 'down')
+      .mockReturnValueOnce(AdapterRefused);
     await runInDurableObject(await openRepo(1), async instance => {
       const { db, key, repoAlarms } = instance;
       const props = {

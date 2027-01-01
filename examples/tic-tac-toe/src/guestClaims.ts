@@ -1,7 +1,4 @@
-import { prefixId } from '@zerospin/sdk';
 import { importJWK, jwtVerify, type JWK } from 'jose';
-
-import { gameModel } from './gameModel';
 
 export const guestIssuer = 'tic-tac-toe';
 export const gameAudience = 'game-actor';
@@ -45,10 +42,5 @@ export async function authenticateGameGuest(
   ) {
     throw new Error('The game belongs to another guest.');
   }
-  return {
-    userId,
-    aggregateId,
-    expiresAt,
-    instanceId: prefixId(gameModel, gameId),
-  };
+  return { userId, expiresAt };
 }

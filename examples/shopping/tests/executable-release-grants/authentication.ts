@@ -7,5 +7,5 @@ export const authentication = {
   identity: makeIdentity({ userId: primitives.text() }),
   credentialsSchema: Schema.String,
   authenticate: ({ credentials }: { credentials: string }) =>
-    Effect.succeed({ identity: { userId: credentials }, claims: {} }),
+    Effect.succeed({ identity: { userId: credentials } }),
 };

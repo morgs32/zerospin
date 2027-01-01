@@ -12,7 +12,6 @@ import type {
   IContinuationRelease,
 } from '../continuation.ts';
 import { commandPayloadCodec } from '../makeCommandPayloadCodec.ts';
-import type { IPayloadHistory } from '../payloadHistory.ts';
 import type { IContractRelease } from '../types.ts';
 
 import { adaptPayload } from './adaptPayload/adaptPayload.ts';
@@ -20,7 +19,7 @@ import { adaptPayload } from './adaptPayload/adaptPayload.ts';
 export function decodeAndAdaptPayload<CONTRACT extends IContractRelease>(
   contract: CONTRACT,
   props: {
-    history?: IPayloadHistory | undefined;
+    identity?: Readonly<Record<string, unknown>> | undefined;
     command: {
       readonly commandName: string;
       readonly contractVersion: number;
@@ -41,7 +40,7 @@ export function decodeAndAdaptPayload<CONTRACT extends IContractRelease>(
 export function decodeAndAdaptPayload(
   contract: IContractRelease,
   props: {
-    history?: IPayloadHistory | undefined;
+    identity?: Readonly<Record<string, unknown>> | undefined;
     command: {
       readonly commandName: string;
       readonly contractVersion: number;
@@ -49,7 +48,7 @@ export function decodeAndAdaptPayload(
     };
   },
 ) {
-  const { command, history } = props;
+  const { command, identity } = props;
   return Effect.fn('contracts.decodeAndAdaptPayload')(function* () {
     const { commandName, version } = contract;
     const payloadJsonSchema = commandPayloadCodec(contract);
@@ -89,13 +88,13 @@ export function decodeAndAdaptPayload(
       if (source !== undefined) {
         const sourcePayload = yield* decodeAndAdaptPayload(source, {
           command,
-          history,
+          identity,
         });
         return yield* adaptPayload(adapter, {
           fromVersion: source.version,
           toVersion: version,
           payload: sourcePayload,
-          history,
+          identity,
         });
       }
       return yield* Effect.fail(

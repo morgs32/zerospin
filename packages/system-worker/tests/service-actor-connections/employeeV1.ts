@@ -27,21 +27,17 @@ export const employeeV1 = makeActor({
       organization: primitives.text(),
     }),
     credentialsSchema: Schema.String,
-    claimsSchema: Schema.Struct({ role: Schema.String, quota: Schema.Number }),
     authenticate: ({ credentials }) =>
       Effect.succeed({
         identity: {
           employee: credentials,
           organization: credentials === 'carol' ? 'rsv_blue' : 'rsv_red',
         },
-        claims: {
-          role: 'private-role',
-          quota: credentials === 'unbounded' ? Infinity : 1,
-        },
+        ...(credentials === 'unbounded' ? { expiresAt: Infinity } : {}),
       }),
   },
   accessSchema: Schema.Struct({ permission: Schema.String }),
-  authorize: ({ db, identity, claims }) =>
+  authorize: ({ db, identity }) =>
     Effect.gen(function* () {
       if (
         identity.employee === 'bob' &&
@@ -49,7 +45,7 @@ export const employeeV1 = makeActor({
       ) {
         return yield* new ActorAccessDenied();
       }
-      return { permission: claims.role };
+      return { permission: 'private-role' };
     }),
   selections: {
     reservation: db.findMany(reservationV1, {

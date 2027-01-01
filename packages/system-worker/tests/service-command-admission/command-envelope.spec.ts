@@ -17,7 +17,6 @@ const principal = {
   actorVersion: 1,
   claims: {
     identity: { userId: 'one' },
-    claims: { level: 3 },
     expiresAt: 5000,
   },
 };

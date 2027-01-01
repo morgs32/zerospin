@@ -122,9 +122,8 @@ export const createNoteV2 = upgradeContract({
   from: createNoteV1,
   version: 2,
   payload: { subtitle: primitives.text({ nullable: true }) },
-  up: ({ payload }) => Effect.succeed({ ...payload, subtitle: null }),
-  down: ({ payload }) =>
-    Effect.succeed({ id: payload.id, title: payload.title }),
+  up: ({ payload }) => ({ ...payload, subtitle: null }),
+  down: ({ payload }) => ({ id: payload.id, title: payload.title }),
   program: Effect.fn('createNoteV2')(function* ({ operations, payload }) {
     const text =
       payload.subtitle === null

@@ -2,6 +2,7 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
+import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import { isOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
 import type {
   IAggregateCommand,
@@ -10,6 +11,7 @@ import type {
 } from '../contracts/types.ts';
 import { directActorFacts } from '../identity/actorClaimsSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
+import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
 type IAuthenticatedCommand = Extract<
   IAggregateCommand | IServiceCommand,
@@ -45,7 +47,10 @@ export const resolveActorAdmission = Effect.fn('resolveActorAdmission')(
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }
-    const actor = release.actors[actorName];
+    const actor:
+      | IAnyAggregateActorRelease
+      | IAnyServiceActorRelease
+      | undefined = release.actors[actorName];
     if (
       actor?.name !== actorName ||
       actor.version !== actorVersion ||

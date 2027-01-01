@@ -12,7 +12,7 @@ export function readRecorded(value: unknown) {
 }
 
 /** Keep a guard's ordinary property reads lazy, including reads inside its Effect. */
-export function guardFacts(fields: unknown) {
+export function guardFacts<T>(fields: T) {
   if (
     !fields ||
     typeof fields !== 'object' ||

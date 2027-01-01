@@ -2377,7 +2377,7 @@ describe.each([
       Effect.gen(function* () {
         const chain = yield* open;
         const { resource, history, admit, registered } = chain;
-        const claims = { identity: { userId: 'alice' }, claims: {} };
+        const claims = { identity: { userId: 'alice' } };
         const { direct, publish } = isOrganizationChain(chain)
           ? {
               publish: publishAggregate(chain),

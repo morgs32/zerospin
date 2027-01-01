@@ -62,7 +62,7 @@ const admitted = {
   origin: 'direct',
   actorName: 'member',
   actorVersion: 1,
-  claims: { identity: { userId: 'member_one' }, claims: {} },
+  claims: { identity: { userId: 'member_one' } },
   contractVersion: 1,
   outcome: null,
 } as const;

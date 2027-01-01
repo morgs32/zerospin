@@ -60,27 +60,27 @@ Patch an [Actor grant](/handbook/versioning-and-deployment#withdraw-an-actor-gra
 
 Declare ordinary trusted `SystemApi` commands in the owner release’s `contracts` map. The addressed command method accepts the complete payload and the Chain retains System provenance.
 
-On authenticated Actors, declare `authentication.identity`, `credentialsSchema`, optional `claimsSchema` and `authenticate`. The result contains `{ identity, claims, expiresAt? }`. Use the same pure identity shape in each Session, including read-only Sessions. Both Session factories derive the client schema from that shape and reject a caller-supplied `claimsSchema`. A protected payload field takes its value from the one identity field with the same reference.
+On authenticated Actors, declare `authentication.identity`, `credentialsSchema` and `authenticate`. Authentication returns `{ identity, expiresAt? }`. Use the same pure identity shape in each Session, including read-only Sessions. Both Session factories derive the client schema from that shape and reject a caller-supplied `claimsSchema`. A protected payload field takes its value from the one identity field with the same reference.
 
 Omit `session` and `exposedModels` for direct-only grants. For a Session declare `exposedModels` on the authenticated Actor alongside `session: {}` or `session: { initialize }`. A Session can select zero or more active commands whose projected reads and exact mutations fit its selected models. Its lock identifies the owner, Actor, contracts, identity and protected bindings. Keep policies on the server.
 
 Both families use [`authorize`](/handbook/actors-and-authorization#check-ongoing-actor-access)
-with read-only `db`, verified `identity` and `claims`, and `aggregateApis`.
+with read-only `db`, verified `identity` and `aggregateApis`.
 Aggregate policies also receive `aggregateId`. Succeed with `void` or declare
 `accessSchema: Schema.Struct({ role: Schema.String })` on the Actor and return
 matching private facts. An Actor guard reads each declared field as an Effect,
 for example `yield* access.role`. See [historical adapters](#historical-adapters)
-for unavailable historical values. Shared contracts and extensions receive
-neither `origin` nor `claims`. Extensions retain `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk/server` for a definitive
+for unavailable historical values. Shared contracts and extensions receive the
+completed payload. Extensions also receive `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk/server` for a definitive
 denial. Other failures withhold the operation for retry. Declare named Aggregate
 releases in `aggregateApis` beside the policy to infer their read methods, inputs
 and results. `upgradeActor` inherits the access schema, policy and pins together. When
 replacing the policy, declare the pins it needs.
 
 `upgradeActor` keeps omitted `authorize`, `session.initialize` and guard
-callbacks when the upgraded identity and claims still supply their inputs.
+callbacks when the upgraded identity and access schema still supply their inputs.
 For example, keeping the same `modelId` prefix preserves the identity field.
-If you change the prefix or remove a required claim, replace the affected
+If you change the prefix or remove a required identity field, replace the affected
 callbacks. You can also remove a guard or the entire Session with `null`.
 
 Selections can bind declared string identity fields with Drizzle placeholders. An Aggregate Actor can also use `sql.placeholder('aggregateId')`. Declare a selection for each shared read and mutation, including private models and deprecated grants. Use `db.findMany(model)` for all rows.
@@ -243,8 +243,7 @@ it.effect('reads the original invitation and a projected status', () =>
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `defineAggregateContract` / `defineServiceContract`                 | Command name string                                                                                                | Canonical immutable definition in the concrete aggregate or service family                                                                     |
 | `makeContract`                                                      | `{ definition, version, payload, models?, operations?, failures?, guard?, result?, program? }`                     | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result       |
-| `upgradeContract`                                                   | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }`              | New declaration and explicit Effect-returned payload conversion edge                                                                           |
-| `upgradeContract`                                                   | `{ from, version, models?, operations?, failures?, guard?, result?, program? }`                                    | Inherits the resource and supplies identity payload adapters in both directions.                                                               |
+| `upgradeContract`                                                   | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }`              | New declaration and explicit synchronous payload conversion edge                                                                               |
 | `defineAggregateExternalContract` / `defineServiceExternalContract` | `{ name, version, payload, response }`                                                                             | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                                  |
 | `makeContinuation`                                                  | `{ definition, version, continues, models, operations, failures?, program }`                                       | Server-only private contract. Receives the admitted `commandId` plus inferred `payload` and `outcome`.                                         |
 | `makeExternalContract`                                              | `{ definition, serviceApis?, request, continuation? }`                                                             | Backend provider request and optional private continuation for the exact pure definition                                                       |
@@ -365,15 +364,15 @@ shared batch passes both selection checks. See [write checks and extensions](/ha
 ### Historical adapters
 
 On authenticated Actors, `upgradeActor` accepts `up` and `down` objects
-with pure synchronous `identity`, `claims` and `access` callbacks. Each
+with pure synchronous `identity` and `access` callbacks. Each
 callback takes only its own historical record and returns that record in the
 destination version. Identity and access need an adapter in each direction
 where the source type cannot be assigned to the destination type. Compatible
 records are projected onto the destination schema. Return `Unrecorded` from
 `@zerospin/sdk/server` for an unavailable field. An earlier hop may already
-have returned that marker, so check it before transforming the field. A
-`down` callback can return `DownAdapterRefused` from `@zerospin/sdk` for a
-valid record outside its supported range.
+have returned that marker, so check it before transforming the field. Either
+direction can return `AdapterRefused` from `@zerospin/sdk` for a valid record
+outside its supported range.
 
 For a policy whose old access record contained only `role`, suppose the new
 policy also returns `department`. The upgrade can add the field without
@@ -407,23 +406,24 @@ checking a protected payload field can consume historical identity. The
 records an unsupported outcome when evaluation consumes an unavailable fact.
 A recorded `null` is a known value.
 
-Only ordinary contract payload adapters receive `{ payload, history }`. For an Actor command, `history.actorName` and `history.actorVersion` identify the original Actor. Use `yield* history.facts({ identity, claimsSchema })` with the original identity declaration and claims schema to read typed, verified facts. The Effect fails if the requested schema disagrees with the recorded facts. Outside Actor replay, `history` is undefined. Contract guards, programs and extensions receive the completed payload.
+Ordinary contract payload adapters are pure and synchronous. An Actor call
+passes `{ payload, identity }`, using the identity adapted for the receiving
+Actor. A trusted call passes `{ payload }`. The same contract can be used by
+both callers. Private access facts stay with Actor authorization and its
+guards. The adapter returns the adapted payload directly or `AdapterRefused`
+in either direction. The framework validates the adapted payload and protected
+fields before guards, programs and extensions run.
 
 ```ts
 const sendMessageV2 = upgradeContract({
   from: sendMessageV1,
   version: 2,
   payload: { sender: null, senderUserId: chatIdentity.userId },
-  up: ({ payload, history }) => Effect.gen(function* () {
-    const facts = history ? yield* history.facts({
-      identity: memberIdentityV1,
-      claimsSchema: memberClaimsV1,
-    }) : undefined;
-    return {
-      senderUserId: facts?.identity.accountId ?? payload.sender,
-    };
+  up: ({ payload, identity }) => ({
+    senderUserId:
+      typeof identity?.userId === 'string' ? identity.userId : payload.sender,
   }),
-  down: ({ payload }) => Effect.succeed({ sender: payload.senderUserId }),
+  down: ({ payload }) => ({ sender: payload.senderUserId }),
 });
 ```
 
@@ -482,7 +482,7 @@ const delivered = yield* mailbox.actors.inboundEmail({ credentials }).receiveEma
 For a Service, call `api.getServiceApi(release)` without an Aggregate ID.
 Both bindings expose only authenticated Actors and their active commands.
 Supply `{ credentials }` matching the Actor’s `credentialsSchema` and omit
-protected payload fields. The release supplies identity, claims and optional
+protected payload fields. The release supplies verified identity and optional
 expiry. Only `SystemApi` exposes trusted release commands and `queries`.
 
 Binding is local. Running each command Effect authenticates again, even
@@ -499,7 +499,7 @@ returned `ISystemApi` is also the argument to a [seed program](/reference/cli#ru
 Ordinary commands explicitly granted in the addressed release’s `contracts`
 are direct methods on that release API. Call `team.addTeamMember({ userId })`
 or `marketplace.createProduct(product)` with the complete payload. Each
-`actors` method exposes that Actor’s active grants and takes `{ identity, claims, expiresAt? }` from trusted
+`actors` method exposes that Actor’s active grants and takes `{ identity, expiresAt? }` from trusted
 authentication. Omit protected fields entirely, including keys set to
 `undefined`. `SystemApi` binds them from identity. No credential
 verification or Session initialization runs. The release enforces the Actor’s

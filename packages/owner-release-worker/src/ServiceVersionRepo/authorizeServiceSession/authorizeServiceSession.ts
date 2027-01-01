@@ -193,7 +193,6 @@ export const authorizeServiceSession = Effect.fn(
       Effect.suspend(() =>
         initialize.payload({
           identity: facts.identity,
-          claims: facts.claims,
           db: makeContractReadDb({
             db,
             models: actorOwnerModels(actor),
