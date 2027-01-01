@@ -57,8 +57,9 @@
       },
       "lib": {
         "inputs": [
-          "default",
-          "^default",
+          "lib",
+          "^lib",
+          "{workspaceRoot}/tsconfig.base.json",
           "{workspaceRoot}/pnpm-workspace.yaml",
           "{workspaceRoot}/packages/swift/Package.swift",
           "{workspaceRoot}/packages/swift/Sources/Zerospin/**/*.swift"

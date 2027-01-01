@@ -3,7 +3,6 @@
   "name": "@zerospin/studio",
   "targets": {
     "lib": {
-      "inputs": ["default", "^default", "{projectRoot}/tsconfig.json"],
       "outputs": ["{projectRoot}/dist"]
     },
     "storybook": {

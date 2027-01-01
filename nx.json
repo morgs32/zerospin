@@ -37,13 +37,7 @@
     "lib": {
       "dependsOn": ["^lib"],
       "cache": true,
-      "inputs": [
-        "default",
-        "^default",
-        "{workspaceRoot}/tsconfig.base.json",
-        "{projectRoot}/tsup.config.ts",
-        "{projectRoot}/tsconfig*.json"
-      ],
+      "inputs": ["lib", "^lib", "{workspaceRoot}/tsconfig.base.json"],
       "outputs": ["{projectRoot}/dist"]
     },
     "ts": {
@@ -139,6 +133,7 @@
     "legacy": false
   },
   "namedInputs": {
+    "lib": ["default", "!{projectRoot}/tests/**/*"],
     "testInfrastructure": [
       "{workspaceRoot}/examples/*/src/cloudflare-workers.d.ts",
       "{workspaceRoot}/examples/*/zerospin.config.ts",
