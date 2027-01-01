@@ -2,7 +2,7 @@ import {
   AdmittedAggregateCommandSchema,
   type IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
-import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { OWNER_RELEASE_BINDING_PREFIX } from '@zerospin/core/system/ownerReleaseDeployment';

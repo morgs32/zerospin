@@ -1,4 +1,4 @@
-import { type IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { recordResourceChanges } from '@zerospin/system-worker/resourceBranch/resourceBranch';

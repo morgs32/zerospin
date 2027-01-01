@@ -3,8 +3,8 @@ import {
   decodeCommandOutcomeColumns,
   encodeCommandOutcomeColumns,
 } from '@zerospin/core/contracts/commandOutcomeColumns';
-import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
-import { type IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';

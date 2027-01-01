@@ -1,4 +1,4 @@
-import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 

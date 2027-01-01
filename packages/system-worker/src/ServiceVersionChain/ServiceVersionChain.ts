@@ -65,7 +65,7 @@ import {
 
 import { adoptBranchCheckpoint } from './adoptBranchCheckpoint.js';
 import { appendEvaluatedCommandsTx } from './appendEvaluatedCommandsTx.js';
-import { type IServiceCommandCheckpoint } from './evaluatedServiceCommand.js';
+import type { IServiceCommandCheckpoint } from './evaluatedServiceCommand.js';
 import { serviceVersionChainDbConfig } from './serviceVersionChainDbConfig.js';
 import { serviceVersionChainName } from './serviceVersionChainName.js';
 import { validateEvaluatedCommandPublication } from './validateEvaluatedCommandPublication.js';

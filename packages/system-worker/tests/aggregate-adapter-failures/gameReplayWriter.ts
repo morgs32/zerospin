@@ -1,4 +1,4 @@
-import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { System } from '@zerospin/core/system/System';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';

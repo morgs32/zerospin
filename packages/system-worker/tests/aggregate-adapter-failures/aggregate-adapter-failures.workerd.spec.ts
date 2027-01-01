@@ -2,7 +2,7 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { decodeCommandOutcomeColumns } from '@zerospin/core/contracts/commandOutcomeColumns';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';

@@ -1,4 +1,4 @@
-import { type IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, asc, gt, lte } from 'drizzle-orm';

@@ -1,5 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { type IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
+import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import {

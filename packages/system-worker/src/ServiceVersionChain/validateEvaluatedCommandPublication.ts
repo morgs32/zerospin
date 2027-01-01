@@ -1,4 +1,4 @@
-import { type IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
+import type { IEvaluatedServiceCommand } from '@zerospin/core/contracts/evaluatedServiceCommand';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import {
   isSubscribed,
