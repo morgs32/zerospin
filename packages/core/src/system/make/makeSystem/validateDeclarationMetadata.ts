@@ -123,8 +123,22 @@ export function validateDeclarationMetadata(system: ISystem): void {
           `Actor ${actorName} membership must use a model owned by ${context}`,
         );
       }
+      const ownedModels = actor.ownedModels ?? {};
+      mapValues(ownedModels, (_, modelName) => {
+        if (Object.hasOwn(models, modelName)) {
+          throw new Error(
+            `Actor ${actorName} owned model ${modelName} conflicts with a release model`,
+          );
+        }
+      });
+      const actorModels = { ...models, ...ownedModels };
+      assertValidModels({
+        models: actorModels,
+        ...sources,
+        context: `${context} Actor ${actorName}`,
+      });
       mapValues(actor.db.models, (model, modelName) => {
-        if (models[modelName] !== model) {
+        if (actorModels[modelName] !== model) {
           throw new Error(
             `Actor ${actorName} database model ${modelName} must reference ${release.name}@${release.version}`,
           );
@@ -132,13 +146,16 @@ export function validateDeclarationMetadata(system: ISystem): void {
       });
       mapValues(actor.capturedSelections, (selection, modelName) => {
         for (const name of selection.joinedModels) {
-          if (!Object.hasOwn(release.models, name)) {
+          if (
+            !Object.hasOwn(release.models, name) &&
+            !Object.hasOwn(ownedModels, name)
+          ) {
             throw new Error(
               `Actor ${actorName}.${modelName} cannot join subscribed model ${name}`,
             );
           }
         }
-        if (models[modelName] !== selection.model) {
+        if (actorModels[modelName] !== selection.model) {
           throw new Error(
             `Actor ${actorName}.${modelName} must reference ${release.name}@${release.version}`,
           );

@@ -5,7 +5,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import { readStoredRows } from '../../drizzle/fenceTransaction.ts';
+import {
+  readStoredRows,
+  recordStoredReadFailure,
+} from '../../drizzle/fenceTransaction.ts';
 import type { IDb, IProjectedRelations } from '../../drizzle/types.ts';
 import {
   aggregateSelectionResult,
@@ -206,6 +209,7 @@ export interface IContractReadDb<M extends IReadModels = IReadModels> {
 
 type IReadSource = IModelSources & {
   db: object;
+  fenceRequiredRows?: boolean;
   aggregateResults: IAnyModels | undefined;
   dependencies?: IPredicateDependencies | undefined;
   prepareRead(
@@ -483,11 +487,14 @@ export function scopeContractReadDb(
     findFirst: (model: IReadModel, options = {}) => read(model, options, true),
     findFirstOrThrow: (model: IReadModel, options = {}) =>
       read(model, options, true).pipe(
-        Effect.flatMap(row =>
-          row === undefined
-            ? Effect.fail(RowNotFound.make())
-            : Effect.succeed(row),
-        ),
+        Effect.flatMap(row => {
+          if (row !== undefined) return Effect.succeed(row);
+          const failure = RowNotFound.make();
+          if ('prepareRead' in source && source.fenceRequiredRows) {
+            recordStoredReadFailure(source.db, failure);
+          }
+          return Effect.fail(failure);
+        }),
       ),
     findMany: (model: IReadModel, options = {}) => read(model, options, false),
   });
@@ -499,6 +506,7 @@ export function makeContractReadDb<M extends IAnyModels>(
     db: Readonly<Pick<IDb, 'query'>>;
     models: M;
     queryDb?: IModelSources;
+    fenceRequiredRows?: boolean;
     dependencies?: IPredicateDependencies;
   },
 ): IContractReadDb<M> {
@@ -506,6 +514,7 @@ export function makeContractReadDb<M extends IAnyModels>(
     db,
     models,
     dependencies,
+    fenceRequiredRows = false,
     aggregateModels,
     serviceModels,
     queryDb = props,
@@ -514,6 +523,7 @@ export function makeContractReadDb<M extends IAnyModels>(
   return scopeContractReadDb(
     {
       db,
+      fenceRequiredRows,
       dependencies,
       aggregateModels,
       serviceModels,

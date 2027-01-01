@@ -13,14 +13,18 @@ export function isStoredReadFailure(reason: Cause.Die): boolean {
   return reason.annotations.has(storedReadFailure.key);
 }
 
+export function recordStoredReadFailure(db: object, cause: unknown): void {
+  const report: unknown = Reflect.get(db, reportReadFailure);
+  if (typeof report === 'function') report(cause);
+}
+
 /** Keep the original defect and report caught read failures to the transaction. */
 export function readStoredRows<A>(db: object, read: () => A): Effect.Effect<A> {
   return Effect.suspend(() => {
     try {
       return Effect.succeed(read());
     } catch (cause) {
-      const report: unknown = Reflect.get(db, reportReadFailure);
-      if (typeof report === 'function') report(cause);
+      recordStoredReadFailure(db, cause);
       return Effect.failCause(
         Cause.annotate(Cause.die(cause), Context.make(storedReadFailure, true)),
       );

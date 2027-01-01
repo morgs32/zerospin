@@ -283,6 +283,33 @@ testIn('shopping-owner-wide-activation-service')(
         },
       );
 
+    let failedRead = false;
+    let attemptedActivity = false;
+    await runInDurableObject(west, (_instance, { storage }) => {
+      const exec = storage.sql.exec.bind(storage.sql);
+      vi.spyOn(storage.sql, 'exec').mockImplementation((query, ...args) => {
+        if (
+          query.includes('from "catalogActivity"') &&
+          query.includes('where') &&
+          args.includes(2)
+        ) {
+          failedRead = true;
+          throw new Error('Fixture rejected the required activity read');
+        }
+        if (failedRead && query.startsWith('insert into "catalogActivity"')) {
+          attemptedActivity = true;
+        }
+        return exec(query, ...args);
+      });
+    });
+    const activity = async () => {
+      const response = await west.getRepoTableRows({
+        tableName: 'catalogActivity',
+      });
+      return Schema.decodeUnknownSync(
+        Schema.Struct({ rows: Schema.Array(Schema.Unknown) }),
+      )(await Effect.runPromise(readRpcEnvelope(response))).rows;
+    };
     try {
       for (const [region, active] of [
         ['east', true],
@@ -322,6 +349,20 @@ testIn('shopping-owner-wide-activation-service')(
           [true, 2],
           [false, 3],
         ]);
+      await expect.poll(() => attemptedActivity, { timeout: 8000 }).toBe(true);
+      expect(failedRead).toBe(true);
+      expect(await activity()).toEqual([]);
+      expect(
+        await west.getRepoTableRows({ tableName: 'materializationHead' }),
+      ).toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: { rows: [{ serviceIndex: 0 }] },
+        },
+      });
+      await runInDurableObject(west, (_instance, { storage }) => {
+        vi.mocked(storage.sql.exec).mockRestore();
+      });
       await expect
         .poll(subscribers, { timeout: 8000 })
         .toEqual(
@@ -332,9 +373,15 @@ testIn('shopping-owner-wide-activation-service')(
         );
       expect(await subscribers()).toHaveLength(2);
     } finally {
+      await runInDurableObject(west, (_instance, { storage }) => {
+        if (vi.isMockFunction(storage.sql.exec)) {
+          vi.mocked(storage.sql.exec).mockRestore();
+        }
+      });
       releaseWestGrant.resolve();
       releaseWestWithdrawal.resolve();
     }
+    expect(await activity()).toMatchObject([{ position: 2 }]);
     await expect
       .poll(
         () =>
@@ -379,9 +426,21 @@ testIn('shopping-owner-wide-activation-service')(
       args: [{ nodeId: null }],
       traceContext: null,
     };
-    expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
-      'Success',
-    );
+    expect((await session.getSnapshot(snapshotRequest)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        resources: expect.arrayContaining([
+          expect.objectContaining({
+            modelName: 'catalogActivity',
+            position: 1,
+          }),
+          expect.objectContaining({
+            modelName: 'catalogActivity',
+            position: 3,
+          }),
+        ]),
+      },
+    });
     expect(
       (await east.setSessionDemand('catalog-connection', true)).result._tag,
     ).toBe('Success');

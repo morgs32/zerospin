@@ -7,6 +7,7 @@ import type { Sum } from 'type-fest';
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
 import type { DownAdapterRefused } from '../contracts/DownAdapterRefused.ts';
+import type { ILocalOperations } from '../contracts/operationDefinition.ts';
 import {
   assertInheritedGuardInputs,
   type IGuardAccessFields,
@@ -39,6 +40,7 @@ import {
   constructServiceActor,
   ServiceActorReleaseSchema,
 } from './constructActor.ts';
+import type { IActorActivity } from './evaluatedCommandHook.ts';
 import type { IValidActorContracts } from './makeActor.ts';
 import type {
   IAccessFacts,
@@ -53,6 +55,14 @@ import type {
 import type { IHistoricalFields } from './Unrecorded.ts';
 
 type IActor = IAnyAggregateActorRelease | IAnyServiceActorRelease;
+type IUpgradeOwnerModels<
+  ACTOR extends IActor,
+  DB extends IAnyQueryDbVersion,
+  OWNED extends IAnyModels,
+> = Omit<
+  DB['models'],
+  keyof NonNullable<ACTOR['ownedModels']> | keyof NoInfer<OWNED>
+>;
 type IUpdatedDb<
   ACTOR extends IActor,
   M extends IPatch<IAnyModels>,
@@ -197,6 +207,8 @@ export function upgradeActor<
   R = Effect.Services<IPreviousAuthorization<ACTOR>>,
   const DEPENDENCIES extends IAggregateApiDependencies = {},
   const CHANGES extends object = {},
+  const OWNED extends IAnyModels = {},
+  const OPERATIONS extends ILocalOperations = {},
   CLAIMS extends IClaimsSchema = [CREDENTIALS] extends [never]
     ? NonNullable<ILogin<ACTOR>['claimsSchema']>
     : EXTRA,
@@ -214,12 +226,17 @@ export function upgradeActor<
         ? true
         : never;
       db?: DB;
-      membership?: (keyof DB['models'] & string) | null;
+      membership?:
+        | (keyof IUpgradeOwnerModels<ACTOR, DB, OWNED> & string)
+        | null;
       selections?: SELECTIONS &
         IExistingRemovals<ACTOR['selections'], SELECTIONS>;
       contracts?: CONTRACTS &
         IExistingRemovals<ACTOR['contracts'], CONTRACTS> &
-        IValidActorContracts<NoInfer<IPatched<{}, CONTRACTS>>, DB['models']>;
+        IValidActorContracts<
+          NoInfer<IPatched<{}, CONTRACTS>>,
+          IUpgradeOwnerModels<ACTOR, DB, OWNED>
+        >;
       up?: IFactAdapters<
         IPreviousFacts<ACTOR>,
         IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>, NoInfer<ACCESS>>
@@ -238,7 +255,7 @@ export function upgradeActor<
       accessSchema?: ACCESS;
       authorize?: IAuthorization<
         ACTOR['kind'],
-        DB['models'],
+        IUpgradeOwnerModels<ACTOR, DB, OWNED>,
         IDENTITY,
         CLAIMS['Type'],
         IAccessFacts<NoInfer<ACCESS>>,
@@ -250,7 +267,7 @@ export function upgradeActor<
       session?: null | {
         initialize?: IInitialization<
           ACTOR['kind'],
-          DB['models'],
+          IUpgradeOwnerModels<ACTOR, DB, OWNED>,
           IDENTITY,
           CLAIMS['Type']
         >;
@@ -269,14 +286,22 @@ export function upgradeActor<
           IOwnerGuards<
             IPatched<ACTOR['contracts'], CONTRACTS> &
               IHistoricalGrants<ACTOR, CONTRACTS>,
-            DB['models'],
+            IUpgradeOwnerModels<ACTOR, DB, OWNED>,
             CLAIMS['Type'],
             ACTOR['kind'],
             IDENTITY,
             IAccessFacts<NoInfer<ACCESS>>
           >
         >;
-    } & (ACTOR extends { authentication: unknown }
+    } & IActorActivity<
+      ACTOR['kind'],
+      DB['models'],
+      IDENTITY,
+      NoInfer<ACCESS>,
+      OWNED,
+      OPERATIONS
+    > &
+    (ACTOR extends { authentication: unknown }
       ? NoInfer<
           IRequiredDirections<
             IPreviousFacts<ACTOR>,
@@ -341,7 +366,10 @@ export function upgradeActor<
     | (CHANGES extends { session: { initialize: unknown } }
         ? 'initialize'
         : never),
-    CHANGES extends { subscribable: true } ? true : ACTOR['subscribable']
+    CHANGES extends { subscribable: true } ? true : ACTOR['subscribable'],
+    CHANGES extends { ownedModels: IAnyModels }
+      ? OWNED
+      : NonNullable<ACTOR['ownedModels']>
   >
 >;
 export function upgradeActor(props: { from: IActor }): unknown {
@@ -370,6 +398,9 @@ const ActorChangesSchema = Schema.Struct({
   contracts: Schema.optionalKey(PatchSchema),
   accessSchema: Schema.optionalKey(Schema.Unknown),
   authorize: Schema.optionalKey(Schema.Unknown),
+  ownedModels: Schema.optionalKey(Schema.Unknown),
+  operations: Schema.optionalKey(Schema.Unknown),
+  onEvaluatedCommand: Schema.optionalKey(Schema.Unknown),
   aggregateApis: Schema.optionalKey(Schema.Unknown),
   guards: Schema.optionalKey(PatchSchema),
 });
@@ -441,6 +472,11 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
       ? { exposedModels: patchRecord(actor.exposedModels ?? {}, exposedModels) }
       : {}),
     ...(nextSession ? { session: nextSession } : {}),
+    ...(actor.ownedModels ? { ownedModels: actor.ownedModels } : {}),
+    ...(actor.operations ? { operations: actor.operations } : {}),
+    ...(actor.onEvaluatedCommand
+      ? { onEvaluatedCommand: actor.onEvaluatedCommand }
+      : {}),
     ...fields,
     selections: patchRecord<unknown>(actor.selections, selections),
     contracts: patchRecord<unknown>(actor.contracts, contracts),

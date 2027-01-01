@@ -1,4 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getAggregateActorVersion';
 import type { IAggregateResourceRange } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import type { IActorDelta } from '@zerospin/core/aggregateSession/types';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
@@ -17,6 +18,7 @@ import {
   genesisDispositionChainHash,
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { runEvaluatedCommandHook } from '../../projection/runEvaluatedCommandHook.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import { recordSelectionChanges } from '../recordSelectionChanges.js';
 import { resolveAggregateProjectionView } from '../resolveAggregateProjectionView.js';
@@ -44,6 +46,10 @@ export const applyEvaluatedCommandsTx = makeTx(
   },
 ) {
   const { rows, aggregateRelease, key } = props;
+  const actor = yield* resolveAggregateActorVersion(
+    { [aggregateRelease.version]: aggregateRelease },
+    key,
+  );
   const readResources = yield* resolveAggregateProjectionView({
     key,
     aggregateRelease,
@@ -123,6 +129,15 @@ export const applyEvaluatedCommandsTx = makeTx(
       yield* applyDeferredOperationTx({ tx, operation, appliedAt });
     }
 
+    const actorChanged = yield* runEvaluatedCommandHook({
+      tx,
+      release: aggregateRelease,
+      actor,
+      command: evaluatedCommand,
+      aggregateId: key.aggregateId,
+      identity: key.identity,
+    });
+
     through = {
       aggregateIndex,
       dispositionChainHash: nextDispositionChainHash,
@@ -131,7 +146,7 @@ export const applyEvaluatedCommandsTx = makeTx(
     // AggregateActorChain still publishes each intermediate position. Only
     // mutations can change that position's selected resources.
     let delta = empty;
-    if (modelOperations.length > 0) {
+    if (modelOperations.length > 0 || actorChanged) {
       const previous = after;
       after = yield* readResources(tx);
       delta = makeSelectedResourceDelta({ before: previous, after });

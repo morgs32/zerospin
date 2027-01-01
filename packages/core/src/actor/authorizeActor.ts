@@ -1,6 +1,7 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
+import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -16,6 +17,7 @@ import { resolveModels } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { ActorAccessDenied } from './ActorAccessDenied.ts';
+import { actorOwnerModels } from './actorOwnerModels.ts';
 import type { IAnyActorRelease } from './types.ts';
 
 export const requireUnexpired = Effect.fn('requireUnexpired')(function* (
@@ -36,6 +38,7 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
     facts: Readonly<Record<string, unknown>>;
     readAggregateApi: IAggregateApiRead;
     provideLayer?: typeof provideReleaseLayer;
+    positional?: true;
   } & (
     | {
         release: IAnyAggregateRelease;
@@ -55,6 +58,7 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
     facts,
     readAggregateApi,
     provideLayer = provideReleaseLayer,
+    positional,
   } = props;
   const { authorize, accessSchema } = actor;
   if (!authorize) return yield* makeZerospinError('admission-policy-invalid');
@@ -63,12 +67,13 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
     authorize({
       ...('aggregateId' in props ? { aggregateId: props.aggregateId } : {}),
       identity: facts.identity,
-      claims: facts.claims,
+      ...(positional ? {} : { claims: facts.claims }),
       db: makeContractReadDb({
         db,
-        models: actor.db.models,
+        models: actorOwnerModels(actor),
         ...sources,
         queryDb: actor.db,
+        fenceRequiredRows: positional === true,
       }),
       aggregateApis: bindAggregateApiReads(
         actor.aggregateApis ?? {},
@@ -76,7 +81,16 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
       ),
     }),
   ).pipe(
-    program => provideLayer(release, program),
+    program =>
+      positional
+        ? program.pipe(
+            Effect.updateContext<never, unknown>(context =>
+              Context.makeUnsafe(
+                new Map([[Clock.Clock.key, Context.get(context, Clock.Clock)]]),
+              ),
+            ),
+          )
+        : provideLayer(release, program),
     // Check storage compatibility before admission as well as execution.
     // Invalid policy data would otherwise stall every retry at this position.
     Effect.flatMap(output =>

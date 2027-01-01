@@ -11,6 +11,7 @@ import {
   isAggregateContract,
   isServiceContract,
 } from '../contracts/make/constructContractRelease.ts';
+import { isOperationDefinition } from '../contracts/operationDefinition.ts';
 import { OwnerGuardsSchema } from '../contracts/ownerGuards.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
 import { compileIdentityBindings } from '../declaration/validateActorContracts.ts';
@@ -125,6 +126,11 @@ const ActorFields = {
     ),
   ),
   authorize: Schema.optionalKey(FunctionSchema),
+  ownedModels: Schema.optionalKey(ExposedModelsSchema),
+  operations: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.declare(isOperationDefinition)),
+  ),
+  onEvaluatedCommand: Schema.optionalKey(FunctionSchema),
   aggregateApis: Schema.optionalKey(
     Schema.Record(Schema.NonEmptyString, AggregateReleaseSchema),
   ),
@@ -231,6 +237,34 @@ function captureActor(props: {
     ownerWide,
     membership,
   } = decoded;
+  const { ownedModels = {}, operations = {}, onEvaluatedCommand } = decoded;
+  if (
+    (!onEvaluatedCommand && (decoded.ownedModels || decoded.operations)) ||
+    (onEvaluatedCommand &&
+      (decoded.aggregateApis || (!ownerWide && !authentication)))
+  ) {
+    throw new Error(
+      'Actor evaluated command hooks require local authorization',
+    );
+  }
+  mapValues(ownedModels, (model, modelName) => {
+    if (db.models[modelName] !== model) {
+      throw new Error(
+        `Actor-owned ${modelName} must use the exact query database model`,
+      );
+    }
+  });
+  mapValues(operations, operation => {
+    if (
+      !('model' in operation) ||
+      ownedModels[operation.model.modelName] !== operation.model ||
+      operation.model.operations[operation.operationName] !== operation
+    ) {
+      throw new Error(
+        'Actor evaluated command operations must use its own model operations',
+      );
+    }
+  });
   if (ownerWide) {
     if (
       authentication ||
@@ -342,6 +376,8 @@ function captureActor(props: {
     ((authorize && authorize !== allow && authorize === previous.authorize) ||
       (session?.initialize &&
         session.initialize.payload === previous.session?.initialize?.payload) ||
+      (onEvaluatedCommand &&
+        onEvaluatedCommand === previous.onEvaluatedCommand) ||
       Object.keys(guards).some(name => guards[name] === previous.guards[name]))
   ) {
     assertInheritedActorPolicy(previous.authentication, authentication);

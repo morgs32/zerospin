@@ -22,6 +22,7 @@ import {
   setActorSessionDemand,
 } from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
+import { catchUpActorForSnapshot } from '../projection/catchUpActorForSnapshot.js';
 import { makeActorDemand } from '../projection/makeActorDemand.js';
 import {
   makeActorEnrollment,
@@ -32,8 +33,9 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
+import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import { applyEvaluatedCommands } from '../serviceProjection/applyEvaluatedCommands.js';
 import {
   captureServiceSnapshot,
@@ -107,6 +109,10 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     recoveryRegistry: this.recoveryRegistry,
     storage: this.ctx.storage,
     indexColumn: this.schema.materializationHead.serviceIndex,
+    genesis: () =>
+      this.#declaredActor()?.onEvaluatedCommand
+        ? genesisDispositionChainHash()
+        : undefined,
     resources: Effect.gen({ self: this }, function* () {
       const system = yield* System;
       const release = yield* getByKeyOrThrow({
@@ -171,7 +177,17 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
   > {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(Effect.sync(() => this.#enrollment.status())),
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          if (
+            this.#declaredActor()?.onEvaluatedCommand &&
+            this.#demand.active()
+          ) {
+            yield* this.#enrollment.start();
+          }
+          return this.#enrollment.status();
+        }),
+      ),
     );
   }
 
@@ -211,7 +227,10 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
   > {
     return Effect.gen({ self: this }, function* () {
       if (!this.#demand.active()) return;
-      if (this.#declaredActor()?.session) {
+      if (
+        this.#declaredActor()?.session &&
+        !this.#declaredActor()?.onEvaluatedCommand
+      ) {
         yield* this.#enrollment.start();
       }
       if (this.#enrollment.status().status !== 'ready') return;
@@ -274,15 +293,46 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     await this.activate();
     return this.#pinnedReads.run('getSnapshot', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        this.#enrollment.requireReady().pipe(
-          Effect.andThen(() => {
-            const through = request.initializedThrough;
-            if (through === undefined || through <= this.#materializedIndex())
-              return Effect.void;
-            return Effect.promise(() =>
-              this.actorVersionRepoFanoutSubscriber(this.key).catchup(through),
-            ).pipe(Effect.flatMap(readRpcEnvelope));
-          }),
+        Effect.gen({ self: this }, function* () {
+          if (this.#declaredActor()?.onEvaluatedCommand) {
+            if (request.nodeId === null) {
+              const chain = yield* getLocalServiceVersionChain({
+                key: this.key,
+              });
+              const history = yield* getServiceActorChain({ key: this.key });
+              yield* catchUpActorForSnapshot({
+                checkpoint: () => this.#materializedIndex(),
+                minimumIndex: request.initializedThrough ?? 0,
+                readPage: page => chain.getEvaluatedCommandPage(page),
+                initializeHistory: () =>
+                  history.initializeCheckpoint({
+                    sourceKey: this.key,
+                    checkpoint: {
+                      caughtUpThrough: 0,
+                      dispositionChainHash: genesisDispositionChainHash(),
+                    },
+                  }),
+                apply: rows =>
+                  applyEvaluatedCommands({
+                    db: this.db,
+                    key: this.key,
+                    rows,
+                  }).pipe(this.recoveryRegistry.commitWithRecovery),
+                publish: index => this.#exposedCommandOutbox.drain(index),
+              });
+              return;
+            }
+            if (this.#demand.active()) yield* this.#enrollment.start();
+          }
+          yield* this.#enrollment.requireReady();
+          const through = request.initializedThrough;
+          if (through === undefined || through <= this.#materializedIndex()) {
+            return Effect.void;
+          }
+          return Effect.promise(() =>
+            this.actorVersionRepoFanoutSubscriber(this.key).catchup(through),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }).pipe(
           Effect.andThen(
             captureServiceSnapshot({
               db: this.db,

@@ -412,7 +412,10 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'member-activation': {
-    releases: teamHttpReleases,
+    releases: [
+      ...teamHttpReleases,
+      aggregateRelease('team', 3, './teamV3.ts', 'teamV3'),
+    ],
     runner: 'system',
   },
   'invitation-retirement': {

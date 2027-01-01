@@ -8,6 +8,7 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import { getColumnTable, sql } from 'drizzle-orm';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
 
@@ -89,6 +90,7 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
   indexColumn: AnySQLiteColumn<{ data: number }>;
   recoveryRegistry: IRecoveryRegistry<R>;
   storage: Pick<DurableObjectStorage, 'sync'>;
+  genesis(): string | undefined;
   resources: Effect.Effect<
     {
       models: IAnyModels;
@@ -225,13 +227,17 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
             resourceId: row.resourceId,
           }
         : null;
+    // Owner snapshots cannot reconstruct prior authored Actor activity.
+    const genesis = props.genesis();
     const checkpoint =
-      row.caughtUpThrough !== null && row.dispositionChainHash !== null
-        ? {
-            caughtUpThrough: row.caughtUpThrough,
-            dispositionChainHash: row.dispositionChainHash,
-          }
-        : yield* importPage(cursor);
+      genesis !== undefined
+        ? { caughtUpThrough: 0, dispositionChainHash: genesis }
+        : row.caughtUpThrough !== null && row.dispositionChainHash !== null
+          ? {
+              caughtUpThrough: row.caughtUpThrough,
+              dispositionChainHash: row.dispositionChainHash,
+            }
+          : yield* importPage(cursor);
     if (checkpoint === null) return;
 
     // 2 — Use the same inclusive position even if more commands have since arrived.
@@ -251,7 +257,15 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
     ).pipe(Effect.flatMap(readRpcEnvelope));
 
     // 3 — The separate notified flag keeps a lost notification retryable.
-    db.update(actorEnrollment).set({ ready: true }).run();
+    db.transaction(tx => {
+      if (genesis !== undefined) {
+        const column = props.indexColumn;
+        tx.run(sql`INSERT INTO ${getColumnTable(column)}
+          (singletonId, ${sql.identifier(column.name)}, dispositionChainHash)
+          VALUES (1, 0, ${genesis}) ON CONFLICT DO NOTHING`);
+      }
+      tx.update(actorEnrollment).set({ ready: true }).run();
+    });
     yield* Effect.promise(() => props.storage.sync());
   });
 

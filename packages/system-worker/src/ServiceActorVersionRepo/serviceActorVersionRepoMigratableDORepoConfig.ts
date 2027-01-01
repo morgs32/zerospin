@@ -30,7 +30,7 @@ export const serviceActorVersionRepoMigratableDORepoConfig =
       yield* validateActorIdentity({ actor, identity: key.identity });
       // Selection RAW SQL can read canonical tables without a complete declared dependency graph.
       return makeResourceDbConfig({
-        models: serviceRelease.models,
+        models: { ...serviceRelease.models, ...actor.ownedModels },
         subscriptions: serviceRelease.subscriptions,
         otherTables: serviceProjectionDbConfig.tables,
       });

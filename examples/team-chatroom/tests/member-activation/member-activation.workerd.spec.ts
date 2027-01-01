@@ -1,9 +1,12 @@
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeSystemApi } from '@zerospin/sdk/server';
+import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
 import type { AggregateActorVersionRepo } from '@zerospin/system-worker/AggregateActorVersionRepo/AggregateActorVersionRepo';
 import { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
-import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import {
+  getAggregateActorVersionRepo,
+  getAggregateVersionChain,
+} from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -14,8 +17,9 @@ import { beforeAll, expect, it, vi } from 'vitest';
 /* oxlint-disable eslint/no-restricted-imports -- Use the real Worker Session and the test-only Actor Repo binding. */
 import { aggregateActorVersionRepoNameUtils } from '../../../../packages/system-worker/src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../../../packages/system-worker/src/AggregateApi/AggregateApi.ts';
+
 /* oxlint-enable eslint/no-restricted-imports */
-import { system } from '../../src/zerospin/system.ts';
+import { system } from './system.ts';
 
 declare global {
   namespace Cloudflare {
@@ -26,7 +30,7 @@ declare global {
   }
 }
 
-const { 1: teamV1, 2: teamV2 } = system.aggregates.team.releases;
+const { 1: teamV1, 2: teamV2, 3: teamV3 } = system.aggregates.team.releases;
 const member = teamV2.actors.member;
 const owner = {
   aggregateName: teamV2.name,
@@ -171,23 +175,32 @@ it('activates one ordered Member feed before the first Session and resumes after
     env.TEST_CLERK_SESSIONS.bob,
   )?.[1];
   if (!token) expect.fail('Expected a fixture Clerk session token');
-  const access = await new AggregateApi({
-    systemName: system.name,
-    ...owner,
-  }).authenticate({ aggregateId, credentials: { token } });
   const sessionName = 'team';
-  const session = await access.openSession({
-    sessionName,
-    aggregateSessionLock: makeAggregateSessionLock({
-      identity: member.authentication.identity,
-      ...owner,
+  const openSession = async (
+    aggregateVersion: number,
+    actorVersion: number,
+  ) => {
+    const address = { ...owner, aggregateVersion, actorVersion };
+    const declaration =
+      aggregateVersion === teamV1.version ? teamV1.actors.member : member;
+    const access = await new AggregateApi({
+      systemName: system.name,
+      ...address,
+    }).authenticate({ aggregateId, credentials: { token } });
+    return access.openSession({
       sessionName,
-      claimsSchema: member.claimsSchema,
-      models: member.exposedModels,
-      modelNames: Object.keys(member.exposedModels),
-      contracts: member.contracts,
-    }),
-  });
+      aggregateSessionLock: makeAggregateSessionLock({
+        identity: declaration.authentication.identity,
+        ...address,
+        sessionName,
+        claimsSchema: declaration.claimsSchema,
+        models: declaration.exposedModels,
+        modelNames: Object.keys(declaration.exposedModels),
+        contracts: declaration.contracts,
+      }),
+    });
+  };
+  const session = await openSession(teamV2.version, member.version);
   const snapshotRequest: Parameters<typeof session.getSnapshot>[0] = {
     args: [{ nodeId: null }],
     traceContext: null,
@@ -196,9 +209,14 @@ it('activates one ordered Member feed before the first Session and resumes after
     args: [],
     traceContext: null,
   };
-  expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
-    'Success',
-  );
+  expect((await session.getSnapshot(snapshotRequest)).result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      resources: expect.arrayContaining([
+        expect.objectContaining({ modelName: 'memberActivity' }),
+      ]),
+    },
+  });
   for (const [connectionId, open] of [
     ['first', true],
     ['last', true],
@@ -276,7 +294,144 @@ it('activates one ordered Member feed before the first Session and resumes after
       ]),
     );
   expect(await materializationHead()).toMatchObject([{ aggregateIndex: 7 }]);
-  expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
-    'Success',
+  const aliceToken = /^__session[^=]*=([^;]+)/u.exec(
+    env.TEST_CLERK_SESSIONS.alice,
+  )?.[1];
+  if (!aliceToken) expect.fail('Expected a fixture Clerk session token');
+  const alice = makeActorApi({
+    url: 'https://api.team-chatroom.zerospin.localhost',
+  })
+    .getAggregateApi(teamV2, aggregateId)
+    .actors.member({
+      credentials: { token: aliceToken },
+    });
+  expect(
+    (
+      await Effect.runPromise(
+        alice.sendMessage({
+          messageId: 'msg_activity',
+          body: 'An update from Alice',
+          attachments: [],
+        }),
+      )
+    )._tag,
+  ).toBe('Success');
+  expect(
+    (
+      await Effect.runPromise(
+        alice.sendMessage({
+          messageId: 'msg_activity',
+          body: 'A conflicting update',
+          attachments: [],
+        }),
+      )
+    )._tag,
+  ).toBe('Failure');
+  await expect
+    .poll(materializationHead, { timeout: 8000 })
+    .toMatchObject([{ aggregateIndex: 9 }]);
+  const result = (await session.getSnapshot(snapshotRequest)).result;
+  if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
+  const liveActivity = result.success.resources.filter(
+    row => row.modelName === 'memberActivity',
   );
+  expect(
+    liveActivity.map(({ position, commandName, outcome }) => ({
+      position,
+      commandName,
+      outcome,
+    })),
+  ).toEqual([
+    { position: 1, commandName: 'addTeamMember', outcome: 'Success' },
+    { position: 2, commandName: 'addTeamMember', outcome: 'Success' },
+    { position: 3, commandName: 'addTeamMember', outcome: 'Success' },
+    { position: 4, commandName: 'addTeamMember', outcome: 'Success' },
+    { position: 7, commandName: 'addTeamMember', outcome: 'Success' },
+    { position: 8, commandName: 'sendMessage', outcome: 'Success' },
+    { position: 9, commandName: 'sendMessage', outcome: 'Failure' },
+  ]);
+
+  // The new release starts with inherited owner resources and no Actor feed.
+  const branch = instance.getAggregateApi(teamV3, aggregateId);
+  expect(
+    (await Effect.runPromise(branch.setTeamAdmin({ userId, admin: true })))
+      ._tag,
+  ).toBe('Success');
+  expect(
+    (await Effect.runPromise(branch.setTeamAdmin({ userId, admin: false })))
+      ._tag,
+  ).toBe('Success');
+  const branchSession = await openSession(
+    teamV3.version,
+    teamV3.actors.member.version,
+  );
+  const rebuilt = (await branchSession.getSnapshot(snapshotRequest)).result;
+  if (rebuilt._tag !== 'Success') expect.fail(JSON.stringify(rebuilt));
+  expect(rebuilt.success.aggregateIndex).toBe(11);
+  expect(
+    rebuilt.success.resources.filter(row => row.modelName === 'memberActivity'),
+  ).toEqual(liveActivity);
+  const branchKey = {
+    ...key,
+    aggregateVersion: teamV3.version,
+    actorVersion: teamV3.actors.member.version,
+  };
+  const branchHistory = await Effect.runPromise(
+    getAggregateVersionChain({ key: branchKey }),
+  );
+  expect(
+    await branchHistory.getRepoTableRows({
+      tableName: 'actorVersionRepoFanoutSubscribers',
+    }),
+  ).toMatchObject({ result: { _tag: 'Success', success: { rows: [] } } });
+  const branchActor = await Effect.runPromise(
+    getAggregateActorVersionRepo({
+      key: { ...branchKey, identity: { userId } },
+    }),
+  );
+  const { rows: changes } = await Effect.runPromise(
+    readRpcEnvelope(
+      await branchActor.getRepoTableRows({ tableName: 'resourceChangeIndex' }),
+    ),
+  );
+  expect(changes).not.toContainEqual(
+    expect.objectContaining({ lastIndex: 11 }),
+  );
+  const { rows: branchActivity } = await Effect.runPromise(
+    readRpcEnvelope(
+      await branchActor.getRepoTableRows({ tableName: 'memberActivity' }),
+    ),
+  );
+  expect(branchActivity).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ position: 10, commandName: 'setTeamAdmin' }),
+      expect.objectContaining({ position: 11, commandName: 'setTeamAdmin' }),
+    ]),
+  );
+
+  const originalSession = await openSession(
+    teamV1.version,
+    teamV1.actors.member.version,
+  );
+  const omitted = (await originalSession.getSnapshot(snapshotRequest)).result;
+  if (omitted._tag !== 'Success') expect.fail(JSON.stringify(omitted));
+  expect(omitted.success.resources).not.toContainEqual(
+    expect.objectContaining({ modelName: 'memberActivity' }),
+  );
+
+  for (let position = 12; position <= 32; position++) {
+    expect(
+      (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
+        ._tag,
+    ).toBe('Success');
+  }
+  const retainedActivity = (await session.getSnapshot(snapshotRequest)).result;
+  if (retainedActivity._tag !== 'Success')
+    expect.fail(JSON.stringify(retainedActivity));
+  expect(
+    retainedActivity.success.resources
+      .filter(row => row.modelName === 'memberActivity')
+      .map(row => row.position)
+      .sort((a, b) => Number(a) - Number(b)),
+  ).toEqual(Array.from({ length: 20 }, (_, offset) => offset + 13));
 }, 40000);

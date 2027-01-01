@@ -39,6 +39,7 @@ export function applyServiceProjectionCommandsTx<E, R>(
     rows: readonly IEvaluatedServiceCommand[];
     serviceRelease: IAnyServiceRelease;
     key: { serviceName: string; serviceVersion: number };
+    observe?: (command: IEvaluatedServiceCommand) => Effect.Effect<void, E, R>;
     readResources: () => Effect.Effect<IEncodedResourceShape[], E, R>;
     publish: (
       output: IServiceSelectedPublication,
@@ -117,6 +118,8 @@ export function applyServiceProjectionCommandsTx<E, R>(
           appliedAt,
         });
       }
+
+      if (props.observe) yield* props.observe(command);
 
       // 3 — A changed relation can expose untouched rows. Compare the full selection.
       const nextGraph = yield* readResources();

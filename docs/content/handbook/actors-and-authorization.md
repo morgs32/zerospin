@@ -248,6 +248,32 @@ offline through removal and restoration can still resume from its own
 checkpoint, including selected history from the interval. Each queued
 command must pass current access checks.
 
+### Activity at each evaluated position
+
+An Aggregate or Service Actor can declare `onEvaluatedCommand` to maintain its
+own activity. Its VersionRepo applies each recorded owner evaluation before
+running the Actor's local `authorize` policy against the owner rows at that
+position. This policy must run synchronously and use the verified identity,
+local reads and the evaluation time. An owner-wide Actor observes its own owner
+under the declared identity. A membership activation does not authorize the
+observer.
+
+The hook receives `command`, `identity`, private `access`, a scoped read
+`db` and the declared `operations`. The command includes failed outcomes and
+commands sent by other identities. Declare ordinary models in `ownedModels`
+and choose which of their operations the hook can use. Use ordinary selections
+to expose chosen rows. The author decides which evaluations to keep and when to
+delete them. Owner authorization and guards read only owner models.
+
+An explicit denial skips the hook and keeps the Actor's existing rows. Failed
+required reads abort the projection transaction even if authored code catches
+the failure. Actor rows, selected changes and the checkpoint commit together.
+A fresh Actor with a hook replays the retained VersionChain from genesis,
+including an inherited branch prefix. A Session Snapshot can catch up through a
+fixed history bound without enrolling a continuing feed.
+
+### Authorizing the original command
+
 `AggregateChain` and `ServiceChain` check access and expiry at admission.
 Expiry after admission leaves the command eligible to run.
 `AggregateVersionRepo.finalizeCommand` and `ServiceVersionRepo.executeCommand`

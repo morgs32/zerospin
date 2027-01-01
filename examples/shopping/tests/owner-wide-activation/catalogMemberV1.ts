@@ -21,7 +21,16 @@ export const catalogMembershipV1 = sdk.makeModel({
     region: sdk.primitives.text(),
   },
 });
-const models = { catalogMembership: catalogMembershipV1 };
+const catalogActivity = sdk.makeModel({
+  definition: sdk.defineModel({
+    name: 'catalogActivity',
+    abbreviation: 'catv',
+  }),
+  version: 1,
+  indexes: [],
+  attributes: { position: sdk.primitives.integer() },
+});
+const models = { catalogMembership: catalogMembershipV1, catalogActivity };
 const db = sdk.makeQueryDbVersion({ models });
 
 export const catalogMemberV1 = makeActor({
@@ -52,9 +61,29 @@ export const catalogMemberV1 = makeActor({
         return yield* new ActorAccessDenied();
       }
     }),
+  ownedModels: { catalogActivity },
+  operations: { record: catalogActivity.operations.create },
+  onEvaluatedCommand: ({ command, db, operations }) =>
+    Effect.gen(function* () {
+      const position = command.serviceIndex;
+      const previous = yield* db
+        .findFirst(catalogActivity, {
+          where: { position: { eq: position } },
+        })
+        .pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+      if (!previous) {
+        yield* operations.record({
+          resourceId: sdk.prefixId(catalogActivity, String(position)),
+          attributes: { position },
+        });
+      }
+    }),
   exposedModels: models,
   session: {},
-  selections: { catalogMembership: db.findMany(catalogMembershipV1) },
+  selections: {
+    catalogMembership: db.findMany(catalogMembershipV1),
+    catalogActivity: db.findMany(catalogActivity),
+  },
 });
 
 export const setCatalogMembershipV1 = sdk.makeContract({

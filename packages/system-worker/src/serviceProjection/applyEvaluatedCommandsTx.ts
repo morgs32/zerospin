@@ -6,6 +6,7 @@ import * as Effect from 'effect/Effect';
 
 import { serviceCommandResolution } from '../actorVersionHistory/commandResolution.js';
 import { encodePendingResolution } from '../actorVersionHistory/resolutionStorage.js';
+import { runEvaluatedCommandHook } from '../projection/runEvaluatedCommandHook.js';
 import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
@@ -31,6 +32,14 @@ export const applyEvaluatedCommandsTx = makeTx(
   );
   yield* applyServiceProjectionCommandsTx(tx, {
     ...props,
+    observe: command =>
+      runEvaluatedCommandHook({
+        tx,
+        release: serviceRelease,
+        actor,
+        command,
+        identity: key.identity,
+      }).pipe(Effect.asVoid),
     readResources: () =>
       readServiceResources(tx, serviceRelease, actor, key.identity),
     publish: (output, command) =>

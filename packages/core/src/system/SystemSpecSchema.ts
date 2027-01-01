@@ -451,14 +451,21 @@ function validateOwner(
       actors.push(actor);
       const exposedModels = actor.exposedModels ?? {};
       mapValues(exposedModels, (model, modelName) => {
-        if (release.models[modelName] !== model.version) {
+        if (
+          (actor.ownedModels?.[modelName]?.version ??
+            release.models[modelName]) !== model.version
+        ) {
           reject(
             `Actor ${ownerName}.${actorName} model must match its release binding`,
           );
         }
       });
       mapValues(actor.models, (version, name) => {
-        if (release.models[name] !== version) {
+        if (
+          actor.ownedModels?.[name]
+            ? Object.hasOwn(release.models, name)
+            : release.models[name] !== version
+        ) {
           reject('Actor database model must match its release binding');
         }
       });

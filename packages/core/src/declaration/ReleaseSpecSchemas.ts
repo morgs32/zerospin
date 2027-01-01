@@ -51,6 +51,10 @@ export const ActorSpecSchema = Schema.Struct({
   contracts: Schema.Record(Schema.String, VersionSchema),
   historicalContracts: Schema.Record(Schema.String, VersionSchema),
   models: Schema.Record(Schema.String, VersionSchema),
+  ownedModels: Schema.optionalKey(
+    Schema.Record(Schema.String, ModelSpecSchema),
+  ),
+  onEvaluatedCommand: Schema.optionalKey(Schema.Literal(true)),
   guards: Schema.Array(Schema.String),
   identityBindings: Schema.optionalKey(IdentityBindingsSchema),
   name: Schema.String,
@@ -237,12 +241,32 @@ export function checkActorSpec(
   contracts: Readonly<
     Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
   >,
-  models: Readonly<
+  ownerModels: Readonly<
     Record<string, Readonly<Record<number, typeof ModelSpecSchema.Type>>>
   >,
   addressFields: readonly string[],
 ) {
   if (actor.name === 'system') return 'Reserved Actor name system';
+  const ownedModels = actor.ownedModels ?? {};
+  if (
+    (actor.onEvaluatedCommand &&
+      (actor.authorize || (!actor.ownerWide && !actor.authentication))) ||
+    (!actor.onEvaluatedCommand && actor.ownedModels) ||
+    Object.keys(ownedModels).some(name => {
+      const model = ownedModels[name];
+      return (
+        !model ||
+        model.modelName !== name ||
+        actor.models[name] !== model.version
+      );
+    })
+  ) {
+    return 'Invalid Actor evaluated command declaration';
+  }
+  const models = {
+    ...ownerModels,
+    ...mapValues(ownedModels, model => ({ [model.version]: model })),
+  };
   const fields = new Set(addressFields);
   const aggregatePublisher =
     actor.subscribable && addressFields.includes('aggregateId');
@@ -802,8 +826,10 @@ export const ReleaseSpecSchema = Schema.Union([
         Object.keys(actor.contracts).some(
           name => release.contracts[name] !== actor.contracts[name],
         ) ||
-        Object.keys(actor.models).some(
-          name => release.models[name] !== actor.models[name],
+        Object.keys(actor.models).some(name =>
+          Object.hasOwn(actor.ownedModels ?? {}, name)
+            ? Object.hasOwn(release.models, name)
+            : release.models[name] !== actor.models[name],
         )
       ) {
         return 'Actor must match its release and contract versions';

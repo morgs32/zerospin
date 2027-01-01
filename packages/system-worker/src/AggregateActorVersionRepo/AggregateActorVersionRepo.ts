@@ -20,6 +20,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
 import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
+import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { applyEvaluatedCommands } from '../aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommands.js';
 import { evaluatedCommandsFanoutSubscriber } from '../aggregateProjection/evaluatedCommandsFanoutSubscriber/evaluatedCommandsFanoutSubscriber.js';
 import { getSnapshot } from '../aggregateProjection/getSnapshot/getSnapshot.js';
@@ -44,6 +45,7 @@ import {
   setActorSessionDemand,
 } from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
+import { catchUpActorForSnapshot } from '../projection/catchUpActorForSnapshot.js';
 import { makeActorDemand } from '../projection/makeActorDemand.js';
 import {
   makeActorEnrollment,
@@ -119,6 +121,10 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     recoveryRegistry: this.recoveryRegistry,
     storage: this.ctx.storage,
     indexColumn: this.schema.materializationHead.aggregateIndex,
+    genesis: () =>
+      this.#declaredActor()?.onEvaluatedCommand
+        ? genesisDispositionChainHash()
+        : undefined,
     resources: Effect.gen({ self: this }, function* () {
       const system = yield* System;
       const release = yield* getByKeyOrThrow({
@@ -195,7 +201,17 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
   > {
     await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(Effect.sync(() => this.#enrollment.status())),
+      makeWorkerRpcEnvelope(
+        Effect.gen({ self: this }, function* () {
+          if (
+            this.#declaredActor()?.onEvaluatedCommand &&
+            this.#demand.active()
+          ) {
+            yield* this.#enrollment.start();
+          }
+          return this.#enrollment.status();
+        }),
+      ),
     );
   }
 
@@ -236,7 +252,10 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
   > {
     return Effect.gen({ self: this }, function* () {
       if (!this.#demand.active()) return;
-      if (this.#declaredActor()?.session) {
+      if (
+        this.#declaredActor()?.session &&
+        !this.#declaredActor()?.onEvaluatedCommand
+      ) {
         yield* this.#enrollment.start();
       }
       if (this.#enrollment.status().status !== 'ready') return;
@@ -330,15 +349,46 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     await this.activate();
     return this.#pinnedReads.run('getSnapshot', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        this.#enrollment.requireReady().pipe(
-          Effect.andThen(() => {
-            const through = requested.initializedThrough;
-            if (through === undefined || through <= this.#materializedIndex())
-              return Effect.void;
-            return Effect.promise(() =>
-              this.actorVersionRepoFanoutSubscriber(this.key).catchup(through),
-            ).pipe(Effect.flatMap(readRpcEnvelope));
-          }),
+        Effect.gen({ self: this }, function* () {
+          if (this.#declaredActor()?.onEvaluatedCommand) {
+            if (requested.nodeId === null) {
+              const chain = yield* getLocalAggregateVersionChain({
+                key: this.key,
+              });
+              const history = yield* getAggregateActorChain({ key: this.key });
+              yield* catchUpActorForSnapshot({
+                checkpoint: () => this.#materializedIndex(),
+                minimumIndex: requested.initializedThrough ?? 0,
+                readPage: page => chain.getEvaluatedCommandPage(page),
+                initializeHistory: () =>
+                  history.initializeCheckpoint({
+                    sourceKey: this.key,
+                    checkpoint: {
+                      caughtUpThrough: 0,
+                      dispositionChainHash: genesisDispositionChainHash(),
+                    },
+                  }),
+                apply: rows =>
+                  applyEvaluatedCommands({
+                    db: this.db,
+                    key: this.key,
+                    rows,
+                  }).pipe(this.recoveryRegistry.commitWithRecovery),
+                publish: index => this.#exposedCommandOutbox.drain(index),
+              });
+              return;
+            }
+            if (this.#demand.active()) yield* this.#enrollment.start();
+          }
+          yield* this.#enrollment.requireReady();
+          const through = requested.initializedThrough;
+          if (through === undefined || through <= this.#materializedIndex()) {
+            return Effect.void;
+          }
+          return Effect.promise(() =>
+            this.actorVersionRepoFanoutSubscriber(this.key).catchup(through),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }).pipe(
           Effect.andThen(
             getSnapshot({
               db: this.db,

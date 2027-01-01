@@ -14,6 +14,10 @@ import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionRepos } from '../../repoServices/AggregateActorVersionRepos.js';
 import { sessionFailure } from '../../sessionFailure.js';
 import { aggregateSessionIdentity } from '../../sessionIdentity.js';
+import {
+  readAuthoredWorkerConfig,
+  readExecutingSystemSpec,
+} from '../../workerConfiguration/workerConfiguration.js';
 import { Initialized } from '../Initialized.js';
 
 /*
@@ -67,12 +71,26 @@ export const getSnapshot = rpcMethod({
       actorName: actor.actorName,
       actorVersion: actor.actorVersion,
     };
-    // Stateless reads use the owner checkpoint and never acquire an Actor feed.
+    // Owner-only snapshots do not need an Actor projection.
     const snapshot = yield* Effect.gen(function* () {
-      if (nodeId === null) {
+      const authored = readAuthoredWorkerConfig();
+      const hooked = authored
+        ? authored.system.aggregates[owner.aggregateName]?.releases[
+            owner.aggregateVersion
+          ]?.actors[actor.actorName]?.onEvaluatedCommand
+        : readExecutingSystemSpec().aggregates[owner.aggregateName]
+            ?.actorVersions[actor.actorName]?.[actor.actorVersion]
+            ?.onEvaluatedCommand;
+      if (nodeId === null && !hooked) {
         const repo = yield* getAggregateVersionRepo({ key: owner });
         return yield* Effect.promise(() =>
-          repo.readStatelessActorSnapshot(actor, request),
+          repo.readStatelessActorSnapshot(actor, {
+            ...request,
+            initializedThrough: Math.max(
+              minimumIndex,
+              authResults.initializedThrough ?? 0,
+            ),
+          }),
         ).pipe(Effect.flatMap(readRpcEnvelope));
       }
       const repo = yield* (yield* AggregateActorVersionRepos).getRepo({
@@ -82,9 +100,10 @@ export const getSnapshot = rpcMethod({
         repo.getSnapshot({
           ...request,
           nodeId,
-          ...(authResults.initializedThrough === undefined
-            ? {}
-            : { initializedThrough: authResults.initializedThrough }),
+          initializedThrough: Math.max(
+            minimumIndex,
+            authResults.initializedThrough ?? 0,
+          ),
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
     });
