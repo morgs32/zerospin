@@ -1,4 +1,5 @@
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
+import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { readAdmissionRejection } from '@zerospin/core/Node/admissionRejection';
 import { hasNodeCommandFinal } from '@zerospin/core/Node/hasNodeCommandFinal';
 import { nodeStorageUpgradeError } from '@zerospin/core/Node/nodeStorageUpgradeError';

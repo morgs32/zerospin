@@ -185,7 +185,7 @@ and fixtures when judging whether the suite got smaller.
   refusal and compares command rows, metadata and resources. Exercise every
   independent identity, authorization and integrity guard, including interacting
   inputs. Check that a denial prevents the forbidden write, disclosure or dispatch.
-- Keep a [recovery sequence](../packages/core/tests/node-history-recovery.spec.ts#L588)
+- Keep a [recovery sequence](../packages/core/tests/node-history-recovery.spec.ts#L4522)
   together when a later step depends on earlier state. Interrupt resource or
   outcome recovery during `node.reconcile`, inspect the installed checkpoint,
   reopen the same SQLite storage and retry. Check the selected resources and
