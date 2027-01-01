@@ -75,9 +75,9 @@ test('regrant resumes only the device that missed the Actor denial', async () =>
         removed: true,
         settings: true,
         fresh: true,
-        snapshot: true,
+        recovered: true,
         resumed: true,
-        registered: development,
+        registered: true,
         pushed: false,
         selection: true,
       });

@@ -25,8 +25,10 @@ export function makeAggregateRecoveryTransport(
         reject(error: unknown): void;
       }
     | undefined;
+  let closed: { error: unknown } | undefined;
 
   async function read(type: IReply['type'], request: object) {
+    if (closed) throw closed.error;
     if (pending) throw makeZerospinError('node-subscription-message-invalid');
     const reply = Promise.withResolvers<IReply>();
     pending = { type, resolve: reply.resolve, reject: reply.reject };
@@ -77,6 +79,11 @@ export function makeAggregateRecoveryTransport(
     },
     reject(error: unknown) {
       pending?.reject(error);
+    },
+    close(error: unknown) {
+      // A close can arrive while the Node is still capturing its local checkpoint.
+      closed ??= { error };
+      pending?.reject(closed.error);
     },
     get waiting() {
       return pending !== undefined;

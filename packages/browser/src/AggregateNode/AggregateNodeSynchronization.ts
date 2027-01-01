@@ -1007,17 +1007,14 @@ export class AggregateNodeSynchronization {
       // 5 — Preserve any access refusal ahead of a generic close event.
       listen('error', () => socket.close());
       listen('close', event => {
-        if (recovery.waiting) {
-          recovery.reject(
-            actorSocketAccessFailure(event) ??
-              makeZerospinError('node-subscription-closed'),
-          );
-        }
+        const accessFailure = actorSocketAccessFailure(event);
+        recovery.close(
+          accessFailure ?? makeZerospinError('node-subscription-closed'),
+        );
         // Earlier frames determine the protocol failure before transport closure.
         void attempt
           .enqueue(async () => {
             if (failed || this.stopped) return;
-            const accessFailure = actorSocketAccessFailure(event);
             if (accessFailure) {
               if (
                 accessFailure.code === 'session-access-expired' &&
