@@ -487,6 +487,13 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.getRepoTableRows(...args));
     }
 
+    async wakeServiceActorSchedules(
+      ...[key]: Parameters<IServiceOperations['wakeServiceActorSchedules']>
+    ): ReturnType<IServiceOperations['wakeServiceActorSchedules']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.wakeActorSchedules());
+    }
+
     async getServiceActorVersionRepoTableRows(
       ...[key, ...args]: Parameters<
         IServiceOperations['getServiceActorVersionRepoTableRows']

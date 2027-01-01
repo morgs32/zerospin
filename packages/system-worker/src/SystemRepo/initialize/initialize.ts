@@ -44,6 +44,7 @@ import {
 import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { initializeInstanceSelections } from './initializeSelections.js';
 import { retireAgentProducers } from './retireAgents.js';
+import { wakeScheduledActors } from './wakeScheduledActors.js';
 
 const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
   function* (db: IDb<typeof systemRepoDbConfig>) {
@@ -478,6 +479,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     const catalog = { db, system, systemId, kv, recoveryRegistry };
     yield* retireAgentProducers(catalog);
     const { failures, covered } = yield* initializeAgentRepos(catalog);
+    if (pending) yield* wakeScheduledActors(db, system);
 
     // 4 — After the remote calls, a newer initialization request must keep its own
     // recovery marker.

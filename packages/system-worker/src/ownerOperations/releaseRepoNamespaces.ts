@@ -66,6 +66,7 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
   'AGGREGATE_ACTOR_VERSION_REPO',
   (worker, key) =>
     ({
+      wakeActorSchedules: () => worker.wakeAggregateActorSchedules(key),
       getInitializationStatus: () =>
         worker.getAggregateActorInitializationStatus(key),
       getSnapshot: (...args) => worker.getAggregateActorSnapshot(key, ...args),
@@ -76,6 +77,7 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
         worker.getAggregateActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       AggregateActorVersionRepo,
+      | 'wakeActorSchedules'
       | 'getInitializationStatus'
       | 'getSnapshot'
       | 'inspectPinnedReads'
@@ -133,6 +135,7 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
   'SERVICE_ACTOR_VERSION_REPO',
   (worker, key) =>
     ({
+      wakeActorSchedules: () => worker.wakeServiceActorSchedules(key),
       getInitializationStatus: () =>
         worker.getServiceActorInitializationStatus(key),
       getSnapshot: (...args) => worker.getServiceActorSnapshot(key, ...args),
@@ -143,6 +146,7 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
         worker.getServiceActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       ServiceActorVersionRepo,
+      | 'wakeActorSchedules'
       | 'getInitializationStatus'
       | 'getSnapshot'
       | 'inspectPinnedReads'

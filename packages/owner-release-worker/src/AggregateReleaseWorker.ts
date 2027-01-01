@@ -458,6 +458,13 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.getRepoTableRows(...args));
     }
 
+    async wakeAggregateActorSchedules(
+      ...[key]: Parameters<IAggregateOperations['wakeAggregateActorSchedules']>
+    ): ReturnType<IAggregateOperations['wakeAggregateActorSchedules']> {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.wakeActorSchedules());
+    }
+
     async getAggregateActorVersionRepoTableRows(
       ...[key, ...args]: Parameters<
         IAggregateOperations['getAggregateActorVersionRepoTableRows']

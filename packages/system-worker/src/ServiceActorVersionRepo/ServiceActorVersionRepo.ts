@@ -16,6 +16,7 @@ import * as Exit from 'effect/Exit';
 
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { makeWakeRegistry } from '../makeWakeRegistry/makeWakeRegistry.js';
 import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import {
   setActorMembershipDemand,
@@ -29,11 +30,13 @@ import {
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
 import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
+import { registerActorScheduleWake } from '../projection/registerActorScheduleWake.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
+import { getServiceChain } from '../ServiceChain/getServiceChain.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import { applyEvaluatedCommands } from '../serviceProjection/applyEvaluatedCommands.js';
@@ -128,6 +131,26 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     versionChain: getLocalServiceVersionChain({ key: this.key }),
   });
 
+  readonly #scheduleWake = registerActorScheduleWake({
+    db: () => this.db,
+    key: this.key,
+    wake: makeWakeRegistry(this.repoAlarms),
+    admit: offer =>
+      Effect.gen({ self: this }, function* () {
+        const { systemId, serviceName, serviceVersion } = this.key;
+        const chain = yield* getServiceChain({
+          key: { systemId, serviceName },
+        });
+        return yield* Effect.promise(() =>
+          chain.admitScheduledServiceCommand({
+            ...offer,
+            serviceName,
+            serviceVersion,
+          }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
+  });
+
   readonly #demand = makeActorDemand({
     storage: this.ctx.storage,
     recovery: this.recoveryRegistry,
@@ -169,6 +192,13 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
         activate: this.activate,
         set: this.#demand.setSession,
       }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async wakeActorSchedules() {
+    await this.activate();
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#scheduleWake.pipe(makeWorkerRpcEnvelope),
     );
   }
 

@@ -171,6 +171,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionArchiveNameUtils.makeName,
     AggregateVersionArchive['getRepoTableRows']
   >;
+  wakeAggregateActorSchedules: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['wakeActorSchedules']
+  >;
   getAggregateActorVersionRepoTableRows: IAddressed<
     typeof aggregateActorVersionRepoNameUtils.makeName,
     AggregateActorVersionRepo['getRepoTableRows']
@@ -305,6 +309,10 @@ export interface IServiceOperations {
   getServiceVersionArchiveTableRows: IAddressed<
     typeof serviceVersionArchiveNameUtils.makeName,
     ServiceVersionArchive['getRepoTableRows']
+  >;
+  wakeServiceActorSchedules: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['wakeActorSchedules']
   >;
   getServiceActorVersionRepoTableRows: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,

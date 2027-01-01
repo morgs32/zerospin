@@ -19,6 +19,11 @@ import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import {
+  makeActorScheduleOperations,
+  retireEvaluatedActorSchedule,
+} from './applyActorSchedules.js';
+
 /** A failed read stays attached to the surrounding projection transaction. */
 export function runEvaluatedCommandHook(
   props: IActorAuthorizationOwner & {
@@ -28,6 +33,14 @@ export function runEvaluatedCommandHook(
   },
 ) {
   const { actor, release, command, tx, identity: portableIdentity } = props;
+  if (command.origin === 'scheduled' && 'schedule' in command) {
+    retireEvaluatedActorSchedule({
+      tx,
+      schedule: command.schedule,
+      actorName: actor.name,
+      identity: portableIdentity,
+    });
+  }
   const hook = actor.onEvaluatedCommand;
   if (!hook) {
     return Effect.succeed({ _tag: 'Authorized' as const, changed: false });
@@ -59,6 +72,14 @@ export function runEvaluatedCommandHook(
           fenceRequiredRows: true,
         }),
         operations: makeRecordingOperations(actor.operations ?? {}, recorded),
+        ...makeActorScheduleOperations({
+          tx,
+          sourceIndex:
+            'aggregateIndex' in command
+              ? command.aggregateIndex
+              : command.serviceIndex,
+          contracts: actor.scheduledContracts,
+        }),
       }),
     ).pipe(withLocalEvaluationContext);
     for (const operation of recorded) {
