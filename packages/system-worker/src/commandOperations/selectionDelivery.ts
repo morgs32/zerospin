@@ -127,6 +127,7 @@ export function matchesPublisherSelection(
   ) {
     return false;
   }
+  if (input._tag === 'End') return true;
   const exposed = actor.exposedModels;
   const { upserted, deleted } = input.changes;
   if (!hasDistinctSelectionRows(upserted, deleted)) return false;
@@ -149,6 +150,9 @@ function selectionUpdate<S extends { subscription: string }>(
   scope: S,
   input: ISelectionInput,
 ) {
+  if (input._tag === 'End') {
+    return { commandName: 'endSubscription', payload: scope } as const;
+  }
   return input._tag === 'Initial'
     ? ({
         commandName: 'startSubscription',
@@ -211,10 +215,11 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
       | null;
   }) {
     const { retained, id, binding, input } = props;
-    const code =
-      input._tag === 'Initial'
-        ? 'selection-initial-conflict'
-        : 'selection-delta-conflict';
+    const code = {
+      Initial: 'selection-initial-conflict',
+      Delta: 'selection-delta-conflict',
+      End: 'selection-end-conflict',
+    }[input._tag];
     if (retained?.origin !== 'subscription' || retained.id !== id) {
       return yield* makeZerospinError(code);
     }

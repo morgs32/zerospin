@@ -12,6 +12,7 @@ import * as Effect from 'effect/Effect';
 import {
   admitSelectionPrefix,
   readSelectionPosition,
+  recordSelectionAssignment,
 } from '../commandOperations/selectionAssignments.js';
 import {
   checkSelectionRetry,
@@ -107,10 +108,9 @@ const admitAggregateSelectionTx = makeTx(
     destinationIndex: admitted.serviceIndex,
     sourceIndex: input.sourceIndex,
   };
-  tx.insert(serviceChainDbConfig.schema.selectionAssignments)
-    .values({ ...binding, ...position })
-    .run();
-  return { assignment: { binding, ...position }, retry: false };
+  const assignment = { binding, ...position };
+  recordSelectionAssignment({ tx, assignment, input });
+  return { assignment, retry: false };
 });
 
 export const admitAggregateSelection = Effect.fn(

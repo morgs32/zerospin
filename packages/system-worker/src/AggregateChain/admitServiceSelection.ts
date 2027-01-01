@@ -12,6 +12,7 @@ import * as Effect from 'effect/Effect';
 import {
   admitSelectionPrefix,
   readSelectionPosition,
+  recordSelectionAssignment,
 } from '../commandOperations/selectionAssignments.js';
 import {
   aggregateSubscriptionUpdate,
@@ -117,10 +118,9 @@ const admitServiceSelectionTx = makeTx(
     destinationIndex: admitted.aggregateIndex,
     sourceIndex: input.sourceIndex,
   };
-  tx.insert(aggregateChainDbConfig.schema.selectionAssignments)
-    .values({ ...binding, ...position })
-    .run();
-  return { assignment: { binding, ...position }, retry: false };
+  const assignment = { binding, ...position };
+  recordSelectionAssignment({ tx, assignment, input });
+  return { assignment, retry: false };
 });
 
 export const admitServiceSelection = Effect.fn(
