@@ -8,9 +8,10 @@ export const catchupMaterialization = Effect.fn(
 )(function* (props: {
   repo: Pick<IServiceVersionRepo, 'replayCommandsFanoutSubscriber'>;
   key: { systemId: string; serviceName: string };
+  throughIndex?: number;
 }) {
-  const { repo, key } = props;
+  const { repo, key, throughIndex } = props;
   yield* Effect.promise(() =>
-    repo.replayCommandsFanoutSubscriber(key).catchup(),
+    repo.replayCommandsFanoutSubscriber(key).catchup(throughIndex),
   ).pipe(Effect.flatMap(readRpcEnvelope));
 });

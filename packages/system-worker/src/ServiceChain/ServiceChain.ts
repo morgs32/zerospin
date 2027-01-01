@@ -433,6 +433,72 @@ export class ServiceChain
       ),
   });
 
+  /** Return the enrolled rebuild bound once the predecessor can supply it. */
+  async prepareServiceRebuild(input: {
+    serviceVersion: number;
+    materializedThrough: number;
+  }) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const { serviceVersion, materializedThrough } =
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              serviceVersion: VersionSchema,
+              materializedThrough: Schema.Int.check(
+                Schema.isGreaterThanOrEqualTo(0),
+              ),
+            }),
+          )(input, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'service-input-cursor-invalid',
+              prefix: 'Invalid Service rebuild request',
+            }),
+          );
+        yield* Effect.promise(this.activate);
+        const spec = yield* getEmittingSystemSpec({
+          serviceName: this.key.serviceName,
+          serviceVersion,
+        });
+        const predecessor =
+          spec.services[this.key.serviceName]?.releases[serviceVersion]
+            ?.rebuildFrom;
+        if (predecessor === undefined) {
+          return yield* makeZerospinError('service-version-unsupported');
+        }
+        const { replaySubscribers } = this.schema;
+        const subscriber = this.db
+          .select({
+            initializationThroughIndex:
+              replaySubscribers.initializationThroughIndex,
+          })
+          .from(replaySubscribers)
+          .where(eq(replaySubscribers.serviceVersion, serviceVersion))
+          .get();
+        if (subscriber === undefined) {
+          return yield* makeZerospinError('service-replay-enrollment-missing');
+        }
+        const { initializationThroughIndex } = subscriber;
+        if (materializedThrough < initializationThroughIndex) {
+          const history = yield* getServiceVersionChain({
+            key: { ...this.key, serviceVersion: predecessor },
+          });
+          const published = yield* Effect.promise(() =>
+            history.getEvaluatedCommand({
+              serviceIndex: initializationThroughIndex,
+            }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+          if (published === null) {
+            return yield* makeZerospinError({
+              code: 'service-predecessor-history-missing',
+              extra: { retryable: true },
+            });
+          }
+        }
+        return initializationThroughIndex;
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   /** Read replay input without transferring the Chain's queue to the consuming release. */
   async readReplayPage(page: { afterIndex: number; maxIndex?: number }) {
     return this.#replayCommandsFanout.getPage(page);

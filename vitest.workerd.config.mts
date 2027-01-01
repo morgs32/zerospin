@@ -696,6 +696,18 @@ const fixturePlacements: Readonly<
     runner: 'system',
     pauseServiceOriginals: true,
   },
+  'service-rebuild': {
+    releases: [
+      {
+        ...queryRelease,
+        source: '../service-publication/reservationsV1.ts',
+        retained: true,
+      },
+      serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
+    ],
+    runner: 'system',
+    pauseServiceOriginals: true,
+  },
   'service-publication-v1': {
     releases: publicationReleases,
     runner: queryRelease.release,
@@ -1305,6 +1317,18 @@ async function makeFixturePlacement(
             },
           }
         : {}),
+      ...(project === 'service-rebuild'
+        ? bindNamespaces(
+            {
+              REBUILD_TEST_REPO:
+                workerOptions.durableObjects.SERVICE_VERSION_REPO,
+            },
+            getOwnerReleaseWorkerName('test-system', {
+              serviceName: 'reservations',
+              serviceVersion: 2,
+            }),
+          )
+        : {}),
       ...(project === 'service-publication'
         ? bindNamespaces(
             {
@@ -1567,6 +1591,11 @@ async function makeFixturePlacement(
                     withOwnerFaults: true,
                     pauseServiceOriginals: true,
                   }
+                : {}),
+              ...(project === 'service-rebuild' &&
+              'serviceVersion' in owner.release &&
+              owner.release.serviceVersion === 2
+                ? { pauseServiceReplay: true }
                 : {}),
               ...(project === 'service-actor-connections' &&
               'serviceVersion' in owner.release &&
@@ -2286,6 +2315,7 @@ async function bundleTestWorker(
     withOwnerFaults?: boolean;
     evaluateConfig?: boolean;
     pauseServiceOriginals?: boolean;
+    pauseServiceReplay?: boolean;
     pauseTeamDigestOriginals?: boolean;
     serviceInitializerBarrier?: string;
     observeServiceReplayFrom?: string;
@@ -2294,6 +2324,7 @@ async function bundleTestWorker(
   const wrapOwner =
     options?.withOwnerFaults ||
     options?.pauseTeamDigestOriginals ||
+    options?.pauseServiceReplay ||
     options?.serviceInitializerBarrier !== undefined ||
     options?.observeServiceReplayFrom !== undefined;
   const { outputFiles } = await build({
@@ -2342,6 +2373,16 @@ async function bundleTestWorker(
                   ? `
                 import { ServiceVersionRepo as ReleaseRepo } from 'pinned-owner';
                 export class ServiceVersionRepo extends ReleaseRepo {
+                  ${
+                    options?.pauseServiceReplay
+                      ? `async replayCommands(delivery) {
+                    if (await env.PINNED_PROVIDER.head('pause-service-replay')) {
+                      throw new Error('Pause ServiceVersionRepo replay delivery');
+                    }
+                    return super.replayCommands(delivery);
+                  }`
+                      : ''
+                  }
                   get executeCommandSubscriber() {
                     const subscriber = super.executeCommandSubscriber;
                     return new class extends RpcTarget {
@@ -2352,6 +2393,21 @@ async function bundleTestWorker(
                         return subscriber.receive(input);
                       }
                     }();
+                  }
+                }
+              `
+                  : ''
+              }
+              ${
+                options?.pauseServiceReplay
+                  ? `
+                import { ServiceVersionArchive as ReleaseArchive } from 'pinned-owner';
+                export class ServiceVersionArchive extends ReleaseArchive {
+                  async appendEvaluatedCommands(input) {
+                    if (await env.PINNED_PROVIDER.head('pause-service-publication')) {
+                      throw new Error('Pause ServiceVersionArchive publication');
+                    }
+                    return super.appendEvaluatedCommands(input);
                   }
                 }
               `
