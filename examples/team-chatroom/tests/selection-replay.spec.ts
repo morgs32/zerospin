@@ -190,6 +190,8 @@ describe('Invitation selection during replay', () => {
       ),
   );
 
+  // 1. Admit the original start.
+  // 2. Compare exact and conflicting retries concurrently.
   it.effect(
     'recovers the exact original start and refuses mismatched retry bindings',
     () =>
@@ -203,10 +205,14 @@ describe('Invitation selection during replay', () => {
           commands,
           selectionAssignments,
         } = yield* openInheritedSubscription;
+
+        // 1 — Record the assignment for the exact evaluator binding.
         const original = yield* admitAggregateSelection({
           ...props,
           delivery: { source, binding: invitations, input },
         });
+
+        // 2 — Only the exact retry recovers the existing assignment.
         const [retry, wrongBinding, conflict] = yield* Effect.all(
           [
             admitAggregateSelection({
@@ -259,6 +265,11 @@ describe('Invitation selection during replay', () => {
         }),
       ),
   );
+  // 1. Enroll the first interval and hold the committed start reply.
+  // 2. Retire the first evaluator and recover start progress.
+  // 3. Stop the interval and hold the committed end reply.
+  // 4. Open a same-position successor and release the stale replies.
+  // 5. End the successor and reopen the publisher before enrolling again.
   it.effect(
     'recovers start and end replies at source 5 before a fresh interval at the same position',
     () =>
@@ -299,6 +310,8 @@ describe('Invitation selection during replay', () => {
               }),
             ),
         });
+
+        // 1 — The old readiness waiter has no publisher acknowledgement yet.
         yield* enrollFixtureSelection(store.db, invitations, teamV2, readIndex);
         yield* enrollFixtureSelection(store.db, inherited, teamV2, readIndex);
         const [original] = firstQueue.due();
@@ -316,6 +329,7 @@ describe('Invitation selection during replay', () => {
           destinationIndex: 1,
         });
 
+        // 2 — The sibling keeps the original stream and the retired binding cannot re-enroll.
         expect(
           yield* firstQueue.stop(
             { binding: invitations, keepStream: true },
@@ -348,6 +362,8 @@ describe('Invitation selection during replay', () => {
         yield* reopened.settled;
         expect(queue.due()).toEqual([]);
         expect(db.select().from(commands).all()).toHaveLength(1);
+
+        // 3 — The successor must wait until the publisher acknowledges the end.
         const stop = { binding: inherited, keepStream: false };
         expect(yield* firstQueue.stop(stop, readIndex)).toBe(false);
         const pending = yield* Effect.exit(
@@ -371,8 +387,7 @@ describe('Invitation selection during replay', () => {
         expect(yield* queue.stop(stop, readIndex)).toBe(true);
         expect(db.select().from(commands).all()).toHaveLength(2);
 
-        // The next enrollment uses the acknowledged End of the old interval.
-        // The Chain verifies that predecessor, even though the source did not move.
+        // 4 — The acknowledged End permits a fresh start at the same source position.
         yield* enrollFixtureSelection(store.db, successor, teamV2, readIndex);
         const [next] = queue.due();
         expect(next).not.toBe(original);
@@ -413,6 +428,8 @@ describe('Invitation selection during replay', () => {
           { id: end?.id, commandName: 'endSubscription' },
           { id: fresh?.id, commandName: 'startSubscription' },
         ]);
+
+        // 5 — A second replacement keeps the latest end and both original stop acknowledgements.
         const secondStop = { binding: successor, keepStream: false };
         expect(yield* queue.stop(secondStop, readIndex)).toBe(false);
         yield* queue.deliver(next!);
@@ -709,6 +726,9 @@ describe('Search directory replay after repinning Team', () => {
       { orderBy: { id: 'asc' } },
     );
 
+  // 1. Admit sparse updates and replay both pins.
+  // 2. Verify release-local evaluations.
+  // 3. Recover both views from retained evaluations.
   it.effect(
     'replays each pin independently through delayed changes, removals and recovery',
     () => {
@@ -790,7 +810,7 @@ describe('Search directory replay after repinning Team', () => {
         };
         const chain = { db, key, registered, commitWithRecovery: identity };
 
-        // Both Search releases follow every finalized ServiceChain position.
+        // 1 — Every release follows the same finalized positions.
         const rows: IServiceCommandOccurrence[] = [];
         for (const [owner, inputs, currentOffers] of [
           [earlier, baseline(5, [original, kept, omitted]), []],
@@ -825,7 +845,7 @@ describe('Search directory replay after repinning Team', () => {
           );
         }
 
-        // Each ServiceVersionChain retains its own evaluation of those inputs.
+        // 2 — Updates from the other pin advance without operations.
         expect(
           rows.map(
             row => row.origin === 'subscription' && row.publisherVersion,
@@ -855,6 +875,8 @@ describe('Search directory replay after repinning Team', () => {
           }
           histories.set(key.serviceVersion, history);
         }
+
+        // 3 — Reconstructed views retain the rows selected by their own pins.
         for (const [release, expected] of [
           [earlier, [late, returned]],
           [current, replacement],
