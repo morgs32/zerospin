@@ -1547,3 +1547,97 @@ it.each(['getServiceSelectionAssignments', 'admitServiceSelection'] as const)(
     });
   },
 );
+
+it('finishes an admitted invitation refresh after Users closes application admission', async () => {
+  const release = { serviceName: 'users', serviceVersion: 1 };
+  const systemId = getInstanceSystemId();
+  const catalog = exports.SystemRepo.getByName('system');
+  const chain = Effect.runSync(
+    getServiceChain({ key: { systemId, ...release } }),
+  );
+  const deferAlarm = (storage: DurableObjectStorage) => {
+    const setAlarm = storage.setAlarm.bind(storage);
+    return vi
+      .spyOn(storage, 'setAlarm')
+      .mockImplementation(() => setAlarm(Date.UTC(2100, 0)));
+  };
+  await runInDurableObject(catalog, (_, { storage }) => {
+    deferAlarm(storage);
+  });
+  await runInDurableObject(chain, (_, { storage }) => {
+    deferAlarm(storage);
+  });
+  const command = {
+    ...release,
+    origin: 'direct',
+    actorName: 'account',
+    actorVersion: 1,
+    commandName: 'refreshInvitations',
+    contractVersion: 1,
+    payload: '{"userId":"user_alice"}',
+    claims: aliceFacts,
+  } as const;
+  const admitted = (await chain.admitDirectCommand({ command })).result;
+  if (admitted._tag !== 'Success') expect.fail(admitted.failure.code);
+  const { serviceIndex } = admitted.success;
+  expect((await chain.executeCommandsThrough(serviceIndex)).result._tag).toBe(
+    'Success',
+  );
+
+  expect((await catalog.retireRelease(release)).result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      status: 'blocked',
+      release,
+      blockers: expect.arrayContaining([
+        expect.objectContaining({
+          repoType: 'ServiceChain',
+          status: 'active',
+          work: expect.arrayContaining([
+            expect.objectContaining({ serviceIndex }),
+          ]),
+        }),
+      ]),
+    },
+  });
+  expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+
+  // The fixture has no Clerk provider credential. The real continuation
+  // must still consume that failure and transition the pending check.
+  expect(await runDurableObjectAlarm(chain)).toBe(true);
+  const owner = await Effect.runPromise(
+    getServiceVersionRepo({ key: { systemId, ...release } }),
+  );
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(chain);
+        return (await owner.getRepoTableRows({ tableName: 'emailCheck' }))
+          .result;
+      },
+      { timeout: 8_000 },
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        rows: [
+          expect.objectContaining({
+            userId: 'user_alice',
+            status: 'failed',
+          }),
+        ],
+      },
+    });
+  await expect
+    .poll(async () => (await catalog.retireRelease(release)).result, {
+      timeout: 8_000,
+    })
+    .toEqual({ _tag: 'Success', success: { status: 'retired', release } });
+  expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+}, 20_000);
