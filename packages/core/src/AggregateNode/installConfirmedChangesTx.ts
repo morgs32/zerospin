@@ -23,7 +23,11 @@ import {
   viewDeclarations,
 } from './openPagedAggregateStorage.ts';
 import { readAggregateNodeIndexes } from './readAggregateNodeIndexes.ts';
-import { readAggregateNodeMetadata } from './readAggregateNodeMetadata.ts';
+import {
+  isAggregateNodeCheckpointValid,
+  readAggregateNodeMetadata,
+  readAggregateNodeProducerMetadata,
+} from './readAggregateNodeMetadata.ts';
 import { readAggregateNodeOutcomeIndex } from './readAggregateNodeOutcomeIndex.ts';
 import { readAggregateNodeCommand } from './readAggregateNodeRecord.ts';
 import { readAggregateSubmission } from './readAggregateSubmission.ts';
@@ -38,7 +42,9 @@ export async function readConfirmedBase(
   needsSnapshot: boolean,
 ) {
   const { db, definition } = storage;
-  const metadata = await readAggregateNodeMetadata(db);
+  const metadata = await (needsSnapshot
+    ? readAggregateNodeProducerMetadata(db)
+    : readAggregateNodeMetadata(db));
   if (
     metadata.nodeId !== nodeId ||
     metadata.sessionKey !== (await sessionKey(definition.identity)) ||
@@ -50,17 +56,33 @@ export async function readConfirmedBase(
   if (!needsSnapshot && declarations !== viewDeclarations(storage)) {
     throw makeZerospinError('node-storage-identity-mismatch');
   }
-  const checkpoint = hasAggregateNodeCheckpoint(metadata)
-    ? {
-        aggregateIndex: metadata.aggregateIndex,
-        dispositionChainHash: metadata.dispositionChainHash,
-      }
-    : null;
+  const validCheckpoint = isAggregateNodeCheckpointValid(metadata);
+  const storedCheckpoint = {
+    aggregateIndex: metadata.aggregateIndex,
+    dispositionChainHash: metadata.dispositionChainHash,
+  };
+  const checkpoint =
+    validCheckpoint && hasAggregateNodeCheckpoint(metadata)
+      ? {
+          aggregateIndex: metadata.aggregateIndex,
+          dispositionChainHash: metadata.dispositionChainHash,
+        }
+      : null;
+
   const outcomeIndex = await readAggregateNodeOutcomeIndex(
     db,
     pagedAggregateTables,
   );
-  return { metadata, base: { checkpoint, view, outcomeIndex, needsSnapshot } };
+  return {
+    metadata,
+    base: {
+      checkpoint,
+      view,
+      outcomeIndex,
+      needsSnapshot,
+      ...(validCheckpoint ? {} : { damagedCheckpoint: storedCheckpoint }),
+    },
+  };
 }
 
 async function readBoundOriginal(
@@ -250,7 +272,22 @@ export async function installConfirmedChangesTx(props: {
   }
   const { checkpoint, delta, replace, view } = changes;
   const { metadata } = current;
-  if (replace) await validateOriginals(storage);
+  if (replace) {
+    const previousIndex = base.damagedCheckpoint?.aggregateIndex;
+    if (
+      previousIndex != null &&
+      Number.isSafeInteger(previousIndex) &&
+      checkpoint.aggregateIndex < previousIndex
+    ) {
+      throw makeZerospinError('node-execution-checkpoint-invalid');
+    }
+    // Only the newly authorized checkpoint can bound the retained journal when
+    // the installed view is damaged. Revalidate it before changing any rows.
+    await validateOriginals(
+      storage,
+      base.damagedCheckpoint ? checkpoint : undefined,
+    );
+  }
   const { evidence, outcomeIndex } = await installOriginalOutcomes(
     storage,
     nodeId,
@@ -285,7 +322,10 @@ export async function installConfirmedChangesTx(props: {
   }
   const indexes = await readAggregateNodeIndexes(db, pagedAggregateTables);
   const nodeIndex = indexes.nodeIndex + 1;
-  if (!Number.isSafeInteger(nodeIndex)) {
+  if (
+    !Number.isSafeInteger(nodeIndex) ||
+    nodeIndex >= Number.MAX_SAFE_INTEGER
+  ) {
     throw makeZerospinError('node-index-invalid');
   }
   await applyNodeResourceDeltaTx({ db, tables, sessionDefinition, delta });

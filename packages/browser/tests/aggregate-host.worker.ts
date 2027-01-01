@@ -106,6 +106,7 @@ if (
   installAggregateRecoveryBackend(
     counterFinalization(scenario),
     !scenario.has('empty'),
+    { submissions: scenario.has('submissions') },
   );
   makeSharedWorker({
     sessionDefinition: definition,

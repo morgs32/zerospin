@@ -97,6 +97,92 @@ test('Service submissions page past 100 results and survive offline reopen', asy
   }
 }, 120_000);
 
+function readSubmissions(view, limit, beforePushIndex) {
+  return view.evaluate(
+    `client.session.readSubmissions(${JSON.stringify({ limit, beforePushIndex })}).then(rows => JSON.parse(JSON.stringify(rows)))`,
+  );
+}
+
+test('Aggregate pages past 100 submissions and retains its exact outcomes and offline pending edit', async () => {
+  await using first = await openHostPage();
+  await using second = await openHostPage();
+  const url =
+    'https://plan283-production-counter-submissions-' +
+    crypto.randomUUID() +
+    '.invalid';
+  const open = (view, offline) =>
+    view.evaluate(
+      `driver.openAggregateCounter(${JSON.stringify(url)}, "alice", ${offline}, {submissions: true}).then(client => {globalThis.client = client; return client.session.store.getState().nodeState.nodeId})`,
+    );
+  try {
+    const nodeId = await open(first, false);
+    await first.evaluate(`(async () => {
+      for (let index = 1; index <= 102; index++) {
+        const staged = client.stage({session: client.session, contractName: "increment", payload: {}});
+        if (staged._tag !== "Success") throw new Error(staged.failure.message);
+        await client.waitForOutcome(index);
+      }
+    })()`);
+    const recent = await readSubmissions(first, 100);
+    expect(recent.map(row => row.pushIndex)).toEqual(
+      Array.from({ length: 100 }, (_, index) => 102 - index),
+    );
+    const oldest = await readSubmissions(first, 100, recent.at(-1).pushIndex);
+    const finalizedAt = '2026-10-27T01:00:00.000Z';
+    expect(oldest).toMatchObject([
+      {
+        pushIndex: 2,
+        payload: {},
+        outcome: {
+          _tag: 'Failure',
+          failure: {
+            code: 'operation-unique-conflict',
+            message: 'The counter already exists.',
+          },
+          finalizedAt,
+        },
+      },
+      {
+        pushIndex: 1,
+        payload: {},
+        outcome: { _tag: 'Success', success: 1, finalizedAt },
+      },
+    ]);
+    expect(recent[0]).toMatchObject({
+      outcome: { _tag: 'Success', success: 101, finalizedAt },
+    });
+
+    expect(await open(second, false)).toBe(nodeId);
+    expect(await readSubmissions(second, 100)).toEqual(recent);
+    expect(await readSubmissions(second, 2, 3)).toEqual(oldest);
+    await second.evaluate('client.session.dispose()');
+    await first.evaluate('client.session.dispose()');
+
+    expect(await open(first, true)).toBe(nodeId);
+    await first.evaluate(`(async () => {
+      const staged = client.stage({session: client.session, contractName: "increment", payload: {}});
+      if (staged._tag !== "Success") throw new Error(staged.failure.message);
+      await client.waitForRetention(103);
+    })()`);
+    const pending = await readSubmissions(first, 1);
+    expect(pending).toMatchObject([
+      { pushIndex: 103, payload: {}, outcome: null },
+    ]);
+    await first.evaluate('client.session.dispose()');
+
+    expect(await open(first, true)).toBe(nodeId);
+    expect(await readSubmissions(first, 1)).toEqual(pending);
+    expect(await readSubmissions(first, 100, 103)).toEqual(recent);
+    expect(await readSubmissions(first, 2, 3)).toEqual(oldest);
+    expect(await readSubmissions(first, 1, 1)).toEqual([]);
+  } finally {
+    await Promise.all([
+      first.evaluate('globalThis.client?.session.dispose()'),
+      second.evaluate('globalThis.client?.session.dispose()'),
+    ]);
+  }
+}, 120_000);
+
 test('Aggregate submissions become unavailable after access revocation', async () => {
   await using view = await openHostPage();
   const url =
@@ -135,34 +221,54 @@ test('Aggregate submissions become unavailable after access revocation', async (
   await view.evaluate('session.dispose()');
 }, 45_000);
 
-test('Standalone retains its completed submissions on reopen', async () => {
-  await using view = await openHostPage();
+test('Standalone pages past 100 submissions and keeps exact outcomes across tabs and reopen', async () => {
+  await using first = await openHostPage();
+  await using second = await openHostPage();
   const key = 'standalone-submissions-' + crypto.randomUUID();
+  const open = view =>
+    view.evaluate(
+      `driver.openStandaloneSubmissions(${JSON.stringify(key)}).then(client => {globalThis.client = client; return client.session.store.getState().nodeState.nodeId})`,
+    );
   try {
-    const completed = await view.evaluate(`(async () => {
-      globalThis.client = await driver.openStandaloneSubmissions("${key}");
-      for (let index = 1; index <= 2; index++) {
+    const nodeId = await open(first);
+    await first.evaluate(`(async () => {
+      for (let index = 1; index <= 102; index++) {
         const result = client.stage({session: client.session, contractName: "increment", payload: {}});
         if (result._tag !== "Success") throw new Error(result.failure.message);
         await client.waitForOutcome(index);
       }
-      return JSON.parse(JSON.stringify(await client.session.readSubmissions({limit: 2})));
     })()`);
-    expect(completed).toMatchObject([
-      { pushIndex: 2, outcome: { _tag: 'Success' } },
-      { pushIndex: 1, outcome: { _tag: 'Success' } },
-    ]);
-    expect(Number.isFinite(Date.parse(completed[1].outcome.finalizedAt))).toBe(
-      true,
+    const recent = await readSubmissions(first, 100);
+    const oldest = await readSubmissions(first, 100, recent.at(-1).pushIndex);
+    expect(recent.map(row => row.pushIndex)).toEqual(
+      Array.from({ length: 100 }, (_, index) => 102 - index),
     );
-    await view.evaluate('client.session.dispose()');
-    expect(
-      await view.evaluate(`(async () => {
-      globalThis.client = await driver.openStandaloneSubmissions("${key}");
-      return JSON.parse(JSON.stringify(await client.session.readSubmissions({limit: 2})));
-    })()`),
-    ).toEqual(completed);
+    expect(oldest.map(row => row.pushIndex)).toEqual([2, 1]);
+    for (const row of [...recent, ...oldest]) {
+      expect(row).toMatchObject({
+        commandName: 'increment',
+        payload: {},
+        outcome: { _tag: 'Success', success: 7 + row.pushIndex },
+      });
+      expect(new Date(row.outcome.finalizedAt).toISOString()).toBe(
+        row.outcome.finalizedAt,
+      );
+    }
+
+    expect(await open(second)).toBe(nodeId);
+    expect(await readSubmissions(second, 100)).toEqual(recent);
+    expect(await readSubmissions(second, 2, 3)).toEqual(oldest);
+    await second.evaluate('client.session.dispose()');
+    await first.evaluate('client.session.dispose()');
+
+    expect(await open(first)).toBe(nodeId);
+    expect(await readSubmissions(first, 100)).toEqual(recent);
+    expect(await readSubmissions(first, 2, 3)).toEqual(oldest);
+    expect(await readSubmissions(first, 1, 1)).toEqual([]);
   } finally {
-    await view.evaluate('globalThis.client?.session.dispose()');
+    await Promise.all([
+      first.evaluate('globalThis.client?.session.dispose()'),
+      second.evaluate('globalThis.client?.session.dispose()'),
+    ]);
   }
-}, 45_000);
+}, 120_000);

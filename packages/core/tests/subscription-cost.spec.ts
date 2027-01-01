@@ -5,6 +5,7 @@ import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standalon
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
+import { aggregateCheckpointView } from '@zerospin/core/aggregateSession/aggregateCheckpointView';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { installAggregateNodeView } from '@zerospin/core/aggregateSession/installAggregateNodeView';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
@@ -41,10 +42,15 @@ import { makeLiveQuery } from '@zerospin/live-query/makeLiveQuery';
 import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
 import { observeInstallation } from './fixtures/recovery/installation.ts';
+import {
+  fixtureView,
+  seedPagedAggregateNode,
+} from './fixtures/recovery/seedPagedAggregateNode.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 
 const draft = defineModel({ name: 'draft', abbreviation: 'dft' });
@@ -465,14 +471,14 @@ describe('Subscription cost', () => {
               installAggregateNodeView({ db, definition, sessionId, ...input }),
             ),
           );
-          yield* Effect.promise(async () => {
-            await node.initializeConnectedStorage();
-            await node.initializeBaseline({
-              ...baseline(count),
-              aggregateIndex: 0,
-            });
+          const attachment = yield* Effect.promise(async () => {
+            const attachment = await seedPagedAggregateNode(
+              node,
+              baseline(count).resources,
+            );
             const { view } = stream;
             await node.subscribe({ sessionId, requests: () => [], view });
+            return attachment;
           });
           const initialized = yield* makeInitializedAggregateSession({
             sessionDefinition: definition,
@@ -507,7 +513,22 @@ describe('Subscription cost', () => {
           }
           yield* Effect.promise(async () => {
             // 2 — A peer changes another draft before either allocation.
-            await node.receiveCommand({ ...peerFinal, aggregateIndex: 1 });
+            const peer = {
+              aggregateIndex: 1,
+              dispositionChainHash: peerFinal.dispositionChainHash,
+            };
+            await node.receiveRange(attachment, {
+              range: {
+                from: {
+                  aggregateIndex: 0,
+                  dispositionChainHash: '0'.repeat(64),
+                },
+                through: peer,
+                delta: peerFinal.delta,
+              },
+              view: aggregateCheckpointView(fixtureView, peer),
+              resolutions: [],
+            });
             phases.push(record(await stream.next()));
             for (const command of commands) {
               await node.accept(command);
@@ -523,18 +544,49 @@ describe('Subscription cost', () => {
             phases.push(record(await stream.next()));
             const createdAt = new Date(commands[0]!.stagingOutcome.completedAt);
             const updatedAt = new Date(commands[1]!.stagingOutcome.completedAt);
-            await node.receiveCommand({
-              ...firstFinal,
-              delta: draftDelta(createdAt, createdAt, 'A'),
-              aggregateIndex: 2,
-            });
-            phases.push(record(await stream.next()));
-            await node.receiveCommand({
-              ...secondFinal,
-              delta: draftDelta(createdAt, updatedAt, 'B!'),
-              aggregateIndex: 3,
-            });
-            phases.push(record(await stream.next()));
+            let previous = peer;
+            for (const [offset, final, resourceUpdatedAt, subject] of [
+              [0, firstFinal, createdAt, 'A'],
+              [1, secondFinal, updatedAt, 'B!'],
+            ] as const) {
+              const {
+                claims,
+                nodeIndex: _nodeIndex,
+                stagingOutcome: _staging,
+                ...original
+              } = commands[offset]!;
+              const through = {
+                aggregateIndex: offset + 2,
+                dispositionChainHash: final.dispositionChainHash,
+              };
+              await node.receiveRange(attachment, {
+                range: {
+                  from: previous,
+                  through,
+                  delta: draftDelta(createdAt, resourceUpdatedAt, subject),
+                },
+                view: aggregateCheckpointView(fixtureView, through),
+                resolutions: [
+                  {
+                    ...original,
+                    ...through,
+                    id: final.id,
+                    nodeId: attachment.nodeId,
+                    pushIndex: final.pushIndex,
+                    identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+                      claims.identity,
+                    ),
+                    outcome: {
+                      _tag: 'Success',
+                      success: null,
+                      finalizedAt: resourceUpdatedAt,
+                    },
+                  },
+                ],
+              });
+              previous = through;
+              phases.push(record(await stream.next()));
+            }
           });
           costs.push(phases);
         }
