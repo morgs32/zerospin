@@ -354,6 +354,170 @@ it('fences overlapping pinned reads while an already admitted read finishes', as
   });
 });
 
+it('settles an admitted Aggregate external continuation while its release is fenced', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const aggregateId = 'draining-organization';
+  await runInDurableObject(catalog, (_, { storage }) => {
+    deferCatalogAlarm(storage);
+  });
+  expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    (
+      await catalog.registerAggregate({
+        aggregateName: branch.aggregateName,
+        aggregateId,
+      })
+    ).result._tag,
+  ).toBe('Success');
+  expect((await catalog.initialize()).result._tag).toBe('Success');
+  expect((await catalog.retireRelease(organization)).result).toMatchObject({
+    _tag: 'Success',
+    success: { status: 'retired' },
+  });
+
+  const chain = Effect.runSync(
+    AggregateChain.getRepo({
+      key: { systemId, aggregateName: branch.aggregateName, aggregateId },
+    }),
+  );
+  const admit = AggregateChain.prototype.admitExternalContinuation;
+  let offered: Parameters<typeof admit>[0] | undefined;
+  const resume = Promise.withResolvers<void>();
+  let completed: Awaited<ReturnType<typeof admit>> | undefined;
+  let heldParentIndex: number | undefined;
+  vi.spyOn(
+    AggregateChain.prototype,
+    'admitExternalContinuation',
+  ).mockImplementation(async function (this: AggregateChain, submission) {
+    heldParentIndex ??= submission.parentAggregateIndex;
+    if (submission.parentAggregateIndex !== heldParentIndex) {
+      return admit.call(this, submission);
+    }
+    offered = submission;
+    await resume.promise;
+    const reply = await admit.call(this, submission);
+    completed = reply;
+    return reply;
+  });
+
+  const command = {
+    ...branch,
+    aggregateId,
+    origin: 'direct',
+    commandName: 'requestDrain',
+    contractVersion: 1,
+    payload: '{}',
+  } as const;
+  const original = (await chain.admitDirectCommand({ command })).result;
+  if (original._tag === 'Failure') expect.fail(original.failure.message);
+  expect(
+    (await chain.executeCommandsThrough(original.success.aggregateIndex)).result
+      ._tag,
+  ).toBe('Success');
+  let submission: Parameters<typeof admit>[0];
+  try {
+    await expect.poll(() => offered).toBeDefined();
+    assert(offered);
+    submission = offered;
+    expect(submission.parentCommandId).toBe(original.success.id);
+    const { parentAggregateIndex, parentCommandId, operationIndex } =
+      submission;
+    expect(submission.command.commandName).toBe('recordDrain');
+    expect((await catalog.retireRelease(branch)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        release: branch,
+        blockers: expect.arrayContaining([
+          expect.objectContaining({
+            status: 'active',
+            work: expect.arrayContaining([
+              expect.objectContaining({ parentCommandId, operationIndex }),
+            ]),
+          }),
+        ]),
+      },
+    });
+    expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'owner-release-retired' },
+    });
+    // The publisher can admit the subscription end while the original work drains.
+    await expect
+      .poll(
+        async () =>
+          (
+            await chain.getAggregateCommand({
+              aggregateIndex: parentAggregateIndex + 1,
+            })
+          ).result,
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: { commandName: 'endSubscription' },
+      });
+    // The assignment exists, but only the matching parent can authorize it.
+    const mismatched = await chain.admitExternalContinuation({
+      ...submission,
+      parentAggregateIndex: parentAggregateIndex + 1,
+    });
+    expect(mismatched.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'external-continuation-assignment-mismatch' },
+    });
+    expect(
+      (
+        await chain.getAggregateCommand({
+          aggregateIndex: parentAggregateIndex + 2,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: null });
+  } finally {
+    resume.resolve();
+  }
+  const aggregateIndex = submission.parentAggregateIndex + 2;
+  await expect.poll(() => completed).toBeDefined();
+  expect(completed?.result).toEqual({
+    _tag: 'Success',
+    success: { aggregateIndex },
+  });
+  expect((await chain.executeCommandsThrough(aggregateIndex)).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    (await chain.getAggregateCommand({ aggregateIndex })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      origin: 'continuation',
+      commandName: 'recordDrain',
+      sourceIndex: submission.parentAggregateIndex,
+      operationIndex: submission.operationIndex,
+      outcome: { _tag: 'Success' },
+    },
+  });
+  expect((await chain.admitExternalContinuation(submission)).result).toEqual({
+    _tag: 'Success',
+    success: { aggregateIndex },
+  });
+  await expect
+    .poll(async () => (await catalog.retireRelease(branch)).result)
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release: branch },
+    });
+  expect(
+    (await chain.getAggregateCommand({ aggregateIndex: aggregateIndex + 1 }))
+      .result,
+  ).toEqual({ _tag: 'Success', success: null });
+  expect((await chain.admitDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+}, 20_000);
+
 it('serializes the two sibling fences before the last shared stream can stop', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const binding = getOwnerReleaseBindingName(users);
@@ -553,8 +717,9 @@ function mixedDependencyCandidates() {
   const moduleUsersV2 = { release: usersV2, buildSha256: 'e'.repeat(64) };
   const mixedModules = [...modules, moduleV3, moduleUsersV2];
   const subscription = org!.releases[1]!.subscriptions!.memberProfilePublisher!;
+  const { branchFrom: _branchFrom, ...predecessor } = org!.releases[2]!;
   const subscribedAggregate = {
-    ...org!.releases[1]!,
+    ...predecessor,
     version: 3,
     rebuildFrom: 2,
     apiMethods: ['profiles'],
