@@ -102,6 +102,57 @@ const offer = {
 
 describe('Whole Actor selection delivery', () => {
   it.effect(
+    'closes a never-enrolled evaluator without ending a later interval',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { recoveryRegistry } = yield* openSelectionAlarms;
+        const seen: {
+          serviceVersion: number;
+          inputs: readonly ISelectionInput[];
+        }[] = [];
+        const queue = makeSelectionFanoutQueue({
+          db,
+          recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) => {
+            seen.push({ serviceVersion: binding.serviceVersion, inputs });
+            return Effect.succeed(admittedAssignments({ binding, inputs }));
+          },
+        });
+        const stop = { binding: users, keepStream: false };
+        const readSourceIndex = () => {
+          throw new Error('No interval requires a materialization stop');
+        };
+        expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
+        expect(queue.due()).toEqual([]);
+        const delayed = yield* Effect.exit(
+          enrollFixtureSelection(db, users, teamV2),
+        );
+        expect(Exit.findErrorOption(delayed)).toMatchObject({
+          value: { code: 'owner-release-retired' },
+        });
+        const successor = { ...users, serviceVersion: 2 };
+        yield* enrollFixtureSelection(db, successor, teamV2, () => 5);
+        expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
+        expect(yield* queue.catchup(successor)).toBe(5);
+        expect(seen).toEqual([
+          {
+            serviceVersion: 2,
+            inputs: [
+              {
+                _tag: 'Initial',
+                sourceIndex: 5,
+                previousEndCommandId: null,
+                changes: { upserted: [], deleted: [] },
+              },
+            ],
+          },
+        ]);
+        expect(queue.due()).toEqual([]);
+      }),
+  );
+
+  it.effect(
     'freezes the stop above its baseline while a different destination receives later changes',
     () =>
       Effect.gen(function* () {

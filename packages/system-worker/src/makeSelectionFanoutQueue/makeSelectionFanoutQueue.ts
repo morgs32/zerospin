@@ -8,8 +8,8 @@ import * as Effect from 'effect/Effect';
 import { pick } from 'es-toolkit';
 
 import {
-  type AssignmentSchema,
   validateAdmittedSelectionPrefix,
+  type AssignmentSchema,
 } from '../commandOperations/selectionAssignments.js';
 import {
   selectionBatchLimit,
@@ -98,10 +98,12 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   if (acknowledgedIndex !== null) {
     const through = stopSelectedThrough ?? selection.tip;
     if (acknowledgedIndex >= through) {
-      if (stopSourceIndex === null || endCommandId !== null)
+      if (stopSourceIndex === null || endCommandId !== null) {
         return { acknowledgedIndex };
-      if (startCommandId === null)
+      }
+      if (startCommandId === null) {
         return yield* makeZerospinError('selection-predecessor-mismatch');
+      }
       const input: ISelectionInput = {
         _tag: 'End',
         sourceIndex: stopSourceIndex,
