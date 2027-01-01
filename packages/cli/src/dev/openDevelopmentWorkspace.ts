@@ -342,28 +342,73 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
     );
     const owners = workers.owners.map(worker => {
       const release = worker.vars.ZEROSPIN_OWNER_RELEASE;
-      const pin = acceptedByRelease.get(
+      const acceptedPin = acceptedByRelease.get(
         getOwnerReleaseBindingName(release),
-      ) ?? {
+      );
+      const pin = acceptedPin ?? {
         release,
         systemId,
         versionId: randomUUID(),
         specHash: project.systemSpec.hash,
       };
-      return { worker, pin };
+      const bundle = {
+        directory: path.join(
+          persistPath,
+          '.zerospin-owner-bundles',
+          Buffer.from(pin.versionId).toString('base64url'),
+        ),
+        retained: acceptedPin !== undefined,
+      };
+      return { worker, pin, bundle };
     });
-    const configPaths = yield* Effect.tryPromise({
+    const { configPaths, ownerBundles } = yield* Effect.tryPromise({
       try: async () => {
-        await writeSpec(owners.map(({ pin }) => pin));
-        return Promise.all([
-          writeConfig(workers.system, telemetrySecrets, randomUUID()),
-          ...owners.map(({ worker, pin }) =>
-            writeConfig(worker, secrets, pin.versionId, pin.specHash),
+        const ownerBundles = new Map(
+          await Promise.all(
+            owners.map(async ({ worker, pin, bundle }) => {
+              if (bundle.retained) {
+                const main = path.join(
+                  bundle.directory,
+                  path.basename(worker.main),
+                );
+                const artifact = await fs.stat(main).catch(cause => {
+                  throw makeZerospinError({
+                    code: 'zerospin-dev-owner-bundle-unavailable',
+                    message: `Could not open the retained bundle for ${worker.name} at version ${pin.versionId}. Restore the bundle or select a separate --state-dir.`,
+                    cause: prettyUnknownFailure(cause),
+                  });
+                });
+                if (!artifact.isFile()) {
+                  throw makeZerospinError({
+                    code: 'zerospin-dev-owner-bundle-unavailable',
+                    message: `The retained bundle entrypoint at ${main} is not a file.`,
+                  });
+                }
+              }
+              const configPath = await writeConfig(
+                worker,
+                secrets,
+                pin.versionId,
+                pin.specHash,
+              );
+              return [configPath, bundle] as const;
+            }),
           ),
-        ]);
+        );
+        await writeSpec(owners.map(({ pin }) => pin));
+        const systemConfig = await writeConfig(
+          workers.system,
+          telemetrySecrets,
+          randomUUID(),
+        );
+        return {
+          configPaths: [systemConfig, ...ownerBundles.keys()],
+          ownerBundles,
+        };
       },
-      catch: configWriteFailed,
+      catch: cause =>
+        isZerospinError(cause) ? cause : configWriteFailed(cause),
     });
-    return { configPaths, persistPath, environment };
+    return { configPaths, ownerBundles, persistPath, environment };
   },
 );
