@@ -1,4 +1,7 @@
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  prepareReadQuery,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
@@ -10,6 +13,7 @@ import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersio
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
+  evictDurableObject,
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
@@ -21,6 +25,7 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 
 import { getNativeSystemApi } from '../../../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getServiceVersionRepo } from '../../../../packages/system-worker/src/ServiceVersionRepo/getServiceVersionRepo.ts';
+import { SystemApi } from '../../../../packages/system-worker/src/SystemApi/SystemApi.ts';
 import {
   subscribeAggregateSelection,
   subscribeServiceSelection,
@@ -37,6 +42,7 @@ import {
 } from '../../../../packages/system-worker/tests/team-chatroom-http/selectionInspection.ts';
 import { deferAlarm } from '../selection/deferAlarm.ts';
 /* oxlint-enable eslint/no-restricted-imports */
+import { exposed as profile } from '../selection/exposedProfileV1.ts';
 
 import { searchV1 } from './searchV1.ts';
 import { searchV3 } from './searchV3.ts';
@@ -48,7 +54,11 @@ afterEach(async () => {
   await reset();
 });
 
+// 1. Reuse the retained start.
+// 2. Compare the delta across the three releases.
+// 3. Check trusted admission on the rebuilt release after catalog restart.
 it('Users → Acme: V3 reuses the V1 start across a V2 without the subscription', async () => {
+  // 1 — Reuse the retained V1 start across the release without a subscription.
   const spec = await initializeSelectionSystem(system);
   expect(
     spec.aggregates.organization?.releases[2]?.subscriptions,
@@ -158,6 +168,7 @@ it('Users → Acme: V3 reuses the V1 start across a V2 without the subscription'
     failure: { code: 'selection-initial-conflict' },
   });
 
+  // 2 — Evaluate the same private delta under each release.
   expect(
     (
       await source.executeDirectCommand({
@@ -198,9 +209,76 @@ it('Users → Acme: V3 reuses the V1 start across a V2 without the subscription'
     });
     expect(result.success.operations).toHaveLength(operationCount);
   }
+
+  // 3 — Restart the catalog that resolves the rebuilt release's trusted grants.
+  const catalog = exports.SystemRepo.getByName('system');
+  await evictDurableObject(catalog);
+  const { result: retained } = await catalog.getAcceptedSystemSpec();
+  assert(retained._tag === 'Success' && retained.success);
+  const release = retained.success.aggregates.organization?.releases[3];
+  assert(release?.subscriptions?.memberProfilePublisher);
+  for (const name of [
+    'startSubscription',
+    'applySubscriptionDelta',
+    'endSubscription',
+  ]) {
+    expect(release.contracts).not.toHaveProperty(name);
+    expect(release.trustedContracts).not.toHaveProperty(name);
+  }
+  const address = {
+    aggregateName: acme.aggregateName,
+    aggregateId: acme.aggregateId,
+    aggregateVersion: 3,
+  };
+  const rebuilt = await Effect.runPromise(
+    getAggregateVersionRepo({ key: { ...acme, ...address } }),
+  );
+  const subscribed = await rows(rebuilt, 'profile');
+  expect(subscribed).toHaveLength(2);
+  const api = new SystemApi(systemId);
+  const refused = await api.executeSystemAggregateCommand({
+    args: [
+      {
+        command: {
+          ...address,
+          origin: 'direct',
+          commandName: 'endSubscription',
+          contractVersion: 1,
+          payload: JSON.stringify({ subscription: 'memberProfilePublisher' }),
+        },
+      },
+    ],
+    traceContext: null,
+  });
+  expect(refused.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-contract-unavailable' },
+  });
+  expect(
+    (await chain.getAggregateCommand({ aggregateIndex: 3 })).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  expect(await rows(rebuilt, 'profile')).toEqual(subscribed);
+  const read = prepareReadQuery(
+    makeQueryDbVersion(system.aggregates.organization.releases[3]).findMany(
+      profile,
+    ),
+  );
+  const { result } = await api.executeAggregateQuery({
+    args: [{ ...address, ...read.request }],
+    traceContext: null,
+  });
+  assert(result._tag === 'Success');
+  expect(read.mapRows(result.success.rows)).toHaveLength(2);
 });
 
+// 1. Reuse the retained start.
+// 2. Compare the delta across the three releases.
+// 3. Check trusted admission on the rebuilt release after catalog restart.
 it('Team → Users: V3 reuses the V1 start across a V2 without the subscription', async () => {
+  // 1 — Reuse the retained V1 start across the release without a subscription.
   const spec = await initializeSelectionSystem(system);
   expect(spec.services.users?.releases[2]?.subscriptions).toBeUndefined();
   const systemId = getInstanceSystemId();
@@ -308,6 +386,7 @@ it('Team → Users: V3 reuses the V1 start across a V2 without the subscription'
     failure: { code: 'selection-initial-conflict' },
   });
 
+  // 2 — Evaluate the same private delta under each release.
   expect(
     (
       await source.executeDirectCommand({
@@ -349,6 +428,92 @@ it('Team → Users: V3 reuses the V1 start across a V2 without the subscription'
     });
     expect(result.success.operations).toHaveLength(operationCount);
   }
+
+  // 3 — Restart the catalog that resolves the rebuilt release's trusted grants.
+  const catalog = exports.SystemRepo.getByName('system');
+  await evictDurableObject(catalog);
+  const { result: retained } = await catalog.getAcceptedSystemSpec();
+  assert(retained._tag === 'Success' && retained.success);
+  const release = retained.success.services.users?.releases[3];
+  assert(release?.subscriptions?.directoryPublisher);
+  for (const name of [
+    'startSubscription',
+    'applySubscriptionDelta',
+    'endSubscription',
+  ]) {
+    expect(release.contracts).not.toHaveProperty(name);
+    expect(release.trustedContracts).not.toHaveProperty(name);
+  }
+  expect(release.trustedContracts.saveProfiles).toBe(1);
+  const address = { serviceName: users.serviceName, serviceVersion: 3 };
+  const rebuilt = await Effect.runPromise(
+    getServiceVersionRepo({ key: { ...users, ...address } }),
+  );
+  const subscribed = await rebuilt.getRepoTableRows({
+    tableName: 'membership',
+  });
+  assert(subscribed.result._tag === 'Success');
+  expect(subscribed.result.success.rows).toHaveLength(2);
+  const api = new SystemApi(systemId);
+  const refused = await api.executeServiceCommand({
+    args: [
+      {
+        command: {
+          ...address,
+          origin: 'direct',
+          commandName: 'endSubscription',
+          contractVersion: 1,
+          payload: JSON.stringify({
+            subscription: 'directoryPublisher',
+            sourceAggregateId: team.aggregateId,
+          }),
+        },
+      },
+    ],
+    traceContext: null,
+  });
+  expect(refused.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-contract-unavailable' },
+  });
+  expect((await chain.getServiceCommand({ serviceIndex: 3 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  expect(
+    (await rebuilt.getRepoTableRows({ tableName: 'membership' })).result,
+  ).toEqual(subscribed.result);
+  const accepted = await api.executeServiceCommand({
+    args: [
+      {
+        command: {
+          ...address,
+          origin: 'direct',
+          commandName: 'saveProfiles',
+          contractVersion: 1,
+          payload: JSON.stringify({
+            organizationId: 'acme',
+            suffix: 'after-refusal',
+          }),
+        },
+      },
+    ],
+    traceContext: null,
+  });
+  expect(accepted.result).toMatchObject({
+    _tag: 'Success',
+    success: { _tag: 'Success' },
+  });
+  expect(
+    (await chain.getServiceCommand({ serviceIndex: 3 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      origin: 'direct',
+      commandName: 'saveProfiles',
+      serviceVersion: 3,
+    },
+  });
 });
 
 it('keeps the first V3 enrollment when the next catalog lists a sibling V7 instead', async () => {

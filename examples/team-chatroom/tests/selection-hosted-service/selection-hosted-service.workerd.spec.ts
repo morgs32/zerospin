@@ -1018,7 +1018,11 @@ it.each([
   30_000,
 );
 
+// 1. Accept both releases and establish a connected checkpoint.
+// 2. Hold the next subscription update and check the retained Session.
+// 3. Resume the Session and verify that a private command cannot append.
 it('withholds a retained Users Session during a post-grant Team update', async () => {
+  // 1 — Accept both releases and establish a connected checkpoint.
   await manualCatalogAlarm();
   await acceptInitialHostedCatalog(
     baseline,
@@ -1130,6 +1134,8 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   using retainedSocket = observeSessionSocket(retainedUpgrade, decodeFrame);
   await expect.poll(() => retainedSocket.frames.at(-1)?.type).toBe('ready');
   const readyFrames = retainedSocket.frames.slice();
+
+  // 2 — Hold the next subscription update and check the retained Session.
   await local.holdMaterialization([5]);
   const command = Effect.runSync(
     prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
@@ -1188,6 +1194,8 @@ it('withholds a retained Users Session during a post-grant Team update', async (
       tickets: db.select().from(schema.sessionWebSocketTickets).all(),
     }));
   expect(await fencing()).toEqual({ pins: [], tickets: [] });
+
+  // 3 — Resume the Session and verify that a private command cannot append.
   await local.holdMaterialization([]);
   await expect
     .poll(async () => (await session.getSnapshot(snapshot)).result, {
@@ -1258,6 +1266,13 @@ it('withholds a retained Users Session during a post-grant Team update', async (
       outcomeIndex: 0,
     },
   ]);
+  expect(viewer.sessionRequest.serviceSessionLock.contracts).toEqual({});
+  expect(freshCheckpoint.success).toMatchObject({
+    actorName: 'readinessViewer',
+    actorVersion: 1,
+    sessionName: viewer.sessionRequest.sessionName,
+    claims: checkpoint.success.claims,
+  });
   recoveredSocket.socket.send(
     JSON.stringify({
       type: 'pushServiceCommand',
@@ -1295,7 +1310,11 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   expect(await fencing()).toEqual({ pins: [], tickets: [] });
 }, 30_000);
 
+// 1. Establish the predecessor evaluation through position 79.
+// 2. Branch at 79 and apply the next update at 80.
+// 3. Refuse the private command and admit authored work at 81.
 it('branches Users through its evaluation at 79 and applies the next Team update at 80', async () => {
+  // 1 — Establish the predecessor evaluation through position 79.
   await acceptInitialHostedCatalog(
     baseline,
     incumbentPins,
@@ -1357,6 +1376,7 @@ it('branches Users through its evaluation at 79 and applies the next Team update
     },
   });
 
+  // 2 — Branch at 79 and apply the next update at 80.
   await acceptHostedSuccessor(candidate, pins);
   const branchKey = { ...key, ...successor };
   const branch = await Effect.runPromise(
@@ -1445,6 +1465,8 @@ it('branches Users through its evaluation at 79 and applies the next Team update
   expect(
     (await branch.readEvaluatedCommand({ serviceIndex: 79 })).result,
   ).toEqual(boundary.result);
+
+  // 3 — Refuse the private command and admit authored work at 81.
   const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
   assert(zerospinSecretKey);
   const gateway = new GatewayApi(
