@@ -327,9 +327,11 @@ function scheduledFactSchemas(actor: IActor) {
   const shape =
     actor.ownerWide?.identityShape ?? actor.authentication?.identity;
   if (!shape) return;
-  const { decodedSchema, portableCompleteCodec } = makeShapeCodecs(shape);
+  const { portableCompleteCodec } = makeShapeCodecs(shape);
   return {
-    identity: decodedSchema,
+    identity: Schema.Struct(
+      mapFactValues(portableCompleteCodec.fields, Schema.toType),
+    ),
     portableIdentity: portableCompleteCodec,
     access: actor.accessSchema ?? EmptyAccess,
   };
@@ -421,6 +423,10 @@ export const prepareScheduledDownFacts = Effect.fn('prepareScheduledDownFacts')(
           );
         if (value === Unrecorded) return Effect.succeed(null);
         return Schema.encodeEffect(field)(value).pipe(
+          mapParseError({
+            code: 'actor-facts-adapter-output-invalid',
+            prefix: 'Invalid adapted scheduled identity',
+          }),
           Effect.map(value => ({ value })),
         );
       }),
@@ -451,6 +457,11 @@ export const receivingScheduledActorFacts = Effect.fn(
     const decoded = yield* Schema.decodeUnknownEffect(fields.portableIdentity)(
       identity,
       { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'actor-facts-invalid',
+        prefix: 'Invalid retained scheduled identity',
+      }),
     );
 
     return yield* adaptScheduledActorFacts({
@@ -476,7 +487,12 @@ export const receivingScheduledActorFacts = Effect.fn(
         );
       return value === null
         ? Effect.succeed(Unrecorded)
-        : Schema.decodeUnknownEffect(field)(value.value);
+        : Schema.decodeUnknownEffect(field)(value.value).pipe(
+            mapParseError({
+              code: 'actor-facts-adapter-output-invalid',
+              prefix: 'Invalid adapted scheduled identity',
+            }),
+          );
     }),
   );
   return yield* Effect.all({
