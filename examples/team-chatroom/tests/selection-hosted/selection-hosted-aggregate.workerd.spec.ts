@@ -95,6 +95,13 @@ const catalog = () => exports.SystemRepo.getByName('system');
 const deploy = (input: unknown) =>
   catalog().hostedDeployment('selection-hosted-workerd', input);
 
+function forwardOwnerMethod(binding: object, method: PropertyKey): unknown {
+  const member: unknown = Reflect.get(binding, method);
+  return typeof member === 'function'
+    ? (...args: unknown[]) => Reflect.apply(member, binding, args)
+    : member;
+}
+
 async function observeReplayEnrollment(
   chain: DurableObjectStub<AggregateChain>,
   observe: (version: number) => void,
@@ -389,10 +396,7 @@ async function verifyHostedRecovery({
           };
           return read;
         }
-        const member: unknown = Reflect.get(binding, method);
-        return typeof member === 'function'
-          ? (...args: unknown[]) => Reflect.apply(member, binding, args)
-          : member;
+        return forwardOwnerMethod(binding, method);
       },
     });
   }
@@ -490,10 +494,7 @@ async function verifyHostedRecovery({
         };
         return catchup;
       }
-      const method: unknown = Reflect.get(binding, name);
-      return typeof method === 'function'
-        ? (...args: unknown[]) => Reflect.apply(method, binding, args)
-        : method;
+      return forwardOwnerMethod(binding, name);
     },
   });
   Reflect.set(env, subscriber, routing);
@@ -1428,10 +1429,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
             };
           return readEvaluation;
         }
-        const value: unknown = Reflect.get(binding, method);
-        return typeof value === 'function'
-          ? (...args: unknown[]) => Reflect.apply(value, binding, args)
-          : value;
+        return forwardOwnerMethod(binding, method);
       },
     });
     const routing = new Proxy(owner, {
@@ -1488,10 +1486,7 @@ it.each(['publisher catch-up', 'release evaluation'] as const)(
           };
           return catchup;
         }
-        const value: unknown = Reflect.get(binding, method);
-        return typeof value === 'function'
-          ? (...args: unknown[]) => Reflect.apply(value, binding, args)
-          : value;
+        return forwardOwnerMethod(binding, method);
       },
     });
     Reflect.set(env, bindingName, routing);
@@ -3360,10 +3355,7 @@ it('preserves the Beacon first-use bound when its earliest sharing evaluator ret
           };
           return catchup;
         }
-        const value: unknown = Reflect.get(binding, method);
-        return typeof value === 'function'
-          ? (...args: unknown[]) => Reflect.apply(value, binding, args)
-          : value;
+        return forwardOwnerMethod(binding, method);
       },
     }),
   );
