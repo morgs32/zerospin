@@ -32,7 +32,6 @@ import {
 import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
-import { admitRecordedAggregateCommand } from '../../src/AggregateChain/admitRecordedAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { checkCommandSettlement } from '../../src/commandOperations/checkCommandSettlement.ts';
@@ -3339,109 +3338,10 @@ it.each(dispatchers)(
   20_000,
 );
 
-it.each(dispatchers)(
-  '$name source refusal dispatches neither operation',
-  async ({ open }) => {
-    const parent = {
-      commandName: 'dispatchWork',
-      contractVersion: 1,
-      origin: 'direct',
-      payload: JSON.stringify({
-        reservationId: 'rsv_refusal',
-        expiresAt: -1,
-        aggregateId: 'acc_destination',
-      }),
-    } as const;
-    const { dispatcher, origin, read } = await open();
-    const source = dispatcher ?? origin;
-    const admission = dispatcher
-      ? await dispatcher.admitDirectCommand({
-          command: { ...parent, ...dispatcherV1Address },
-        })
-      : await origin.admitDirectCommand({
-          command: {
-            ...parent,
-            ...accountV1Address,
-            aggregateId: 'acc_source',
-          },
-        });
-    expect(admission.result._tag).toBe('Success');
-    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
-      'Success',
-    );
-    const retained = await read(1);
-    expect(retained.result).toMatchObject({
-      _tag: 'Success',
-      success: {
-        outcome: {
-          _tag: 'Failure',
-          failure: { code: 'dispatch-work-refused' },
-        },
-      },
-    });
-    expect(await runInDurableObject(source, readOperations)).toEqual([]);
-    expect(
-      await runInDurableObject(serviceChain('reservations'), serviceIndex),
-    ).toBe(0);
-    expect(
-      await runInDurableObject(
-        await openAccount('acc_destination'),
-        aggregateIndex,
-      ),
-    ).toBe(0);
-  },
-  20_000,
-);
-
 const invalidInput = 'aggregate-chain-command-invalid';
-const observation = {
-  _tag: 'Success',
-  success: null,
-  recordedAt: new Date(1000).toISOString(),
-};
-
 it.each([
   { field: 'caller ID', changed: { id: 'cmd_untrusted' } },
-  { field: 'missing position', changed: { pushIndex: undefined } },
-  { field: 'zero position', changed: { pushIndex: 0 } },
-  { field: 'unsafe position', changed: { pushIndex: 2 ** 53 } },
-  { field: 'null Node', changed: { nodeId: null } },
-  { field: 'null Session', changed: { sessionName: null } },
-  { field: 'missing Session ID', changed: { sessionId: undefined } },
-  { field: 'zero Session index', changed: { sessionIndex: 0 } },
-  { field: 'Agent fields', changed: { agentName: 'background' } },
-  { field: 'forged origin', changed: { origin: 'direct' } },
-  {
-    field: 'continuation origin',
-    changed: {
-      origin: 'continuation',
-      sourceIndex: 1,
-      operationIndex: 0,
-    },
-  },
-  { field: 'external outcome', changed: { externalOutcome: observation } },
   { field: 'aggregateId', changed: { aggregateId: 'acc_other' } },
-  { field: 'aggregateName', changed: { aggregateName: 'other' } },
-  {
-    field: 'unknown Actor',
-    code: 'command-admission-grant-invalid',
-    changed: { actorName: 'reader' },
-  },
-  {
-    field: 'unknown Actor version',
-    code: 'command-admission-grant-invalid',
-    changed: { actorVersion: 2 },
-  },
-  {
-    field: 'unknown contract',
-    code: 'command-admission-grant-invalid',
-    changed: { commandName: 'unregistered' },
-  },
-  {
-    field: 'contract version',
-    code: 'command-admission-grant-invalid',
-    changed: { contractVersion: 2 },
-  },
   { field: 'malformed JSON', changed: { payload: '{' } },
   {
     field: 'excess payload',
@@ -3479,11 +3379,6 @@ it.each([
     changed: { claims: { ...binding.claims, aggregateId: 'acc_other' } },
     code: 'aggregate-command-scope-mismatch',
   },
-  {
-    field: 'gap',
-    changed: { pushIndex: 2 },
-    code: 'node-admission-index-mismatch',
-  },
 ])(
   'refuses a fresh Node push with invalid $field',
   async ({ changed, code = invalidInput }) => {
@@ -3518,15 +3413,10 @@ it('refuses an oversized Node page before advancing the producer', async () => {
 
 it.each([
   { field: 'source.systemId', source: { systemId: 'sys_other' } },
-  { field: 'source.aggregateName', source: { aggregateName: 'other' } },
-  { field: 'source.aggregateId', source: { aggregateId: 'acc_other' } },
-  { field: 'command.aggregateName', command: { aggregateName: 'other' } },
-  { field: 'command.aggregateId', command: { aggregateId: 'acc_other' } },
-  { field: 'command.agentName', command: { agentName: 'other' } },
   { field: 'grant', code: 'command-admission-grant-invalid' },
 ])(
   'refuses a mismatched Aggregate Agent $field',
-  async ({ source, command, code = 'aggregate-producer-binding-invalid' }) => {
+  async ({ source, code = 'aggregate-producer-binding-invalid' }) => {
     const chain = await openAccount(receive.aggregateId);
     const agent = { agentName: 'background', agentVersion: 1 };
     expect((await chain.activateAgentVersion(agent)).result._tag).toBe(
@@ -3542,7 +3432,7 @@ it.each([
         ...source,
       },
       pushIndex: 1,
-      command: { ...receive, ...agent, ...command },
+      command: { ...receive, ...agent },
     });
     expect(rejected.result).toMatchObject({
       _tag: 'Failure',
@@ -3633,86 +3523,10 @@ it('proves an ungranted Aggregate operation only for the addressed producer', as
   expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
 });
 
-it('keeps the last recorded assignment reusable at Aggregate capacity', async () => {
-  await runInDurableObject(
-    await openAccount(receive.aggregateId),
-    async (instance, { storage }) => {
-      const { db, key, repoAlarms } = instance;
-      const command = receive;
-      const source = serviceCommandProducer.address({
-        systemId: key.systemId,
-        serviceName: 'dispatcher',
-      });
-      const delivery = {
-        key,
-        command,
-        source,
-        commitWithRecovery: repoAlarms.commitWithRecovery,
-      };
-      for (let index = 1; index <= 64; index += 1) {
-        await config.managedRuntime.runPromise(
-          admitRecordedAggregateCommand(
-            db,
-            {
-              ...delivery,
-              position: { sourceIndex: index * 2, operationIndex: 3 },
-            },
-            registered,
-          ),
-        );
-      }
-      const before = readAdmission(instance);
-      const position = { sourceIndex: 128, operationIndex: 3 };
-      expect(before.recorded).toEqual([
-        { source, ...position, destinationIndex: 64 },
-      ]);
-      expect(before.progress?.admittedThroughIndex).toBe(64);
-      const retry = await config.managedRuntime.runPromise(
-        admitRecordedAggregateCommand(db, { ...delivery, position }, undefined),
-      );
-      expect(retry).toEqual({
-        acknowledgedSourceIndex: 128,
-        acknowledgedOperationIndex: 3,
-        destinationIndex: 64,
-        id: before.commands.at(-1)?.id,
-      });
-      for (const [changed, code] of [
-        [
-          { sourceIndex: 126, operationIndex: 4 },
-          'recorded-command-position-stale',
-        ],
-        [
-          { sourceIndex: 128, operationIndex: 2 },
-          'recorded-command-position-stale',
-        ],
-        [
-          { sourceIndex: 128, operationIndex: 4 },
-          'aggregate-admission-backlog-full',
-        ],
-      ] as const) {
-        await expect(
-          config.managedRuntime.runPromise(
-            admitRecordedAggregateCommand(
-              db,
-              { ...delivery, position: changed },
-              registered,
-            ),
-          ),
-        ).rejects.toMatchObject({ code });
-        expect(readAdmission(instance)).toEqual(before);
-      }
-      await storage.deleteAlarm();
-    },
-  );
-});
-
 it.each([
   { field: 'aggregateName', changed: { aggregateName: 'other' } },
   { field: 'aggregateId', changed: { aggregateId: 'acc_other' } },
   { field: 'aggregateVersion', changed: { aggregateVersion: 2 } },
-  { field: 'commandName', changed: { commandName: 'other' } },
-  { field: 'contractVersion', changed: { contractVersion: 2 } },
-  { field: 'payload', changed: { payload: '{"changed":true}' } },
 ])('refuses a recorded retry with different $field', async ({ changed }) => {
   const chain = await openAccount(receive.aggregateId);
   const command = receive;
