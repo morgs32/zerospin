@@ -414,6 +414,15 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.getInitializationStatus(...args));
     }
 
+    async setServiceActorSessionPresence(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['setServiceActorSessionPresence']
+      >
+    ): ReturnType<IServiceOperations['setServiceActorSessionPresence']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.setSessionPresence(...args));
+    }
+
     async getServiceActorSnapshot(
       ...[key, ...args]: Parameters<
         IServiceOperations['getServiceActorSnapshot']

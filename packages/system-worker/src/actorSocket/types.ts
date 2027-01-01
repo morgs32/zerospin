@@ -7,7 +7,7 @@ import type {
 import type { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type * as Effect from 'effect/Effect';
-import type { Server, WSMessage } from 'partyserver';
+import type { Connection, Server, WSMessage } from 'partyserver';
 
 import type { IActorRow } from '../actorVersionHistory/actorRows.js';
 import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
@@ -25,7 +25,11 @@ export type ILock = {
   modelNames: readonly string[];
   contractVersions: Readonly<Record<string, number>>;
 };
-type IBound = IAdmission & { binding: string };
+type IBound = IAdmission & {
+  binding: string;
+  sessionDemand?: true;
+  setupDeadline?: number;
+};
 export type ILive = IBound & {
   phase: 'live';
   nodeId: string;
@@ -104,6 +108,12 @@ export type ISocketOptions<K, C, P> = {
     ticket: ISessionAdmission,
   ) => { admission: IAdmission; lock: ILock } | null;
   sourceKey: (state: IAdmission) => K;
+  beforeStatus?: (
+    key: K,
+    state: IState,
+    socket: Connection<IState>,
+  ) => IOperation<void>;
+  onClose?: () => void;
   status: (key: K) => IOperation<IActorInitializationStatus>;
   authorize: (key: K, state: IAdmission) => IOperation<unknown>;
   register: (key: K, state: IReplaying) => IOperation<boolean>;

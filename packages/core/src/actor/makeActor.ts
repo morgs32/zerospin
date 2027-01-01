@@ -37,6 +37,7 @@ import type {
 type IDefinition = AggregateActorDefinition | ServiceActorDefinition;
 type IUnauthenticated = {
   authentication?: never;
+  membership?: never;
   session?: never;
   authorize?: never;
   accessSchema?: never;
@@ -146,6 +147,7 @@ export function makeActor<
       })
     | ({
         subscribable?: never;
+        membership?: keyof DB['models'] & string;
         authentication: IAuthentication<
           IAddress<K>,
           CREDENTIALS,

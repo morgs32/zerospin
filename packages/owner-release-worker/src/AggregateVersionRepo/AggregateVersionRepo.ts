@@ -97,6 +97,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
+import { makeMembershipActivation } from '../makeMembershipActivation.js';
 import { makeOwnerWideActivation } from '../makeOwnerWideActivation.js';
 import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
@@ -188,6 +189,23 @@ export class AggregateVersionRepo
     }>
 {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #membershipActivation = makeMembershipActivation({
+    db: this.db,
+    storage: this.ctx.storage,
+    recovery: this.recoveryRegistry,
+    release: () => this.#getRelease(),
+    head: () => readAggregateMaterializationHead(this.db).aggregateIndex,
+    setDemand: ({ member, wanted, through }) =>
+      getLocalAggregateActorVersionRepo({
+        key: { ...this.key, ...member },
+      }).pipe(
+        Effect.flatMap(repo =>
+          Effect.promise(() => repo.setMembershipDemand(wanted, through)),
+        ),
+        Effect.flatMap(readRpcEnvelope),
+      ),
+  });
 
   readonly #armOwnerWideActivation = makeOwnerWideActivation({
     storage: this.ctx.storage,
@@ -380,6 +398,7 @@ export class AggregateVersionRepo
               db: this.db,
               key: this.key,
               execution: this.#execution,
+              captureMemberships: this.#membershipActivation.capture,
               commitWithRecovery: this.repoAlarms.commitWithRecovery,
               prepareReplayPayload: this.prepareReplayPayload,
             }).pipe(
@@ -445,6 +464,7 @@ export class AggregateVersionRepo
           key: this.key,
           aggregateRelease,
           execution: this.#execution,
+          captureMemberships: this.#membershipActivation.capture,
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
           prepareReplayPayload: this.prepareReplayPayload,
           publishThrough: index =>
@@ -458,7 +478,11 @@ export class AggregateVersionRepo
           }),
         );
       }
-    }).pipe(Effect.andThen(this.#armOwnerWideActivation), Effect.scoped);
+    }).pipe(
+      Effect.andThen(this.#armOwnerWideActivation),
+      Effect.andThen(this.#membershipActivation.arm),
+      Effect.scoped,
+    );
   }
 
   override [replayRepoStartup]() {
@@ -479,6 +503,7 @@ export class AggregateVersionRepo
           db: this.db,
           key: this.key,
           execution: this.#execution,
+          captureMemberships: this.#membershipActivation.capture,
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
           replayThrough: index =>
             this.replayCommandsFanoutSubscriber(this.key).catchup(index),

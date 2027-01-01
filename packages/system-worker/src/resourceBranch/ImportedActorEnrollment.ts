@@ -13,10 +13,14 @@ export const ImportedResourceCheckpointSchema = Schema.Struct({
   ),
 });
 
-/** Exact actor in this release and the checkpoint committed by its resource Repo. */
-export const ImportedActorEnrollment = Schema.Struct({
+export const ActorSubscriptionIdentity = Schema.Struct({
   actorName: Schema.NonEmptyString,
   actorVersion: VersionSchema,
   identity: Schema.toType(actorCommandIdentity),
+});
+
+/** Exact actor in this release and the checkpoint committed by its resource Repo. */
+export const ImportedActorEnrollment = Schema.Struct({
+  ...ActorSubscriptionIdentity.fields,
   checkpoint: ImportedResourceCheckpointSchema,
 });

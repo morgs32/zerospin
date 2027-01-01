@@ -130,6 +130,7 @@ export type IActorRelease<
   ([CREDENTIALS] extends [never]
     ? {}
     : {
+        readonly membership?: keyof DB['models'] & string;
         readonly authentication: IAuthentication<
           IAddress<K>,
           CREDENTIALS,
@@ -180,6 +181,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly exposedModels?: IAnyModels;
   readonly subscribable?: true;
   readonly ownerWide?: IOwnerWideActor;
+  readonly membership?: string;
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,

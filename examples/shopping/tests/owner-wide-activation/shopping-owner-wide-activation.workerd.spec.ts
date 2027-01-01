@@ -1,3 +1,4 @@
+import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
@@ -8,6 +9,7 @@ import {
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { ServiceActorVersionRepo } from '@zerospin/system-worker/ServiceActorVersionRepo/ServiceActorVersionRepo';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
+import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -16,11 +18,15 @@ import {
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 import { beforeEach, expect, vi } from 'vitest';
 
+// oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the normal native Service Session admission.
+import { ServiceApi } from '../../../../packages/system-worker/src/ServiceApi/ServiceApi.ts';
 import { testIn } from '../../../../packages/system-worker/tests/workerdProject.ts';
 
 import { cartObserverV1 } from './cartObserverV1.ts';
+import { catalogMemberV1 } from './catalogMemberV1.ts';
 import { catalogObserverV1 } from './catalogObserverV1.ts';
 import { marketplaceV1 } from './marketplaceV1.ts';
 import { system } from './system.ts';
@@ -203,6 +209,412 @@ testIn('shopping-owner-wide-activation-service')(
           },
         },
       });
+  },
+  20000,
+);
+
+testIn('shopping-owner-wide-activation-service')(
+  'recovers an ordered Service membership grant and withdrawal under the full identity',
+  async () => {
+    const source = Effect.runSync(
+      getServiceChain({ key: { systemId, serviceName: owner.serviceName } }),
+    );
+    const chain = await Effect.runPromise(
+      getServiceVersionChain({ key: owner }),
+    );
+    const userId = 'same-account';
+    const actorKey = { ...owner, actorName: 'catalogMember', actorVersion: 1 };
+    const east = Effect.runSync(
+      ServiceActorVersionRepo.getRepo({
+        key: { ...actorKey, identity: { userId, region: 'east' } },
+      }),
+    );
+    const west = Effect.runSync(
+      ServiceActorVersionRepo.getRepo({
+        key: { ...actorKey, identity: { userId, region: 'west' } },
+      }),
+    );
+    const subscriber = (region: string, acknowledgedServiceIndex: number) => ({
+      actorName: 'catalogMember',
+      identityKey: JSON.stringify({ region, userId }),
+      acknowledgedServiceIndex,
+    });
+    const decodeSubscribers = Schema.decodeUnknownSync(
+      Schema.Array(
+        Schema.Struct({
+          actorName: Schema.String,
+          identityKey: Schema.String,
+          acknowledgedServiceIndex: Schema.Number,
+        }),
+      ),
+    );
+    const subscribers = async () => {
+      const response = await chain.getRepoTableRows({ tableName });
+      const { rows } = await Effect.runPromise(readRpcEnvelope(response));
+      return decodeSubscribers(rows).filter(
+        row => row.actorName === 'catalogMember',
+      );
+    };
+    const transitionCalls: [boolean, number][] = [];
+    const releaseWestGrant = Promise.withResolvers<void>();
+    const releaseWestWithdrawal = Promise.withResolvers<void>();
+    const appliedWithdrawals = new Set<number>();
+    const setDemand = ServiceActorVersionRepo.prototype.setMembershipDemand;
+    using _demand = vi
+      .spyOn(ServiceActorVersionRepo.prototype, 'setMembershipDemand')
+      .mockImplementation(
+        async function (this: ServiceActorVersionRepo, wanted, through) {
+          if (through === 2 || through === 3) {
+            transitionCalls.push([wanted, through]);
+            if (through === 2 && transitionCalls.length === 1) {
+              await releaseWestGrant.promise;
+              await setDemand.call(this, wanted, through);
+              throw new Error(
+                'Fixture lost the Service membership acknowledgement',
+              );
+            }
+          }
+          if (through === 3) await releaseWestWithdrawal.promise;
+          const reply = await setDemand.call(this, wanted, through);
+          if (!wanted && reply.result._tag === 'Success') {
+            appliedWithdrawals.add(through);
+          }
+          return reply;
+        },
+      );
+
+    try {
+      for (const [region, active] of [
+        ['east', true],
+        ['west', true],
+        ['west', false],
+      ] as const) {
+        const response = await source.executeDirectCommand({
+          command: {
+            serviceName: owner.serviceName,
+            serviceVersion: owner.serviceVersion,
+            origin: 'direct',
+            commandName: 'setCatalogMembership',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              resourceId: 'cme_' + region,
+              userId,
+              region,
+              active,
+            }),
+          },
+        });
+        expect(response.result).toMatchObject({
+          _tag: 'Success',
+          success: { _tag: 'Success' },
+        });
+        if (region === 'west' && active) {
+          await expect
+            .poll(() => transitionCalls, { timeout: 8000 })
+            .toEqual([[true, 2]]);
+        }
+      }
+      releaseWestGrant.resolve();
+      await expect
+        .poll(() => transitionCalls, { timeout: 8000 })
+        .toEqual([
+          [true, 2],
+          [true, 2],
+          [false, 3],
+        ]);
+      await expect
+        .poll(subscribers, { timeout: 8000 })
+        .toEqual(
+          expect.arrayContaining([
+            subscriber('east', 3),
+            subscriber('west', 3),
+          ]),
+        );
+      expect(await subscribers()).toHaveLength(2);
+    } finally {
+      releaseWestGrant.resolve();
+      releaseWestWithdrawal.resolve();
+    }
+    await expect
+      .poll(
+        () =>
+          west.getRepoTableRows({
+            tableName: 'materializationHead',
+          }),
+        { timeout: 8000 },
+      )
+      .toMatchObject({
+        result: { _tag: 'Success', success: { rows: [{ serviceIndex: 3 }] } },
+      });
+    await expect
+      .poll(subscribers, { timeout: 8000 })
+      .toEqual([subscriber('east', 3)]);
+
+    const sessionName = 'catalogMember';
+    const { authentication, claimsSchema, exposedModels, contracts } =
+      catalogMemberV1;
+    const address = {
+      actorName: catalogMemberV1.name,
+      actorVersion: catalogMemberV1.version,
+    };
+    const access = await new ServiceApi({
+      systemName: system.name,
+      ...owner,
+    }).admit({ ...address, credentials: { region: 'east' } });
+    const session = await access.authorize({
+      sessionName,
+      serviceSessionLock: makeServiceSessionLock({
+        kind: 'service',
+        ...owner,
+        ...address,
+        sessionName,
+        identity: authentication.identity,
+        claimsSchema,
+        models: exposedModels,
+        modelNames: Object.keys(exposedModels),
+        contracts,
+      }),
+    });
+    const snapshotRequest: Parameters<typeof session.getSnapshot>[0] = {
+      args: [{ nodeId: null }],
+      traceContext: null,
+    };
+    expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
+      'Success',
+    );
+    expect(
+      (await east.setSessionDemand('catalog-connection', true)).result._tag,
+    ).toBe('Success');
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            serviceName: owner.serviceName,
+            serviceVersion: owner.serviceVersion,
+            origin: 'direct',
+            commandName: 'setCatalogMembership',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              resourceId: 'cme_east',
+              userId,
+              region: 'east',
+              active: false,
+            }),
+          },
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    await expect
+      .poll(() => appliedWithdrawals.has(4), { timeout: 8000 })
+      .toBe(true);
+    for (const { result } of [
+      await session.getSnapshot(snapshotRequest),
+      await session.createWebSocketTicket({
+        args: [{ serviceVersion: owner.serviceVersion }],
+        traceContext: null,
+      }),
+    ]) {
+      expect(result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'session-access-revoked' },
+      });
+      expect(result).not.toHaveProperty('success');
+    }
+    await evictDurableObject(east);
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            serviceName: owner.serviceName,
+            serviceVersion: owner.serviceVersion,
+            origin: 'direct',
+            commandName: 'createProduct',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              id: 'prd_active_connection',
+              name: 'Active connection',
+              description: 'Fixture product',
+              price: 100,
+            }),
+          },
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    await expect
+      .poll(subscribers, { timeout: 8000 })
+      .toEqual([subscriber('east', 5)]);
+    expect(
+      (await east.setSessionDemand('catalog-connection', false)).result._tag,
+    ).toBe('Success');
+    await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
+    expect(
+      await east.getRepoTableRows({ tableName: 'materializationHead' }),
+    ).toMatchObject({
+      result: { _tag: 'Success', success: { rows: [{ serviceIndex: 5 }] } },
+    });
+
+    const localChain = Effect.runSync(
+      ServiceVersionChain.getRepo({ key: owner }),
+    );
+    expect(
+      await localChain.withdrawActorSubscription({
+        actorName: '',
+        actorVersion: address.actorVersion,
+        identity: { userId, region: 'east' },
+      }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Failure',
+        failure: { code: 'actor-subscription-withdrawal-invalid' },
+      },
+    });
+    await expect
+      .poll(() => chain.getRepoTableRows({ tableName }), { timeout: 8000 })
+      .toMatchObject({
+        result: {
+          _tag: 'Success',
+          success: {
+            rows: [{ ...serviceSubscriber, acknowledgedServiceIndex: 5 }],
+          },
+        },
+      });
+    await runInDurableObject(localChain, (_instance, { storage }) => {
+      const setAlarm = storage.setAlarm.bind(storage);
+      vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
+        setAlarm(Date.now() + 60_000),
+      );
+    });
+    try {
+      // The new feed starts at the retained position even though position 6
+      // has already been evaluated and published.
+      for (const active of [true, false, false]) {
+        const outcome = await source.executeDirectCommand({
+          command: {
+            serviceName: owner.serviceName,
+            serviceVersion: owner.serviceVersion,
+            origin: 'direct',
+            commandName: 'setCatalogMembership',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              resourceId: 'cme_east',
+              userId,
+              region: 'east',
+              active,
+            }),
+          },
+        });
+        expect(outcome.result).toMatchObject({
+          _tag: 'Success',
+          success: { _tag: 'Success' },
+        });
+        if (active) {
+          await expect
+            .poll(subscribers, { timeout: 8000 })
+            .toEqual([subscriber('east', 5)]);
+          await runDurableObjectAlarm(localChain);
+          await expect
+            .poll(subscribers, { timeout: 8000 })
+            .toEqual([subscriber('east', 6)]);
+          expect((await session.getSnapshot(snapshotRequest)).result._tag).toBe(
+            'Success',
+          );
+        }
+      }
+      await expect
+        .poll(() => appliedWithdrawals.has(7), { timeout: 8000 })
+        .toBe(true);
+      const rows = await Promise.all(
+        [7, 8].map(serviceIndex =>
+          vi.waitUntil(async () => {
+            const response = await chain.getEvaluatedCommand({ serviceIndex });
+            return Effect.runPromise(readRpcEnvelope(response));
+          }, 8000),
+        ),
+      );
+      const page = { rows: rows.filter(row => row !== null), lastIndex: 8 };
+      expect(page.rows.map(row => row.serviceIndex)).toEqual([7, 8]);
+      using receiver = await east.actorVersionRepoFanoutSubscriber(owner);
+      expect(await receiver.receive(page)).toMatchObject({
+        result: { _tag: 'Failure', failure: { code: 'actor-demand-inactive' } },
+      });
+      await expect.poll(subscribers, { timeout: 8000 }).toEqual([]);
+      expect(
+        await east.getRepoTableRows({ tableName: 'materializationHead' }),
+      ).toMatchObject({
+        result: { _tag: 'Success', success: { rows: [{ serviceIndex: 7 }] } },
+      });
+    } finally {
+      await runInDurableObject(localChain, (_instance, { storage }) => {
+        vi.mocked(storage.setAlarm).mockRestore();
+      });
+    }
+  },
+  40000,
+);
+
+testIn('shopping-owner-wide-activation-service')(
+  'rolls back a membership transition with its owner model commit',
+  async () => {
+    const source = Effect.runSync(
+      getServiceChain({ key: { systemId, serviceName: owner.serviceName } }),
+    );
+    const repo = Effect.runSync(ServiceVersionRepo.getRepo({ key: owner }));
+    await repo.awaitStartup();
+    let sawPendingTransition = false;
+    const resourceId = 'cme_rollback';
+    const prefix = 'actor-membership/';
+    await runInDurableObject(repo, (_instance, { storage }) => {
+      const exec = storage.sql.exec.bind(storage.sql);
+      vi.spyOn(storage.sql, 'exec').mockImplementation((query, ...args) => {
+        if (
+          query.startsWith('insert into "materializationHead"') &&
+          Array.from(storage.kv.list({ prefix: prefix + 'pending/' })).some(
+            ([key]) => key.includes('rollback-account'),
+          )
+        ) {
+          sawPendingTransition = true;
+          throw new Error('Fixture rejected the materialization head write');
+        }
+        return exec(query, ...args);
+      });
+    });
+
+    try {
+      const response = await source.executeDirectCommand({
+        command: {
+          serviceName: owner.serviceName,
+          serviceVersion: owner.serviceVersion,
+          origin: 'direct',
+          commandName: 'setCatalogMembership',
+          contractVersion: 1,
+          payload: JSON.stringify({
+            resourceId,
+            userId: 'rollback-account',
+            region: 'east',
+            active: true,
+          }),
+        },
+      });
+      expect(response.result._tag).toBe('Failure');
+      expect(sawPendingTransition).toBe(true);
+      expect(
+        await runInDurableObject(repo, (_instance, { storage }) => ({
+          transitions: Array.from(storage.kv.list({ prefix })).filter(([key]) =>
+            key.includes('rollback-account'),
+          ),
+          resources: storage.sql
+            .exec(
+              'select "id" from "catalogMembership" where "id" = ?',
+              resourceId,
+            )
+            .toArray(),
+        })),
+      ).toEqual({ transitions: [], resources: [] });
+    } finally {
+      await runInDurableObject(repo, (_instance, { storage }) => {
+        vi.mocked(storage.sql.exec).mockRestore();
+      });
+    }
   },
   20000,
 );

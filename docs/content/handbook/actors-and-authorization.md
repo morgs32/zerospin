@@ -22,6 +22,14 @@ Using `chatIdentity.userId` for the contract’s `senderUserId` binds that paylo
 
 Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-only Actor. For a browser Session, declare `exposedModels` on the authenticated Actor alongside `session: {}` or `session: { initialize }`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
 
+## Activate an Actor from membership
+
+Set `membership` to the name of a model owned by the Actor's Aggregate or Service release. Include the model in the Actor's `db`. Each row supplies every declared identity field from a required, same-named column. For example, Team Chatroom's Member Actor uses `membership: 'membership'` to activate each `userId` as soon as that Team grants membership, including members who have never signed in.
+
+The owner commits membership transitions with its model changes and passes them in order to the Actor's projection. Each full identity in each owner release has one evaluation feed. The Session transport can register independent connection demand on that feed. After the Actor processes the membership withdrawal and the last connection releases its demand, the Actor keeps its committed checkpoint for reactivation. A Node-less snapshot creates no ongoing demand. Access to an Actor's protected operations still requires a verified identity and the current authorization policy.
+
+For a Service Actor that declares membership and a Session, `ServiceActorChain` checks access before registering socket demand with the addressed `ServiceActorVersionRepo`. The hibernating attachments tell `ServiceActorChain` whether any authorized socket remains for that release. It retries the latest revision until the Actor Repo acknowledges it. The revision prevents delayed calls from restoring withdrawn demand. A surviving connection keeps the subscription active across membership withdrawal.
+
 ## Activate an owner-wide Actor
 
 Declare `ownerWide` with an `identityShape` from `makeIdentity` and its exact `identity`. The Aggregate or Service release can start this Actor when its VersionRepo opens, before anyone signs in. An Aggregate instance’s address is separate from the identity. Every instance gets its own Actor and checkpoint, even when the declared identity values match.

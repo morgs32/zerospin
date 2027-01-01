@@ -1,11 +1,15 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
-import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
+import type { IDb, IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { System } from '@zerospin/core/system/System';
-import { encodeError, makeZerospinError } from '@zerospin/error';
+import {
+  encodeError,
+  makeZerospinError,
+  type IAnyError,
+} from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
@@ -44,6 +48,14 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     props: {
       row: IAdmittedAggregateCommand;
       aggregateRelease: IAnyAggregateRelease;
+      captureMemberships?:
+        | ((
+            tx: Pick<IDb, 'query'>,
+            through: number,
+            operations: readonly { operationName: string }[],
+          ) => Effect.Effect<void, IAnyError>)
+        | undefined;
+
       selectionBacklogLimit?: number;
       key: {
         systemId: string;
@@ -82,11 +94,19 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     const commandContext = yield* readAggregateCommandTx(tx, row, key, mode);
     if (commandContext === undefined) return;
     if (mode === 'replay' && retainedCommand !== null) {
-      return yield* restoreEvaluatedCommandTx(tx, {
+      const restored = yield* restoreEvaluatedCommandTx(tx, {
         commandContext,
         aggregateRelease,
         retainedCommand,
       });
+      if (props.captureMemberships) {
+        yield* props.captureMemberships(
+          tx,
+          restored.aggregateIndex,
+          restored.operations,
+        );
+      }
+      return restored;
     }
 
     // 2 — Validate original evidence before an access denial can bypass evaluation.
@@ -173,6 +193,13 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     // A full selection backlog must roll back the whole transaction so
     // AggregateChain can retry this admitted command at the same position.
     yield* retainChanges;
+    if (props.captureMemberships) {
+      yield* props.captureMemberships(
+        tx,
+        command.aggregateIndex,
+        command.operations,
+      );
+    }
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );

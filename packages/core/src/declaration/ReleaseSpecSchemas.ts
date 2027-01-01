@@ -9,6 +9,7 @@ import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import { AccessDeclarationSchema } from '../actor/ActorAccessSchema.ts';
 import { isBackgroundActor } from '../actor/isSubscriptionActor.ts';
+import { matchesMembershipIdentity } from '../actor/matchesMembershipIdentity.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import type { IContinuationReference } from '../contracts/ContractOperationsSchema.ts';
 import {
@@ -55,6 +56,7 @@ export const ActorSpecSchema = Schema.Struct({
   name: Schema.String,
   subscribable: Schema.optionalKey(Schema.Literal(true)),
   version: VersionSchema,
+  membership: Schema.optionalKey(Schema.NonEmptyString),
   ownerWide: Schema.optionalKey(
     Schema.Struct({
       identityShape: encodedShapeSchema.check(Schema.isMinProperties(1)),
@@ -354,9 +356,23 @@ export function checkActorSpec(
   ) {
     return 'Invalid Actor selection';
   }
+  if (actor.membership) {
+    const version = actor.models[actor.membership];
+    const model =
+      version === undefined ? undefined : models[actor.membership]?.[version];
+    if (
+      !identity ||
+      !model ||
+      !matchesMembershipIdentity(identity, model.propertiesShape) ||
+      background
+    ) {
+      return 'Invalid Actor membership declaration';
+    }
+  }
   if (actor.ownerWide) {
     if (
       actor.authentication ||
+      actor.membership ||
       actor.session ||
       actor.authorize ||
       actor.accessSchema ||

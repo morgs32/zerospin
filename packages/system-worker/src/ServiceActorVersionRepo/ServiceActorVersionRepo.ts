@@ -17,7 +17,13 @@ import * as Exit from 'effect/Exit';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
+import {
+  setActorMembershipDemand,
+  setActorSessionDemand,
+  setActorSessionPresence,
+} from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
+import { makeActorDemand } from '../projection/makeActorDemand.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
@@ -117,6 +123,64 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     versionChain: getLocalServiceVersionChain({ key: this.key }),
   });
 
+  readonly #demand = makeActorDemand({
+    storage: this.ctx.storage,
+    recovery: this.recoveryRegistry,
+    declaresMembership: () => this.#declaredActor()?.membership !== undefined,
+    actor: this.key,
+    enrollment: this.#enrollment,
+    versionChain: getLocalServiceVersionChain({ key: this.key }),
+    materializedIndex: () => this.#materializedIndex(),
+    checkpoint: () => {
+      const head = this.db.select().from(this.schema.materializationHead).get();
+      if (!head) {
+        throw new Error('Ready Actor projection is missing its checkpoint');
+      }
+      return {
+        caughtUpThrough: head.serviceIndex,
+        dispositionChainHash: head.dispositionChainHash,
+      };
+    },
+  });
+
+  async setMembershipDemand(...input: [wanted: boolean, through: number]) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      setActorMembershipDemand({
+        input,
+        actor: () => this.#declaredActor(),
+        identity: this.key.identity,
+        activate: this.activate,
+        set: this.#demand.setMembership,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async setSessionDemand(...input: [connectionId: string, wanted: boolean]) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      setActorSessionDemand({
+        input,
+        actor: () => this.#declaredActor(),
+        identity: this.key.identity,
+        activate: this.activate,
+        set: this.#demand.setSession,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async setSessionPresence(
+    ...input: [revision: number, wanted: boolean]
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      setActorSessionPresence({
+        input,
+        actor: () => this.#declaredActor(),
+        identity: this.key.identity,
+        activate: this.activate,
+        set: this.#demand.setSessionPresence,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   async getInitializationStatus(): Promise<
     IRpcEnvelope<IActorInitializationStatus, IZerospinErrorJson>
   > {
@@ -161,13 +225,16 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     IZerospinError | IZerospinErrorJson
   > {
     return Effect.gen({ self: this }, function* () {
+      if (!this.#demand.active()) return;
       if (this.#declaredActor()?.session) {
         yield* this.#enrollment.start();
       }
       if (this.#enrollment.status().status !== 'ready') return;
       yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>
-        this.actorVersionRepoFanoutSubscriber(this.key).catchup(),
+        this.actorVersionRepoFanoutSubscriber(this.key).catchup(
+          this.#demand.withdrawalBound(),
+        ),
       ).pipe(Effect.flatMap(readRpcEnvelope));
     });
   }
@@ -188,11 +255,16 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
           this.#enrollment.requireReady().pipe(
             Effect.andThen(
               receiveProjectionPage({
-                apply: applyEvaluatedCommands({
+                apply: this.#demand.applyPage({
                   rows,
-                  db: this.db,
-                  key: this.key,
-                }).pipe(this.repoAlarms.commitWithRecovery),
+                  index: row => row.serviceIndex,
+                  apply: demandedRows =>
+                    applyEvaluatedCommands({
+                      rows: demandedRows,
+                      db: this.db,
+                      key: this.key,
+                    }).pipe(Effect.asVoid),
+                }),
                 outbox: this.#exposedCommandOutbox,
                 currentIndex: () => this.#materializedIndex(),
               }),

@@ -411,6 +411,10 @@ const fixturePlacements: Readonly<
     releases: teamHttpReleases,
     runner: 'system',
   },
+  'member-activation': {
+    releases: teamHttpReleases,
+    runner: 'system',
+  },
   'invitation-retirement': {
     releases: teamHttpReleases,
     runner: 'system',
@@ -1195,7 +1199,9 @@ async function makeFixturePlacement(
     project === 'service-replay-lifecycle' ? (olderSpec ?? spec) : spec;
   const snapshot = JSON.stringify({ spec: servingSpec, ownerReleases });
   const fileSessions =
-    project === 'team-chatroom-http' ? makeClerkTestSessions() : undefined;
+    project === 'team-chatroom-http' || project === 'member-activation'
+      ? makeClerkTestSessions()
+      : undefined;
   const teamFiles =
     fileSessions !== undefined || project === 'team-chatroom-identity';
   const timedTeam =
@@ -1322,6 +1328,17 @@ async function makeFixturePlacement(
       }),
       ...(selectionPublisher &&
         bindNamespaces(selectionPublisher.namespaces, selectionPublisher.name)),
+      ...(project === 'member-activation' &&
+        bindNamespaces(
+          {
+            TEAM_MEMBER_ACTOR_REPO:
+              workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
+          },
+          getOwnerReleaseWorkerName('test-system', {
+            aggregateName: 'team',
+            aggregateVersion: 2,
+          }),
+        )),
       ...(aggregateRestoreOwner === undefined
         ? {}
         : {

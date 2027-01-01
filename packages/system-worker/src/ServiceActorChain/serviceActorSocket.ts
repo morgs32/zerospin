@@ -11,6 +11,7 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import { makeActorSocket } from '../actorSocket/makeActorSocket.js';
 import type { ILive, ILock, ISocketOptions } from '../actorSocket/types.js';
+import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
 import { getServiceActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
 import { matchesProjection } from '../projection/actorProjection.js';
 import {
@@ -25,6 +26,7 @@ import { sessionFailureCode } from '../sessionFailure.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import type { IServiceActorKey } from './serviceActorChainName.js';
+import { serviceSessionDemand } from './serviceSessionDemand.js';
 
 type IServiceSocketOptions = ISocketOptions<
   IServiceActorVersionKey,
@@ -49,13 +51,17 @@ const requireActiveActor = Effect.fn('ServiceActorChain.requireActiveActor')(
   },
 );
 
-export function serviceActorSocket(
+export function serviceActorSocket<R>(
   key: IServiceActorKey,
   options: Pick<
     IServiceSocketOptions,
-    'db' | 'history' | 'alarms' | 'getConnection' | 'getConnections'
-  >,
+    'db' | 'history' | 'getConnection' | 'getConnections'
+  > & {
+    storage: Pick<DurableObjectStorage, 'kv' | 'transactionSync'>;
+    alarms: IRepoAlarms<R>;
+  },
 ) {
+  const demand = serviceSessionDemand(options);
   return makeActorSocket<
     IServiceActorVersionKey,
     IServiceExposedPublication,
@@ -109,6 +115,18 @@ export function serviceActorSocket(
       requireActiveActor(sourceKey).pipe(
         Effect.andThen(() => requireServiceAccess({ ...sourceKey, claims })),
       ),
+    beforeStatus: (sourceKey, state, socket) =>
+      Effect.gen(function* () {
+        const service =
+          readExecutingSystemSpec().services[sourceKey.serviceName];
+        const actor =
+          service?.actorVersions[sourceKey.actorName]?.[sourceKey.actorVersion];
+        if (!actor?.membership) return;
+        yield* requireActiveActor(sourceKey);
+        yield* requireServiceAccess({ ...sourceKey, claims: state.claims });
+        yield* demand.connect(socket, state, sourceKey);
+      }),
+    onClose: demand.wake,
     status: Effect.fn('ServiceActorChain.status')(function* (
       sourceKey: IServiceActorVersionKey,
     ) {

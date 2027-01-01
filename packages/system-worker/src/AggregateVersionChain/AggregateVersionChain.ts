@@ -8,7 +8,7 @@ import {
 } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { desc, eq, lte } from 'drizzle-orm';
+import { and, desc, eq, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
@@ -42,8 +42,12 @@ import {
   decodeSubscriberIdentity,
   encodeSubscriberIdentity,
 } from '../projection/actorProjection.js';
+import { withdrawActorSubscription } from '../projection/withdrawActorSubscription.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
-import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
+import type {
+  ActorSubscriptionIdentity,
+  ImportedActorEnrollment,
+} from '../resourceBranch/ImportedActorEnrollment.js';
 import type { IResourceBranchCheckpoint } from '../resourceBranch/resourceBranch.js';
 import {
   makeWorkerRpcEnvelope,
@@ -111,7 +115,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         return yield* makeZerospinError('aggregate-version-unsupported');
       }
       const actor = aggregateRelease.actors[actorName];
-      if (!actor?.session && !actor?.ownerWide) {
+      if (!actor?.session && !actor?.ownerWide && !actor?.membership) {
         return yield* makeZerospinError({
           code: 'actor-version-unsupported',
           message: `Unsupported actor ${actorName} in ${this.key.aggregateName}@${this.key.aggregateVersion}`,
@@ -204,6 +208,20 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  async withdrawActorSubscription(
+    input: typeof ActorSubscriptionIdentity.Type,
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      withdrawActorSubscription({
+        input,
+        resolveActor: name => this.#resolveFanoutActor(name),
+        activate: this.activate,
+        db: () => this.db,
+        table: () => this.schema.actorVersionRepoFanoutSubscribers,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

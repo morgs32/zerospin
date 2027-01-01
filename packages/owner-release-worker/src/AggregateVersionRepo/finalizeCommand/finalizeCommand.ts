@@ -56,6 +56,9 @@ export const finalizeCommand = Effect.fn(
   command: IAdmittedAggregateCommand;
   execution: Semaphore.Semaphore;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
+  captureMemberships?: Parameters<
+    typeof materializeCommandTx
+  >[1]['captureMemberships'];
   replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;
 }) {
   const { db, key, command, execution, commitWithRecovery, replayThrough } =
@@ -183,6 +186,7 @@ export const finalizeCommand = Effect.fn(
       return yield* materializeCommandTx(db, {
         originalActorClaims,
         row,
+        captureMemberships: props.captureMemberships,
         commitWithRecovery,
         aggregateRelease,
         key,

@@ -39,7 +39,12 @@ import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORe
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
+import {
+  setActorMembershipDemand,
+  setActorSessionDemand,
+} from '../projection/actorDemandRpc.js';
 import { validateActorIdentity } from '../projection/actorProjection.js';
+import { makeActorDemand } from '../projection/makeActorDemand.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
@@ -141,6 +146,50 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     versionChain: getLocalAggregateVersionChain({ key: this.key }),
   });
 
+  readonly #demand = makeActorDemand({
+    storage: this.ctx.storage,
+    recovery: this.recoveryRegistry,
+    declaresMembership: () => this.#declaredActor()?.membership !== undefined,
+    actor: this.key,
+    enrollment: this.#enrollment,
+    versionChain: getLocalAggregateVersionChain({ key: this.key }),
+    materializedIndex: () => this.#materializedIndex(),
+    checkpoint: () => {
+      const head = this.db.select().from(this.schema.materializationHead).get();
+      if (!head) {
+        throw new Error('Ready Actor projection is missing its checkpoint');
+      }
+      return {
+        caughtUpThrough: head.aggregateIndex,
+        dispositionChainHash: head.dispositionChainHash,
+      };
+    },
+  });
+
+  async setMembershipDemand(...input: [wanted: boolean, through: number]) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      setActorMembershipDemand({
+        input,
+        actor: () => this.#declaredActor(),
+        identity: this.key.identity,
+        activate: this.activate,
+        set: this.#demand.setMembership,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async setSessionDemand(...input: [connectionId: string, wanted: boolean]) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      setActorSessionDemand({
+        input,
+        actor: () => this.#declaredActor(),
+        identity: this.key.identity,
+        activate: this.activate,
+        set: this.#demand.setSession,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   async getInitializationStatus(): Promise<
     IRpcEnvelope<IActorInitializationStatus, IZerospinErrorJson>
   > {
@@ -186,13 +235,16 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     IZerospinError | IZerospinErrorJson
   > {
     return Effect.gen({ self: this }, function* () {
+      if (!this.#demand.active()) return;
       if (this.#declaredActor()?.session) {
         yield* this.#enrollment.start();
       }
       if (this.#enrollment.status().status !== 'ready') return;
       yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>
-        this.actorVersionRepoFanoutSubscriber(this.key).catchup(),
+        this.actorVersionRepoFanoutSubscriber(this.key).catchup(
+          this.#demand.withdrawalBound(),
+        ),
       ).pipe(Effect.flatMap(readRpcEnvelope));
     });
   }
@@ -213,11 +265,16 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
           this.#enrollment.requireReady().pipe(
             Effect.andThen(
               receiveProjectionPage({
-                apply: applyEvaluatedCommands({
+                apply: this.#demand.applyPage({
                   rows,
-                  db: this.db,
-                  key: this.key,
-                }).pipe(this.repoAlarms.commitWithRecovery, Effect.asVoid),
+                  index: row => row.aggregateIndex,
+                  apply: demandedRows =>
+                    applyEvaluatedCommands({
+                      rows: demandedRows,
+                      db: this.db,
+                      key: this.key,
+                    }).pipe(Effect.asVoid),
+                }),
                 outbox: this.#exposedCommandOutbox,
                 currentIndex: () => this.#materializedIndex(),
               }),
