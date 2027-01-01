@@ -33,7 +33,10 @@ import {
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
-import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
+import {
+  checkExecutableReleaseDependencies,
+  ExecutableReleaseDependencyError,
+} from '../retireRelease/readExecutableReleaseDependencies.js';
 import { recordSelectionReadiness } from '../selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -205,15 +208,10 @@ function checkHostedCandidate(
     }).pipe(Effect.result),
   );
   if (Result.isFailure(compatibility)) {
-    const { code, extra, message } = compatibility.failure;
     return {
-      reason: message,
-      subscriptionCycle:
-        code === 'system-spec-invalid' &&
-        typeof extra === 'object' &&
-        extra !== null &&
-        'cycle' in extra &&
-        Array.isArray(extra.cycle),
+      reason: compatibility.failure.message,
+      dependencyRefusal:
+        compatibility.failure instanceof ExecutableReleaseDependencyError,
     };
   }
   // A missing KV manifest must never make an accepted Agent look uninstalled.
@@ -360,9 +358,9 @@ export async function hostedDeployment(props: {
     if (!resuming) {
       const refusal = checkHostedCandidate(db, kv, command);
       if (refusal) {
-        // A fresh cyclic proposal has no pending attempt to settle. Once begin
+        // A fresh dependency refusal has no pending attempt to settle. Once begin
         // has written a pending attempt, keep the ordered receipt on refusal.
-        if (!pending && refusal.subscriptionCycle) {
+        if (!pending && refusal.dependencyRefusal) {
           return { status: 'incompatible', reason: refusal.reason } as const;
         }
         return fail(refusal.reason);
@@ -408,7 +406,9 @@ export async function hostedDeployment(props: {
         }
         // Pending attempts and retirement markers can change while recovery is armed.
         const { retained } = Effect.runSync(readAcceptedSystemSpecs(tx));
-        Effect.runSync(checkExecutableReleaseDependencies(spec, retained, kv));
+        Effect.runSync(
+          checkExecutableReleaseDependencies({ spec, retained, kv }),
+        );
         const attempt = { attemptId, acceptanceOrder, catalogOrder };
         if (prepared) commitHostedCatalog(tx, kv, prepared, attempt);
         requestAgentImportAttempt(kv, spec, attempt);
