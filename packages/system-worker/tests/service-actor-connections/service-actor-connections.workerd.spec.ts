@@ -715,9 +715,8 @@ it.each([1, 2] as const)(
       }),
     );
     const connectionLocks = async () => {
-      const { result } = await owningChain.getRepoTableRows({
-        tableName: 'connectionLocks',
-      });
+      const { result }: IRpcEnvelope<IRepoTableData> =
+        await owningChain.getRepoTableRows({ tableName: 'connectionLocks' });
       if (result._tag !== 'Success') expect.fail(result.failure.code);
       return decodeLocks(result.success).rows;
     };
