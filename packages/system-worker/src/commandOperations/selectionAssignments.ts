@@ -70,6 +70,10 @@ export const validateAdmittedSelectionPrefix = Effect.fn(
   return admitted[admitted.length - 1]!;
 });
 
+const streamAddressColumns = selectionBindingColumns.filter(
+  column => column !== 'aggregateVersion' && column !== 'serviceVersion',
+);
+
 // Commands own their inputs. This index survives compaction so a retry can
 // find the original assignment and readiness can check every covered command.
 export const selectionAssignmentDbConfig = makeDbConfig({
@@ -90,7 +94,11 @@ export const selectionAssignmentDbConfig = makeDbConfig({
       indexes: [
         {
           name: 'selection_assignment_order',
-          columns: [...selectionBindingColumns, 'destinationIndex'],
+          columns: [...streamAddressColumns, 'destinationIndex'],
+        },
+        {
+          name: 'selection_assignment_source',
+          columns: [...streamAddressColumns, 'inputTag', 'sourceIndex'],
         },
       ],
     }),
@@ -164,96 +172,103 @@ export function recordSelectionAssignment(props: {
     .run();
 }
 
-/*
- * 1. Find the original assignment before checking the active interval.
- * 2. Use the current interval and latest source position to admit a new update.
- */
-export const readSelectionPosition = Effect.fn('readSelectionPosition')(
-  function* (props: {
-    tx: ITx;
-    binding: ISelectionBinding;
-    input: ISelectionInput;
-    streamWhere: ISelectionStreamWhere;
-  }) {
-    const { tx, binding, input, streamWhere } = props;
-    const where = streamWhere(table, binding);
-    const predecessor = commandPredecessor(input);
+type ISelectionAdmission = {
+  db: IDb;
+  binding: ISelectionBinding;
+  input: ISelectionInput;
+  streamWhere: ISelectionStreamWhere;
+};
 
-    // 1 — A delayed request can still recover its original assignment, but
-    // the same position can represent a start, an end and a distinct start.
-    // Deltas advance strictly and the next interval starts at or after the
-    // stop, so each delta's source position is unique within this stream.
-    const prior = tx
-      .select()
-      .from(table)
-      .where(
-        and(
-          where,
-          eq(inputTag, input._tag),
-          input._tag === 'Delta'
-            ? eq(sourceIndex, input.sourceIndex)
-            : predecessor === null
-              ? isNull(predecessorCommandId)
-              : eq(predecessorCommandId, predecessor),
-        ),
-      )
-      .get();
-    if (prior) {
-      if (
-        prior.aggregateVersion !== binding.aggregateVersion ||
-        prior.serviceVersion !== binding.serviceVersion
-      ) {
-        return yield* makeZerospinError('selection-binding-mismatch');
-      }
-      return {
-        id: prior.id,
-        sourceIndex: prior.sourceIndex,
-        destinationIndex: prior.destinationIndex,
-      };
-    }
+function hasExactBinding(
+  row: { aggregateVersion: number; serviceVersion: number },
+  binding: ISelectionBinding,
+) {
+  // The stream predicate already matched the addresses and Actor.
+  return (
+    row.aggregateVersion === binding.aggregateVersion &&
+    row.serviceVersion === binding.serviceVersion
+  );
+}
 
-    // 2 — Only the latest end permits a fresh start. An end or delta needs
-    // the binding fixed by the active start. Both the command and this
-    // evidence commit in the same synchronous Chain transaction.
-    const transition = latestTransition(tx, where);
-    if (input._tag === 'Initial') {
-      if (
-        transition === undefined
-          ? predecessor === null
-          : transition.inputTag === 'End' &&
-            transition.id === predecessor &&
-            input.sourceIndex >= transition.sourceIndex
-      )
-        return undefined;
-      return yield* makeZerospinError('selection-predecessor-mismatch');
-    }
-    if (transition?.inputTag !== 'Initial') {
-      return yield* makeZerospinError('selection-predecessor-mismatch');
-    }
-    if (
-      transition.aggregateVersion !== binding.aggregateVersion ||
-      transition.serviceVersion !== binding.serviceVersion
-    ) {
-      return yield* makeZerospinError('selection-binding-mismatch');
-    }
-    const previous = tx
-      .select(positionColumns)
-      .from(table)
-      .where(where)
-      .orderBy(desc(destinationIndex))
-      .limit(1)
-      .get();
-    if (
-      previous !== undefined &&
-      (input._tag === 'End'
-        ? transition.id === predecessor &&
-          input.sourceIndex >= previous.sourceIndex
-        : input.previousSourceIndex === previous.sourceIndex)
+// Search historical assignments before the current interval. Deltas advance
+// strictly, and a successor starts at or after the materialization stop, so a
+// delta never shares its source position with a delta from another interval.
+export const findSelectionRetry = Effect.fn('findSelectionRetry')(function* (
+  props: ISelectionAdmission,
+) {
+  const { db, binding, input, streamWhere } = props;
+  const predecessor = commandPredecessor(input);
+  const coordinate =
+    input._tag === 'Delta'
+      ? eq(sourceIndex, input.sourceIndex)
+      : predecessor === null
+        ? isNull(predecessorCommandId)
+        : eq(predecessorCommandId, predecessor);
+  const prior = db
+    .select()
+    .from(table)
+    .where(
+      and(streamWhere(table, binding), eq(inputTag, input._tag), coordinate),
     )
-      return undefined;
-    return yield* makeZerospinError('selection-predecessor-mismatch');
-  },
-);
+    .get();
+  if (!prior) return undefined;
+  if (!hasExactBinding(prior, binding)) {
+    return yield* makeZerospinError('selection-binding-mismatch');
+  }
+  return {
+    id: prior.id,
+    sourceIndex: prior.sourceIndex,
+    destinationIndex: prior.destinationIndex,
+  };
+});
+
+// The latest end permits a successor start. A delta or end needs the
+// binding fixed by the active start. The admitting Chain checks this inside
+// the transaction that commits the new command and its assignment together.
+export const validateSelectionPredecessor = Effect.fn(
+  'validateSelectionPredecessor',
+)(function* (props: ISelectionAdmission) {
+  const { db, binding, input, streamWhere } = props;
+  const where = streamWhere(table, binding);
+  const current = db
+    .select()
+    .from(table)
+    .where(where)
+    .orderBy(desc(destinationIndex))
+    .limit(1)
+    .get();
+  const mismatch = () => makeZerospinError('selection-predecessor-mismatch');
+  if (input._tag === 'Initial') {
+    const previousEnd = input.previousEndCommandId;
+    if (!current && previousEnd === null) return;
+    if (
+      current?.inputTag === 'End' &&
+      current.id === previousEnd &&
+      input.sourceIndex >= current.sourceIndex
+    ) {
+      return;
+    }
+    return yield* mismatch();
+  }
+  if (!current || current.inputTag === 'End') return yield* mismatch();
+  if (!hasExactBinding(current, binding)) {
+    return yield* makeZerospinError('selection-binding-mismatch');
+  }
+  if (input._tag === 'Delta') {
+    if (input.previousSourceIndex !== current.sourceIndex) {
+      return yield* mismatch();
+    }
+    return;
+  }
+  const start =
+    current.inputTag === 'Initial' ? current : latestTransition(db, where);
+  if (
+    start?.id !== input.startCommandId ||
+    input.sourceIndex < current.sourceIndex
+  ) {
+    return yield* mismatch();
+  }
+});
 
 const batchRefusals = new Set([
   'selection-binding-mismatch',

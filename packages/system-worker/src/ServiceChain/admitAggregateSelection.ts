@@ -1,5 +1,6 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import {
   getAggregateSelectionBindings,
@@ -11,8 +12,9 @@ import * as Effect from 'effect/Effect';
 
 import {
   admitSelectionPrefix,
-  readSelectionPosition,
+  findSelectionRetry,
   recordSelectionAssignment,
+  validateSelectionPredecessor,
 } from '../commandOperations/selectionAssignments.js';
 import {
   checkSelectionRetry,
@@ -26,7 +28,7 @@ import { aggregateSelectionWhere } from '../makeSelectionFanoutQueue/selectionBi
 
 import { appendServiceCommand } from './appendServiceCommand.js';
 import { readServiceCommand } from './readServiceCommand.js';
-import { serviceChainDbConfig } from './serviceChainDbConfig.js';
+import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
 import type { serviceChainName } from './serviceChainName.js';
 
 type IAdmission = {
@@ -87,17 +89,21 @@ export const requireAggregateSelection = Effect.fn(
  */
 const admitAggregateSelectionTx = makeTx(
   'ServiceChain.admitAggregateSelectionTx',
-)(function* (tx: ITx<typeof serviceChainDbConfig>, props: IAdmission) {
-  const { delivery } = props;
-  const { input } = delivery;
-  const binding = yield* requireAggregateSelection(props);
-  const prior = yield* readSelectionPosition({
-    tx,
+)(function* (
+  tx: ITx<typeof serviceChainDbConfig>,
+  props: { input: ISelectionInput; binding: ISelectionBinding },
+) {
+  const { input, binding } = props;
+  const admission = {
+    db: tx,
     binding,
     input,
     streamWhere: aggregateSelectionWhere,
-  });
+  };
+  // Awaiting the recovery permit can let another delivery commit first.
+  const prior = yield* findSelectionRetry(admission);
   if (prior) return { assignment: { binding, ...prior }, retry: true };
+  yield* validateSelectionPredecessor(admission);
 
   const admitted = yield* appendServiceCommand(
     tx,
@@ -121,12 +127,23 @@ export const admitAggregateSelection = Effect.fn(
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
-  const { db, commitWithRecovery, delivery, key, registered } = props;
-  const { assignment, retry } = yield* admitAggregateSelectionTx(db, {
-    delivery,
-    key,
-    registered,
-  }).pipe(commitWithRecovery);
+  const { db, commitWithRecovery, delivery, key } = props;
+  const { input } = delivery;
+  const binding = yield* requireAggregateSelection(props);
+  // An exact duplicate only needs retained evidence. Avoid arming a new
+  // Chain recovery pass when there is no new command to commit.
+  const prior = yield* findSelectionRetry({
+    db,
+    binding,
+    input,
+    streamWhere: aggregateSelectionWhere,
+  });
+  const { assignment, retry } = prior
+    ? { assignment: { binding, ...prior }, retry: true }
+    : yield* admitAggregateSelectionTx(db, {
+        input,
+        binding,
+      }).pipe(commitWithRecovery);
   if (retry) {
     const retained = yield* readServiceCommand({
       db,

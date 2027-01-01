@@ -348,7 +348,8 @@ it('recovers a lost admission reply and routes equal invitation IDs by Team', as
     _tag: 'Failure',
     failure: { code: 'selection-binding-mismatch' },
   });
-  const input = first.inputs[0]!;
+  const input = first.inputs[0];
+  if (input?._tag !== 'Initial') expect.fail('Missing initial selection');
   const [invitation] = input.changes.upserted;
   if (!invitation) expect.fail('Missing source invitation');
   for (const { name, patch } of [
