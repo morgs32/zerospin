@@ -245,8 +245,8 @@ the selected models and grants. It cannot prove continuing membership.
 An idle socket receives no immediate notification when another Aggregate
 changes membership. If a phone observes denial, a laptop that stayed
 offline through removal and restoration can still resume from its own
-checkpoint, including selected history from the interval. Each queued
-command must pass current access checks.
+checkpoint. For Actors without an activity hook, this can include selected
+history from the interval. Each queued command must pass current access checks.
 
 ### Activity at each evaluated position
 
@@ -265,8 +265,13 @@ and choose which of their operations the hook can use. Use ordinary selections
 to expose chosen rows. The author decides which evaluations to keep and when to
 delete them. Owner authorization and guards read only owner models.
 
-An explicit denial skips the hook and keeps the Actor's existing rows. Failed
-required reads abort the projection transaction even if authored code catches
+An explicit denial skips the hook and keeps the Actor's existing rows. The
+projection records the denial with the checkpoint and clears the selected view.
+While access is denied, new positions carry no selected rows. Regrant publishes
+the full current selection, including retained activity the author still exposes.
+The [public position fields](/handbook/selected-views) remain available on resume.
+
+Failed required reads abort the projection transaction even if authored code catches
 the failure. Actor rows, selected changes and the checkpoint commit together.
 A fresh Actor with a hook replays the retained VersionChain from genesis,
 including an inherited branch prefix. A Session Snapshot can catch up through a

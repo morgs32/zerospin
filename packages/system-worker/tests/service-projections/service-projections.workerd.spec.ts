@@ -296,7 +296,9 @@ test(`Actor projection commits resources, checkpoint and pending selected public
     serviceIndex: 1,
     dispositionChainHash: command.dispositionChainHash,
   };
-  expect(pending.head).toEqual([{ singletonId: 1, ...checkpoint }]);
+  expect(pending.head).toEqual([
+    { singletonId: 1, ...checkpoint, selectionDenied: false },
+  ]);
   expect(pending.outbox).toMatchObject([{ id: command.id, ...checkpoint }]);
   const published = async () =>
     (
@@ -519,6 +521,7 @@ it('reports a SQLite constraint conflict during final install and preserves the 
   const { projection: actor } = actorProjection();
   const existing = {
     singletonId: 1,
+    selectionDenied: true,
     serviceIndex: 3,
     dispositionChainHash: 'b'.repeat(64),
   };
