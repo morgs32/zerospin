@@ -36,6 +36,7 @@ it.effect(
       const contract = changeServiceReservationV1;
       const delivered: { sourceIndex: number; payload: string }[] = [];
       let now = 100;
+      let successorCaughtUp = false;
       using _clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
 
       const actor = (serviceVersion: number) =>
@@ -66,6 +67,9 @@ it.effect(
               serviceVersion,
             },
             wake: makeWakeRegistry(timers),
+            caughtUp: Effect.sync(
+              () => serviceVersion === 1 || successorCaughtUp,
+            ),
             admit: offer =>
               Effect.gen(function* () {
                 delivered.push({
@@ -136,6 +140,14 @@ it.effect(
       yield* successor.wake;
       expect(successor.alarm()).toBe(200);
       expect(Exit.isFailure(yield* Effect.exit(successor.fire()))).toBe(true);
+      expect(delivered).toEqual([]);
+      expect(successor.pending()).toMatchObject([
+        { sourceIndex: 1, offered: false },
+      ]);
+
+      successorCaughtUp = true;
+      now = 1_200;
+      expect(Exit.isFailure(yield* Effect.exit(successor.fire()))).toBe(true);
       expect(delivered).toEqual([
         { sourceIndex: 1, payload: expect.any(String) },
       ]);
@@ -143,18 +155,17 @@ it.effect(
         expiresAt: 42,
       });
 
-      now = 300;
       yield* predecessor.fire();
       expect(predecessor.alarm()).toBeNull();
-      yield* successor.replay(2, 2_000, 43);
-      now = 1_200;
+      yield* successor.replay(2, 3_000, 43);
+      now = 2_200;
       yield* successor.fire();
       expect(delivered).toEqual([delivered[0], delivered[0]]);
 
       successor.evaluate(1);
       expect(successor.pending()).toMatchObject([
-        { sourceIndex: 2, dueAt: 2_000, offered: false },
+        { sourceIndex: 2, dueAt: 3_000, offered: false },
       ]);
-      expect(successor.alarm()).toBe(2_000);
+      expect(successor.alarm()).toBe(3_000);
     }),
 );

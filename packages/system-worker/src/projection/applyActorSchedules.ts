@@ -93,6 +93,7 @@ export function retireEvaluatedActorSchedule(props: {
 export const freezeDueSchedule = makeTx('ActorSchedule.freezeDue')(function* (
   tx: ITx,
   now: number,
+  retryOnly = false,
 ) {
   const ready = tx
     .select()
@@ -107,6 +108,7 @@ export const freezeDueSchedule = makeTx('ActorSchedule.freezeDue')(function* (
     )
     .get();
   if (!ready || ready.offered) return ready;
+  if (retryOnly) return undefined;
   const frozen = {
     ...ready,
     id: JSON.stringify([ready.key, ready.sourceIndex]),

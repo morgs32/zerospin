@@ -99,8 +99,9 @@ const initializeAggregateReleases = Effect.fn(
   hosted: IOwnerInitialization['hosted'];
   kv: SyncKvStorage;
   pending: IOwnerInitialization;
+  scheduledOnly: boolean;
 }) {
-  const { db, systemId, system, hosted, kv, pending } = props;
+  const { db, systemId, system, hosted, kv, pending, scheduledOnly } = props;
   const initializationId = ownerInitializationId(pending);
   const checkpointPrefix = ownerStartupCheckpointPrefix(pending);
 
@@ -109,22 +110,25 @@ const initializeAggregateReleases = Effect.fn(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
       Effect.gen(function* () {
         // Hosted readiness covers every release. A local or self-hosted deployment
-        // opens only releases participating in subscriptions.
+        // opens releases participating in subscriptions or Actor dispatch.
         const isAggregateEligible = (aggregateVersion: number) =>
           !isReleaseClosed(kv, { aggregateName, aggregateVersion });
         const isServiceEligible = (
           serviceName: string,
           serviceVersion: number,
         ) => !isReleaseClosed(kv, { serviceName, serviceVersion });
+        const dispatchers = Object.values(aggregate.scheduleDispatchers ?? {});
         const releases = Object.values(aggregate.releases).filter(
-          release =>
-            isAggregateEligible(release.version) &&
-            (hosted !== undefined ||
-              Object.keys(release.subscriptions ?? {}).length > 0 ||
-              getAggregateSelectionConsumers(system, {
-                aggregateName,
-                aggregateVersion: release.version,
-              }).length > 0),
+          ({ version, subscriptions }) =>
+            isAggregateEligible(version) &&
+            (dispatchers.includes(version) ||
+              (!scheduledOnly &&
+                (hosted !== undefined ||
+                  Object.keys(subscriptions ?? {}).length > 0 ||
+                  getAggregateSelectionConsumers(system, {
+                    aggregateName,
+                    aggregateVersion: version,
+                  }).length > 0))),
         );
         if (releases.length === 0) return;
         const ids = yield* getAggregateIds({ db, aggregateName });
@@ -245,25 +249,41 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     pending: IOwnerInitialization,
     kv: SyncKvStorage,
     db: IDb<typeof systemRepoDbConfig>,
+    scheduledOnly: boolean,
   ) {
     const { hosted } = pending;
     const prefix = ownerStartupCheckpointPrefix(pending);
     // 1 — Use the deployment's recorded work when present. An omitted Service can
     // still require an empty membership update.
-    const services =
-      hosted?.owners?.services ??
-      Object.values(
-        mapValues(system.services, (service, serviceName) => ({
-          serviceName,
-          startupVersions: Object.values(service.releases).map(
-            release => release.version,
-          ),
-        })),
-      );
+    const services = scheduledOnly
+      ? []
+      : (hosted?.owners?.services ??
+        Object.values(
+          mapValues(system.services, (service, serviceName) => ({
+            serviceName,
+            startupVersions: Object.values(service.releases).map(
+              release => release.version,
+            ),
+          })),
+        ));
+
+    const serviceStartups = new Map(
+      services.map(service => [
+        service.serviceName,
+        new Set(service.startupVersions),
+      ]),
+    );
+    mapValues(system.services, (service, serviceName) => {
+      for (const version of Object.values(service.scheduleDispatchers ?? {})) {
+        const versions = serviceStartups.get(serviceName) ?? new Set<number>();
+        versions.add(version);
+        serviceStartups.set(serviceName, versions);
+      }
+    });
 
     // 2 — A self-hosted Chain reads its static declaration at startup. Hosted
     // replies must match the catalog commit and the deploying attempt.
-    for (const { serviceName } of services) {
+    for (const serviceName of serviceStartups.keys()) {
       const chain = yield* getServiceChain({ key: { systemId, serviceName } });
       yield* requireOwnerAttempt(kv, pending);
       if (!hosted) {
@@ -299,7 +319,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
 
     // 3 — Each startup captures its own finalized prefix. Later replay cannot
     // extend this wait.
-    for (const { serviceName, startupVersions } of services) {
+    for (const [serviceName, startupVersions] of serviceStartups) {
       for (const serviceVersion of startupVersions) {
         if (isReleaseClosed(kv, { serviceName, serviceVersion })) continue;
         const checkpoint =
@@ -443,20 +463,35 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
           const startOwners = hosted
             ? hosted.owners !== null
             : !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
-          if (startOwners) {
-            yield* initializeServices(systemId, system, pending, kv, db);
+          const schedules = [
+            ...Object.values(system.aggregates),
+            ...Object.values(system.services),
+          ].some(
+            owner => Object.keys(owner.scheduleDispatchers ?? {}).length > 0,
+          );
+          if (startOwners || schedules) {
+            yield* initializeServices(
+              systemId,
+              system,
+              pending,
+              kv,
+              db,
+              !startOwners,
+            );
           }
           yield* requireOwnerAttempt(kv, pending);
-          const initialized = startOwners
-            ? yield* initializeAggregateReleases({
-                db,
-                systemId,
-                system,
-                hosted,
-                kv,
-                pending,
-              })
-            : undefined;
+          const initialized =
+            startOwners || schedules
+              ? yield* initializeAggregateReleases({
+                  db,
+                  systemId,
+                  system,
+                  hosted,
+                  kv,
+                  pending,
+                  scheduledOnly: !startOwners,
+                })
+              : undefined;
           if (initialized) {
             return yield* completeOwnerStartup(db, {
               kv,

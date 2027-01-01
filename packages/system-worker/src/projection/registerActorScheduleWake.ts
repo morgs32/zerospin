@@ -1,7 +1,7 @@
 import type { ActorScheduleSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { isZerospinError } from '@zerospin/error';
-import { and, asc, eq, lte } from 'drizzle-orm';
+import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import { and, asc, desc, eq, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { getCurrentAcceptedSystemSpec } from '../getSystemSpec/getSystemSpec.js';
@@ -35,6 +35,7 @@ export function registerActorScheduleWake<R>(props: {
   db: () => IDb;
   key: IActorScheduleKey & IOwnerRelease;
   wake: IWakeRegistry<R>;
+  caughtUp: Effect.Effect<boolean, unknown, R>;
   admit: (offer: IScheduledOffer) => Effect.Effect<unknown, unknown, R>;
 }) {
   const { key, wake } = props;
@@ -57,13 +58,18 @@ export function registerActorScheduleWake<R>(props: {
       if (dormant) return;
       const db = props.db();
       const due = db
-        .select({ id: actorSchedules.id })
+        .select({ offered: actorSchedules.offered })
         .from(actorSchedules)
         .where(
           and(
             eq(actorSchedules.admitted, false),
             lte(actorSchedules.dueAt, now),
           ),
+        )
+        .orderBy(
+          desc(actorSchedules.offered),
+          asc(actorSchedules.dueAt),
+          asc(actorSchedules.id),
         )
         .get();
       if (!due) return;
@@ -81,7 +87,10 @@ export function registerActorScheduleWake<R>(props: {
         if (generation === wakeGeneration) dormant = true;
         return;
       }
-      const row = yield* freezeDueSchedule(db, now).pipe(
+      if (!due.offered && !(yield* props.caughtUp)) {
+        return yield* makeZerospinError('actor-schedule-replay-pending');
+      }
+      const row = yield* freezeDueSchedule(db, now, due.offered).pipe(
         wake.commitWithRecovery,
       );
       if (!row) return;

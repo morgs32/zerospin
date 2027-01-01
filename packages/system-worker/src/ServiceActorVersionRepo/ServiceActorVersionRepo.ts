@@ -135,6 +135,18 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     db: () => this.db,
     key: this.key,
     wake: makeWakeRegistry(this.repoAlarms),
+    caughtUp: Effect.gen({ self: this }, function* () {
+      const { systemId, serviceName } = this.key;
+      const chain = yield* getServiceChain({ key: { systemId, serviceName } });
+      const { lastIndex } = yield* Effect.promise(() =>
+        chain.readReplayPage({ afterIndex: 0, maxIndex: 0 }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      const through = this.#materializedIndex();
+      return (
+        through >=
+        Math.min(lastIndex, this.#demand.withdrawalBound() ?? lastIndex)
+      );
+    }),
     admit: offer =>
       Effect.gen({ self: this }, function* () {
         const { systemId, serviceName, serviceVersion } = this.key;
