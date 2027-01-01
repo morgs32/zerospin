@@ -476,6 +476,35 @@ const fixturePlacements: Readonly<
     ],
     runner: 'system',
   },
+  'selection-hosted-service': {
+    releases: [
+      {
+        ...aggregateRelease(
+          'team',
+          2,
+          '../selection-independent/teamV2.ts',
+          'teamV2',
+        ),
+        retained: true,
+      },
+      {
+        ...serviceRelease(
+          'users',
+          1,
+          '../selection-independent/usersV1.ts',
+          'usersV1',
+        ),
+        retained: true,
+      },
+      serviceRelease(
+        'users',
+        2,
+        '../selection-independent/usersV2.ts',
+        'usersV2',
+      ),
+    ],
+    runner: 'system',
+  },
   'selection-initialization': {
     releases: independentSelectionReleases,
     runner: 'system',
@@ -1164,15 +1193,28 @@ async function makeFixturePlacement(
   if (externalDelivery && (!externalDeliveryOlder || !externalDeliveryNewer)) {
     throw new Error('Expected two Service releases for external delivery.');
   }
+  const hostedServiceSelection = project === 'selection-hosted-service';
   const hostedSelectionConsumer =
-    project === 'selection-hosted-aggregate'
-      ? owners.find(
-          ({ release }) =>
-            'aggregateName' in release &&
-            release.aggregateName === 'organization' &&
-            release.aggregateVersion === 2,
+    project === 'selection-hosted-aggregate' || hostedServiceSelection
+      ? owners.find(({ release }) =>
+          hostedServiceSelection
+            ? 'serviceName' in release &&
+              release.serviceName === 'users' &&
+              release.serviceVersion === 2
+            : 'aggregateName' in release &&
+              release.aggregateName === 'organization' &&
+              release.aggregateVersion === 2,
         )
       : undefined;
+  const hostedSelectionNamespace = hostedServiceSelection
+    ? 'SERVICE_VERSION_REPO'
+    : 'AGGREGATE_VERSION_REPO';
+  const hostedSelectionBinding = hostedServiceSelection
+    ? 'HOSTED_SELECTION_SERVICE_CONSUMER'
+    : 'HOSTED_SELECTION_CONSUMER';
+  const hostedSelectionClass = hostedServiceSelection
+    ? 'HostedSelectionServiceRepo'
+    : 'HostedSelectionAggregateRepo';
   const rootOptions = {
     ...common,
     bindings: {
@@ -1197,9 +1239,9 @@ async function makeFixturePlacement(
     durableObjects: {
       ...rootNamespaces,
       ...(hostedSelectionConsumer && {
-        HOSTED_SELECTION_CONSUMER: {
-          ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
-          className: 'HostedSelectionAggregateRepo',
+        [hostedSelectionBinding]: {
+          ...workerOptions.durableObjects[hostedSelectionNamespace],
+          className: hostedSelectionClass,
           scriptName: hostedSelectionConsumer.name,
         },
       }),
@@ -1460,12 +1502,12 @@ async function makeFixturePlacement(
         const options = ownerOptions(owner);
         if (owner === hostedSelectionConsumer) {
           Object.assign(options.durableObjects, {
-            AGGREGATE_VERSION_REPO: {
-              ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
-              className: 'HostedSelectionAggregateRepo',
+            [hostedSelectionNamespace]: {
+              ...workerOptions.durableObjects[hostedSelectionNamespace],
+              className: hostedSelectionClass,
             },
           });
-          contents += `\nexport { HostedSelectionAggregateRepo } from ${JSON.stringify(resolve(dirname(configPath), 'hostedSelectionTestRepo.ts'))};`;
+          contents += `\nexport { ${hostedSelectionClass} } from ${JSON.stringify(resolve(dirname(configPath), '../selection-hosted/hostedSelectionTestRepo.ts'))};`;
         }
         if (owner.name === aggregateRestoreOwner) {
           Object.assign(options.durableObjects, {
