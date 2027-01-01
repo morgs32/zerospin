@@ -82,7 +82,7 @@ For an Aggregate Actor that declares `authentication.identity`,
 before and after the read-only `authorize` policy. If access expires while
 the policy runs, the open stops before `initialize` can provision anything.
 A failed initializer prevents `openSession` from issuing a usable Session.
-Concurrent opens can each run `initialize`. Their System commands need to
+Concurrent opens can each request the declared initializer command. It needs to
 [handle repeated provisioning](#provision-through-an-owner-command-during-authorization).
 
 The first `AggregateSessionApi.createWebSocketTicket()` response includes a
