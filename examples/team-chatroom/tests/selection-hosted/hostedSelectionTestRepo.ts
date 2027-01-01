@@ -7,7 +7,7 @@ const heldIndexes = 'test/held-materialization-indexes';
 
 function watchMaterialization({ sql, kv }: DurableObjectStorage) {
   const incarnation = crypto.randomUUID();
-  const refused = new Set<number>();
+  const refused: number[] = [];
   const exec = sql.exec.bind(sql);
   sql.exec = (statement, ...bindings) => {
     const index = bindings[1];
@@ -16,7 +16,7 @@ function watchMaterialization({ sql, kv }: DurableObjectStorage) {
       typeof index === 'number' &&
       kv.get<number[]>(heldIndexes)?.includes(index)
     ) {
-      refused.add(index);
+      refused.push(index);
       throw new Error('test selection application held');
     }
     return exec(statement, ...bindings);
