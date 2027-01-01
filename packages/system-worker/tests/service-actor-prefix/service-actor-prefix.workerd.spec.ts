@@ -435,6 +435,21 @@ it('rejects oversized publications and catches up from published history after e
   const source = env.SERVICE_VERSION_CHAIN.getByName(
     Effect.runSync(serviceVersionChainNameUtils.makeName(key)),
   );
+  // A ready projection can still be waiting to register its fanout cursor.
+  await runDurableObjectAlarm(repo);
+  await expect
+    .poll(() =>
+      runInDurableObject(source, ({ db, schema }) =>
+        db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
+      ),
+    )
+    .toMatchObject([
+      {
+        actorName: key.actorName,
+        identityKey: JSON.stringify(key.identity),
+        acknowledgedServiceIndex: 0,
+      },
+    ]);
   let previousDispositionChainHash = genesisDispositionChainHash();
   const commands = Array.from({ length: 66 }, (_, offset) => {
     const serviceIndex = offset + 1;
@@ -496,6 +511,7 @@ it('rejects oversized publications and catches up from published history after e
     (await source.appendEvaluatedCommands({ commands: commands.slice(0, 64) }))
       .result._tag,
   ).toBe('Success');
+  await runDurableObjectAlarm(source);
   const prefix = { head: 64, resources: [64] };
   await expect.poll(projection).toEqual(prefix);
   expect(
