@@ -675,16 +675,16 @@ export function checkReleaseOperations(
   actors: readonly IActorSpec[],
   externalFamily: 'aggregate' | 'service',
 ) {
-  for (const actor of actors) {
-    for (const [name, version] of Object.entries(
-      actor.scheduledContracts ?? {},
-    )) {
-      if (contracts[name]?.[version]?.protectedKeys?.length)
-        return 'Scheduled payload cannot require Session bindings';
-    }
-  }
-  const fresh = getFreshOperationContractNames(release, contracts, actors);
   let failure: string | undefined;
+  for (const actor of actors) {
+    mapValues(actor.scheduledContracts ?? {}, (version, name) => {
+      if (contracts[name]?.[version]?.protectedKeys?.length) {
+        failure = 'Scheduled payload cannot require Session bindings';
+      }
+    });
+  }
+  if (failure) return failure;
+  const fresh = getFreshOperationContractNames(release, contracts, actors);
   const bound = new Set<string>();
   const checkContinuation = (
     reference: IContinuationReference,

@@ -415,6 +415,7 @@ const fixturePlacements: Readonly<
     releases: [
       ...teamHttpReleases,
       aggregateRelease('team', 3, './teamV3.ts', 'teamV3'),
+      aggregateRelease('team', 4, './teamV4.ts', 'teamV4'),
     ],
     runner: 'system',
   },

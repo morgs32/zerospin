@@ -18,10 +18,13 @@ const member = upgradeActor({
   version: 3,
   scheduledContracts,
   onEvaluatedCommand: ({ scheduleCommand, command, identity }) =>
-    command.commandName === 'addTeamMember'
+    command.commandName === 'setTeamAdmin' ||
+    command.commandName === 'removeTeamMember'
       ? scheduleCommand(sendDigestV1, {
           key: 'digest',
-          at: command.outcome.finalizedAt.getTime() + 2000,
+          at:
+            command.outcome.finalizedAt.getTime() +
+            (command.commandName === 'setTeamAdmin' ? 0 : 600_000),
           payload: {
             recipientId: identity.userId,
             throughIndex: command.aggregateIndex,
@@ -40,10 +43,13 @@ const teamDigest = makeActor({
   selections: {},
   scheduledContracts,
   onEvaluatedCommand: ({ scheduleCommand, command, identity }) =>
-    command.commandName === 'addTeamMember'
+    command.commandName === 'setTeamAdmin' ||
+    command.commandName === 'removeTeamMember'
       ? scheduleCommand(sendDigestV1, {
           key: 'digest',
-          at: command.outcome.finalizedAt.getTime() + 2000,
+          at:
+            command.outcome.finalizedAt.getTime() +
+            (command.commandName === 'setTeamAdmin' ? 0 : 600_000),
           payload: {
             recipientId: identity.userId,
             throughIndex: command.aggregateIndex,
