@@ -1,5 +1,7 @@
 import { env } from 'cloudflare:workers';
+import * as Effect from 'effect/Effect';
 
+import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 
@@ -23,6 +25,17 @@ export async function waitForInitializerTestRelease(
 }
 
 export class ActorConnectionTestSystemRepo extends SystemRepo {
+  async readServiceActorSubscribers(key: {
+    systemId: string;
+    serviceName: string;
+    serviceVersion: number;
+  }) {
+    const chain = await Effect.runPromise(getServiceVersionChain({ key }));
+    return chain.getRepoTableRows({
+      tableName: 'actorVersionRepoFanoutSubscribers',
+    });
+  }
+
   async clearAcceptedDevelopmentSpec(): Promise<void> {
     this.db.transaction(tx => {
       tx.delete(this.schema.currentSystemSpec).run();

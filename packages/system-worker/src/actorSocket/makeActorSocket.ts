@@ -47,6 +47,7 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
         if (code && socket.readyState === 1) socket.close(code, reason);
       } finally {
         locks.remove(socket.id);
+        options.onClose?.();
       }
     }
   }
@@ -171,7 +172,12 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
   function wake() {
     for (const socket of getConnections<IState>()) {
       try {
-        start(socket);
+        const deadline = socket.state?.setupDeadline;
+        if (deadline !== undefined && deadline <= Date.now()) {
+          close(socket, 1011, 'session-access-unavailable');
+        } else {
+          start(socket);
+        }
       } catch {
         // A broken attachment cannot fail the durable append or stop another socket.
         try {
@@ -184,10 +190,13 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
   }
   alarms.attach({
     readNextWakeAt() {
+      let next = Infinity;
       for (const socket of getConnections<IState>()) {
-        if (pending(socket)) return Date.now() + 1000;
+        const deadline = socket.state?.setupDeadline;
+        if (deadline !== undefined) next = Math.min(next, deadline);
+        if (pending(socket)) next = Math.min(next, Date.now() + 1000);
       }
-      return null;
+      return next === Infinity ? null : next;
     },
     background: () => [wake],
   });
@@ -207,7 +216,16 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
         }
         locks.prune(new Set(Array.from(getConnections(), s => s.id)));
         const state = yield* locks.install({ id: socket.id, ...admitted });
-        socket.setState(state);
+        if (options.beforeStatus) {
+          // After eviction the alarm closes any attachment whose setup never finished.
+          yield* alarms.commitWithRecovery(
+            Effect.sync(() =>
+              socket.setState({ ...state, setupDeadline: Date.now() + 15_000 }),
+            ),
+          );
+        } else {
+          socket.setState(state);
+        }
         function report(
           status: Effect.Success<ReturnType<typeof options.status>>,
         ) {
@@ -220,8 +238,21 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
         }
         report({ status: 'initializing' });
         // Install before reading: a ready notification can race the remote status reply.
+        const key = sourceKey(state);
         alarms.start(
-          options.status(sourceKey(state)).pipe(
+          (options.beforeStatus?.(key, state, socket) ?? Effect.void).pipe(
+            Effect.flatMap(() => {
+              const current = socket.state;
+              if (!attached(socket) || current?.binding !== state.binding) {
+                return Effect.succeed({ status: 'initializing' as const });
+              }
+              if (current.setupDeadline !== undefined) {
+                const ready = { ...current };
+                delete ready.setupDeadline;
+                socket.setState(ready);
+              }
+              return options.status(key);
+            }),
             Effect.tap(status =>
               Effect.sync(() => {
                 if (status.status !== 'initializing') report(status);
@@ -231,7 +262,10 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
             Effect.catchCause(cause =>
               Effect.sync(() => {
                 const failure = cause.reasons[0];
-                if (socket.state?.phase === 'initializing') {
+                if (
+                  socket.state?.binding === state.binding &&
+                  socket.state.phase === 'initializing'
+                ) {
                   fail(
                     socket,
                     failure?._tag === 'Fail' ? failure.error : undefined,

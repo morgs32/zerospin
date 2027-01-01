@@ -22,6 +22,7 @@ type ISource = {
 type IMembershipDemand = { wanted: boolean; through: number };
 
 const membership = 'actor-demand/membership';
+const sessionPresence = 'actor-demand/session-presence';
 const explicitSessions = 'actor-demand/sessions';
 const sessionPrefix = 'actor-demand/session/';
 const applied = 'actor-demand/applied';
@@ -44,6 +45,8 @@ export function makeActorDemand<R>(props: {
   const { actorName, actorVersion, identity } = props.actor;
   const actor = { actorName, actorVersion, identity };
   const hasSession = () =>
+    kv.get<{ revision: number; wanted: boolean }>(sessionPresence)?.wanted ===
+      true ||
     !kv.list({ prefix: sessionPrefix, limit: 1 })[Symbol.iterator]().next()
       .done;
   const hasDemand = () => {
@@ -129,6 +132,15 @@ export function makeActorDemand<R>(props: {
           const previous = kv.get<IMembershipDemand>(membership);
           if (previous === undefined || previous.through < through) {
             kv.put(membership, { wanted, through } satisfies IMembershipDemand);
+          }
+        }),
+      ),
+    setSessionPresence: (revision: number, wanted: boolean) =>
+      props.recovery.commitWithRecovery(
+        Effect.sync(() => {
+          const previous = kv.get<{ revision: number }>(sessionPresence);
+          if (!previous || revision > previous.revision) {
+            kv.put(sessionPresence, { revision, wanted });
           }
         }),
       ),

@@ -645,6 +645,175 @@ it('delivers initializing before a pending status read and retries through a fre
     .toEqual([{ type: 'initializing' }, { type: 'ready' }]);
 });
 
+it.each([1, 2] as const)(
+  'follows Service release %d for authorized sockets without membership',
+  async serviceVersion => {
+    const address = { ...release, serviceVersion };
+    const actor =
+      system.services.reservations.releases[serviceVersion].actors
+        .membershipViewer;
+    const memberClaims = { identity: { id: 'rsv_member' }, claims: {} };
+    const memberLock = makeServiceSessionLock({
+      identity: actor.authentication.identity,
+      kind: 'service',
+      ...address,
+      actorName: actor.name,
+      actorVersion: actor.version,
+      sessionName: 'viewer',
+      claimsSchema: actor.claimsSchema,
+      contracts: {},
+      models: { reservation: reservationV1 },
+      modelNames: ['reservation'],
+    });
+    const options = {
+      serviceVersion,
+      projection: {},
+      claims: memberClaims,
+      serviceSessionLock: memberLock,
+    };
+    const first = await openSocket(options);
+    const second = await openSocket(options);
+    for (const peer of [first, second]) {
+      await expect
+        .poll(() => peer.frames.at(-1)?.type, { timeout: 5000 })
+        .toBe('ready');
+      peer.socket.send(JSON.stringify(resume));
+      await expect.poll(() => peer.frames.at(-1)?.type).toBe('replay-complete');
+    }
+
+    const owningChain = env.SERVICE_ACTOR_CHAIN.getByName(
+      Effect.runSync(
+        serviceActorChainNameUtils.makeName({
+          systemId: key.systemId,
+          ...address,
+          actorName: actor.name,
+          actorVersion: actor.version,
+          identity: memberClaims.identity,
+        }),
+      ),
+    );
+    const memberRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(
+        serviceActorVersionRepoNameUtils.makeName({
+          systemId: key.systemId,
+          ...address,
+          actorName: actor.name,
+          actorVersion: actor.version,
+          identity: memberClaims.identity,
+        }),
+      ),
+    );
+    const membershipAt = () =>
+      runInDurableObject(memberRepo, (_, state) =>
+        state.storage.kv.get('actor-demand/membership'),
+      );
+    await evictDurableObject(owningChain, { webSockets: 'hibernate' });
+    first.socket.close();
+
+    const granted = await source.executeDirectCommand({
+      command: {
+        ...address,
+        origin: 'direct',
+        commandName: 'createReservation',
+        contractVersion: 1,
+        payload: JSON.stringify({
+          reservationId: 'rsv_member',
+          expiresAt: 100,
+        }),
+      },
+    });
+    expect(granted.result).toMatchObject({
+      _tag: 'Success',
+      success: { _tag: 'Success' },
+    });
+    if (serviceVersion === 1) {
+      await expect
+        .poll(membershipAt)
+        .toMatchObject({ wanted: true, through: 1 });
+    }
+    const withdrawn = await source.executeDirectCommand({
+      command: {
+        ...address,
+        origin: 'direct',
+        commandName: 'removeReservation',
+        contractVersion: 1,
+        payload: JSON.stringify({ reservationId: 'rsv_member' }),
+      },
+    });
+    expect(withdrawn.result).toMatchObject({
+      _tag: 'Success',
+      success: { _tag: 'Success' },
+    });
+    if (serviceVersion === 1) {
+      await expect
+        .poll(membershipAt)
+        .toMatchObject({ wanted: false, through: 2 });
+    }
+    await expect
+      .poll(() => second.frames.at(-1))
+      .toMatchObject({
+        type: 'commands',
+        commands: expect.arrayContaining([
+          expect.objectContaining({ serviceIndex: 2 }),
+        ]),
+      });
+
+    const later = await source.executeDirectCommand({
+      command: {
+        ...address,
+        origin: 'direct',
+        commandName: 'createReservation',
+        contractVersion: 1,
+        payload: JSON.stringify({
+          reservationId: 'rsv_unrelated',
+          expiresAt: 200,
+        }),
+      },
+    });
+    expect(later.result).toMatchObject({
+      _tag: 'Success',
+      success: { _tag: 'Success' },
+    });
+    await expect
+      .poll(() => second.frames.at(-1))
+      .toMatchObject({
+        type: 'commands',
+        commands: [expect.objectContaining({ serviceIndex: 3 })],
+      });
+
+    const subscriptions = async () => {
+      const { result } = await systemRepo.readServiceActorSubscribers({
+        systemId: key.systemId,
+        ...address,
+      });
+      if (result._tag === 'Failure') throw result.failure;
+      return result.success.rows.filter(
+        row =>
+          row.actorName === actor.name &&
+          row.identityKey === '{"id":"rsv_member"}',
+      );
+    };
+    expect(await subscriptions()).toHaveLength(1);
+    second.socket.close();
+    await expect.poll(subscriptions, { timeout: 5000 }).toEqual([]);
+    if (serviceVersion === 1) {
+      const readDemand = () =>
+        runInDurableObject(memberRepo, (_, state) =>
+          state.storage.kv.get<{ revision: number; wanted: boolean }>(
+            'actor-demand/session-presence',
+          ),
+        );
+      const settled = await readDemand();
+      expect(settled).toMatchObject({ wanted: false });
+      expect(
+        (await memberRepo.setSessionDemand(settled!.revision - 1, true)).result
+          ._tag,
+      ).toBe('Success');
+      expect(await readDemand()).toEqual(settled);
+    }
+  },
+);
+
 it('rejects a resume for a different Node than the spent ticket', async () => {
   const state = await openSocket();
   await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');

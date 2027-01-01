@@ -270,6 +270,10 @@ export interface IServiceOperations {
     typeof serviceActorVersionRepoNameUtils.makeName,
     ServiceActorVersionRepo['getInitializationStatus']
   >;
+  setServiceActorSessionDemand: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['setSessionDemand']
+  >;
   getServiceActorSnapshot: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,
     ServiceActorVersionRepo['getSnapshot']

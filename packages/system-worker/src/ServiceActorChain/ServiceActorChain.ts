@@ -70,6 +70,7 @@ export class ServiceActorChain extends makeMigratableDORepo(
 
   readonly #socket = serviceActorSocket(this.key, {
     db: this.db,
+    storage: this.ctx.storage,
     history: this.#history,
     alarms: this.repoAlarms,
     getConnection: this.getConnection.bind(this),
