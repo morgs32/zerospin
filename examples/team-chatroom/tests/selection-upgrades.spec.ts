@@ -1,12 +1,16 @@
-import { describe, expect, it } from '@effect/vitest';
+import { assert, describe, expect, it } from '@effect/vitest';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
+import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { defineAggregate } from '@zerospin/sdk';
+import { defineAggregate, defineService } from '@zerospin/sdk';
 import {
+  makeAggregate,
   makeService,
   makeSystem,
   makeSystemSpec,
@@ -44,9 +48,11 @@ import { exposed } from './selection/exposedProfileV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { invitationTeamV2 } from './selection/invitationTeamV2.ts';
 import { invitationTeamV3 } from './selection/invitationTeamV3.ts';
+import { memberProfilePublisherV1 } from './selection/memberProfilePublisherV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { organization } from './selection/organizationV1.ts';
 import { profileService, users } from './selection/profileServiceV1.ts';
+import { profileServiceV2 } from './selection/profileServiceV2.ts';
 import { profile } from './selection/profileV1.ts';
 import { saveProfile } from './selection/saveProfileV1.ts';
 import { teamV3 } from './selection/teamV3.ts';
@@ -74,6 +80,24 @@ const repinned = makeSystemSpec({
     services: { users: { releases: { 1: usersV1, 2: usersV2, 3: usersV3 } } },
   }),
 });
+
+function expectPortablyRefusedBranch(
+  spec: ISystemSpec,
+  release: { readonly rebuildFrom?: number } | undefined,
+  message: string,
+) {
+  assert.isDefined(release?.rebuildFrom);
+  expect(Schema.is(SystemSpecSchema)(JSON.parse(JSON.stringify(spec)))).toBe(
+    true,
+  );
+  Object.assign(release, { branchFrom: release.rebuildFrom });
+  Reflect.deleteProperty(release, 'rebuildFrom');
+  expect(() =>
+    Schema.decodeUnknownSync(SystemSpecSchema)(
+      JSON.parse(JSON.stringify({ ...spec, hash: hashSystemSpec(spec) })),
+    ),
+  ).toThrow(message);
+}
 
 function openPublisher(props: {
   release: IAnyAggregateRelease;
@@ -228,8 +252,101 @@ describe('Subscription upgrades', () => {
     }),
   );
 
-  it('accepts the inherited Users branch and a repin to the same Team models', () => {
+  it('accepts an inherited Users branch and a rebuilt repin to the same Team models', () => {
     expect(Schema.is(SystemSpecSchema)(repinned)).toBe(true);
+  });
+
+  it('requires a rebuild to repin a Service subscription with the same Actor and models', () => {
+    const subscriptions = {
+      invitationPublisher: {
+        aggregate: team,
+        version: 3,
+        actor: teamV3.actors.invitationPublisher,
+      },
+    } as const;
+    const message =
+      'Service users@3 requires rebuildFrom to change subscriptions';
+    const branch = upgradeService({
+      branchFrom: usersV2,
+      version: 3,
+      subscriptions,
+    });
+    expect(() =>
+      makeSystem({
+        ...system,
+        aggregates,
+        services: {
+          users: { releases: { 1: usersV1, 2: usersV2, 3: branch } },
+        },
+      }),
+    ).toThrow(message);
+  });
+
+  it('requires a rebuild to repin an Aggregate subscription with the same Actor and models', () => {
+    const subscriptions = {
+      memberProfilePublisher: {
+        service: users,
+        version: 2,
+        actor: memberProfilePublisherV1,
+      },
+    } as const;
+    const message =
+      'Aggregate organization@2 requires rebuildFrom to change subscriptions';
+    const branch = upgradeAggregate({
+      branchFrom: organization,
+      version: 2,
+      subscriptions,
+    });
+    expect(() =>
+      makeSystem({
+        name: 'chatroom',
+        services: {
+          users: { releases: { 1: profileService, 2: profileServiceV2 } },
+        },
+        aggregates: {
+          organization: { releases: { 1: organization, 2: branch } },
+        },
+      }),
+    ).toThrow(message);
+  });
+
+  it('refuses a repinned Service branch in portable preflight', () => {
+    const spec = structuredClone(repinned);
+    expectPortablyRefusedBranch(
+      spec,
+      spec.services.users?.releases[3],
+      'Service users@3 requires rebuildFrom to change subscriptions',
+    );
+  });
+
+  it('refuses a repinned Aggregate branch in portable preflight', () => {
+    const next = upgradeAggregate({
+      rebuildFrom: organization,
+      version: 2,
+      subscriptions: {
+        memberProfilePublisher: {
+          service: users,
+          version: 2,
+          actor: memberProfilePublisherV1,
+        },
+      },
+    });
+    const spec = makeSystemSpec({
+      system: makeSystem({
+        name: 'chatroom',
+        services: {
+          users: { releases: { 1: profileService, 2: profileServiceV2 } },
+        },
+        aggregates: {
+          organization: { releases: { 1: organization, 2: next } },
+        },
+      }),
+    });
+    expectPortablyRefusedBranch(
+      spec,
+      spec.aggregates.organization?.releases[2],
+      'Aggregate organization@2 requires rebuildFrom to change subscriptions',
+    );
   });
 
   it('requires a rebuild for a subscribed model version change even when the shape is identical', () => {
@@ -249,7 +366,7 @@ describe('Subscription upgrades', () => {
       subscriptions,
     });
     const message =
-      'Service search@2 must bind the same model names and versions as its branchFrom predecessor';
+      'Service search@2 requires rebuildFrom to change subscriptions';
     expect(() =>
       makeSystem({
         name: 'chatroom',
@@ -277,28 +394,61 @@ describe('Subscription upgrades', () => {
     expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
     const release = spec.services.search!.releases[2]!;
     expect(release.models).toEqual({ teamInvitation: 2 });
-    Reflect.deleteProperty(release, 'rebuildFrom');
-    Object.assign(release, { branchFrom: 1 });
-    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-      message,
-    );
+    expectPortablyRefusedBranch(spec, release, message);
   });
 
-  it('requires a rebuild when a shared Service table would retain rows of another Aggregate', () => {
-    expect(() =>
-      upgradeService({
-        branchFrom: directorySearchV1,
+  it('requires a rebuild to change the publisher name while keeping the version and Actor', () => {
+    const other = defineAggregate({ name: 'other' });
+    const publisher = makeAggregate({
+      definition: other,
+      version: 2,
+      models: directoryTeamV2.models,
+      actors: { directoryPublisher: directoryPublisherV1 },
+    });
+    const subscriptions = {
+      directoryPublisher: {
+        aggregate: other,
         version: 2,
-        subscriptions: {
-          directoryPublisher: {
-            aggregate: defineAggregate({ name: 'other' }),
-            version: 2,
-            actor: directoryPublisherV1,
-          },
+        actor: directoryPublisherV1,
+      },
+    } as const;
+    const base = {
+      name: 'chatroom',
+      aggregates: {
+        team: { releases: { 2: directoryTeamV2 } },
+        other: { releases: { 2: publisher } },
+      },
+    };
+    const branch = upgradeService({
+      branchFrom: directorySearchV1,
+      version: 2,
+      subscriptions,
+    });
+    const message =
+      'Service search@2 requires rebuildFrom to change subscriptions';
+    expect(() =>
+      makeSystem({
+        ...base,
+        services: { search: { releases: { 1: directorySearchV1, 2: branch } } },
+      }),
+    ).toThrow(message);
+    const rebuilt = upgradeService({
+      rebuildFrom: directorySearchV1,
+      version: 2,
+      subscriptions,
+    });
+    const spec = makeSystemSpec({
+      system: makeSystem({
+        ...base,
+        services: {
+          search: { releases: { 1: directorySearchV1, 2: rebuilt } },
         },
       }),
-    ).toThrow(
-      'Service subscription directoryPublisher requires rebuildFrom to change Aggregate',
+    });
+    expectPortablyRefusedBranch(
+      spec,
+      spec.services.search?.releases[2],
+      message,
     );
   });
 
@@ -315,9 +465,7 @@ describe('Subscription upgrades', () => {
         aggregates: { team: { releases: { 2: directoryTeamV2 } } },
         services: { search: { releases: { 1: directorySearchV1, 2: next } } },
       }),
-    ).toThrow(
-      'Service search@2 requires rebuildFrom to change subscribed models',
-    );
+    ).toThrow('Service search@2 requires rebuildFrom to change subscriptions');
   });
 
   it('requires a rebuild to take ownership of a selected profile in native and portable Aggregates', () => {
@@ -329,7 +477,7 @@ describe('Subscription upgrades', () => {
       models: { profile: exposed },
     });
     const mismatch =
-      'organization@2 requires rebuildFrom to change subscribed models';
+      'Aggregate organization@2 requires rebuildFrom to change subscriptions';
     expect(() =>
       makeSystem({
         name: 'chatroom',
@@ -338,7 +486,7 @@ describe('Subscription upgrades', () => {
         },
         services,
       }),
-    ).toThrow(`Aggregate ${mismatch}`);
+    ).toThrow(mismatch);
 
     const rebuilt = upgradeAggregate({
       rebuildFrom: organization,
@@ -355,12 +503,270 @@ describe('Subscription upgrades', () => {
         services,
       }),
     });
-    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
-    const next = spec.aggregates.organization!.releases[2]!;
-    Reflect.deleteProperty(next, 'rebuildFrom');
-    Object.assign(next, { branchFrom: 1 });
-    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+    expectPortablyRefusedBranch(
+      spec,
+      spec.aggregates.organization?.releases[2],
       mismatch,
+    );
+  });
+
+  describe('changes to the set of Service subscriptions', () => {
+    const empty = makeService({
+      definition: defineService({ name: 'search' }),
+      version: 1,
+      models: {},
+    });
+    const emptyBranch = upgradeService({ branchFrom: empty, version: 2 });
+    const subscribedBranch = upgradeService({
+      branchFrom: directorySearchV1,
+      version: 2,
+    });
+    const added = {
+      directoryPublisher: {
+        aggregate: team,
+        version: 2,
+        actor: directoryPublisherV1,
+      },
+    } as const;
+    const removed = { directoryPublisher: null } as const;
+    const without = upgradeService({
+      rebuildFrom: directorySearchV1,
+      version: 2,
+      subscriptions: removed,
+    });
+
+    const base = {
+      name: 'chatroom',
+      aggregates: { team: { releases: { 2: directoryTeamV2 } } },
+    };
+    type ISearchRelease<VERSION extends number> = IAnyServiceRelease & {
+      name: 'search';
+      version: VERSION;
+    };
+
+    it.each([
+      {
+        change: 'add',
+        retained: { 1: empty, 2: emptyBranch },
+        branch: upgradeService({
+          branchFrom: emptyBranch,
+          version: 3,
+          subscriptions: added,
+        }),
+        rebuild: upgradeService({
+          rebuildFrom: emptyBranch,
+          version: 3,
+          subscriptions: added,
+        }),
+      },
+      {
+        change: 'remove',
+        retained: { 1: directorySearchV1, 2: subscribedBranch },
+        branch: upgradeService({
+          branchFrom: subscribedBranch,
+          version: 3,
+          subscriptions: removed,
+        }),
+        rebuild: upgradeService({
+          rebuildFrom: subscribedBranch,
+          version: 3,
+          subscriptions: removed,
+        }),
+      },
+      {
+        change: 're-add',
+        retained: { 1: directorySearchV1, 2: without },
+        branch: upgradeService({
+          branchFrom: without,
+          version: 3,
+          subscriptions: added,
+        }),
+        rebuild: upgradeService({
+          rebuildFrom: without,
+          version: 3,
+          subscriptions: added,
+        }),
+      },
+    ])(
+      'requires a rebuild to $change a subscription',
+      ({ retained, branch, rebuild }) => {
+        const message =
+          'Service search@3 requires rebuildFrom to change subscriptions';
+        const releases: {
+          1: ISearchRelease<1>;
+          2: ISearchRelease<2>;
+          3: ISearchRelease<3>;
+        } = {
+          1: retained[1],
+          2: retained[2],
+          3: branch,
+        };
+        expect(() =>
+          makeSystem({
+            ...base,
+            services: { search: { releases } },
+          }),
+        ).toThrow(message);
+
+        const wire = makeSystemSpec({
+          system: makeSystem({
+            ...base,
+            services: {
+              search: {
+                releases: { 1: releases[1], 2: releases[2], 3: rebuild },
+              },
+            },
+          }),
+        });
+        expectPortablyRefusedBranch(
+          wire,
+          wire.services.search?.releases[3],
+          message,
+        );
+      },
+    );
+  });
+
+  describe('changes to the set of Aggregate subscriptions', () => {
+    const empty = makeAggregate({
+      definition: organization.definition,
+      version: 1,
+      models: {},
+      actors: {},
+    });
+    const emptyBranch = upgradeAggregate({ branchFrom: empty, version: 2 });
+    const added = {
+      memberProfilePublisher: {
+        service: users,
+        version: 1,
+        actor: memberProfilePublisherV1,
+      },
+    } as const;
+    const subscribed = makeAggregate({
+      definition: organization.definition,
+      version: 1,
+      models: {},
+      actors: {},
+      subscriptions: added,
+    });
+    const subscribedBranch = upgradeAggregate({
+      branchFrom: subscribed,
+      version: 2,
+    });
+    const removal = {
+      subscriptions: { memberProfilePublisher: null },
+    } as const;
+    const without = upgradeAggregate({
+      rebuildFrom: subscribed,
+      version: 2,
+      ...removal,
+    });
+
+    it.each([
+      {
+        change: 'add',
+        retained: { 1: empty, 2: emptyBranch },
+        branch: upgradeAggregate({
+          branchFrom: emptyBranch,
+          version: 3,
+          subscriptions: added,
+        }),
+        rebuild: upgradeAggregate({
+          rebuildFrom: emptyBranch,
+          version: 3,
+          subscriptions: added,
+        }),
+      },
+      {
+        change: 'remove',
+        retained: { 1: subscribed, 2: subscribedBranch },
+        branch: upgradeAggregate({
+          branchFrom: subscribedBranch,
+          version: 3,
+          ...removal,
+        }),
+        rebuild: upgradeAggregate({
+          rebuildFrom: subscribedBranch,
+          version: 3,
+          ...removal,
+        }),
+      },
+      {
+        change: 're-add',
+        retained: { 1: subscribed, 2: without },
+        branch: upgradeAggregate({
+          branchFrom: without,
+          version: 3,
+          subscriptions: added,
+        }),
+        rebuild: upgradeAggregate({
+          rebuildFrom: without,
+          version: 3,
+          subscriptions: added,
+        }),
+      },
+    ])(
+      'requires a rebuild to $change a subscription',
+      ({ retained, branch, rebuild }) => {
+        const base = {
+          name: 'chatroom',
+          services: { users: { releases: { 1: profileService } } },
+        };
+        const message = `Aggregate organization@${branch.version} requires rebuildFrom to change subscriptions`;
+        const native = {
+          ...base,
+          aggregates: {
+            organization: {
+              releases: { ...retained, 3: branch },
+            },
+          },
+        };
+        expect(() => makeSystem(native)).toThrow(message);
+
+        const rebuilt = {
+          ...base,
+          aggregates: {
+            organization: {
+              releases: { ...retained, 3: rebuild },
+            },
+          },
+        };
+        const wire = makeSystemSpec({ system: makeSystem(rebuilt) });
+        expectPortablyRefusedBranch(
+          wire,
+          wire.aggregates.organization?.releases[rebuild.version],
+          message,
+        );
+      },
+    );
+  });
+
+  it('accepts an explicitly redeclared subscription with the same exact identity', () => {
+    const next = upgradeAggregate({
+      branchFrom: organization,
+      version: 2,
+      subscriptions: {
+        memberProfilePublisher: {
+          service: users,
+          version: 1,
+          actor: memberProfilePublisherV1,
+        },
+      },
+    });
+    expect(next.subscriptions.memberProfilePublisher).not.toBe(
+      organization.subscriptions.memberProfilePublisher,
+    );
+    const spec = makeSystemSpec({
+      system: makeSystem({
+        name: 'chatroom',
+        services: { users: { releases: { 1: profileService } } },
+        aggregates: {
+          organization: { releases: { 1: organization, 2: next } },
+        },
+      }),
+    });
+    expect(Schema.is(SystemSpecSchema)(JSON.parse(JSON.stringify(spec)))).toBe(
+      true,
     );
   });
 

@@ -429,7 +429,7 @@ describe('Search directory replay after repinning Team', () => {
     );
 
   it.effect(
-    'keeps delayed updates, removals and reappearances on Search V1 through replay and recovery',
+    'replays each pin independently through delayed changes, removals and recovery',
     () => {
       const histories = new Map<number, IEvaluatedServiceCommand[]>();
       return Effect.gen(function* () {
@@ -512,8 +512,9 @@ describe('Search directory replay after repinning Team', () => {
         const rows: IServiceCommandOccurrence[] = [];
         for (const [owner, inputs, currentOffers] of [
           [earlier, baseline(5, [original, kept, omitted]), []],
+          [earlier, [delayed[0]], []],
           [current, baseline(9, replacement), replacement],
-          [earlier, delayed, replacement],
+          [earlier, [delayed[1]], replacement],
         ] as const) {
           const { source, binding } = owner;
           const assigned = yield* admitAggregateSelectionBatch({
@@ -547,7 +548,7 @@ describe('Search directory replay after repinning Team', () => {
           rows.map(
             row => row.origin === 'subscription' && row.publisherVersion,
           ),
-        ).toEqual([2, 3, 2, 2]);
+        ).toEqual([2, 2, 3, 2]);
         for (const { key, repo, source } of [earlier, current]) {
           const history = [];
           for (const command of rows) {

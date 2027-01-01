@@ -101,7 +101,7 @@ and clears only the pending request it covered. See
 
 ## Deliver an Actor selection
 
-[Users subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). In the [other direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), each Organization subscribes to the profiles Users selects for its ID. The source VersionRepo tracks each selection by Actor name, Actor version and Aggregate ID. In both directions the source VersionRepo and the consuming Chain check the binding against their addresses and the accepted declaration. The binding identifies the System, both releases, the Aggregate instance and the publishing Actor by name and version. The subscription key is the Actor name.
+[Users subscribes to invitations from every Team](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). In the [other direction](/handbook/aggregates-and-services#subscribe-to-a-service-selection), each Organization subscribes to the profiles Users selects for its ID. The source VersionRepo tracks each selection by Actor name, Actor version and Aggregate ID. In both directions the source VersionRepo and the consuming Chain check the binding against their addresses and the accepted declaration. The delivery stream identifies the exact publisher release and Actor, the destination Chain and, for an Aggregate publisher, the source instance. The subscription key is the Actor name. Each consuming release evaluates the admitted updates it declares.
 
 Each subscription declares three private version-1 contracts. Only framework delivery can issue them. Each payload identifies the subscription by Actor name. When an Aggregate publishes, the payload also identifies the source instance with `sourceAggregateId`.
 
@@ -129,7 +129,7 @@ Startup replay can reach this limit before the Repo alarm can run. AggregateVers
 
 ### From Users to an Organization
 
-`ServiceVersionRepo.subscribeSelection` freezes the selected rows and materialization position in the enrollment transaction. It sends the baseline by itself and then offers up to 16 linked deltas to `AggregateChain.admitServiceSelection`. It advances through the prefix that the Chain durably admits. Each AggregateVersionRepo evaluates the update at its assigned Chain position. The initial input replaces that Organization’s rows, removing inherited profiles absent from the frozen snapshot.
+`ServiceVersionRepo.subscribeSelection` freezes the selected rows and materialization position in the enrollment transaction. It sends the baseline by itself and then offers up to 16 linked deltas to `AggregateChain.admitServiceSelection`. It advances through the prefix that the Chain durably admits. Each AggregateVersionRepo evaluates the update at its assigned Chain position. The initial input replaces that Organization’s subscription rows in one transaction, removing profiles absent from the frozen snapshot.
 
 If the reply for 42 is lost, Users retries the same snapshot at 42. AggregateChain recovers that assignment only for the exact input. Users then sends any subsequent linked deltas.
 
@@ -141,13 +141,13 @@ The source advances the subscriber’s acknowledgement and deletes covered delta
 
 The Chain records `origin: 'subscription'`, `publisherName`, `publisherVersion`, `sourceIndex` and the private command with its payload. It assigns the ID, destination position and `admittedAt` once. The admitted update has no consuming release or original outcome.
 
-Each VersionRepo evaluates the retained input in order so an intervening application command sees the selection at its original position. A release with a matching subscription applies the changes atomically. If the subscription is absent or pinned to another publisher release, that position advances with no operations. Each successful evaluation records `success: null` and the admission time as `finalizedAt`. An error applying a required update rolls back the transaction and blocks progress at that position. A successor with an unchanged subscription replays the same commands without starting another stream.
+Each VersionRepo evaluates the retained input in order so an intervening application command sees the selection at its original position. A release with a matching subscription applies the changes atomically. If the subscription is absent or pinned to another publisher release, that position advances with no operations. Each successful evaluation records `success: null` and the admission time as `finalizedAt`. An error applying a required update rolls back the transaction and blocks progress at that position. While an executable release keeps the exact subscription live, another release on the same destination Chain can evaluate that retained stream without starting another one. This also applies when an intervening release omits the subscription.
 
 ### Change a release pin
 
-Adding Team release 3 leaves Users pinned to Team release 2. A new Users release must explicitly change the subscription to receive Team 3’s selection. Changing the source or restoring a removed subscription starts a new binding at the new consumer version.
+Adding Team release 3 leaves Users pinned to Team release 2. A new Users release uses [`rebuildFrom`](/handbook/version-history#evaluate-inputs-with-rebuildfrom) to pin Team 3. The rebuild skips every Team 2 update from the first position in its history, including updates before its first Team 3 snapshot.
 
-Each Team captures a fresh baseline for that binding. Users keeps the inherited rows for that Team until ServiceVersionRepo can replace them in one transaction, removing rows absent from the new selection. If replacement fails, the previous rows remain intact. Other Teams keep their own rows until their replacements apply. Delivery continues from each baseline’s captured position. During replay, each consuming VersionRepo skips writes from a superseded binding, even if both pins expose identical models.
+Each Team 3 instance captures a snapshot for the new pin. The snapshot replaces only that instance’s scope in one transaction. A failed replacement rolls back the scope and its evaluation together. Other instances keep their own rows, and the predecessor keeps its independently evaluated history. Delivery continues from each snapshot’s captured position.
 
 ### When the application can use a selection
 
