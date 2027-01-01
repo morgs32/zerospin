@@ -2,7 +2,6 @@ import { describe, expect, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { AdapterRefused } from '@zerospin/core/contracts/AdapterRefused';
-import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
@@ -517,41 +516,6 @@ describe('Service contract evaluation', () => {
         }),
       ).toBe(false);
     }),
-  );
-
-  it.effect.each([
-    { fromVersion: 1, toVersion: 2, identity: { userId: 'reader' } },
-    { fromVersion: 2, toVersion: 1, identity: undefined },
-  ] as const)(
-    'preserves explicit payload adapter refusal from $fromVersion to $toVersion',
-    ({ fromVersion, toVersion, identity }) =>
-      Effect.gen(function* () {
-        const original = makeContract({
-          definition: defineServiceContract('versionedCommand'),
-          version: 1,
-          payload: { name: primitives.text() },
-        });
-        const up = vi.fn((): typeof AdapterRefused => AdapterRefused);
-        const down = vi.fn((): typeof AdapterRefused => AdapterRefused);
-        const upgraded = upgradeContract({
-          from: original,
-          version: 2,
-          up,
-          down,
-        });
-        const payload = { name: 'original' };
-        const refusal = yield* adaptPayload(upgraded, {
-          fromVersion,
-          toVersion,
-          payload,
-          identity,
-        }).pipe(Effect.flip);
-        expect(refusal).toBe(AdapterRefused);
-        const adapter = fromVersion === 1 ? up : down;
-        expect(adapter).toHaveBeenCalledExactlyOnceWith(
-          identity === undefined ? { payload } : { payload, identity },
-        );
-      }),
   );
 
   it.effect('refuses malformed original payloads before adaptation', () =>

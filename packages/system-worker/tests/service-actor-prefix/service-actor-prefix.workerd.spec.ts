@@ -383,7 +383,13 @@ it('rejects the whole Node batch when its second payload is invalid', async () =
     success: { id: admitted.id, pushIndex: 1 },
   });
   expect((await service.executeCommandsThrough(1)).result._tag).toBe('Success');
-  await expect.poll(projection).toMatchObject({ head: 1 });
+  await expect
+    .poll(
+      async () =>
+        (await repo.getSnapshot({ ...request, initializedThrough: 1 })).result,
+    )
+    .toMatchObject({ _tag: 'Success', success: { serviceIndex: 1 } });
+  expect(await projection()).toEqual({ head: 1, resources: [60_001] });
 });
 
 const mismatch = 'projection-state-identity-mismatch';
