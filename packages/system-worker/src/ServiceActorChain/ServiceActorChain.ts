@@ -29,9 +29,7 @@ import {
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
-import {
-  serviceActorChainName,
-} from './serviceActorChainName.js';
+import { serviceActorChainName } from './serviceActorChainName.js';
 import { serviceActorSocket } from './serviceActorSocket.js';
 import { ServiceActorStorage } from './ServiceActorStorage.js';
 

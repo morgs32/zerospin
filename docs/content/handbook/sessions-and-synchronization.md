@@ -73,9 +73,10 @@ to one Node read the same journal. Each other Node has its own journal.
 Use authored selections for shared application activity.
 
 Connected Aggregate, connected Service and Standalone journals retain
-their submissions across offline reopen and repair of the confirmed
-view. Opening DevTools reads locally and observes local changes to the
-attached replica. The Node recovers its original results during ordinary
+their submissions indefinitely across offline reopen and repair of the
+confirmed view. DevTools reads and observes the attached Node's local
+journal. A command staged only in a Session appears after the Node
+retains the original. The Node recovers its original results during ordinary
 synchronization whether or not DevTools is open.
 
 ## Follow a connected command across tabs

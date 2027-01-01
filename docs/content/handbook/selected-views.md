@@ -91,7 +91,8 @@ changed. For example, a new message can displace the oldest of the latest
 batch it compares the selection before and after applying the ordered model
 operations. It commits resources, the latest change per model and resource ID,
 and the inclusive checkpoint together. A row leaving the selection gets a
-tombstone. It stays in the index until that row re-enters.
+tombstone. It stays in the index until that row re-enters and replaces it.
+There is currently no pruning or expiry.
 
 `readResourceChanges(admission, { afterIndex: null })` starts a fresh snapshot.
 The first page captures the starting position. A partial index finds live
@@ -182,10 +183,11 @@ connections still need current authority.
 ## Capture a snapshot
 
 The Session API checks [current Actor access](/handbook/actors-and-authorization#open-and-resume-a-protected-session)
-before and after snapshot capture. Without a Node, the addressed
-`AggregateVersionRepo` or `ServiceVersionRepo` reads the selected resources
-and checkpoint directly. The snapshot has zero private progress and creates
-no Actor subscription.
+before and after snapshot capture. Without a Node, an Actor that selects only owner models can read its
+resources and checkpoint directly from the addressed VersionRepo. An Actor
+with `onEvaluatedCommand` reads from its own projection so its authored
+activity is included. A Node-less snapshot has zero private progress and
+creates no continuing Actor demand.
 
 With a registered Aggregate Node, `AggregateActorVersionRepo` can catch up
 for the read and capture the selected resources and checkpoint together.
@@ -208,9 +210,9 @@ checks this Node's private Service resolutions through the same boundary.
    `AggregateReleaseWorker` resolves the local
    `AggregateActorVersionRepo` for that admission. The Repo owns the
    WebSocket and its attachment through hibernation.
-2. The Repo checks the Node binding and exact Session lock. A Node can
-   read resource pages starting at its installed checkpoint or request
-   a fresh selection. The final page fixes the recovery checkpoint.
+2. The Node sends `resume` with its ID. The Repo checks the producer
+   binding and exact Session lock. The Node supplies its installed
+   checkpoint on its resource request, or requests a fresh selection. The final page fixes the recovery checkpoint.
    The Node recovers its original push results through that checkpoint
    independently of resource changes.
 3. The Repo rechecks current access and the same attachment before live

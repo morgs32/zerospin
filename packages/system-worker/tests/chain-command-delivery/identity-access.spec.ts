@@ -5,9 +5,7 @@ import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
-import {
-  sameSessionIdentity,
-} from '@zerospin/core/identity/sameSessionIdentity';
+import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';

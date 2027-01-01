@@ -4,17 +4,8 @@ import * as Bun from 'bun';
 
 import { serveTeamWorkerd } from './serveTeamWorkerd.mjs';
 
-/*
- * 1. Disconnect Bob and retain his predicted message at pushIndex 1.
- * 2. Let Alice take that ID while Bob is online but still has the original.
- * 3. Expire the first push, renew, then resolve only Bob's original as a conflict.
- * 4. Deliver a scheduled Team command to both open selections without a Node submission.
- * 5. Interrupt Bob’s recovery while Alice stays live, then recover Bob’s missing rows.
- * 6. Recover Bob from 100 to 500 with one private outcome and one pending replay.
- */
-test('recovers the Team original, scheduled work, and a disconnected Node from 100 to 500', async () => {
-  await using fixture = await serveTeamWorkerd();
-  await using view = new Bun.WebView({
+function openTeamView() {
+  return new Bun.WebView({
     backend: {
       type: 'chrome',
       url: false,
@@ -22,6 +13,20 @@ test('recovers the Team original, scheduled work, and a disconnected Node from 1
     },
     console,
   });
+}
+
+/*
+ * 1. Disconnect Bob and retain his predicted message at pushIndex 1.
+ * 2. Let Alice take that ID while Bob is online but still has the original.
+ * 3. Expire the first push, renew, then resolve only Bob's original as a conflict.
+ * 4. Deliver a scheduled Team command to both open selections without a Node submission.
+ * 5. Interrupt Bob’s recovery while Alice stays live, then recover Bob’s missing rows.
+ * 6. Recover Bob from 100 to 500 with one private outcome and one pending replay.
+ * 7. Remove a row at 501 before a second Node captures and after Bob captures.
+ */
+test('recovers the Team original, scheduled work, and a disconnected Node from 100 to 500', async () => {
+  await using fixture = await serveTeamWorkerd();
+  await using view = openTeamView();
   await view.navigate(fixture.url);
   await view.evaluate(
     'import("./team-chatroom.driver.js").then(module=>{globalThis.team=module})',
@@ -32,6 +37,7 @@ test('recovers the Team original, scheduled work, and a disconnected Node from 1
   await view.evaluate(
     'team.open("member").then(actor=>{globalThis.alice=actor})',
   );
+  let recoveryDevice;
   try {
     // 1. Stop network delivery. The local SQLite producer still assigns the edit.
     await view.evaluate('bob.network("offline")');
@@ -249,8 +255,37 @@ test('recovers the Team original, scheduled work, and a disconnected Node from 1
       await view.evaluate('bob.session.readSubmissions({limit:2})'),
     ).toMatchObject([{ pushIndex: 1, outcome: { _tag: 'Failure' } }]);
 
+    // Open another Node with Bob’s identity in a separate Chromium profile.
+    const reports = {
+      opened: Promise.withResolvers(),
+      prepared: Promise.withResolvers(),
+      partial: Promise.withResolvers(),
+      completed: Promise.withResolvers(),
+    };
+    recoveryDevice = Bun.spawn(
+      [
+        process.execPath,
+        new URL('./team-chatroom-device.mjs', import.meta.url).pathname,
+        fixture.url,
+      ],
+      {
+        ipc: report => reports[report.phase].resolve(report),
+        stderr: 'inherit',
+      },
+    );
+    const waitForDevice = phase =>
+      Promise.race([
+        reports[phase].promise,
+        recoveryDevice.exited.then(code => {
+          throw new Error(
+            'Team recovery device exited before ' + phase + ' (' + code + ')',
+          );
+        }),
+      ]);
+    const { snapshot: deviceStart } = await waitForDevice('opened');
+
     // 6. Bob stages against 99. Alice conflicts at 100 before Bob can push.
-    await fixture.addMembers(repaired.aggregateIndex, 99);
+    await fixture.addMembers(deviceStart.aggregateIndex, 99);
     await view.evaluate(
       'Promise.all([bob, alice].map(actor => actor.readWhen(s => s.aggregateIndex===99)))',
     );
@@ -272,6 +307,9 @@ test('recovers the Team original, scheduled work, and a disconnected Node from 1
     const aliceSubmissions = await view.evaluate(
       'alice.session.readSubmissions({limit:10})',
     );
+    recoveryDevice.send('prepare');
+    const { snapshot: heldAt100 } = await waitForDevice('prepared');
+    expect(heldAt100.nodeId).not.toBe(bobAt100.nodeId);
     // Lose the no-row final at 101 and add another original while Bob stays offline.
     await view.evaluate('bob.dropNextLivePatch({ disconnect: true })');
     await view.evaluate('bob.pause(false)');
@@ -386,6 +424,81 @@ test('recovers the Team original, scheduled work, and a disconnected Node from 1
       'msg_pending_recovery',
     );
 
+    // 7. The second Node has staged page one. Bob and Alice are following 500.
+    recoveryDevice.send('hold');
+    const { snapshot: heldPartial } = await waitForDevice('partial');
+    const firstPage = heldPartial.pages.at(-1);
+    expect(
+      heldPartial.resourceRequests[heldAt100.resourceRequests.length],
+    ).toMatchObject({
+      afterIndex: 100,
+    });
+    expect(firstPage).toMatchObject({
+      cursor: expect.objectContaining({ startedAtIndex: null }),
+      stagedRecoveryMember: {
+        modelName: 'membership',
+        resourceId: 'mem_user_recovery_102',
+        deleted: false,
+      },
+    });
+    expect(firstPage.stagedRecoveryMember.lastIndex).toBeLessThanOrEqual(500);
+    expect(heldPartial.memberships).not.toContain('user_recovery_102');
+    expect(caughtUp.memberships).toContain('user_recovery_102');
+
+    await fixture.removeFirstRecoveryMember();
+    const [bobTail, aliceTail] = await view.evaluate(
+      'Promise.all([bob, alice].map(actor => actor.readWhen(s => s.aggregateIndex===501)))',
+    );
+    for (const [tail, captured] of [
+      [bobTail, caughtUp],
+      [aliceTail, aliceAt500],
+    ]) {
+      expect(tail.ranges.at(-1)).toMatchObject({
+        from: 500,
+        through: 501,
+        deleted: 1,
+        upserted: 0,
+        resolutions: [],
+      });
+      expect(tail.resourceRequests).toEqual(captured.resourceRequests);
+      expect(tail.memberships).not.toContain('user_recovery_102');
+    }
+
+    recoveryDevice.send('release');
+    const { snapshot: heldFinal, submissions: heldSubmissions } =
+      await waitForDevice('completed');
+    expect(heldFinal).toMatchObject({
+      nodeId: heldAt100.nodeId,
+      outcomeIndex: 0,
+      pushIndex: 0,
+    });
+    const heldPages = heldFinal.pages.slice(heldAt100.pages.length);
+    expect(heldPages[0]).toEqual(firstPage);
+    expect(heldPages.at(-1)).toMatchObject({
+      checkpoint: { aggregateIndex: 501 },
+    });
+    expect(heldPages).toContainEqual(
+      expect.objectContaining({
+        stagedRecoveryMember: {
+          modelName: 'membership',
+          resourceId: firstPage.stagedRecoveryMember.resourceId,
+          deleted: true,
+          resource: null,
+          lastIndex: 501,
+        },
+      }),
+    );
+    expect(heldFinal.memberships.toSorted()).toEqual(
+      aliceTail.memberships.toSorted(),
+    );
+    expect(heldFinal.memberships).not.toContain('user_recovery_102');
+    expect(heldFinal.outcomes.slice(heldAt100.outcomes.length)).toMatchObject([
+      { through: 501, hasMore: false, resolutions: [] },
+    ]);
+    expect(heldSubmissions).toEqual([]);
+    recoveryDevice.send('finish');
+    expect(await recoveryDevice.exited).toBe(0);
+
     await view.evaluate('bob.network("offline")');
     const offline = JSON.parse(
       await view.evaluate(
@@ -401,6 +514,10 @@ test('recovers the Team original, scheduled work, and a disconnected Node from 1
       },
     ]);
   } finally {
+    if (recoveryDevice && recoveryDevice.exitCode === null) {
+      recoveryDevice.kill();
+      await recoveryDevice.exited;
+    }
     await view.evaluate('Promise.all([bob.dispose(),alice.dispose()])');
   }
-}, 180_000);
+}, 240_000);

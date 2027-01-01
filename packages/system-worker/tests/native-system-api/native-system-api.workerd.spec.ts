@@ -3287,11 +3287,12 @@ systemTest(
       credentials: { userId: 'other' },
     });
     const outsider = await changed.openSession(viewerRequest);
-    expect((await outsider.getSnapshot(snapshot(nodeId))).result).toMatchObject(
-      {
+    await expect
+      .poll(async () => (await outsider.getSnapshot(snapshot(nodeId))).result)
+      .toMatchObject({
+        _tag: 'Failure',
         failure: { code: 'node-admission-identity-mismatch' },
-      },
-    );
+      });
     const refused = await connectAggregateSession(
       await outsider.createWebSocketTicket(ticketRequest),
     );
