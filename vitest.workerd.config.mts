@@ -348,6 +348,15 @@ const teamHttpReleases = [
   aggregateRelease('user', 1, join(teamHttp, 'system.ts'), 'userV1'),
   serviceRelease('users', 1, join(chatroom, 'usersV1.ts'), 'usersV1'),
 ];
+const directoryReadinessReleases = [
+  ...teamHttpReleases,
+  serviceRelease(
+    'search',
+    1,
+    join(teamHttp, 'directory-recovery/searchV1.ts'),
+    'searchV1',
+  ),
+];
 const profileFixtures = resolve('examples/team-chatroom/tests/selection');
 const profileReleases = [
   aggregateRelease(
@@ -465,16 +474,12 @@ const fixturePlacements: Readonly<
     runner: { serviceName: 'users', serviceVersion: 2 },
   },
   'selection-readiness-paired': {
-    releases: [
-      ...teamHttpReleases,
-      serviceRelease(
-        'search',
-        1,
-        join(teamHttp, 'directory-recovery/searchV1.ts'),
-        'searchV1',
-      ),
-    ],
+    releases: directoryReadinessReleases,
     runner: { aggregateName: 'team', aggregateVersion: 2 },
+  },
+  'selection-readiness-enrollment': {
+    releases: directoryReadinessReleases,
+    runner: 'system',
   },
   'selection-hosted-aggregate': {
     releases: [
