@@ -3263,3 +3263,211 @@ it('recovers timed-out hosted Start and End requests at an unchanged Users posit
     loseStartReply.resolve();
   }
 }, 125_000);
+
+it('preserves the Beacon first-use bound when its earliest sharing evaluator retires', async () => {
+  await manualCatalogAlarm();
+  await acceptInitialHostedCatalog(
+    baseline,
+    incumbentPins,
+    organization.aggregateName,
+    [],
+  );
+  await acceptHostedSuccessor(candidate, pins);
+  const aggregateId = 'beacon';
+  const systemId = getInstanceSystemId();
+  const address = { ...successor, aggregateId };
+  const key = { systemId, ...address };
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const source = Effect.runSync(
+    getServiceChain({ key: { systemId, ...users } }),
+  );
+  const publisher = await Effect.runPromise(
+    getServiceVersionRepo({ key: { systemId, ...users } }),
+  );
+  const consumer = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  const local = env.HOSTED_SELECTION_CONSUMER.getByName(
+    Effect.runSync(aggregateVersionRepoNameUtils.makeName(key)),
+  );
+  const gateway = new GatewayApi(
+    Layer.succeed(GatewayRequest, { signal: undefined }),
+  );
+  const zerospinSecretKey = env.ZEROSPIN_SECRET_KEY;
+  assert(zerospinSecretKey);
+  const api = await gateway.getSystemApi({ zerospinSecretKey });
+  const read = prepareReadQuery(
+    makeQueryDbVersion(system.aggregates.organization.releases[2]).findMany(
+      profile,
+      { orderBy: { id: 'asc' } },
+    ),
+  );
+  const request: Parameters<typeof api.executeAggregateQuery>[0] = {
+    args: [{ ...address, ...read.request }],
+    traceContext: null,
+  };
+  const grant = () =>
+    runInDurableObject(catalog(), (_, { storage: { kv } }) =>
+      kv.get(selectionReadinessKey(successor, aggregateId)),
+    );
+
+  expect(
+    (
+      await source.executeDirectCommand({
+        command: {
+          ...users,
+          origin: 'direct',
+          commandName: 'saveProfiles',
+          contractVersion: 1,
+          payload: '{"organizationId":"beacon","suffix":"original-bound"}',
+        },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  const bindingName = getOwnerReleaseBindingName(users);
+  const owner = env[bindingName];
+  assert(owner);
+  const captures: { version: number; id: string; through: number }[] = [];
+  Reflect.set(
+    env,
+    bindingName,
+    new Proxy(owner, {
+      get(binding, method) {
+        if (method === 'catchupServiceSelection') {
+          const catchup: typeof owner.catchupServiceSelection = async (
+            source,
+            input,
+            lifetime,
+          ) => {
+            const reply = await binding.catchupServiceSelection(
+              source,
+              input,
+              lifetime,
+            );
+            if (
+              input.binding.aggregateId === aggregateId &&
+              input.initializationId &&
+              reply.result._tag === 'Success'
+            ) {
+              captures.push({
+                version: input.binding.aggregateVersion,
+                id: input.initializationId,
+                through: reply.result.success,
+              });
+              if (captures.length === 1) {
+                throw new Error('drop Beacon publisher readiness reply');
+              }
+            }
+            return reply;
+          };
+          return catchup;
+        }
+        const value: unknown = Reflect.get(binding, method);
+        return typeof value === 'function'
+          ? (...args: unknown[]) => Reflect.apply(value, binding, args)
+          : value;
+      },
+    }),
+  );
+  try {
+    expect((await api.executeAggregateQuery(request)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'zerospin-deployment-system-repo-unavailable' },
+    });
+    expect(captures).toEqual([
+      { version: 1, id: expect.any(String), through: 1 },
+    ]);
+    expect(await grant()).toBeUndefined();
+    const [initial] = await rows(chain, 'selectionAssignments');
+    assert(initial);
+    expect(initial).toMatchObject({
+      inputTag: 'Initial',
+      aggregateVersion: 1,
+      sourceIndex: 1,
+      destinationIndex: 1,
+    });
+
+    expect((await catalog().retireRelease(organization)).result).toMatchObject({
+      _tag: 'Success',
+      success: { status: 'retired', release: organization },
+    });
+    expect(await rows(chain, 'selectionAssignments')).toEqual([initial]);
+    expect(await rows(publisher, 'subscriptions')).toMatchObject([
+      {
+        aggregateId,
+        aggregateVersion: 1,
+        startCommandId: initial.id,
+        stopSourceIndex: null,
+        endCommandId: null,
+      },
+    ]);
+
+    await local.holdMaterialization([2]);
+    expect(
+      (
+        await source.executeDirectCommand({
+          command: {
+            ...users,
+            origin: 'direct',
+            commandName: 'saveProfiles',
+            contractVersion: 1,
+            payload: '{"organizationId":"beacon","suffix":"later-bound"}',
+          },
+        })
+      ).result,
+    ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+    await expect
+      .poll(() => rows(chain, 'selectionAssignments'))
+      .toMatchObject([
+        initial,
+        {
+          inputTag: 'Delta',
+          aggregateVersion: 1,
+          sourceIndex: 2,
+          destinationIndex: 2,
+        },
+      ]);
+    const [, later] = await rows(chain, 'selectionAssignments');
+    assert(later);
+    expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
+
+    const retried = (await api.executeAggregateQuery(request)).result;
+    expect(captures).toEqual([captures[0], { ...captures[0], version: 2 }]);
+    assert(retried._tag === 'Success');
+    expect(read.mapRows(retried.success.rows)).toMatchObject([
+      { id: 'pro_aliceoriginal-bound', username: 'Alice' },
+      { id: 'pro_boboriginal-bound', username: 'Bob' },
+    ]);
+    expect(await grant()).toBe('ready');
+    expect(
+      (await consumer.readEvaluatedCommand({ aggregateIndex: 1 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { id: initial.id, outcome: { _tag: 'Success' } },
+    });
+    expect(
+      (await consumer.readEvaluatedCommand({ aggregateIndex: 2 })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-committed-result-missing' },
+    });
+    expect(await rows(chain, 'selectionAssignments')).toEqual([initial, later]);
+
+    await local.holdMaterialization([]);
+    expect((await consumer.catchupCommands(2)).result._tag).toBe('Success');
+    expect(
+      (await consumer.readEvaluatedCommand({ aggregateIndex: 2 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { id: later.id, outcome: { _tag: 'Success' } },
+    });
+    const after = (await api.executeAggregateQuery(request)).result;
+    assert(after._tag === 'Success');
+    expect(read.mapRows(after.success.rows)).toMatchObject([
+      { id: 'pro_alicelater-bound' },
+      { id: 'pro_aliceoriginal-bound' },
+      { id: 'pro_boblater-bound' },
+      { id: 'pro_boboriginal-bound' },
+    ]);
+  } finally {
+    Reflect.set(env, bindingName, owner);
+  }
+}, 20_000);
