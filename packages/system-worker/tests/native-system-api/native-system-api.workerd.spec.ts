@@ -2,13 +2,17 @@ import { assert, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
+import {
+  AggregateLegacySocketServerMessageSchema,
+  AggregateSocketServerMessageSchema,
+} from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { System } from '@zerospin/core/system/System';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, type IResult } from '@zerospin/error';
@@ -52,6 +56,7 @@ import type { IState } from '../../src/actorSocket/types.ts';
 import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
+import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
@@ -76,6 +81,7 @@ import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import * as serviceRepos from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
+import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
@@ -98,6 +104,8 @@ declare global {
   namespace Cloudflare {
     interface Env {
       NATIVE_TEST_SYSTEM_REPO: DurableObjectNamespace<SystemRepo>;
+      NATIVE_LEGACY_ACCOUNT_ACTOR: DurableObjectNamespace<AggregateActorVersionRepo>;
+      NATIVE_LEGACY_MAILBOX_ACTOR: DurableObjectNamespace<AggregateActorVersionRepo>;
     }
   }
 }
@@ -227,31 +235,105 @@ afterEach(async () => {
   await reset();
 });
 
-async function connectActorSocket(
-  systemRepo: Pick<DurableObjectStub<SystemRepo>, 'fetch'>,
+// Exercise retained ActorChain delivery using the checkpoint from the owning Actor Repo.
+async function connectLegacyActorSocket(
+  systemRepo: DurableObjectStub<SystemRepo>,
   { result }: { result: IResult<{ ticket: string }> },
 ) {
   if (result._tag === 'Failure') throw result.failure;
   const { ticket } = result.success;
-  const response = await systemRepo.fetch(
-    new Request(
-      `https://tickets.example/ws-aggregate-session-commands?ticket=${ticket}`,
-      { headers: { Upgrade: 'websocket' } },
+  const admission = await runInDurableObject(systemRepo, instance =>
+    Effect.runPromise(
+      consumeSessionWebSocketTicket({
+        db: instance.db,
+        ticket,
+        sessionFamily: 'aggregate',
+      }),
     ),
+  );
+  if (admission.kind !== 'aggregateActor') {
+    expect.fail('Expected an Aggregate admission');
+  }
+  const sourceKey = {
+    systemId: getInstanceSystemId(),
+    aggregateName: admission.aggregateName,
+    aggregateId: admission.aggregateId,
+    aggregateVersion: admission.aggregateVersion,
+    actorName: admission.aggregateSessionLock.origin.actorName,
+    actorVersion: admission.aggregateSessionLock.origin.actorVersion,
+    identity: admission.claims.identity,
+  };
+  const chain = Effect.runSync(getAggregateActorChain({ key: sourceKey }));
+  const namespace =
+    sourceKey.aggregateName === 'account'
+      ? env.NATIVE_LEGACY_ACCOUNT_ACTOR
+      : env.NATIVE_LEGACY_MAILBOX_ACTOR;
+  const repo = namespace.getByName(
+    Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(sourceKey)),
+  );
+  const enrollment = await Effect.runPromise(
+    readRpcEnvelope(
+      await repo.getRepoTableRows({ tableName: 'actorEnrollment' }),
+    ),
+  );
+  const {
+    rows: [checkpoint],
+  } = Schema.decodeUnknownSync(
+    Schema.Struct({
+      rows: Schema.Array(
+        Schema.Struct({
+          caughtUpThrough: Schema.NullOr(Schema.Number),
+          dispositionChainHash: Schema.NullOr(Schema.String),
+        }),
+      ),
+    }),
+  )(enrollment);
+  if (
+    typeof checkpoint?.caughtUpThrough === 'number' &&
+    typeof checkpoint.dispositionChainHash === 'string'
+  ) {
+    expect(
+      (
+        await chain.initializeCheckpoint({
+          sourceKey,
+          checkpoint: {
+            caughtUpThrough: checkpoint.caughtUpThrough,
+            dispositionChainHash: checkpoint.dispositionChainHash,
+          },
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect(
+      (await repo.setSessionDemand('legacy-history-fixture', true)).result._tag,
+    ).toBe('Success');
+  }
+  const response = await chain.fetch(
+    new Request('https://tickets.example/ws-aggregate-session-commands', {
+      headers: {
+        Upgrade: 'websocket',
+        'x-zerospin-admission': JSON.stringify(admission),
+      },
+    }),
   );
   return observeSocket(response);
 }
+// This suite still exercises the retained AggregateActorChain directly.
+const TestAggregateSocketFrame = Schema.Union([
+  AggregateSocketServerMessageSchema,
+  AggregateLegacySocketServerMessageSchema,
+]);
+
 async function observeSocket(response: Response) {
   expect(response.status).toBe(101);
   const socket = response.webSocket;
   if (socket === null) expect.fail('Expected an Actor WebSocket');
-  type IFrame = typeof AggregateSocketServerMessageSchema.Type;
+  type IFrame = typeof TestAggregateSocketFrame.Type;
   const frames: IFrame[] = [];
   const closed: { code: number; reason: string }[] = [];
   const ready = Promise.withResolvers<IFrame>();
   let pending: PromiseWithResolvers<IFrame> | undefined = ready;
   const decode = Schema.decodeUnknownSync(
-    Schema.fromJsonString(AggregateSocketServerMessageSchema),
+    Schema.fromJsonString(TestAggregateSocketFrame),
   );
   socket.addEventListener('message', event => {
     try {
@@ -418,6 +500,114 @@ describeSystem?.('Organization access to Mailbox', () => {
       });
     }
   }
+  it('keeps a neighboring Mailbox release live after retiring an established Actor socket', async () => {
+    expect(
+      (await organization.executeDirectCommand(grant)).result,
+    ).toMatchObject(allowed);
+    expect(
+      (await mailbox.executeDirectCommand(initialize)).result,
+    ).toMatchObject(allowed);
+
+    async function follow(aggregateVersion: 1 | 2, nodeId: string) {
+      const actor =
+        await mailboxApi(aggregateVersion).authenticate(authentication);
+      const session = await actor.openSession(
+        aggregateVersion === 1 ? request : requestV2,
+      );
+      await expect
+        .poll(
+          async () => (await session.getSnapshot(snapshot(nodeId))).result,
+          {
+            timeout: 6000,
+          },
+        )
+        .toMatchObject({ success: { aggregateIndex: 1 } });
+      const { result } = await session.createWebSocketTicket(ticketRequest);
+      if (result._tag === 'Failure') throw result.failure;
+      const connection = await observeSocket(
+        await SELF.fetch(
+          `https://tickets.example/ws-aggregate-session-commands?ticket=${result.success.ticket}`,
+          { headers: { Upgrade: 'websocket' } },
+        ),
+      );
+      const { socket, frames } = connection;
+      socket.send(
+        JSON.stringify({
+          type: 'resume',
+          nodeId,
+          aggregateIndex: 0,
+          dispositionChainHash: genesisDispositionChainHash(),
+          outcomeIndex: 0,
+        }),
+      );
+      socket.send(
+        JSON.stringify({
+          type: 'readResourceChanges',
+          request: { afterIndex: null },
+        }),
+      );
+      const { page } = await vi.waitUntil(
+        () => frames.find(frame => frame.type === 'resourcePage'),
+        6000,
+      );
+      assert(page.checkpoint && page.view);
+      socket.send(
+        JSON.stringify({
+          type: 'follow',
+          checkpoint: page.checkpoint,
+          view: page.view,
+          outcomeIndex: 0,
+        }),
+      );
+      await expect.poll(() => frames.at(-1)?.type).toBe('following');
+      return { ...connection, [Symbol.dispose]: () => socket.close(1000) };
+    }
+
+    using surviving = await follow(1, 'node_surviving');
+    using retired = await follow(2, 'node_retired');
+    const release = { aggregateName: 'mailbox', aggregateVersion: 2 };
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    const baseline = retired.frames.length;
+    expect((await catalog.retireRelease(release)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
+    expect((await mailbox.executeDirectCommand(earlier)).result).toMatchObject(
+      allowed,
+    );
+
+    if (retired.socket.readyState === WebSocket.OPEN) {
+      retired.socket.send(
+        JSON.stringify({
+          type: 'readResourceChanges',
+          request: { afterIndex: null },
+        }),
+      );
+    }
+    await expect.poll(() => retired.closed.at(0)).toEqual(revokedSocket);
+    await expect
+      .poll(() => surviving.frames.at(-1))
+      .toMatchObject({
+        type: 'livePatch',
+        from: { aggregateIndex: 1 },
+        through: { aggregateIndex: 2 },
+        delta: {
+          upserted: [{ modelName: 'mailbox', messages: '["earlier"]' }],
+        },
+        resolutions: [],
+      });
+    expect(
+      retired.frames
+        .slice(baseline)
+        .filter(
+          frame =>
+            frame.type === 'resourcePage' ||
+            frame.type === 'livePatch' ||
+            frame.type === 'pushResolutions',
+        ),
+    ).toEqual([]);
+  }, 20000);
+
   it('checks the Service Actor’s pinned Organization read again after an outage', async () => {
     await pauseDelivery();
     const access = await new ServiceApi({
@@ -499,7 +689,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     expect(initialized.result).toMatchObject(allowed);
 
     await pauseDelivery();
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
     const identity = await mailboxApi(1).authenticate(authentication);
     const session = await identity.openSession(request);
     const next = await mailboxApi(2).authenticate(authentication);
@@ -527,6 +717,10 @@ describeSystem?.('Organization access to Mailbox', () => {
       (await secondDevice.getSnapshot({ args: [phone], traceContext: null }))
         .result,
     ).toMatchObject({ success: { aggregateIndex: 1 } });
+    const early = await connectLegacyActorSocket(
+      systemRepo,
+      await secondDevice.createWebSocketTicket(ticketRequest),
+    );
     expect(
       (
         await secondDevice.getBrowserCommands({
@@ -535,10 +729,6 @@ describeSystem?.('Organization access to Mailbox', () => {
         })
       ).result,
     ).toMatchObject({ failure: { code: 'session-replay-cursor-invalid' } });
-    const early = await connectActorSocket(
-      systemRepo,
-      await secondDevice.createWebSocketTicket(ticketRequest),
-    );
     early.socket.send(
       JSON.stringify({
         type: 'resume',
@@ -561,7 +751,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     expect(initialized.result).toMatchObject(allowed);
 
     await pauseDelivery();
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
     const systemId = getInstanceSystemId();
 
     const identity = await mailboxApi(1).authenticate(authentication);
@@ -587,10 +777,10 @@ describeSystem?.('Organization access to Mailbox', () => {
       aggregateIndex: 1,
       dispositionChainHash: baseline.success.dispositionChainHash,
     });
-    const live = await connectActorSocket(systemRepo, first);
+    const live = await connectLegacyActorSocket(systemRepo, first);
     live.socket.send(resume);
     await expect.poll(() => live.frames.at(-1)?.type).toBe('replay-complete');
-    const lagging = await connectActorSocket(
+    const lagging = await connectLegacyActorSocket(
       systemRepo,
       await session.createWebSocketTicket(ticketRequest),
     );
@@ -2301,7 +2491,7 @@ describeHolder?.('Account holder access', () => {
     };
   }
   systemTest('withholds the checkpoint on an access outage', async () => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
     const source = aggregateChain(aggregateId);
     const identity = await api().authenticate(credentials);
     await source.admitDirectCommand({ command: grant });
@@ -2310,7 +2500,7 @@ describeHolder?.('Account holder access', () => {
     );
     const session = await identity.openSession(request);
     const resume = await readHolderCheckpoint(session);
-    const held = await connectActorSocket(
+    const held = await connectLegacyActorSocket(
       systemRepo,
       await session.createWebSocketTicket(ticketRequest),
     );
@@ -2333,7 +2523,7 @@ describeHolder?.('Account holder access', () => {
   });
 
   systemTest('ignores a refusal for a replaced user', async () => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
     const source = aggregateChain(aggregateId);
     const history = Effect.runSync(
       getAggregateActorChain({ key: holderKey() }),
@@ -2348,7 +2538,7 @@ describeHolder?.('Account holder access', () => {
     expect(checkpoint.aggregateIndex).toBe(1);
     const resume = JSON.stringify(checkpoint);
     const secondSession = await identity.openSession(request);
-    const replaced = await connectActorSocket(
+    const replaced = await connectLegacyActorSocket(
       systemRepo,
       await secondSession.createWebSocketTicket(ticketRequest),
     );
@@ -2384,27 +2574,26 @@ describeHolder?.('Account holder access', () => {
   aggregateTest('retries open and resume after replay fails', async () => {
     const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
     const source = aggregateChain(aggregateId);
-    const projection = Effect.runSync(
-      AggregateActorVersionRepo.getRepo({ key: holderKey() }),
-    );
     const identity = await api().authenticate(credentials);
     await source.admitDirectCommand({ command: grant });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
     const first = await identity.openSession(request);
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
     const checkpoint = await readHolderCheckpoint(first);
     expect(checkpoint.aggregateIndex).toBe(1);
     const resume = JSON.stringify(checkpoint);
-    const interrupted = await connectActorSocket(
-      systemRepo,
-      await first.createWebSocketTicket(ticketRequest),
-    );
+    async function connect() {
+      const { result } = await first.createWebSocketTicket(ticketRequest);
+      if (result._tag === 'Failure') throw result.failure;
+      return observeSocket(
+        await systemRepo.fetch(
+          `https://tickets.example/ws-aggregate-session-commands?ticket=${result.success.ticket}`,
+          { headers: { Upgrade: 'websocket' } },
+        ),
+      );
+    }
+    const interrupted = await connect();
     const timeout = await Effect.runPromise(
       makeWorkerRpcEnvelope(
         Effect.fail(makeZerospinError('aggregate-replay-adapter-timeout')),
@@ -2433,19 +2622,27 @@ describeHolder?.('Account holder access', () => {
     expect(interrupted.frames.at(-1)?.type).toBe('ready');
     outage.mockRestore();
 
-    const { socket, frames } = await connectActorSocket(
-      systemRepo,
-      await first.createWebSocketTicket(ticketRequest),
-    );
+    const { socket, frames } = await connect();
     socket.send(resume);
-    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+    socket.send(
+      JSON.stringify({
+        type: 'readResourceChanges',
+        request: { afterIndex: null },
+      }),
+    );
+    await expect
+      .poll(() => frames.at(-1))
+      .toMatchObject({
+        type: 'resourcePage',
+        page: { checkpoint: { aggregateIndex: 1 } },
+      });
 
     socket.close();
   });
   systemTest(
     'rechecks snapshots and replay on revocation',
     async () => {
-      const systemRepo = env.SYSTEM_REPO.getByName('system');
+      const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
       const source = aggregateChain(aggregateId);
       const history = Effect.runSync(
         getAggregateActorChain({ key: holderKey() }),
@@ -2464,13 +2661,13 @@ describeHolder?.('Account holder access', () => {
         expect.fail('Expected Actor access');
       }
 
-      const { socket, frames, closed } = await connectActorSocket(
+      const { socket, frames, closed } = await connectLegacyActorSocket(
         systemRepo,
         await first.createWebSocketTicket(ticketRequest),
       );
       socket.send(resume);
       await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
-      const lagging = await connectActorSocket(
+      const lagging = await connectLegacyActorSocket(
         systemRepo,
         await first.createWebSocketTicket(ticketRequest),
       );
@@ -2630,9 +2827,17 @@ describeHolder?.('Account holder access', () => {
     20_000,
   );
 });
-systemTest(
-  'forwards retained Aggregate Actor admissions once with only their trusted headers',
-  async () => {
+const ownerSocketRunner = isWorkerdProject('native-system-api-aggregate');
+const aggregateSocketTest = ownerSocketRunner ? it : ticketTest;
+const aggregateSocketRoutes = ownerSocketRunner
+  ? (['self-hosted-owner'] as const)
+  : isWorkerdProject('native-system-api-colocated')
+    ? (['co-located'] as const)
+    : (['self-hosted', 'hosted-dispatch'] as const);
+
+aggregateSocketTest.each(aggregateSocketRoutes)(
+  'forwards a spent Aggregate Session admission over the %s route',
+  async route => {
     const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
@@ -2644,77 +2849,152 @@ systemTest(
       projection: {},
       identityBindings: {},
     };
-    const path = '/ws-aggregate-session-commands';
-    const forwarded: { key: object; request: Request }[] = [];
-    vi.spyOn(AggregateActorChain.prototype, 'fetch').mockImplementation(
-      async function (this: AggregateActorChain, request: Request) {
-        forwarded.push({ key: this.key, request });
-        return new Response('Aggregate Actor forwarded', { status: 200 });
-      },
-    );
-
+    const legacyChain = vi.spyOn(AggregateActorChain.prototype, 'fetch');
     const actor = await viewerApi().authenticate({
       aggregateId: actorClaims.aggregateId,
       credentials: { userId: actorClaims.identity.userId },
     });
     const session = await actor.openSession(viewerRequest);
-    const issued = await session.createWebSocketTicket(ticketRequest);
-    if (issued.result._tag !== 'Success') {
+    const { result } = await session.createWebSocketTicket(ticketRequest);
+    if (result._tag !== 'Success') {
       expect.fail('Expected an authenticated Aggregate Actor ticket');
     }
-    const ticket = issued.result.success.ticket;
-    const url = `https://tickets.example${path}?ticket=${ticket}`;
-    const request = new Request(url, {
-      headers: {
-        Upgrade: 'websocket',
-        'x-zerospin-admission': 'forged',
-        'x-zerospin-origin': 'caller-origin',
-        'x-zerospin-claims': 'caller-claims',
-        'x-zerospin-producer': 'caller-node',
-        'x-zerospin-unissued': 'caller-authority',
-        'x-forward-test': 'retained',
-      },
-    });
-    expect((await systemRepo.fetch(request)).status).toBe(200);
-    expect(forwarded).toHaveLength(1);
-    const [received] = forwarded;
-    if (received === undefined) {
-      expect.fail('Expected the addressed Chain fetch');
-    }
+    const { ticket } = result.success;
+    const url = `https://tickets.example/ws-aggregate-session-commands?ticket=${ticket}`;
+    const headers = {
+      Upgrade: 'websocket',
+      'x-zerospin-owner-release':
+        '{"aggregateName":"account","aggregateVersion":2}',
+      'x-zerospin-admission': 'forged',
+      'x-zerospin-system-id': 'caller-system',
+      'x-zerospin-origin': 'caller-origin',
+      'x-zerospin-claims': 'caller-claims',
+      'x-zerospin-producer': 'caller-node',
+      'x-zerospin-unissued': 'caller-authority',
+    };
+    const fetchSessionSocket = (socketUrl: string) =>
+      ownerSocketRunner
+        ? systemRepo.fetch(new Request(socketUrl, { headers }))
+        : SELF.fetch(socketUrl, { headers });
+    expect((await fetchSessionSocket(url + '&aggregateVersion=2')).status).toBe(
+      400,
+    );
 
-    expect(received.key).toEqual({
-      systemId: getInstanceSystemId(),
-      aggregateName: account.aggregateName,
-      actorName: viewer.name,
-      aggregateId: actorClaims.aggregateId,
-      identity: actorClaims.identity,
-    });
-    const forwardedUrl = new URL(received.request.url);
-    expect(forwardedUrl.pathname).toBe(path);
-    expect(forwardedUrl.search).toBe('');
-    expect(received.request.url).not.toContain(ticket);
-    expect(received.request.headers.get('x-forward-test')).toBe('retained');
-    expect(
-      Object.fromEntries(
-        Array.from(received.request.headers).filter(([name]) =>
-          name.startsWith('x-zerospin-'),
+    // Use the real release Worker after the hosted routing handoff.
+    const forward = vi.fn(async (request: Request) => {
+      expect(new URL(request.url).search).toBe('');
+      expect(
+        Object.fromEntries(
+          Array.from(request.headers).filter(([name]) =>
+            name.startsWith('x-zerospin-'),
+          ),
         ),
-      ),
-    ).toEqual({
-      'x-zerospin-admission': expect.any(String),
+      ).toEqual({
+        'x-zerospin-owner-release': JSON.stringify(account),
+        'x-zerospin-system-id': getInstanceSystemId(),
+        'x-zerospin-admission': expect.any(String),
+      });
+      expect(JSON.parse(request.headers.get('x-zerospin-admission')!)).toEqual({
+        ...account,
+        kind: 'aggregateActor',
+        aggregateId: actorClaims.aggregateId,
+        claims: actorClaims,
+        nodeId: null,
+        aggregateSessionLock: viewerLock,
+      });
+      const otherRelease =
+        env[
+          getOwnerReleaseBindingName({
+            ...account,
+            aggregateVersion: 2,
+          })
+        ]!;
+      expect((await otherRelease.fetch(new Request(request))).status).toBe(409);
+      const release = env[getOwnerReleaseBindingName(account)]!;
+      const wrongSystem = new Request(request);
+      wrongSystem.headers.set('x-zerospin-system-id', 'another-system');
+      expect((await release.fetch(wrongSystem)).status).toBe(409);
+      return release.fetch(request);
     });
-    expect(
-      JSON.parse(received.request.headers.get('x-zerospin-admission')!),
-    ).toEqual({
-      ...account,
-      kind: 'aggregateActor',
-      aggregateId: actorClaims.aggregateId,
-      claims: actorClaims,
-      nodeId: null,
-      aggregateSessionLock: viewerLock,
-    });
-    expect((await systemRepo.fetch(new Request(request))).status).toBe(401);
-    expect(forwarded).toHaveLength(1);
+    let socket: WebSocket | null = null;
+    let status: number;
+    if (route === 'hosted-dispatch') {
+      status = await runInDurableObject(
+        env.NATIVE_TEST_SYSTEM_REPO.getByName('system'),
+        async instance => {
+          const response = await withEnv(
+            { ...env, ZEROSPIN_HOSTED_INSTANCE_ROUTING: { fetch: forward } },
+            () => instance.fetch(new Request(url, { headers })),
+          );
+          if (!(response instanceof Response)) {
+            return expect.fail('Missing upgrade response');
+          }
+          // The Workerd inspection request cannot itself return a WebSocket.
+          response.webSocket?.accept();
+          response.webSocket?.close();
+          return response.status;
+        },
+      );
+    } else {
+      const response = await fetchSessionSocket(url);
+      status = response.status;
+      socket = response.webSocket;
+      socket?.accept();
+    }
+    expect(status).toBe(101);
+    try {
+      if (route === 'co-located' || route === 'self-hosted-owner') {
+        const repo = Effect.runSync(
+          AggregateActorVersionRepo.getRepo({
+            key: {
+              systemId: getInstanceSystemId(),
+              ...viewerAddress,
+              aggregateId: actorClaims.aggregateId,
+              identity: actorClaims.identity,
+            },
+          }),
+        );
+        const inspect = () =>
+          runInDurableObject(repo, (_repo, ctx) =>
+            ctx.getWebSockets().map(socket => {
+              const { generation } = socket.deserializeAttachment();
+              return {
+                generation,
+                admission: ctx.storage.kv.get(
+                  'aggregate-session/' + generation,
+                ),
+              };
+            }),
+          );
+        const attachments = await inspect();
+        expect(attachments).toEqual([
+          {
+            generation: expect.any(String),
+            admission: {
+              ...account,
+              kind: 'aggregateActor',
+              aggregateId: actorClaims.aggregateId,
+              claims: actorClaims,
+              nodeId: null,
+              aggregateSessionLock: viewerLock,
+            },
+          },
+        ]);
+        await evictDurableObject(repo);
+        expect(await inspect()).toEqual(attachments);
+      }
+      const reused = await fetchSessionSocket(url);
+      expect(reused.status).toBe(401);
+      expect(await reused.json()).toEqual({
+        message: 'WebSocket ticket is invalid or expired',
+      });
+      expect(legacyChain).not.toHaveBeenCalled();
+      expect(forward).toHaveBeenCalledTimes(
+        route === 'hosted-dispatch' ? 1 : 0,
+      );
+    } finally {
+      socket?.close();
+    }
   },
 );
 
@@ -2750,9 +3030,18 @@ aggregateTest(
       'Success',
     );
     const actor = Effect.runSync(AggregateActorVersionRepo.getRepo({ key }));
+    const identity = await viewerApi().authenticate({
+      ...viewerIdentity,
+      aggregateId: key.aggregateId,
+    });
+    const session = await identity.openSession(viewerRequest);
     // Drive one import page at a time while the original commands change the source.
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
-    await actor.awaitStartup();
+    expect(
+      (await session.getSnapshot(snapshot('node_import'))).result,
+    ).toMatchObject({
+      failure: { code: 'actor-initializing' },
+    });
     await runDurableObjectAlarm(actor);
     clock.mockRestore();
     await expect
@@ -3045,7 +3334,7 @@ const operatorIdentity = {
   credentials: { passcode: '2468' },
 };
 
-function readSessionAdmission(chain: AggregateActorChain | ServiceActorChain) {
+function readSessionAdmission(chain: ServiceActorChain) {
   const [connection, extra] = chain.getConnections<IState>();
   if (extra) throw new Error('Unexpected second Actor socket');
   const state = connection?.state;
@@ -3057,26 +3346,6 @@ function readSessionAdmission(chain: AggregateActorChain | ServiceActorChain) {
 }
 
 ticketTest.each([
-  {
-    path: '/ws-aggregate-session-commands',
-    modelNames: [],
-    claims: viewerClaims,
-    sessionName: viewerRequest.sessionName,
-    readState() {
-      const chain = Effect.runSync(
-        getAggregateActorChain({ key: viewerKey() }),
-      );
-      return runInDurableObject(chain, readSessionAdmission);
-    },
-    async issue() {
-      const actor = await viewerApi().authenticate(viewerIdentity);
-      const session = await actor.openSession({
-        ...viewerRequest,
-        aggregateSessionLock: { ...viewerLock, models: {} },
-      });
-      return session.createWebSocketTicket(ticketRequest);
-    },
-  },
   {
     path: '/ws-service-session-commands',
     modelNames: ['reservation'],
@@ -3286,7 +3555,7 @@ serviceTest(
 systemTest.each(['resubscribe', 'delete lock', 'expire'] as const)(
   'revalidates a held history delivery when the viewer changes state (%s)',
   async change => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
     expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
@@ -3308,9 +3577,12 @@ systemTest.each(['resubscribe', 'delete lock', 'expire'] as const)(
       },
     });
     if (result._tag === 'Failure') throw result.failure;
-    const { socket, frames, closed } = await connectActorSocket(systemRepo, {
-      result: { _tag: 'Success', success: { ticket: result.success } },
-    });
+    const { socket, frames, closed } = await connectLegacyActorSocket(
+      systemRepo,
+      {
+        result: { _tag: 'Success', success: { ticket: result.success } },
+      },
+    );
     socket.send(
       JSON.stringify({
         type: 'resume',
@@ -3420,7 +3692,7 @@ systemTest.each(['resubscribe', 'delete lock', 'expire'] as const)(
 systemTest(
   'reveals private failure and progress only on the original Node socket',
   async () => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
     expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
@@ -3436,11 +3708,11 @@ systemTest(
         .poll(async () => (await session.getSnapshot(snapshot(device))).result)
         .toMatchObject({ success: { aggregateIndex: 0 } });
     }
-    const own = await connectActorSocket(
+    const own = await connectLegacyActorSocket(
       systemRepo,
       await session.createWebSocketTicket(ticketRequest),
     );
-    const other = await connectActorSocket(
+    const other = await connectLegacyActorSocket(
       systemRepo,
       await session.createWebSocketTicket(ticketRequest),
     );
@@ -3539,7 +3811,7 @@ systemTest(
     await expect
       .poll(async () => (await outsider.getSnapshot(snapshot(nodeId))).result)
       .toMatchObject({ failure: { code: 'node-admission-identity-mismatch' } });
-    const refused = await connectActorSocket(
+    const refused = await connectLegacyActorSocket(
       systemRepo,
       await outsider.createWebSocketTicket(ticketRequest),
     );
@@ -3582,21 +3854,39 @@ systemTest.each([
     const nodeId = 'node_socket';
     const verified = await viewerApi().authenticate(viewerIdentity);
     const session = await verified.openSession(viewerRequest);
-    const { socket, nextFrame } = await connectActorSocket(
-      systemRepo,
-      await session.createWebSocketTicket(ticketRequest),
+    await expect
+      .poll(async () => (await session.getSnapshot(snapshot(nodeId))).result)
+      .toMatchObject({ success: { aggregateIndex: 0 } });
+    const { result } = await session.createWebSocketTicket(ticketRequest);
+    if (result._tag === 'Failure') throw result.failure;
+    const { socket, frames, nextFrame } = await observeSocket(
+      await SELF.fetch(
+        `https://tickets.example/ws-aggregate-session-commands?ticket=${result.success.ticket}`,
+        { headers: { Upgrade: 'websocket' } },
+      ),
     );
-    // The socket reports projection readiness. Register the Node before resuming.
-    const { result } = await session.getSnapshot(snapshot(nodeId));
-    expect(result).toMatchObject({ success: { aggregateIndex: 0 } });
-    const checkpoint = {
-      aggregateIndex: 0,
-      dispositionChainHash: genesisDispositionChainHash(),
-      outcomeIndex: 0,
-    };
-    const replay = nextFrame();
-    socket.send(JSON.stringify({ type: 'resume', nodeId, ...checkpoint }));
-    expect(await replay).toEqual({ type: 'replay-complete', ...checkpoint });
+    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+    socket.send(
+      JSON.stringify({
+        type: 'resume',
+        nodeId,
+        aggregateIndex: 0,
+        dispositionChainHash: genesisDispositionChainHash(),
+        outcomeIndex: 0,
+      }),
+    );
+    socket.send(
+      JSON.stringify({
+        type: 'readResourceChanges',
+        request: { afterIndex: null },
+      }),
+    );
+    await expect
+      .poll(() => frames.at(-1))
+      .toMatchObject({
+        type: 'resourcePage',
+        page: { checkpoint: { aggregateIndex: 0 } },
+      });
     const command = {
       ...viewerAddress,
       aggregateId: viewerClaims.aggregateId,

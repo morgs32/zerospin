@@ -35,7 +35,7 @@ export function setOwnerReleaseHeader(
   headers.set('x-zerospin-owner-release', JSON.stringify(address));
 }
 
-/** Route private POSTs to the exact source release. */
+/** Route private requests to the addressed owner release. */
 export function ownerReleaseFetch(
   bindings: object,
   release: IOwnerRelease,

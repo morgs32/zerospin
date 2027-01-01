@@ -3,13 +3,13 @@ import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
 import type { IAggregateNodeStream } from '@zerospin/core/Node/types';
 import type { StandaloneAggregateNode } from '@zerospin/core/StandaloneNode/StandaloneAggregateNode';
+import { SubmissionRequestSchema } from '@zerospin/core/submission/SubmissionSchema';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { decodeHistoryRequest } from '../commandHistory/decodeHistoryRequest.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { BrowserSessionPushPausedSchema } from '../Node/BrowserSessionPushPausedSchema.ts';
 import {
@@ -125,28 +125,19 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
     return metadata;
   }
 
-  async readHistoryPage(input: unknown) {
+  async readSubmissions(input: unknown) {
     this.check();
     const { node, boundNodeId, claims } = this.attachment;
-    const { request: page } = await decodeHistoryRequest(input, false);
-    const history = await node.readHistory({
+    const page = Schema.decodeUnknownSync(SubmissionRequestSchema)(input, {
+      onExcessProperty: 'error',
+    });
+    const rows = await node.readSubmissions({
       expectedNodeId: boundNodeId,
       claims,
       page,
     });
     this.check();
-    return history;
-  }
-
-  async readHistorySubmissions() {
-    this.check();
-    const { node, boundNodeId, claims } = this.attachment;
-    const history = await node.readHistory({
-      expectedNodeId: boundNodeId,
-      claims,
-    });
-    this.check();
-    return history.commands;
+    return rows;
   }
 
   async getPushPaused() {
@@ -216,8 +207,7 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
 
 export type IStandaloneBrowserSessionApi = Pick<
   StandaloneBrowserSessionApi,
-  | 'readHistoryPage'
-  | 'readHistorySubmissions'
+  | 'readSubmissions'
   | 'getStagedCommandSubscriber'
   | 'subscribe'
   | 'getPushPaused'

@@ -1,4 +1,3 @@
-import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -30,7 +29,6 @@ import {
   readAdmission,
 } from '../../../../examples/shopping/tests/aggregateAdmission.ts';
 import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
-import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
@@ -336,32 +334,18 @@ it('retries a private position after eviction while another identity advances', 
     [accountV1.actors.viewer, 'acc_other', []],
     [accountV1.actors.failure, receive.aggregateId, []],
   ] as const) {
-    const selection = {
-      ...accountV1Address,
-      actorName: actor.name,
-      actorVersion: actor.version,
-    };
-    const api = new AggregateApi({ ...selection, systemName: system.name });
-    const access = await api.authenticate({
-      aggregateId,
-      credentials: { userId: 'one' },
-    });
-    const session = await access.openSession({
-      sessionName: 'reader',
-      aggregateSessionLock: makeAggregateSessionLock({
-        ...selection,
-        sessionName: 'reader',
-        identity: actor.authentication.identity,
-        claimsSchema: actor.claimsSchema,
-        models: {},
-        modelNames: [],
-        contracts: actor.contracts,
+    const history = Effect.runSync(
+      AggregateActorChain.getRepo({
+        key: {
+          systemId: getInstanceSystemId(),
+          aggregateName: accountV1Address.aggregateName,
+          aggregateId,
+          actorName: actor.name,
+          identity: { userId: 'one' },
+        },
       }),
-    });
-    const { result } = await session.getCommandHistory({
-      args: [{ limit: 50 }],
-      traceContext: null,
-    });
+    );
+    const { result } = await history.readPage({ limit: 50 });
     if (result._tag === 'Failure') expect.fail(result.failure.message);
     expect(result.success).toMatchObject({
       hasOlder: false,

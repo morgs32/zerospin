@@ -7,6 +7,10 @@ const Index = Schema.Int.check(
 );
 const Hash = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 
+export const AggregateCheckpointViewSchema = Schema.String.check(
+  Schema.isPattern(/^[a-f0-9]{128}$/u),
+);
+
 export const AggregateCheckpointSchema = Schema.Struct({
   aggregateIndex: Index,
   dispositionChainHash: Hash,
@@ -52,7 +56,11 @@ export type IAggregateResourceCursor = typeof Cursor.Type;
 
 export const AggregateResourceRequestSchema = Schema.Union([
   Schema.Struct({ afterIndex: Schema.Null }),
-  Schema.Struct({ afterIndex: Index, dispositionChainHash: Hash, view: Hash }),
+  Schema.Struct({
+    afterIndex: Index,
+    dispositionChainHash: Hash,
+    view: Schema.Union([Hash, AggregateCheckpointViewSchema]),
+  }),
   Schema.Struct({ cursor: Cursor }),
 ]);
 export type IAggregateResourceRequest =
@@ -70,7 +78,7 @@ export const AggregateResourcePageSchema = Schema.Union([
     rows: Rows,
     cursor: Schema.Null,
     checkpoint: AggregateCheckpointSchema,
-    view: Hash,
+    view: AggregateCheckpointViewSchema,
   }),
 ]);
 export type IAggregateResourcePage = typeof AggregateResourcePageSchema.Type;

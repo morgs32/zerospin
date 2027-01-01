@@ -1,16 +1,17 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 
 import { Button } from '@base-ui/react/button';
 import { CatchBoundary } from '@tanstack/react-router';
 import {
   stageServiceSessionCommand,
-  useCommandHistory,
   useConnectedAggregateSession,
   useLiveQuery,
   useSession,
+  useSubmissions,
 } from '@zerospin/react';
 
 import {
+  invitationResponseId,
   InvitationResponses,
   type IInviteeSession,
   type IStagedResponse,
@@ -71,37 +72,48 @@ export function InvitationInbox(props: {
 
   // Keep the owning Session mounted through a lost or expired offer. The
   // Session owns delivery. React only tracks which outcome to wait for.
-  const [responses, setResponses] = useState<
-    (IStagedResponse & { failure?: string })[]
-  >([]);
+  const [responseState, setResponseState] = useState<{
+    session: typeof session;
+    submissions: (IStagedResponse & { failure?: string })[];
+  }>(() => ({ session, submissions: [] }));
+  const responses =
+    responseState.session === session ? responseState.submissions : [];
   function onStaged(submission: IStagedResponse) {
     const { aggregateId, sessionId, sessionIndex, commandName, payload } =
       submission;
-    setResponses(current => [
-      ...current.filter(
-        item =>
-          item.aggregateId !== aggregateId ||
-          item.payload.invitationId !== payload.invitationId,
-      ),
-      {
-        aggregateId,
-        sessionId,
-        sessionIndex,
-        commandName,
-        payload: { invitationId: payload.invitationId },
-      },
-    ]);
+    setResponseState(current => ({
+      session,
+      submissions: [
+        ...(current.session === session ? current.submissions : []).filter(
+          item =>
+            item.aggregateId !== aggregateId ||
+            item.payload.invitationId !== payload.invitationId,
+        ),
+        {
+          aggregateId,
+          sessionId,
+          sessionIndex,
+          commandName,
+          payload: { invitationId: payload.invitationId },
+        },
+      ],
+    }));
   }
   function onSettled(submission: IStagedResponse, failure: string | null) {
-    setResponses(current =>
-      current.flatMap(item => {
-        if (item !== submission) return [item];
-        return failure === null ? [] : [{ ...item, failure }];
-      }),
+    setResponseState(current =>
+      current.session === session
+        ? {
+            session,
+            submissions: current.submissions.flatMap(item => {
+              if (item !== submission) return [item];
+              return failure === null ? [] : [{ ...item, failure }];
+            }),
+          }
+        : current,
     );
   }
 
-  // Invitations from the same Team share one invitee Session and command history.
+  // Invitations from the same Team share one invitee Session.
   const [now, setNow] = useState(Date.now);
   let nextExpiry = Infinity;
   const offers = new Map<string, ITeamOffers['invitations']>();
@@ -240,6 +252,46 @@ function TeamOffers(props: ITeamOffers) {
 }
 
 function ReadyOffers(props: ITeamOffers & { session: IInviteeSession }) {
-  const { data: commands } = useCommandHistory({ session: props.session });
-  return <InvitationResponses {...props} commands={commands} />;
+  const { session, invitations, pending } = props;
+  const reader = useMemo(
+    () => ({
+      async readSubmissions(
+        request: Parameters<NonNullable<IInviteeSession['readSubmissions']>>[0],
+      ) {
+        const attachment = session.store.getState().initialized;
+        const visible = new Set<string>(
+          invitations.map(invitation => invitation.id),
+        );
+        const awaiting = new Set(pending);
+        const matches = [];
+        let page = request;
+        while (visible.size > 0 || awaiting.size > 0) {
+          const rows = (await session.readSubmissions?.(page)) ?? [];
+          if (session.store.getState().initialized !== attachment) return [];
+          for (const row of rows) {
+            const invitationId = invitationResponseId(row);
+            if (invitationId === undefined) continue;
+            const staged = [...awaiting].find(
+              item =>
+                item.sessionId === row.sessionId &&
+                item.sessionIndex === row.sessionIndex &&
+                item.commandName === row.commandName &&
+                item.payload.invitationId === invitationId,
+            );
+            if (visible.delete(invitationId) || staged) matches.push(row);
+            if (staged) awaiting.delete(staged);
+          }
+          const last = rows.at(-1);
+          if (!last || rows.length < page.limit) break;
+          page = { limit: page.limit, beforePushIndex: last.pushIndex };
+        }
+        return matches;
+      },
+      subscribe: session.store.subscribe,
+      getAttachment: () => session.store.getState().initialized,
+    }),
+    [invitations, pending, session],
+  );
+  const { data: submissions } = useSubmissions(reader);
+  return <InvitationResponses {...props} submissions={submissions} />;
 }

@@ -46,9 +46,7 @@ for (const {
     );
     let original;
     for (const launch of [open, offline]) {
-      await view.evaluate(
-        `${launch}.then(client=>{globalThis.client=client;globalThis.reader=client.session.commandHistory.open({limit:2})})`,
-      );
+      await view.evaluate(`${launch}.then(client=>{globalThis.client=client})`);
       if (launch === open) {
         expect(
           await view.evaluate(
@@ -56,18 +54,28 @@ for (const {
           ),
         ).toBe('Success');
       }
-      const rows = await view.evaluate(`new Promise((resolve,reject)=>{
-        globalThis.stop=reader.subscribe(()=>{
-          const {data,error}=reader.getSnapshot();
-          if(error)reject(error);
-          if(data[0]?.outcome?.phase==='admission')resolve(JSON.parse(JSON.stringify(data)));
-        });
-      })`);
+      if (launch === open) {
+        await view.evaluate(`new Promise(resolve => {
+          const stop = client.session.store.subscribe(() => {
+            if (client.session.store.getState().failure) {
+              stop();
+              resolve();
+            }
+          });
+          if (client.session.store.getState().failure) {
+            stop();
+            resolve();
+          }
+        })`);
+      }
+      const rows = await view.evaluate(
+        'client.session.readSubmissions({limit:2}).then(rows => JSON.parse(JSON.stringify(rows)))',
+      );
       expect(rows).toMatchObject([
         {
           id: null,
           sessionIndex: 1,
-          actorCommandIndex: null,
+          pushIndex: 1,
           outcome: {
             phase: 'admission',
             _tag: 'Failure',
@@ -84,7 +92,7 @@ for (const {
         ),
       ).toBe('Failure');
       expect(await view.evaluate('client.read().pushIndex')).toBe(1);
-      await view.evaluate('(stop(),client.session.dispose())');
+      await view.evaluate('client.session.dispose()');
     }
   }, 45000);
 

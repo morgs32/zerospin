@@ -1031,7 +1031,26 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
         outcomeIndex: resolvedThrough,
       }),
     );
-    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+    socket.send(
+      JSON.stringify({
+        type: 'readResourceChanges',
+        request: { afterIndex: null },
+      }),
+    );
+    const { page } = await vi.waitUntil(
+      () => frames.find(frame => frame.type === 'resourcePage'),
+      10000,
+    );
+    expect(page.checkpoint).toEqual({ aggregateIndex, dispositionChainHash });
+    socket.send(
+      JSON.stringify({
+        type: 'follow',
+        checkpoint: page.checkpoint,
+        view: page.view,
+        outcomeIndex: resolvedThrough,
+      }),
+    );
+    await expect.poll(() => frames.at(-1)?.type).toBe('following');
     const command = {
       ...owner,
       aggregateId,

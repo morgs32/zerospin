@@ -2102,8 +2102,7 @@ it('withholds a retained Organization Session during a post-grant Users update',
     args: [{ nodeId: 'node_readiness_viewer' }] as [{ nodeId: string }],
     traceContext: null,
   };
-  // The first connected snapshot starts real Actor enrollment. Wait for
-  // its published checkpoint before making the retained replay request.
+  // Wait for the Actor to enroll at the checkpoint the retained Session will use.
   await expect
     .poll(async () => (await session.getSnapshot(snapshot)).result, {
       timeout: 10_000,
@@ -2149,13 +2148,6 @@ it('withholds a retained Organization Session during a post-grant Users update',
     ],
     traceContext: null,
   };
-  const initialPage = (await session.getBrowserCommands(browserPage)).result;
-  assert(
-    initialPage._tag === 'Success',
-    initialPage._tag === 'Failure' ? initialPage.failure.code : undefined,
-  );
-  expect(initialPage.success.tip).toBe(4);
-
   const { result: retainedTicket } =
     await session.createWebSocketTicket(ticketRequest);
   assert(
@@ -2168,6 +2160,30 @@ it('withholds a retained Organization Session during a post-grant Users update',
   expect(retainedUpgrade.status).toBe(101);
   using retainedSocket = observeSessionSocket(retainedUpgrade, decodeFrame);
   await expect.poll(() => retainedSocket.frames.at(-1)?.type).toBe('ready');
+  retainedSocket.socket.send(resume);
+  retainedSocket.socket.send(
+    JSON.stringify({
+      type: 'readResourceChanges',
+      request: { afterIndex: null },
+    }),
+  );
+  const { page: base } = await vi.waitUntil(
+    () => retainedSocket.frames.find(frame => frame.type === 'resourcePage'),
+    10000,
+  );
+  expect(base.checkpoint).toEqual({
+    aggregateIndex: checkpoint.success.aggregateIndex,
+    dispositionChainHash: checkpoint.success.dispositionChainHash,
+  });
+  assert(base.checkpoint && base.view);
+  const catchUp = JSON.stringify({
+    type: 'readResourceChanges',
+    request: {
+      afterIndex: base.checkpoint.aggregateIndex,
+      dispositionChainHash: base.checkpoint.dispositionChainHash,
+      view: base.view,
+    },
+  });
   const readyFrames = retainedSocket.frames.slice();
 
   // 2 — Hold the next subscription update and check the retained Session.
@@ -2192,7 +2208,7 @@ it('withholds a retained Organization Session during a post-grant Users update',
       expect.objectContaining({ sourceIndex: 4, destinationIndex: 5 }),
     );
   expect((await chain.executeCommandsThrough(5)).result._tag).toBe('Success');
-  retainedSocket.socket.send(resume);
+  retainedSocket.socket.send(catchUp);
   await expect
     .poll(() => retainedSocket.closed)
     .toEqual([{ code: 1011, reason: 'session-access-unavailable' }]);
@@ -2251,18 +2267,15 @@ it('withholds a retained Organization Session during a post-grant Users update',
         ]),
       },
     });
-  const recoveredPage = (await session.getBrowserCommands(browserPage)).result;
-  assert(
-    recoveredPage._tag === 'Success',
-    recoveredPage._tag === 'Failure' ? recoveredPage.failure.code : undefined,
-  );
   const assignment = (await rows(chain, 'selectionAssignments')).find(
     row => row.destinationIndex === 5,
   );
   assert(assignment);
-  expect(recoveredPage.success).toMatchObject({
-    tip: 5,
-    commands: [{ id: assignment.id, aggregateIndex: 5 }],
+  expect(
+    (await consumer.readEvaluatedCommand({ aggregateIndex: 5 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { id: assignment.id, aggregateIndex: 5 },
   });
   const { result: recoveredTicket } =
     await session.createWebSocketTicket(ticketRequest);
@@ -2278,15 +2291,12 @@ it('withholds a retained Organization Session during a post-grant Users update',
   expect(recoveredUpgrade.status).toBe(101);
   using recoveredSocket = observeSessionSocket(recoveredUpgrade, decodeFrame);
   await expect.poll(() => recoveredSocket.frames.at(-1)?.type).toBe('ready');
-  const readyCount = recoveredSocket.frames.length;
   recoveredSocket.socket.send(resume);
-  await expect
-    .poll(() => recoveredSocket.frames.at(-1))
-    .toMatchObject({
-      type: 'replay-complete',
-      aggregateIndex: 5,
-      outcomeIndex: 0,
-    });
+  recoveredSocket.socket.send(catchUp);
+  const { page } = await vi.waitUntil(
+    () => recoveredSocket.frames.find(frame => frame.type === 'resourcePage'),
+    10000,
+  );
   const { result: freshCheckpoint } = await session.getSnapshot(snapshot);
   assert(
     freshCheckpoint._tag === 'Success',
@@ -2294,15 +2304,54 @@ it('withholds a retained Organization Session during a post-grant Users update',
       ? freshCheckpoint.failure.code
       : undefined,
   );
-  expect(recoveredSocket.frames.slice(readyCount)).toEqual([
-    { type: 'commands', commands: recoveredPage.success.commands },
-    {
-      type: 'replay-complete',
-      aggregateIndex: 5,
-      dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
+  expect(page.checkpoint).toEqual({
+    aggregateIndex: 5,
+    dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
+  });
+  expect(
+    page.rows
+      .filter(row => !row.deleted)
+      .map(row => ({ ...JSON.parse(row.resource), lastIndex: row.lastIndex })),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: 'pro_alice-session-refresh',
+        username: 'Alice',
+        lastIndex: 5,
+      }),
+      expect.objectContaining({
+        id: 'pro_bob-session-refresh',
+        username: 'Bob',
+        lastIndex: 5,
+      }),
+    ]),
+  );
+  recoveredSocket.socket.send(
+    JSON.stringify({
+      type: 'readPushResolutions',
+      afterPushIndex: 0,
+      through: 5,
+    }),
+  );
+  await expect
+    .poll(() => recoveredSocket.frames.at(-1))
+    .toEqual({
+      type: 'pushResolutions',
+      resolutions: [],
+      through: 5,
+      hasMore: false,
+    });
+  recoveredSocket.socket.send(
+    JSON.stringify({
+      type: 'follow',
+      checkpoint: page.checkpoint,
+      view: page.view,
       outcomeIndex: 0,
-    },
-  ]);
+    }),
+  );
+  await expect
+    .poll(() => recoveredSocket.frames.at(-1)?.type)
+    .toBe('following');
   recoveredSocket.socket.send(
     JSON.stringify({
       type: 'pushAggregateCommand',

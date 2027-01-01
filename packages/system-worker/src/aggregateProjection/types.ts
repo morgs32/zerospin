@@ -1,3 +1,4 @@
+import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { IEvaluatedAggregateCommand } from '@zerospin/core/contracts/evaluatedAggregateCommand';
 import type { IErrorJson, IZerospinError } from '@zerospin/error';
 import type { Effect } from 'effect';
@@ -26,4 +27,5 @@ export type IAggregateActorProjectionSnapshotRequest = {
   sessionName: string;
   nodeId: string | null;
   initializedThrough?: number;
+  aggregateSessionLock?: IAggregateSessionLock;
 };

@@ -9,6 +9,7 @@ import { assertAggregateSessionClaims } from '@zerospin/core/identity/sameSessio
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 import type { IAggregateSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
+import type { ISubmissionRequest } from '@zerospin/core/submission/types';
 import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
 import { encodeRpcOutcome } from '@zerospin/core/utils/encodeRpcOutcome';
 import { zerospinDevtoolsStore } from '@zerospin/devtools/zerospinDevtoolsStore';
@@ -25,7 +26,6 @@ import * as Schema from 'effect/Schema';
 import { makeConnectedAggregateConnection } from './AggregateNode/makeConnectedAggregateConnection.ts';
 import { applicationLayer as getApplicationLayer } from './browserSession/applicationLayer.ts';
 import type { IBrowserSessionInitializeOptions } from './browserSession/types.ts';
-import { makeAggregateCommandHistory } from './commandHistory/makeAggregateCommandHistory.ts';
 import {
   readConnectedUser,
   subscribeConnectedUser,
@@ -320,10 +320,10 @@ export function makeConnectedAggregateSession<
     return lifecycle.dispose();
   };
   return Object.assign(coreSession, {
-    commandHistory: makeAggregateCommandHistory(
-      coreSession,
-      () => activeConnection,
-    ),
+    readSubmissions(request: ISubmissionRequest) {
+      if (!activeConnection) throw makeZerospinError('node-tab-detached');
+      return activeConnection.readSubmissions(request);
+    },
     systemName,
     claimsSchema,
     initialize,

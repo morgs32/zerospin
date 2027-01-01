@@ -4,10 +4,7 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import {
-  registerSessionNode,
-  requireSessionAccess,
-} from '../../AggregateChain/requireSessionAccess.js';
+import { requireSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
@@ -100,6 +97,7 @@ export const getSnapshot = rpcMethod({
         repo.getSnapshot({
           ...request,
           nodeId,
+          aggregateSessionLock: authResults.aggregateSessionLock,
           initializedThrough: Math.max(
             minimumIndex,
             authResults.initializedThrough ?? 0,
@@ -113,15 +111,7 @@ export const getSnapshot = rpcMethod({
     ) {
       return yield* makeZerospinError('actor-initializing');
     }
-    if (nodeId !== null) {
-      // Registration checks current access and binds the Node before its first push.
-      yield* registerSessionNode({
-        session: authResults,
-        node: { nodeId, create: true },
-      });
-    } else {
-      yield* requireSessionAccess(authResults);
-    }
+    yield* requireSessionAccess(authResults);
 
     // 3 — Sessions sharing an Actor projection can select different model subsets.
     const developmentHistory = readDevelopmentHistory(authResults.systemId);

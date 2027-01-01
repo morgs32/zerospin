@@ -255,8 +255,8 @@ function SessionTabs() {
         <FileJsonIcon color="var(--zs-devtools-accent)" />
         Commands
       </NavLink>
-      <NavLink to="command-history" style={tabStyle}>
-        Command History
+      <NavLink to="submissions" style={tabStyle}>
+        Submissions
       </NavLink>
       <NavLink to="database" style={tabStyle}>
         <FileJsonIcon color="var(--zs-devtools-success)" />

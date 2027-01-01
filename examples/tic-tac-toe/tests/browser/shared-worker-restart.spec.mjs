@@ -45,9 +45,9 @@ for (const domain of ['Aggregate', 'Service']) {
 
       // 2 — Only the matching producer and Session can account for the entry.
       const input = JSON.stringify(prepared);
-      const positions = `driver.retainedPositions(${JSON.stringify(prepared.namespace)})`;
+      const positions = `driver.retainedPositions(${JSON.stringify(prepared.namespace)}).then(rows => rows.map(([,pushIndex]) => pushIndex))`;
       expect(await next.evaluate(positions)).toEqual(
-        barrier === 'held' ? [[1, 1]] : [],
+        barrier === 'held' ? [1] : [],
       );
 
       if (barrier === 'held') {
@@ -66,7 +66,7 @@ for (const domain of ['Aggregate', 'Service']) {
           original,
         );
         await rejected.evaluate('edits.close()');
-        expect(await next.evaluate(positions)).toEqual([[1, 1]]);
+        expect(await next.evaluate(positions)).toEqual([1]);
       } else if (restart === 'journal') {
         // Reopen the journal-only original from previously verified discovery.
         await next.evaluate(
@@ -79,7 +79,7 @@ for (const domain of ['Aggregate', 'Service']) {
       );
       expect(snapshot.workerId).not.toBe(workerId);
       expect(await next.evaluate('edits.journal.read()')).toEqual(original);
-      if (restart === 'replace') {
+      if (restart === 'replace' && domain === 'Service') {
         expect(snapshot.nodeId).not.toBe(prepared.nodeId);
         expect(snapshot.positions).toEqual([]);
         await next.evaluate('edits.install()');
@@ -94,7 +94,7 @@ for (const domain of ['Aggregate', 'Service']) {
         return;
       }
       expect(snapshot.nodeId).toBe(prepared.nodeId);
-      expect(snapshot.positions).toEqual([[1, 1]]);
+      expect(snapshot.positions.map(([, pushIndex]) => pushIndex)).toEqual([1]);
       if (restart === 'resident') await next.evaluate('edits.pushed()');
       await next.evaluate('edits.install()');
       expect(await next.evaluate('edits.read()')).toEqual({
@@ -131,7 +131,7 @@ for (const domain of ['Aggregate', 'Service']) {
         });
       }
       await next.evaluate('edits.close()');
-      expect(await next.evaluate(positions)).toEqual([[1, 1]]);
+      expect(await next.evaluate(positions)).toEqual([1]);
     }, 45_000);
   }
 }

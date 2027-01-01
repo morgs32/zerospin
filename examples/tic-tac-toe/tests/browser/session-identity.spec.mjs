@@ -134,13 +134,18 @@ test('Team role and selection changes preserve pending work while another organi
     });
     await view.evaluate('team.session.dispose()');
     await view.evaluate(
-      'account.waitFor(() => account.events.filter(event => event.type === "resume").length === 4)',
+      'account.waitFor(() => account.events.filter(event => event.type === "follow").length === 4)',
     );
     expect(
       await view.evaluate(
         'account.events.filter(event => event.type === "snapshot").length',
       ),
-    ).toBe(3);
+    ).toBe(0);
+    expect(
+      await view.evaluate(
+        'account.events.filter(event => event.type === "resource-page").length',
+      ),
+    ).toBe(4);
   } finally {
     await view.evaluate('account.close()');
   }

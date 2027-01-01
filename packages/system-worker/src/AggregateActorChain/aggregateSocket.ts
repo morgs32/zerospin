@@ -1,7 +1,5 @@
-import { AggregateSocketClientMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
-import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import { AggregateLegacySocketClientMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import type { AggregateNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
-import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import { encodeRpcOutcome } from '@zerospin/core/utils/encodeRpcOutcome';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -10,7 +8,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
-import type { ILive, ILock, ISocketOptions } from '../actorSocket/types.js';
+import type { ISocketOptions } from '../actorSocket/types.js';
 import {
   toAggregateActorRow,
   type IAggregateActorVersionKey,
@@ -21,6 +19,7 @@ import {
   requireSessionAccess,
 } from '../AggregateChain/requireSessionAccess.js';
 import type { IAggregateExposedPublication } from '../aggregateProjection/aggregateExposedPublication.js';
+import { admitPush } from '../AggregateSessionApi/admitPush.js';
 import { getAggregateActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
 import { matchesProjection } from '../projection/actorProjection.js';
 import { AggregateChains } from '../repoServices/AggregateChains.js';
@@ -37,7 +36,7 @@ type IOptions = ISocketOptions<
 >;
 
 const decode = Schema.decodeUnknownOption(
-  Schema.fromJsonString(AggregateSocketClientMessageSchema),
+  Schema.fromJsonString(AggregateLegacySocketClientMessageSchema),
   { onExcessProperty: 'error' },
 );
 
@@ -183,51 +182,3 @@ export function aggregateSocket(
       }),
   };
 }
-
-const admitPush = Effect.fn('AggregateActorChain.admitPush')(function* ({
-  key,
-  state,
-  lock,
-  command,
-}: {
-  key: IAggregateActorVersionKey;
-  state: ILive;
-  lock: ILock;
-  command: IPush;
-}) {
-  const { claims } = state;
-  if (
-    !Schema.is(AggregateActorFactsSchema)(claims) ||
-    command.aggregateId !== key.aggregateId ||
-    command.aggregateName !== key.aggregateName ||
-    command.aggregateVersion !== key.aggregateVersion ||
-    command.actorName !== key.actorName ||
-    command.actorVersion !== key.actorVersion ||
-    !sameSessionIdentity(command.claims, claims) ||
-    command.sessionName !== state.sessionName ||
-    command.nodeId !== state.nodeId ||
-    (state.issuedNodeId !== null && command.nodeId !== state.issuedNodeId)
-  ) {
-    return yield* makeZerospinError(
-      'aggregate-session-command-identity-mismatch',
-    );
-  }
-  if (
-    !isEqual(command.claims.identityBindings, claims.identityBindings) ||
-    !Object.hasOwn(lock.contractVersions, command.commandName) ||
-    lock.contractVersions[command.commandName] !== command.contractVersion
-  ) {
-    return yield* makeZerospinError(
-      'aggregate-session-command-contract-unavailable',
-    );
-  }
-  const chain = yield* getAggregateChain({ key });
-  // The ticket supplies the current role and expiry, even for a retry after renewal.
-  const replies = yield* Effect.promise(() =>
-    chain.admitFromAggregateNode({ commands: [{ ...command, claims }] }),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
-  if (replies.length !== 1 || !replies[0]) {
-    return yield* makeZerospinError('node-admission-reply-mismatch');
-  }
-  return replies[0];
-});

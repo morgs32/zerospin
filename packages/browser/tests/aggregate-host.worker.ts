@@ -44,20 +44,20 @@ if (isolation) {
         ...subscriber,
         async view(delivery) {
           if (delivery._tag === 'Snapshot') {
-            if (delivery.nodeIndex) {
+            if (delivery.pushIndex) {
               events.push(
-                `${slow ? 'slow' : 'fast'} snapshot ${delivery.nodeIndex}`,
+                `${slow ? 'slow' : 'fast'} snapshot ${delivery.pushIndex}`,
               );
             }
           } else if (slow && delivery.delta.upserted.length) {
-            if (delivery.nodeIndex === 1) {
+            if (delivery.pushIndex === 1) {
               events.push('held');
               channel.postMessage('held');
               await release.promise;
-            } else if (delivery.nodeIndex === 6) {
+            } else if (delivery.pushIndex === 6) {
               const result = await subscriber.view({
                 ...delivery,
-                afterNodeIndex: 3,
+                afterNodeIndex: delivery.afterNodeIndex - 2,
               });
               if (result === 'gap') events.push('gap');
               return result;
@@ -103,7 +103,10 @@ if (
   makeSharedWorker({ sessionDefinition: standaloneDefinition, sqliteWasmUrl });
 } else {
   installHandoffBarriers<IAggregateNodeStream>(AggregateNode.prototype);
-  installAggregateRecoveryBackend(counterFinalization(scenario));
+  installAggregateRecoveryBackend(
+    counterFinalization(scenario),
+    !scenario.has('empty'),
+  );
   makeSharedWorker({
     sessionDefinition: definition,
     sqliteWasmUrl,

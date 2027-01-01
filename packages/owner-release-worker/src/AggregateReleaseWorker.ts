@@ -9,6 +9,10 @@ import {
 } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
 import { AggregateVersionArchive } from '@zerospin/system-worker/AggregateVersionArchive/AggregateVersionArchive';
 import { AggregateVersionChain } from '@zerospin/system-worker/AggregateVersionChain/AggregateVersionChain';
+import {
+  acceptAggregateSessionSocket,
+  AGGREGATE_SESSION_SOCKET_PATH,
+} from '@zerospin/system-worker/ownerOperations/acceptAggregateSessionSocket';
 import type { IAggregateOperations } from '@zerospin/system-worker/ownerOperations/ownerReleaseWorkerBindings';
 import {
   validateNativeAggregateActorSession,
@@ -95,10 +99,24 @@ export function makeAggregateReleaseWorker(
       );
     }
 
-    override fetch(request: Request) {
+    override async fetch(request: Request) {
+      const identity = readOwnerReleaseIdentity(config, expectedRelease);
+      if (new URL(request.url).pathname === AGGREGATE_SESSION_SOCKET_PATH) {
+        if (identity === undefined) {
+          return Response.json(
+            { code: 'owner-release-worker-identity-invalid' },
+            { status: 503 },
+          );
+        }
+        return acceptAggregateSessionSocket(
+          request,
+          identity.systemId,
+          expectedRelease,
+        );
+      }
       return handleOwnerReleaseRequest(
         request,
-        readOwnerReleaseIdentity(config, expectedRelease),
+        identity,
         release,
         runtime,
         async (request, pathname) => {

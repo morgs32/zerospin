@@ -12,7 +12,7 @@ import {
 } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { desc, eq, lte } from 'drizzle-orm';
+import { and, desc, eq, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
@@ -66,6 +66,7 @@ import { readArchiveEnd } from './readArchiveEnd.js';
 import { readBranchHistoryPage } from './readBranchHistoryPage.js';
 import {
   readPushResolutions,
+  readSnapshotPushProgress,
   type IPushResolutionPage,
 } from './readPushResolutions.js';
 import type { PushResolutionRequest } from './resolveAggregatePushes.js';
@@ -546,6 +547,19 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       }).pipe(this.#append.withPermits(1), effect =>
         makeWorkerRpcEnvelope(effect),
       ),
+    );
+  }
+
+  async readSnapshotPushProgress(
+    request: Omit<typeof PushResolutionRequest.Type, 'afterPushIndex'>,
+  ): Promise<IRpcEnvelope<number, IZerospinErrorJson>> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      readSnapshotPushProgress({
+        key: this.key,
+        db: this.db,
+        activate: this.activate,
+        request,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

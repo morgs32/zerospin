@@ -9,6 +9,7 @@ import { serveTeamWorkerd } from './serveTeamWorkerd.mjs';
  * 2. Let Alice take that ID while Bob is online but still has the original.
  * 3. Expire the first push, renew, then resolve only Bob's original as a conflict.
  * 4. Deliver a scheduled Team command to both open selections without a Node submission.
+ * 5. Interrupt Bob’s recovery while Alice stays live, then recover Bob’s missing rows.
  */
 test('renews the offline Team original and receives scheduled work without Node journal entries', async () => {
   await using fixture = await serveTeamWorkerd();
@@ -31,20 +32,6 @@ test('renews the offline Team original and receives scheduled work without Node 
     'team.open("member").then(actor=>{globalThis.alice=actor})',
   );
   try {
-    await view.evaluate(`new Promise((resolve,reject)=>{
-      const reader=alice.session.commandHistory.open({limit:2});
-      globalThis.finalized=new Promise(done=>{
-        globalThis.stopHistory=reader.subscribe(()=>{
-          const {data,error,loading}=reader.getSnapshot();
-          if(error) reject(error);
-          if(!loading)resolve();
-          if(data[0]?.stagingOutcome && !data[0].actorCommandIndex) {
-            globalThis.staged = data[0];
-          }
-          if(data[0]?.actorCommandIndex)done(data);
-        });
-      });
-    })`);
     // 1. Stop network delivery. The local SQLite producer still assigns the edit.
     await view.evaluate('bob.network("offline")');
     expect(
@@ -67,13 +54,24 @@ test('renews the offline Team original and receives scheduled work without Node 
       senderUserId: 'user_bob',
       attachments: '[]',
     });
-    // 2. A real live command invalidates Bob's prediction before he can push.
-    await view.evaluate('bob.network("online")');
+    const staged = (
+      await view.evaluate('bob.session.readSubmissions({limit:2})')
+    )[0];
+    expect(staged).toMatchObject({ pushIndex: 1, outcome: null });
+    expect(staged.sessionId).toMatch(/^sesn_/);
+    expect(staged.stagingOutcome).toBeTruthy();
+    expect(
+      await view.evaluate('alice.session.readSubmissions({limit:2})'),
+    ).toEqual([]);
+
+    // 2. Alice stays live while Bob recovers her committed resource and keeps his original.
     expect(
       await view.evaluate(
         `alice.stageAggregateSessionCommand({session:alice.session,contractName:"sendMessage",payload:{messageId:"msg_shared",body:"Alice online",attachments:[]}})._tag`,
       ),
     ).toBe('Success');
+    await view.evaluate('alice.readWhen(s => s.outcomeIndex===1)');
+    await view.evaluate('bob.network("online")');
     const selected = { senderUserId: 'user_alice', body: 'Alice online' };
     const live = await view.evaluate(
       'bob.readWhen(s => s.message?.senderUserId==="user_alice")',
@@ -97,7 +95,6 @@ test('renews the offline Team original and receives scheduled work without Node 
       nodeId: pending.nodeId,
       message: selected,
       commands: [{ pushIndex: 1, failure: { code: 'message-id-conflict' } }],
-      expired: 1,
     });
     const original = {
       nodeId: pending.nodeId,
@@ -116,20 +113,29 @@ test('renews the offline Team original and receives scheduled work without Node 
     expect(resolved.commands).toHaveLength(1);
     const { history, admission, following } = await fixture.history();
     expect(history).toHaveLength(3);
-    const staged = await view.evaluate('staged');
-    expect(staged.sessionId).toMatch(/^sesn_/);
-    expect(staged.stagingOutcome).toBeTruthy();
-    expect(await view.evaluate('finalized')).toMatchObject([
+    expect(
+      await view.evaluate('alice.session.readSubmissions({limit:2})'),
+    ).toMatchObject([
       {
-        sessionId: staged.sessionId,
-        stagingOutcome: staged.stagingOutcome,
         id: history[1].id,
-        actorCommandIndex: 1,
         sessionIndex: 1,
-        outcome: { phase: 'execution', _tag: 'Success' },
+        pushIndex: 1,
+        outcome: { _tag: 'Success' },
       },
     ]);
-    await view.evaluate('stopHistory()');
+    expect(
+      await view.evaluate('bob.session.readSubmissions({limit:2})'),
+    ).toMatchObject([
+      {
+        id: history[2].id,
+        sessionId: staged.sessionId,
+        pushIndex: 1,
+        outcome: {
+          _tag: 'Failure',
+          failure: { code: 'message-id-conflict' },
+        },
+      },
+    ]);
     expect(admission).toMatchObject({
       ...original,
       id: history[2].id,
@@ -160,6 +166,8 @@ test('renews the offline Team original and receives scheduled work without Node 
         outcome: { _tag: 'Failure', failure: { code: 'message-id-conflict' } },
       },
     ]);
+
+    // 4. Confirm the scheduled work does not enter either Node’s journal.
     await fixture.schedule();
     const sourceIndex = resolved.aggregateIndex + 1;
     let scheduled;
@@ -202,6 +210,43 @@ test('renews the offline Team original and receives scheduled work without Node 
       expect(after[index].commands).toEqual(baseline.commands);
     }
     expect(after[0].pushes).toEqual(resolved.pushes);
+
+    // 5. A dropped frame leaves Bob behind. The next live range forces an
+    // authenticated repair, including the missed row, while Alice stays live.
+    await view.evaluate(`(() => {
+      globalThis.bobInterrupted = bob.readWhen(s => s.synchronization === 'offline');
+      return bob.dropNextLivePatch({ interruptRecovery: true });
+    })()`);
+    for (const [offset, id] of ['msg_tail_one', 'msg_tail_two'].entries()) {
+      expect(
+        await view.evaluate(
+          `alice.stageAggregateSessionCommand({session:alice.session,contractName:"sendMessage",payload:{messageId:"${id}",body:"${id}",attachments:[]}})._tag`,
+        ),
+      ).toBe('Success');
+      await view.evaluate(
+        `alice.readWhen(s => s.outcomeIndex===${offset + 2})`,
+      );
+      if (offset === 0) await view.evaluate('bob.waitForDroppedPatch()');
+    }
+    const interrupted = await view.evaluate('bobInterrupted');
+    expect(interrupted.aggregateIndex).toBe(after[0].aggregateIndex);
+    expect(interrupted.messages.map(row => row.id)).not.toContain(
+      'msg_tail_two',
+    );
+    const repaired = await view.evaluate(
+      'bob.readWhen(s => s.messages.some(row => row.id==="msg_tail_two"))',
+    );
+    expect(repaired.messages.map(row => row.id)).toEqual(
+      expect.arrayContaining(['msg_tail_one', 'msg_tail_two']),
+    );
+    expect(repaired).toMatchObject({
+      nodeId: pending.nodeId,
+      pushIndex: 1,
+      outcomeIndex: 1,
+    });
+    expect(
+      await view.evaluate('bob.session.readSubmissions({limit:2})'),
+    ).toMatchObject([{ pushIndex: 1, outcome: { _tag: 'Failure' } }]);
   } finally {
     await view.evaluate('Promise.all([bob.dispose(),alice.dispose()])');
   }

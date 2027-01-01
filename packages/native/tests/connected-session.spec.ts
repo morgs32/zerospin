@@ -1,7 +1,7 @@
 import { it } from '@effect/vitest';
 import { AggregateNodeSynchronization } from '@zerospin/browser/AggregateNode/AggregateNodeSynchronization';
 import * as transport from '@zerospin/browser/AggregateNode/receiveCommandRows';
-import { aggregateNodeTables } from '@zerospin/core/AggregateNode/aggregateNodeTables';
+import { pagedAggregateTables as aggregateNodeTables } from '@zerospin/core/AggregateNode/aggregateNodeTables';
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import { describe, expect, onTestFinished, vi } from 'vitest';
@@ -21,9 +21,9 @@ import {
 const installed = {
   initialized: true,
   resources: { game: [{ board: '.........' }] },
-  node: { uncertainHandoffs: 0, nodeIndex: 1, pushIndex: 1 },
+  node: { uncertainHandoffs: 0, nodeIndex: 2, pushIndex: 1 },
 };
-const pending = { uncertainHandoffs: 1, nodeIndex: 0, pushIndex: 0 };
+const pending = { uncertainHandoffs: 1, nodeIndex: 1, pushIndex: 0 };
 const move = { id: 'gam_one', board: '.........', square: 0 };
 const replaced = { code: 'outbox-source-replaced' };
 const otherUser = { ...inputs.claims, identity: { userId: 'user_other' } };
@@ -81,7 +81,7 @@ describe('connected Native Session', () => {
         _tag: 'Success',
         success: { sessionIndex: 2 },
       });
-      expect(native.getSnapshot).toHaveBeenCalledOnce();
+      expect(native.readResourceChanges).toHaveBeenCalledOnce();
       vi.stubGlobal('navigator', { onLine: false });
       await reopened.resume();
       expect(reopened.snapshot()).toMatchObject({ initialized: true });
@@ -141,7 +141,7 @@ describe('connected Native Session', () => {
       expiresAt: 2000000000000,
     };
     native.snapshot.claims = verified;
-    vi.stubGlobal('navigator', { onLine: false });
+    vi.stubGlobal('navigator', { onLine: true });
     const readOriginal = async () => {
       const [metadata] = await native.node
         .select()
@@ -156,6 +156,7 @@ describe('connected Native Session', () => {
       };
     };
     const session = await makeNativeSession(props);
+    vi.stubGlobal('navigator', { onLine: false });
     onTestFinished(session.dispose);
     return { native, props, session, verified, readOriginal };
   }
@@ -266,6 +267,7 @@ describe('connected Native Session', () => {
         identity: selection.identity,
         projection: { organizationId },
       };
+      vi.stubGlobal('navigator', { onLine: true });
       const switched = await makeNativeSession({
         ...props,
         configuration: { ...props.configuration, ...selection },
@@ -284,6 +286,7 @@ describe('connected Native Session', () => {
       await switched.dispose();
 
       // 3 — The original producer and command remain available offline.
+      vi.stubGlobal('navigator', { onLine: false });
       await native.freshView();
       const reopened = await makeNativeSession(props);
       onTestFinished(reopened.dispose);
@@ -340,7 +343,7 @@ describe('connected Native Session', () => {
       const waiting = expect(session.pushNow()).rejects.toMatchObject(replaced);
       const { commandCoverage } = await native.allocation;
       expect(commandCoverage).toMatchObject([
-        { sessionIndex: 1, nodeIndex: 1, pushIndex: 1 },
+        { sessionIndex: 1, nodeIndex: 2, pushIndex: 1 },
       ]);
       expect(staged).toMatchObject({
         success: { sessionId: commandCoverage[0]!.sessionId, sessionIndex: 1 },
@@ -417,9 +420,10 @@ describe('connected Native Session', () => {
     await session.dispose();
 
     await native.freshPair();
+    vi.stubGlobal('navigator', { onLine: true });
     const regranted = await makeNativeSession({ ...game, changed: vi.fn() });
     onTestFinished(regranted.dispose);
-    expect(native.getSnapshot).toHaveBeenCalledTimes(2);
+    expect(native.readResourceChanges).toHaveBeenCalledTimes(2);
     expect(regranted.snapshot()).toMatchObject({
       initialized: true,
       resources: { game: [] },
@@ -531,6 +535,7 @@ describe('connected Native Session', () => {
   it('reconciles a model conflict without reporting it to a new Session', async () => {
     const native = await connectedSession();
     const { session } = native;
+    vi.stubGlobal('navigator', { onLine: true });
     session.stage('createGame', { id: 'gam_one' });
     const { producer, commandCoverage } = await native.allocation;
     const { sessionId, sessionIndex, commandName } = commandCoverage[0]!;
@@ -540,19 +545,36 @@ describe('connected Native Session', () => {
       message: 'Game already exists',
     };
     // 1. The held allocation keeps the final out of the originating Session.
-    await producer.receiveCommand({
-      id: 'cmd_conflict',
-      commandName,
-      pushIndex: 1,
-      aggregateIndex: 1,
-      dispositionChainHash: '1'.repeat(64),
+    const original = await producer.nextPush();
+    if (!original || !('nodeId' in original))
+      throw new Error('Expected the retained original');
+    const { claims: _claims, ...command } = original;
+    const through = { aggregateIndex: 1, dispositionChainHash: '1'.repeat(64) };
+    const finalizedAt = new Date('2026-03-12T00:00:00Z');
+    native.deliverFrame({
+      type: 'livePatch',
+      from: { aggregateIndex: 0, dispositionChainHash: '0'.repeat(64) },
+      through,
+      view: native.viewFor(through),
       delta: { upserted: [], deleted: [] },
-      failure,
+      resolutions: [
+        {
+          ...command,
+          id: 'cmd_conflict',
+          ...through,
+          identity: { userId: 'user_one' },
+          outcome: { _tag: 'Failure', failure, finalizedAt },
+        },
+      ],
     });
+    await expect
+      .poll(async () => (await producer.synchronizationProgress()).outcomeIndex)
+      .toBe(1);
     await session.dispose();
     await native.deliver();
 
     // 2. The saved submission identity still matches the private resolution.
+    vi.stubGlobal('navigator', { onLine: false });
     await native.freshView();
     const reopened = await makeNativeSession({ ...game, changed: vi.fn() });
     onTestFinished(reopened.dispose);
@@ -565,6 +587,12 @@ describe('connected Native Session', () => {
       node: { outcomeIndex: 1, uncertainHandoffs: 0 },
       failure: null,
     });
+    expect(await reopened.readSubmissions({ limit: 10 })).toMatchObject([
+      {
+        pushIndex: 1,
+        outcome: { _tag: 'Failure', failure, finalizedAt },
+      },
+    ]);
     expect(native.accept).toHaveBeenCalledOnce();
   });
 
@@ -592,7 +620,8 @@ describe('connected Native Session', () => {
             _tag: 'Failure',
             failure: { ...publicError, code, message: code, status: 403 },
           };
-      // 1. Credential verification races the held delivery.
+      // 1. Reconnect and renew while the allocation delivery is held.
+      native.disconnect();
       native.renewSession.mockReturnValueOnce({
         createWebSocketTicket: async () => ({ link: null, result }),
       });
@@ -617,7 +646,7 @@ describe('connected Native Session', () => {
       expect(native.push).not.toHaveBeenCalledWith(true);
 
       await session.dispose();
-      vi.stubGlobal('navigator', { onLine: false });
+      vi.stubGlobal('navigator', { onLine: code === 'session-access-revoked' });
       await native.freshPair();
       const restored = await makeNativeSession({ ...game, changed: vi.fn() });
       onTestFinished(restored.dispose);
@@ -627,10 +656,10 @@ describe('connected Native Session', () => {
           resources: { game: [] },
           node: { pushIndex: 0 },
         });
-        expect(native.getSnapshot).toHaveBeenCalledTimes(2);
+        expect(native.readResourceChanges).toHaveBeenCalledTimes(2);
       } else {
         expect(restored.snapshot()).toMatchObject(installed);
-        expect(native.getSnapshot).toHaveBeenCalledOnce();
+        expect(native.readResourceChanges).toHaveBeenCalledOnce();
       }
     },
   );
@@ -699,7 +728,7 @@ describe('connected Native Session', () => {
     await waiting;
     expect(changed.mock.results.at(-1)?.value).toMatchObject({
       initialized: true,
-      resources: { game: [{ board: 'X........' }] },
+      resources: { game: [] },
       node: {
         ...installed.node,
         uncertainHandoffs: 1,

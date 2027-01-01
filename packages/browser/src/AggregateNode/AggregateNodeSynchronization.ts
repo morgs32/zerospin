@@ -2,7 +2,6 @@ import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
-import type { IAggregateHistoryEntry } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import {
   isZerospinError,
@@ -20,7 +19,6 @@ import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as Tracer from 'effect/Tracer';
 
-import { historyStream } from '../commandHistory/historyStream.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { isAdmissionUncertain } from '../Node/isAdmissionUncertain.ts';
@@ -40,6 +38,7 @@ import { isDevelopmentSystemStarting } from '../Node/waitForDevelopmentSystem.ts
 
 import { aggregateNodeNetwork } from './aggregateNodeNetwork.ts';
 import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
+import { makeAggregateRecoveryTransport } from './makeAggregateRecoveryTransport.ts';
 import type {
   IAggregateNodeAuthentication,
   IVerifiedAggregateAdmission,
@@ -77,6 +76,7 @@ const connectionFailure = nodeRpcErrorFor([
   'node-development-history-replaced',
   'node-development-system-starting',
   'node-development-history-mismatch',
+  'node-development-registration-stale',
   'node-producer-not-registered',
   'node-replay-incomplete',
   'node-execution-checkpoint-invalid',
@@ -98,6 +98,7 @@ const pushFailure = nodeRpcErrorFor([
   'node-push-blocked',
   'node-development-history-replaced',
   'node-development-history-mismatch',
+  'node-development-registration-stale',
   'node-producer-not-registered',
   'node-state-required',
   'node-checkpoint-conflict',
@@ -108,7 +109,6 @@ type IPushError = IConnectionError | ReturnType<typeof pushFailure>;
 
 /** Network calls never hold Node's SQLite transaction boundary. */
 export class AggregateNodeSynchronization {
-  readonly history = historyStream<IAggregateHistoryEntry>();
   private socket: WebSocket | null = null;
   // Only identity Sessions carry a proof. They can renew even without a deadline.
   private renewal: SessionRenewal | undefined;
@@ -141,7 +141,10 @@ export class AggregateNodeSynchronization {
       | 'nextPush'
       | 'admitted'
       | 'admissionRejected'
-      | 'receiveCommand'
+      | 'reconcile'
+      | 'receiveRange'
+      | 'definition'
+      | 'requiresConfirmedSnapshot'
     >,
     readonly request: IAggregateNodeRequest,
     readonly authentication: Pick<
@@ -179,8 +182,18 @@ export class AggregateNodeSynchronization {
         return Effect.fail(makeZerospinError('node-signed-out'));
       }
       const state = this.node.status();
-      if (state.admissionRejection !== null) return Effect.void;
-      if (state.blockedWork) {
+      const requiresView = this.node.requiresConfirmedSnapshot?.() === true;
+      if (state.admissionRejection !== null && !requiresView) {
+        return Effect.void;
+      }
+      const needsView =
+        requiresView &&
+        (state.failure === null ||
+          state.failure.code === 'node-persistence-failed' ||
+          state.admissionRejection !== null) &&
+        state.authentication !== 'signed-out' &&
+        state.authentication !== 'rejected';
+      if (state.blockedWork && !needsView) {
         const failure =
           state.failure === null
             ? makeZerospinError('node-synchronization-blocked')
@@ -403,13 +416,14 @@ export class AggregateNodeSynchronization {
   private async verifyRegistration(
     nodeId: string,
     verified: IVerifiedAggregateAdmission,
+    create = false,
   ) {
     const { identity, developmentHistory } = verified;
     const registration = await aggregateNodeNetwork(
       this.request,
       verified,
       identity.claims,
-    ).register(nodeId, false, developmentHistory?.id);
+    ).register(nodeId, create, developmentHistory?.id);
     if (registration === 'missing') {
       throw makeZerospinError('node-producer-not-registered');
     }
@@ -453,13 +467,19 @@ export class AggregateNodeSynchronization {
         catch: connectionFailure,
       });
       this.connectingNodeId = before.metadata.nodeId;
-      yield* Effect.tryPromise({
-        try: () =>
-          attempt.wait(
-            this.verifyRegistration(before.metadata.nodeId, verified),
-          ),
-        catch: connectionFailure,
-      });
+      const create =
+        !hasAggregateNodeCheckpoint(before.metadata) &&
+        before.nodeIndex === 0 &&
+        before.pushIndex === 0;
+      if (create || verified.developmentHistory !== undefined) {
+        yield* Effect.tryPromise({
+          try: () =>
+            attempt.wait(
+              this.verifyRegistration(before.metadata.nodeId, verified, create),
+            ),
+          catch: connectionFailure,
+        });
+      }
       const ticketProgram = aggregateNodeNetwork(
         this.request,
         verified,
@@ -490,6 +510,7 @@ export class AggregateNodeSynchronization {
             attempt,
             onAccessRevoked,
             before,
+            verified.identity,
             socketOrTicket,
             span === undefined
               ? undefined
@@ -514,7 +535,7 @@ export class AggregateNodeSynchronization {
         catch: connectionFailure,
       });
       yield* diagnostics
-        ? socketProgram.pipe(Effect.withSpan('node.websocket.replay'))
+        ? socketProgram.pipe(Effect.withSpan('node.websocket.reconcile'))
         : socketProgram;
     });
   }
@@ -529,17 +550,16 @@ export class AggregateNodeSynchronization {
   }
 
   /*
-   * Restore the AggregateNode's selected history before allowing more pushes.
-   * 1. Tie the socket and its listeners to the current attempt.
-   * 2. Send the public checkpoint and private completion prefix together.
-   * 3. Process selected commands and admission replies in arrival order.
-   * 4. Verify replay completion against committed Node state.
-   * 5. Handle closure after all earlier frames.
+   * Bind the Node, install resource pages and private resolutions together, then
+   * follow live patches from the installed checkpoint. Page replies resolve the
+   * outstanding recovery read without waiting behind it in the delivery queue.
+   * The queue orders live patches, admission replies, and transport closure.
    */
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
     onAccessRevoked: (() => void) | undefined,
     before: Awaited<ReturnType<AggregateNode['synchronizationProgress']>>,
+    identity: IVerifiedAggregateAdmission['identity'],
     socketOrTicket: WebSocket | string,
     recordStartup?: (
       phase: string,
@@ -550,9 +570,6 @@ export class AggregateNodeSynchronization {
   ) {
     // 1 — Reject an uninitialized baseline before opening the command stream.
     const checkpoint = before.metadata;
-    if (!hasAggregateNodeCheckpoint(checkpoint)) {
-      throw makeZerospinError('node-execution-checkpoint-invalid');
-    }
     const generation = this.generation;
     const url = new URL(this.request.apiUrl);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -567,6 +584,26 @@ export class AggregateNodeSynchronization {
     const socket =
       typeof socketOrTicket === 'string' ? new WebSocket(url) : socketOrTicket;
     this.socket = socket;
+    const recovery = makeAggregateRecoveryTransport(socket);
+    const attachment = {
+      ...this.node.definition,
+      identity,
+      ...recovery,
+      nodeId: before.metadata.nodeId,
+      assertCurrent: () => {
+        if (
+          !attempt.active() ||
+          this.socket !== socket ||
+          this.renewal?.checkDeadline()
+        ) {
+          throw makeZerospinError(
+            this.renewal?.required
+              ? 'session-access-expired'
+              : 'node-authentication-cancelled',
+          );
+        }
+      },
+    };
     attempt.own(() => {
       if (this.socket === socket) this.socket = null;
       socket.close();
@@ -581,10 +618,12 @@ export class AggregateNodeSynchronization {
     await new Promise<void>((resolve, reject) => {
       let opened = false;
       let live = false;
+      let following = false;
       let failed = false;
       const fail = (error: unknown) => {
         if (failed || !attempt.active()) return;
         failed = true;
+        recovery.reject(error);
         if (!live) {
           recordStartup?.(
             opened ? 'node.replay.complete' : 'node.websocket.open',
@@ -617,6 +656,8 @@ export class AggregateNodeSynchronization {
             if (
               isZerospinError(error) &&
               (error.code === 'node-admission-uncertain' ||
+                error.code === 'node-subscription-closed' ||
+                error.code === 'node-subscription-timeout' ||
                 error.code === 'session-access-unavailable' ||
                 error.code === 'session-access-expired')
             ) {
@@ -646,8 +687,60 @@ export class AggregateNodeSynchronization {
         fail(makeZerospinError('node-subscription-timeout'));
       let timeout = setTimeout(onTimeout, 15000);
       let resumed = false;
+      let retryPublication: ReturnType<typeof setTimeout> | undefined;
+      const follow = async () => {
+        const progress = await attempt.wait(
+          this.node.synchronizationProgress(),
+        );
+        attachment.assertCurrent();
+        if (
+          !hasAggregateNodeCheckpoint(progress.metadata) ||
+          !progress.confirmedView
+        ) {
+          throw makeZerospinError('node-execution-checkpoint-invalid');
+        }
+        following = true;
+        socket.send(
+          JSON.stringify({
+            type: 'follow',
+            checkpoint: {
+              aggregateIndex: progress.metadata.aggregateIndex,
+              dispositionChainHash: progress.metadata.dispositionChainHash,
+            },
+            outcomeIndex: progress.outcomeIndex,
+            view: progress.confirmedView,
+          }),
+        );
+      };
+      const reconcile = async (restartDeadline = true) => {
+        following = false;
+        if (live) this.node.connectionState('offline');
+        if (restartDeadline) {
+          clearTimeout(timeout);
+          timeout = setTimeout(onTimeout, 15000);
+        }
+        try {
+          await attempt.wait(this.node.reconcile(attachment));
+          await follow();
+        } catch (error) {
+          if (
+            isZerospinError(error) &&
+            (error.code === 'node-push-publication-pending' ||
+              error.code === 'actor-initializing')
+          ) {
+            retryPublication = setTimeout(
+              () => void attempt.enqueue(() => reconcile(false)).catch(fail),
+              250,
+            );
+            return;
+          }
+          throw error;
+        }
+      };
       attempt.own(() => {
         clearTimeout(timeout);
+        clearTimeout(retryPublication);
+        recovery.reject(makeZerospinError('node-authentication-cancelled'));
         if (!live && !failed) {
           recordStartup?.(
             opened ? 'node.replay.complete' : 'node.websocket.open',
@@ -670,10 +763,12 @@ export class AggregateNodeSynchronization {
             type: 'resume',
             nodeId: before.metadata.nodeId,
             outcomeIndex: before.outcomeIndex,
-            aggregateIndex: checkpoint.aggregateIndex,
-            dispositionChainHash: checkpoint.dispositionChainHash,
+            aggregateIndex: checkpoint.aggregateIndex ?? 0,
+            dispositionChainHash:
+              checkpoint.dispositionChainHash ?? '0'.repeat(64),
           }),
         );
+        void attempt.enqueue(reconcile).catch(fail);
       };
       listen('open', () => {
         if (!attempt.active()) return;
@@ -689,6 +784,40 @@ export class AggregateNodeSynchronization {
       // 3 — A selected command can identify a push first. Only the matching
       // admission reply releases the outstanding socket request.
       listen('message', event => {
+        if (!attempt.active() || failed) return;
+        let message;
+        try {
+          message = Schema.decodeUnknownSync(
+            Schema.fromJsonString(AggregateSocketServerMessageSchema),
+          )(event.data, { onExcessProperty: 'error' });
+          if (
+            message.type === 'resourcePage' ||
+            message.type === 'pushResolutions'
+          ) {
+            recovery.receive(message);
+            return;
+          }
+          if (recovery.waiting && message.type === 'initializing') {
+            recovery.reject(makeZerospinError('actor-initializing'));
+            return;
+          }
+          if (recovery.waiting && message.type === 'recovery-required') {
+            recovery.reject(makeZerospinError('node-checkpoint-conflict'));
+            return;
+          }
+          if (recovery.waiting && message.type === 'state-required') {
+            const error = makeZerospinError(
+              message.reason === 'node-producer-not-registered'
+                ? 'node-producer-not-registered'
+                : 'node-state-required',
+            );
+            recovery.reject(error);
+            return;
+          }
+        } catch (error) {
+          fail(error);
+          return;
+        }
         void attempt
           .enqueue(async () => {
             if (
@@ -700,9 +829,6 @@ export class AggregateNodeSynchronization {
               return;
             }
             try {
-              const message = Schema.decodeUnknownSync(
-                Schema.fromJsonString(AggregateSocketServerMessageSchema),
-              )(event.data, { onExcessProperty: 'error' });
               if (message.type === 'initializing') {
                 if (!resumed) clearTimeout(timeout);
                 return;
@@ -717,26 +843,31 @@ export class AggregateNodeSynchronization {
                   extra: { code: message.code },
                 });
               }
-              if (message.type === 'historyCommand') {
-                if (!live) {
-                  throw makeZerospinError('node-subscription-message-invalid');
-                }
-                if (this.renewal?.checkDeadline()) {
-                  throw makeZerospinError('session-access-expired');
-                }
-                await attempt.wait(this.history.receive(message.command));
+              if (message.type === 'recovery-required') {
+                await reconcile();
                 return;
               }
-              if (message.type === 'commands') {
-                if (!attempt.active() || message.commands.length === 0) return;
-                // An earlier delivery can hold this frame past its deadline.
-                if (this.renewal?.checkDeadline()) {
-                  throw makeZerospinError('session-access-expired');
-                }
-                // Reconcile the whole message once. Only the admission reply releases the push.
+              if (message.type === 'livePatch') {
+                if (!live || following) return;
+                attachment.assertCurrent();
+                const { type: _type, resolutions, view, ...range } = message;
                 await attempt.wait(
-                  this.node.receiveCommand(...message.commands),
+                  this.node.receiveRange(attachment, {
+                    range,
+                    view,
+                    resolutions,
+                  }),
                 );
+                const { metadata } = await attempt.wait(
+                  this.node.synchronizationProgress(),
+                );
+                if (
+                  metadata.aggregateIndex !== range.through.aggregateIndex ||
+                  metadata.dispositionChainHash !==
+                    range.through.dispositionChainHash
+                ) {
+                  await follow();
+                }
                 return;
               }
               if (message.type === 'state-required') {
@@ -750,20 +881,13 @@ export class AggregateNodeSynchronization {
                 }
                 const { type: _type, ...details } = message;
                 throw makeZerospinError({
-                  code:
-                    message.reason === 'checkpoint-conflict'
-                      ? 'node-checkpoint-conflict'
-                      : 'node-state-required',
-                  ...(message.reason === 'checkpoint-conflict'
-                    ? {}
-                    : {
-                        message:
-                          message.reason === 'node-identity-mismatch'
-                            ? 'The socket ticket belongs to a different node identity.'
-                            : message.reason === 'connection-state-invalid'
-                              ? 'The server no longer has the admitted connection state for this node.'
-                              : 'The server failed while resuming this node. See the backend diagnostics.',
-                      }),
+                  code: 'node-state-required',
+                  message:
+                    message.reason === 'node-identity-mismatch'
+                      ? 'The socket ticket belongs to a different node identity.'
+                      : message.reason === 'connection-state-invalid'
+                        ? 'The server no longer has the admitted connection state for this node.'
+                        : 'The server failed while resuming this node. See the backend diagnostics.',
                   extra: details,
                 });
               }
@@ -850,24 +974,14 @@ export class AggregateNodeSynchronization {
                   this.pending = null;
                   pending.resolve('admitted');
                 }
-              } else if (message.type === 'replay-complete') {
-                // 4 — Both cursors and the hash must agree before push() resumes.
-                const progress = await attempt.wait(
-                  this.node.synchronizationProgress(),
-                );
-                if (!attempt.active()) return;
-                if (
-                  !hasAggregateNodeCheckpoint(progress.metadata) ||
-                  progress.metadata.aggregateIndex !== message.aggregateIndex ||
-                  progress.metadata.dispositionChainHash !==
-                    message.dispositionChainHash ||
-                  progress.outcomeIndex !== message.outcomeIndex
-                ) {
-                  throw makeZerospinError({ code: 'node-replay-incomplete' });
+              } else if (message.type === 'following') {
+                if (!following) {
+                  throw makeZerospinError('node-subscription-message-invalid');
                 }
+                attachment.assertCurrent();
+                following = false;
                 clearTimeout(timeout);
                 live = true;
-                attempt.own(this.history.connect(socket));
                 recordStartup?.(
                   'node.replay.complete',
                   replayStartedAt,
@@ -875,7 +989,9 @@ export class AggregateNodeSynchronization {
                 );
                 this.node.connectionState('online');
                 resolve();
-                void this.push().catch(() => undefined);
+                if (this.node.status().admissionRejection === null) {
+                  void this.push().catch(() => undefined);
+                }
               } else {
                 throw makeZerospinError({
                   code: 'node-subscription-message-invalid',
@@ -891,11 +1007,14 @@ export class AggregateNodeSynchronization {
       // 5 — Preserve any access refusal ahead of a generic close event.
       listen('error', () => socket.close());
       listen('close', event => {
+        const accessFailure = actorSocketAccessFailure(event);
+        recovery.close(
+          accessFailure ?? makeZerospinError('node-subscription-closed'),
+        );
         // Earlier frames determine the protocol failure before transport closure.
         void attempt
           .enqueue(async () => {
             if (failed || this.stopped) return;
-            const accessFailure = actorSocketAccessFailure(event);
             if (accessFailure) {
               if (
                 accessFailure.code === 'session-access-expired' &&

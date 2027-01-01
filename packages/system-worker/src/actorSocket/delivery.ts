@@ -203,7 +203,10 @@ export const replay = Effect.fn('ActorChain.replay')(function* <K, C>(
         ...state,
         phase: 'live',
         deliveredThrough: head.ownerIndex,
-        historyDeliveredThrough: state.historyDeliveredThrough ?? null,
+        historyDeliveredThrough:
+          props.deliverOriginalHistory === false
+            ? null
+            : (state.historyDeliveredThrough ?? null),
         admissionPushIndex: null,
       });
     }),
@@ -248,7 +251,12 @@ export const flush = Effect.fn('ActorChain.flush')(function* <K, C>(
   props: IDelivery<K, C> & { state: ILive },
 ) {
   const { history, sourceKey, state, connection, authorize, isCurrent } = props;
-  const { deliveredThrough, historyDeliveredThrough } = state;
+  const { deliveredThrough } = state;
+  // Service sockets may wake with a cursor from before history frames were retired.
+  const historyDeliveredThrough =
+    props.deliverOriginalHistory === false
+      ? null
+      : state.historyDeliveredThrough;
   // Capture both bounds before either page can cross an Archive RPC.
   const head = history.readHead(sourceKey);
   if (!head) {

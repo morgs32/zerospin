@@ -103,6 +103,21 @@ it('returns committed standalone snapshots and settles an interrupted submit onc
   const second = await makeNativeStandaloneSession(props);
   onTestFinished(second.dispose);
   expect(await readOutcomes()).toStrictEqual(evidence);
+  expect(await second.readSubmissions({ limit: 1 })).toMatchObject([
+    {
+      pushIndex: 2,
+      commandName: 'sendMessage',
+      outcome: {
+        _tag: 'Success',
+        success: null,
+        finalizedAt: expect.any(Date),
+      },
+    },
+  ]);
+  expect(
+    await second.readSubmissions({ limit: 1, beforePushIndex: 2 }),
+  ).toMatchObject([{ pushIndex: 1, commandName: 'addTeamMember' }]);
+
   expect(await second.snapshot()).toMatchObject({
     resources: { message: [{ id: 'msg_first', senderUserId: 'user_bob' }] },
   });

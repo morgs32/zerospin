@@ -9,7 +9,6 @@ import { type Schema, type Scope } from 'effect';
 import type { StoreApi } from 'zustand';
 
 import type { INodeState } from '../aggregateSession/NodeState.ts';
-import type { ICommandHistorySession } from '../commandHistory/types.ts';
 import type { IBrowserCommand } from '../contracts/BrowserCommandSchema.ts';
 import type {
   IAggregateContractRelease,
@@ -38,6 +37,7 @@ import type {
   ISessionFailureReporter,
   ISessionLifecycleState,
 } from '../sessionFailure/types.ts';
+import type { ISubmissionSession } from '../submission/types.ts';
 import type { ISystemEnvironmentId } from '../system/types.ts';
 
 import { type aggregateSessionRepoDbConfig } from './aggregateSessionRepoDbConfig.ts';
@@ -247,7 +247,7 @@ export type IAggregateCommandSession<
 export type IAggregateSession<
   DEFINITION extends IAggregateSessionDefinition = IAggregateSessionDefinition,
   SERVICES = never,
-> = ICommandHistorySession &
+> = ISubmissionSession &
   ISessionExecution<IAggregateSessionServices<DEFINITION, SERVICES>> & {
     readonly reportFailure: ISessionFailureReporter;
     readonly sessionDefinition: DEFINITION;

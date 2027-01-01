@@ -9,6 +9,7 @@ import type {
   IServiceSessionDefinition,
 } from '@zerospin/core/serviceSession/types';
 import type { IServiceSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
+import type { ISubmissionRequest } from '@zerospin/core/submission/types';
 import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
 import { encodeRpcOutcome } from '@zerospin/core/utils/encodeRpcOutcome';
 import { zerospinDevtoolsStore } from '@zerospin/devtools/zerospinDevtoolsStore';
@@ -23,7 +24,6 @@ import * as Schema from 'effect/Schema';
 
 import { applicationLayer as getApplicationLayer } from './browserSession/applicationLayer.ts';
 import type { IBrowserSessionInitializeOptions } from './browserSession/types.ts';
-import { makeServiceCommandHistory } from './commandHistory/makeServiceCommandHistory.ts';
 import {
   readConnectedUser,
   subscribeConnectedUser,
@@ -275,10 +275,10 @@ export function makeConnectedServiceSession<
     return lifecycle.dispose();
   };
   return Object.assign(coreSession, {
-    commandHistory: makeServiceCommandHistory(
-      coreSession,
-      () => activeConnection,
-    ),
+    readSubmissions(request: ISubmissionRequest) {
+      if (!activeConnection) throw makeZerospinError('node-tab-detached');
+      return activeConnection.readSubmissions(request);
+    },
     systemName,
     claimsSchema,
     initialize,

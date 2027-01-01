@@ -1,3 +1,4 @@
+import { RoutePattern } from '@remix-run/route-pattern';
 import { makeAggregateSharedWorkerRoutingKey } from '@zerospin/browser/AggregateNode/aggregateNodeRequest';
 import {
   aggregateSessionDiscovery,
@@ -10,6 +11,7 @@ import {
 } from '@zerospin/browser/connectedUser';
 import { makeConnectedAggregateSession } from '@zerospin/browser/makeConnectedAggregateSession';
 import { makeConnectedServiceSession } from '@zerospin/browser/makeConnectedServiceSession';
+import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
 import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOwner';
 import {
   discoveryTransaction,
@@ -20,10 +22,7 @@ import {
   aggregateJournals,
   serviceJournals,
 } from '@zerospin/browser/Node/nodeJournals';
-import {
-  aggregateApplicationLock,
-  makeAggregateNodeNamespace,
-} from '@zerospin/browser/Node/nodeStorageNamespaces';
+import { makeAggregateNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
 import { openWaSqliteNodeStorage } from '@zerospin/browser/Node/openWaSqliteNodeStorage';
 import { makeServiceSharedWorkerRoutingKey } from '@zerospin/browser/ServiceNode/serviceNodeRequest';
 import {
@@ -52,13 +51,13 @@ import {
   connect,
   definition as counterSession,
   inspect,
-  invalidateHostRecovery,
   models,
   observeHostRecovery,
   prepare,
   prepareAggregateRecovery,
   setHostTicketsHeld,
   sqliteWasmUrl,
+  standaloneDefinition,
   type IAggregateHostPrepared,
 } from '../aggregate-host.browser';
 import * as bundledWorker from '../aggregate-host.worker?sharedworker&url';
@@ -99,7 +98,7 @@ export async function openIsolationTab(previous?: IAggregateHostPrepared) {
     (await prepare(id, `https://plan283-production-${id}.invalid`, false));
   const session = makePublicAggregate(
     prepared,
-    `${bundledWorker.default}?isolation=${id}`,
+    `${bundledWorker.default}?isolation=${id}&empty`,
   );
   const channel = new BroadcastChannel(id);
   const held = Promise.withResolvers<void>();
@@ -116,7 +115,7 @@ export async function openIsolationTab(previous?: IAggregateHostPrepared) {
     wait: (index: number) =>
       waitForReplica(
         session,
-        () => session.store.getState().nodeState?.nodeIndex === index,
+        () => session.store.getState().nodeState?.pushIndex === index,
       ),
     read() {
       const { initialized } = session.store.getState();
@@ -150,7 +149,7 @@ export async function openAggregateEdits(
       restart !== undefined && restart !== 'conflict',
       restart !== 'conflict',
     ));
-  const url = `${bundledWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}`;
+  const url = `${bundledWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}${prepared.seedCounter ? '' : '&empty'}`;
   const peer =
     restart === 'resident'
       ? await connect(prepared, url, { ...prepared.attachment, offline: false })
@@ -223,7 +222,10 @@ export async function openServiceEdits(
   };
 }
 
-export async function retainedPositions(namespace: string) {
+export async function retainedPositions(
+  namespace: string,
+  domain?: 'Aggregate' | 'Service',
+) {
   const lease = makeNodeNamespaceLease(namespace);
   await lease.ready;
   let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
@@ -234,7 +236,9 @@ export async function retainedPositions(namespace: string) {
       create: false,
     });
     return await storage.db.values(
-      sql`SELECT nodeIndex, pushIndex FROM commands ORDER BY nodeIndex`,
+      domain === 'Aggregate'
+        ? sql`SELECT nodeIndex, pushIndex, aggregateIndex FROM commands ORDER BY nodeIndex`
+        : sql`SELECT nodeIndex, pushIndex FROM commands ORDER BY nodeIndex`,
     );
   } finally {
     await closeNodeStorageOwner({
@@ -367,6 +371,16 @@ export async function setAccess(
   const { apiUrl } = prepared.request;
   if (failure) await cache.put(apiUrl, new Response(failure));
   else await cache.delete(apiUrl);
+}
+
+export function revokeHostSocket(apiUrl: string) {
+  const { hostname } = new URL(apiUrl);
+  if (!hostname.startsWith('plan283-')) {
+    throw new Error('Socket controls require a disposable backend origin');
+  }
+  const channel = new BroadcastChannel('zerospin-plan283:' + hostname);
+  channel.postMessage({ type: 'revoke-socket', worker: false });
+  channel.close();
 }
 
 async function retained(prepared: IAggregateHostPrepared) {
@@ -581,17 +595,18 @@ export async function regrant(
     if (state.status !== 'ready') {
       throw new Error(JSON.stringify(state.failure));
     }
-    await observer.waitFor(() =>
-      observer.events.some(e => e.type === 'resume'),
-    );
     const nodeId = state.nodeState?.nodeId;
+    await observer.waitFor(() =>
+      ['register-new', 'resume', 'resource-page'].every(type =>
+        observer.events.some(
+          event => event.type === type && event.nodeId === nodeId,
+        ),
+      ),
+    );
     const settingsIdentity = await aggregateSessionDiscovery.find(
       settings,
       aggregateId,
       revision,
-    );
-    const snapshots = observer.events.filter(
-      event => event.type === 'snapshot',
     );
     return {
       commands,
@@ -602,9 +617,9 @@ export async function regrant(
       userId: request.localAccountId,
       aggregateId,
       fresh: !!nodeId && nodeId !== prepared.nodeId,
-      snapshot:
-        snapshots.length === (development ? 1 : 2) &&
-        snapshots.every(e => e.nodeId === nodeId),
+      recovered: observer.events.some(
+        event => event.type === 'resource-page' && event.nodeId === nodeId,
+      ),
       resumed: observer.events.some(
         e => e.type === 'resume' && e.nodeId === nodeId,
       ),
@@ -910,7 +925,7 @@ async function waitForExclusiveLock(name: string) {
 
 /*
  * 1. Hold a disposal or open denial, or queue cleanup behind the storage lock.
- * 2. Force production repair and drain the old producer's running application write.
+ * 2. Retire the producer on a separate current denial and drain the running write.
  * 3. Release the stale denial or storage lock and try both generations of writers.
  */
 export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
@@ -922,10 +937,13 @@ export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
   const peer = makePublicAggregate(prepared, bundledWorker.default);
   const observer = observeHostRecovery(apiUrl);
   const opening = makePublicAggregate(prepared, bundledWorker.default);
+  const retiring = makePublicAggregate(prepared, bundledWorker.default);
+  const current = makePublicAggregate(prepared, bundledWorker.default);
   const release = Promise.withResolvers<void>();
   let saving: Promise<void> | undefined;
   try {
     await peer.initialize();
+    await retiring.initialize();
     // 1 — Revoke access only for the delayed request.
     const write = peer.getLocalStorageWriter();
     setHostTicketsHeld(apiUrl, true);
@@ -944,49 +962,42 @@ export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
     await observer.waitFor(() =>
       observer.events.some(event => event.type === 'answer-held'),
     );
-    await setAccess(prepared);
+    const scope = aggregateStorageLock(
+      await makeAggregateSharedWorkerRoutingKey(
+        prepared.request,
+        prepared.aggregateId,
+      ),
+      prepared.request.localAccountId,
+    );
     if (phase === 'lock' || phase === 'open') {
       const entered = Promise.withResolvers<void>();
       const hold = async () => {
         entered.resolve();
         await release.promise;
       };
-      if (phase === 'lock') {
-        const scope = aggregateStorageLock(
-          await makeAggregateSharedWorkerRoutingKey(
-            prepared.request,
-            prepared.aggregateId,
-          ),
-          prepared.request.localAccountId,
-        );
-        saving = navigator.locks.request(scope, { mode: 'shared' }, hold);
-        await entered.promise;
-        setHostTicketsHeld(apiUrl, false);
-        await waitForExclusiveLock(scope);
-      } else {
-        saving = write(hold);
-        await entered.promise;
-      }
+      saving =
+        phase === 'lock'
+          ? navigator.locks.request(scope, { mode: 'shared' }, hold)
+          : write(hold);
+      await entered.promise;
     }
-    // 2 — A writer that has already started must finish before replacement.
-    invalidateHostRecovery(apiUrl);
-    if (phase === 'open') {
-      await waitForExclusiveLock(aggregateApplicationLock(prepared.key));
+    // A separate current denial retires the old producer while the stale answer waits.
+    const retirement = retiring.dispose();
+    if (saving) {
+      await waitForExclusiveLock(scope);
       release.resolve();
       await saving;
     }
-    await observer.waitFor(() =>
-      observer.events.some(
-        event => event.type === 'resume' && event.nodeId !== prepared.nodeId,
-      ),
-    );
-    // 3 — Wait for local publication before releasing the old denial or the lock.
-    await waitForReplica(peer, () => {
-      const state = peer.store.getState();
+    await retirement;
+    await setAccess(prepared);
+    await current.initialize();
+    await waitForReplica(current, () => {
+      const state = current.store.getState();
       return (
         state.status === 'ready' && state.nodeState?.nodeId !== prepared.nodeId
       );
     });
+    // 3 — Release the stale denial after the new producer is ready.
     if (settled) {
       throw new Error('The check expired before the replacement became ready');
     }
@@ -998,19 +1009,19 @@ export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
     await checking;
     const staleWrite = await write(async () => true).catch(() => false);
     const currentWrite =
-      peer.store.getState().status === 'ready' &&
-      (await peer
+      current.store.getState().status === 'ready' &&
+      (await current
         .getLocalStorageWriter()(async () => true)
         .catch(() => false));
     const result = {
       retained: await retained(prepared),
-      status: peer.store.getState().status,
+      status: current.store.getState().status,
       staleWrite,
       currentWrite,
     };
     if (phase === 'disposal') {
       await setAccess(prepared, 'session-access-revoked');
-      await peer.dispose();
+      await current.dispose();
       if (await retained(prepared)) {
         throw new Error('Current denial ignored after repair');
       }
@@ -1021,6 +1032,8 @@ export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
     setHostTicketsHeld(apiUrl, false);
     await saving;
     await opening.dispose();
+    await retiring.dispose();
+    await current.dispose();
     observer.close();
     await tab.dispose();
     await peer.dispose();
@@ -1272,6 +1285,39 @@ export async function serviceAfterRepair(
   };
 }
 
+export async function openStandaloneSubmissions(aggregateId: string) {
+  const seededAt = new Date('2026-11-02T00:00:00.000Z');
+  const session = makeStandaloneAggregateSession({
+    definition: standaloneDefinition,
+    sharedWorkerUrl: bundledWorker.default,
+    aggregateId,
+    identity: { userId: 'guest' },
+    backupPath: RoutePattern.parse('/' + aggregateId),
+    resources: {
+      counter: [
+        {
+          modelName: 'counter',
+          id: 'cnt_host',
+          version: 1,
+          amount: 7,
+          createdAt: seededAt,
+          updatedAt: seededAt,
+        },
+      ],
+    },
+  });
+  await session.initialize();
+  return {
+    session,
+    stage: stageAggregateSessionCommand,
+    waitForOutcome: (index: number) =>
+      waitForReplica(
+        session,
+        () => session.store.getState().nodeState?.outcomeIndex === index,
+      ),
+  };
+}
+
 export async function openServiceCounter(
   apiUrl: string,
   userId: string,
@@ -1299,7 +1345,9 @@ export async function openServiceCounter(
         },
     sharedWorkerUrl:
       serviceWorker.default +
-      '?finalize' +
+      (apiUrl.includes('plan283-production-submissions-')
+        ? '?finalize&submissions'
+        : '?finalize') +
       (clockChannel ? '&clock=' + clockChannel : ''),
     layer: Layer.merge(
       Layer.succeed(ZerospinApiUrl, apiUrl),
@@ -1333,10 +1381,10 @@ export async function openServiceCounter(
         session,
         () => session.store.getState().nodeState?.pushIndex === pushIndex,
       ),
-    waitForOutcome: () =>
+    waitForOutcome: (index = 1) =>
       waitForReplica(
         session,
-        () => session.store.getState().nodeState?.outcomeIndex === 1,
+        () => session.store.getState().nodeState?.outcomeIndex === index,
       ),
     read() {
       const { nodeState } = session.store.getState();
@@ -1382,6 +1430,61 @@ export async function openAggregateCounter(
   });
   await session.initialize();
   return { session };
+}
+
+export async function openAggregateMatrix(url: string) {
+  const { session } = await openAggregateCounter(url, 'matrix', false);
+  const observation = observeHostRecovery(url);
+  const channel = new BroadcastChannel(
+    'zerospin-plan283:' + new URL(url).hostname,
+  );
+  const read = () => {
+    const state = session.store.getState();
+    return {
+      index: state.aggregateIndex,
+      status: state.nodeState?.synchronization,
+      failure: state.nodeState?.failure?.code,
+      amount: state.initialized?.db.values(
+        sql`SELECT amount FROM counter`,
+      )[0]?.[0],
+    };
+  };
+  const seen: ReturnType<typeof read>[] = [];
+  const unsubscribe = session.store.subscribe(() => seen.push(read()));
+  return {
+    session,
+    seen,
+    observed: observation,
+    detach: () => session.dispose(),
+    read,
+    readWhen: async (ready: (snapshot: ReturnType<typeof read>) => boolean) => {
+      await waitForReplica(session, () => ready(read()));
+      return read();
+    },
+    send(step: string) {
+      channel.postMessage({ type: 'matrix-frame', step });
+    },
+    async stage() {
+      const original = stageAggregateSessionCommand({
+        session,
+        contractName: 'increment',
+        payload: {},
+      });
+      if (original._tag === 'Failure') {
+        throw new Error(original.failure.message);
+      }
+      await observation.waitFor(() =>
+        observation.events.some(event => event.type === 'push'),
+      );
+    },
+    events: observation.events,
+    close: async () => {
+      unsubscribe();
+      observation.close();
+      channel.close();
+      await session.dispose();
+    },
+  };
 }
 
 export async function restoreServiceDiscovery(
@@ -1436,6 +1539,3 @@ export async function restoreServiceDiscovery(
       JSON.stringify(await inspectServiceHost(prepared)),
   };
 }
-
-export { makeCommandHistory } from '@zerospin/browser/commandHistory/makeCommandHistory';
-export { connectedHistory } from '@zerospin/browser/commandHistory/connectedHistory';

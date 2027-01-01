@@ -27,6 +27,7 @@ export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
   encodeRpcOutcome: IWorkerRpcEncoder;
   receive: (
     delivery: IFanoutDelivery<IEvaluatedAggregateCommand>,
+    source: 'pull' | 'push',
   ) => Effect.Effect<void, E, R>;
 }) {
   const {

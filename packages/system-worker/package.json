@@ -200,6 +200,12 @@
       "import": "./src/ownerOperations/findOriginalSystemContract.ts",
       "default": "./src/ownerOperations/findOriginalSystemContract.ts"
     },
+    "./ownerOperations/acceptAggregateSessionSocket": {
+      "types": "./dist/ownerOperations/acceptAggregateSessionSocket.d.ts",
+      "workerd": "./src/ownerOperations/acceptAggregateSessionSocket.ts",
+      "import": "./src/ownerOperations/acceptAggregateSessionSocket.ts",
+      "default": "./src/ownerOperations/acceptAggregateSessionSocket.ts"
+    },
     "./ownerOperations/ownerReleaseWorkerBindings": {
       "types": "./dist/ownerOperations/ownerReleaseWorkerBindings.d.ts",
       "workerd": "./src/ownerOperations/ownerReleaseWorkerBindings.ts",

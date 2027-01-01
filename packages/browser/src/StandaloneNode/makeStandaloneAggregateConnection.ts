@@ -1,5 +1,8 @@
-import type { IHistoryRequest } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { encodeNodeFailure } from '@zerospin/core/Node/encodeNodeFailure';
+import type {
+  ISubmission,
+  ISubmissionRequest,
+} from '@zerospin/core/submission/types';
 import {
   ensureZerospinError,
   isZerospinError,
@@ -11,7 +14,6 @@ import { newMessagePortRpcSession, RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import type * as Scope from 'effect/Scope';
 
-import type { IHistoryConnection } from '../commandHistory/types.ts';
 import { acquireWorkerPort } from '../Node/acquireWorkerPort.ts';
 import { assertWorkerArtifact } from '../Node/assertWorkerArtifact.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
@@ -45,12 +47,12 @@ export function makeStandaloneAggregateConnection(props: {
     }): Effect.Effect<void, IAnyError>;
     pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
   }): void;
-}): IAggregateReplicaConnection &
-  IHistoryConnection & {
-    start(
-      replica: IAggregateReplica,
-    ): Effect.Effect<void, IAnyError, Scope.Scope>;
-  } {
+}): IAggregateReplicaConnection & {
+  readSubmissions(request: ISubmissionRequest): Promise<readonly ISubmission[]>;
+  start(
+    replica: IAggregateReplica,
+  ): Effect.Effect<void, IAnyError, Scope.Scope>;
+} {
   const {
     key,
     sessionId,
@@ -306,32 +308,18 @@ export function makeStandaloneAggregateConnection(props: {
     }
   };
   const connection = {
-    async readHistoryPage(request: IHistoryRequest, cached: boolean) {
-      if (cached) return null;
+    async readSubmissions(request: ISubmissionRequest) {
       const attached = node;
       if (!attached || disposed || broken) {
         throw makeZerospinError('node-tab-detached');
       }
-      const page = await attached
-        .readHistoryPage(request)
+      const rows = await attached
+        .readSubmissions(request)
         .catch(restoreRpcError);
-      if (attached !== node) {
+      if (attached !== node || disposed || broken) {
         throw makeZerospinError('standalone-capability-stale');
       }
-      return page;
-    },
-    async readHistorySubmissions() {
-      const attached = node;
-      if (!attached || disposed || broken) {
-        throw makeZerospinError('node-tab-detached');
-      }
-      const submissions = await attached
-        .readHistorySubmissions()
-        .catch(restoreRpcError);
-      if (attached !== node) {
-        throw makeZerospinError('standalone-capability-stale');
-      }
-      return submissions;
+      return rows;
     },
     journalIdentityKey: () => key,
     stagedCommandAttachment: (

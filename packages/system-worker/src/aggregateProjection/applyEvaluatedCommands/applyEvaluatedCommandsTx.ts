@@ -41,11 +41,12 @@ export const applyEvaluatedCommandsTx = makeTx(
   tx: ITx,
   props: {
     rows: readonly IEvaluatedAggregateCommand[];
+    publishLegacy?: boolean;
     aggregateRelease: IAnyAggregateRelease;
     key: IAggregateActorVersionKey;
   },
 ) {
-  const { rows, aggregateRelease, key } = props;
+  const { rows, aggregateRelease, key, publishLegacy = true } = props;
   const actor = yield* resolveAggregateActorVersion(
     { [aggregateRelease.version]: aggregateRelease },
     key,
@@ -77,11 +78,12 @@ export const applyEvaluatedCommandsTx = makeTx(
   if (freshCount > 64) {
     return yield* makeZerospinError('projection-publication-batch-too-large');
   }
-  const pendingCount =
-    tx
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(schema.exposedCommandOutbox)
-      .get()?.count ?? 0;
+  const pendingCount = !publishLegacy
+    ? 0
+    : (tx
+        .select({ count: sql<number>`COUNT(*)` })
+        .from(schema.exposedCommandOutbox)
+        .get()?.count ?? 0);
   if (pendingCount + freshCount > 64) {
     return yield* makeZerospinError('projection-publication-backlog-full');
   }
@@ -148,6 +150,8 @@ export const applyEvaluatedCommandsTx = makeTx(
     // empty graph even when the denial was committed in a previous page.
     const wasDenied = selectionDenied;
     selectionDenied = observation._tag === 'ActorAccessDenied';
+    if (!publishLegacy) continue;
+
     let delta = empty;
     if (
       wasDenied !== selectionDenied ||
@@ -179,7 +183,12 @@ export const applyEvaluatedCommandsTx = makeTx(
 
   // 4 — A retry has no new range. An empty net delta still advances the head.
   if (through === from) return null;
-  const delta = batchDelta ?? makeSelectedResourceDelta({ before, after });
+  const delta = publishLegacy
+    ? (batchDelta ?? makeSelectedResourceDelta({ before, after }))
+    : makeSelectedResourceDelta({
+        before,
+        after: selectionDenied ? [] : yield* readResources(tx),
+      });
   recordSelectionChanges(tx, through.aggregateIndex, delta);
   tx.insert(schema.materializationHead)
     .values({ singletonId: 1, ...through, selectionDenied })

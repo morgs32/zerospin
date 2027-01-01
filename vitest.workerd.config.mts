@@ -1293,6 +1293,30 @@ async function makeFixturePlacement(
     },
     durableObjects: {
       ...rootNamespaces,
+      ...(project === 'native-system-api'
+        ? {
+            NATIVE_TEST_SYSTEM_REPO: workerOptions.durableObjects.SYSTEM_REPO,
+            ...bindNamespaces(
+              {
+                NATIVE_LEGACY_ACCOUNT_ACTOR:
+                  workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
+              },
+              ownerBindings[getOwnerReleaseBindingName(nativeAccount.release)]!,
+            ),
+            ...bindNamespaces(
+              {
+                NATIVE_LEGACY_MAILBOX_ACTOR:
+                  workerOptions.durableObjects.AGGREGATE_ACTOR_VERSION_REPO,
+              },
+              ownerBindings[
+                getOwnerReleaseBindingName({
+                  aggregateName: 'mailbox',
+                  aggregateVersion: 1,
+                })
+              ]!,
+            ),
+          }
+        : {}),
       ...(hostedSelectionConsumer && {
         [hostedSelectionBinding]: {
           ...workerOptions.durableObjects[hostedSelectionNamespace],

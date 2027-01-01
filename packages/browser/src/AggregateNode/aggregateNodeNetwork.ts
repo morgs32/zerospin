@@ -1,4 +1,3 @@
-import type { IHistoryRequest } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { SessionOpenProofSchema } from '@zerospin/core/identity/SessionOpenProofSchema';
 import {
   isZerospinError,
@@ -6,14 +5,11 @@ import {
   prettyUnknownFailure,
 } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
 
 import { createAggregateSessionWebSocketTicketForAuthentication } from '../createAggregateSessionWebSocketTicket.ts';
-import { fetchAggregateSessionSnapshot } from '../fetchAggregateSessionSnapshot.ts';
 import { getAggregateSessionApi } from '../getAggregateSessionApi.ts';
 import { nodeNetworkProgram, runNodeNetwork } from '../Node/runNodeNetwork.ts';
-import { isLocalNodeEndpoint } from '../Node/selectDevelopmentStorage.ts';
 
 import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
 import type { IAggregateNodeAdmission } from './verifiedAggregateAdmission.ts';
@@ -33,22 +29,11 @@ export const aggregateNodeNetwork = (
     openProof,
   };
   return {
-    getCommandHistory: (page: IHistoryRequest) =>
-      runNodeNetwork(
-        Effect.gen(function* () {
-          const sessionApi = yield* getAggregateSessionApi(common);
-          return yield* sessionApi.getCommandHistory(page);
-        }),
-        { endpoint: request.apiUrl, operation: 'getCommandHistory' },
-      ),
     register: (
       nodeId: string,
       create: boolean,
       developmentHistoryId?: string,
     ) => {
-      if (!isLocalNodeEndpoint(request.apiUrl)) {
-        return Promise.resolve('not-local' as const);
-      }
       return runNodeNetwork(
         Effect.gen(function* () {
           if (request.lock.origin.kind !== 'actor') {
@@ -78,42 +63,6 @@ export const aggregateNodeNetwork = (
         }
         throw error;
       });
-    },
-    snapshot: async (nodeId: string) => {
-      const snapshot = await runNodeNetwork(
-        fetchAggregateSessionSnapshot({
-          ...request,
-          aggregateSessionLock: request.lock,
-          getAuthenticationRequest: async () => ({
-            _tag: 'Success' as const,
-            success: authentication,
-          }),
-          nodeId,
-          expectedClaims: boundClaims,
-          openProof,
-        }).pipe(
-          // Wait for the Actor projection to reach its initial checkpoint.
-          Effect.retry({
-            times: 12,
-            schedule: Schedule.spaced(250),
-            while: error => error.code === 'actor-initializing',
-          }),
-        ),
-        { endpoint: request.apiUrl, operation: 'getSnapshot' },
-      );
-      if (
-        snapshot.aggregateName !== request.aggregateName ||
-        snapshot.aggregateVersion !== request.aggregateVersion ||
-        request.lock.origin.kind !== 'actor' ||
-        snapshot.actorName !== request.lock.origin.actorName ||
-        snapshot.actorVersion !== request.lock.origin.actorVersion ||
-        snapshot.sessionName !== request.sessionName
-      ) {
-        throw makeZerospinError({
-          code: 'node-authentication-identity-mismatch',
-        });
-      }
-      return snapshot;
     },
     ticketProgram: () =>
       nodeNetworkProgram(

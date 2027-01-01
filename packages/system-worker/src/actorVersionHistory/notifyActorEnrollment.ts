@@ -8,6 +8,7 @@ import { reportActorInitialization } from '../projection/reportActorInitializati
 
 type IWaitingActor = {
   phase: 'initializing' | 'awaiting-resume';
+  setupDeadline?: number;
   ownerVersion: number;
   actorVersion: number;
 };
@@ -53,6 +54,7 @@ export const notifyActorEnrollment = Effect.fn(
     const state = connection.state;
     if (
       state?.phase !== 'initializing' ||
+      state.setupDeadline !== undefined ||
       state.ownerVersion !== binding.ownerVersion ||
       state.actorVersion !== binding.actorVersion
     ) {

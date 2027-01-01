@@ -17,8 +17,8 @@ for (const domain of ['Aggregate', 'Service']) {
   ]) {
     test(`${domain} assigns positions and clears journals only on installation (${order.join(', ')})`, async () => {
       await using view = await openHostPage();
-      const nodeId = await view.evaluate(
-        `driver.${open}().then(edits=>{globalThis.edits=edits;return edits.prepared.nodeId})`,
+      const { nodeId, base } = await view.evaluate(
+        `driver.${open}().then(edits=>{globalThis.edits=edits;return {nodeId:edits.prepared.nodeId,base:edits.session.store.getState().nodeState.nodeIndex}})`,
       );
       try {
         const originals = [];
@@ -30,9 +30,12 @@ for (const domain of ['Aggregate', 'Service']) {
               step === 'held' ? 'createCounter' : 'increment';
             expect(
               await view.evaluate(
-                `edits.stage({session: edits.session, contractName:"${contractName}", payload:{}}).success.stagingOutcome.result`,
+                `edits.stage({session: edits.session, contractName:"${contractName}", payload:{}})`,
               ),
-            ).toBe(originals.length + 1);
+            ).toMatchObject({
+              _tag: 'Success',
+              success: { stagingOutcome: { result: originals.length + 1 } },
+            });
             const pending = await view.evaluate('edits.journal.read()');
             originals.push(pending.at(-1));
             expect(pending).toEqual(originals.slice(through));
@@ -53,7 +56,7 @@ for (const domain of ['Aggregate', 'Service']) {
             amount: originals.length,
             uncertainHandoffs: originals.length - through,
             positions: indices.map(i =>
-              i <= through ? [nodeId, i, i] : [null, null, null],
+              i <= through ? [nodeId, base + i, i] : [null, null, null],
             ),
             journal: indices.slice(through),
             handoffs: indices,

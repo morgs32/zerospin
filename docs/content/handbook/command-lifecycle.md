@@ -110,36 +110,21 @@ Only the addressed release supplies the originating Session’s private resoluti
 
 A lost execution reply can leave the resources ahead of the finalized position. Redelivery recovers the exact result from the publication outbox or [version history](/handbook/version-history). Missing committed output stops recovery. Running the program again could duplicate its effects.
 
-## Publish private command history
+## Recover local submissions
 
-For authenticated Session and direct commands, `AggregateChain` and
-`ServiceChain` commit a complete pending delivery in the same transaction as
-the original outcome. A replay on another release cannot replace that result.
-Trusted direct commands, initializers, child operations and continuations have
-no human submission to publish. Compaction of the owner log leaves unacknowledged
-deliveries intact.
+The addressed release publishes each original AggregateNode execution in
+`AggregateVersionChain`. A reconnecting Node requests its unresolved
+results by `pushIndex` through the checkpoint supplied by the final
+resource page. An original with a failed execution or unchanged selection
+still has a result. A live `AggregateActorVersionRepo` patch takes the
+original result from the same evaluated batch.
 
-An alarm drains the oldest pending owner position for each destination into
-`AggregateActorChain.appendOriginalCommand` or `ServiceActorChain.appendOriginalCommand`.
-A failure or 30 seconds without a reply releases the destination for retry.
-The same row stays pending until acknowledgement. Other identities can advance
-independently. The receiving Chain assigns consecutive `actorCommandIndex`
-values while retaining the sparse `aggregateIndex` or `serviceIndex`. It
-acknowledges an exact retry at the existing position and rejects a contradiction.
-
-Each Chain copies older rows into its Actor command Archive before retiring
-the local copies. `AggregateSessionApi.getCommandHistory` and
-`ServiceSessionApi.getCommandHistory` derive the destination from verified
-access. A backward page starts strictly before the supplied Actor position.
-The public rows omit raw claims, private access facts, Node push coordinates
-and delivery state.
-
-Private history and [selected changes](/handbook/selected-views) can arrive
-in either order. Suppose Alice’s fourth command succeeds on v2 and fails
-when v1 evaluates it. Both readers see the original success at private
-position 4. The v1 selection receives an empty delta. If Bob submitted a
-command just before Alice’s fourth, her private position is still 4 while
-the owner position is 5.
+For a Service Node, `ServiceActorVersionRepo` includes the original
+outcome and finalization time in its selected delivery to
+`ServiceActorChain`. The resolution is private to the original release,
+verified Actor identity, Node and Session. Standalone execution retains
+the result in the local Node transaction. In all modes, DevTools reads
+the journal from the attached Node. See [local submissions](/handbook/sessions-and-synchronization#read-local-submissions).
 
 ## Follow a result or a recorded command
 

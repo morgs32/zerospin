@@ -1,3 +1,4 @@
+import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
@@ -9,7 +10,7 @@ import { evictDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { beforeAll, expect, it, vi } from 'vitest';
+import { assert, beforeAll, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Use the real Worker Session and the test-only Actor Repo binding. */
 import { AggregateActorChain } from '../../../../packages/system-worker/src/AggregateActorChain/AggregateActorChain.ts';
@@ -220,20 +221,105 @@ it('activates one ordered Member feed before the first Session and resumes after
       ]),
     },
   });
-  const openSocket = async () => {
-    const { result } = await session.createWebSocketTicket(ticketRequest);
-    if (result._tag === 'Failure') expect.fail(result.failure.code);
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(AggregateSocketServerMessageSchema),
+  );
+  const openSocket = async (nodeId: string) => {
+    const { result: registration } = await session.registerNode({
+      args: [{ nodeId, create: true }],
+      traceContext: null,
+    });
+    expect(registration).toEqual({ _tag: 'Success', success: 'registered' });
+    const { result: snapshot } = await session.getSnapshot(snapshotRequest);
+    assert(snapshot._tag === 'Success', 'Authorized Member snapshot');
+    const { aggregateIndex, dispositionChainHash, resolvedThrough } =
+      snapshot.success;
+    const { result: issued } =
+      await session.createWebSocketTicket(ticketRequest);
+    assert(issued._tag === 'Success', 'Member socket ticket');
     const response = await SELF.fetch(
-      `https://api.team-chatroom.zerospin.localhost/ws-aggregate-session-commands?ticket=${result.success.ticket}`,
+      'https://api.team-chatroom.zerospin.localhost/ws-aggregate-session-commands?ticket=' +
+        encodeURIComponent(issued.success.ticket),
       { headers: { Upgrade: 'websocket' } },
     );
-    expect(response.status).toBe(101);
+    assert(response.webSocket, 'Member socket upgrade');
     const socket = response.webSocket;
-    if (!socket) expect.fail('Expected a Team Session socket');
+    const frames: ReturnType<typeof decode>[] = [];
+    let closed: { code: number; reason: string } | undefined;
+    socket.addEventListener('message', event => {
+      frames.push(decode(event.data));
+    });
+    socket.addEventListener('close', event => {
+      closed = { code: event.code, reason: event.reason };
+    });
     socket.accept();
-    return socket;
+    try {
+      await vi.waitUntil(
+        () => frames.some(frame => frame.type === 'ready'),
+        8000,
+      );
+      socket.send(
+        JSON.stringify({
+          type: 'resume',
+          nodeId,
+          aggregateIndex,
+          dispositionChainHash,
+          outcomeIndex: resolvedThrough,
+        }),
+      );
+      socket.send(
+        JSON.stringify({
+          type: 'readResourceChanges',
+          request: { afterIndex: null },
+        }),
+      );
+      const { page } = await vi.waitUntil(
+        () => frames.find(frame => frame.type === 'resourcePage'),
+        8000,
+      );
+      assert(page.checkpoint && page.view, 'Final Member page');
+      expect(page.checkpoint).toEqual({ aggregateIndex, dispositionChainHash });
+      socket.send(
+        JSON.stringify({
+          type: 'follow',
+          checkpoint: page.checkpoint,
+          view: page.view,
+          outcomeIndex: resolvedThrough,
+        }),
+      );
+      await vi.waitUntil(
+        () => frames.some(frame => frame.type === 'following'),
+        8000,
+      );
+      return {
+        socket,
+        frames,
+        closed: () => closed,
+        [Symbol.dispose]: () => {
+          if (socket.readyState === WebSocket.OPEN) socket.close();
+        },
+      };
+    } catch (error) {
+      socket.close();
+      throw error;
+    }
   };
-  (await openSocket()).close(1000);
+
+  using first = await openSocket('node_member_first');
+  using last = await openSocket('node_member_last');
+  const sharedFeed = await subscribers();
+  expect(sharedFeed).toHaveLength(2);
+  expect(sharedFeed).toEqual(
+    expect.arrayContaining([
+      subscriber(userId, 3),
+      subscriber('user_alice', 3),
+    ]),
+  );
+  first.socket.close();
+  await vi.waitUntil(first.closed, 8000);
+  expect(await subscribers()).toEqual(sharedFeed);
+  last.socket.close();
+  await vi.waitUntil(last.closed, 8000);
   expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
     'Success',
   );
@@ -245,26 +331,13 @@ it('activates one ordered Member feed before the first Session and resumes after
         subscriber('user_alice', 4),
       ]),
     );
-  const firstConnection = await openSocket();
-  const lastConnection = await openSocket();
-  const transport = Effect.runSync(
-    getAggregateActorChain({ key: { ...key, identity: { userId } } }),
+  using reopened = await openSocket('node_member_last');
+  const { result: pendingReconnect } =
+    await session.createWebSocketTicket(ticketRequest);
+  assert(
+    pendingReconnect._tag === 'Success',
+    'Pre-revocation reconnect ticket',
   );
-  const liveLocks = async () => {
-    const response = await transport.getRepoTableRows({
-      tableName: 'connectionLocks',
-    });
-    return Schema.decodeUnknownSync(rowsSchema)(
-      await Effect.runPromise(readRpcEnvelope(response)),
-    ).rows;
-  };
-  await expect.poll(liveLocks, { timeout: 8000 }).toHaveLength(2);
-  using _connections = {
-    [Symbol.dispose]() {
-      if (firstConnection.readyState === 1) firstConnection.close(1000);
-      if (lastConnection.readyState === 1) lastConnection.close(1000);
-    },
-  };
   // Lose Bob's publication reply after the Chain commits Alice's message.
   const append = AggregateActorChain.prototype.appendExposedCommands;
   type IPublication = Parameters<typeof append>[0]['commands'][number];
@@ -291,17 +364,27 @@ it('activates one ordered Member feed before the first Session and resumes after
   expect(
     (await Effect.runPromise(team.removeTeamMember({ userId })))._tag,
   ).toBe('Success');
-  await expect
-    .poll(subscribers, { timeout: 8000 })
-    .toEqual(
-      expect.arrayContaining([
-        subscriber(userId, 5),
-        subscriber('user_alice', 5),
-      ]),
-    );
+  await expect.poll(reopened.closed, { timeout: 8000 }).toEqual({
+    code: 4003,
+    reason: 'session-access-revoked',
+  });
+  expect(reopened.frames.filter(frame => frame.type === 'livePatch')).toEqual(
+    [],
+  );
+  const deniedUpgrade = await SELF.fetch(
+    'https://api.team-chatroom.zerospin.localhost/ws-aggregate-session-commands?ticket=' +
+      encodeURIComponent(pendingReconnect.success.ticket),
+    { headers: { Upgrade: 'websocket' } },
+  );
+  expect(deniedUpgrade.status).toBe(401);
+  expect(deniedUpgrade.webSocket).toBeFalsy();
   for (const { result } of [
     await session.getSnapshot(snapshotRequest),
     await session.createWebSocketTicket(ticketRequest),
+    await session.registerNode({
+      args: [{ nodeId: 'node_member_revoked', create: true }],
+      traceContext: null,
+    }),
   ]) {
     expect(result).toMatchObject({
       _tag: 'Failure',
@@ -310,8 +393,11 @@ it('activates one ordered Member feed before the first Session and resumes after
     expect(result).not.toHaveProperty('success');
   }
 
-  firstConnection.close(1000);
-  await expect.poll(liveLocks, { timeout: 8000 }).toHaveLength(1);
+  await expect
+    .poll(subscribers, { timeout: 8000 })
+    .toEqual([subscriber('user_alice', 5)]);
+  const retained = await materializationHead();
+  expect(retained).toMatchObject([{ aggregateIndex: 5 }]);
   await evictDurableObject(actor);
   expect(
     (await Effect.runPromise(team.addTeamMember({ userId: 'user_alice' })))
@@ -319,17 +405,8 @@ it('activates one ordered Member feed before the first Session and resumes after
   ).toBe('Success');
   await expect
     .poll(subscribers, { timeout: 8000 })
-    .toEqual(
-      expect.arrayContaining([
-        subscriber(userId, 6),
-        subscriber('user_alice', 6),
-      ]),
-    );
-  lastConnection.close(1000);
-  await expect
-    .poll(subscribers, { timeout: 8000 })
     .toEqual([subscriber('user_alice', 6)]);
-  expect(await materializationHead()).toMatchObject([{ aggregateIndex: 6 }]);
+  expect(await materializationHead()).toEqual(retained);
 
   expect((await Effect.runPromise(team.addTeamMember({ userId })))._tag).toBe(
     'Success',
@@ -343,6 +420,8 @@ it('activates one ordered Member feed before the first Session and resumes after
       ]),
     );
   expect(await materializationHead()).toMatchObject([{ aggregateIndex: 7 }]);
+  using restored = await openSocket('node_member_last');
+  expect(restored.closed()).toBeUndefined();
   const aliceToken = /^__session[^=]*=([^;]+)/u.exec(
     env.TEST_CLERK_SESSIONS.alice,
   )?.[1];

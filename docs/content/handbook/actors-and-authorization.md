@@ -26,7 +26,7 @@ Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-o
 
 Set `membership` to the name of a model owned by the Actor's Aggregate or Service release. Include the model in the Actor's `db`. Each row supplies every declared identity field from a required, same-named column. For example, Team Chatroom's Member Actor uses `membership: 'membership'` to activate each `userId` as soon as that Team grants membership, including members who have never signed in.
 
-The owner commits membership transitions with its model changes and passes them in order to the Actor's projection. Each full identity in each owner release has one evaluation feed. Each admitted Session WebSocket registers its own demand with the Actor VersionRepo. On close, the Actor Chain retains the connection lock until the VersionRepo acknowledges withdrawal. After the Actor processes the membership withdrawal and the last connection releases its demand, the Actor keeps its committed checkpoint for reactivation. A Node-less snapshot creates no ongoing demand. Access to an Actor's protected operations still requires a verified identity and the current authorization policy.
+The owner commits membership transitions with its model changes and passes them in order to the Actor's projection. Each full identity in each owner release has one evaluation feed. Aggregate Session sockets are owned by the Actor VersionRepo and contribute demand directly. For a Service Session, the Actor Chain registers each socket with the Actor VersionRepo and retains the connection lock until the VersionRepo acknowledges withdrawal. After the Actor processes the membership withdrawal and the last connection releases its demand, the Actor keeps its committed checkpoint for reactivation. A Node-less snapshot creates no ongoing demand. Access to an Actor's protected operations still requires a verified identity and the current authorization policy.
 
 ## Activate an owner-wide Actor
 
@@ -130,7 +130,7 @@ credential cannot restore access. Renewal never calls `initialize`.
 An idle Session needs no polling. When a push is ready,
 `AggregateNodeSynchronization` checks the ticket deadline. If the deadline
 has passed, it requests fresh credentials before sending. If expiry races
-the push, `AggregateActorChain` closes the socket with code `4001` and
+the push, `AggregateActorVersionRepo` closes the socket with code `4001` and
 reason `session-access-expired`. An idle reader gets the same challenge
 before the next protected batch. The close can reveal that activity occurred.
 After renewal the reader resumes from its previous checkpoint.
@@ -192,7 +192,7 @@ the result, including refinements, and discards extra fields before guards
 run or execution records the facts. Invalid output withholds the operation
 for retry. The schema is part of the Actor version even without pinned reads.
 Use `upgradeActor` for a schema change. The private access facts stay out of
-Session snapshots, Node submissions and public command history. Yield
+Session snapshots and Node submissions. Yield
 `new ActorAccessDenied()` only when the verified user has no access.
 Let other failures propagate so an outage withholds the operation and
 leaves pending work available for retry.
@@ -249,20 +249,18 @@ the selected models and grants. It cannot prove continuing membership.
    reach at least that materialized index. A lagging projection reports
    `actor-initializing`. For a protected snapshot with a `nodeId`,
    `AggregateChain.registerNode` checks current access and binds that Node
-   to the Aggregate release, Actor, session and verified claims. Resume
-   verifies the same binding before reading history.
-3. `AggregateActorChain.initializeCheckpoint` records the first imported
-   position and `dispositionChainHash`. This checkpoint is the earliest
-   replay position on every device for this user, Actor and Aggregate
-   release. A later snapshot on another device cannot move it.
-4. `SystemRepo` checks the user again when spending the WebSocket ticket.
-   `AggregateActorChain` and `ServiceActorChain` check the addressed
-   release before each replay page, before switching to live delivery
-   and once per nonempty live batch. Each [snapshot, catch-up page or live batch](/handbook/selected-views)
-   is fixed before its release check. A delayed result applies only to
-   the same socket, attachment, lock and delivery cursors. Closing the last
-   history reader during the check invalidates that batch. A subsequent
-   flush can still deliver selected changes on the open Session.
+   to the Aggregate release, Actor, Session and verified identity.
+3. `SystemRepo` checks the user again when spending the WebSocket ticket.
+   `AggregateReleaseWorker` forwards the upgrade to the addressed
+   `AggregateActorVersionRepo`. The Repo verifies the stored Node binding
+   and Session lock. Before sending a recovery page or live patch, it
+   checks the current release and access again, then confirms the same
+   attachment and progress. Each connected Node resumes from its own
+   installed checkpoint.
+4. `ServiceActorChain` checks the addressed release before each replay
+   page, before switching to live delivery and once per nonempty live
+   batch. A delayed result applies only to the same socket, attachment,
+   lock and delivery cursors.
 
 ### Handle revocation and outages
 

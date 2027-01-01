@@ -29,8 +29,8 @@ export { ZerospinDevtoolsLoader } from './ZerospinDevtoolsLoader.js';
 export { useLiveQuery } from './useLiveQuery.js';
 export { useAggregateCommandOutcome } from './useAggregateCommandOutcome.js';
 export type { IAggregateCommandOutcome } from './useAggregateCommandOutcome.js';
-export { useCommandHistory } from '@zerospin/devtools/useCommandHistory';
+export { useSubmissions } from '@zerospin/devtools/useSubmissions';
 export type {
-  ICommandHistoryEntry,
-  ISubmissionOutcome,
-} from '@zerospin/core/commandHistory/types';
+  ISubmission,
+  ISubmissionRequest,
+} from '@zerospin/core/submission/types';

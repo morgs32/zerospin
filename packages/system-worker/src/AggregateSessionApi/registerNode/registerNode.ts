@@ -3,10 +3,7 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import {
-  registerSessionNode,
-  requireSessionAccess,
-} from '../../AggregateChain/requireSessionAccess.js';
+import { registerSessionNode } from '../../AggregateChain/requireSessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { sessionFailure } from '../../sessionFailure.js';
@@ -37,11 +34,10 @@ export const registerNode = rpcMethod({
   function* (args) {
     const [{ nodeId, create, developmentHistoryId }] = args;
     const session = yield* Initialized;
-    if (env.ZEROSPIN_LOCAL_DEVELOPMENT !== 'true') {
-      yield* requireSessionAccess(session);
-      return 'not-local' as const;
-    }
-    const history = readDevelopmentHistory(session.systemId);
+    const history =
+      env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true'
+        ? readDevelopmentHistory(session.systemId)
+        : undefined;
     if (history?.id !== developmentHistoryId) {
       return yield* Effect.fail(
         makeZerospinError({
