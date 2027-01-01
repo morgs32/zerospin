@@ -33,7 +33,7 @@ it.effect(
         }).scheduleCommand(contract, {
           key: 'digest',
           at,
-          payload: { resourceId: 'rsv_one' },
+          payload: { resourceId: 'rsv_one', dueAt: at },
         });
       });
       yield* schedule(db, 1, 10);
