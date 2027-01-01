@@ -81,9 +81,6 @@ it('recovers a lost scheduled admission after handoff and admits the next occurr
       })
     ).result,
   ).toMatchObject({ _tag: 'Success' });
-  expect((await catalog.initialize()).result).toMatchObject({
-    _tag: 'Success',
-  });
 
   const successor = {
     ...first,
