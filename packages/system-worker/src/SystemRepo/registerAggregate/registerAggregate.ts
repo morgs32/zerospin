@@ -45,6 +45,12 @@ type ISelectionEnrollment = {
   prefix: string;
 };
 
+function subscriberVersion(subscriber: IOwnerRelease) {
+  return 'aggregateVersion' in subscriber
+    ? subscriber.aggregateVersion
+    : subscriber.serviceVersion;
+}
+
 const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
   tx: ITx<typeof systemRepoDbConfig>,
   props: {
@@ -72,13 +78,9 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
       // losing the first binding cannot strand another dependent's stream.
       const enrollment = candidates
         .toSorted(
-          ({ subscriber: left }, { subscriber: right }) =>
-            ('aggregateVersion' in left
-              ? left.aggregateVersion
-              : left.serviceVersion) -
-            ('aggregateVersion' in right
-              ? right.aggregateVersion
-              : right.serviceVersion),
+          (left, right) =>
+            subscriberVersion(left.subscriber) -
+            subscriberVersion(right.subscriber),
         )
         .find(
           ({ binding, catalogHash, subscriber }) =>
