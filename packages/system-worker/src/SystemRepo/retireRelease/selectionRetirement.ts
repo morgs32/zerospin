@@ -75,6 +75,10 @@ const aggregateSelection = {
     selectionStreamKey(binding, binding.aggregateVersion),
   publisher: aggregatePublisher,
   evaluator: servicePublisher,
+  includesEvaluator: (
+    spec: ISystemSpec,
+    { serviceName, serviceVersion }: ISelectionBinding,
+  ) => spec.services[serviceName]?.releases[serviceVersion] !== undefined,
   bindings: getAggregateSelectionBindings,
   consumers: consumersOfAggregateSelection,
   version: (binding: ISelectionBinding) => binding.serviceVersion,
@@ -87,6 +91,10 @@ const serviceSelection = {
     selectionStreamKey(binding, binding.serviceVersion),
   publisher: servicePublisher,
   evaluator: aggregatePublisher,
+  includesEvaluator: (
+    spec: ISystemSpec,
+    { aggregateName, aggregateVersion }: ISelectionBinding,
+  ) => spec.aggregates[aggregateName]?.releases[aggregateVersion] !== undefined,
   bindings: getServiceSelectionBindings,
   consumers: consumersOfServiceSelection,
   version: (binding: ISelectionBinding) => binding.aggregateVersion,
@@ -132,20 +140,20 @@ export const authorizeSelectionEnrollment = makeTx(
   if (isReleaseClosed(kv, subscriber) || isReleaseClosed(kv, publisher)) {
     return yield* makeZerospinError('owner-release-retired');
   }
-  const spec = yield* getAcceptedSystemSpec({ db, selection: subscriber }).pipe(
+  const pending = kv.get(selectionReadinessKey(subscriber)) === 'pending';
+  // Reselecting a retained catalog does not change its insertion order.
+  // Pending startup must use the currently selected declaration. Ready exact
+  // subscribers may still enroll through an omitted, retained declaration.
+  const spec = yield* getAcceptedSystemSpec({
+    db,
+    selection: pending ? undefined : subscriber,
+  }).pipe(
     mapParseError({
       code: 'system-spec-invalid',
       prefix: 'Retained SystemSpec is invalid',
     }),
   );
-  if (
-    !spec ||
-    !isSelectionConsumerEligible(
-      kv,
-      subscriber,
-      spec.hash === readCurrentSystemSpecHash(db),
-    )
-  ) {
+  if (!spec || (pending && !selection.includesEvaluator(spec, binding))) {
     return yield* makeZerospinError('owner-release-not-ready');
   }
   const subscriptions = selection.bindings(spec, binding);
