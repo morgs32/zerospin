@@ -25,10 +25,7 @@ import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersio
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
-import {
-  readCurrentSystemSpecHash,
-  requireCurrentSystemSpec,
-} from '../requireAcceptedSystemSpec.js';
+import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import { isReleaseClosed } from '../retireRelease/retiredRelease.js';
 import { authorizeSelectionEnrollment } from '../retireRelease/selectionRetirement.js';
 import {
@@ -344,12 +341,7 @@ const completeOwnerStartup = makeTx('SystemRepo.completeOwnerStartup')(
   ) {
     const { kv, pending, system, initialized } = props;
     yield* requireOwnerAttempt(kv, pending);
-    if (readCurrentSystemSpecHash(tx) !== system.hash) {
-      return yield* makeZerospinError({
-        code: 'system-spec-not-accepted',
-        message: `SystemSpec ${system.hash} is not the currently registered selection.`,
-      });
-    }
+    yield* requireCurrentSystemSpec(tx, system.hash);
     for (const [key, release] of initialized) {
       if (!isReleaseClosed(kv, release)) kv.put(key, 'ready');
     }

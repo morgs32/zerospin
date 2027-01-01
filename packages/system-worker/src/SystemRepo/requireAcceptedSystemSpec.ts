@@ -15,7 +15,7 @@ export function readCurrentSystemSpecHash(
 
 export const requireCurrentSystemSpec = Effect.fn(
   'SystemRepo.requireCurrentSystemSpec',
-)(function* (db: IDb<typeof systemRepoDbConfig>, hash: string) {
+)(function* (db: Pick<IDb<typeof systemRepoDbConfig>, 'select'>, hash: string) {
   if (readCurrentSystemSpecHash(db) !== hash) {
     return yield* makeZerospinError({
       code: 'system-spec-not-accepted',
