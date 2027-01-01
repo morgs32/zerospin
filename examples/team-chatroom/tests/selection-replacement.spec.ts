@@ -169,13 +169,24 @@ describe('Initial selection replacement across source versions', () => {
       Effect.gen(function* () {
         expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
         const original = yield* openOrganization;
-        const rebuilt = yield* openHarnessDb(
+        const openRebuild = openHarnessDb(
           makeResourceDbConfig({
             models: organizationModels,
             subscriptions: organizationV2.subscriptions,
             otherTables: aggregateVersionRepoDbConfig.tables,
           }),
         );
+        const rebuilt = yield* openRebuild;
+        const seeded = yield* openRebuild;
+        const stale = {
+          id: 'pro_stale',
+          username: 'stale',
+          ...timestamp,
+        } as const;
+        seeded
+          .insert(profile.drizzleSchema)
+          .values(yield* profile.table.encodeRow(stale))
+          .run();
         const key = {
           systemId: system.name,
           aggregateName: 'organization',
@@ -284,30 +295,32 @@ describe('Initial selection replacement across source versions', () => {
             expect(rebuilt.select().from(profile.drizzleSchema).all()).toEqual(
               [],
             );
-            if (row.aggregateIndex === 2) {
-              // Exercise replacement with an existing row in the exact scope.
-              rebuilt
-                .insert(profile.drizzleSchema)
-                .values(
-                  yield* profile.table.encodeRow({
-                    id: 'pro_stale',
-                    username: 'stale',
-                    ...timestamp,
-                  }),
-                )
-                .run();
-            }
           } else {
             expect(predecessor?.operations).toEqual([]);
-            expect(successor?.operations).toMatchObject([
+            expect(successor?.operations).toEqual([]);
+          }
+          const replacement = yield* materializeAggregate(seeded, {
+            ...replay,
+            key: { ...key, aggregateVersion: 2 },
+            aggregateRelease: organizationV2,
+            row,
+          });
+          if (row.publisherVersion === 2) {
+            expect(replacement?.operations).toMatchObject([
               { operationName: 'delete' },
             ]);
+          } else {
+            expect(replacement?.operations).toEqual([]);
+            expect(
+              seeded.select().from(profile.drizzleSchema).all(),
+            ).toMatchObject(row.aggregateIndex < 3 ? [{ id: stale.id }] : []);
           }
         }
         expect(
           original.select().from(profile.drizzleSchema).all(),
         ).toMatchObject([{ id: 'pro_alice', username: 'alice-late' }]);
         expect(rebuilt.select().from(profile.drizzleSchema).all()).toEqual([]);
+        expect(seeded.select().from(profile.drizzleSchema).all()).toEqual([]);
       }).pipe(
         Effect.provideService(AggregateVersionChains, noHistory),
         Effect.provide(runtime),
@@ -514,7 +527,39 @@ describe('Initial selection replacement across source versions', () => {
           yield* queue.deliver(subscriber);
           yield* previous.executeCommandOutbox.drain();
         }
+        const emptyRepo = yield* openUsers;
+        const emptyReads = makeContractReadDb({
+          db: emptyRepo,
+          ...resolveModels(pendingUsersV2),
+        });
+        const emptyExecution = selectionExecution({
+          db,
+          key,
+          managedRuntime,
+          repo: emptyRepo,
+          serviceRelease: pendingUsersV2,
+        });
+        for (const index of [1, 2]) {
+          yield* emptyExecution.executeCommandOutbox.drain(index);
+          expect(yield* emptyReads.findMany(teamInvitationV1)).toEqual([]);
+        }
+        expect(emptyExecution.applied).toMatchObject([
+          { serviceIndex: 1, operations: [] },
+          { serviceIndex: 2, operations: [] },
+        ]);
+
         const users = yield* openUsers;
+        // Seed a stale row in Red's scope so the new snapshot must delete it.
+        users
+          .insert(teamInvitationV1.drizzleSchema)
+          .values(
+            yield* teamInvitationV1.table.encodeRow({
+              ...alice,
+              id: aggregateSelectionKey(teamInvitationV1, 'red', alice.id),
+            }),
+          )
+          .run();
+
         const reads = makeContractReadDb({
           db: users,
           ...resolveModels(pendingUsersV2),
@@ -545,23 +590,8 @@ describe('Initial selection replacement across source versions', () => {
 
         for (const index of [1, 2]) {
           yield* execution.executeCommandOutbox.drain(index);
-          expect(yield* invitations).toEqual({ red: [], blue: [] });
+          expect(yield* invitations).toEqual({ red: [alice], blue: [] });
         }
-        expect(execution.applied).toMatchObject([
-          { serviceIndex: 1, operations: [] },
-          { serviceIndex: 2, operations: [] },
-        ]);
-
-        // Seed a stale row in Red's scope so the new snapshot must delete it.
-        users
-          .insert(teamInvitationV1.drizzleSchema)
-          .values(
-            yield* teamInvitationV1.table.encodeRow({
-              ...alice,
-              id: aggregateSelectionKey(teamInvitationV1, 'red', alice.id),
-            }),
-          )
-          .run();
 
         // 2 — Enrollment freezes Red's pending invitations while Blue switches.
         const red = yield* openPublisher({
@@ -653,8 +683,8 @@ describe('Initial selection replacement across source versions', () => {
           yield* execution.executeCommandOutbox.drain(index);
         }
         expect(visible).toEqual([
-          { red: [], blue: [] },
-          { red: [], blue: [] },
+          { red: [alice], blue: [] },
+          { red: [alice], blue: [] },
           mixed,
           { ...mixed, red: [bob, cyd] },
           { ...mixed, red: [cyd] },
