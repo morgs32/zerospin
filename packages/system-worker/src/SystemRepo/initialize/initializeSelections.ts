@@ -270,6 +270,8 @@ export function initializeInstanceSelections(props: {
     if (candidates) candidates.push(binding);
     else aggregateSelections.set(stream, [binding]);
   }
+  const aggregates = system.aggregates[key.aggregateName]!.releases;
+  const serviceSelections = getServiceSelectionBindings(system, key);
   return Effect.all(
     [
       Effect.forEach(
@@ -300,12 +302,35 @@ export function initializeInstanceSelections(props: {
           }),
         { concurrency: 8, discard: true },
       ),
-      initializeAggregateSubscriptions(
-        system,
-        key,
-        initializationId,
-        isAggregateEligible,
-        authorize,
+      Effect.forEach(
+        serviceSelections,
+        binding =>
+          Effect.gen(function* () {
+            const versions = consumingVersions(
+              aggregates,
+              key.aggregateVersion,
+              binding.namespace,
+            ).toSorted((a, b) => a - b);
+            if (versions.find(isAggregateEligible) !== key.aggregateVersion)
+              return;
+            const { catchup } = yield* subscribeServiceSelection(binding, {
+              initializationId,
+              authorize,
+            });
+            const through = yield* catchup;
+            // Take one publisher obligation for this startup while requiring
+            // separate evaluations on every still-eligible subscribed release.
+            for (const aggregateVersion of versions) {
+              if (isAggregateEligible(aggregateVersion)) {
+                yield* verifyServiceSelection({
+                  binding,
+                  through,
+                  aggregateVersion,
+                });
+              }
+            }
+          }),
+        { concurrency: 8, discard: true },
       ),
     ],
     { concurrency: 2, discard: true },
