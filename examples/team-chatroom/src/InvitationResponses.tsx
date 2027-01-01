@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@base-ui/react/button';
 import {
   stageAggregateSessionCommand,
-  type ICommandHistoryEntry,
+  type ISubmission,
   type useSession,
 } from '@zerospin/react';
 import type { IInferResource } from '@zerospin/sdk';
@@ -35,10 +35,34 @@ export interface ITeamOffers {
   online: boolean;
 }
 
+export function invitationResponseId(
+  command: Pick<ISubmission, 'commandName' | 'payload'>,
+) {
+  if (
+    command.commandName !== 'acceptInvitation' &&
+    command.commandName !== 'declineInvitation'
+  ) {
+    return undefined;
+  }
+  const { payload } = command;
+  return typeof payload === 'object' &&
+    payload !== null &&
+    'invitationId' in payload &&
+    typeof payload.invitationId === 'string'
+    ? payload.invitationId
+    : undefined;
+}
+
+function responseFailure(outcome: ISubmission['outcome']) {
+  if (outcome?._tag !== 'Failure') return null;
+  const label = 'phase' in outcome ? 'Admission refused' : 'Execution failed';
+  return label + '. ' + outcome.failure.message;
+}
+
 interface IResponseState {
   session: IInviteeSession | null;
-  commands?: readonly Pick<
-    ICommandHistoryEntry,
+  submissions?: readonly Pick<
+    ISubmission,
     'commandName' | 'payload' | 'sessionId' | 'sessionIndex' | 'outcome'
   >[];
   retry?: () => void;
@@ -46,24 +70,23 @@ interface IResponseState {
 
 export function InvitationResponses(props: ITeamOffers & IResponseState) {
   const { teamId, invitations, pending, onSettled, ...state } = props;
-  const { commands } = state;
+  const { submissions } = state;
   // A refresh can hide an email offer while Team is still deciding. Finish
   // observing the exact submission even when there are no visible offers.
   useEffect(() => {
     for (const submission of pending) {
-      const outcome = commands?.find(
+      const outcome = submissions?.find(
         command =>
           command.sessionId === submission.sessionId &&
-          command.sessionIndex === submission.sessionIndex,
+          command.sessionIndex === submission.sessionIndex &&
+          command.commandName === submission.commandName &&
+          invitationResponseId(command) === submission.payload.invitationId,
       )?.outcome;
       if (outcome) {
-        onSettled(
-          submission,
-          outcome._tag === 'Failure' ? outcome.failure.message : null,
-        );
+        onSettled(submission, responseFailure(outcome));
       }
     }
-  }, [commands, pending, onSettled]);
+  }, [submissions, pending, onSettled]);
   if (!invitations.length && state.retry && state.online) {
     return (
       <li role="alert">
@@ -97,17 +120,20 @@ function ResponseControls(
       online: boolean;
     },
 ) {
-  const { session, invitationId, online, commands, retry, queued, onStaged } =
-    props;
+  const {
+    session,
+    invitationId,
+    online,
+    submissions,
+    retry,
+    queued,
+    onStaged,
+  } = props;
   const [error, setError] = useState('');
   // Staged commands precede past attempts. Only the replicated Team invitation
   // can move this row to Past invitations and enable Open team.
-  const response = commands?.find(
-    ({ payload }) =>
-      typeof payload === 'object' &&
-      payload !== null &&
-      'invitationId' in payload &&
-      payload.invitationId === invitationId,
+  const response = submissions?.find(
+    command => invitationResponseId(command) === invitationId,
   );
   const waiting =
     queued ?? (response?.outcome === null ? response.commandName : null);
@@ -132,7 +158,7 @@ function ResponseControls(
 
   if (response?.outcome?._tag === 'Success') return 'Updating invitation…';
 
-  const failure = error || response?.outcome?.failure.message;
+  const failure = error || responseFailure(response?.outcome ?? null);
   return (
     <div className="responses">
       {failure && <small role="alert">{failure}</small>}

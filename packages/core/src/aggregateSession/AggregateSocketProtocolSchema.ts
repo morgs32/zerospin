@@ -10,6 +10,14 @@ import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.t
 import { NodePushAdmissionSchema } from '../Node/NodePushAdmissionSchema.ts';
 
 import { AggregateExposedCommandSchema } from './AggregateActorCommandSchema/AggregateActorCommandSchema.ts';
+import { AggregatePushResolutionSchema } from './AggregatePushResolutionSchema.ts';
+import {
+  AggregateCheckpointSchema,
+  AggregateCheckpointViewSchema,
+  AggregateResourcePageSchema,
+  AggregateResourceRangeSchema,
+  AggregateResourceRequestSchema,
+} from './AggregateResourceChangesSchema.ts';
 
 const nonNegativeIndex = Schema.Number.check(
   Schema.isInt(),
@@ -23,9 +31,7 @@ const dispositionChainHash = Schema.String.check(
   Schema.isPattern(/^[a-f0-9]{64}$/u),
 );
 
-/** Both aggregate socket implementations use this exact client wire contract. */
-export const AggregateSocketClientMessageSchema = Schema.Union([
-  ...HistorySubscriptionSchema.members,
+const AggregateNodeSocketInput = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('resume'),
     nodeId: Schema.NonEmptyString,
@@ -39,8 +45,82 @@ export const AggregateSocketClientMessageSchema = Schema.Union([
   }),
 ]);
 
-/** Public execution progress and the private outcome prefix remain independent. */
+export const AggregateRepoSocketClientMessageSchema = Schema.Union([
+  ...AggregateNodeSocketInput.members,
+  Schema.Struct({
+    type: Schema.Literal('readResourceChanges'),
+    request: AggregateResourceRequestSchema,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('readPushResolutions'),
+    afterPushIndex: nonNegativeIndex,
+    through: nonNegativeIndex,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('follow'),
+    checkpoint: AggregateCheckpointSchema,
+    view: AggregateCheckpointViewSchema,
+    outcomeIndex: nonNegativeIndex,
+  }),
+]);
+
+export const AggregateLegacySocketClientMessageSchema = Schema.Union([
+  ...AggregateNodeSocketInput.members,
+  ...HistorySubscriptionSchema.members,
+]);
+
+const AggregateNodeSocketOutput = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal('aggregateCommandAdmission'),
+    admission: NodePushAdmissionSchema,
+    pushIndex: positiveIndex,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('aggregateCommandAdmissionFailed'),
+    pushIndex: positiveIndex,
+    failure: PublicFailureSchema,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('state-required'),
+    reason: Schema.Literals([
+      'node-identity-mismatch',
+      'node-producer-not-registered',
+      'connection-state-invalid',
+      'server-failure',
+    ]),
+  }),
+  ...ActorSocketReadinessSchema.members,
+]);
+
+/** Resource progress and the private outcome prefix remain independent. */
 export const AggregateSocketServerMessageSchema = Schema.Union([
+  ...AggregateNodeSocketOutput.members,
+  Schema.Struct({
+    type: Schema.Literal('resourcePage'),
+    page: AggregateResourcePageSchema,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('pushResolutions'),
+    resolutions: Schema.Array(AggregatePushResolutionSchema),
+    through: nonNegativeIndex,
+    hasMore: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal('livePatch'),
+    ...AggregateResourceRangeSchema.fields,
+    view: AggregateCheckpointViewSchema,
+    resolutions: Schema.Array(AggregatePushResolutionSchema),
+  }).check(
+    Schema.makeFilter(
+      range => range.through.aggregateIndex > range.from.aggregateIndex,
+    ),
+  ),
+  Schema.Struct({ type: Schema.Literal('recovery-required') }),
+  Schema.Struct({ type: Schema.Literal('following') }),
+]);
+
+export const AggregateLegacySocketServerMessageSchema = Schema.Union([
+  ...AggregateNodeSocketOutput.members,
   Schema.Struct({
     type: Schema.Literal('historyCommand'),
     command: AggregateHistoryEntrySchema,
@@ -56,16 +136,6 @@ export const AggregateSocketServerMessageSchema = Schema.Union([
     outcomeIndex: nonNegativeIndex,
   }),
   Schema.Struct({
-    type: Schema.Literal('aggregateCommandAdmission'),
-    admission: NodePushAdmissionSchema,
-    pushIndex: positiveIndex,
-  }),
-  Schema.Struct({
-    type: Schema.Literal('aggregateCommandAdmissionFailed'),
-    pushIndex: positiveIndex,
-    failure: PublicFailureSchema,
-  }),
-  Schema.Struct({
     type: Schema.Literal('state-required'),
     reason: Schema.Literal('checkpoint-conflict'),
     requested: Schema.Struct({
@@ -78,19 +148,7 @@ export const AggregateSocketServerMessageSchema = Schema.Union([
       dispositionChainHash,
     }),
   }),
-  Schema.Struct({
-    type: Schema.Literal('state-required'),
-    reason: Schema.Literals([
-      'node-identity-mismatch',
-      'node-producer-not-registered',
-      'connection-state-invalid',
-      'server-failure',
-    ]),
-  }),
-  ...ActorSocketReadinessSchema.members,
 ]);
 
-export type IAggregateSocketClientMessage =
-  typeof AggregateSocketClientMessageSchema.Type;
 export type IAggregateSocketServerMessage =
   typeof AggregateSocketServerMessageSchema.Type;

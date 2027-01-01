@@ -17,15 +17,36 @@ export async function discoveryTransaction<A>(
   work: (tx: IDBTransaction) => Promise<A>,
 ): Promise<A> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open('zerospin:connected-user', 1);
-    open.onupgradeneeded = () => {
-      for (const name of ['user', 'references', 'aggregates', 'services']) {
-        open.result.createObjectStore(name);
+    const open = indexedDB.open('zerospin:connected-user', 2);
+    let blocked = false;
+    open.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion === 0) {
+        for (const name of ['user', 'references', 'aggregates', 'services']) {
+          open.result.createObjectStore(name);
+        }
+      } else {
+        // Original submissions exist in each Node. Drop only derived history pages.
+        open.transaction
+          ?.objectStore('references')
+          .delete(
+            IDBKeyRange.bound(
+              'command-history:',
+              'command-history;',
+              false,
+              true,
+            ),
+          );
       }
     };
-    open.onsuccess = () => resolve(open.result);
+    open.onsuccess = () => {
+      if (blocked) open.result.close();
+      else resolve(open.result);
+    };
     open.onerror = () => reject(open.error);
-    open.onblocked = () => reject(makeZerospinError('node-discovery-blocked'));
+    open.onblocked = () => {
+      blocked = true;
+      reject(makeZerospinError('node-discovery-blocked'));
+    };
   });
   try {
     const tx = db.transaction(stores, mode);

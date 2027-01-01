@@ -79,6 +79,7 @@ import * as TestClock from 'effect/testing/TestClock';
 import { vi } from 'vitest';
 
 import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
+import { aggregateCheckpointView } from '../src/aggregateSession/aggregateCheckpointView.ts';
 
 import {
   assignedA,
@@ -2084,7 +2085,7 @@ describe('AggregateNode read tables', () => {
             return {
               cursor: null,
               checkpoint: from,
-              view: 'a'.repeat(64),
+              view: aggregateCheckpointView('a'.repeat(64), from),
               rows: [
                 {
                   modelName: 'counter',
@@ -2130,7 +2131,7 @@ describe('AggregateNode read tables', () => {
         if (installed === 'gap') throw new Error('Missing initial snapshot');
         const patch = {
           range: { from, through, delta: { upserted: [], deleted: [] } },
-          view: 'b'.repeat(64),
+          view: aggregateCheckpointView('a'.repeat(64), through),
           resolutions: [],
         };
         yield* Effect.promise(() => node.receiveRange(attachment, patch));

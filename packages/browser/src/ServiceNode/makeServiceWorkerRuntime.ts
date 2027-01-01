@@ -1,4 +1,3 @@
-import { ServiceHistoryPageSchema } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import { makeEncodedRowFromResource } from '@zerospin/core/Node/resourceEnvelope';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
@@ -14,10 +13,8 @@ import {
 } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Schema from 'effect/Schema';
 
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
-import { makeHistoryPageReader } from '../commandHistory/readHistoryPage.ts';
 import { withConnectedUserRevision } from '../connectedUser.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
@@ -140,7 +137,7 @@ export function makeServiceWorkerRuntime(props: {
   const recoveryNotices = new Set<
     (error: IZerospinErrorJson) => Promise<void>
   >();
-  const historyNotices = new Set<
+  const replacementNotices = new Set<
     (error: IZerospinErrorJson) => Promise<void>
   >();
   const notifyRecovery = () => {
@@ -685,12 +682,12 @@ export function makeServiceWorkerRuntime(props: {
                     makeZerospinError('node-development-history-replaced'),
                   ),
                 );
-                for (const notify of historyNotices) {
+                for (const notify of replacementNotices) {
                   void Promise.resolve()
                     .then(() => notify(replacement))
                     .catch(() => undefined);
                 }
-                historyNotices.clear();
+                replacementNotices.clear();
                 return true;
               }
               if (missingProducer) throw failure;
@@ -1217,40 +1214,6 @@ export function makeServiceWorkerRuntime(props: {
                 }
               }
             },
-            makeHistoryPageReader({
-              online: input.online,
-              check,
-              current: () =>
-                owner === current &&
-                started === generation &&
-                !closing &&
-                !attachment.isDetached(),
-              generation: () =>
-                serviceSessionDiscovery.producerGeneration(storageScope),
-              revoke: onAccessDenied,
-              cache: (page, checked) =>
-                serviceSessionDiscovery.history(
-                  storageSessionKey,
-                  revision,
-                  storageGeneration,
-                  page,
-                  checked,
-                ),
-              decode: Schema.decodeUnknownSync(
-                Schema.toType(ServiceHistoryPageSchema),
-              ),
-              fetch: async page => {
-                const admission = await awaitConnectionStep(
-                  getAdmission(),
-                  AbortSignal.timeout(10000),
-                );
-                return serviceNodeNetwork(request, {
-                  admission,
-                  openProof: renewal.openProof,
-                  boundClaims: claims,
-                }).getCommandHistory(page);
-              },
-            }),
           );
           published = api;
           publishedApis.add(api);
@@ -1357,12 +1320,12 @@ export function makeServiceWorkerRuntime(props: {
         Effect.tap(api =>
           Effect.sync(() => {
             if (recoveryNotice !== undefined) {
-              historyNotices.add(recoveryNotice);
+              replacementNotices.add(recoveryNotice);
             }
             api.ownAttachment(() => {
               if (recoveryNotice !== undefined) {
                 recoveryNotices.delete(recoveryNotice);
-                historyNotices.delete(recoveryNotice);
+                replacementNotices.delete(recoveryNotice);
               }
             });
           }),

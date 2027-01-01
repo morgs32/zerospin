@@ -2,11 +2,13 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { matchesAggregateCheckpointView } from '../aggregateSession/aggregateCheckpointView.ts';
 import {
   AggregatePushResolutionSchema,
   type IAggregatePushResolution,
 } from '../aggregateSession/AggregatePushResolutionSchema.ts';
 import {
+  AggregateCheckpointViewSchema,
   AggregateResourcePageSchema,
   AggregateResourceRangeSchema,
   type IAggregateCheckpoint,
@@ -71,7 +73,7 @@ const PushPage = Schema.Struct({
 });
 const LiveRange = Schema.Struct({
   range: Schema.toType(AggregateResourceRangeSchema),
-  view: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  view: AggregateCheckpointViewSchema,
   resolutions: Schema.Array(Schema.toType(AggregatePushResolutionSchema)),
 });
 export type ILiveAggregateRange = typeof LiveRange.Type;
@@ -105,12 +107,18 @@ export function confirmLiveRange(
         endpoint =>
           endpoint.aggregateIndex === installed.aggregateIndex &&
           endpoint.dispositionChainHash !== installed.dispositionChainHash,
-      )) ||
-    (installed?.aggregateIndex === through.aggregateIndex &&
-      base.view &&
-      view !== base.view)
+      ))
   ) {
     throw makeZerospinError('node-execution-checkpoint-invalid');
+  }
+  if (
+    !matchesAggregateCheckpointView(
+      view,
+      through,
+      base.needsSnapshot ? undefined : (base.view ?? undefined),
+    )
+  ) {
+    throw makeZerospinError('node-resource-view-mismatch');
   }
   if (
     resolutions.some(
@@ -129,8 +137,9 @@ export function confirmLiveRange(
   ) {
     throw makeZerospinError('node-outcome-conflict');
   }
-  if (!installed || base.needsSnapshot || !base.view)
+  if (!installed || base.needsSnapshot || !base.view) {
     return { liveRangeEndpoints, discardedResolutions: resolutions };
+  }
   const covered = through.aggregateIndex <= installed.aggregateIndex;
   if (!covered && installed.aggregateIndex !== from.aggregateIndex) {
     return { liveRangeEndpoints, discardedResolutions: resolutions };
@@ -203,7 +212,10 @@ export async function stageConfirmedChanges(
 ): Promise<IConfirmedChanges> {
   const { checkpoint, view } = base;
   let request: IAggregateResourceRequest =
-    base.needsSnapshot || !checkpoint || !view
+    base.needsSnapshot ||
+    !checkpoint ||
+    !view ||
+    !matchesAggregateCheckpointView(view, checkpoint)
       ? { afterIndex: null }
       : {
           afterIndex: checkpoint.aggregateIndex,
@@ -279,13 +291,21 @@ export async function stageConfirmedChanges(
     }
     const through = page.checkpoint.aggregateIndex;
     if (
+      !matchesAggregateCheckpointView(
+        page.view,
+        page.checkpoint,
+        replace ? undefined : (view ?? undefined),
+      )
+    ) {
+      throw makeZerospinError('node-resource-view-mismatch');
+    }
+    if (
       through < (previous?.lastIndex ?? 0) ||
       through < (startedAtIndex ?? 0) ||
       through < (checkpoint?.aggregateIndex ?? 0) ||
       (through === checkpoint?.aggregateIndex &&
-        (page.checkpoint.dispositionChainHash !==
-          checkpoint.dispositionChainHash ||
-          (!replace && page.view !== view)))
+        page.checkpoint.dispositionChainHash !==
+          checkpoint.dispositionChainHash)
     ) {
       throw makeZerospinError('node-execution-checkpoint-invalid');
     }

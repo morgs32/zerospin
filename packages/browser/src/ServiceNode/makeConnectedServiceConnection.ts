@@ -2,6 +2,10 @@ import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims
 import { encodeNodeFailure } from '@zerospin/core/Node/encodeNodeFailure';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
+import type {
+  ISubmission,
+  ISubmissionRequest,
+} from '@zerospin/core/submission/types';
 import {
   ensureZerospinError,
   isZerospinError,
@@ -17,8 +21,6 @@ import type * as Scope from 'effect/Scope';
 import { isEqual } from 'es-toolkit';
 
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
-import { connectedHistory } from '../commandHistory/connectedHistory.ts';
-import type { IHistoryConnection } from '../commandHistory/types.ts';
 import { withConnectedUserRevision } from '../connectedUser.ts';
 import { acquireWorkerPort } from '../Node/acquireWorkerPort.ts';
 import { admissionValue } from '../Node/admissionValue.ts';
@@ -78,12 +80,10 @@ export function makeConnectedServiceConnection(props: {
     IResult<ICredentialsAdmission, IAnyError | IZerospinErrorJson>
   >;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
-}): IServiceReplicaConnection &
-  IHistoryConnection & {
-    start(
-      replica: IServiceReplica,
-    ): Effect.Effect<void, IAnyError, Scope.Scope>;
-  } {
+}): IServiceReplicaConnection & {
+  readSubmissions(request: ISubmissionRequest): Promise<readonly ISubmission[]>;
+  start(replica: IServiceReplica): Effect.Effect<void, IAnyError, Scope.Scope>;
+} {
   const {
     sessionId,
     signal,
@@ -750,7 +750,17 @@ export function makeConnectedServiceConnection(props: {
     void dispose().catch(() => undefined);
   };
   const connection = {
-    ...connectedHistory(() => (disposed ? null : node)),
+    async readSubmissions(request: ISubmissionRequest) {
+      const attached = node;
+      if (!attached || disposed) throw makeZerospinError('node-tab-detached');
+      const rows = await attached
+        .readSubmissions(request)
+        .catch(restoreRpcError);
+      if (disposed || attached !== node) {
+        throw makeZerospinError('node-tab-detached');
+      }
+      return rows;
+    },
     journalIdentityKey: () =>
       !disposed && selectedKey && storageGeneration !== undefined
         ? serviceJournals.journalKey(selectedKey, storageGeneration)

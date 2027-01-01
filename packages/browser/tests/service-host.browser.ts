@@ -361,6 +361,7 @@ export async function inspectServiceHost(prepared: IServiceHostPrepared) {
 
 export function installServiceRecoveryBackend(
   finalize: boolean | 'conflict' = false,
+  submissions = false,
 ) {
   const history = makeHostHistory();
   const repaired = new Set<string>();
@@ -667,7 +668,11 @@ export function installServiceRecoveryBackend(
         pushIndex: command.pushIndex,
       };
       if (!finalize) return [admission];
-      const fields = counterDeliveryFields(finalize, 'cnt_shared', index);
+      const fields = counterDeliveryFields(
+        submissions && index === 2 ? 'conflict' : finalize,
+        'cnt_shared',
+        index,
+      );
       const finalizedAt = '2026-10-27T01:00:00.000Z';
       return [
         admission,
@@ -680,6 +685,7 @@ export function installServiceRecoveryBackend(
               serviceIndex: index,
               dispositionChainHash: index.toString(16).padStart(64, '0'),
               ...fields,
+              commandName: submissions ? 'increment' : fields.commandName,
               outcome: fields.failure
                 ? { _tag: 'Failure', failure: fields.failure, finalizedAt }
                 : { _tag: 'Success', success: index, finalizedAt },

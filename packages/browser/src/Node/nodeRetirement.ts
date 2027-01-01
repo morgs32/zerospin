@@ -218,7 +218,6 @@ export function makeNodeRetirement(props: {
             );
             if (isCurrent && !isCurrent()) return;
             if (published === key) references.delete(owner.reference);
-            references.delete('command-history:' + key);
             store.delete(key);
             const next = {
               generation: current.generation + 1,
@@ -274,14 +273,13 @@ export function makeNodeRetirement(props: {
       } while (denial && !applied);
     });
   }
-  // History selection and its producer fence must become visible in the same transaction.
+  // Storage selection and its producer fence must become visible in the same transaction.
   async function replaceProducer(
     tx: IDBTransaction,
     scope: string,
     key: string,
   ) {
     const current = await readStorage(tx, scope);
-    tx.objectStore('references').delete('command-history:' + key);
     const producerGeneration = current.producerGeneration + 1;
     tx.objectStore('user').put({ ...current, producerGeneration }, scope);
     tx.objectStore('user').put(producerGeneration, producerKey(key));
@@ -289,12 +287,6 @@ export function makeNodeRetirement(props: {
   }
   return {
     replaceProducer,
-    async assertProducer(tx: IDBTransaction, key: string, checked: number) {
-      const changed = await readNodeGeneration(tx, producerKey(key));
-      if (changed !== undefined && changed > checked) {
-        throw makeZerospinError('node-development-history-replaced');
-      }
-    },
     clean,
     assertCurrent,
     async prepare(

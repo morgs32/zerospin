@@ -174,9 +174,8 @@ for the encoded result. Both include `outcome.finalizedAt`. The local command's
 `stagingOutcome: { result, completedAt }` retains its original preview result
 and time across ordinary Node view installation.
 
-[Private command history](/handbook/sessions-and-synchronization#read-private-command-history)
-adds `phase: 'execution'` to the original outcome. To decode a successful
-result, pass `outcome.success` as `result` to `resolveContractResult` with
+To decode a successful result from [local submissions](/handbook/sessions-and-synchronization#read-local-submissions),
+pass `outcome.success` as `result` to `resolveContractResult` with
 the exact contract, `commandName` and `contractVersion`. A mismatch reports
 a protocol or identity error.
 

@@ -6,7 +6,7 @@ import {
   mapParseError,
   prettyUnknownFailure,
 } from '@zerospin/error';
-import { and, asc, eq, gt } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -30,70 +30,134 @@ export interface IPushResolutionPage {
   hasMore: boolean;
 }
 
-/** The authenticated attachment supplies the producer. Only the cursors come from the Node. */
-export const readPushResolutions = Effect.fn(
-  'AggregateVersionChain.readPushResolutions',
-)(function* (props: {
+type IPushRecovery = {
   key: typeof aggregateVersionChainName.keyCodec.Type;
   db: IDb<typeof aggregateVersionChainDbConfig>;
   activate: () => Promise<void>;
   request: typeof PushResolutionRequest.Type;
-}) {
-  const { key, db, activate } = props;
-  const request = yield* Schema.decodeUnknownEffect(PushResolutionRequest)(
-    props.request,
-    { onExcessProperty: 'error' },
-  ).pipe(
-    mapParseError({
-      code: 'aggregate-push-request-invalid',
-      prefix: 'Invalid push recovery request',
-    }),
-  );
-  const { nodeId, claims, aggregateSessionLock: lock } = request;
-  const aggregateRelease =
-    requireAuthoredWorkerConfig().system.aggregates[key.aggregateName]
-      ?.releases[key.aggregateVersion];
-  if (!aggregateRelease || !matchesPushBinding(key, request)) {
-    return yield* makeZerospinError('aggregate-push-binding-mismatch');
-  }
-  yield* validateAggregateSessionLock({
-    aggregateRelease,
-    sessionName: lock.sessionName,
-    aggregateSessionLock: lock,
-  });
-  const chain = yield* getAggregateChain({ key });
-  const authorize = Effect.fn('AggregateVersionChain.authorizePushRecovery')(
-    function* () {
-      const registered = yield* Effect.tryPromise({
-        try: () =>
-          chain.registerNode({
-            create: false,
-            nodeId,
-            claims,
-            aggregateVersion: key.aggregateVersion,
-            actorName: lock.origin.actorName,
-            actorVersion: lock.origin.actorVersion,
-            sessionName: lock.sessionName,
-          }),
-        catch: cause =>
-          makeZerospinError({
-            code: 'session-access-unavailable',
-            cause: prettyUnknownFailure(cause),
-          }),
-      }).pipe(Effect.flatMap(readRpcEnvelope));
-      if (!registered) {
-        return yield* makeZerospinError('node-producer-not-registered');
-      }
-    },
-  );
-  yield* authorize();
-  yield* Effect.promise(activate);
+};
 
-  const result = yield* readPublishedPushPage({ key, db, request });
-  // Activation and Archive reads can both outlive access, even for an empty result.
+/** The authenticated attachment supplies the producer. Only the cursors come from the Node. */
+export const readPushResolutions = Effect.fn(
+  'AggregateVersionChain.readPushResolutions',
+)(function* (props: IPushRecovery) {
+  const { request, authorize } = yield* authorizePushRead(props);
+  const result = yield* readPublishedPushPage({ ...props, request });
   yield* authorize();
   return result;
 });
+
+/** Read the snapshot's private prefix without replaying the Node's journal. */
+export const readSnapshotPushProgress = Effect.fn(
+  'AggregateVersionChain.readSnapshotPushProgress',
+)(function* (
+  props: Omit<IPushRecovery, 'request'> & {
+    request: Omit<IPushRecovery['request'], 'afterPushIndex'>;
+  },
+) {
+  const { db } = props;
+  const { request, authorize } = yield* authorizePushRead({
+    ...props,
+    request: { ...props.request, afterPushIndex: 0 },
+  });
+  const { historyHead, nodePushArchives } =
+    aggregateVersionChainDbConfig.schema;
+  const head = db.select().from(historyHead).get();
+  if (!head || head.aggregateIndex < request.through) {
+    return yield* makeZerospinError('actor-initializing');
+  }
+  const [latest, previous] = db
+    .select()
+    .from(nodePushArchives)
+    .where(
+      and(
+        eq(nodePushArchives.nodeId, request.nodeId),
+        lte(nodePushArchives.firstAggregateIndex, request.through),
+      ),
+    )
+    .orderBy(desc(nodePushArchives.firstAggregateIndex))
+    .limit(2)
+    .all();
+  let resolvedThrough = latest?.lastPushIndex ?? 0;
+  if (
+    latest &&
+    Math.min(
+      head.aggregateIndex,
+      readArchiveEnd(db, latest.firstAggregateIndex),
+    ) > request.through
+  ) {
+    // Earlier Archives are wholly below H. Read evidence only from the
+    // candidate Archive whose published range crosses H.
+    resolvedThrough = previous?.lastPushIndex ?? 0;
+    for (;;) {
+      const page = yield* readPublishedPushPage({
+        ...props,
+        request: { ...request, afterPushIndex: resolvedThrough },
+      });
+      resolvedThrough = page.resolutions.at(-1)?.pushIndex ?? resolvedThrough;
+      if (!page.hasMore) break;
+    }
+  }
+  yield* authorize();
+  return resolvedThrough;
+});
+
+const authorizePushRead = Effect.fn('AggregateVersionChain.authorizePushRead')(
+  function* (props: IPushRecovery) {
+    const { key, activate } = props;
+    const request = yield* Schema.decodeUnknownEffect(PushResolutionRequest)(
+      props.request,
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'aggregate-push-request-invalid',
+        prefix: 'Invalid push recovery request',
+      }),
+    );
+    const { nodeId, claims, aggregateSessionLock: lock } = request;
+    const aggregateRelease =
+      requireAuthoredWorkerConfig().system.aggregates[key.aggregateName]
+        ?.releases[key.aggregateVersion];
+    if (!aggregateRelease || !matchesPushBinding(key, request)) {
+      return yield* makeZerospinError('aggregate-push-binding-mismatch');
+    }
+    yield* validateAggregateSessionLock({
+      aggregateRelease,
+      sessionName: lock.sessionName,
+      aggregateSessionLock: lock,
+    });
+    const chain = yield* getAggregateChain({ key });
+    const authorize = Effect.fn('AggregateVersionChain.authorizePushRecovery')(
+      function* () {
+        const registered = yield* Effect.tryPromise({
+          try: () =>
+            chain.registerNode({
+              create: false,
+              nodeId,
+              claims,
+              aggregateVersion: key.aggregateVersion,
+              actorName: lock.origin.actorName,
+              actorVersion: lock.origin.actorVersion,
+              sessionName: lock.sessionName,
+            }),
+          catch: cause =>
+            makeZerospinError({
+              code: 'session-access-unavailable',
+              cause: prettyUnknownFailure(cause),
+            }),
+        }).pipe(Effect.flatMap(readRpcEnvelope));
+        if (!registered) {
+          return yield* makeZerospinError('node-producer-not-registered');
+        }
+      },
+    );
+    yield* authorize();
+    yield* Effect.promise(activate);
+
+    // Callers recheck after reading, including when the authorized result is empty.
+    return { request, authorize };
+  },
+);
 
 const readPublishedPushPage = Effect.fn(
   'AggregateVersionChain.readPublishedPushPage',
@@ -108,7 +172,7 @@ const readPublishedPushPage = Effect.fn(
   const { historyHead, nodePushArchives } =
     aggregateVersionChainDbConfig.schema;
   const head = db.select().from(historyHead).get();
-  if (!head) return yield* makeZerospinError('aggregate-history-missing');
+  if (!head) return { resolutions: [], through: 0, hasMore: false };
   const through = Math.min(request.through, head.aggregateIndex);
   const [range, next] = db
     .select()

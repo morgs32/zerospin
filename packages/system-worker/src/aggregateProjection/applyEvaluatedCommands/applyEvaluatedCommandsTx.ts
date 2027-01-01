@@ -39,11 +39,12 @@ export const applyEvaluatedCommandsTx = makeTx(
   tx: ITx,
   props: {
     rows: readonly IEvaluatedAggregateCommand[];
+    publishLegacy?: boolean;
     aggregateRelease: IAnyAggregateRelease;
     key: IAggregateActorVersionKey;
   },
 ) {
-  const { rows, aggregateRelease, key } = props;
+  const { rows, aggregateRelease, key, publishLegacy = true } = props;
   const readResources = yield* resolveAggregateProjectionView({
     key,
     aggregateRelease,
@@ -71,11 +72,12 @@ export const applyEvaluatedCommandsTx = makeTx(
   if (freshCount > 64) {
     return yield* makeZerospinError('projection-publication-batch-too-large');
   }
-  const pendingCount =
-    tx
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(schema.exposedCommandOutbox)
-      .get()?.count ?? 0;
+  const pendingCount = !publishLegacy
+    ? 0
+    : (tx
+        .select({ count: sql<number>`COUNT(*)` })
+        .from(schema.exposedCommandOutbox)
+        .get()?.count ?? 0);
   if (pendingCount + freshCount > 64) {
     return yield* makeZerospinError('projection-publication-backlog-full');
   }
@@ -128,6 +130,8 @@ export const applyEvaluatedCommandsTx = makeTx(
       dispositionChainHash: nextDispositionChainHash,
     };
 
+    if (!publishLegacy) continue;
+
     // AggregateActorChain still publishes each intermediate position. Only
     // mutations can change that position's selected resources.
     let delta = empty;
@@ -157,7 +161,9 @@ export const applyEvaluatedCommandsTx = makeTx(
 
   // 4 — A retry has no new range. An empty net delta still advances the head.
   if (through === from) return null;
-  const delta = batchDelta ?? makeSelectedResourceDelta({ before, after });
+  const delta = publishLegacy
+    ? (batchDelta ?? makeSelectedResourceDelta({ before, after }))
+    : makeSelectedResourceDelta({ before, after: yield* readResources(tx) });
   recordSelectionChanges(tx, through.aggregateIndex, delta);
   tx.insert(schema.materializationHead)
     .values({ singletonId: 1, ...through })

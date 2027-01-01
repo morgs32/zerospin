@@ -1,42 +1,44 @@
 import { useState } from 'react';
 
-import type { ICommandHistoryEntry } from '@zerospin/core/commandHistory/types';
+import type { ISubmission } from '@zerospin/core/submission/types';
 
 import type {
   IDevtoolsAggregateSessionEntry,
   IDevtoolsServiceSessionEntry,
 } from '../../../../types.js';
-import { useCommandHistory } from '../../../../useCommandHistory.js';
+import { useSubmissions } from '../../../../useSubmissions.js';
 import { sessionsDatabaseTabStyles } from '../database/sessionsDatabaseTabStyles.js';
 import { useAggregateSession, useServiceSession } from '../useSession.js';
 
-export function SessionsCommandHistoryRoute() {
+export function SessionsSubmissionsRoute() {
   const aggregate = useAggregateSession();
   const service = useServiceSession();
   const session = aggregate ?? service;
-  if (session?.commandHistory === undefined) {
+  if (session?.readSubmissions === undefined) {
     return (
       <p style={sessionsDatabaseTabStyles.dbEmptyState}>
-        Command history is unavailable for this Session.
+        Submissions are unavailable for this Session.
       </p>
     );
   }
-  return <CommandHistory key={session.sessionId} session={session} />;
+  return <Submissions key={session.sessionId} session={session} />;
 }
 
-function CommandHistory(props: {
+function Submissions(props: {
   readonly session:
     | IDevtoolsAggregateSessionEntry
     | IDevtoolsServiceSessionEntry;
 }) {
   const { session } = props;
-  const { data, hasOlder, loadOlder, loading, error } = useCommandHistory({
-    session,
-    limit: 50,
-  });
+  const { data, hasOlder, hasNewer, loadOlder, loadNewer, loading, error } =
+    useSubmissions({
+      readSubmissions: session.readSubmissions!,
+      subscribe: session.subscribe,
+      getAttachment: session.getInitialized,
+    });
   return (
     <section
-      aria-label="Command History"
+      aria-label="Submissions"
       aria-busy={loading}
       style={{ ...sessionsDatabaseTabStyles.tableScroll, fontSize: 12 }}
     >
@@ -45,53 +47,46 @@ function CommandHistory(props: {
           role="alert"
           style={{ ...sessionsDatabaseTabStyles.errorText, padding: 10 }}
         >
-          Could not load command history. {error.message}
+          Could not load submissions. {error}
         </p>
       )}
       {!loading && !error && data.length === 0 && (
-        <p style={sessionsDatabaseTabStyles.dbEmptyState}>No commands yet.</p>
+        <p style={sessionsDatabaseTabStyles.dbEmptyState}>No submissions.</p>
       )}
       {data.map(entry => (
-        <HistoryRow
-          key={
-            entry.sessionId === null
-              ? entry.id
-              : `${entry.sessionId}:${entry.sessionIndex}`
-          }
-          entry={entry}
-          sessionId={session.sessionId}
-        />
+        <SubmissionRow key={entry.pushIndex} entry={entry} />
       ))}
-      {loading ? (
-        <output style={{ padding: 10 }}>Loading command history…</output>
-      ) : hasOlder ? (
+      {loading && <output style={{ padding: 10 }}>Loading submissions…</output>}
+      {(hasNewer || hasOlder) && (
         <div style={{ padding: 10 }}>
-          <button
-            type="button"
-            style={sessionsDatabaseTabStyles.tableToolbarButton}
-            onClick={loadOlder}
-          >
-            Load older commands
-          </button>
+          {hasNewer && (
+            <button
+              type="button"
+              style={sessionsDatabaseTabStyles.tableToolbarButton}
+              onClick={loadNewer}
+            >
+              Newer submissions
+            </button>
+          )}
+          {hasOlder && (
+            <button
+              type="button"
+              style={sessionsDatabaseTabStyles.tableToolbarButton}
+              onClick={loadOlder}
+            >
+              Older submissions
+            </button>
+          )}
         </div>
-      ) : null}
+      )}
     </section>
   );
 }
 
-function HistoryRow(props: {
-  readonly entry: ICommandHistoryEntry;
-  readonly sessionId: string;
-}) {
-  const { entry, sessionId } = props;
+function SubmissionRow(props: { readonly entry: ISubmission }) {
+  const { entry } = props;
   const { outcome } = entry;
   const [expanded, setExpanded] = useState(false);
-  const source =
-    entry.sessionId === null
-      ? 'Direct'
-      : entry.sessionId === sessionId
-        ? 'This Session'
-        : 'Other Session';
   return (
     <details
       onToggle={event => setExpanded(event.currentTarget.open)}
@@ -118,7 +113,6 @@ function HistoryRow(props: {
           <code style={{ flex: '1 1 12em', overflowWrap: 'anywhere' }}>
             {entry.commandName}@{entry.contractVersion}
           </code>
-          <span style={{ color: 'var(--zs-devtools-muted)' }}>{source}</span>
           <strong style={{ flexBasis: '10em', textAlign: 'right' }}>
             {outcome === null ? (
               <span style={{ color: 'var(--zs-devtools-warning)' }}>
@@ -126,7 +120,7 @@ function HistoryRow(props: {
               </span>
             ) : outcome._tag === 'Failure' ? (
               <span style={{ color: 'var(--zs-devtools-danger)' }}>
-                {outcome.phase === 'admission'
+                {'phase' in outcome && outcome.phase === 'admission'
                   ? 'Admission refused'
                   : 'Execution failed'}
               </span>

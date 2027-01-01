@@ -1,7 +1,6 @@
 import { aggregateNodeNetwork } from '@zerospin/browser/AggregateNode/aggregateNodeNetwork';
 import type { IAggregateNodeRequest } from '@zerospin/browser/AggregateNode/aggregateNodeRequest';
 import { AggregateNodeSynchronization } from '@zerospin/browser/AggregateNode/AggregateNodeSynchronization';
-import { makeAggregateNodeBaseline } from '@zerospin/browser/AggregateNode/makeAggregateNodeBaseline';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
 import type { IVerifiedAggregateAdmission } from '@zerospin/browser/AggregateNode/verifiedAggregateAdmission';
 import { awaitConnectionStep } from '@zerospin/browser/Node/awaitConnectionStep';
@@ -10,7 +9,6 @@ import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOw
 import { makeNodeAuthentication } from '@zerospin/browser/Node/makeNodeAuthentication';
 import { localDevelopmentHistory } from '@zerospin/browser/Node/selectDevelopmentStorage';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
-import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { SessionIdentityClaimsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
@@ -43,7 +41,7 @@ import {
  * 1. Locate the expected producer and inspect existing storage read-only.
  * 2. Verify the first binding online or restore it for offline use.
  * 3. Own the Node, its optimistic view and synchronization until drainage.
- * 4. Install the initial authenticated snapshot exactly once.
+ * 4. Recover a confirmed view if the leased producer needs one.
  */
 export const openAggregateNativeNodeOwner = Effect.fn(
   'openAggregateNativeNodeOwner',
@@ -96,6 +94,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
       aggregateId: configuration.aggregateId,
       projection: retained?.projection,
       replica: replicaDbConfig.definition,
+      lock: request.lock,
       sessionDefinition,
     }),
   );
@@ -123,6 +122,10 @@ export const openAggregateNativeNodeOwner = Effect.fn(
         if (signal.aborted || verifySignal.aborted) {
           throw makeZerospinError('node-authentication-cancelled');
         }
+        if (bound && !isEqual(bound.identity, ticket.claims.identity)) {
+          return { status: 'rejected' };
+        }
+        assertAggregateSessionClaims(bound ?? claims, ticket.claims);
         const verified = await makeAggregateNodeDefinition(
           request,
           ticket.claims,
@@ -221,7 +224,10 @@ export const openAggregateNativeNodeOwner = Effect.fn(
       nextPush: node.nextPush.bind(node),
       admitted: node.admitted.bind(node),
       admissionRejected: node.admissionRejected.bind(node),
-      receiveCommand: node.receiveCommand.bind(node),
+      reconcile: node.reconcile.bind(node),
+      receiveRange: node.receiveRange.bind(node),
+      requiresConfirmedSnapshot: node.requiresConfirmedSnapshot.bind(node),
+      definition: node.definition,
       connectionState(state, error) {
         node.connectionState(state, error);
         // A terminal failure must cancel waiters even if an earlier allocation
@@ -276,65 +282,27 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   };
   yield* Effect.addFinalizer(() => Effect.promise(close));
   if (signal.aborted) return yield* Effect.interrupt;
-  // 4 — A complete checkpoint needs no new registration or snapshot.
-  yield* Effect.promise(() => node.initializeConnectedStorage());
-  const initial = yield* Effect.promise(() => node.snapshot());
-  if (!hasAggregateNodeCheckpoint(initial.metadata)) {
-    if (initial.nodeIndex !== 0 || initial.pushIndex !== 0) {
-      return yield* makeZerospinError('node-baseline-checkpoint-invalid');
-    }
+  // 4 — A retained confirmed view can still open without connectivity.
+  const opened = yield* Effect.promise(() => node.initializePagedStorage());
+  // The producer now exists. Persist its verified identity before a page can
+  // commit, so an interruption after installation cannot orphan that view.
+  if (!retained && bound && opened.needsSnapshot) {
+    saveNativeSessionBinding(key, generation, bound);
+  }
+  if (opened.needsSnapshot) {
     firstAdmission ??= yield* Effect.tryPromise({
       try: () => authenticate(signal),
       catch: error => error,
     });
     const verified = firstAdmission;
-    const network = aggregateNodeNetwork(
-      request,
-      verified,
-      verified.identity.claims,
-    );
     yield* Effect.tryPromise({
-      try: () =>
-        awaitConnectionStep(
-          network.register(
-            initial.metadata.nodeId,
-            true,
-            verified.developmentHistory?.id,
-          ),
-          signal,
-        ),
+      try: () => awaitConnectionStep(synchronization.resume(verified), signal),
       catch: error => error,
     });
-    const snapshot = yield* Effect.tryPromise({
-      try: () =>
-        awaitConnectionStep(network.snapshot(initial.metadata.nodeId), signal),
-      catch: error => error,
-    });
-    if (
-      Schema.decodeUnknownOption(SessionIdentityClaimsSchema, {
-        onExcessProperty: 'error',
-      })(snapshot.claims)._tag === 'None'
-    ) {
-      return yield* makeZerospinError('session-identity-binding-invalid');
-    }
-    assertAggregateSessionClaims(verified.identity.claims, snapshot.claims);
-    if (
-      snapshot.aggregateId !== configuration.aggregateId ||
-      !isEqual(snapshot.claims.projection, verified.identity.claims.projection)
-    ) {
-      return yield* makeZerospinError('node-authentication-identity-mismatch');
-    }
-    if (
-      localDevelopmentHistory(request.apiUrl, snapshot)?.id !==
-      verified.developmentHistory?.id
-    ) {
-      return yield* makeZerospinError('node-development-history-mismatch');
-    }
-    const baseline = makeAggregateNodeBaseline(snapshot);
+    // Opening the replica is safe only after the Node has committed its view.
+    yield* Effect.promise(() => node.snapshot());
     if (signal.aborted) return yield* Effect.interrupt;
-    if (!retained && bound) saveNativeSessionBinding(key, generation, bound);
-    yield* Effect.promise(() => node.initializeBaseline(baseline));
-    yield* Effect.promise(() => node.authenticated(verified.identity));
+    firstAdmission = undefined;
   } else if (!retained) {
     return yield* makeZerospinError('native-session-storage-reset-required');
   }

@@ -1,6 +1,7 @@
 import { it } from '@effect/vitest';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
+import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
@@ -50,7 +51,6 @@ describe('connected Native storage', () => {
   it('opens a genuinely empty binding database', async () => {
     const native = await nativeFiles();
     native.present.add('native_sessions');
-    vi.stubGlobal('navigator', { onLine: false });
     const session = await makeNativeSession({ ...game, changed: vi.fn() });
     try {
       expect(session.snapshot()).toMatchObject({
@@ -79,7 +79,7 @@ describe('connected Native storage', () => {
       code: 'session-identity-binding-invalid',
     });
     expect(native.opened).not.toHaveBeenCalled();
-    expect(native.getSnapshot).not.toHaveBeenCalled();
+    expect(native.readResourceChanges).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -90,8 +90,8 @@ describe('connected Native storage', () => {
     },
     {
       name: 'different projection',
-      claims: { projection: { userId: 'user_one' } },
-      code: 'node-authentication-identity-mismatch',
+      claims: { projection: { userId: 'user_other' } },
+      code: 'session-identity-binding-invalid',
     },
     {
       name: 'private policy claims',
@@ -99,16 +99,18 @@ describe('connected Native storage', () => {
       code: 'session-identity-binding-invalid',
     },
   ])(
-    'rejects a snapshot with $name before installing a checkpoint',
+    'rejects a ticket with $name before installing a checkpoint',
     async ({ claims, code }) => {
       const native = await nativeFiles();
-      native.getSnapshot.mockResolvedValueOnce({
+      native.createWebSocketTicket.mockResolvedValueOnce({
         link: null,
         result: {
           _tag: 'Success',
           success: {
             ...native.snapshot,
             claims: { ...inputs.claims, ...claims },
+            ticket: 'native-invalid-ticket',
+            openProof: { signature: 'native-proof', expiresAt: null },
           },
         },
       });
@@ -117,11 +119,8 @@ describe('connected Native storage', () => {
       ).rejects.toMatchObject({ code });
       expect(native.present.has('native_sessions')).toBe(false);
       expect(native.present.has(native.replicaName)).toBe(false);
-      expect(
-        await native.node.values(
-          sql`SELECT aggregateIndex, dispositionChainHash FROM nodeMetadata`,
-        ),
-      ).toEqual([[null, null]]);
+      expect(native.opened).not.toHaveBeenCalled();
+      expect(native.readResourceChanges).not.toHaveBeenCalled();
     },
   );
 
@@ -155,19 +154,19 @@ describe('connected Native storage', () => {
     {
       name: 'changed Game materialization with unchanged columns',
       file: 'node',
-      fault: sql`UPDATE nodeReadTableBaseline SET declarations = json_set(declarations, '$.tables.game', 'obsolete')`,
+      fault: sql`UPDATE aggregateView SET declarations = json_set(declarations, '$.tables.game', 'obsolete')`,
       failure: { code: 'node-storage-upgrade-schema-mismatch' },
     },
     {
       name: 'changed stored projection with current model declarations',
       file: 'node',
-      fault: sql`UPDATE nodeReadTableBaseline SET declarations = json_set(declarations, '$.projection', json_object('userId', 'user_one'))`,
+      fault: sql`UPDATE aggregateView SET declarations = json_set(declarations, '$.projection', json_object('userId', 'user_one'))`,
       failure: { code: 'node-storage-upgrade-schema-mismatch' },
     },
     {
       name: 'missing Node read baseline',
       file: 'node',
-      fault: sql`DROP TABLE nodeReadTableBaseline`,
+      fault: sql`DROP TABLE aggregateView`,
       failure: { code: 'node-storage-upgrade-schema-mismatch' },
     },
     {
@@ -263,13 +262,14 @@ describe('connected Native storage', () => {
   });
 
   it.each([
-    { name: 'production', request: inputs.request, registrations: 0 },
+    { name: 'production', request: inputs.request, registrations: 1 },
     { name: 'local', request: local, registrations: 1 },
   ])(
     'binds one producer through $name startup',
     async ({ request, registrations }) => {
       const native = await connectedSession(request);
-      const { node, replica, openSession, registerNode, getSnapshot } = native;
+      const { node, replica, openSession, registerNode, readResourceChanges } =
+        native;
       const { nodeId, aggregateIndex } = native.snapshots[0]!.metadata;
       expect(aggregateIndex).toBe(0);
       expect(openSession).toHaveBeenNthCalledWith(
@@ -287,11 +287,10 @@ describe('connected Native storage', () => {
       for (const call of registerNode.mock.calls) {
         expect(call).toMatchObject([{ args: [{ nodeId, create: true }] }]);
       }
-      expect(getSnapshot).toHaveBeenCalledOnce();
-      for (const call of getSnapshot.mock.calls) {
-        expect(call).toMatchObject([{ args: [{ nodeId }] }]);
-      }
-      expect(await node.values(sql`PRAGMA user_version`)).toEqual([[25]]);
+      expect(readResourceChanges).toHaveBeenCalledExactlyOnceWith({
+        afterIndex: null,
+      });
+      expect(await node.values(sql`PRAGMA user_version`)).toEqual([[26]]);
       expect(await replica.values(sql`PRAGMA user_version`)).toEqual([[12]]);
 
       const staged = native.session.stage('createGame', { id: 'gam_one' });
@@ -309,24 +308,22 @@ describe('connected Native storage', () => {
     },
   );
 
-  it('refuses a changed local history between registration and baseline installation', async () => {
-    const { node, getSnapshot, snapshot, registerNode } =
+  it('refuses a replaced local history at registration before reading the selection', async () => {
+    const { node, readResourceChanges, registerNode } =
       await nativeFiles(local);
-    const developmentHistory = {
-      id: crypto.randomUUID(),
-      systemId: 'game',
-      replaced: [],
-    };
-    const success = { ...snapshot, developmentHistory };
-    getSnapshot.mockResolvedValueOnce({
+    registerNode.mockResolvedValueOnce({
       link: null,
-      result: { _tag: 'Success', success },
+      result: {
+        _tag: 'Failure',
+        failure: makeZerospinError('node-development-history-mismatch'),
+      },
     });
     const configuration = { ...game.configuration, apiUrl: local.apiUrl };
     await expect(
       makeNativeSession({ ...game, configuration, changed: vi.fn() }),
-    ).rejects.toMatchObject({ code: 'node-development-history-mismatch' });
+    ).rejects.toMatchObject({ code: 'node-development-registration-stale' });
     expect(registerNode).toHaveBeenCalledOnce();
+    expect(readResourceChanges).not.toHaveBeenCalled();
     expect(
       await node.values(
         sql`SELECT aggregateIndex, dispositionChainHash FROM nodeMetadata`,

@@ -4,6 +4,7 @@ import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
 import { requireRegisteredSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
+import { AGGREGATE_SESSION_SOCKET_PATH } from '../../ownerOperations/acceptAggregateSessionSocket.js';
 import { getEmittingSystemSpec } from '../../ownerOperations/getEmittingSystemSpec.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { consumeSessionWebSocketTicket } from '../sessionWebSocketTickets/consumeSessionWebSocketTicket.js';
@@ -13,16 +14,16 @@ import { forwardSessionSocket } from './forwardSessionSocket.js';
 
 const SocketPathSchema = Schema.Literals([
   '/ws-service-session-commands',
-  '/ws-aggregate-session-commands',
+  AGGREGATE_SESSION_SOCKET_PATH,
 ]);
 const TicketParamsSchema = Schema.Struct({
   ticket: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/u)),
 });
 
 /**
- * SystemRepo exchanges a one-use ticket for a socket to the authorized Actor
- * Chain. The route selects the session family. The saved admission supplies
- * the identity.
+ * SystemRepo spends a one-use ticket before forwarding the authorized upgrade.
+ * The route selects the Session family and the saved admission supplies the
+ * verified identity.
  *
  * 1. Validate the upgrade before touching storage.
  * 2. Consume one matching admission.
@@ -69,7 +70,7 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
     }
 
     yield* Effect.promise(props.activate);
-    // 2 — A later failure requires a fresh ticket, even if the Actor Chain
+    // 2 — A later failure requires a fresh ticket, even if the socket owner
     // never received this request.
     const admission = yield* consumeSessionWebSocketTicket({
       db,

@@ -89,14 +89,13 @@ it('requires a prepared Team Session to respond from the offline inbox', async (
   expect(list.textContent).toContain('Decline queued');
   expect(list.querySelector('button')).toBeNull();
 
-  // Discovery has dropped both offers. Ignore another tab's result for the same invitation.
+  // Discovery has dropped both offers. Ignore another Session's result for the same invitation.
   const first = pending[0]!;
   const refused = {
     ...first,
     outcome: {
-      phase: 'execution',
       _tag: 'Failure',
-      finalizedAt: new Date(),
+      phase: 'admission',
       failure: {
         _tag: 'ZerospinError',
         code: 'invitation-unavailable',
@@ -114,15 +113,23 @@ it('requires a prepared Team Session to respond from the offline inbox', async (
         invitations={[]}
         session={session}
         pending={pending}
-        commands={[
+        submissions={[
           {
             ...first,
             sessionId: 'sesn_other',
             outcome: {
-              phase: 'execution',
               _tag: 'Success',
               finalizedAt: new Date(),
               success: null,
+            },
+          },
+          {
+            ...first,
+            commandName: 'sendMessage',
+            outcome: {
+              _tag: 'Success',
+              success: null,
+              finalizedAt: new Date(),
             },
           },
           refused,
@@ -132,7 +139,7 @@ it('requires a prepared Team Session to respond from the offline inbox', async (
   );
   expect(onSettled).toHaveBeenCalledExactlyOnceWith(
     first,
-    'Invitation unavailable',
+    'Admission refused. Invitation unavailable',
   );
   expect(onStaged).toHaveBeenCalledTimes(2);
 });

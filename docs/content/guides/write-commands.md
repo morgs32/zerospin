@@ -94,7 +94,7 @@ where the contract declares one. The originating Node matches the selected
 final to the original push position and installs the assigned ID even when
 the delta is empty.
 
-For the original execution, read [private command history](/handbook/sessions-and-synchronization#read-private-command-history).
+For the original execution, read [local submissions](/handbook/sessions-and-synchronization#read-local-submissions).
 When `outcome?.phase === 'execution'`, inspect `outcome._tag` and read
 `outcome.success` or `outcome.failure` alongside `outcome.finalizedAt`.
 Read confirmed domain resources for later business progress. See

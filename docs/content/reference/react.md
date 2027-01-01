@@ -20,7 +20,7 @@ import {
   ConnectedUserProvider,
   useConnectedUser,
   useLiveQuery,
-  useCommandHistory,
+  useSubmissions,
   loadDevtools,
   ZerospinDevtoolsLoader,
 } from '@zerospin/react';
@@ -276,34 +276,26 @@ When the account changes, the gate hides the old content until the replacement S
 
 The Actor verifies the connected identity. Backend policy claims and access decisions remain private. A local Session uses the identity you supply. Use `useConnectedUser` to select a route before opening its Sessions. See [authentication](/guides/authenticate).
 
-## useCommandHistory
+## useSubmissions
+
+Pass the current Session's local read method and its attachment store to
+`useSubmissions`. The hook loads one page at a time. Changes to the
+attached replica refresh the page. Replacing the attachment discards its
+cursor and any in-flight read.
 
 ```tsx
-const session = useSession(gameSessionDefinition);
-const { data, hasOlder, loadOlder, loading, error } = useCommandHistory({
-  session,
+const { data, hasOlder, loadOlder, loadNewer, loading, error } = useSubmissions({
+  readSubmissions,
+  subscribe: session.store.subscribe,
+  getAttachment: () => session.store.getState().initialized,
   limit: 50,
 });
 ```
 
-Use a connected Aggregate or Service browser Session or a Standalone Aggregate
-Session. The default page size is 50. Pass an integer from 1 through 100.
-The hook subscribes after commit and releases the reader on unmount or Session
-replacement. Mock Sessions have no command history.
-
-`data` lists local submissions first, followed by original executions newest
-first. Use the Session pair for a stable React key and `id` for a direct command.
-Call `loadOlder()` when `hasOlder && !loading`. The reader keeps a bounded
-live window and expands it when you request older pages. A read error appears
-in `error`. Access loss clears the private rows.
-
-Each entry includes `commandName`, `contractVersion`, `payload`, Actor and
-owner versions, available positions, `stagingOutcome` and `outcome`.
-Read `outcome.phase` once the outcome is present. An admission failure exposes
-`failure`. An execution exposes `finalizedAt` and either `_tag: 'Success'` with
-`success` or `_tag: 'Failure'` with `failure`. See
-[private command history](/handbook/sessions-and-synchronization#read-private-command-history)
-for the scope and offline guarantees.
+Each row has a `pushIndex`, the staged original and its current `outcome`.
+An admission refusal includes `phase: 'admission'`. An execution includes
+`finalizedAt` and either `success` or `failure` according to `_tag`.
+See [local submissions](/handbook/sessions-and-synchronization#read-local-submissions).
 
 ## Command helpers
 

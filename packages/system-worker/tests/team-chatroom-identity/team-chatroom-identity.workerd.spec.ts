@@ -1,3 +1,4 @@
+import type { AggregateResourceRequestSchema } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { validateAggregateSessionPayload } from '@zerospin/core/aggregateSession/prepareAggregateSessionCommand';
@@ -129,6 +130,39 @@ async function openTeamSocket(ticket: string) {
     closed: () => closed,
     [Symbol.dispose]: () => socket.close(),
   };
+}
+
+async function readSocketResources(
+  { socket, frames }: Awaited<ReturnType<typeof openTeamSocket>>,
+  request: typeof AggregateResourceRequestSchema.Type,
+) {
+  const start = frames.length;
+  socket.send(JSON.stringify({ type: 'readResourceChanges', request }));
+  const { page } = await vi.waitUntil(
+    () => frames.slice(start).find(frame => frame.type === 'resourcePage'),
+    10000,
+  );
+  assert(page.checkpoint && page.view, 'Expected a single fixture page');
+  return { rows: page.rows, checkpoint: page.checkpoint, view: page.view };
+}
+
+async function followSocket(
+  connection: Awaited<ReturnType<typeof openTeamSocket>>,
+  page: Awaited<ReturnType<typeof readSocketResources>>,
+  outcomeIndex: number,
+) {
+  connection.socket.send(
+    JSON.stringify({
+      type: 'follow',
+      checkpoint: page.checkpoint,
+      view: page.view,
+      outcomeIndex,
+    }),
+  );
+  await vi.waitUntil(
+    () => connection.frames.some(frame => frame.type === 'following'),
+    10000,
+  );
 }
 
 const directIdentity = { userId: 'user_bob', organizationId: 'org_acme' };
@@ -699,7 +733,12 @@ it('binds Session and direct Team senders and copies only from the verified owne
       sessionName,
       aggregateSessionLock: lock,
     });
-    readers.push({ session, nodeId, messageId });
+    const history = Effect.runSync(
+      getAggregateActorChain({
+        key: { systemId, aggregateName, aggregateId, actorName, identity },
+      }),
+    );
+    readers.push({ session, nodeId, messageId, history });
     const snapshot = await readTeamSnapshot(session, nodeId);
     const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
       snapshot;
@@ -718,7 +757,8 @@ it('binds Session and direct Team senders and copies only from the verified owne
     });
     if (result._tag === 'Failure') expect.fail(result.failure.message);
     expect(result.success.claims).toEqual(claims);
-    const { socket, frames } = await openTeamSocket(result.success.ticket);
+    const connection = await openTeamSocket(result.success.ticket);
+    const { socket, frames } = connection;
     try {
       socket.send(
         JSON.stringify({
@@ -729,14 +769,11 @@ it('binds Session and direct Team senders and copies only from the verified owne
           outcomeIndex: resolvedThrough,
         }),
       );
-      await vi.waitUntil(
-        () => frames.some(frame => frame.type === 'replay-complete'),
-        10000,
-      );
+      const writerPage = await readSocketResources(connection, {
+        afterIndex: null,
+      });
+      await followSocket(connection, writerPage, resolvedThrough);
 
-      socket.send(
-        JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
-      );
       const payload = await Effect.runPromise(
         validateAggregateSessionPayload({
           contract: sendMessageV2,
@@ -851,9 +888,11 @@ it('binds Session and direct Team senders and copies only from the verified owne
           outcomeIndex: readerSnapshot.resolvedThrough,
         }),
       );
-      await expect
-        .poll(() => reader.frames.at(-1)?.type)
-        .toBe('replay-complete');
+      const readerPage = await readSocketResources(reader, {
+        afterIndex: null,
+      });
+      expect(readerPage.checkpoint).toEqual(writerPage.checkpoint);
+      await followSocket(reader, readerPage, readerSnapshot.resolvedThrough);
 
       // A valid first push still owns position one. Repeat it as if its reply had been lost.
       const push = JSON.stringify({ type, command });
@@ -918,15 +957,25 @@ it('binds Session and direct Team senders and copies only from the verified owne
             }),
           ]),
         });
-      const id = admitted.admission.id;
       const selected = (messages: typeof frames) =>
-        messages
-          .flatMap(frame => (frame.type === 'commands' ? frame.commands : []))
-          .find(entry => entry.id === id);
+        messages.find(
+          frame =>
+            frame.type === 'livePatch' &&
+            frame.delta.upserted.some(row => row.id === messageId),
+        );
       await expect
         .poll(() => selected(frames))
         .toMatchObject({
-          pushIndex: 1,
+          from: writerPage.checkpoint,
+          resolutions: [
+            {
+              id: admitted.admission.id,
+              nodeId,
+              pushIndex: 1,
+              identity,
+              outcome: { _tag: 'Success', finalizedAt: expect.any(Date) },
+            },
+          ],
           delta: {
             upserted: expect.arrayContaining([
               expect.objectContaining({ modelName: 'messageAttachment' }),
@@ -936,33 +985,39 @@ it('binds Session and direct Team senders and copies only from the verified owne
       await expect
         .poll(() => selected(reader.frames))
         .toMatchObject({
+          from: readerPage.checkpoint,
           delta: { upserted: [{ modelName: 'message', id: messageId }] },
+          resolutions: [],
         });
-      expect(selected(reader.frames)).not.toHaveProperty('pushIndex');
-      expect(
-        reader.frames.filter(frame => frame.type === 'historyCommand'),
-      ).toEqual([]);
-      reader.socket.send(
-        JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
-      );
+
+      const patch = selected(frames);
+      assert(patch?.type === 'livePatch');
+      const through = patch.through.aggregateIndex;
+      const readResolutions = JSON.stringify({
+        type: 'readPushResolutions',
+        afterPushIndex: 0,
+        through,
+      });
+      socket.send(readResolutions);
+      reader.socket.send(readResolutions);
+      await expect
+        .poll(() => frames.find(frame => frame.type === 'pushResolutions'))
+        .toEqual({
+          type: 'pushResolutions',
+          resolutions: patch.resolutions,
+          through,
+          hasMore: false,
+        });
       await expect
         .poll(() =>
-          reader.frames.filter(frame => frame.type === 'historyCommand'),
+          reader.frames.find(frame => frame.type === 'pushResolutions'),
         )
-        .toMatchObject([{ command: { id, actorCommandIndex: 1 } }]);
-      await expect
-        .poll(() => frames.filter(frame => frame.type === 'historyCommand'))
-        .toMatchObject([
-          {
-            command: {
-              actorCommandIndex: 1,
-              id: admitted.admission.id,
-              sessionId: 'sesn_writer',
-              sessionIndex: 1,
-              payload: { messageId },
-            },
-          },
-        ]);
+        .toEqual({
+          type: 'pushResolutions',
+          resolutions: [],
+          through,
+          hasMore: false,
+        });
     } finally {
       socket.close();
     }
@@ -1025,17 +1080,9 @@ it('binds Session and direct Team senders and copies only from the verified owne
   for (const snapshot of snapshots) expect(snapshot.resolvedThrough).toBe(1);
   // Private history includes both kinds of authenticated original. A System
   // send with the same senderUserId and the attachment continuations stay out.
-  for (const { session, messageId } of readers) {
+  for (const { history, messageId } of readers) {
     await expect
-      .poll(
-        async () =>
-          (
-            await session.getCommandHistory({
-              args: [{ limit: 50 }],
-              traceContext: null,
-            })
-          ).result,
-      )
+      .poll(async () => (await history.readPage({ limit: 50 })).result)
       .toMatchObject({
         _tag: 'Success',
         success: {
@@ -1227,10 +1274,8 @@ it('renews moderator access without provisioning again or moving the expired pus
   });
   using first = await openTeamSocket(initial.success.ticket);
   first.socket.send(resume);
-  await vi.waitUntil(
-    () => first.frames.some(frame => frame.type === 'replay-complete'),
-    10000,
-  );
+  const firstPage = await readSocketResources(first, { afterIndex: null });
+  await followSocket(first, firstPage, resolvedThrough);
   const opened = await progress();
   expect(opened).toMatchObject({
     admittedThroughIndex: aggregateIndex,
@@ -1247,7 +1292,7 @@ it('renews moderator access without provisioning again or moving the expired pus
     },
   ]);
 
-  // 2 — Prepare the push before advancing the System Worker's clock to expiry.
+  // 2 — Prepare the push before moving both isolation boundaries to the deadline.
   const payload = await Effect.runPromise(
     validateAggregateSessionPayload({
       contract: sendMessageV2,
@@ -1274,6 +1319,8 @@ it('renews moderator access without provisioning again or moving the expired pus
   using _clock = vi
     .spyOn(Effect.runSync(Clock.Clock), 'currentTimeMillisUnsafe')
     .mockReturnValue(expiresAt);
+  onTestFinished(() => env.TEAM_CLOCK.setTime(null));
+  await env.TEAM_CLOCK.setTime(expiresAt);
   first.socket.send(push);
   await expect
     .poll(first.closed)
@@ -1391,10 +1438,8 @@ it('renews moderator access without provisioning again or moving the expired pus
   const afterRenewal = await sends();
   using second = await openTeamSocket(result.success.ticket);
   second.socket.send(resume);
-  await vi.waitUntil(
-    () => second.frames.some(frame => frame.type === 'replay-complete'),
-    10000,
-  );
+  const secondPage = await readSocketResources(second, { afterIndex: null });
+  await followSocket(second, secondPage, resolvedThrough);
   expect(await progress()).toEqual(opened);
   second.socket.send(push);
   const reply = await vi.waitUntil(
@@ -1433,7 +1478,7 @@ it('renews moderator access without provisioning again or moving the expired pus
 /*
  * 1. Resume the reader from a verified snapshot.
  * 2. Expire both isolates and publish without another reader request.
- * 3. Reject the repeated assertion, then replay from the same checkpoint.
+ * 3. Reject the repeated assertion, then read changes from the same checkpoint.
  */
 it('withholds live messages from an expired idle reader until it renews and resumes', async () => {
   const moderator = new AggregateApi(moderatorTeamSession);
@@ -1470,13 +1515,11 @@ it('withholds live messages from an expired idle reader until it renews and resu
     outcomeIndex: resolvedThrough,
   });
 
-  // 1 — Wait for replay so any later frame is live delivery.
+  // 1 — Wait for follow so any later frame is live delivery.
   using idle = await openTeamSocket(ticket);
   idle.socket.send(resume);
-  await vi.waitUntil(
-    () => idle.frames.some(frame => frame.type === 'replay-complete'),
-    10000,
-  );
+  const idlePage = await readSocketResources(idle, { afterIndex: null });
+  await followSocket(idle, idlePage, resolvedThrough);
   const before = idle.frames.slice();
 
   // 2 — The next publication must challenge the idle reader before releasing data.
@@ -1534,22 +1577,20 @@ it('withholds live messages from an expired idle reader until it renews and resu
   expect(result.success.claims.expiresAt).toBeGreaterThan(expiresAt);
   using resumed = await openTeamSocket(result.success.ticket);
   resumed.socket.send(resume);
-  await vi.waitUntil(
-    () => resumed.frames.some(frame => frame.type === 'replay-complete'),
-    10000,
-  );
-  expect(
-    resumed.frames.filter(frame => frame.type === 'commands'),
-  ).toMatchObject([
-    {
-      commands: [
-        {
-          aggregateIndex: aggregateIndex + 1,
-          delta: { upserted: [{ id: 'msg_waiting', body: 'After expiry' }] },
-        },
-      ],
-    },
-  ]);
+  const recovered = await readSocketResources(resumed, {
+    afterIndex: idlePage.checkpoint.aggregateIndex,
+    dispositionChainHash: idlePage.checkpoint.dispositionChainHash,
+    view: idlePage.view,
+  });
+  expect(recovered).toMatchObject({
+    checkpoint: { aggregateIndex: aggregateIndex + 1 },
+    rows: [{ resourceId: 'msg_waiting', deleted: false }],
+  });
+  expect(JSON.parse(recovered.rows[0]!.resource!)).toMatchObject({
+    id: 'msg_waiting',
+    body: 'After expiry',
+  });
+  await followSocket(resumed, recovered, resolvedThrough);
 }, 30000);
 
 it('reads a Team snapshot without starting an Actor and withholds it after membership removal', async () => {
@@ -2010,13 +2051,8 @@ async function openRoomReader(
       outcomeIndex: resolvedThrough,
     }),
   );
-  await vi.waitUntil(
-    () => connection.frames.some(frame => frame.type === 'replay-complete'),
-    10000,
-  );
-  connection.socket.send(
-    JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
-  );
+  const page = await readSocketResources(connection, { afterIndex: null });
+  await followSocket(connection, page, resolvedThrough);
   return {
     socket: connection.socket,
     snapshot,
@@ -2029,14 +2065,25 @@ async function openRoomReader(
       sessionName,
       sessionId: 'sesn_' + nodeId,
     },
-    history: () =>
-      connection.frames.flatMap(frame =>
-        frame.type === 'historyCommand' ? [frame.command] : [],
-      ),
-    exposed: () =>
-      connection.frames.flatMap(frame =>
-        frame.type === 'commands' ? frame.commands : [],
-      ),
+    history: async () => {
+      const history = Effect.runSync(
+        getAggregateActorChain({
+          key: {
+            systemId,
+            aggregateName: owner.aggregateName,
+            aggregateId,
+            actorName: owner.actorName,
+            identity: claims.identity,
+          },
+        }),
+      );
+      const { result } = await history.readPage({ limit: 10 });
+      if (result._tag === 'Failure') expect.fail(result.failure.message);
+      expect(result.success.hasOlder).toBe(false);
+      return result.success.commands.toReversed();
+    },
+    patches: () =>
+      connection.frames.filter(frame => frame.type === 'livePatch'),
   };
 }
 
@@ -2063,7 +2110,7 @@ it.each([false, true])(
           aggregateIndex: 3,
           resources: [{ id: 'msg_1' }, { id: 'msg_3' }],
         });
-        await expect.poll(aliceV2.history).toEqual(aliceV1.history());
+        await expect.poll(aliceV2.history).toEqual(await aliceV1.history());
         if (interleaved) {
           bob = await openRoomReader(aggregateId, 1, 'node_bob', 'bob');
         }
@@ -2088,18 +2135,21 @@ it.each([false, true])(
           },
         }),
       );
+      for (const reader of [aliceV1, aliceV2, bob]) {
+        if (!reader) continue;
+        await expect
+          .poll(() => reader.patches().at(-1)?.through.aggregateIndex, {
+            timeout: 10000,
+          })
+          .toBe(aggregateIndex);
+      }
       await expect
-        .poll(() => aliceV1.exposed().at(-1)?.aggregateIndex, {
-          timeout: 10000,
-        })
-        .toBe(aggregateIndex);
-      await expect
-        .poll(() => writer.history().at(-1)?.aggregateIndex)
+        .poll(async () => (await writer.history()).at(-1)?.aggregateIndex)
         .toBe(aggregateIndex);
     }
     if (!aliceV2) expect.fail('Missing v2 reader');
-    await expect.poll(aliceV2.history).toEqual(aliceV1.history());
-    const originals = aliceV1.history();
+    await expect.poll(aliceV2.history).toEqual(await aliceV1.history());
+    const originals = await aliceV1.history();
     expect(
       originals.map(row => [
         row.actorCommandIndex,
@@ -2143,8 +2193,9 @@ it.each([false, true])(
         },
       },
     });
+    const bobHistory = (await bob?.history()) ?? [];
     if (bob) {
-      expect(bob.history()).toMatchObject([
+      expect(bobHistory).toMatchObject([
         {
           actorCommandIndex: 1,
           aggregateIndex: 4,
@@ -2153,7 +2204,7 @@ it.each([false, true])(
         },
       ]);
     }
-    const commands = [...originals, ...(bob?.history() ?? [])].sort(
+    const commands = [...originals, ...bobHistory].sort(
       (x, y) => x.aggregateIndex - y.aggregateIndex,
     );
     expect(new Set(commands.map(row => row.id)).size).toBe(steps.length);
@@ -2168,23 +2219,12 @@ it.each([false, true])(
     for (const reader of [aliceV1, aliceV2, bob]) {
       if (!reader) continue;
       const { session, snapshot, producer } = reader;
-      const { result } = await session.getCommandHistory({
-        args: [{ limit: 10 }],
-        traceContext: null,
-      });
-      expect(result).toEqual({
-        _tag: 'Success',
-        success: { commands: reader.history().reverse(), hasOlder: false },
-      });
-      await expect
-        .poll(() => reader.exposed().at(-1)?.aggregateIndex)
-        .toBe(steps.length);
-
       let hash = sha256('zerospin.aggregate.disposition.v1');
       const expected = [];
       for (const [index, { node, pushIndex }] of steps.entries()) {
-        const { id, aggregateIndex } = commands[index]!;
+        const { id, aggregateIndex, outcome } = commands[index]!;
         const failed = index === 1 || (reader !== aliceV2 && node === 'b');
+        const from = { aggregateIndex: index, dispositionChainHash: hash };
         hash = sha256(
           JSON.stringify([
             hash,
@@ -2199,24 +2239,38 @@ it.each([false, true])(
         if (aggregateIndex <= snapshot.aggregateIndex) continue;
         const own = producer.nodeId === 'node_' + node;
         expected.push({
-          id,
-          aggregateIndex,
-          dispositionChainHash: hash,
-          pushIndex: own ? pushIndex : undefined,
-          failure: failed && own ? 'empty-message' : null,
+          from,
+          through: { aggregateIndex, dispositionChainHash: hash },
           delta: {
             upserted: failed ? [] : [{ id: 'msg_' + aggregateIndex }],
             deleted: [],
           },
+          resolutions: own
+            ? [
+                {
+                  id,
+                  aggregateIndex,
+                  dispositionChainHash: hash,
+                  nodeId: producer.nodeId,
+                  pushIndex,
+                  outcome:
+                    outcome._tag === 'Success'
+                      ? {
+                          _tag: 'Success',
+                          success: outcome.success,
+                          finalizedAt: outcome.finalizedAt,
+                        }
+                      : {
+                          _tag: 'Failure',
+                          failure: outcome.failure,
+                          finalizedAt: outcome.finalizedAt,
+                        },
+                },
+              ]
+            : [],
         });
       }
-      expect(
-        reader.exposed().map(row => ({
-          ...row,
-          pushIndex: row.pushIndex,
-          failure: row.failure?.code ?? null,
-        })),
-      ).toMatchObject(expected);
+      expect(reader.patches()).toMatchObject(expected);
       expect(await readTeamSnapshot(session, producer.nodeId)).toMatchObject({
         aggregateIndex: steps.length,
         dispositionChainHash: hash,
@@ -2224,4 +2278,5 @@ it.each([false, true])(
       });
     }
   },
+  30_000,
 );

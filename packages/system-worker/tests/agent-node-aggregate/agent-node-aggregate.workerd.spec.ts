@@ -1,4 +1,5 @@
 import { AggregateAgentRepo } from '@zerospin/agent-worker/AgentRepos';
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData, ISystemSpec } from '@zerospin/core/system/types';
@@ -43,6 +44,7 @@ import {
   readAgentInputPages,
   readMaterializationHead,
 } from '../agentInputFixture.ts';
+import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { readPendingAgentOccurrences } from '../readPendingAgentOccurrences.ts';
 
 import {
@@ -1553,18 +1555,58 @@ describe('Agent delivery through 43', () => {
     expect((await systemRepo().initialize()).result).toMatchObject(initialized);
     const sibling = agentRepo(ownerKey.aggregateId, name);
     expect((await sibling.initialize()).result).toEqual(ready);
+    const actorKey = {
+      ...ownerKey,
+      aggregateVersion: 2,
+      actorName: 'viewer',
+      actorVersion: 1,
+      identity: { userId: 'one' },
+    };
     const actor = env.AGENT_TEST_AGGREGATE_ACTOR_V2.getByName(
-      Effect.runSync(
-        aggregateActorVersionRepoNameUtils.makeName({
-          ...ownerKey,
-          aggregateVersion: 2,
-          actorName: 'viewer',
-          actorVersion: 1,
-          identity: { userId: 'one' },
-        }),
-      ),
+      Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(actorKey)),
     );
-    expect((await actor.awaitStartup()).result).toMatchObject(success);
+    const aggregateSessionLock = makeAggregateSessionLock({
+      ...actorKey,
+      identity: viewerV1.authentication.identity,
+      sessionName: 'viewer',
+      claimsSchema: viewerV1.claimsSchema,
+      contracts: viewerV1.contracts,
+      models: viewerV1.exposedModels,
+      modelNames: [],
+    });
+    // This membership-free Viewer needs an open Session to follow the release.
+    const upgrade = await actor.fetch(
+      'https://internal/ws-aggregate-session-commands',
+      {
+        headers: {
+          Upgrade: 'websocket',
+          'x-zerospin-admission': JSON.stringify({
+            kind: 'aggregateActor',
+            aggregateName: actorKey.aggregateName,
+            aggregateId: actorKey.aggregateId,
+            aggregateVersion: actorKey.aggregateVersion,
+            nodeId: null,
+            claims: {
+              identity: actorKey.identity,
+              aggregateId: actorKey.aggregateId,
+              claims: {},
+              identityBindings: {},
+              projection: {},
+            },
+            aggregateSessionLock,
+          }),
+        },
+      },
+    );
+    assert(upgrade.status === 101 && upgrade.webSocket);
+    const socket = upgrade.webSocket;
+    using actorSession = {
+      socket,
+      [Symbol.dispose]: () => {
+        if (socket.readyState === WebSocket.OPEN) socket.close();
+      },
+    };
+    actorSession.socket.accept();
     await actor.onAlarm();
     await expect
       .poll(async () => (await actor.getInitializationStatus()).result)

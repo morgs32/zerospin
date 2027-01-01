@@ -119,7 +119,7 @@ no extra read. A refusal that changes a matching row updates the query.
 
 The returned `updatedAt` is a query update timestamp. Use the Actor's selected
 resources to follow domain state. For the command's original execution,
-read `outcome` in [private command history](/handbook/sessions-and-synchronization#read-private-command-history).
+read `outcome` in [local submissions](/handbook/sessions-and-synchronization#read-local-submissions).
 
 ## Query only the actor's selected data
 

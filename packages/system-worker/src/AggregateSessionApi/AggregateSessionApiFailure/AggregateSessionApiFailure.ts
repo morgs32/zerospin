@@ -42,15 +42,6 @@ export class AggregateSessionApiFailure<
     };
   }
 
-  async getCommandHistory(
-    _request: Parameters<AggregateSessionApi['getCommandHistory']>[0],
-  ) {
-    return {
-      result: sessionFailure(this.#error),
-      link: null,
-    };
-  }
-
   async getBrowserCommands(
     _request: Parameters<AggregateSessionApi['getBrowserCommands']>[0],
   ) {

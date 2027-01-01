@@ -1,6 +1,11 @@
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import { getAggregateActorChain } from '../../AggregateActorChain/getAggregateActorChain.js';
+import {
+  acceptAggregateSessionSocket,
+  SESSION_SOCKET_SYSTEM_ID_HEADER,
+} from '../../ownerOperations/acceptAggregateSessionSocket.js';
+import { ownerReleaseFetch } from '../../ownerOperations/ownerReleaseFetch.js';
 import { getServiceActorChain } from '../../ServiceActorChain/getServiceActorChain.js';
 import type { ISessionAdmission } from '../sessionWebSocketTickets/SessionAdmissionSchema.js';
 
@@ -12,14 +17,7 @@ function encodeAdmissionHeader(claims: Readonly<Record<string, unknown>>) {
   );
 }
 
-/*
- * SystemRepo has spent the ticket. The Actor Chain must receive
- * only the identity and selection authorized at issuance.
- *
- * 1. Strip the original query and untrusted Zerospin headers.
- * 2. Resolve the exact Actor Chain from the stored admission.
- * 3. Forward the upgrade outside the ticket transaction.
- */
+/** Forward a spent ticket's admission over the private release or Service Actor binding. */
 export const forwardSessionSocket = Effect.fn(
   'SystemRepo.forwardSessionSocket',
 )(function* (props: {
@@ -29,7 +27,7 @@ export const forwardSessionSocket = Effect.fn(
 }) {
   const { admission, systemId, request: inputRequest } = props;
 
-  // 1 — Neither the spent ticket nor caller-supplied identity should reach the Chain.
+  // Neither the spent ticket nor caller-supplied identity should reach its socket owner.
   const url = new URL(inputRequest.url);
   url.search = '';
   const request = new Request(url, inputRequest);
@@ -39,31 +37,39 @@ export const forwardSessionSocket = Effect.fn(
     }
   }
 
-  // 2 — The full verified identity selects one Chain across releases.
   request.headers.set('x-zerospin-admission', encodeAdmissionHeader(admission));
-  const identity = admission.claims.identity;
-  const chain =
-    admission.kind === 'serviceActor'
-      ? yield* getServiceActorChain({
-          key: {
-            systemId,
-            serviceName: admission.serviceName,
-            actorName: admission.serviceSessionLock.actorName,
-            identity,
-          },
-        })
-      : yield* getAggregateActorChain({
-          key: {
-            systemId,
-            aggregateName: admission.aggregateName,
-            aggregateId: admission.aggregateId,
-            actorName: admission.aggregateSessionLock.origin.actorName,
-            identity,
-          },
-        });
+  if (admission.kind === 'serviceActor') {
+    const chain = yield* getServiceActorChain({
+      key: {
+        systemId,
+        serviceName: admission.serviceName,
+        actorName: admission.serviceSessionLock.actorName,
+        identity: admission.claims.identity,
+      },
+    });
+    return yield* forwardUpgrade(() => chain.fetch(request));
+  }
 
-  // 3 — Even an upgrade failure requires a fresh ticket for the next attempt.
-  return yield* Effect.promise(() => chain.fetch(request)).pipe(
+  request.headers.set(SESSION_SOCKET_SYSTEM_ID_HEADER, systemId);
+  const releaseWorker = ownerReleaseFetch(env, admission, request.headers);
+  if (releaseWorker === undefined && env.AGGREGATE_ACTOR_VERSION_REPO) {
+    // Development co-locates the authored release and its Repo namespace.
+    return yield* forwardUpgrade(() =>
+      acceptAggregateSessionSocket(request, systemId),
+    );
+  }
+  if (!releaseWorker) {
+    return Response.json(
+      { message: 'Aggregate release is unavailable' },
+      { status: 503 },
+    );
+  }
+  return yield* forwardUpgrade(() => releaseWorker.fetch(request));
+});
+
+function forwardUpgrade(send: () => Promise<Response>) {
+  // Even an upgrade failure requires a fresh ticket for the next attempt.
+  return Effect.promise(send).pipe(
     Effect.catchCause(() =>
       Effect.succeed(
         Response.json(
@@ -73,4 +79,4 @@ export const forwardSessionSocket = Effect.fn(
       ),
     ),
   );
-});
+}

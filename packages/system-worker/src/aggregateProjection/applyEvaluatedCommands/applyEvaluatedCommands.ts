@@ -13,6 +13,7 @@ export const applyEvaluatedCommands = Effect.fn(
   'AggregateProjection.applyEvaluatedCommands',
 )(function* (props: {
   rows: readonly IEvaluatedAggregateCommand[];
+  publishLegacy?: boolean;
   db: IDb;
   key: IAggregateActorVersionKey;
 }) {
@@ -31,6 +32,9 @@ export const applyEvaluatedCommands = Effect.fn(
   });
   return yield* applyEvaluatedCommandsTx(db, {
     rows,
+    ...(props.publishLegacy === undefined
+      ? {}
+      : { publishLegacy: props.publishLegacy }),
     aggregateRelease,
     key,
   });

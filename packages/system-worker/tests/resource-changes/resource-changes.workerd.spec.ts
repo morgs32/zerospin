@@ -13,7 +13,7 @@ import {
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { aggregateChainNameUtils } from '../../src/AggregateChain/aggregateChainName.ts';
@@ -94,6 +94,38 @@ function view(aggregateId: string, userId = 'alice') {
   return { key, repo, admission, read, snapshot };
 }
 
+async function initializeFromRead({
+  repo,
+  admission,
+}: ReturnType<typeof view>) {
+  await expect
+    .poll(
+      async () => {
+        await runDurableObjectAlarm(repo);
+        return (await repo.readResourceChanges(admission, { afterIndex: null }))
+          .result;
+      },
+      { timeout: 4000 },
+    )
+    .toMatchObject({ _tag: 'Success' });
+}
+
+async function connect({ repo, admission }: ReturnType<typeof view>) {
+  const response = await repo.fetch(
+    'https://system/ws-aggregate-session-commands',
+    {
+      headers: {
+        Upgrade: 'websocket',
+        'x-zerospin-admission': JSON.stringify(admission),
+      },
+    },
+  );
+  const socket = response.webSocket;
+  if (!socket) expect.fail('Expected the AggregateActorVersionRepo socket');
+  socket.accept();
+  onTestFinished(() => socket.close());
+}
+
 function stage(pages: readonly IAggregateResourcePage[]) {
   const rows = new Map<string, unknown>();
   for (const page of pages) {
@@ -123,7 +155,8 @@ const evaluation = {
 } as const;
 const repository = { modelName: 'repository', modelVersion: 1 };
 beforeEach(async () => {
-  const { key, repo } = view(aggregateId);
+  const projection = view(aggregateId);
+  const { key } = projection;
   const catalog = env.SYSTEM_REPO.getByName('system');
   expect(
     (await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
@@ -144,20 +177,12 @@ beforeEach(async () => {
   });
   expect(result).toMatchObject({ success: { aggregateIndex: 1 } });
   expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
-  expect((await repo.awaitStartup()).result._tag).toBe('Success');
-  await expect
-    .poll(
-      async () => {
-        await runDurableObjectAlarm(repo);
-        return (await repo.getInitializationStatus()).result;
-      },
-      { timeout: 4000 },
-    )
-    .toMatchObject({ success: { status: 'ready' } });
+  await initializeFromRead(projection);
 });
 
 it('installs the latest 100 across ties, eviction and changes to staged rows', async () => {
-  const { key, repo, read, snapshot, admission } = view(aggregateId);
+  const projection = view(aggregateId);
+  const { key, repo, read, snapshot, admission } = projection;
   const first = await read({ afterIndex: null });
   expect(first.checkpoint).toBeNull();
   expect(first.rows).toHaveLength(64);
@@ -196,6 +221,22 @@ it('installs the latest 100 across ties, eviction and changes to staged rows', a
   const history = env.AGGREGATE_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateVersionChainNameUtils.makeName(key)),
   );
+  await runInDurableObject(history, ({ db, schema }) => {
+    expect(
+      db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
+    ).toEqual([]);
+  });
+  await connect(projection);
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        history,
+        ({ db, schema }) =>
+          db.select().from(schema.actorVersionRepoFanoutSubscribers).all()
+            .length,
+      ),
+    )
+    .toBe(1);
   const hash2 = advanceDispositionChainHash({
     aggregateIndex: 2,
     commandId: 'cmd_02',
@@ -636,16 +677,7 @@ it('refuses to widen a confirmed view or reuse another identity at the same chec
     view: page.success.view,
   };
   const bob = view(aggregateId, 'bob');
-  await bob.repo.awaitStartup();
-  await expect
-    .poll(
-      async () => {
-        await runDurableObjectAlarm(bob.repo);
-        return (await bob.repo.getInitializationStatus()).result;
-      },
-      { timeout: 4000 },
-    )
-    .toMatchObject({ success: { status: 'ready' } });
+  await initializeFromRead(bob);
   for (const [label, owner, subject] of [
     ['wider lock', repo, admission],
     [
@@ -663,7 +695,7 @@ it('refuses to widen a confirmed view or reuse another identity at the same chec
 });
 
 it('counts the actual terminal envelope and refuses an indivisible oversized selection row', async () => {
-  const { key, repo, admission, snapshot } = view(aggregateId);
+  const { key, repo, admission } = view(aggregateId);
   const narrow = {
     ...admission,
     aggregateSessionLock: {
@@ -697,7 +729,15 @@ it('counts the actual terminal envelope and refuses an indivisible oversized sel
   });
   expect(result).toMatchObject({ success: { aggregateIndex: 2 } });
   await chain.executeCommandsThrough(2);
-  await expect.poll(async () => (await snapshot()).aggregateIndex).toBe(2);
+  await expect
+    .poll(
+      async () =>
+        (await repo.readResourceChanges(narrow, { afterIndex: null })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: { checkpoint: { aggregateIndex: 2 } },
+    });
   await runInDurableObject(repo, async (instance, { storage }) => {
     // Repeating this key in a cursor would cost more than the entire page.
     const id = 'org_' + 'z'.repeat(524288);
@@ -770,13 +810,25 @@ it('withholds rows while the Actor is behind the access checkpoint', async () =>
 });
 
 it('advances an empty net batch without accepting an intermediate checkpoint', async () => {
-  const { key, repo, admission, read, snapshot } = view(aggregateId);
+  const projection = view(aggregateId);
+  const { key, repo, admission, read, snapshot } = projection;
   const first = await read({ afterIndex: null });
   const base = await read({ cursor: first.cursor! });
   const hash1 = base.checkpoint!.dispositionChainHash;
   const history = env.AGGREGATE_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateVersionChainNameUtils.makeName(key)),
   );
+  await connect(projection);
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        history,
+        ({ db, schema }) =>
+          db.select().from(schema.actorVersionRepoFanoutSubscribers).all()
+            .length,
+      ),
+    )
+    .toBe(1);
   const hash2 = advanceDispositionChainHash({
     aggregateIndex: 2,
     commandId: 'cmd_02',

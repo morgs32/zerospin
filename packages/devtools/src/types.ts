@@ -4,7 +4,6 @@ import type {
   IAggregateSessionSqliteDb,
   ISessionId,
 } from '@zerospin/core/aggregateSession/types';
-import type { ICommandHistorySession } from '@zerospin/core/commandHistory/types';
 import type {
   IServiceSession,
   IServiceSessionDefinition,
@@ -47,7 +46,10 @@ export type IDevtoolsStore = {
   };
 };
 
-export interface IDevtoolsAggregateSessionEntry extends ICommandHistorySession {
+export interface IDevtoolsAggregateSessionEntry extends Pick<
+  IAggregateSession,
+  'readSubmissions'
+> {
   readonly sessionId: ISessionId;
   readonly sessionDefinition: IAggregateSessionDefinition;
   readonly subscribe: (listener: () => void) => () => void;
@@ -56,7 +58,9 @@ export interface IDevtoolsAggregateSessionEntry extends ICommandHistorySession {
     'select' | '$client'
   > | null;
   readonly getClaims: () => Readonly<Record<string, unknown>> | null;
-  readonly getInitialized: () => object | null;
+  readonly getInitialized: () => ReturnType<
+    IAggregateSession['store']['getState']
+  >['initialized'];
   readonly getNodeState: () => ReturnType<
     IAggregateSession['store']['getState']
   >['nodeState'];
@@ -90,7 +94,10 @@ export interface IDevtoolsAggregateSessionEntry extends ICommandHistorySession {
  * Every callback closes over the original typed service session, so the
  * heterogeneous registry never widens its invariant Zustand StoreApi.
  */
-export interface IDevtoolsServiceSessionEntry extends ICommandHistorySession {
+export interface IDevtoolsServiceSessionEntry extends Pick<
+  IServiceSession,
+  'readSubmissions'
+> {
   readonly sessionId: ISessionId;
   readonly serviceName: string;
   readonly actorName: string;
@@ -102,7 +109,9 @@ export interface IDevtoolsServiceSessionEntry extends ICommandHistorySession {
     'query' | 'select' | '$client'
   > | null;
   readonly getClaims: () => Readonly<Record<string, unknown>> | null;
-  readonly getInitialized: () => object | null;
+  readonly getInitialized: () => ReturnType<
+    IServiceSession['store']['getState']
+  >['initialized'];
   readonly getNodeState: () => ReturnType<
     IServiceSession['store']['getState']
   >['nodeState'];

@@ -53,55 +53,30 @@ After execution commits, publication to the VersionChain and acknowledgement
 to the admitting Chain can happen in either order. Only the original execution's
 `outcome` settles the admitted command there.
 
-## Read private command history
+## Read local submissions
 
-A shared selection can show changes made by several people. To see what you
-submitted, open **Command History** for the Session in DevTools or call
-[`useCommandHistory`](/reference/react#usecommandhistory). **Commands** still
-shows the current Session journal.
+**Submissions** in DevTools reads the attached Node's durable journal.
+The journal starts when the Node retains a staged original. The
+`sessionId`, `sessionIndex` and `stagingOutcome` identify that original
+and its local prediction. Canonical admission binds the allocated `id`
+to the same row.
 
-A successful stage creates one row keyed by `sessionId` and `sessionIndex`.
-A failed stage creates none. The local `stagingOutcome` records the prediction.
-The admitting Chain assigns `id` on first admission. The row keeps its Session
-pair when the ID arrives and when another Session reads it. A direct command
-has an ID and no Session pair.
+| What the row shows   | What it proves                                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `outcome: null`      | The Node has no definitive admission refusal or execution result yet. A lost reply can leave the original here. |
+| `phase: 'admission'` | The Node retained a definitive admission refusal, including its public failure. It has no execution time.       |
+| `finalizedAt`        | The addressed release executed the original. Branch on `outcome._tag` to read `success` or `failure`.           |
 
-| What the row shows   | What it proves                                                                                                                                                |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `outcome: null`      | The reader has no definitive result yet. A retry or missing reply can leave the row here.                                                                     |
-| `phase: 'admission'` | The Node retained a terminal refusal locally. The producer blocks further staging. There is no Chain position or finalization time.                           |
-| `phase: 'execution'` | The addressed release executed the command. Read `finalizedAt` and check `_tag` for `success` or `failure`. A business decline can be a successful execution. |
+`session.readSubmissions({ limit: 50 })` reads newest first. Pass the last
+row's `pushIndex` as `beforePushIndex` to read an older page. Tabs attached
+to one Node read the same journal. Each other Node has its own journal.
+Use authored selections for shared application activity.
 
-Connected Sessions share [original executions](/handbook/command-lifecycle#publish-private-command-history)
-across releases and devices for one System, Aggregate instance or Service,
-Actor name and full verified identity. Each online read checks current access.
-Other devices see finalized executions only. A local Node can supply staging
-evidence while it retains the original. Offline readers can use local submissions
-and the most recently cached head page. Removing offline access retires that
-cache. Standalone Sessions read the local document for the attached identity.
-The Standalone executor commits the original outcome with the selected final.
-Open Standalone readers refresh when the local command journal changes.
-
-### Follow new executions
-
-Opening Command History reads a bounded page, newest first. The SharedWorker
-sends `subscribeHistory` on the existing Session socket after the newest
-`actorCommandIndex` on that page, or zero for an empty history. If the read
-fails, the reader retries the bounded page. An execution between the read and
-subscription arrives in the catch-up stream.
-
-Tabs sharing a Node share one subscription. If a second tab finishes an older
-read at 41 while the first is at 43, the SharedWorker asks for rows after 41.
-Each reader skips positions it already has. The SharedWorker commits each
-contiguous row to the current cache generation before notifying the tab.
-A gap, interrupted cache write or reconnect resumes from applied progress.
-Loading older rows uses the oldest visible position as an exclusive cursor.
-A private final can arrive before the Node resolves its push. The reader keeps
-the Session pair and local staging result through either arrival order.
-
-Closing the last reader sends `unsubscribeHistory`. Selected changes and
-the Node’s push results continue on the same socket. Reopening reads a fresh
-page. A healthy reader needs no polling or additional WebSocket.
+Connected Aggregate, connected Service and Standalone journals retain
+their submissions across offline reopen and repair of the confirmed
+view. Opening DevTools reads locally and observes local changes to the
+attached replica. The Node recovers its original results during ordinary
+synchronization whether or not DevTools is open.
 
 ## Follow a connected command across tabs
 

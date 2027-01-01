@@ -32,7 +32,10 @@ if (scenario.has('repair')) {
   };
 }
 
-installServiceRecoveryBackend(counterFinalization(scenario));
+installServiceRecoveryBackend(
+  counterFinalization(scenario),
+  scenario.has('submissions'),
+);
 
 makeSharedWorker({
   sqliteWasmUrl: serviceHostWasmUrl,
