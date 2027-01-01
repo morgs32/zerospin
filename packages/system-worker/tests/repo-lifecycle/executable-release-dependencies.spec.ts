@@ -140,7 +140,12 @@ it('rejects a new caller when retirement commits during recovery scheduling', as
     // User's own grant to user@1.findUsername drains with the release.
     expect(
       await Effect.runPromise(
-        retireRelease(db, storage, user, effect => effect),
+        retireRelease({
+          db,
+          storage,
+          release: user,
+          commitWithRecovery: effect => effect,
+        }),
       ),
     ).toEqual({
       status: 'retired',
@@ -189,7 +194,14 @@ it('reports a corrupt accepted snapshot before marking its release retired', asy
     .run();
   expect(
     await Effect.runPromise(
-      Effect.flip(retireRelease(db, storage, user, effect => effect)),
+      Effect.flip(
+        retireRelease({
+          db,
+          storage,
+          release: user,
+          commitWithRecovery: effect => effect,
+        }),
+      ),
     ),
   ).toMatchObject({ code: 'system-spec-invalid' });
   expect(isReleaseRetired(kv, user)).toBe(false);

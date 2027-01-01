@@ -431,12 +431,12 @@ export class SystemRepo extends SystemRepoBase {
     );
     this.recoveryRegistry.register(
       'enrollRegisteredSelections',
-      enrollRegisteredSelections(this.db, this.ctx.storage.kv),
+      enrollRegisteredSelections({ db: this.db, kv: this.ctx.storage.kv }),
       () => hasPendingSelectionEnrollment(this.ctx.storage.kv),
     );
     this.recoveryRegistry.register(
       'retireSelectionConsumers',
-      recoverReleaseRetirements(this.db, this.ctx.storage),
+      recoverReleaseRetirements({ db: this.db, storage: this.ctx.storage }),
       () => hasPendingReleaseRetirement(this.ctx.storage.kv),
     );
     this.recoveryRegistry.register(
@@ -924,12 +924,12 @@ export class SystemRepo extends SystemRepoBase {
       decodeOwnerRelease(input).pipe(
         Effect.tap(Effect.promise(this.activate)),
         Effect.flatMap(release =>
-          retireRelease(
-            this.db,
-            this.ctx.storage,
+          retireRelease({
+            db: this.db,
+            storage: this.ctx.storage,
             release,
-            this.recoveryRegistry.commitWithRecovery,
-          ),
+            commitWithRecovery: this.recoveryRegistry.commitWithRecovery,
+          }),
         ),
         makeWorkerRpcEnvelope,
       ),

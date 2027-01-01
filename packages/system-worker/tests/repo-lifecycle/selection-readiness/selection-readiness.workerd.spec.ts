@@ -680,11 +680,12 @@ it('resolves an omitted Organization subscription through the pinned Users issue
     });
     await withEnv(routing, async () => {
       const first = await Effect.runPromise(
-        subscribeServiceSelection(binding, { authorize: () => Effect.void }),
+        subscribeServiceSelection({ binding, authorize: () => Effect.void }),
       );
       expect(await Effect.runPromise(first.catchup)).toBe(0);
       const inherited = await Effect.runPromise(
-        subscribeServiceSelection(branchBinding, {
+        subscribeServiceSelection({
+          binding: branchBinding,
           authorize: () => Effect.void,
         }),
       );

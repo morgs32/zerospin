@@ -71,7 +71,7 @@ it('Team → Users: replays the same admitted update on both releases despite a 
 
   // Start both releases at the same empty selection before injecting the fault.
   const { catchup } = await Effect.runPromise(
-    subscribeAggregateSelection(binding, { authorize: () => Effect.void }),
+    subscribeAggregateSelection({ binding, authorize: () => Effect.void }),
   );
   expect(await Effect.runPromise(catchup)).toBe(0);
   await Effect.runPromise(verify(0, 1));
@@ -228,7 +228,7 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
   const evaluated = (serviceIndex: number) =>
     repo.readEvaluatedCommand({ serviceIndex });
   const { catchup } = await Effect.runPromise(
-    subscribeAggregateSelection(binding, { authorize: () => Effect.void }),
+    subscribeAggregateSelection({ binding, authorize: () => Effect.void }),
   );
   expect(await Effect.runPromise(catchup)).toBe(0);
   await verify(0);
@@ -256,7 +256,8 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
     ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
     if (suffix === 'first') {
       const first = await Effect.runPromise(
-        subscribeAggregateSelection(binding, {
+        subscribeAggregateSelection({
+          binding,
           authorize: () => Effect.void,
           initializationId,
         }),
@@ -281,7 +282,8 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
   await evictDurableObject(local);
   await holdMaterialization(local, index => held.has(index));
   const retry = await Effect.runPromise(
-    subscribeAggregateSelection(binding, {
+    subscribeAggregateSelection({
+      binding,
       authorize: () => Effect.void,
       initializationId,
     }),

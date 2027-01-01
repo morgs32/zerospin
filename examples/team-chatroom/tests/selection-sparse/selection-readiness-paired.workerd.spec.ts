@@ -41,7 +41,8 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
     getServiceChain({ key: { systemId, serviceName: 'search' } }),
   );
   const zero = await Effect.runPromise(
-    subscribeAggregateSelection(users, {
+    subscribeAggregateSelection({
+      binding: users,
       authorize: () => Effect.void,
       initializationId: 'zero',
     }),
@@ -122,7 +123,8 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
 
   const initializationId = 'paired-sparse';
   const captured = [users, search].map(binding =>
-    subscribeAggregateSelection(binding, {
+    subscribeAggregateSelection({
+      binding,
       authorize: () => Effect.void,
       initializationId,
     }),
@@ -171,13 +173,15 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
 
   await evictDurableObject(publisher);
   const usersRetry = await Effect.runPromise(
-    subscribeAggregateSelection(users, {
+    subscribeAggregateSelection({
+      binding: users,
       authorize: () => Effect.void,
       initializationId,
     }),
   );
   const searchRetry = await Effect.runPromise(
-    subscribeAggregateSelection(search, {
+    subscribeAggregateSelection({
+      binding: search,
       authorize: () => Effect.void,
       initializationId,
     }),
@@ -193,7 +197,7 @@ it('freezes independent obligations at 5 and 9 for two subscribers to one Team s
   );
   for (const binding of [users, search]) {
     const latest = await Effect.runPromise(
-      subscribeAggregateSelection(binding, { authorize: () => Effect.void }),
+      subscribeAggregateSelection({ binding, authorize: () => Effect.void }),
     );
     expect(await Effect.runPromise(latest.catchup)).toBe(12);
     await Effect.runPromise(verifyAggregateSelection({ binding, through: 12 }));

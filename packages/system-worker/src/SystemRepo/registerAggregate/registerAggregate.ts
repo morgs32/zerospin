@@ -220,7 +220,8 @@ export function hasPendingSelectionEnrollment(kv: SyncKvStorage) {
  * only failed requests for retry, even when another subscriber is unavailable. */
 export const enrollRegisteredSelections = Effect.fn(
   'SystemRepo.enrollRegisteredSelections',
-)(function* (db: IDb<typeof systemRepoDbConfig>, kv: SyncKvStorage) {
+)(function* (props: { db: IDb<typeof systemRepoDbConfig>; kv: SyncKvStorage }) {
+  const { db, kv } = props;
   const authorize = (binding: ISelectionBinding, subscriber: IOwnerRelease) =>
     authorizeSelectionEnrollment(db, { kv, binding, subscriber });
   const enrollments = [
@@ -228,13 +229,18 @@ export const enrollRegisteredSelections = Effect.fn(
       kv.list<ISelectionBinding>({ prefix: aggregatePrefix }),
       ([key, binding]) => {
         const { serviceName, serviceVersion } = binding;
-        return readEligibleSelectionBinding(db, kv, binding, {
-          serviceName,
-          serviceVersion,
+        return readEligibleSelectionBinding({
+          db,
+          kv,
+          binding,
+          subscriber: {
+            serviceName,
+            serviceVersion,
+          },
         }).pipe(
           Effect.flatMap(eligible =>
             eligible
-              ? subscribeAggregateSelection(eligible, { authorize })
+              ? subscribeAggregateSelection({ binding: eligible, authorize })
               : Effect.void,
           ),
           Effect.map(() => kv.delete(key)),
@@ -245,13 +251,18 @@ export const enrollRegisteredSelections = Effect.fn(
       kv.list<ISelectionBinding>({ prefix: servicePrefix }),
       ([key, binding]) => {
         const { aggregateName, aggregateVersion } = binding;
-        return readEligibleSelectionBinding(db, kv, binding, {
-          aggregateName,
-          aggregateVersion,
+        return readEligibleSelectionBinding({
+          db,
+          kv,
+          binding,
+          subscriber: {
+            aggregateName,
+            aggregateVersion,
+          },
         }).pipe(
           Effect.flatMap(eligible =>
             eligible
-              ? subscribeServiceSelection(eligible, { authorize })
+              ? subscribeServiceSelection({ binding: eligible, authorize })
               : Effect.void,
           ),
           Effect.map(() => kv.delete(key)),

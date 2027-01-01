@@ -103,44 +103,44 @@ const fenceSelectionConsumer = makeTx('SystemRepo.fenceSelectionConsumer')(
     if (incoming.length) return incoming;
     // Closing application use and freezing the stream decisions must commit
     // together so simultaneous sibling retirements cannot both keep a stream.
-    const stops = yield* readSelectionStops(tx, kv, release);
+    const stops = yield* readSelectionStops({ db: tx, kv, release });
     kv.put<IPendingReleaseRetirement>(key, { release, stops });
     return undefined;
   },
 );
 
 const drainSelectionStops = Effect.fn('SystemRepo.drainSelectionStops')(
-  function* (storage: IRetirementStorage, release: IOwnerRelease) {
+  function* (props: { storage: IRetirementStorage; release: IOwnerRelease }) {
+    const { storage, release } = props;
     const { kv } = storage;
     const pending = kv.get<IPendingReleaseRetirement>(
       pendingReleaseRetirementKey(release),
     );
     if (!pending?.stops.length) return;
-    yield* Effect.forEach(
-      pending.stops,
-      stop =>
-        Effect.gen(function* () {
-          const { binding } = stop;
-          const {
+    const openPublisher =
+      'aggregateName' in release
+        ? ({
+            systemId,
+            serviceName,
+            serviceVersion,
+          }: ISelectionStop['binding']) =>
+            getServiceVersionRepo({
+              key: { systemId, serviceName, serviceVersion },
+            })
+        : ({
             systemId,
             aggregateId,
             aggregateName,
             aggregateVersion,
-            serviceName,
-            serviceVersion,
-          } = binding;
-          if ('aggregateName' in release) {
-            const repo = yield* getServiceVersionRepo({
-              key: { systemId, serviceName, serviceVersion },
+          }: ISelectionStop['binding']) =>
+            getAggregateVersionRepo({
+              key: { systemId, aggregateId, aggregateName, aggregateVersion },
             });
-            if (!canDispatchSelectionStop(kv, release, stop)) return false;
-            return yield* Effect.promise(() => repo.stopSelection(stop)).pipe(
-              Effect.flatMap(readRpcEnvelope),
-            );
-          }
-          const repo = yield* getAggregateVersionRepo({
-            key: { systemId, aggregateId, aggregateName, aggregateVersion },
-          });
+    yield* Effect.forEach(
+      pending.stops,
+      stop =>
+        Effect.gen(function* () {
+          const repo = yield* openPublisher(stop.binding);
           if (!canDispatchSelectionStop(kv, release, stop)) return false;
           return yield* Effect.promise(() => repo.stopSelection(stop)).pipe(
             Effect.flatMap(readRpcEnvelope),
@@ -166,74 +166,89 @@ const drainSelectionStops = Effect.fn('SystemRepo.drainSelectionStops')(
 
 type IRetirementStorage = Pick<DurableObjectStorage, 'kv' | 'transactionSync'>;
 
-const finishRetirement = Effect.fn('SystemRepo.finishRetirement')(function* (
-  db: IDb<typeof systemRepoDbConfig>,
-  storage: IRetirementStorage,
-  release: IOwnerRelease,
-) {
-  const { kv } = storage;
-  const observations = new Map<string, IReleaseUseBlocker>();
-  let registrations = registeredReleaseUses(kv, release);
-  while (true) {
-    for (const blocker of yield* reconcileReleaseUse(storage, registrations)) {
-      observations.set(releaseUseKey(blocker), blocker);
-    }
+const finishRetirement = Effect.fn('SystemRepo.finishRetirement')(
+  function* (props: {
+    db: IDb<typeof systemRepoDbConfig>;
+    storage: IRetirementStorage;
+    release: IOwnerRelease;
+  }) {
+    const { db, storage, release } = props;
 
-    // The inspection crosses owner RPC boundaries. Recheck accepted and
-    // pending dependencies and registrations before finalizing.
-    const decision = yield* decideRetirementTx(db, kv, release, observations);
-    if (!('uninspected' in decision)) return decision;
-    registrations = decision.uninspected;
-  }
-});
+    const { kv } = storage;
+    const observations = new Map<string, IReleaseUseBlocker>();
+    let registrations = registeredReleaseUses(kv, release);
+    while (true) {
+      for (const blocker of yield* reconcileReleaseUse(
+        storage,
+        registrations,
+      )) {
+        observations.set(releaseUseKey(blocker), blocker);
+      }
+
+      // The inspection crosses owner RPC boundaries. Recheck accepted and
+      // pending dependencies and registrations before finalizing.
+      const decision = yield* decideRetirementTx(db, kv, release, observations);
+      if (!('uninspected' in decision)) return decision;
+      registrations = decision.uninspected;
+    }
+  },
+);
 
 /**
  * SystemRepo fences subscription consumers before the publisher can stop their
  * streams. Ordinary retirement still makes one decision after inspecting uses.
  */
-export const retireRelease = Effect.fn('SystemRepo.retireRelease')(function* (
-  db: IDb<typeof systemRepoDbConfig>,
-  storage: IRetirementStorage,
-  release: IOwnerRelease,
-  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'],
-) {
-  const { kv } = storage;
-  if (isReleaseRetired(kv, release)) {
-    return { status: 'retired', release } as const;
-  }
-  const spec = yield* getAcceptedSystemSpec({ db, selection: release });
-  if (!spec) return yield* makeZerospinError('owner-release-not-accepted');
-  const { declared } = getDeclaredOwnerRelease(spec, release);
-  if (Object.keys(declared.subscriptions ?? {}).length) {
-    if (kv.get(pendingReleaseRetirementKey(release)) === undefined) {
-      const blockers = yield* readExecutableReleaseDependencies(
-        db,
-        kv,
-        release,
-      );
-      if (blockers.length) {
-        return { status: 'blocked', release, blockers } as const;
-      }
-      const rechecked = yield* commitWithRecovery(
-        fenceSelectionConsumer(db, kv, release),
-      );
-      if (rechecked?.length) {
-        return { status: 'blocked', release, blockers: rechecked } as const;
-      }
+export const retireRelease = Effect.fn('SystemRepo.retireRelease')(
+  function* (props: {
+    db: IDb<typeof systemRepoDbConfig>;
+    storage: IRetirementStorage;
+    release: IOwnerRelease;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
+  }) {
+    const { db, storage, release, commitWithRecovery } = props;
+
+    const { kv } = storage;
+    if (isReleaseRetired(kv, release)) {
+      return { status: 'retired', release } as const;
     }
-    yield* drainSelectionStops(storage, release);
-  }
-  return yield* finishRetirement(db, storage, release);
-});
+    const spec = yield* getAcceptedSystemSpec({ db, selection: release });
+    if (!spec) return yield* makeZerospinError('owner-release-not-accepted');
+    const { declared } = getDeclaredOwnerRelease(spec, release);
+    if (Object.keys(declared.subscriptions ?? {}).length) {
+      if (kv.get(pendingReleaseRetirementKey(release)) === undefined) {
+        const blockers = yield* readExecutableReleaseDependencies(
+          db,
+          kv,
+          release,
+        );
+        if (blockers.length) {
+          return { status: 'blocked', release, blockers } as const;
+        }
+        const rechecked = yield* commitWithRecovery(
+          fenceSelectionConsumer(db, kv, release),
+        );
+        if (rechecked?.length) {
+          return { status: 'blocked', release, blockers: rechecked } as const;
+        }
+      }
+      yield* drainSelectionStops({ storage, release });
+    }
+    return yield* finishRetirement({ db, storage, release });
+  },
+);
 
 export const recoverReleaseRetirements = Effect.fn(
   'SystemRepo.recoverReleaseRetirements',
-)(function* (db: IDb<typeof systemRepoDbConfig>, storage: IRetirementStorage) {
+)(function* (props: {
+  db: IDb<typeof systemRepoDbConfig>;
+  storage: IRetirementStorage;
+}) {
+  const { db, storage } = props;
   yield* Effect.forEach(
     readPendingReleaseRetirements(storage.kv),
     ({ release }) =>
-      drainSelectionStops(storage, release).pipe(
-        Effect.andThen(finishRetirement(db, storage, release)),
+      drainSelectionStops({ storage, release }).pipe(
+        Effect.andThen(finishRetirement({ db, storage, release })),
       ),
     { concurrency: 8, discard: true },
   );

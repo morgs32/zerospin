@@ -41,7 +41,8 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
   );
   const local = Effect.runSync(ServiceVersionRepo.getRepo({ key: service }));
   const zero = await Effect.runPromise(
-    subscribeServiceSelection(binding, {
+    subscribeServiceSelection({
+      binding,
       authorize: () => Effect.void,
       initializationId: 'zero',
     }),
@@ -88,7 +89,8 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
     );
   // Discard the first successful reply. The publisher already holds both positions.
   await Effect.runPromise(
-    subscribeServiceSelection(binding, {
+    subscribeServiceSelection({
+      binding,
       authorize: () => Effect.void,
       initializationId,
     }),
@@ -124,7 +126,8 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
   }
   await evictDurableObject(local);
   const { catchup } = await Effect.runPromise(
-    subscribeServiceSelection(binding, {
+    subscribeServiceSelection({
+      binding,
       authorize: () => Effect.void,
       initializationId,
     }),
@@ -137,7 +140,7 @@ it('recovers a fixed sparse Users bound after publisher eviction and newer selec
   await Effect.runPromise(verifyServiceSelection({ binding, through: 5 }));
   expect(await Effect.runPromise(zero.catchup)).toBe(0);
   const latest = await Effect.runPromise(
-    subscribeServiceSelection(binding, { authorize: () => Effect.void }),
+    subscribeServiceSelection({ binding, authorize: () => Effect.void }),
   );
   expect(await Effect.runPromise(latest.catchup)).toBe(12);
   await Effect.runPromise(verifyServiceSelection({ binding, through: 12 }));

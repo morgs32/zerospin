@@ -79,8 +79,10 @@ function subscribe<SUBSCRIPTION extends ISubscription>(
 /** The Service consumes a single Aggregate instance’s selection. */
 export const subscribeAggregateSelection = Effect.fn(
   'SystemRepo.subscribeAggregateSelection',
-)(function* (binding: ISelectionBinding, options: ISelectionEnrollmentOptions) {
-  const { authorize, initializationId } = options;
+)(function* (
+  props: ISelectionEnrollmentOptions & { binding: ISelectionBinding },
+) {
+  const { binding, authorize, initializationId } = props;
   const {
     systemId,
     aggregateName,
@@ -104,8 +106,10 @@ export const subscribeAggregateSelection = Effect.fn(
 /** The source Service selects profiles for the verified Aggregate ID. */
 export const subscribeServiceSelection = Effect.fn(
   'SystemRepo.subscribeServiceSelection',
-)(function* (binding: ISelectionBinding, options: ISelectionEnrollmentOptions) {
-  const { authorize, initializationId } = options;
+)(function* (
+  props: ISelectionEnrollmentOptions & { binding: ISelectionBinding },
+) {
+  const { binding, authorize, initializationId } = props;
   const {
     systemId,
     aggregateName,
@@ -151,7 +155,8 @@ const initializeAggregateSelection = Effect.fn(
 }) {
   const { system, binding, initializationId, isServiceEligible, authorize } =
     props;
-  const { catchup } = yield* subscribeAggregateSelection(binding, {
+  const { catchup } = yield* subscribeAggregateSelection({
+    binding,
     initializationId,
     authorize,
   });
@@ -180,7 +185,8 @@ const initializeServiceSelection = Effect.fn(
   authorize: IAuthorizeSelectionEnrollment;
 }) {
   const { binding, aggregateVersion, initializationId, authorize } = props;
-  const { catchup } = yield* subscribeServiceSelection(binding, {
+  const { catchup } = yield* subscribeServiceSelection({
+    binding,
     initializationId,
     authorize,
   });
@@ -314,7 +320,8 @@ export function initializeInstanceSelections(props: {
             if (versions.find(isAggregateEligible) !== key.aggregateVersion) {
               return;
             }
-            const { catchup } = yield* subscribeServiceSelection(binding, {
+            const { catchup } = yield* subscribeServiceSelection({
+              binding,
               initializationId,
               authorize,
             });
