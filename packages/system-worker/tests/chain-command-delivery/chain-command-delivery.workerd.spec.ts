@@ -28,12 +28,15 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
 
+import {
+  accountViewerNode as binding,
+  readAdmission,
+} from '../../../../examples/shopping/tests/aggregateAdmission.ts';
 import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
 import { admitRecordedAggregateCommand } from '../../src/AggregateChain/admitRecordedAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
-import { compactAggregateHistory } from '../../src/AggregateChain/compactAggregateHistory.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { checkCommandSettlement } from '../../src/commandOperations/checkCommandSettlement.ts';
 import {
@@ -105,16 +108,6 @@ function aggregateIndex({ db, schema }: AggregateChain) {
   );
 }
 
-function readAdmission({ db, schema }: AggregateChain) {
-  return {
-    progress: db.select().from(schema.commandProgress).get(),
-    commands: db.select().from(schema.commands).all(),
-    nodes: db.select().from(schema.nodeProducers).all(),
-    agents: db.select().from(schema.agentNodeProducers).all(),
-    recorded: db.select().from(schema.recordedCommandCheckpoints).all(),
-  };
-}
-
 function readCommands(chain: ISourceChain) {
   return chain.db.select().from(chain.schema.commands).all();
 }
@@ -147,20 +140,6 @@ function captureAdmissionRefusals() {
   return refusals;
 }
 
-const binding = {
-  nodeId: 'node_reader',
-  aggregateVersion: 1,
-  sessionName: 'reader',
-  actorName: 'viewer',
-  actorVersion: 1,
-  claims: {
-    aggregateId: 'acc_reader',
-    identity: { userId: 'one' },
-    claims: {},
-    identityBindings: {},
-    projection: {},
-  },
-};
 const receive = {
   commandName: 'receiveCommand',
   contractVersion: 1,
@@ -3719,159 +3698,6 @@ it.each([
     expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
   },
 );
-
-it.each([
-  ['payload', { payload: '{"changed":true}' }, 'node-admission-conflict'],
-  ['contract name', { commandName: 'other' }, 'node-admission-conflict'],
-  ['contract version', { contractVersion: 2 }, 'node-admission-conflict'],
-  ['Session ID', { sessionId: 'sesn_changed' }, 'node-admission-conflict'],
-  ['Session index', { sessionIndex: 2 }, 'node-admission-conflict'],
-  ['gap', { pushIndex: 3 }, 'node-admission-index-mismatch'],
-  [
-    'Actor version',
-    { pushIndex: 2, actorVersion: 2 },
-    'node-admission-identity-mismatch',
-  ],
-  [
-    'claims',
-    {
-      pushIndex: 2,
-      claims: { ...binding.claims, identity: { userId: 'two' } },
-    },
-    'node-admission-identity-mismatch',
-  ],
-  [
-    'aggregate name',
-    { aggregateName: 'other' },
-    'aggregate-command-scope-mismatch',
-  ],
-  [
-    'aggregate ID',
-    { aggregateId: 'acc_other' },
-    'aggregate-command-scope-mismatch',
-  ],
-  [
-    'missing contract',
-    { pushIndex: 2, commandName: 'unknown' },
-    'command-admission-grant-invalid',
-  ],
-  [
-    'wrong grant',
-    { pushIndex: 2, contractVersion: 2 },
-    'command-admission-grant-invalid',
-  ],
-] as const)(
-  'rolls back the first push if the second has a conflicting %s',
-  async (_field, changed, code) => {
-    await runInDurableObject(
-      await openAccount(receive.aggregateId),
-      async instance => {
-        const before = readAdmission(instance);
-        const entries = [
-          { command: push, registered },
-          { command: { ...push, ...changed }, registered },
-        ];
-        const failed = await config.managedRuntime.runPromise(
-          admitFromAggregateNodeTx(instance.db, {
-            key: instance.key,
-            entries,
-          }).pipe(Effect.exit),
-        );
-        expect(Exit.findError(failed)).toMatchObject({ success: { code } });
-        expect(readAdmission(instance)).toEqual(before);
-      },
-    );
-  },
-);
-
-it.each([null, 'cmd_account_wrong'])(
-  'rejects a retained push with checkpoint id %s',
-  async lastCommandId => {
-    await runInDurableObject(
-      await openAccount(receive.aggregateId),
-      async instance => {
-        const { db, key, schema } = instance;
-        const entries = [{ command: push, registered }];
-        const admission = admitFromAggregateNodeTx(db, { key, entries });
-        await config.managedRuntime.runPromise(admission);
-        db.update(schema.nodeProducers).set({ lastCommandId }).run();
-        const before = readAdmission(instance);
-        await expect(
-          config.managedRuntime.runPromise(admission),
-        ).rejects.toMatchObject({ code: 'node-admission-checkpoint-invalid' });
-        expect(readAdmission(instance)).toEqual(before);
-      },
-    );
-  },
-);
-
-it('keeps independent producer checkpoints after compaction', async () => {
-  await runInDurableObject(
-    await openAccount(receive.aggregateId),
-    async (instance, { storage }) => {
-      const { db, key, schema } = instance;
-      expect(readAdmission(instance).progress).toMatchObject({
-        admittedThroughIndex: 0,
-        finalizedThroughIndex: 0,
-      });
-      const entries = [
-        push,
-        { ...push, sessionIndex: 2, pushIndex: 2 },
-        { ...push, nodeId: 'node_other', sessionId: 'sesn_other' as const },
-      ].map(command => ({ command, registered }));
-      const admission = admitFromAggregateNodeTx(db, { key, entries });
-      const [first, second, other] =
-        await config.managedRuntime.runPromise(admission);
-      expect([first, second, other]).toEqual(
-        Array(3).fill({
-          _tag: 'Admitted',
-          id: expect.stringMatching(/^cmd_account_/),
-        }),
-      );
-      expect(other).not.toEqual(first);
-      expect(other).not.toEqual(second);
-      expect(await config.managedRuntime.runPromise(admission)).toEqual([
-        { _tag: 'AlreadyAdmitted' },
-        second,
-        other,
-      ]);
-      const { nodes, progress } = readAdmission(instance);
-      expect(progress).toMatchObject({
-        admittedThroughIndex: 3,
-        finalizedThroughIndex: 0,
-      });
-      expect(nodes).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ nodeId: push.nodeId, lastPushIndex: 2 }),
-          expect.objectContaining({ nodeId: 'node_other', lastPushIndex: 1 }),
-        ]),
-      );
-      db.transaction(tx => {
-        tx.update(schema.commandProgress)
-          .set({ finalizedThroughIndex: 3 })
-          .run();
-        tx.insert(schema.replaySubscribers)
-          .values({
-            aggregateVersion: 1,
-            initializationThroughIndex: 0,
-            acknowledgedAggregateIndex: 3,
-          })
-          .onConflictDoNothing()
-          .run();
-        tx.update(schema.replaySubscribers)
-          .set({ pendingBranchFloor: null, acknowledgedAggregateIndex: 3 })
-          .run();
-        compactAggregateHistory(tx, [1]);
-      });
-      expect(readAdmission(instance)).toMatchObject({
-        nodes,
-        progress: { compactedThroughIndex: 3 },
-        commands: [],
-      });
-      await storage.deleteAlarm();
-    },
-  );
-});
 
 it('proves an ungranted Aggregate operation only for the addressed producer', async () => {
   const chain = await openAccount(receive.aggregateId);
