@@ -52,6 +52,11 @@ export const sendMessageV2 = makeContract({
   program: Effect.fn('sendMessage')(function* (props) {
     const { payload, aggregateId, db, failures, operations } = props;
     const { messageId, senderUserId, body, attachments } = payload;
+    const observe: ((messageId: string) => void) | undefined = Reflect.get(
+      globalThis,
+      'observeTeamBrowserMessageEvaluation',
+    );
+    observe?.(messageId);
     const sender = yield* db.findFirst(membershipV1, {
       where: { id: { eq: prefixId(membershipV1, senderUserId) } },
     });

@@ -2123,9 +2123,6 @@ it('withholds a retained Organization Session during a post-grant Users update',
   const resume = JSON.stringify({
     type: 'resume',
     nodeId: snapshot.args[0].nodeId,
-    outcomeIndex: 0,
-    aggregateIndex: checkpoint.success.aggregateIndex,
-    dispositionChainHash: checkpoint.success.dispositionChainHash,
   });
 
   const ticketRequest = {

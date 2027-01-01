@@ -11,6 +11,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
+import { maxNodePushPageRows } from '../AggregateVersionArchive/readNodePushPage.js';
 import { validateAggregateSessionLock } from '../AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.js';
 import { getLocalAggregateVersionArchive } from '../ownerOperations/releaseRepoNamespaces.js';
 import { requireAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
@@ -220,7 +221,7 @@ const readPublishedPushPage = Effect.fn(
   const end = afterPushIndex + page.commands.length;
   // A clipped page can stop early at H. A complete range must account for every published push.
   if (
-    page.commands.length > 64 ||
+    page.commands.length > maxNodePushPageRows ||
     end > range.lastPushIndex ||
     (page.hasMore && (end === afterPushIndex || end === range.lastPushIndex)) ||
     (!page.hasMore && entireRange && end !== range.lastPushIndex) ||

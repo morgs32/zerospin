@@ -20,8 +20,10 @@ export async function open(actor: 'member' | 'moderator') {
   const userId = 'local-team';
   const { revision } = await selectConnectedUser(userId);
   let assertion = 'bob-moderator';
-  const channel = member ? undefined : new BroadcastChannel('team-network');
-  if (channel) {
+  const channel = new BroadcastChannel(
+    member ? 'team-peer-network' : 'team-network',
+  );
+  if (!member) {
     channel.onmessage = ({ data }) => {
       if (data === 'reconnected') window.dispatchEvent(new Event('online'));
     };
@@ -72,15 +74,16 @@ export async function open(actor: 'member' | 'moderator') {
         );
         return { aggregateIndex, pushIndex, payload, failure };
       });
-    const scheduleMarker = db.query.membership
-      .findMany()
-      .sync()
-      .find(row => row.userId === 'user_schedule_marker');
+    const memberships = db.query.membership.findMany().sync();
+    const scheduleMarker = memberships.find(
+      row => row.userId === 'user_schedule_marker',
+    );
     return {
       ...nodeState,
       aggregateIndex,
       message,
       messages,
+      memberships: memberships.map(row => row.userId),
       commands,
       scheduleMarker,
     };
@@ -89,12 +92,13 @@ export async function open(actor: 'member' | 'moderator') {
   return {
     session,
     stageAggregateSessionCommand,
+    pause,
     async dispose() {
-      channel?.close();
+      channel.close();
       await session.dispose();
     },
     async network(synchronization: 'online' | 'offline') {
-      if (!channel) throw new Error('Only the moderator goes offline');
+      if (member) throw new Error('Only the moderator goes offline');
       if (synchronization === 'offline') await pause(true);
       channel.postMessage(synchronization);
       await waitForReplica(
@@ -102,8 +106,11 @@ export async function open(actor: 'member' | 'moderator') {
         () => state().nodeState?.synchronization === synchronization,
       );
     },
-    async dropNextLivePatch({ interruptRecovery = false } = {}) {
-      if (!channel) throw new Error('Only the moderator can drop a test frame');
+    async dropNextLivePatch({
+      interruptRecovery = false,
+      disconnect = false,
+    } = {}) {
+      if (member) throw new Error('Only the moderator can drop a test frame');
       const waitForMessage = (message: string) =>
         new Promise<void>(resolve => {
           const listener = (event: MessageEvent) => {
@@ -116,7 +123,11 @@ export async function open(actor: 'member' | 'moderator') {
       droppedPatch = waitForMessage('dropped-live-patch');
       const armed = waitForMessage('drop-next-patch-armed');
       channel.postMessage(
-        interruptRecovery ? 'interrupt-next-recovery' : 'drop-next-patch',
+        interruptRecovery
+          ? 'interrupt-next-recovery'
+          : disconnect
+            ? 'disconnect-after-drop'
+            : 'drop-next-patch',
       );
       await armed;
     },
@@ -131,7 +142,6 @@ export async function open(actor: 'member' | 'moderator') {
         () => state().initialized !== null && ready(read()),
       );
       const snapshot = read();
-      if (!channel) return snapshot;
       // Read the socket trace after SQLite reaches the requested position.
       const observed = new Promise<{ expired: number; pushes: unknown[] }>(
         resolve => {

@@ -8,7 +8,6 @@ import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
-import * as Effect from 'effect/Effect';
 
 import type { IAggregateActorVersionKey } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import {

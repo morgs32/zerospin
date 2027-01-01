@@ -257,9 +257,6 @@ it('activates one ordered Member feed before the first Session and resumes after
         JSON.stringify({
           type: 'resume',
           nodeId,
-          aggregateIndex,
-          dispositionChainHash,
-          outcomeIndex: resolvedThrough,
         }),
       );
       socket.send(
@@ -432,6 +429,8 @@ it('activates one ordered Member feed before the first Session and resumes after
         resolutions: [],
       }),
     );
+  restored.socket.close();
+  await vi.waitUntil(restored.closed, 8000);
   expect(
     await Effect.runPromise(
       alice.sendMessage({
@@ -672,10 +671,15 @@ it('activates one ordered Member feed before the first Session and resumes after
   // Exercise original execution with the captured payload after a newer
   // message. The separate digest fixture exercises alarm-driven admission.
   const digestPositions = new Map<string, number>();
+  const nodeProducers = await chain.getRepoTableRows({
+    tableName: 'nodeProducers',
+  });
+  expect(nodeProducers.result._tag).toBe('Success');
   for (const [offer, hook] of [
     [ownerOffer, 'owner'],
     [memberOffer, 'actor:member'],
   ] as const) {
+    const occurrence = { key: offer.key, sourceIndex: offer.sourceIndex };
     const admission = (
       await chain.admitScheduledAggregateCommand({
         aggregateName: teamV2.name,
@@ -683,14 +687,40 @@ it('activates one ordered Member feed before the first Session and resumes after
         aggregateId,
         origin: 'scheduled',
         hook,
-        schedule: { key: offer.key, sourceIndex: offer.sourceIndex },
+        schedule: occurrence,
         commandName: 'publishTeamDigest',
         contractVersion: 1,
         payload: offer.payload,
       })
     ).result;
     if (admission._tag !== 'Success') expect.fail(JSON.stringify(admission));
-    digestPositions.set(hook, admission.success.aggregateIndex);
+    const { id, aggregateIndex } = admission.success;
+    digestPositions.set(hook, aggregateIndex);
+    expect(
+      (await chain.readScheduledCommandAdmission(occurrence)).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: { id, ownerIndex: aggregateIndex },
+    });
+    const { result: stored } = await chain.getAggregateCommand({
+      aggregateIndex,
+    });
+    expect(stored).toMatchObject({
+      _tag: 'Success',
+      success: {
+        id,
+        aggregateName: teamV2.name,
+        aggregateId,
+        aggregateVersion: teamV2.version,
+        origin: 'scheduled',
+        schedule: occurrence,
+        payload: offer.payload,
+      },
+    });
+    assert(stored._tag === 'Success' && stored.success);
+    for (const field of ['actorName', 'sessionId', 'nodeId', 'pushIndex']) {
+      expect(stored.success).not.toHaveProperty(field);
+    }
   }
   await expect
     .poll(
@@ -706,6 +736,9 @@ it('activates one ordered Member feed before the first Session and resumes after
       { origin: 'scheduled', outcome: { _tag: 'Success' } },
       { origin: 'scheduled', outcome: { _tag: 'Success' } },
     ]);
+  expect(
+    (await chain.getRepoTableRows({ tableName: 'nodeProducers' })).result,
+  ).toEqual(nodeProducers.result);
   const aliceSession = await openSession(
     teamV2.version,
     member.version,

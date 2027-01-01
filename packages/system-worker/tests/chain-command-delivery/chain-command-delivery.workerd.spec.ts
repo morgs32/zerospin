@@ -54,7 +54,6 @@ import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVe
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
-import { accountV1 } from './accountV1.ts';
 import { confirmationV1 } from './confirmationV1.ts';
 import config, { system } from './system.ts';
 

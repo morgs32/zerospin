@@ -251,6 +251,7 @@ describe('Actor Chain Session delivery', () => {
                 id: fifth.id,
                 dispositionChainHash: fifth.dispositionChainHash,
                 delta: { upserted: [], deleted: [visible] },
+                failure: null,
               },
             ],
           },

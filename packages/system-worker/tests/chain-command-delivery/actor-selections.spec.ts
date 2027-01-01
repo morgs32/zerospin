@@ -793,6 +793,7 @@ describe('Actor selections during command execution', () => {
           resourceId: 'rep_one',
           lastIndex: 2,
           deleted: true,
+          pendingResource: null,
         });
       }).pipe(Effect.provide(runtime)),
   );

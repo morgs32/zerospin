@@ -25,15 +25,13 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
-import { isEqual, mapValues } from 'es-toolkit';
+import { isEqual } from 'es-toolkit';
 
-import type { IAggregateActorVersionKey } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
 import {
   registerSessionNode,
   requireSessionAccess,
 } from '../AggregateChain/requireSessionAccess.js';
-import { admitPush } from '../AggregateSessionApi/admitPush.js';
 import { resolveAggregatePushes } from '../AggregateVersionChain/resolveAggregatePushes.js';
 import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
@@ -49,6 +47,8 @@ import {
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
+import { admitPush } from './admitPush.js';
+import type { IAggregateActorVersionKey } from './aggregateActorVersionRepoName.js';
 import {
   aggregateResourceView,
   resolveResourceAdmission,
@@ -510,18 +510,8 @@ export function aggregateRepoSocket(props: {
             const result = yield* encodeRpcOutcome(
               admitPush({
                 key,
-                state: {
-                  claims,
-                  nodeId,
-                  sessionName: aggregateSessionLock.sessionName,
-                  issuedNodeId: admission.nodeId,
-                },
-                lock: {
-                  contractVersions: mapValues(
-                    aggregateSessionLock.contracts,
-                    contract => contract.version,
-                  ),
-                },
+                admission,
+                nodeId,
                 command: message.command,
               }),
             );

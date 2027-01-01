@@ -22,17 +22,11 @@ const positiveIndex = Schema.Number.check(
   Schema.isInt(),
   Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 );
-const dispositionChainHash = Schema.String.check(
-  Schema.isPattern(/^[a-f0-9]{64}$/u),
-);
 
 const AggregateNodeSocketInput = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('resume'),
     nodeId: Schema.NonEmptyString,
-    outcomeIndex: nonNegativeIndex,
-    aggregateIndex: nonNegativeIndex,
-    dispositionChainHash,
   }),
   Schema.Struct({
     type: Schema.Literal('pushAggregateCommand'),

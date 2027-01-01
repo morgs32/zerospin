@@ -53,7 +53,6 @@ import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/A
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
-import { genesisDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import * as aggregateRepos from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
@@ -444,9 +443,6 @@ describeSystem?.('Organization access to Mailbox', () => {
         JSON.stringify({
           type: 'resume',
           nodeId,
-          aggregateIndex: 0,
-          dispositionChainHash: genesisDispositionChainHash(),
-          outcomeIndex: 0,
         }),
       );
       socket.send(
@@ -668,9 +664,6 @@ describeSystem?.('Organization access to Mailbox', () => {
     const resume = JSON.stringify({
       type: 'resume',
       nodeId: firstNode,
-      outcomeIndex: 0,
-      aggregateIndex: 1,
-      dispositionChainHash: baseline.success.dispositionChainHash,
     });
     const pageRequest = JSON.stringify({
       type: 'readResourceChanges',
@@ -2330,23 +2323,14 @@ describeHolder?.('Account holder access', () => {
   });
 
   type IIdentity = Awaited<ReturnType<AggregateApi['authenticate']>>;
-  async function readHolderCheckpoint(
+  async function bindHolder(
     session: Awaited<ReturnType<IIdentity['openSession']>>,
   ) {
     const nodeId = 'node_holder';
     await expect
       .poll(async () => (await session.getSnapshot(snapshot(nodeId))).result)
       .toMatchObject({ success: { aggregateIndex: 1 } });
-    const { result } = await session.getSnapshot(snapshot(nodeId));
-    if (result._tag === 'Failure') throw result.failure;
-    const { aggregateIndex, dispositionChainHash } = result.success;
-    return {
-      type: 'resume',
-      nodeId,
-      outcomeIndex: 0,
-      aggregateIndex,
-      dispositionChainHash,
-    };
+    return { type: 'resume', nodeId };
   }
   aggregateTest('retries open and resume after replay fails', async () => {
     const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
@@ -2357,9 +2341,7 @@ describeHolder?.('Account holder access', () => {
       'Success',
     );
     const first = await identity.openSession(request);
-    const checkpoint = await readHolderCheckpoint(first);
-    expect(checkpoint.aggregateIndex).toBe(1);
-    const resume = JSON.stringify(checkpoint);
+    const resume = JSON.stringify(await bindHolder(first));
     async function connect() {
       const { result } = await first.createWebSocketTicket(ticketRequest);
       if (result._tag === 'Failure') throw result.failure;
@@ -2426,7 +2408,7 @@ describeHolder?.('Account holder access', () => {
       );
       const identity = await api().authenticate(credentials);
       const session = await identity.openSession(request);
-      const resume = await readHolderCheckpoint(session);
+      const resume = await bindHolder(session);
       const admission = (await session.createWebSocketTicket(ticketRequest))
         .result;
       if (admission._tag === 'Failure') throw admission.failure;
@@ -2504,7 +2486,7 @@ describeHolder?.('Account holder access', () => {
       );
       const identity = await api().authenticate(credentials);
       const session = await identity.openSession(request);
-      const resume = await readHolderCheckpoint(session);
+      const resume = await bindHolder(session);
       const issued = (await session.createWebSocketTicket(ticketRequest))
         .result;
       if (issued._tag === 'Failure') throw issued.failure;
@@ -3317,9 +3299,6 @@ systemTest(
       JSON.stringify({
         type: 'resume',
         nodeId,
-        aggregateIndex: 0,
-        outcomeIndex: 0,
-        dispositionChainHash: genesisDispositionChainHash(),
       }),
     );
     await expect
@@ -3373,9 +3352,6 @@ systemTest.each([
       JSON.stringify({
         type: 'resume',
         nodeId,
-        aggregateIndex: 0,
-        dispositionChainHash: genesisDispositionChainHash(),
-        outcomeIndex: 0,
       }),
     );
     socket.send(

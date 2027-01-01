@@ -13,7 +13,6 @@ import {
   runInDurableObject,
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, onTestFinished, vi } from 'vitest';
@@ -35,6 +34,7 @@ import { AggregateVersionChain } from '../../src/AggregateVersionChain/Aggregate
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { resolveAggregatePushes } from '../../src/AggregateVersionChain/resolveAggregatePushes.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
+import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { system } from './system.ts';
@@ -211,9 +211,7 @@ testAggregateChain(
   'blocks retirement through a cached Aggregate session snapshot and retains its published history after retirement',
   async () => {
     const catalog = await registerAccount();
-    const view = viewer('acc_retireSnapshot');
-    const { key } = view;
-    const history = versionChain(key.aggregateId);
+    const { key } = viewerIdentity('acc_retireSnapshot');
     const repoName = Effect.runSync(
       aggregateActorVersionRepoNameUtils.makeName(key),
     );
@@ -230,7 +228,6 @@ testAggregateChain(
       sessionName: 'viewer',
       aggregateSessionLock,
     });
-    await initializeActorProjection(view);
     const source = aggregateChain(key.aggregateId);
     const admitted = await source.admitFromServiceChain({
       source: { systemId: key.systemId, serviceName: 'dispatcher' },
@@ -246,6 +243,25 @@ testAggregateChain(
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
+    await expect
+      .poll(
+        async () =>
+          (
+            await session.getSnapshot({
+              args: [{ nodeId: 'node_existing' }],
+              traceContext: null,
+            })
+          ).result,
+      )
+      .toMatchObject({ _tag: 'Success', success: { aggregateIndex: 1 } });
+    const history = await Effect.runPromise(getAggregateVersionChain({ key }));
+    const commandId = admitted.result.success.id;
+    await expect
+      .poll(
+        async () =>
+          (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
+      )
+      .toMatchObject({ _tag: 'Success', success: { id: commandId } });
     const resume = Promise.withResolvers<void>();
     const registerNode = AggregateChain.prototype.registerNode;
     const registration = vi
@@ -328,7 +344,7 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
         return frames.at(-1)?.type;
       })
       .toBe('ready');
-    socket.send(JSON.stringify({ ...startReplay, nodeId: 'node_reset' }));
+    socket.send(JSON.stringify({ type: 'resume', nodeId: 'node_reset' }));
     await expect
       .poll(() => frames.at(-1))
       .toEqual({
@@ -988,7 +1004,7 @@ it('retains the Aggregate Actor Repo socket and Node binding across hibernation'
     frame: { type: 'ready' },
   });
   connection.socket.send(
-    JSON.stringify({ ...startReplay, nodeId: phone.nodeId }),
+    JSON.stringify({ type: 'resume', nodeId: phone.nodeId }),
   );
   await pollSocket(() =>
     runInDurableObject(repo, (_, ctx) =>
@@ -1065,7 +1081,7 @@ it('shares one ordered socket feed and withdraws it after the last Node closes',
       await runDurableObjectAlarm(view.repo);
       return connection.frames.at(-1)?.type;
     }).toBe('ready');
-    connection.socket.send(JSON.stringify({ ...startReplay, nodeId }));
+    connection.socket.send(JSON.stringify({ type: 'resume', nodeId }));
     connection.socket.send(
       JSON.stringify({
         type: 'readResourceChanges',
@@ -1187,7 +1203,7 @@ it('rejects both retained and fresh Actor Repo sockets after release retirement'
     return connection.frames.at(-1)?.type;
   }).toBe('ready');
   connection.socket.send(
-    JSON.stringify({ ...startReplay, nodeId: phone.nodeId }),
+    JSON.stringify({ type: 'resume', nodeId: phone.nodeId }),
   );
   await pollSocket(() =>
     runInDurableObject(repo, (_, ctx) =>
@@ -1275,7 +1291,7 @@ it('recovers a missed live patch from a restarted Repo and rechecks the tail bef
     await runDurableObjectAlarm(repo);
     return frames.at(-1)?.type;
   }).toBe('ready');
-  socket.send(JSON.stringify({ ...startReplay, nodeId: phone.nodeId }));
+  socket.send(JSON.stringify({ type: 'resume', nodeId: phone.nodeId }));
   socket.send(
     JSON.stringify({
       type: 'readResourceChanges',
@@ -2424,10 +2440,6 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   ]);
 });
 
-const genesis = {
-  caughtUpThrough: 0,
-  dispositionChainHash: genesisDispositionChainHash(),
-};
 const denied = {
   _tag: 'ZerospinError',
   code: 'denied',
@@ -2435,12 +2447,6 @@ const denied = {
   status: null,
   extra: null,
 } as const;
-const startReplay = {
-  type: 'resume',
-  aggregateIndex: 0,
-  outcomeIndex: 0,
-  dispositionChainHash: genesis.dispositionChainHash,
-};
 it.each(otherOwners)(
   'refuses the Actor projection subscriber for source %j',
   async changed => {

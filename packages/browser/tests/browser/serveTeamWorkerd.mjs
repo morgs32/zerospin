@@ -28,6 +28,14 @@ export async function serveTeamWorkerd() {
     await control('initialize');
     return {
       url,
+      async addMembers(after, through) {
+        for (let cursor = after; cursor < through; cursor += 20) {
+          await control('add-members', {
+            after: cursor,
+            through: Math.min(cursor + 20, through),
+          });
+        }
+      },
       expire: () => control('expire'),
       history: () => control('history'),
       schedule: () => control('schedule'),

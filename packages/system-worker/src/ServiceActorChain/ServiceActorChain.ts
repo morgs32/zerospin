@@ -31,7 +31,6 @@ import {
 
 import {
   serviceActorChainName,
-  type IServiceActorKey,
 } from './serviceActorChainName.js';
 import { serviceActorSocket } from './serviceActorSocket.js';
 import { ServiceActorStorage } from './ServiceActorStorage.js';

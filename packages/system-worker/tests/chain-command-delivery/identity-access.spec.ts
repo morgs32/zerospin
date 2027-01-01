@@ -7,7 +7,6 @@ import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/make
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import {
   sameSessionIdentity,
-  sessionIdentity,
 } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';

@@ -2,7 +2,17 @@
   "name": "@zerospin/browser",
   "targets": {
     "test:browser": {
-      "dependsOn": ["lib"]
+      "dependsOn": [
+        "lib",
+        {
+          "target": "lib",
+          "projects": [
+            "@zerospin/sdk",
+            "@zerospin/media-library",
+            "@zerospin/react"
+          ]
+        }
+      ]
     },
     "test:standalone-sync": {
       "dependsOn": ["lib"]

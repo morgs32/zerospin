@@ -465,9 +465,6 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
     JSON.stringify({
       type: 'resume',
       nodeId: binding.nodeId,
-      aggregateIndex: snapshot.aggregateIndex,
-      dispositionChainHash: snapshot.dispositionChainHash,
-      outcomeIndex: 0,
     }),
   );
   connection.socket.send(
@@ -726,8 +723,7 @@ it('binds Session and direct Team senders and copies only from the verified owne
     });
     readers.push({ session, nodeId });
     const snapshot = await readTeamSnapshot(session, nodeId);
-    const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
-      snapshot;
+    const { aggregateIndex, resolvedThrough, claims } = snapshot;
     expect(claims).not.toHaveProperty('claims');
     expect(claims).not.toHaveProperty('access');
     expect(claims.identity).toEqual(identity);
@@ -750,9 +746,6 @@ it('binds Session and direct Team senders and copies only from the verified owne
         JSON.stringify({
           type: 'resume',
           nodeId,
-          aggregateIndex,
-          dispositionChainHash,
-          outcomeIndex: resolvedThrough,
         }),
       );
       const writerPage = await readSocketResources(connection, {
@@ -869,9 +862,6 @@ it('binds Session and direct Team senders and copies only from the verified owne
         JSON.stringify({
           type: 'resume',
           nodeId: readerNode,
-          aggregateIndex: readerSnapshot.aggregateIndex,
-          dispositionChainHash: readerSnapshot.dispositionChainHash,
-          outcomeIndex: readerSnapshot.resolvedThrough,
         }),
       );
       const readerPage = await readSocketResources(reader, {
@@ -1207,8 +1197,7 @@ it('renews moderator access without provisioning again or moving the expired pus
     nodeId,
   );
   expect(snapshot.claims).toEqual(initial.success.claims);
-  const { claims, aggregateIndex, dispositionChainHash, resolvedThrough } =
-    snapshot;
+  const { claims, aggregateIndex, resolvedThrough } = snapshot;
   expect(claims.identity).toEqual({
     userId: 'user_bob',
     organizationId: 'org_acme',
@@ -1223,9 +1212,6 @@ it('renews moderator access without provisioning again or moving the expired pus
   const resume = JSON.stringify({
     type: 'resume',
     nodeId,
-    aggregateIndex,
-    dispositionChainHash,
-    outcomeIndex: resolvedThrough,
   });
   using first = await openTeamSocket(initial.success.ticket);
   first.socket.send(resume);
@@ -1460,14 +1446,13 @@ it('withholds live messages from an expired idle reader until it renews and resu
   if (!openProof || typeof expiresAt !== 'number') {
     expect.fail('Expected a timed open');
   }
-  const { aggregateIndex, dispositionChainHash, resolvedThrough } =
-    await readTeamSnapshot(session, nodeId);
+  const { aggregateIndex, resolvedThrough } = await readTeamSnapshot(
+    session,
+    nodeId,
+  );
   const resume = JSON.stringify({
     type: 'resume',
     nodeId,
-    aggregateIndex,
-    dispositionChainHash,
-    outcomeIndex: resolvedThrough,
   });
 
   // 1 — Wait for follow so any later frame is live delivery.
@@ -1836,15 +1821,11 @@ async function openRoomReader(
   if (result._tag === 'Failure') expect.fail(result.failure.message);
   const connection = await openTeamSocket(result.success.ticket);
   onTestFinished(() => connection.socket.close());
-  const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
-    snapshot;
+  const { resolvedThrough, claims } = snapshot;
   connection.socket.send(
     JSON.stringify({
       type: 'resume',
       nodeId,
-      aggregateIndex,
-      dispositionChainHash,
-      outcomeIndex: resolvedThrough,
     }),
   );
   const page = await readSocketResources(connection, { afterIndex: null });

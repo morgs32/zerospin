@@ -303,13 +303,16 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     );
   }
 
+  #materializedHead() {
+    return this.db.select().from(this.schema.materializationHead).get();
+  }
+
   #materializedCheckpoint() {
-    const head = this.db.select().from(this.schema.materializationHead).get();
+    const head = this.#materializedHead();
     if (!head) return null;
     return {
       aggregateIndex: head.aggregateIndex,
       dispositionChainHash: head.dispositionChainHash,
-      selectionDenied: head.selectionDenied,
     };
   }
 
@@ -500,13 +503,22 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
               key: this.key,
               requested,
               readOwnerHead: () => {
-                const checkpoint = this.#materializedCheckpoint();
-                if (!checkpoint) {
+                const head = this.#materializedHead();
+                if (!head) {
                   throw new Error(
                     'Ready Actor projection is missing its checkpoint',
                   );
                 }
-                return checkpoint;
+                const {
+                  aggregateIndex,
+                  dispositionChainHash,
+                  selectionDenied,
+                } = head;
+                return {
+                  aggregateIndex,
+                  dispositionChainHash,
+                  selectionDenied,
+                };
               },
             }),
           ),

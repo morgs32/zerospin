@@ -2070,7 +2070,7 @@ function readPreflightState(storage: DurableObjectStorage) {
 }
 
 const previousSystemWorkerStorageLayout =
-  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v1';
+  'aggregate-recovery-v2-flat-outcome-v1-selection-v1-continuation-v1-origin-v1-private-subscription-v2-resolution-v2-outcome-columns-v1-scheduled-command-v2';
 
 it.each([
   [

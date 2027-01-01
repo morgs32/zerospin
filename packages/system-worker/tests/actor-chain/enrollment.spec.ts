@@ -48,7 +48,7 @@ async function success<A>(value: A) {
 }
 
 it.effect(
-  'resumes installation and a lost subscription reply at the final page checkpoint',
+  'resumes installation and retries lost enrollment and readiness replies at the final checkpoint',
   () =>
     Effect.gen(function* () {
       const db = yield* makeProvisionedInMemorySqljsDb({ dbConfig });
@@ -64,6 +64,15 @@ it.effect(
       );
       const insertSubscriber = vi.fn();
       let loseEnrollment = true;
+      let loseReady = true;
+      const initializeCheckpoint = vi.fn(() => success(undefined));
+      const notifyReady = vi.fn(async () => {
+        if (loseReady) {
+          loseReady = false;
+          throw new Error('ready reply lost');
+        }
+        return success(undefined);
+      });
       function activate() {
         let recover!: Effect.Effect<void, unknown>;
         const enrollment = makeActorEnrollment({
@@ -82,26 +91,33 @@ it.effect(
           },
           storage: { sync: async () => {} },
           ownerRepo: Effect.succeed({ readPage }),
-          versionChain: Effect.succeed({
-            async enrollActorFromImportedCheckpoint(enrollment) {
-              expect(enrollment.checkpoint).toEqual(checkpoint);
-              const reply = await Effect.runPromise(
-                makeRpcEnvelope(
-                  enrollActorFromImportedCheckpoint({
-                    enrollment,
-                    resolveActor: () => Effect.succeed(viewerV1),
-                    insertSubscriber,
-                    commitWithRecovery: effect => effect,
-                  }),
-                ),
-              );
-              if (loseEnrollment) {
-                loseEnrollment = false;
-                throw new Error('enrollment reply lost');
-              }
-              return reply;
-            },
-          }),
+          serviceDelivery: {
+            actorChain: Effect.succeed({
+              initializeCheckpoint,
+              notifyReady,
+              notifyInitializationFailed: () => success(undefined),
+            }),
+            versionChain: Effect.succeed({
+              async enrollActorFromImportedCheckpoint(enrollment) {
+                expect(enrollment.checkpoint).toEqual(checkpoint);
+                const reply = await Effect.runPromise(
+                  makeRpcEnvelope(
+                    enrollActorFromImportedCheckpoint({
+                      enrollment,
+                      resolveActor: () => Effect.succeed(viewerV1),
+                      insertSubscriber,
+                      commitWithRecovery: effect => effect,
+                    }),
+                  ),
+                );
+                if (loseEnrollment) {
+                  loseEnrollment = false;
+                  throw new Error('enrollment reply lost');
+                }
+                return reply;
+              },
+            }),
+          },
         });
         return { ...enrollment, recover };
       }
@@ -137,8 +153,21 @@ it.effect(
       expect(insertSubscriber.mock.calls).toEqual([subscriber]);
       const resumed = activate();
       expect(resumed.status()).toEqual({ status: 'initializing' });
-      yield* resumed.recover;
+      expect(
+        Exit.findDefect(yield* Effect.exit(resumed.recover)),
+      ).toMatchObject({
+        success: { message: 'ready reply lost' },
+      });
       yield* resumed.requireReady();
+      yield* activate().recover;
+      expect(initializeCheckpoint.mock.calls).toEqual([
+        [{ sourceKey, checkpoint }],
+        [{ sourceKey, checkpoint }],
+      ]);
+      expect(notifyReady.mock.calls).toEqual([
+        [{ sourceKey }],
+        [{ sourceKey }],
+      ]);
       expect(readPage.mock.calls).toEqual([[null], [cursor], [cursor]]);
       expect(insertSubscriber.mock.calls).toEqual([subscriber, subscriber]);
     }),

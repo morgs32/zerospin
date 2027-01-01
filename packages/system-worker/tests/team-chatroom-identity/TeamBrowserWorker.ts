@@ -39,6 +39,36 @@ export class TeamBrowserWorker extends SystemWorker {
       }
       return Response.json(true);
     }
+    if (pathname === '/fixture/add-members') {
+      const { after, through } = await request.json<{
+        after: number;
+        through: number;
+      }>();
+      if (
+        !Number.isInteger(after) ||
+        !Number.isInteger(through) ||
+        after < 0 ||
+        through > 500 ||
+        through <= after ||
+        through - after > 20
+      ) {
+        return new Response(null, { status: 400 });
+      }
+      const api = getNativeSystemApi(getInstanceSystemId());
+      for (let index = after + 1; index <= through; index++) {
+        const outcome = await Effect.runPromise(
+          api.executeSystemAggregateCommand(teamV2, {
+            aggregateId,
+            contractName: 'addTeamMember',
+            payload: { userId: 'user_recovery_' + index },
+          }),
+        );
+        if (outcome._tag === 'Failure') {
+          throw new Error('Team recovery membership failed at ' + index);
+        }
+      }
+      return Response.json(true);
+    }
     if (pathname === '/fixture/expire') {
       // Cross the admission deadline while Chromium still considers the ticket valid.
       Effect.runSync(Clock.Clock).currentTimeMillisUnsafe = () =>

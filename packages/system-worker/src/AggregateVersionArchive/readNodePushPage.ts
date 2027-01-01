@@ -8,6 +8,8 @@ import { readLocalAggregateHistoryCommand } from '../AggregateVersionChain/aggre
 
 import { aggregateVersionArchiveDbConfig } from './aggregateVersionArchiveDbConfig.js';
 
+export const maxNodePushPageRows = 64;
+
 const Cursor = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const NodePushPageRequest = Schema.Struct({
   nodeId: Schema.NonEmptyString,
@@ -34,7 +36,7 @@ export function readNodePushPage(
       ),
     )
     .orderBy(asc(nodePushes.pushIndex))
-    .limit(65)
+    .limit(maxNodePushPageRows + 1)
     .all();
   const commands: IEvaluatedAggregateCommand[] = [];
   let bytes = 0;
@@ -44,7 +46,7 @@ export function readNodePushPage(
     }
     if (position.aggregateIndex > through) return { commands, hasMore: false };
     // A push is indivisible. Return even an oversized first evaluation alone so the Node can advance.
-    if (commands.length === 64 || bytes >= 1024 * 1024) {
+    if (commands.length === maxNodePushPageRows || bytes >= 1024 * 1024) {
       return { commands, hasMore: true };
     }
     const command = readLocalAggregateHistoryCommand(
