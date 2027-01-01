@@ -230,6 +230,7 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     stopSelectedThrough,
   } = subscription;
   const { id, sourceIndex, destinationIndex } = admitted;
+  let selectedThrough = sourceIndex;
   if (firstInput._tag === 'End') {
     if (
       startCommandId !== firstInput.startCommandId ||
@@ -241,6 +242,7 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
     ) {
       return yield* makeZerospinError('selection-acknowledgement-mismatch');
     }
+    selectedThrough = stopSelectedThrough;
     tx.update(subscriptions)
       .set({ endCommandId: id, destinationIndex, acknowledgedCommandId: id })
       .where(eq(subscriptions.subscriberId, subscriberId))
@@ -285,7 +287,7 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
       .run();
   }
   reclaimSelectionChanges(tx, selectionId);
-  return firstInput._tag === 'End' ? stopSelectedThrough! : sourceIndex;
+  return selectedThrough;
 });
 
 export function makeSelectionFanoutQueue(
@@ -336,7 +338,7 @@ export function makeSelectionFanoutQueue(
     // One stalled Chain can occupy every slot through different subscriptions.
     // Treat a missing reply like a lost reply. The durable assignment makes
     // retry safe even if the Chain commits after this local deadline.
-    const admitted = yield* delivery.send(offer).pipe(
+    const admitted = yield* delivery.send({ binding, inputs }).pipe(
       Effect.timeoutOrElse({
         duration: '30 seconds',
         orElse: () =>
