@@ -8,6 +8,7 @@ import * as Effect from 'effect/Effect';
 
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import type { ISelectionStop } from '../../makeSelectionFanoutQueue/selectionStorage.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import {
@@ -36,7 +37,6 @@ import {
   readPendingReleaseRetirements,
   readSelectionStops,
   type IPendingReleaseRetirement,
-  type ISelectionStop,
 } from './selectionRetirement.js';
 
 export type IReleaseRetirementBlocker =

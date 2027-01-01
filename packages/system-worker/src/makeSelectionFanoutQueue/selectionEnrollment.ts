@@ -53,10 +53,6 @@ const ServiceSubscription = Schema.Struct({
 });
 export type IAggregateSelectionSubscription = typeof AggregateSubscription.Type;
 export type IServiceSelectionSubscription = typeof ServiceSubscription.Type;
-export const SelectionStopSchema = Schema.Struct({
-  binding: SelectionBindingSchema,
-  keepStream: Schema.Boolean,
-});
 
 type ISubscriptionLookup = {
   getSystemSpec: typeof getSystemSpec;

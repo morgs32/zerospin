@@ -48,10 +48,12 @@ import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionF
 import {
   catchupSelectionReadiness,
   resolveServiceSubscription,
-  SelectionStopSchema,
   subscribeServiceSelection,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
-import { readSelectionReadinessBound } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
+import {
+  readSelectionReadinessBound,
+  SelectionStopSchema,
+} from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
 import {
   getLocalServiceActorVersionRepo,
   getLocalServiceVersionChain,

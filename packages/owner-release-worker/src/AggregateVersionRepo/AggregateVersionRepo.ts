@@ -61,10 +61,12 @@ import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionF
 import {
   catchupSelectionReadiness,
   resolveAggregateSubscription,
-  SelectionStopSchema,
   subscribeAggregateSelection,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
-import { readSelectionReadinessBound } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
+import {
+  readSelectionReadinessBound,
+  SelectionStopSchema,
+} from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
 import {
   getAggregateVersionChain,
   getLocalAggregateActorVersionRepo,
