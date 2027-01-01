@@ -156,28 +156,34 @@ describe('Whole Actor selection delivery', () => {
     'freezes the stop above its baseline while a different destination receives later changes',
     () =>
       Effect.gen(function* () {
-        const db = yield* openTeam;
-        const { recoveryRegistry } = yield* openSelectionAlarms;
+        const store = yield* openSelectionStorage(teamDb);
+        const { db } = store;
+        const firstRuntime = yield* openSelectionAlarms;
         const search = { ...users, serviceName: 'search' };
         const seen: {
           serviceName: string;
           inputs: readonly ISelectionInput[];
         }[] = [];
-        const queue = makeSelectionFanoutQueue({
-          db,
-          recoveryRegistry,
-          admitAggregateSelection: ({ binding, inputs }) => {
-            seen.push({ serviceName: binding.serviceName, inputs });
-            return Effect.succeed(
-              inputs.map(({ _tag, sourceIndex }) => ({
-                binding,
-                id: `cmd_${binding.serviceName}_${_tag}_${sourceIndex}`,
-                destinationIndex: sourceIndex + 1,
-                sourceIndex,
-              })),
-            );
-          },
-        });
+        const connect = (
+          sourceDb: typeof store.db,
+          recoveryRegistry: typeof firstRuntime.recoveryRegistry,
+        ) =>
+          makeSelectionFanoutQueue({
+            db: sourceDb,
+            recoveryRegistry,
+            admitAggregateSelection: ({ binding, inputs }) => {
+              seen.push({ serviceName: binding.serviceName, inputs });
+              return Effect.succeed(
+                inputs.map(({ _tag, sourceIndex }) => ({
+                  binding,
+                  id: `cmd_${binding.serviceName}_${_tag}_${sourceIndex}`,
+                  destinationIndex: sourceIndex + 1,
+                  sourceIndex,
+                })),
+              );
+            },
+          });
+        const queue = connect(db, firstRuntime.recoveryRegistry);
         for (const userId of ['bob', 'cyd']) {
           db.insert(teamInvitationV1.drizzleSchema)
             .values(
@@ -242,11 +248,17 @@ describe('Whole Actor selection delivery', () => {
             expect(yield* queue.stop(stop, readSourceIndex)).toBe(false);
           }
         }
-        expect(yield* queue.stop(stop, readSourceIndex)).toBe(false);
-        const [stillLive, usersId] = queue.due();
+        expect(firstRuntime.wakeAt()).not.toBeNull();
+        yield* store.reopen;
+        const restarted = connect(
+          store.db,
+          (yield* openSelectionAlarms).recoveryRegistry,
+        );
+        expect(yield* restarted.stop(stop, readSourceIndex)).toBe(false);
+        const [stillLive, usersId] = restarted.due();
         expect(stillLive).toBe(searchId);
-        yield* queue.deliver(usersId!);
-        expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
+        yield* restarted.deliver(usersId!);
+        expect(yield* restarted.stop(stop, readSourceIndex)).toBe(true);
         expect(
           seen
             .filter(({ serviceName }) => serviceName === users.serviceName)
@@ -259,16 +271,16 @@ describe('Whole Actor selection delivery', () => {
             startCommandId: 'cmd_users_Initial_5',
           },
         ]);
-        expect(db.select().from(pendingChanges).all()).toMatchObject([
+        expect(store.db.select().from(pendingChanges).all()).toMatchObject([
           { sourceIndex: 9 },
         ]);
-        expect(yield* queue.deliver(searchId!)).toBe(9);
+        expect(yield* restarted.deliver(searchId!)).toBe(9);
         expect(seen.at(-1)).toMatchObject({
           serviceName: 'search',
           inputs: [{ _tag: 'Delta', sourceIndex: 9, previousSourceIndex: 3 }],
         });
-        expect(db.select().from(pendingChanges).all()).toEqual([]);
-        expect(queue.due()).toEqual([]);
+        expect(store.db.select().from(pendingChanges).all()).toEqual([]);
+        expect(restarted.due()).toEqual([]);
       }).pipe(
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
@@ -962,7 +974,7 @@ describe('Whole Actor selection delivery', () => {
     id: 'cmd_initial',
     destinationIndex: 1,
     sourceIndex: 40,
-  };
+  } as const;
   const first = {
     ...baseline,
     sourceIndex: 42,
@@ -1040,6 +1052,18 @@ describe('Whole Actor selection delivery', () => {
       mismatch,
     ],
     [
+      'a batch whose first Service position reuses committed progress',
+      40,
+      [{ ...first, destinationIndex: baseline.destinationIndex }, second],
+      mismatch,
+    ],
+    [
+      'a batch whose first command ID reuses the admitted start',
+      40,
+      [{ ...first, id: baseline.id }, second],
+      mismatch,
+    ],
+    [
       'a delta after progress changed in flight',
       40,
       [first, second],
@@ -1063,7 +1087,15 @@ describe('Whole Actor selection delivery', () => {
           db.update(selections).set({ tip: 44 }).run();
           const before = db
             .update(subscriptions)
-            .set({ enrolledAt: 40, acknowledgedIndex })
+            .set({
+              enrolledAt: 40,
+              acknowledgedIndex,
+              destinationIndex:
+                acknowledgedIndex === null ? 0 : baseline.destinationIndex,
+              acknowledgedCommandId:
+                acknowledgedIndex === null ? null : baseline.id,
+              startCommandId: acknowledgedIndex === null ? null : baseline.id,
+            })
             .returning()
             .get()!;
           for (const sourceIndex of [42, 44]) {

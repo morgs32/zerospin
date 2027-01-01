@@ -33,16 +33,21 @@ export const AssignmentSchema = Schema.Struct({
 });
 const AdmittedAssignmentsSchema = Schema.NonEmptyArray(AssignmentSchema);
 
-// Other Service commands may interleave, so destination positions must
-// advance while source positions must match the offered prefix exactly.
+// Other commands may interleave at the destination. Each assignment still
+// advances beyond the publisher's prior acknowledgement and exactly matches
+// the offered source prefix.
 export const validateAdmittedSelectionPrefix = Effect.fn(
   'validateAdmittedSelectionPrefix',
 )(function* (props: {
   binding: ISelectionBinding;
   inputs: readonly ISelectionInput[];
   reply: unknown;
+  prior: {
+    destinationIndex: number;
+    commandIds: readonly (string | null)[];
+  };
 }) {
-  const { binding, inputs, reply } = props;
+  const { binding, inputs, reply, prior } = props;
   const admitted = yield* Schema.decodeUnknownEffect(AdmittedAssignmentsSchema)(
     reply,
     { onExcessProperty: 'error' },
@@ -52,8 +57,8 @@ export const validateAdmittedSelectionPrefix = Effect.fn(
       prefix: 'Invalid admitted selection assignments',
     }),
   );
-  const ids = new Set<string>();
-  let previous = 0;
+  const ids = new Set(prior.commandIds);
+  let previous = prior.destinationIndex;
   for (const [index, assignment] of admitted.entries()) {
     if (
       !isEqual(assignment.binding, binding) ||

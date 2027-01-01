@@ -369,17 +369,14 @@ describe('ServiceChain batch admission of Team selections', () => {
         expect(prefix).toMatchObject([
           { sourceIndex: 45, destinationIndex: 2 },
         ]);
-        let count = 0;
         const lost = yield* Effect.exit(
           admitAggregateSelectionBatch({
             ...request,
+            // The exact retry of add has no new admission transaction. Lose
+            // remove's reply after the first new transaction commits.
             commitWithRecovery: transaction =>
               transaction.pipe(
-                Effect.tap(() =>
-                  ++count === 2
-                    ? Effect.die('Lost admission reply')
-                    : Effect.void,
-                ),
+                Effect.andThen(Effect.die('Lost admission reply')),
               ),
             delivery: { source, binding, inputs: [add, remove, restore] },
           }),
