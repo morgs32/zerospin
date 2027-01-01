@@ -265,6 +265,9 @@ it('activates one ordered Member feed before the first Session and resumes after
         JSON.stringify({
           type: 'resume',
           nodeId,
+          aggregateIndex,
+          dispositionChainHash,
+          outcomeIndex: resolvedThrough,
         }),
       );
       socket.send(
