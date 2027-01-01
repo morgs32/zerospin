@@ -4,6 +4,7 @@ import {
   type ReadDescription,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { ServiceSocketServerMessageSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
@@ -26,6 +27,7 @@ import {
 import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
+import * as Schema from 'effect/Schema';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
 import { GatewayRequest } from '../../../../packages/system-worker/src/GatewayApi/GatewayRequest.ts';
@@ -51,6 +53,7 @@ import {
   acceptInitialHostedCatalog,
 } from '../selection-hosted/hostedSelectionSetup.ts';
 import type { HostedSelectionServiceRepo } from '../selection-hosted/hostedSelectionTestRepo.ts';
+import { observeSessionSocket } from '../selection-hosted/observeSessionSocket.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { profile } from '../selection/profileV1.ts';
 
@@ -1054,6 +1057,48 @@ it('withholds a retained Users Session during a post-grant Team update', async (
       },
     });
 
+  const { result: checkpoint } = await session.getSnapshot(snapshot);
+  assert(
+    checkpoint._tag === 'Success',
+    checkpoint._tag === 'Failure' ? checkpoint.failure.code : undefined,
+  );
+  const resume = JSON.stringify({
+    type: 'resume',
+    nodeId: snapshot.args[0].nodeId,
+    outcomeIndex: 0,
+    serviceIndex: checkpoint.success.serviceIndex,
+    dispositionChainHash: checkpoint.success.dispositionChainHash,
+  });
+
+  const connectSocket = async () => {
+    const { result } = await session.createWebSocketTicket({
+      args: [{ serviceVersion: 2 }],
+      traceContext: null,
+    });
+    assert(
+      result._tag === 'Success',
+      result._tag === 'Failure' ? result.failure.code : undefined,
+    );
+    const response = await catalog().fetch(
+      new Request(
+        `https://system/ws-service-session-commands?ticket=${result.success.ticket}`,
+        { headers: { Upgrade: 'websocket' } },
+      ),
+    );
+    expect(response.status).toBe(101);
+    const observed = observeSessionSocket(
+      response,
+      Schema.decodeUnknownSync(
+        Schema.fromJsonString(ServiceSocketServerMessageSchema),
+        {
+          onExcessProperty: 'error',
+        },
+      ),
+    );
+    await expect.poll(() => observed.frames.at(-1)?.type).toBe('ready');
+    return observed;
+  };
+
   const browserPage = {
     args: [{ serviceVersion: 2, afterServiceIndex: 4 }] as [
       { serviceVersion: number; afterServiceIndex: number },
@@ -1067,6 +1112,8 @@ it('withholds a retained Users Session during a post-grant Team update', async (
   );
   expect(initialPage.success.serviceIndex).toBe(4);
 
+  const retainedSocket = await connectSocket();
+  const readyFrames = retainedSocket.frames.slice();
   await local.holdMaterialization([5]);
   const command = Effect.runSync(
     prepareSystemAggregateCommand(system.aggregates.team.releases[2], {
@@ -1089,6 +1136,17 @@ it('withholds a retained Users Session during a post-grant Team update', async (
       expect.objectContaining({ sourceIndex: 4, destinationIndex: 5 }),
     );
   expect((await chain.executeCommandsThrough(5)).result._tag).toBe('Success');
+  retainedSocket.socket.send(resume);
+  try {
+    await expect
+      .poll(() => retainedSocket.closed)
+      .toEqual([{ code: 1011, reason: 'session-access-unavailable' }]);
+    expect(retainedSocket.frames).toEqual(readyFrames);
+  } finally {
+    if (retainedSocket.socket.readyState === WebSocket.OPEN) {
+      retainedSocket.socket.close();
+    }
+  }
   const unavailable = {
     _tag: 'Failure',
     failure: { code: 'session-access-unavailable' },
@@ -1145,5 +1203,35 @@ it('withholds a retained Users Session during a post-grant Team update', async (
     serviceIndex: 5,
     commands: [{ id: assignment.id, serviceIndex: 5 }],
   });
+  const recoveredSocket = await connectSocket();
+  const readyCount = recoveredSocket.frames.length;
+  try {
+    recoveredSocket.socket.send(resume);
+    await expect
+      .poll(() => recoveredSocket.frames.at(-1))
+      .toMatchObject({
+        type: 'replay-complete',
+        serviceIndex: 5,
+        outcomeIndex: 0,
+      });
+    const { result: freshCheckpoint } = await session.getSnapshot(snapshot);
+    assert(
+      freshCheckpoint._tag === 'Success',
+      freshCheckpoint._tag === 'Failure'
+        ? freshCheckpoint.failure.code
+        : undefined,
+    );
+    expect(recoveredSocket.frames.slice(readyCount)).toEqual([
+      { type: 'commands', commands: recoveredPage.success.commands },
+      {
+        type: 'replay-complete',
+        serviceIndex: 5,
+        dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
+        outcomeIndex: 0,
+      },
+    ]);
+  } finally {
+    recoveredSocket.socket.close();
+  }
   expect(await fencing()).toEqual({ pins: [], tickets: [] });
 }, 30_000);

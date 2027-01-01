@@ -1,3 +1,4 @@
+import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import {
   makeQueryDbVersion,
@@ -24,6 +25,7 @@ import {
 import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
+import * as Schema from 'effect/Schema';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 
 import { AggregateApi } from '../../../../packages/system-worker/src/AggregateApi/AggregateApi.ts';
@@ -50,6 +52,7 @@ import {
   acceptInitialHostedCatalog,
 } from './hostedSelectionSetup.ts';
 import type { HostedSelectionAggregateRepo } from './hostedSelectionTestRepo.ts';
+import { observeSessionSocket } from './observeSessionSocket.ts';
 import { pinnedOlderConfig, system } from './system.ts';
 
 declare global {
@@ -1976,6 +1979,48 @@ it('withholds a retained Organization Session during a post-grant Users update',
       },
     });
 
+  const { result: checkpoint } = await session.getSnapshot(snapshot);
+  assert(
+    checkpoint._tag === 'Success',
+    checkpoint._tag === 'Failure' ? checkpoint.failure.code : undefined,
+  );
+  const resume = JSON.stringify({
+    type: 'resume',
+    nodeId: snapshot.args[0].nodeId,
+    outcomeIndex: 0,
+    aggregateIndex: checkpoint.success.aggregateIndex,
+    dispositionChainHash: checkpoint.success.dispositionChainHash,
+  });
+
+  const connectSocket = async () => {
+    const { result } = await session.createWebSocketTicket({
+      args: [],
+      traceContext: null,
+    });
+    assert(
+      result._tag === 'Success',
+      result._tag === 'Failure' ? result.failure.code : undefined,
+    );
+    const response = await catalog().fetch(
+      new Request(
+        `https://system/ws-aggregate-session-commands?ticket=${result.success.ticket}`,
+        { headers: { Upgrade: 'websocket' } },
+      ),
+    );
+    expect(response.status).toBe(101);
+    const observed = observeSessionSocket(
+      response,
+      Schema.decodeUnknownSync(
+        Schema.fromJsonString(AggregateSocketServerMessageSchema),
+        {
+          onExcessProperty: 'error',
+        },
+      ),
+    );
+    await expect.poll(() => observed.frames.at(-1)?.type).toBe('ready');
+    return observed;
+  };
+
   const browserPage = {
     args: [{ aggregateVersion: 2, afterAggregateIndex: 4 }] as [
       { aggregateVersion: number; afterAggregateIndex: number },
@@ -1989,6 +2034,8 @@ it('withholds a retained Organization Session during a post-grant Users update',
   );
   expect(initialPage.success.tip).toBe(4);
 
+  const retainedSocket = await connectSocket();
+  const readyFrames = retainedSocket.frames.slice();
   await local.holdMaterialization([5]);
   const command = Effect.runSync(
     prepareSystemServiceCommand(system.services.users.releases[1], {
@@ -2010,6 +2057,17 @@ it('withholds a retained Organization Session during a post-grant Users update',
       expect.objectContaining({ sourceIndex: 4, destinationIndex: 5 }),
     );
   expect((await chain.executeCommandsThrough(5)).result._tag).toBe('Success');
+  retainedSocket.socket.send(resume);
+  try {
+    await expect
+      .poll(() => retainedSocket.closed)
+      .toEqual([{ code: 1011, reason: 'session-access-unavailable' }]);
+    expect(retainedSocket.frames).toEqual(readyFrames);
+  } finally {
+    if (retainedSocket.socket.readyState === WebSocket.OPEN) {
+      retainedSocket.socket.close();
+    }
+  }
   const unavailable = {
     _tag: 'Failure',
     failure: { code: 'session-access-unavailable' },
@@ -2075,5 +2133,35 @@ it('withholds a retained Organization Session during a post-grant Users update',
     tip: 5,
     commands: [{ id: assignment.id, aggregateIndex: 5 }],
   });
+  const recoveredSocket = await connectSocket();
+  const readyCount = recoveredSocket.frames.length;
+  try {
+    recoveredSocket.socket.send(resume);
+    await expect
+      .poll(() => recoveredSocket.frames.at(-1))
+      .toMatchObject({
+        type: 'replay-complete',
+        aggregateIndex: 5,
+        outcomeIndex: 0,
+      });
+    const { result: freshCheckpoint } = await session.getSnapshot(snapshot);
+    assert(
+      freshCheckpoint._tag === 'Success',
+      freshCheckpoint._tag === 'Failure'
+        ? freshCheckpoint.failure.code
+        : undefined,
+    );
+    expect(recoveredSocket.frames.slice(readyCount)).toEqual([
+      { type: 'commands', commands: recoveredPage.success.commands },
+      {
+        type: 'replay-complete',
+        aggregateIndex: 5,
+        dispositionChainHash: freshCheckpoint.success.dispositionChainHash,
+        outcomeIndex: 0,
+      },
+    ]);
+  } finally {
+    recoveredSocket.socket.close();
+  }
   expect(await fencing()).toEqual({ pins: [], tickets: [] });
 }, 30_000);
