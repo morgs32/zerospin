@@ -48,7 +48,6 @@ export interface IConfirmedChanges {
   checkpoint: IAggregateCheckpoint;
   view: string;
   replace: boolean;
-  coveredBounds?: readonly IAggregateCheckpoint[];
   delta: IActorDelta;
   resolutions: readonly IAggregatePushResolution[];
 }
@@ -81,7 +80,11 @@ export type ILiveAggregateRange = typeof LiveRange.Type;
 export function confirmLiveRange(
   base: IConfirmedBase,
   frame: ILiveAggregateRange,
-): IConfirmedChanges | undefined {
+): {
+  liveRangeEndpoints: readonly IAggregateCheckpoint[];
+  changes?: IConfirmedChanges;
+  discardedResolutions?: readonly IAggregatePushResolution[];
+} {
   const { range, view, resolutions } = Schema.decodeUnknownEffect(LiveRange)(
     frame,
     strict,
@@ -93,14 +96,15 @@ export function confirmLiveRange(
     Effect.runSync,
   );
   const { from, through, delta } = range;
+  const liveRangeEndpoints = [from, through];
   const installed = base.checkpoint;
   if (
     from.aggregateIndex >= through.aggregateIndex ||
     (installed &&
-      [from, through].some(
-        bound =>
-          bound.aggregateIndex === installed.aggregateIndex &&
-          bound.dispositionChainHash !== installed.dispositionChainHash,
+      liveRangeEndpoints.some(
+        endpoint =>
+          endpoint.aggregateIndex === installed.aggregateIndex &&
+          endpoint.dispositionChainHash !== installed.dispositionChainHash,
       )) ||
     (installed?.aggregateIndex === through.aggregateIndex &&
       base.view &&
@@ -108,21 +112,28 @@ export function confirmLiveRange(
   ) {
     throw makeZerospinError('node-execution-checkpoint-invalid');
   }
-  if (!installed || base.needsSnapshot || !base.view) return;
-  const covered = through.aggregateIndex <= installed.aggregateIndex;
-  if (!covered && installed.aggregateIndex !== from.aggregateIndex) return;
   if (
     resolutions.some(
-      resolution =>
+      (resolution, index) =>
+        (index > 0 &&
+          (resolution.pushIndex !== resolutions[index - 1]!.pushIndex + 1 ||
+            resolution.aggregateIndex <=
+              resolutions[index - 1]!.aggregateIndex)) ||
         resolution.aggregateIndex > through.aggregateIndex ||
-        [from, through].some(
-          bound =>
-            bound.aggregateIndex === resolution.aggregateIndex &&
-            bound.dispositionChainHash !== resolution.dispositionChainHash,
+        liveRangeEndpoints.some(
+          endpoint =>
+            endpoint.aggregateIndex === resolution.aggregateIndex &&
+            endpoint.dispositionChainHash !== resolution.dispositionChainHash,
         ),
     )
   ) {
     throw makeZerospinError('node-outcome-conflict');
+  }
+  if (!installed || base.needsSnapshot || !base.view)
+    return { liveRangeEndpoints, discardedResolutions: resolutions };
+  const covered = through.aggregateIndex <= installed.aggregateIndex;
+  if (!covered && installed.aggregateIndex !== from.aggregateIndex) {
+    return { liveRangeEndpoints, discardedResolutions: resolutions };
   }
   if (!covered) {
     const keys = new Set<string>();
@@ -133,12 +144,14 @@ export function confirmLiveRange(
     }
   }
   return {
-    checkpoint: covered ? installed : through,
-    view: covered ? base.view : view,
-    replace: false,
-    ...(covered && { coveredBounds: [from, through] }),
-    delta: covered ? { upserted: [], deleted: [] } : delta,
-    resolutions,
+    liveRangeEndpoints,
+    changes: {
+      checkpoint: covered ? installed : through,
+      view: covered ? base.view : view,
+      replace: false,
+      delta: covered ? { upserted: [], deleted: [] } : delta,
+      resolutions,
+    },
   };
 }
 
