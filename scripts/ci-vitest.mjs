@@ -56,7 +56,7 @@ export function runVitestGroups(args) {
   let exitCode = 0;
   for (const name of selectVitestGroups(args, groups)) {
     console.log(`\nVitest · ${name}`);
-    const result = spawnSync('vitest', ['run', ...groups[name]], {
+    const result = spawnSync('node', ['--import','./probe.mjs','node_modules/vitest/vitest.mjs','run', ...groups[name]], {
       stdio: 'inherit',
     });
     if (result.error) throw result.error;

@@ -1,0 +1,1 @@
+node --import ./probe.mjs node_modules/vitest/vitest.mjs run $(printf -- '--project workerd/%s ' service-time service-time-replay-clock service-materialization aggregate-history-fanout aggregate-history-fanout-root agent-node-service agent-node-service-split native-system-api-colocated aggregate-adapter-failures-pinned)

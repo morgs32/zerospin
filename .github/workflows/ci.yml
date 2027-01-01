@@ -1,63 +1,41 @@
 name: CI
-
-on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
-  actions: read
   contents: read
-
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  revisions:
+  measure:
+    name: Measure ${{ matrix.group }}
     runs-on: ubuntu-latest
-    outputs:
-      commits: ${{ steps.select.outputs.commits }}
-    steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-          filter: tree:0
-      - name: Select revisions to test
-        id: select
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            node scripts/release-commits.mjs "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          else
-            echo "commits=[\"$GITHUB_SHA\"]" >> "$GITHUB_OUTPUT"
-          fi
-
-  check-commit:
-    needs: revisions
     strategy:
       fail-fast: false
       matrix:
-        commit: ${{ fromJSON(needs.revisions.outputs.commits) }}
-    uses: ./.github/workflows/ci-commit.yml
-    secrets:
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-    with:
-      commit: ${{ matrix.commit }}
-
-  # Preserve the required branch-protection check for PRs.
-  required-ci:
-    name: Required CI
-    if: always() && github.event_name == 'pull_request'
-    needs: [revisions, check-commit]
-    runs-on: ubuntu-latest
+        group: [cohort, service, agents, aggregate, runtime, core, tools, remaining]
+    env:
+      VITEST_MAX_WORKERS: '2'
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
+      NX_CI_EXECUTION_ENV: vitest-${{ matrix.group }}
+      ZEROSPIN_VITEST_RUN: ${{ github.sha }}/${{ github.run_id }}/${{ github.run_attempt }}
+      GROUP: ${{ matrix.group }}
     steps:
-      - env:
-          RESULT: ${{ needs.check-commit.result }}
-        run: test "$RESULT" = success
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Cold
+        id: cold
+        continue-on-error: true
+        run: &run |
+          if [[ "$GROUP" == cohort ]]; then bash cohort.sh
+          else pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- "$GROUP"
+          fi
+      - name: Repeat
+        if: always()
+        run: *run
+      - if: steps.cold.outcome == 'failure'
+        run: exit 1

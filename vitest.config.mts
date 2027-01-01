@@ -17,7 +17,12 @@ export default defineConfig(props => {
   const run = process.env.ZEROSPIN_VITEST_RUN;
   const github = process.env.GITHUB_ACTIONS === 'true';
   const execution: Reporter = {
+    onTestRunStart(specs) {
+      for (const spec of specs) console.log('DISCOVER',JSON.stringify([spec.project.name,relative(process.cwd(),spec.moduleId)]))
+    },
     onTestModuleEnd(module) {
+      console.log('RESULT',JSON.stringify([module.project.name,relative(process.cwd(),module.moduleId),module.state(),module.collectFetchDuration,module.setupFetchDuration]))
+      for (const t of module.children.allTests()) console.log('CASE958',JSON.stringify([module.project.name,relative(process.cwd(),module.moduleId),t.fullName,t.result().state,t.diagnostic()?.duration]))
       if (module.state() !== 'passed' && module.state() !== 'failed') return;
       const pair = {
         projectName: module.project.name,
