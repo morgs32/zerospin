@@ -529,7 +529,9 @@ describe('Whole Actor selection delivery', () => {
         ).toEqual([[0], [0], [1, 3]]);
         const observed = batches.flat();
         expect(observed[1]).toEqual(observed[0]);
-        expect(observed[0]?.changes.upserted).toHaveLength(2);
+        const baseline = observed[0];
+        assert(baseline?._tag === 'Initial');
+        expect(baseline.changes.upserted).toHaveLength(2);
         expect(observed.slice(1)).toMatchObject([
           {
             _tag: 'Initial',
