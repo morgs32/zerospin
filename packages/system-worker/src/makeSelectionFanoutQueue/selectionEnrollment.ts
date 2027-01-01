@@ -87,13 +87,10 @@ export const catchupSelectionReadiness = Effect.fn('catchupSelectionReadiness')(
     binding: typeof SelectionBindingSchema.Type;
     publisherVersion: number;
   }) {
-    const capture = captureReadiness(
-      props.kv,
-      props.subscription,
-      props.publisherVersion,
-    );
+    const { kv, subscription, publisherVersion, binding } = props;
+    const capture = captureReadiness(kv, subscription, publisherVersion);
     if (!capture) return undefined;
-    const bound = readSelectionReadinessBound(props.binding, capture);
+    const bound = readSelectionReadinessBound(binding, capture);
     if (!bound || bound.selectedThrough > bound.materializedThrough) {
       return yield* makeZerospinError('selection-outcome-missing');
     }

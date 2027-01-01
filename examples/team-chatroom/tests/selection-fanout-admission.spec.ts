@@ -1218,21 +1218,28 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
   const { open, publisher, admitSelection, index } = testCase;
   it.effect('reuses one readiness bound across eligible evaluators', () =>
     Effect.gen(function* () {
-      const { binding, resource } = yield* open;
+      const { binding, resource, admitBatch, assignments } = yield* open;
       const { storage, subscriberId, stagePublisherDeltas } =
         yield* openBatchPublisher({ binding, publisher });
-      const entries = new Map<string, unknown>();
+      const entries = new Map<string, string>();
       const kv: SyncKvStorage = {
-        get<T>(key: string) {
-          return entries.get(key) as T | undefined;
+        get<T>(key: string): T | undefined {
+          const encoded = entries.get(key);
+          return encoded === undefined ? undefined : JSON.parse(encoded);
         },
         put(key, value) {
-          entries.set(key, value);
+          entries.set(key, JSON.stringify(value));
         },
         delete(key) {
           return entries.delete(key);
         },
-        *list() {},
+        *list<T>({ prefix = '' }: SyncKvListOptions = {}): Generator<
+          [string, T]
+        > {
+          for (const [key, value] of entries) {
+            if (key.startsWith(prefix)) yield [key, JSON.parse(value)];
+          }
+        },
       };
       const aggregatePublishes = admitSelection === 'admitAggregateSelection';
       const streamWhere = aggregatePublishes
@@ -1292,6 +1299,77 @@ describe.each(publisherBatchCases)('$name batch recovery', testCase => {
       expect(
         readSelectionReadinessBound(sibling, anotherPublisher),
       ).toBeUndefined();
+
+      const send = ({ inputs }: { inputs: readonly ISelectionInput[] }) =>
+        admitBatch(inputs);
+      const { recoveryRegistry } = yield* openSelectionAlarms;
+      const queue = makeSelectionFanoutQueue({
+        db: storage.db,
+        recoveryRegistry,
+        ...(aggregatePublishes
+          ? { admitAggregateSelection: send }
+          : { admitServiceSelection: send }),
+      });
+      expect(yield* queue.deliver(subscriberId)).toBe(0);
+      const stop = { binding, keepStream: false };
+      expect(yield* queue.stop(stop, () => 1)).toBe(false);
+      expect(yield* queue.deliver(subscriberId)).toBe(1);
+      yield* queue.deliver(subscriberId);
+      expect(yield* queue.stop(stop, () => 1)).toBe(true);
+
+      const { subscriptions, pendingBaselines, retiredSelectionEvaluators } =
+        selectionDbConfig.schema;
+      const closed = storage.db.select().from(subscriptions).all();
+      const tombstones = storage.db
+        .select()
+        .from(retiredSelectionEvaluators)
+        .all();
+      const end = assignments().at(-1);
+      expect(closed).toMatchObject([{ subscriberId, endCommandId: end?.id }]);
+      expect(storage.db.select().from(pendingBaselines).all()).toEqual([]);
+      const savedEntries = [...entries];
+      const stale = yield* Effect.exit(
+        enrollSelectionTx(
+          storage.db,
+          sibling,
+          publisher,
+          () => 1,
+          streamWhere,
+          original,
+        ),
+      );
+      expect(Exit.findErrorOption(stale)).toMatchObject({
+        value: { code: 'selection-binding-mismatch' },
+      });
+      expect(storage.db.select().from(subscriptions).all()).toEqual(closed);
+      expect(
+        storage.db.select().from(retiredSelectionEvaluators).all(),
+      ).toEqual(tombstones);
+      expect(storage.db.select().from(pendingBaselines).all()).toEqual([]);
+      expect([...entries]).toEqual(savedEntries);
+      expect(queue.due()).toEqual([]);
+
+      const successor = { ...original, initializationId: 'successor' };
+      yield* enrollSelectionTx(
+        storage.db,
+        sibling,
+        publisher,
+        () => 1,
+        streamWhere,
+        successor,
+      );
+      expect(queue.due()).toEqual([subscriberId + 1]);
+      expect(storage.db.select().from(subscriptions).all()).toMatchObject([
+        {
+          subscriberId: subscriberId + 1,
+          previousEndCommandId: end?.id,
+        },
+      ]);
+      expect(storage.db.select().from(pendingBaselines).all()).toMatchObject([
+        {
+          subscriberId: subscriberId + 1,
+        },
+      ]);
     }),
   );
   it.effect('recovers the committed start when its first reply is lost', () =>
