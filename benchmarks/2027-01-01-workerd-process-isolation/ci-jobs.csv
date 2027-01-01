@@ -1,0 +1,157 @@
+phase,arm,run,attempt,job,result,job_s,job_started_at,vitest_step_s,vitest_s,starts,paired_starts,workerd_files,cases,url
+initial,batched,53144934272,1,revisions,success,3,2027-01-01T13:26:54Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570879519
+initial,batched,53144934272,1,swift,success,151,2027-01-01T13:27:00Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570905995
+initial,batched,53144934272,1,checks,success,177,2027-01-01T13:27:14Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570905998
+initial,batched,53144934272,1,Browser 1/3,success,165,2027-01-01T13:26:59Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906034
+initial,batched,53144934272,1,Browser 2/3,success,188,2027-01-01T13:26:59Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906067
+initial,batched,53144934272,1,Browser 3/3,success,157,2027-01-01T13:27:17Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906120
+initial,batched,53144934272,1,Vitest · System Worker · Runtime,success,159,2027-01-01T13:26:59Z,124,96.19,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906159
+initial,batched,53144934272,1,Vitest · Core and Browser,success,150,2027-01-01T13:26:59Z,111,63.08,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906184
+initial,batched,53144934272,1,Vitest · System Worker · Agents and Actor access,success,143,2027-01-01T13:27:11Z,103,72.06,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906186
+initial,batched,53144934272,1,Vitest · System Worker · Service,success,201,2027-01-01T13:27:00Z,161,126.06,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906204
+initial,batched,53144934272,1,Vitest · System Worker · Aggregate,failure,233,2027-01-01T13:26:59Z,199,151.68,14,1,15,200,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906209
+initial,batched,53144934272,1,Vitest · Examples and remaining packages,success,253,2027-01-01T13:27:17Z,211,160.51,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906240
+initial,batched,53144934272,1,"Vitest · CLI, SDK and Native",success,243,2027-01-01T13:26:59Z,203,127.39,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164570906581
+initial,control,53144957989,1,revisions,success,4,2027-01-01T13:27:07Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570955225
+initial,control,53144957989,1,checks,success,175,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988178
+initial,control,53144957989,1,swift,success,99,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988248
+initial,control,53144957989,1,Browser 1/3,success,227,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988289
+initial,control,53144957989,1,Browser 2/3,success,140,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988300
+initial,control,53144957989,1,Vitest · System Worker · Aggregate,success,183,2027-01-01T13:27:26Z,138,104.95,15,0,15,200,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988301
+initial,control,53144957989,1,"Vitest · CLI, SDK and Native",success,239,2027-01-01T13:27:13Z,199,125.24,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988319
+initial,control,53144957989,1,Vitest · System Worker · Runtime,success,215,2027-01-01T13:27:14Z,167,128.64,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988332
+initial,control,53144957989,1,Vitest · Core and Browser,failure,184,2027-01-01T13:27:14Z,143,82.0,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988350
+initial,control,53144957989,1,Browser 3/3,success,192,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988351
+initial,control,53144957989,1,Vitest · System Worker · Service,success,258,2027-01-01T13:27:14Z,214,164.61,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988361
+initial,control,53144957989,1,Vitest · System Worker · Agents and Actor access,success,140,2027-01-01T13:27:14Z,102,71.68,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988366
+initial,control,53144957989,1,Vitest · Examples and remaining packages,success,285,2027-01-01T13:27:14Z,245,191.35,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164570988373
+initial,control,53145191362,1,revisions,success,4,2027-01-01T13:29:24Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571712706
+initial,control,53145191362,1,checks,success,97,2027-01-01T13:29:30Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746517
+initial,control,53145191362,1,swift,success,192,2027-01-01T13:29:31Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746548
+initial,control,53145191362,1,Browser 3/3,success,191,2027-01-01T13:29:30Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746552
+initial,control,53145191362,1,Browser 2/3,success,159,2027-01-01T13:29:30Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746563
+initial,control,53145191362,1,Browser 1/3,success,192,2027-01-01T13:29:35Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746570
+initial,control,53145191362,1,Vitest · Examples and remaining packages,success,233,2027-01-01T13:29:42Z,177,162.66,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746642
+initial,control,53145191362,1,"Vitest · CLI, SDK and Native",success,175,2027-01-01T13:29:30Z,120,103.58,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746657
+initial,control,53145191362,1,Vitest · System Worker · Service,success,247,2027-01-01T13:29:30Z,205,162.5,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746660
+initial,control,53145191362,1,Vitest · System Worker · Runtime,success,163,2027-01-01T13:29:30Z,119,107.04,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746696
+initial,control,53145191362,1,Vitest · System Worker · Agents and Actor access,success,154,2027-01-01T13:29:30Z,110,97.55,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746707
+initial,control,53145191362,1,Vitest · Core and Browser,success,158,2027-01-01T13:29:30Z,108,90.73,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746741
+initial,control,53145191362,1,Vitest · System Worker · Aggregate,success,209,2027-01-01T13:29:31Z,165,148.39,15,0,15,200,https://github.com/morgs32/zerospin/actions/runs/53145191362/job/164571746779
+initial,batched,53145215329,1,revisions,success,2,2027-01-01T13:29:37Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571788391
+initial,batched,53145215329,1,Browser 3/3,success,205,2027-01-01T13:29:41Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808057
+initial,batched,53145215329,1,checks,success,98,2027-01-01T13:29:42Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808092
+initial,batched,53145215329,1,Browser 1/3,success,201,2027-01-01T13:30:00Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808105
+initial,batched,53145215329,1,Browser 2/3,success,141,2027-01-01T13:29:41Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808112
+initial,batched,53145215329,1,swift,success,133,2027-01-01T13:29:41Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808117
+initial,batched,53145215329,1,Vitest · System Worker · Aggregate,failure,214,2027-01-01T13:29:41Z,165,151.75,14,1,15,200,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808129
+initial,batched,53145215329,1,Vitest · System Worker · Agents and Actor access,success,129,2027-01-01T13:30:00Z,80,68.34,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808142
+initial,batched,53145215329,1,"Vitest · CLI, SDK and Native",success,185,2027-01-01T13:29:41Z,130,113.04,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808144
+initial,batched,53145215329,1,Vitest · System Worker · Service,success,216,2027-01-01T13:29:42Z,163,148.9,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808159
+initial,batched,53145215329,1,Vitest · Core and Browser,success,148,2027-01-01T13:29:41Z,102,87.94,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808180
+initial,batched,53145215329,1,Vitest · System Worker · Runtime,success,156,2027-01-01T13:29:57Z,113,103.84,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808199
+initial,batched,53145215329,1,Vitest · Examples and remaining packages,success,243,2027-01-01T13:29:45Z,203,156.49,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164571808284
+initial,batched,53144934272,2,Vitest · System Worker · Aggregate,failure,185,2027-01-01T13:32:27Z,131,101.42,14,1,15,200,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572708415
+initial,batched,53144934272,2,revisions,success,3,2027-01-01T13:26:54Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572708682
+initial,batched,53144934272,2,Browser 2/3,success,188,2027-01-01T13:26:59Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572709323
+initial,batched,53144934272,2,Vitest · Core and Browser,success,150,2027-01-01T13:26:59Z,111,63.08,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572709390
+initial,batched,53144934272,2,Vitest · System Worker · Service,success,201,2027-01-01T13:27:00Z,161,126.06,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572709445
+initial,batched,53144934272,2,Vitest · System Worker · Agents and Actor access,success,143,2027-01-01T13:27:11Z,103,72.06,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572709577
+initial,batched,53144934272,2,Browser 3/3,success,157,2027-01-01T13:27:17Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572709966
+initial,batched,53144934272,2,Vitest · Examples and remaining packages,success,253,2027-01-01T13:27:17Z,211,160.51,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572710120
+initial,batched,53144934272,2,swift,success,151,2027-01-01T13:27:00Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572710122
+initial,batched,53144934272,2,"Vitest · CLI, SDK and Native",success,243,2027-01-01T13:26:59Z,203,127.39,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572710127
+initial,batched,53144934272,2,Vitest · System Worker · Runtime,success,159,2027-01-01T13:26:59Z,124,96.19,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572745105
+initial,batched,53144934272,2,checks,success,177,2027-01-01T13:27:14Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572750357
+initial,batched,53144934272,2,Browser 1/3,success,165,2027-01-01T13:26:59Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144934272/job/164572761996
+initial,control,53144957989,2,Vitest · Core and Browser,success,191,2027-01-01T13:32:32Z,140,83.17,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572830318
+initial,control,53144957989,2,revisions,success,4,2027-01-01T13:27:07Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572830567
+initial,control,53144957989,2,Vitest · System Worker · Agents and Actor access,success,140,2027-01-01T13:27:14Z,102,71.68,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572831280
+initial,control,53144957989,2,Browser 3/3,success,192,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572831374
+initial,control,53144957989,2,Vitest · System Worker · Runtime,success,215,2027-01-01T13:27:14Z,167,128.64,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572831450
+initial,control,53144957989,2,"Vitest · CLI, SDK and Native",success,239,2027-01-01T13:27:13Z,199,125.24,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572831685
+initial,control,53144957989,2,Vitest · System Worker · Aggregate,success,183,2027-01-01T13:27:26Z,138,104.95,15,0,15,200,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572831863
+initial,control,53144957989,2,checks,success,175,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572831865
+initial,control,53144957989,2,Vitest · Examples and remaining packages,success,285,2027-01-01T13:27:14Z,245,191.35,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572832136
+initial,control,53144957989,2,swift,success,99,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572860853
+initial,control,53144957989,2,Browser 1/3,success,227,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572875276
+initial,control,53144957989,2,Vitest · System Worker · Service,success,258,2027-01-01T13:27:14Z,214,164.61,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572885577
+initial,control,53144957989,2,Browser 2/3,success,140,2027-01-01T13:27:13Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53144957989/job/164572888977
+guarded,control,53145632528,1,revisions,success,2,2027-01-01T13:33:11Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573063598
+guarded,control,53145632528,1,checks,success,137,2027-01-01T13:33:15Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085471
+guarded,control,53145632528,1,swift,success,116,2027-01-01T13:33:15Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085501
+guarded,control,53145632528,1,Browser 1/3,success,234,2027-01-01T13:33:14Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085512
+guarded,control,53145632528,1,Browser 3/3,success,172,2027-01-01T13:33:15Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085517
+guarded,control,53145632528,1,Browser 2/3,success,186,2027-01-01T13:33:15Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085538
+guarded,control,53145632528,1,Vitest · System Worker · Agents and Actor access,failure,201,2027-01-01T13:33:15Z,159,146.98,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085556
+guarded,control,53145632528,1,Vitest · Core and Browser,success,129,2027-01-01T13:33:15Z,87,74.05,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085569
+guarded,control,53145632528,1,Vitest · System Worker · Aggregate,success,163,2027-01-01T13:33:30Z,119,107.07,15,0,15,200,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085598
+guarded,control,53145632528,1,Vitest · Examples and remaining packages,success,253,2027-01-01T13:33:15Z,211,198.02,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085609
+guarded,control,53145632528,1,Vitest · System Worker · Service,success,178,2027-01-01T13:33:15Z,137,124.77,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085611
+guarded,control,53145632528,1,Vitest · System Worker · Runtime,success,176,2027-01-01T13:33:15Z,136,123.7,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085627
+guarded,control,53145632528,1,"Vitest · CLI, SDK and Native",success,147,2027-01-01T13:33:34Z,102,86.64,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164573085699
+guarded,batched,53145657321,1,revisions,success,3,2027-01-01T13:33:24Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573142674
+guarded,batched,53145657321,1,swift,success,132,2027-01-01T13:33:30Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170287
+guarded,batched,53145657321,1,Browser 1/3,success,240,2027-01-01T13:33:29Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170298
+guarded,batched,53145657321,1,checks,success,102,2027-01-01T13:33:29Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170307
+guarded,batched,53145657321,1,Browser 3/3,success,198,2027-01-01T13:33:29Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170371
+guarded,batched,53145657321,1,Browser 2/3,success,172,2027-01-01T13:33:29Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170396
+guarded,batched,53145657321,1,"Vitest · CLI, SDK and Native",success,186,2027-01-01T13:33:29Z,146,128.97,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170431
+guarded,batched,53145657321,1,Vitest · Examples and remaining packages,success,203,2027-01-01T13:33:30Z,160,146.36,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170441
+guarded,batched,53145657321,1,Vitest · Core and Browser,success,205,2027-01-01T13:33:30Z,166,93.25,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170466
+guarded,batched,53145657321,1,Vitest · System Worker · Service,success,224,2027-01-01T13:33:30Z,177,161.44,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170467
+guarded,batched,53145657321,1,Vitest · System Worker · Aggregate,success,211,2027-01-01T13:33:30Z,166,151.06,15,0,15,200,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170468
+guarded,batched,53145657321,1,Vitest · System Worker · Runtime,success,163,2027-01-01T13:33:37Z,124,110.93,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170477
+guarded,batched,53145657321,1,Vitest · System Worker · Agents and Actor access,success,145,2027-01-01T13:33:30Z,103,87.45,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53145657321/job/164573170525
+initial,batched,53145215329,2,Vitest · System Worker · Aggregate,failure,162,2027-01-01T13:34:09Z,123,110.79,14,1,15,200,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573397601
+initial,batched,53145215329,2,revisions,success,2,2027-01-01T13:29:37Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573397837
+initial,batched,53145215329,2,Vitest · Core and Browser,success,148,2027-01-01T13:29:41Z,102,87.94,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573398531
+initial,batched,53145215329,2,"Vitest · CLI, SDK and Native",success,185,2027-01-01T13:29:41Z,130,113.04,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573398661
+initial,batched,53145215329,2,checks,success,98,2027-01-01T13:29:42Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573398677
+initial,batched,53145215329,2,Vitest · System Worker · Runtime,success,156,2027-01-01T13:29:57Z,113,103.84,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573398699
+initial,batched,53145215329,2,Vitest · Examples and remaining packages,success,243,2027-01-01T13:29:45Z,203,156.49,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573398799
+initial,batched,53145215329,2,Vitest · System Worker · Agents and Actor access,success,129,2027-01-01T13:30:00Z,80,68.34,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573398808
+initial,batched,53145215329,2,Browser 3/3,success,205,2027-01-01T13:29:41Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573398961
+initial,batched,53145215329,2,Browser 2/3,success,141,2027-01-01T13:29:41Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573398986
+initial,batched,53145215329,2,Browser 1/3,success,201,2027-01-01T13:30:00Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573399022
+initial,batched,53145215329,2,Vitest · System Worker · Service,success,216,2027-01-01T13:29:42Z,163,148.9,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573399210
+initial,batched,53145215329,2,swift,success,133,2027-01-01T13:29:41Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145215329/job/164573444977
+guarded,batched,53145825092,1,revisions,success,2,2027-01-01T13:34:56Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573669522
+guarded,batched,53145825092,1,checks,success,99,2027-01-01T13:35:26Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691251
+guarded,batched,53145825092,1,swift,success,125,2027-01-01T13:35:00Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691273
+guarded,batched,53145825092,1,Browser 1/3,success,228,2027-01-01T13:35:12Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691284
+guarded,batched,53145825092,1,Browser 3/3,success,199,2027-01-01T13:34:59Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691311
+guarded,batched,53145825092,1,Browser 2/3,success,139,2027-01-01T13:35:12Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691313
+guarded,batched,53145825092,1,"Vitest · CLI, SDK and Native",success,167,2027-01-01T13:35:43Z,122,107.96,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691371
+guarded,batched,53145825092,1,Vitest · System Worker · Runtime,success,183,2027-01-01T13:35:32Z,141,111.2,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691382
+guarded,batched,53145825092,1,Vitest · System Worker · Aggregate,success,192,2027-01-01T13:35:34Z,147,133.01,15,0,15,200,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691386
+guarded,batched,53145825092,1,Vitest · Core and Browser,success,137,2027-01-01T13:35:40Z,89,72.46,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691408
+guarded,batched,53145825092,1,Vitest · System Worker · Service,success,201,2027-01-01T13:35:44Z,153,141.45,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691417
+guarded,batched,53145825092,1,Vitest · System Worker · Agents and Actor access,success,138,2027-01-01T13:35:34Z,94,83.18,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691424
+guarded,batched,53145825092,1,Vitest · Examples and remaining packages,success,297,2027-01-01T13:35:40Z,257,239.56,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53145825092/job/164573691472
+guarded,control,53145851277,1,revisions,success,3,2027-01-01T13:35:43Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573752675
+guarded,control,53145851277,1,swift,success,176,2027-01-01T13:35:48Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974274
+guarded,control,53145851277,1,checks,success,92,2027-01-01T13:36:09Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974287
+guarded,control,53145851277,1,Browser 3/3,success,177,2027-01-01T13:35:52Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974311
+guarded,control,53145851277,1,Browser 2/3,success,173,2027-01-01T13:36:12Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974372
+guarded,control,53145851277,1,Vitest · System Worker · Runtime,success,168,2027-01-01T13:36:05Z,126,97.84,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974375
+guarded,control,53145851277,1,Browser 1/3,success,189,2027-01-01T13:36:11Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974391
+guarded,control,53145851277,1,Vitest · Examples and remaining packages,success,303,2027-01-01T13:36:14Z,261,245.18,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974410
+guarded,control,53145851277,1,Vitest · Core and Browser,success,151,2027-01-01T13:36:13Z,92,76.03,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974418
+guarded,control,53145851277,1,Vitest · System Worker · Service,success,199,2027-01-01T13:36:15Z,147,133.05,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974427
+guarded,control,53145851277,1,Vitest · System Worker · Agents and Actor access,success,159,2027-01-01T13:36:04Z,117,100.62,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974440
+guarded,control,53145851277,1,Vitest · System Worker · Aggregate,success,189,2027-01-01T13:36:22Z,147,134.83,15,0,15,200,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974446
+guarded,control,53145851277,1,"Vitest · CLI, SDK and Native",success,183,2027-01-01T13:36:22Z,143,126.69,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53145851277/job/164573974488
+guarded,control,53145632528,2,Vitest · System Worker · Agents and Actor access,success,184,2027-01-01T13:37:58Z,140,103.86,5,0,5,210,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574717240
+guarded,control,53145632528,2,revisions,success,2,2027-01-01T13:33:11Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574717282
+guarded,control,53145632528,2,Vitest · System Worker · Runtime,success,176,2027-01-01T13:33:15Z,136,123.7,13,0,13,494,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574717778
+guarded,control,53145632528,2,Browser 2/3,success,186,2027-01-01T13:33:15Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574718010
+guarded,control,53145632528,2,swift,success,116,2027-01-01T13:33:15Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574718090
+guarded,control,53145632528,2,Vitest · System Worker · Service,success,178,2027-01-01T13:33:15Z,137,124.77,20,0,20,421,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574718109
+guarded,control,53145632528,2,Vitest · Examples and remaining packages,success,253,2027-01-01T13:33:15Z,211,198.02,15,0,15,780,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574718120
+guarded,control,53145632528,2,"Vitest · CLI, SDK and Native",success,147,2027-01-01T13:33:34Z,102,86.64,4,0,4,506,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574718221
+guarded,control,53145632528,2,checks,success,137,2027-01-01T13:33:15Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574718320
+guarded,control,53145632528,2,Vitest · System Worker · Aggregate,success,163,2027-01-01T13:33:30Z,119,107.07,15,0,15,200,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574718547
+guarded,control,53145632528,2,Browser 3/3,success,172,2027-01-01T13:33:15Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574748658
+guarded,control,53145632528,2,Vitest · Core and Browser,success,129,2027-01-01T13:33:15Z,87,74.05,5,0,5,1332,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574754322
+guarded,control,53145632528,2,Browser 1/3,success,234,2027-01-01T13:33:14Z,,,0,0,0,0,https://github.com/morgs32/zerospin/actions/runs/53145632528/job/164574763969

@@ -1,0 +1,702 @@
+{
+  "local-b1": {
+    "cohorts": [["workerd/service-materialization", "workerd/service-queries"]],
+    "pids": [],
+    "vitestDurationSeconds": 13.34,
+    "modules": [
+      {
+        "projectName": "workerd/service-queries",
+        "file": "packages/system-worker/tests/service-queries/service-queries.workerd.spec.ts",
+        "cases": [
+          [
+            "decodes committed Service rows, projected columns and missing results through native queries",
+            "passed"
+          ],
+          [
+            "withholds a selected Actor resource for a different model",
+            "passed"
+          ],
+          ["withholds a selected Actor resource for a different ID", "passed"],
+          ["reads notes only from the release that created them", "passed"],
+          [
+            "refuses an unlisted Service before dispatching the query",
+            "passed"
+          ],
+          [
+            "refuses an unlisted version before dispatching the query",
+            "passed"
+          ],
+          ["refuses unknown root before preparing a Service read", "passed"],
+          [
+            "refuses unknown declaration before preparing a Service read",
+            "passed"
+          ],
+          ["refuses missing root before preparing a Service read", "passed"],
+          ["refuses changed root before preparing a Service read", "passed"],
+          [
+            "refuses missing filter model before preparing a Service read",
+            "passed"
+          ],
+          [
+            "refuses missing included model before preparing a Service read",
+            "passed"
+          ],
+          ["refuses unused model before preparing a Service read", "passed"],
+          [
+            "refuses changed filter model before preparing a Service read",
+            "passed"
+          ],
+          ["refuses raw before preparing a Service read", "passed"],
+          ["refuses unknown column before preparing a Service read", "passed"],
+          [
+            "refuses unknown relation before preparing a Service read",
+            "passed"
+          ],
+          ["refuses unknown filter before preparing a Service read", "passed"],
+          [
+            "refuses unsupported operator before preparing a Service read",
+            "passed"
+          ],
+          [
+            "refuses an unknown Service Actor operator@1 before selecting rows",
+            "passed"
+          ],
+          [
+            "refuses an unknown Service Actor auditor@2 before selecting rows",
+            "passed"
+          ],
+          [
+            "routes a hosted query to the exact Service release without transferring a Repo",
+            "passed"
+          ],
+          [
+            "keeps one registration for two overlapping pinned reads until the last returns",
+            "passed"
+          ],
+          [
+            "fences delayed cleanup and keeps an unreachable read owner identifiable",
+            "passed"
+          ],
+          [
+            "protects reads and authorization on an issued Service access handle through the execution semaphore",
+            "passed"
+          ]
+        ]
+      },
+      {
+        "projectName": "workerd/service-materialization",
+        "file": "packages/system-worker/tests/service-materialization/service-materialization.workerd.spec.ts",
+        "cases": [
+          [
+            "rolls back a failed output insert and recovers the same command before and after publication",
+            "failed"
+          ],
+          [
+            "retains noop and extension refusal without effects and restores both positions from history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication owner before provisioning ServiceVersionChain",
+            "passed"
+          ],
+          [
+            "refuses invalid publication duplicate position before provisioning ServiceVersionChain",
+            "passed"
+          ],
+          [
+            "refuses invalid publication gap without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication gap in the suffix without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication dispositionChainHash without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model version without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model body without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication failure with operations without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication duplicate without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication reversed without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication external name without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication external version without advancing history",
+            "passed"
+          ],
+          ["rolls back staged rows on branch-model-missing", "passed"],
+          ["rolls back staged rows on branch-resource-invalid", "passed"],
+          [
+            "resumes a split command page and installs its final resource identities and references",
+            "passed"
+          ]
+        ]
+      }
+    ]
+  },
+  "local-a1": {
+    "cohorts": [
+      ["workerd/service-materialization"],
+      ["workerd/service-queries"]
+    ],
+    "pids": [],
+    "vitestDurationSeconds": 13.5,
+    "modules": [
+      {
+        "projectName": "workerd/service-queries",
+        "file": "packages/system-worker/tests/service-queries/service-queries.workerd.spec.ts",
+        "cases": [
+          [
+            "decodes committed Service rows, projected columns and missing results through native queries",
+            "passed"
+          ],
+          [
+            "withholds a selected Actor resource for a different model",
+            "passed"
+          ],
+          ["withholds a selected Actor resource for a different ID", "passed"],
+          ["reads notes only from the release that created them", "passed"],
+          [
+            "refuses an unlisted Service before dispatching the query",
+            "passed"
+          ],
+          [
+            "refuses an unlisted version before dispatching the query",
+            "passed"
+          ],
+          ["refuses unknown root before preparing a Service read", "passed"],
+          [
+            "refuses unknown declaration before preparing a Service read",
+            "passed"
+          ],
+          ["refuses missing root before preparing a Service read", "passed"],
+          ["refuses changed root before preparing a Service read", "passed"],
+          [
+            "refuses missing filter model before preparing a Service read",
+            "passed"
+          ],
+          [
+            "refuses missing included model before preparing a Service read",
+            "passed"
+          ],
+          ["refuses unused model before preparing a Service read", "passed"],
+          [
+            "refuses changed filter model before preparing a Service read",
+            "passed"
+          ],
+          ["refuses raw before preparing a Service read", "passed"],
+          ["refuses unknown column before preparing a Service read", "passed"],
+          [
+            "refuses unknown relation before preparing a Service read",
+            "passed"
+          ],
+          ["refuses unknown filter before preparing a Service read", "passed"],
+          [
+            "refuses unsupported operator before preparing a Service read",
+            "passed"
+          ],
+          [
+            "refuses an unknown Service Actor operator@1 before selecting rows",
+            "passed"
+          ],
+          [
+            "refuses an unknown Service Actor auditor@2 before selecting rows",
+            "passed"
+          ],
+          [
+            "routes a hosted query to the exact Service release without transferring a Repo",
+            "passed"
+          ],
+          [
+            "keeps one registration for two overlapping pinned reads until the last returns",
+            "passed"
+          ],
+          [
+            "fences delayed cleanup and keeps an unreachable read owner identifiable",
+            "passed"
+          ],
+          [
+            "protects reads and authorization on an issued Service access handle through the execution semaphore",
+            "passed"
+          ]
+        ]
+      },
+      {
+        "projectName": "workerd/service-materialization",
+        "file": "packages/system-worker/tests/service-materialization/service-materialization.workerd.spec.ts",
+        "cases": [
+          [
+            "rolls back a failed output insert and recovers the same command before and after publication",
+            "passed"
+          ],
+          [
+            "retains noop and extension refusal without effects and restores both positions from history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication owner before provisioning ServiceVersionChain",
+            "passed"
+          ],
+          [
+            "refuses invalid publication duplicate position before provisioning ServiceVersionChain",
+            "passed"
+          ],
+          [
+            "refuses invalid publication gap without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication gap in the suffix without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication dispositionChainHash without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model version without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model body without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication failure with operations without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication duplicate without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication reversed without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication external name without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication external version without advancing history",
+            "passed"
+          ],
+          ["rolls back staged rows on branch-model-missing", "passed"],
+          ["rolls back staged rows on branch-resource-invalid", "passed"],
+          [
+            "resumes a split command page and installs its final resource identities and references",
+            "passed"
+          ]
+        ]
+      }
+    ]
+  },
+  "local-a2": {
+    "cohorts": [
+      ["workerd/service-materialization"],
+      ["workerd/service-queries"]
+    ],
+    "pids": [],
+    "vitestDurationSeconds": 20.2,
+    "modules": [
+      {
+        "projectName": "workerd/service-materialization",
+        "file": "packages/system-worker/tests/service-materialization/service-materialization.workerd.spec.ts",
+        "cases": [
+          [
+            "rolls back a failed output insert and recovers the same command before and after publication",
+            "passed"
+          ],
+          [
+            "retains noop and extension refusal without effects and restores both positions from history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication owner before provisioning ServiceVersionChain",
+            "passed"
+          ],
+          [
+            "refuses invalid publication duplicate position before provisioning ServiceVersionChain",
+            "passed"
+          ],
+          [
+            "refuses invalid publication gap without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication gap in the suffix without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication dispositionChainHash without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model version without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model body without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication failure with operations without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication duplicate without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication reversed without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication external name without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication external version without advancing history",
+            "passed"
+          ],
+          ["rolls back staged rows on branch-model-missing", "passed"],
+          ["rolls back staged rows on branch-resource-invalid", "passed"],
+          [
+            "resumes a split command page and installs its final resource identities and references",
+            "passed"
+          ]
+        ]
+      },
+      {
+        "projectName": "workerd/service-queries",
+        "file": "packages/system-worker/tests/service-queries/service-queries.workerd.spec.ts",
+        "cases": [
+          [
+            "decodes committed Service rows, projected columns and missing results through native queries",
+            "passed"
+          ],
+          [
+            "withholds a selected Actor resource for a different model",
+            "passed"
+          ],
+          ["withholds a selected Actor resource for a different ID", "passed"],
+          ["reads notes only from the release that created them", "passed"],
+          [
+            "refuses an unlisted Service before dispatching the query",
+            "passed"
+          ],
+          [
+            "refuses an unlisted version before dispatching the query",
+            "passed"
+          ],
+          ["refuses unknown root before preparing a Service read", "passed"],
+          [
+            "refuses unknown declaration before preparing a Service read",
+            "passed"
+          ],
+          ["refuses missing root before preparing a Service read", "passed"],
+          ["refuses changed root before preparing a Service read", "passed"],
+          [
+            "refuses missing filter model before preparing a Service read",
+            "passed"
+          ],
+          [
+            "refuses missing included model before preparing a Service read",
+            "passed"
+          ],
+          ["refuses unused model before preparing a Service read", "passed"],
+          [
+            "refuses changed filter model before preparing a Service read",
+            "passed"
+          ],
+          ["refuses raw before preparing a Service read", "passed"],
+          ["refuses unknown column before preparing a Service read", "passed"],
+          [
+            "refuses unknown relation before preparing a Service read",
+            "passed"
+          ],
+          ["refuses unknown filter before preparing a Service read", "passed"],
+          [
+            "refuses unsupported operator before preparing a Service read",
+            "passed"
+          ],
+          [
+            "refuses an unknown Service Actor operator@1 before selecting rows",
+            "passed"
+          ],
+          [
+            "refuses an unknown Service Actor auditor@2 before selecting rows",
+            "passed"
+          ],
+          [
+            "routes a hosted query to the exact Service release without transferring a Repo",
+            "passed"
+          ],
+          [
+            "keeps one registration for two overlapping pinned reads until the last returns",
+            "passed"
+          ],
+          [
+            "fences delayed cleanup and keeps an unreachable read owner identifiable",
+            "passed"
+          ],
+          [
+            "protects reads and authorization on an issued Service access handle through the execution semaphore",
+            "passed"
+          ]
+        ]
+      }
+    ]
+  },
+  "local-b2": {
+    "cohorts": [["workerd/service-materialization", "workerd/service-queries"]],
+    "pids": [],
+    "vitestDurationSeconds": 21.29,
+    "modules": [
+      {
+        "projectName": "workerd/service-materialization",
+        "file": "packages/system-worker/tests/service-materialization/service-materialization.workerd.spec.ts",
+        "cases": [
+          [
+            "rolls back a failed output insert and recovers the same command before and after publication",
+            "passed"
+          ],
+          [
+            "retains noop and extension refusal without effects and restores both positions from history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication owner before provisioning ServiceVersionChain",
+            "passed"
+          ],
+          [
+            "refuses invalid publication duplicate position before provisioning ServiceVersionChain",
+            "passed"
+          ],
+          [
+            "refuses invalid publication gap without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication gap in the suffix without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication dispositionChainHash without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model version without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication model body without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication failure with operations without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication duplicate without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication reversed without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication external name without advancing history",
+            "passed"
+          ],
+          [
+            "refuses invalid publication external version without advancing history",
+            "passed"
+          ],
+          ["rolls back staged rows on branch-model-missing", "passed"],
+          ["rolls back staged rows on branch-resource-invalid", "passed"],
+          [
+            "resumes a split command page and installs its final resource identities and references",
+            "passed"
+          ]
+        ]
+      },
+      {
+        "projectName": "workerd/service-queries",
+        "file": "packages/system-worker/tests/service-queries/service-queries.workerd.spec.ts",
+        "cases": [
+          [
+            "decodes committed Service rows, projected columns and missing results through native queries",
+            "passed"
+          ],
+          [
+            "withholds a selected Actor resource for a different model",
+            "passed"
+          ],
+          ["withholds a selected Actor resource for a different ID", "passed"],
+          ["reads notes only from the release that created them", "passed"],
+          [
+            "refuses an unlisted Service before dispatching the query",
+            "passed"
+          ],
+          [
+            "refuses an unlisted version before dispatching the query",
+            "passed"
+          ],
+          ["refuses unknown root before preparing a Service read", "passed"],
+          [
+            "refuses unknown declaration before preparing a Service read",
+            "passed"
+          ],
+          ["refuses missing root before preparing a Service read", "passed"],
+          ["refuses changed root before preparing a Service read", "passed"],
+          [
+            "refuses missing filter model before preparing a Service read",
+            "passed"
+          ],
+          [
+            "refuses missing included model before preparing a Service read",
+            "passed"
+          ],
+          ["refuses unused model before preparing a Service read", "passed"],
+          [
+            "refuses changed filter model before preparing a Service read",
+            "passed"
+          ],
+          ["refuses raw before preparing a Service read", "passed"],
+          ["refuses unknown column before preparing a Service read", "passed"],
+          [
+            "refuses unknown relation before preparing a Service read",
+            "passed"
+          ],
+          ["refuses unknown filter before preparing a Service read", "passed"],
+          [
+            "refuses unsupported operator before preparing a Service read",
+            "passed"
+          ],
+          [
+            "refuses an unknown Service Actor operator@1 before selecting rows",
+            "passed"
+          ],
+          [
+            "refuses an unknown Service Actor auditor@2 before selecting rows",
+            "passed"
+          ],
+          [
+            "routes a hosted query to the exact Service release without transferring a Repo",
+            "passed"
+          ],
+          [
+            "keeps one registration for two overlapping pinned reads until the last returns",
+            "passed"
+          ],
+          [
+            "fences delayed cleanup and keeps an unreachable read owner identifiable",
+            "passed"
+          ],
+          [
+            "protects reads and authorization on an issued Service access handle through the execution semaphore",
+            "passed"
+          ]
+        ]
+      }
+    ]
+  },
+  "guard-local-batched": {
+    "cohorts": [
+      [
+        "workerd/retire-recorded-command",
+        "workerd/retire-release-registrations"
+      ]
+    ],
+    "pids": [6202],
+    "vitestDurationSeconds": 9.61,
+    "modules": [
+      {
+        "projectName": "workerd/retire-release-registrations",
+        "file": "packages/system-worker/tests/retire-release/retire-release-registrations.workerd.spec.ts",
+        "cases": [
+          [
+            "rejects the first Aggregate read and admission when retirement commits before their registrations",
+            "passed"
+          ]
+        ]
+      },
+      {
+        "projectName": "workerd/retire-recorded-command",
+        "file": "packages/system-worker/tests/retire-recorded-command/retire-recorded-command.workerd.spec.ts",
+        "cases": [
+          [
+            "holds the emitting release through frozen command delivery after parent compaction",
+            "passed"
+          ]
+        ]
+      }
+    ]
+  },
+  "guard-local-control": {
+    "cohorts": [
+      ["workerd/retire-recorded-command"],
+      ["workerd/retire-release-registrations"]
+    ],
+    "pids": [6691, 6692],
+    "vitestDurationSeconds": 8.52,
+    "modules": [
+      {
+        "projectName": "workerd/retire-release-registrations",
+        "file": "packages/system-worker/tests/retire-release/retire-release-registrations.workerd.spec.ts",
+        "cases": [
+          [
+            "rejects the first Aggregate read and admission when retirement commits before their registrations",
+            "passed"
+          ]
+        ]
+      },
+      {
+        "projectName": "workerd/retire-recorded-command",
+        "file": "packages/system-worker/tests/retire-recorded-command/retire-recorded-command.workerd.spec.ts",
+        "cases": [
+          [
+            "holds the emitting release through frozen command delivery after parent compaction",
+            "passed"
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+pair,control_run,split_run,control_wall_s,split_wall_s,wall_saved_s,control_runner_s,split_runner_s,runner_change_percent,control_green_s,split_green_s,control_last_job,split_last_job
+1,53147675325,53147699495,287,247,40,2071,2163,4.442298406566869,287,247,Vitest · Examples and remaining packages,Browser 1/3
+2,53147771799,53147746868,369,228,141,2143,2080,-2.9398040130657943,369,722,Vitest · Examples and remaining packages,Vitest · System Worker · Aggregate
+3,53147817923,53147844811,481,486,-5,2211,2157,-2.4423337856173677,481,486,Vitest · Examples and remaining packages,Vitest · Examples and remaining packages
+4,53147915556,53147891403,444,558,-114,2024,2220,9.683794466403173,669,558,Vitest · Examples and remaining packages,Vitest · Examples and remaining packages
+5,53147962262,53147986845,571,545,26,2061,2041,-0.9704027171276053,571,545,Vitest · Examples and remaining packages,Vitest · Examples and remaining packages

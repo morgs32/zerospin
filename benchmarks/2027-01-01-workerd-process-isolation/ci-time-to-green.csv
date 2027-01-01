@@ -1,0 +1,9 @@
+phase,arm,run,first_result,first_workflow_s,attempts,final,time_to_green_s,total_runner_s,url
+initial,batched,53144934272,failure,280,2,failure,,2408,https://github.com/morgs32/zerospin/actions/runs/53144934272
+initial,control,53144957989,failure,295,2,success,520,2532,https://github.com/morgs32/zerospin/actions/runs/53144957989
+initial,control,53145191362,success,257,1,success,257,2174,https://github.com/morgs32/zerospin/actions/runs/53145191362
+initial,batched,53145215329,failure,255,2,failure,,2233,https://github.com/morgs32/zerospin/actions/runs/53145215329
+guarded,control,53145632528,failure,261,2,success,475,2278,https://github.com/morgs32/zerospin/actions/runs/53145632528
+guarded,batched,53145657321,success,249,1,success,249,2184,https://github.com/morgs32/zerospin/actions/runs/53145657321
+guarded,batched,53145825092,success,345,1,success,345,2107,https://github.com/morgs32/zerospin/actions/runs/53145825092
+guarded,control,53145851277,success,372,1,success,372,2162,https://github.com/morgs32/zerospin/actions/runs/53145851277

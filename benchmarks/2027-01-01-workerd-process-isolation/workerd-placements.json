@@ -1,0 +1,3024 @@
+[
+  {
+    "project": "workerd/agent-node-aggregate",
+    "file": "packages/system-worker/tests/agent-node-aggregate/agent-node-aggregate.workerd.spec.ts",
+    "config": "packages/system-worker/tests/agent-node-aggregate/system.ts",
+    "runner": "agent",
+    "relatedVariants": ["agent-node-aggregate"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/agent-node-service",
+    "file": "packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts",
+    "config": "packages/system-worker/tests/agent-node-service/system.ts",
+    "runner": "agent",
+    "relatedVariants": ["agent-node-service", "agent-node-service-split"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/agent-node-service-split",
+    "file": "packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts",
+    "config": "packages/system-worker/tests/agent-node-service/system.ts",
+    "runner": "system",
+    "relatedVariants": ["agent-node-service", "agent-node-service-split"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-adapter-account-v1",
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-adapter-failures/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 1
+    },
+    "relatedVariants": [
+      "aggregate-adapter-failures",
+      "aggregate-adapter-failures-pinned",
+      "aggregate-adapter-failures-pinned-rebuild",
+      "aggregate-adapter-account-v1",
+      "aggregate-adapter-account-v2",
+      "aggregate-adapter-game-replay",
+      "aggregate-adapter-game-finished"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-adapter-account-v2",
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-adapter-failures/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 2
+    },
+    "relatedVariants": [
+      "aggregate-adapter-failures",
+      "aggregate-adapter-failures-pinned",
+      "aggregate-adapter-failures-pinned-rebuild",
+      "aggregate-adapter-account-v1",
+      "aggregate-adapter-account-v2",
+      "aggregate-adapter-game-replay",
+      "aggregate-adapter-game-finished"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-adapter-failures",
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-adapter-failures/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "aggregate-adapter-failures",
+      "aggregate-adapter-failures-pinned",
+      "aggregate-adapter-failures-pinned-rebuild",
+      "aggregate-adapter-account-v1",
+      "aggregate-adapter-account-v2",
+      "aggregate-adapter-game-replay",
+      "aggregate-adapter-game-finished"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-adapter-failures-pinned",
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-adapter-failures/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "aggregate-adapter-failures",
+      "aggregate-adapter-failures-pinned",
+      "aggregate-adapter-failures-pinned-rebuild",
+      "aggregate-adapter-account-v1",
+      "aggregate-adapter-account-v2",
+      "aggregate-adapter-game-replay",
+      "aggregate-adapter-game-finished"
+    ],
+    "pinned": true,
+    "releases": [],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-adapter-failures-pinned-rebuild",
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-adapter-failures/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "aggregate-adapter-failures",
+      "aggregate-adapter-failures-pinned",
+      "aggregate-adapter-failures-pinned-rebuild",
+      "aggregate-adapter-account-v1",
+      "aggregate-adapter-account-v2",
+      "aggregate-adapter-game-replay",
+      "aggregate-adapter-game-finished"
+    ],
+    "pinned": true,
+    "releases": [],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-adapter-game-finished",
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-adapter-failures/system.ts",
+    "runner": {
+      "aggregateName": "game",
+      "aggregateVersion": 3
+    },
+    "relatedVariants": [
+      "aggregate-adapter-failures",
+      "aggregate-adapter-failures-pinned",
+      "aggregate-adapter-failures-pinned-rebuild",
+      "aggregate-adapter-account-v1",
+      "aggregate-adapter-account-v2",
+      "aggregate-adapter-game-replay",
+      "aggregate-adapter-game-finished"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-adapter-game-replay",
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-adapter-failures/system.ts",
+    "runner": {
+      "aggregateName": "game",
+      "aggregateVersion": 2
+    },
+    "relatedVariants": [
+      "aggregate-adapter-failures",
+      "aggregate-adapter-failures-pinned",
+      "aggregate-adapter-failures-pinned-rebuild",
+      "aggregate-adapter-account-v1",
+      "aggregate-adapter-account-v2",
+      "aggregate-adapter-game-replay",
+      "aggregate-adapter-game-finished"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "game",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-history-fanout",
+    "file": "packages/system-worker/tests/aggregate-history-fanout/aggregate-history-fanout.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-history-fanout/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 1
+    },
+    "relatedVariants": [
+      "aggregate-history-fanout",
+      "aggregate-history-fanout-root"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-history-fanout-root",
+    "file": "packages/system-worker/tests/aggregate-history-fanout/aggregate-history-fanout.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-history-fanout/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "aggregate-history-fanout",
+      "aggregate-history-fanout-root"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-time",
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-time/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "aggregate-time",
+      "aggregate-time-v2",
+      "aggregate-time-v3",
+      "aggregate-time-v4",
+      "aggregate-time-v5",
+      "aggregate-time-v6"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 4
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 5
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 6
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 7
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-time-v2",
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-time/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 2
+    },
+    "relatedVariants": [
+      "aggregate-time",
+      "aggregate-time-v2",
+      "aggregate-time-v3",
+      "aggregate-time-v4",
+      "aggregate-time-v5",
+      "aggregate-time-v6"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 4
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 5
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 6
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 7
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-time-v3",
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-time/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 3
+    },
+    "relatedVariants": [
+      "aggregate-time",
+      "aggregate-time-v2",
+      "aggregate-time-v3",
+      "aggregate-time-v4",
+      "aggregate-time-v5",
+      "aggregate-time-v6"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 4
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 5
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 6
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 7
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-time-v4",
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-time/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 4
+    },
+    "relatedVariants": [
+      "aggregate-time",
+      "aggregate-time-v2",
+      "aggregate-time-v3",
+      "aggregate-time-v4",
+      "aggregate-time-v5",
+      "aggregate-time-v6"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 4
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 5
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 6
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 7
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-time-v5",
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-time/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 5
+    },
+    "relatedVariants": [
+      "aggregate-time",
+      "aggregate-time-v2",
+      "aggregate-time-v3",
+      "aggregate-time-v4",
+      "aggregate-time-v5",
+      "aggregate-time-v6"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 4
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 5
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 6
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 7
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/aggregate-time-v6",
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "config": "packages/system-worker/tests/aggregate-time/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 6
+    },
+    "relatedVariants": [
+      "aggregate-time",
+      "aggregate-time-v2",
+      "aggregate-time-v3",
+      "aggregate-time-v4",
+      "aggregate-time-v5",
+      "aggregate-time-v6"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 4
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 5
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 6
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 7
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/alarm-registries",
+    "file": "packages/system-worker/tests/alarm-registries/alarm-registries.workerd.spec.ts",
+    "config": "packages/system-worker/tests/alarm-registries/system.ts",
+    "runner": {
+      "serviceName": "dispatcher",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["alarm-registries"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "dispatcher",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/chain-command-delivery",
+    "file": "packages/system-worker/tests/chain-command-delivery/chain-command-delivery.workerd.spec.ts",
+    "config": "packages/system-worker/tests/chain-command-delivery/system.ts",
+    "runner": "system",
+    "relatedVariants": ["chain-command-delivery"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "dispatcher",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "marketplace",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/directory-recovery",
+    "file": "packages/system-worker/tests/team-chatroom-http/directory-recovery/directory-recovery.workerd.spec.ts",
+    "config": "packages/system-worker/tests/team-chatroom-http/directory-recovery/system.ts",
+    "runner": {
+      "aggregateName": "team",
+      "aggregateVersion": 2
+    },
+    "relatedVariants": ["directory-recovery"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "search",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/email-worker",
+    "file": "packages/system-worker/tests/email-worker/email-worker.workerd.spec.ts",
+    "config": "packages/system-worker/tests/email-worker/system.ts",
+    "runner": "system",
+    "relatedVariants": ["email-worker"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "mailbox",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/invitation-retirement",
+    "file": "examples/team-chatroom/tests/invitation-retirement/invitation-retirement.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/invitation-retirement/system.ts",
+    "runner": "system",
+    "relatedVariants": ["invitation-retirement"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/native-system-api",
+    "file": "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts",
+    "config": "packages/system-worker/tests/native-system-api/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "native-system-api",
+      "native-system-api-colocated",
+      "native-system-api-aggregate",
+      "native-system-api-service"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "mailbox",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "mailbox",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/native-system-api-aggregate",
+    "file": "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts",
+    "config": "packages/system-worker/tests/native-system-api/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 1
+    },
+    "relatedVariants": [
+      "native-system-api",
+      "native-system-api-colocated",
+      "native-system-api-aggregate",
+      "native-system-api-service"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "mailbox",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "mailbox",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/native-system-api-colocated",
+    "file": "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts",
+    "config": "packages/system-worker/tests/native-system-api/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "native-system-api",
+      "native-system-api-colocated",
+      "native-system-api-aggregate",
+      "native-system-api-service"
+    ],
+    "pinned": false,
+    "releases": [],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/native-system-api-service",
+    "file": "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts",
+    "config": "packages/system-worker/tests/native-system-api/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": [
+      "native-system-api",
+      "native-system-api-colocated",
+      "native-system-api-aggregate",
+      "native-system-api-service"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "mailbox",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "mailbox",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/profile-recovery",
+    "file": "packages/system-worker/tests/team-chatroom-http/profile-recovery/profile-recovery.workerd.spec.ts",
+    "config": "packages/system-worker/tests/team-chatroom-http/profile-recovery/system.ts",
+    "runner": {
+      "serviceName": "users",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["profile-recovery"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/repo-lifecycle",
+    "file": "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts",
+    "config": "packages/system-worker/tests/repo-lifecycle/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "repo-lifecycle",
+      "repo-lifecycle-aggregate",
+      "repo-lifecycle-service"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "dispatcher",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/repo-lifecycle-aggregate",
+    "file": "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts",
+    "config": "packages/system-worker/tests/repo-lifecycle/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 1
+    },
+    "relatedVariants": [
+      "repo-lifecycle",
+      "repo-lifecycle-aggregate",
+      "repo-lifecycle-service"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "dispatcher",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/repo-lifecycle-service",
+    "file": "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts",
+    "config": "packages/system-worker/tests/repo-lifecycle/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": [
+      "repo-lifecycle",
+      "repo-lifecycle-aggregate",
+      "repo-lifecycle-service"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "dispatcher",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/resource-changes",
+    "file": "packages/system-worker/tests/resource-changes/resource-changes.workerd.spec.ts",
+    "config": "packages/system-worker/tests/resource-changes/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 1
+    },
+    "relatedVariants": ["resource-changes"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/retained-command-admission",
+    "file": "packages/system-worker/tests/retained-command-admission/retained-command-admission.workerd.spec.ts",
+    "config": "packages/system-worker/tests/retained-command-admission/system.ts",
+    "runner": "system",
+    "relatedVariants": ["retained-command-admission"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/retire-recorded-command",
+    "file": "packages/system-worker/tests/retire-recorded-command/retire-recorded-command.workerd.spec.ts",
+    "config": "packages/system-worker/tests/retire-recorded-command/system.ts",
+    "runner": "system",
+    "relatedVariants": ["retire-recorded-command"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "dispatcher",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/retire-release-dependencies",
+    "file": "packages/system-worker/tests/repo-lifecycle/retire-release-dependencies.workerd.spec.ts",
+    "config": "packages/system-worker/tests/repo-lifecycle/system.ts",
+    "runner": "system",
+    "relatedVariants": ["retire-release-dependencies"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "agent-account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "agent-reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "dispatcher",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/retire-release-reads",
+    "file": "packages/system-worker/tests/retire-release/retire-release-reads.workerd.spec.ts",
+    "config": "packages/system-worker/tests/retire-release/system.ts",
+    "runner": {
+      "aggregateName": "account",
+      "aggregateVersion": 1
+    },
+    "relatedVariants": ["retire-release-reads"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/retire-release-registrations",
+    "file": "packages/system-worker/tests/retire-release/retire-release-registrations.workerd.spec.ts",
+    "config": "packages/system-worker/tests/retire-release/system.ts",
+    "runner": "system",
+    "relatedVariants": ["retire-release-registrations"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/selection-continuity",
+    "file": "examples/team-chatroom/tests/selection-continuity/selection-continuity.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-continuity/system.ts",
+    "runner": "system",
+    "relatedVariants": ["selection-continuity"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 7
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 3
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/selection-hosted-aggregate",
+    "file": "examples/team-chatroom/tests/selection-hosted/selection-hosted-aggregate.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-hosted/system.ts",
+    "runner": "system",
+    "relatedVariants": ["selection-hosted-aggregate"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 2
+        },
+        "retained": true
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/selection-hosted-service",
+    "file": "examples/team-chatroom/tests/selection-hosted-service/selection-hosted-service.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-hosted-service/system.ts",
+    "runner": "system",
+    "relatedVariants": ["selection-hosted-service"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/selection-independent-aggregate",
+    "file": "examples/team-chatroom/tests/selection-independent/selection-independent-aggregate.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-independent/system.ts",
+    "runner": {
+      "aggregateName": "organization",
+      "aggregateVersion": 2
+    },
+    "relatedVariants": ["selection-independent-aggregate"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/selection-independent-service",
+    "file": "examples/team-chatroom/tests/selection-independent/selection-independent-service.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-independent/system.ts",
+    "runner": {
+      "serviceName": "users",
+      "serviceVersion": 2
+    },
+    "relatedVariants": ["selection-independent-service"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/selection-initialization",
+    "file": "examples/team-chatroom/tests/selection-independent/selection-initialization.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-independent/system.ts",
+    "runner": "system",
+    "relatedVariants": ["selection-initialization"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/selection-readiness",
+    "file": "packages/system-worker/tests/repo-lifecycle/selection-readiness/selection-readiness.workerd.spec.ts",
+    "config": "packages/system-worker/tests/repo-lifecycle/selection-readiness/system.ts",
+    "runner": "system",
+    "relatedVariants": ["selection-readiness"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/selection-readiness-enrollment",
+    "file": "examples/team-chatroom/tests/selection-sparse/selection-readiness-enrollment.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-sparse/system.ts",
+    "runner": "system",
+    "relatedVariants": ["selection-readiness-enrollment"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "search",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/selection-readiness-paired",
+    "file": "examples/team-chatroom/tests/selection-sparse/selection-readiness-paired.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-sparse/system.ts",
+    "runner": {
+      "aggregateName": "team",
+      "aggregateVersion": 2
+    },
+    "relatedVariants": ["selection-readiness-paired"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "search",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/selection-readiness-publisher",
+    "file": "examples/team-chatroom/tests/selection-independent/selection-readiness-publisher.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/selection-independent/system.ts",
+    "runner": {
+      "serviceName": "users",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["selection-readiness-publisher"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/service-actor-connections",
+    "file": "packages/system-worker/tests/service-actor-connections/service-actor-connections.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-actor-connections/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-actor-connections"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-actor-prefix",
+    "file": "packages/system-worker/tests/service-actor-prefix/service-actor-prefix.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-actor-prefix/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-actor-prefix"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-adapter-failures",
+    "file": "packages/system-worker/tests/service-adapter-failures/service-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-adapter-failures/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 2
+    },
+    "relatedVariants": [
+      "service-adapter-failures",
+      "service-adapter-failures-v1"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-adapter-failures-v1",
+    "file": "packages/system-worker/tests/service-adapter-failures/service-adapter-failures.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-adapter-failures/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": [
+      "service-adapter-failures",
+      "service-adapter-failures-v1"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-command-admission",
+    "file": "packages/system-worker/tests/service-command-admission/service-command-admission.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-command-admission/system.ts",
+    "runner": "system",
+    "relatedVariants": ["service-command-admission"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "audit",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-external-delivery",
+    "file": "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-external-delivery/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "service-external-delivery",
+      "service-external-delivery-disconnect",
+      "service-external-delivery-pinned",
+      "service-external-delivery-pinned-branch"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-external-delivery-disconnect",
+    "file": "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-external-delivery/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "service-external-delivery",
+      "service-external-delivery-disconnect",
+      "service-external-delivery-pinned",
+      "service-external-delivery-pinned-branch"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-external-delivery-payment",
+    "file": "examples/shopping/tests/service-external-delivery-payment/service-external-delivery-payment.workerd.spec.ts",
+    "config": "examples/shopping/tests/service-external-delivery-payment/system.ts",
+    "runner": "system",
+    "relatedVariants": ["service-external-delivery-payment"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "marketplace",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "marketplace",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-external-delivery-pinned",
+    "file": "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-external-delivery/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "service-external-delivery",
+      "service-external-delivery-disconnect",
+      "service-external-delivery-pinned",
+      "service-external-delivery-pinned-branch"
+    ],
+    "pinned": true,
+    "releases": [],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-external-delivery-pinned-branch",
+    "file": "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-external-delivery/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "service-external-delivery",
+      "service-external-delivery-disconnect",
+      "service-external-delivery-pinned",
+      "service-external-delivery-pinned-branch"
+    ],
+    "pinned": true,
+    "releases": [],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-external-settlement",
+    "file": "packages/system-worker/tests/service-external-settlement/service-external-settlement.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-external-settlement/system.ts",
+    "runner": "system",
+    "relatedVariants": ["service-external-settlement"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-history-fanout",
+    "file": "packages/system-worker/tests/service-history-fanout/service-history-fanout.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-history-fanout/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-history-fanout"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-history-subscribers",
+    "file": "packages/system-worker/tests/service-history-subscribers/service-history-subscribers.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-history-subscribers/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": [
+      "service-history-subscribers",
+      "service-history-subscribers-v2"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-history-subscribers-v2",
+    "file": "packages/system-worker/tests/service-history-subscribers/service-history-subscribers.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-history-subscribers/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 2
+    },
+    "relatedVariants": [
+      "service-history-subscribers",
+      "service-history-subscribers-v2"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-materialization",
+    "file": "packages/system-worker/tests/service-materialization/service-materialization.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-materialization/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-materialization"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-projections",
+    "file": "packages/system-worker/tests/service-projections/service-projections.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-projections/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-projections"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "account",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-publication",
+    "file": "packages/system-worker/tests/service-publication/service-publication.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-publication/system.ts",
+    "runner": "system",
+    "relatedVariants": ["service-publication", "service-publication-v1"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-publication-v1",
+    "file": "packages/system-worker/tests/service-publication/service-publication.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-publication/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-publication", "service-publication-v1"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-queries",
+    "file": "packages/system-worker/tests/service-queries/service-queries.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-queries/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-queries"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-replay",
+    "file": "packages/system-worker/tests/service-replay/service-replay.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-replay/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-replay", "service-replay-historical"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-replay-historical",
+    "file": "packages/system-worker/tests/service-replay/service-replay.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-replay/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 2
+    },
+    "relatedVariants": ["service-replay", "service-replay-historical"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-replay-lifecycle",
+    "file": "examples/shopping/tests/service-replay-lifecycle/service-replay-lifecycle.workerd.spec.ts",
+    "config": "examples/shopping/tests/service-replay-lifecycle/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-replay-lifecycle"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": true
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 3
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 4
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/service-time",
+    "file": "packages/system-worker/tests/service-time/service-time.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-time/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 1
+    },
+    "relatedVariants": ["service-time", "service-time-replay-clock"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/service-time-replay-clock",
+    "file": "packages/system-worker/tests/service-time/service-time.workerd.spec.ts",
+    "config": "packages/system-worker/tests/service-time/system.ts",
+    "runner": {
+      "serviceName": "reservations",
+      "serviceVersion": 2
+    },
+    "relatedVariants": ["service-time", "service-time-replay-clock"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "reservations",
+          "serviceVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/shopping-owner-wide-activation",
+    "file": "examples/shopping/tests/owner-wide-activation/shopping-owner-wide-activation.workerd.spec.ts",
+    "config": "examples/shopping/tests/owner-wide-activation/system.ts",
+    "runner": "system",
+    "relatedVariants": [
+      "shopping-owner-wide-activation",
+      "shopping-owner-wide-activation-service"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "marketplace",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/shopping-owner-wide-activation-service",
+    "file": "examples/shopping/tests/owner-wide-activation/shopping-owner-wide-activation.workerd.spec.ts",
+    "config": "examples/shopping/tests/owner-wide-activation/system.ts",
+    "runner": {
+      "serviceName": "marketplace",
+      "serviceVersion": 1
+    },
+    "relatedVariants": [
+      "shopping-owner-wide-activation",
+      "shopping-owner-wide-activation-service"
+    ],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "marketplace",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/subscription-retirement",
+    "file": "examples/team-chatroom/tests/subscription-retirement/subscription-retirement.workerd.spec.ts",
+    "config": "examples/team-chatroom/tests/subscription-retirement/system.ts",
+    "runner": "system",
+    "relatedVariants": ["subscription-retirement"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "organization",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": true
+  },
+  {
+    "project": "workerd/team-chatroom-http",
+    "file": "packages/system-worker/tests/team-chatroom-http/team-chatroom-http.workerd.spec.ts",
+    "config": "packages/system-worker/tests/team-chatroom-http/system.ts",
+    "runner": "system",
+    "relatedVariants": ["team-chatroom-http"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "serviceName": "users",
+          "serviceVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/team-chatroom-identity",
+    "file": "packages/system-worker/tests/team-chatroom-identity/team-chatroom-identity.workerd.spec.ts",
+    "config": "packages/system-worker/tests/team-chatroom-identity/system.ts",
+    "runner": "system",
+    "relatedVariants": ["team-chatroom-identity"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "room",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "room",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  },
+  {
+    "project": "workerd/team-chatroom-recovery",
+    "file": "packages/system-worker/tests/team-chatroom-identity/team-chatroom-recovery.workerd.spec.ts",
+    "config": "packages/system-worker/tests/team-chatroom-identity/system.ts",
+    "runner": {
+      "aggregateName": "team",
+      "aggregateVersion": 2
+    },
+    "relatedVariants": ["team-chatroom-recovery"],
+    "pinned": false,
+    "releases": [
+      {
+        "release": {
+          "aggregateName": "room",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "room",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "team",
+          "aggregateVersion": 2
+        },
+        "retained": false
+      },
+      {
+        "release": {
+          "aggregateName": "user",
+          "aggregateVersion": 1
+        },
+        "retained": false
+      }
+    ],
+    "runtimeWideControl": false
+  }
+]

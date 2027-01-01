@@ -1,0 +1,910 @@
+[
+  {
+    "file": "examples/auth/tests/auth.node.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/error-contracts/tests/duplicate-constructor.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/error-contracts/tests/framework-errors.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/list-system/src/system.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/aggregate-chain-admission.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/command-declarations.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/compact-settlement.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/continuation-replay.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/dispatch-refusal.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/executable-release-grants.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/executable-release-lineage.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/promotion-checkout.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/promotion.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/reservation-status.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/system.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/tracking.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/wishlist.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/actor-grant-replay.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/attachment-copy.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/command-history-delivery.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/invitationInbox.spec.tsx",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/invitations.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/inviteeSession.spec.tsx",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/model-codec-outcomes.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/model-encoding.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-actor.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-aggregate.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-application-aggregate.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-application-service.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-backlog.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-encoding.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-enrollment.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-fanout-admission.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-fanout-catchup.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-fanout.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-harness.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-input.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-outcomes.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-profiles.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-publisher.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-relations.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-replacement.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-replay.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-service.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-session-reads.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-session.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-source.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-upgrades.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/sendMessage.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/team-chatroom/tests/subscriptions.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/tic-tac-toe/tests/computer-move.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/username/tests/avatar-api.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/username/tests/avatar-session.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/browser/tests/aggregate-replica-lifetime.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/browser/tests/local-identity.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/browser/tests/node-authentication.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/browser/tests/node-network-errors.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/browser/tests/node-subscriber-disposal.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/browser/tests/service-replica-lifetime.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/browser/tests/team-identity.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/cli/tests/deploy-recovery.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/cli/tests/development-restart.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/cli/tests/development-storage.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/cli/tests/same-release-builds.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/cli/tests/send-cloud-bundle.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/cli/tests/system-worker-entrypoint.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/src/contracts/commandOutcomeColumns.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/src/contracts/make/makeContractReadDb.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/src/contracts/nextCommandUuidV7.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/src/models/selectionInput.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/agent-contracts.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/aggregate-api-dependencies.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/authored-names.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/command-outcome.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/continuation-command-harness.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/continuation-declarations.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/continuation.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/contract-inputs.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/contract-output-validation.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/makeIdentity.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/model-resource-boundaries.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/node-final-before-reply.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/node-history-recovery.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/node-projection.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/node-subscriber-disposal.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/node-subscriber-publication.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/node-view-recovery.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/owner-wide-actor.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/private-subscriptions.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/receipt-delivery.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/release-api.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/service-api-dependencies.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/session-replay-refusal.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/session-result.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/session-staging-inverses.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/session-telemetry.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/subscription-cost.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/system-harness-admission.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/core/tests/trusted-release-grants.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/media-library/tests/storage.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/native/tests/connected-session.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/native/tests/connected-storage.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/native/tests/standalone-session.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/native/tests/swiftResources.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/react/tests/session-providers.spec.tsx",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/sdk/tests/installed-consumer.spec.mjs",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/storybook/tests/model-diagram.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/storybook/tests/model-story-layout.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/storybook/tests/modelSpecPlugin.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/actor-history.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/chain-original-outcomes.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/command-outcome-storage.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/connection-lock.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/delivery.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/enrollment.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/identity.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/private.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/resolution.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-chain/version-archive.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/actor-session-locks/actor-session-locks.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/agent-contracts/agent-admission.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/agent-contracts/agent-contracts.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/agent-contracts/agent-import.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/chain-command-delivery/actor-access.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/chain-command-delivery/actor-selections.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/chain-command-delivery/aggregate-release-work.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/chain-command-delivery/identity-access.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/chain-command-delivery/observe-recorded-command.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/chain-command-delivery/session-originals.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/command-evaluation-clock/command-evaluation-clock.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/native-system-api/foreground-delivery.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-lifecycle/executable-release-dependencies.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-lifecycle/named-aggregate-api.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-lifecycle/release-storage.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-names/repo-names.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/resource-changes/resource-change-index.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/service-command-admission/command-envelope.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/service-command-admission/inspectServiceReleaseWork.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/service-command-admission/prepareRecordedServiceDelivery.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/service-materialization/actor-originals.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/service-materialization/rebuild-enrollment.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "packages/system-worker/tests/team-chatroom-identity/sendMessage.spec.ts",
+    "projectName": "node"
+  },
+  {
+    "file": "scripts/alpha-consumers.spec.mjs",
+    "projectName": "node"
+  },
+  {
+    "file": "scripts/alpha-registry.spec.mjs",
+    "projectName": "node"
+  },
+  {
+    "file": "scripts/check-pr.spec.mjs",
+    "projectName": "node"
+  },
+  {
+    "file": "scripts/nx-test-targets.spec.mjs",
+    "projectName": "node"
+  },
+  {
+    "file": "scripts/verify-vitest.spec.mjs",
+    "projectName": "node"
+  },
+  {
+    "file": "examples/shopping/tests/checkout-history.spec.tsx",
+    "projectName": "shopping-components"
+  },
+  {
+    "file": "examples/shopping/tests/command-history.spec.tsx",
+    "projectName": "shopping-components"
+  },
+  {
+    "file": "examples/shopping/tests/shopping-cart-sidebar.spec.tsx",
+    "projectName": "shopping-components"
+  },
+  {
+    "file": "packages/system-worker/tests/agent-node-aggregate/agent-node-aggregate.workerd.spec.ts",
+    "projectName": "workerd/agent-node-aggregate"
+  },
+  {
+    "file": "packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts",
+    "projectName": "workerd/agent-node-service"
+  },
+  {
+    "file": "packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts",
+    "projectName": "workerd/agent-node-service-split"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/aggregate-adapter-account-v1"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/aggregate-adapter-account-v2"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/aggregate-adapter-failures"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/aggregate-adapter-failures-pinned"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/aggregate-adapter-failures-pinned-rebuild"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/aggregate-adapter-game-finished"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/aggregate-adapter-game-replay"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-history-fanout/aggregate-history-fanout.workerd.spec.ts",
+    "projectName": "workerd/aggregate-history-fanout"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-history-fanout/aggregate-history-fanout.workerd.spec.ts",
+    "projectName": "workerd/aggregate-history-fanout-root"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "projectName": "workerd/aggregate-time"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "projectName": "workerd/aggregate-time-v2"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "projectName": "workerd/aggregate-time-v3"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "projectName": "workerd/aggregate-time-v4"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "projectName": "workerd/aggregate-time-v5"
+  },
+  {
+    "file": "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts",
+    "projectName": "workerd/aggregate-time-v6"
+  },
+  {
+    "file": "packages/system-worker/tests/alarm-registries/alarm-registries.workerd.spec.ts",
+    "projectName": "workerd/alarm-registries"
+  },
+  {
+    "file": "packages/system-worker/tests/chain-command-delivery/chain-command-delivery.workerd.spec.ts",
+    "projectName": "workerd/chain-command-delivery"
+  },
+  {
+    "file": "packages/system-worker/tests/team-chatroom-http/directory-recovery/directory-recovery.workerd.spec.ts",
+    "projectName": "workerd/directory-recovery"
+  },
+  {
+    "file": "packages/system-worker/tests/email-worker/email-worker.workerd.spec.ts",
+    "projectName": "workerd/email-worker"
+  },
+  {
+    "file": "examples/team-chatroom/tests/invitation-retirement/invitation-retirement.workerd.spec.ts",
+    "projectName": "workerd/invitation-retirement"
+  },
+  {
+    "file": "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts",
+    "projectName": "workerd/native-system-api"
+  },
+  {
+    "file": "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts",
+    "projectName": "workerd/native-system-api-aggregate"
+  },
+  {
+    "file": "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts",
+    "projectName": "workerd/native-system-api-colocated"
+  },
+  {
+    "file": "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts",
+    "projectName": "workerd/native-system-api-service"
+  },
+  {
+    "file": "packages/system-worker/tests/team-chatroom-http/profile-recovery/profile-recovery.workerd.spec.ts",
+    "projectName": "workerd/profile-recovery"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts",
+    "projectName": "workerd/repo-lifecycle"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts",
+    "projectName": "workerd/repo-lifecycle-aggregate"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts",
+    "projectName": "workerd/repo-lifecycle-service"
+  },
+  {
+    "file": "packages/system-worker/tests/resource-changes/resource-changes.workerd.spec.ts",
+    "projectName": "workerd/resource-changes"
+  },
+  {
+    "file": "packages/system-worker/tests/retained-command-admission/retained-command-admission.workerd.spec.ts",
+    "projectName": "workerd/retained-command-admission"
+  },
+  {
+    "file": "packages/system-worker/tests/retire-recorded-command/retire-recorded-command.workerd.spec.ts",
+    "projectName": "workerd/retire-recorded-command"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-lifecycle/retire-release-dependencies.workerd.spec.ts",
+    "projectName": "workerd/retire-release-dependencies"
+  },
+  {
+    "file": "packages/system-worker/tests/retire-release/retire-release-reads.workerd.spec.ts",
+    "projectName": "workerd/retire-release-reads"
+  },
+  {
+    "file": "packages/system-worker/tests/retire-release/retire-release-registrations.workerd.spec.ts",
+    "projectName": "workerd/retire-release-registrations"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-continuity/selection-continuity.workerd.spec.ts",
+    "projectName": "workerd/selection-continuity"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-hosted/selection-hosted-aggregate.workerd.spec.ts",
+    "projectName": "workerd/selection-hosted-aggregate"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-hosted-service/selection-hosted-service.workerd.spec.ts",
+    "projectName": "workerd/selection-hosted-service"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-independent/selection-independent-aggregate.workerd.spec.ts",
+    "projectName": "workerd/selection-independent-aggregate"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-independent/selection-independent-service.workerd.spec.ts",
+    "projectName": "workerd/selection-independent-service"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-independent/selection-initialization.workerd.spec.ts",
+    "projectName": "workerd/selection-initialization"
+  },
+  {
+    "file": "packages/system-worker/tests/repo-lifecycle/selection-readiness/selection-readiness.workerd.spec.ts",
+    "projectName": "workerd/selection-readiness"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-sparse/selection-readiness-enrollment.workerd.spec.ts",
+    "projectName": "workerd/selection-readiness-enrollment"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-sparse/selection-readiness-paired.workerd.spec.ts",
+    "projectName": "workerd/selection-readiness-paired"
+  },
+  {
+    "file": "examples/team-chatroom/tests/selection-independent/selection-readiness-publisher.workerd.spec.ts",
+    "projectName": "workerd/selection-readiness-publisher"
+  },
+  {
+    "file": "packages/system-worker/tests/service-actor-connections/service-actor-connections.workerd.spec.ts",
+    "projectName": "workerd/service-actor-connections"
+  },
+  {
+    "file": "packages/system-worker/tests/service-actor-prefix/service-actor-prefix.workerd.spec.ts",
+    "projectName": "workerd/service-actor-prefix"
+  },
+  {
+    "file": "packages/system-worker/tests/service-adapter-failures/service-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/service-adapter-failures"
+  },
+  {
+    "file": "packages/system-worker/tests/service-adapter-failures/service-adapter-failures.workerd.spec.ts",
+    "projectName": "workerd/service-adapter-failures-v1"
+  },
+  {
+    "file": "packages/system-worker/tests/service-command-admission/service-command-admission.workerd.spec.ts",
+    "projectName": "workerd/service-command-admission"
+  },
+  {
+    "file": "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts",
+    "projectName": "workerd/service-external-delivery"
+  },
+  {
+    "file": "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts",
+    "projectName": "workerd/service-external-delivery-disconnect"
+  },
+  {
+    "file": "examples/shopping/tests/service-external-delivery-payment/service-external-delivery-payment.workerd.spec.ts",
+    "projectName": "workerd/service-external-delivery-payment"
+  },
+  {
+    "file": "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts",
+    "projectName": "workerd/service-external-delivery-pinned"
+  },
+  {
+    "file": "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts",
+    "projectName": "workerd/service-external-delivery-pinned-branch"
+  },
+  {
+    "file": "packages/system-worker/tests/service-external-settlement/service-external-settlement.workerd.spec.ts",
+    "projectName": "workerd/service-external-settlement"
+  },
+  {
+    "file": "packages/system-worker/tests/service-history-fanout/service-history-fanout.workerd.spec.ts",
+    "projectName": "workerd/service-history-fanout"
+  },
+  {
+    "file": "packages/system-worker/tests/service-history-subscribers/service-history-subscribers.workerd.spec.ts",
+    "projectName": "workerd/service-history-subscribers"
+  },
+  {
+    "file": "packages/system-worker/tests/service-history-subscribers/service-history-subscribers.workerd.spec.ts",
+    "projectName": "workerd/service-history-subscribers-v2"
+  },
+  {
+    "file": "packages/system-worker/tests/service-materialization/service-materialization.workerd.spec.ts",
+    "projectName": "workerd/service-materialization"
+  },
+  {
+    "file": "packages/system-worker/tests/service-projections/service-projections.workerd.spec.ts",
+    "projectName": "workerd/service-projections"
+  },
+  {
+    "file": "packages/system-worker/tests/service-publication/service-publication.workerd.spec.ts",
+    "projectName": "workerd/service-publication"
+  },
+  {
+    "file": "packages/system-worker/tests/service-publication/service-publication.workerd.spec.ts",
+    "projectName": "workerd/service-publication-v1"
+  },
+  {
+    "file": "packages/system-worker/tests/service-queries/service-queries.workerd.spec.ts",
+    "projectName": "workerd/service-queries"
+  },
+  {
+    "file": "packages/system-worker/tests/service-replay/service-replay.workerd.spec.ts",
+    "projectName": "workerd/service-replay"
+  },
+  {
+    "file": "packages/system-worker/tests/service-replay/service-replay.workerd.spec.ts",
+    "projectName": "workerd/service-replay-historical"
+  },
+  {
+    "file": "examples/shopping/tests/service-replay-lifecycle/service-replay-lifecycle.workerd.spec.ts",
+    "projectName": "workerd/service-replay-lifecycle"
+  },
+  {
+    "file": "packages/system-worker/tests/service-time/service-time.workerd.spec.ts",
+    "projectName": "workerd/service-time"
+  },
+  {
+    "file": "packages/system-worker/tests/service-time/service-time.workerd.spec.ts",
+    "projectName": "workerd/service-time-replay-clock"
+  },
+  {
+    "file": "examples/shopping/tests/owner-wide-activation/shopping-owner-wide-activation.workerd.spec.ts",
+    "projectName": "workerd/shopping-owner-wide-activation"
+  },
+  {
+    "file": "examples/shopping/tests/owner-wide-activation/shopping-owner-wide-activation.workerd.spec.ts",
+    "projectName": "workerd/shopping-owner-wide-activation-service"
+  },
+  {
+    "file": "examples/team-chatroom/tests/subscription-retirement/subscription-retirement.workerd.spec.ts",
+    "projectName": "workerd/subscription-retirement"
+  },
+  {
+    "file": "packages/system-worker/tests/team-chatroom-http/team-chatroom-http.workerd.spec.ts",
+    "projectName": "workerd/team-chatroom-http"
+  },
+  {
+    "file": "packages/system-worker/tests/team-chatroom-identity/team-chatroom-identity.workerd.spec.ts",
+    "projectName": "workerd/team-chatroom-identity"
+  },
+  {
+    "file": "packages/system-worker/tests/team-chatroom-identity/team-chatroom-recovery.workerd.spec.ts",
+    "projectName": "workerd/team-chatroom-recovery"
+  }
+]
