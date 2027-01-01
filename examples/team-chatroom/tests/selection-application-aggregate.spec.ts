@@ -131,10 +131,11 @@ function readProfiles(db: Effect.Success<typeof open>) {
     .all();
 }
 
-const readConversation = Effect.fn('test.readConversation')(function* (
-  db: Effect.Success<typeof open>,
-  userId: string,
-) {
+const readConversation = Effect.fn('test.readConversation')(function* (props: {
+  db: Effect.Success<typeof open>;
+  userId: string;
+}) {
+  const { db, userId } = props;
   const identity = { userId };
   const session = yield* decodeAggregateSession({
     ...address,
@@ -439,7 +440,9 @@ describe('Organization profile history', () => {
             expect(composer.feedback).toBe(
               'Your profile is still syncing. Try sending again shortly.',
             );
-            expect(yield* readConversation(original, 'jo')).toMatchObject([
+            expect(
+              yield* readConversation({ db: original, userId: 'jo' }),
+            ).toMatchObject([
               { modelName: 'profile', id: 'pro_alice', username: '@alice' },
             ]);
           } else {
@@ -557,9 +560,10 @@ describe('Organization profile history', () => {
 
         // Alice already has a selected username. Membership must fail before
         // the command can read that profile or create a message.
-        const refusedRead = yield* readConversation(original, 'alice').pipe(
-          Effect.exit,
-        );
+        const refusedRead = yield* readConversation({
+          db: original,
+          userId: 'alice',
+        }).pipe(Effect.exit);
         expect(Exit.findErrorOption(refusedRead)).toMatchObject({
           value: { code: 'session-access-revoked' },
         });
