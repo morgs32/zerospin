@@ -22,6 +22,7 @@ import { asc, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
@@ -73,6 +74,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { serviceSelectionWhere } from '../makeSelectionFanoutQueue/selectionBindingColumns.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import { ownerReleaseFetch } from '../ownerOperations/ownerReleaseFetch.js';
 import { getAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
@@ -109,6 +111,7 @@ import {
 } from './admitAggregateAgentCommandTx.js';
 import {
   admitCommandContinuation,
+  readPendingCommandDelivery,
   readVerifiedCommandDelivery,
 } from './admitCommandContinuation.js';
 import { admitDirectAggregateCommandTx } from './admitDirectAggregateCommandTx.js';
@@ -482,7 +485,7 @@ export class AggregateChain
     db: this.db,
     source: this.key,
     verify: (db, delivery) =>
-      readVerifiedCommandDelivery(db, delivery).pipe(Effect.map(Boolean)),
+      readVerifiedCommandDelivery({ db, delivery }).pipe(Effect.map(Boolean)),
     admit: delivery =>
       admitRecordedCommandFromAggregateChain({ source: this.key, delivery }),
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
@@ -517,7 +520,8 @@ export class AggregateChain
       Effect.gen({ self: this }, function* () {
         const binding = delivery.command.continuation;
         if (binding !== undefined) {
-          yield* this.#releaseWork.admission(binding.ownerVersion);
+          // The outbox verified its frozen operation before acknowledging it.
+          yield* this.#releaseWork.drain(binding.ownerVersion);
         }
         yield* admitCommandContinuation(this.db, {
           delivery,
@@ -1007,6 +1011,56 @@ export class AggregateChain
     );
   }
 
+  /** Prove the exact earlier same-release operation at its source Chain. */
+  async inspectAggregateRetirementDrain(input: {
+    position: typeof deliveryPositionSchema.Type;
+    command: typeof RecordedAggregateInputSchema.Type;
+  }) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const props = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            position: deliveryPositionSchema,
+            command: RecordedAggregateInputSchema,
+          }),
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'aggregate-producer-binding-invalid',
+            prefix: 'Invalid recorded Aggregate drain',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return yield* this.#verifyAggregateRetirementDrain(props);
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  readonly #verifyAggregateRetirementDrain = Effect.fn(
+    'AggregateChain.verifyAggregateRetirementDrain',
+  )(
+    function* (
+      this: AggregateChain,
+      props: {
+        position: typeof deliveryPositionSchema.Type;
+        command: typeof RecordedAggregateInputSchema.Type;
+      },
+    ) {
+      const { position, command } = props;
+      if (command.aggregateName !== this.key.aggregateName) return false;
+      const record = yield* readPendingCommandDelivery({
+        db: this.db,
+        position,
+      });
+      return (
+        record !== undefined &&
+        record.pending.aggregateVersion === command.aggregateVersion &&
+        record.pending.finalizedAt === null &&
+        record.observed.command.type === 'aggregate' &&
+        isEqual(record.observed.command.command, command)
+      );
+    }.bind(this),
+  );
+
   #validateFreshCommand(command: typeof AggregateAdmissionInputSchema.Type) {
     return this.#releaseWork
       .admission(command.aggregateVersion)
@@ -1020,6 +1074,7 @@ export class AggregateChain
       position: typeof deliveryPositionSchema.Type;
       command: typeof RecordedAggregateInputSchema.Type;
     },
+    aggregateSource?: typeof aggregateCommandProducer.schema.Type,
   ) {
     const { command, position } = delivery;
     if (delivery.source.systemId !== this.key.systemId) {
@@ -1036,12 +1091,43 @@ export class AggregateChain
         return yield* makeZerospinError('aggregate-command-owner-mismatch');
       }
       return yield* readRecordedAdmissionEvidence({
-        validate: this.#validateFreshCommand({
-          ...command,
-          origin: 'operation',
-          source,
-          ...position,
-        }),
+        validate: this.#releaseWork.admission(command.aggregateVersion).pipe(
+          Effect.catchIf(
+            error =>
+              error.code === 'owner-release-retired' &&
+              aggregateSource?.aggregateName === this.key.aggregateName,
+            error =>
+              Effect.gen({ self: this }, function* () {
+                if (!aggregateSource) return yield* Effect.fail(error);
+                const request = { command, position };
+                // Another instance of the same release can retain its own
+                // pending operation. A same-instance delivery reads locally.
+                const verified =
+                  aggregateSource.aggregateId === this.key.aggregateId
+                    ? yield* this.#verifyAggregateRetirementDrain(request)
+                    : yield* AggregateChain.getRepo({
+                        key: aggregateSource,
+                      }).pipe(
+                        Effect.flatMap(repo =>
+                          Effect.promise(() =>
+                            repo.inspectAggregateRetirementDrain(request),
+                          ),
+                        ),
+                        Effect.flatMap(readRpcEnvelope),
+                      );
+                if (!verified) return yield* Effect.fail(error);
+                yield* this.#releaseWork.drain(command.aggregateVersion);
+              }),
+          ),
+          Effect.andThen(
+            validateReleaseAdmission({
+              ...command,
+              origin: 'operation',
+              source,
+              ...position,
+            }),
+          ),
+        ),
         readSpec: getEmittingSystemSpec({
           aggregateName: command.aggregateName,
           aggregateVersion: command.aggregateVersion,
@@ -1101,6 +1187,7 @@ export class AggregateChain
           db: this.db,
           binding,
           through: request.through,
+          streamWhere: serviceSelectionWhere,
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -1119,9 +1206,9 @@ export class AggregateChain
             prefix: 'Invalid Service selection delivery',
           }),
         );
-        const { binding, registered } =
-          yield* this.#openServiceSelection(delivery);
-        yield* this.#releaseWork.admission(binding.aggregateVersion);
+        const { registered } = yield* this.#openServiceSelection(delivery);
+        // Selection delivery keeps its immutable binding even if that release
+        // can no longer admit application work.
         return yield* admitServiceSelectionBatch({
           delivery,
           registered,
@@ -1133,7 +1220,7 @@ export class AggregateChain
             getRepo: getAggregateVersionChain,
           }),
         );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 
@@ -1160,6 +1247,7 @@ export class AggregateChain
         const evidence = yield* this.#validateUnrecordedCommand(
           source,
           decoded,
+          decoded.source,
         );
         return yield* admitRecordedAggregateCommand(
           this.db,
@@ -1398,7 +1486,7 @@ export class AggregateChain
           db: this.db,
           key: this.key,
           submission,
-          admission: this.#releaseWork.admission,
+          admission: this.#releaseWork.drain,
           readSubmission: (aggregateVersion, position) =>
             getAggregateVersionRepo({
               key: { ...this.key, aggregateVersion },

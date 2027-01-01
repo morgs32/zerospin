@@ -5,7 +5,7 @@ import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelec
 import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import { and, eq, exists, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import {
@@ -13,7 +13,7 @@ import {
   selectionDbConfig,
 } from './selectionStorage.js';
 
-const { selections, pendingChanges } = selectionDbConfig.schema;
+const { selections, pendingChanges, subscriptions } = selectionDbConfig.schema;
 
 /** Read each enrolled graph once per phase, regardless of subscriber count.
  * Reevaluate after extensions even when only a related model was written.
@@ -29,8 +29,19 @@ export const captureSelectionChanges = Effect.fn('captureSelectionChanges')(
     if (!Object.values(release.actors).some(isSubscriptionActor)) {
       return Effect.void;
     }
+    // Once the last live interval is frozen, no future changes are owed.
+    // A later enrollment reads the materialized rows in its fresh snapshot.
+    const liveSubscribers = tx
+      .select({ id: subscriptions.subscriberId })
+      .from(subscriptions)
+      .where(
+        and(
+          eq(subscriptions.selectionId, selections.selectionId),
+          isNull(subscriptions.stopSourceIndex),
+        ),
+      );
     const graphs = yield* Effect.forEach(
-      tx.select().from(selections).all(),
+      tx.select().from(selections).where(exists(liveSubscribers)).all(),
       selection => {
         const read = readEnrolledSelection({ db: tx, release, selection });
         return read.pipe(Effect.map(before => ({ selection, before, read })));

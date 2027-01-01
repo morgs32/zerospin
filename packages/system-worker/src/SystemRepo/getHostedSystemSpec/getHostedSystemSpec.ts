@@ -3,10 +3,6 @@ import {
   OwnerReleaseSchema,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import {
-  getAggregateSelectionConsumers,
-  getServiceSelectionConsumers,
-} from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -29,17 +25,25 @@ function declaresSubscription(
   subscriber: IOwnerRelease,
 ) {
   if ('aggregateName' in source && 'serviceName' in subscriber) {
-    return getAggregateSelectionConsumers(spec, source).some(
-      consumer =>
-        consumer.serviceName === subscriber.serviceName &&
-        consumer.serviceVersion === subscriber.serviceVersion,
+    const release =
+      spec.services[subscriber.serviceName]?.releases[
+        subscriber.serviceVersion
+      ];
+    return Object.values(release?.subscriptions ?? {}).some(
+      subscription =>
+        subscription.aggregateName === source.aggregateName &&
+        subscription.aggregateVersion === source.aggregateVersion,
     );
   }
   if ('serviceName' in source && 'aggregateName' in subscriber) {
-    return getServiceSelectionConsumers(spec, source).some(
-      consumer =>
-        consumer.aggregateName === subscriber.aggregateName &&
-        consumer.aggregateVersion === subscriber.aggregateVersion,
+    const release =
+      spec.aggregates[subscriber.aggregateName]?.releases[
+        subscriber.aggregateVersion
+      ];
+    return Object.values(release?.subscriptions ?? {}).some(
+      subscription =>
+        subscription.serviceName === source.serviceName &&
+        subscription.serviceVersion === source.serviceVersion,
     );
   }
   return false;

@@ -49,8 +49,12 @@ import {
   catchupSelectionReadiness,
   resolveServiceSubscription,
   subscribeServiceSelection,
+  validateServiceSubscription,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
-import { readSelectionReadinessBound } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
+import {
+  readSelectionReadinessBound,
+  SelectionStopSchema,
+} from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
 import {
   getLocalServiceActorVersionRepo,
   getLocalServiceVersionChain,
@@ -612,6 +616,7 @@ export class ServiceVersionRepo
             readSelectionReadinessBound(props.binding, {
               kv: this.ctx.storage.kv,
               initializationId,
+              publisherVersion: this.key.serviceVersion,
             })
             ? this[prepareRepoStartup]()
             : this.activate();
@@ -623,6 +628,47 @@ export class ServiceVersionRepo
         readSourceIndex: tx => readServiceMaterializationHead(tx).serviceIndex,
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
       }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async stopSelection(
+    props: Parameters<IServiceVersionRepo['stopSelection']>[0],
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Schema.decodeUnknownEffect(SelectionStopSchema)(props, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'selection-binding-invalid',
+          prefix: 'Invalid Service selection stop',
+        }),
+        Effect.flatMap(({ binding, keepStream }) => {
+          const { systemId, aggregateName, aggregateVersion, aggregateId } =
+            binding;
+          return validateServiceSubscription({
+            subscription: {
+              binding,
+              subscriber: {
+                systemId,
+                aggregateName,
+                aggregateVersion,
+                aggregateId,
+              },
+            },
+            key: this.key,
+            activate: this[prepareRepoStartup],
+            getSystemSpec,
+          }).pipe(
+            Effect.flatMap(declared =>
+              this.#selectionFanout.stop(
+                { binding: declared, keepStream },
+                tx => readServiceMaterializationHead(tx).serviceIndex,
+              ),
+            ),
+          );
+        }),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -642,15 +688,16 @@ export class ServiceVersionRepo
       }).pipe(
         Effect.flatMap(declared =>
           Effect.gen({ self: this }, function* () {
-            const selectedThrough = yield* catchupSelectionReadiness({
+            const bound = yield* catchupSelectionReadiness({
               kv: this.ctx.storage.kv,
               subscription: props,
               binding: declared,
+              publisherVersion: this.key.serviceVersion,
             });
             return yield* this.#selectionFanout.catchup(
               declared,
               callerLifetime,
-              selectedThrough,
+              bound,
             );
           }),
         ),

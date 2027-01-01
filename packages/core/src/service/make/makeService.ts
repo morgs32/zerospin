@@ -416,15 +416,6 @@ function constructService(
     source => source.actor.exposedModels,
   );
   const selected = subscriptionModels(modelsByPublisher);
-  if (branchFrom) {
-    mapValues(sources, ({ aggregate }, actorName) => {
-      if (branchFrom.subscriptions[actorName]?.aggregate !== aggregate) {
-        throw new Error(
-          `Service subscription ${actorName} requires rebuildFrom to change Aggregate`,
-        );
-      }
-    });
-  }
   const { contracts, scheduled } = resolveDeclaredContracts(
     declaredContracts,
     declaredScheduled,

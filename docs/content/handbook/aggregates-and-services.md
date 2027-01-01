@@ -120,9 +120,9 @@ const accept = () => {
 return <Button onClick={accept}>Accept</Button>;
 ```
 
-The same Session stages `declineInvitation`. A prepared Session can stage either response offline. If only the Users inbox is available offline, the invitation says **Connect to respond**. A queued response grants no access.
+The same Session stages `declineInvitation`. A prepared invitee Session for that Team can stage either response offline. If that Team’s Session is unavailable offline, the inbox says **Connect to respond** for its offer. A queued response grants no access.
 
-Team’s [invitee Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/inviteeV1.ts) checks the current recipient, status and expiry. The [acceptance extension](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/contracts/acceptInvitationExtensionV1.ts) records the decision and grants the offered role in one transaction. Declining changes only the invitation. The invitee Session receives the command outcome, including any refusal. The subscription delivers the changed invitation to Users. Accepting Red’s offer leaves Blue’s offer pending.
+Team’s [invitee Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/inviteeV1.ts) checks the current recipient, status and expiry. The [acceptance extension](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/contracts/acceptInvitationExtensionV1.ts) records the decision and grants the offered role in one transaction. Declining changes only the invitation. The inbox matches the command outcome by Session ID and position in the owning Team’s history. Team republishes the changed invitation to Users, and the inbox enables **Open team** when it sees the accepted row. Accepting Red’s offer leaves Blue’s offer pending, even when both have the same invitation ID.
 
 [Try the invitation flow](/guides/media-library#invite-someone-to-read-team-attachments) in the example or see the [SDK declaration rules](/reference/sdk#actor-subscriptions).
 

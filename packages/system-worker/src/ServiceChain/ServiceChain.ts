@@ -1,8 +1,8 @@
 import {
   ActorFactsSchema,
   AgentServiceSubmissionSchema,
-  ServiceInitializationInputSchema,
   DirectServiceCommandSchema,
+  ServiceInitializationInputSchema,
   ServiceNodePushSchema,
   type RecordedServiceInputSchema,
 } from '@zerospin/core/contracts/CommandSchema';
@@ -23,6 +23,7 @@ import { asc, eq, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { restoreHistoryOutcomeRow } from '../actorCommandHistory/historyOutcomeRow.js';
 import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
@@ -60,6 +61,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { aggregateSelectionWhere } from '../makeSelectionFanoutQueue/selectionBindingColumns.js';
 import { isLocalRelease } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import type { IOriginalDeliveryWorker } from '../ownerOperations/ownerReleaseWorkerBindings.js';
@@ -111,6 +113,7 @@ import {
 } from './admitAggregateSelection.js';
 import {
   admitCommandContinuation,
+  readPendingCommandDelivery,
   readVerifiedCommandDelivery,
 } from './admitCommandContinuation.js';
 import { admitDirectServiceCommandTx } from './admitDirectServiceCommandTx.js';
@@ -561,7 +564,7 @@ export class ServiceChain
     db: this.db,
     source: this.key,
     verify: (db, delivery) =>
-      readVerifiedCommandDelivery(db, delivery).pipe(Effect.map(Boolean)),
+      readVerifiedCommandDelivery({ db, delivery }).pipe(Effect.map(Boolean)),
     admit: delivery =>
       admitRecordedCommandFromServiceChain({ source: this.key, delivery }),
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
@@ -596,7 +599,8 @@ export class ServiceChain
       Effect.gen({ self: this }, function* () {
         const binding = delivery.command.continuation;
         if (binding !== undefined) {
-          yield* this.#releaseWork.admission(binding.ownerVersion);
+          // The outbox verified its frozen operation before acknowledging it.
+          yield* this.#releaseWork.drain(binding.ownerVersion);
         }
         yield* admitCommandContinuation(this.db, {
           delivery,
@@ -845,6 +849,31 @@ export class ServiceChain
     );
   }
 
+  readonly #verifyServiceRetirementDrain = Effect.fn(
+    'ServiceChain.verifyServiceRetirementDrain',
+  )(
+    function* (
+      this: ServiceChain,
+      props: {
+        position: IRecordedPosition;
+        command: typeof RecordedServiceInputSchema.Type;
+      },
+    ) {
+      const { position, command } = props;
+      const record = yield* readPendingCommandDelivery({
+        db: this.db,
+        position,
+      });
+      return (
+        record !== undefined &&
+        record.pending.serviceVersion === command.serviceVersion &&
+        record.pending.finalizedAt === null &&
+        record.observed.command.type === 'service' &&
+        isEqual(record.observed.command.command, command)
+      );
+    }.bind(this),
+  );
+
   #validateFreshCommand(command: typeof ServiceAdmissionInputSchema.Type) {
     if (command.serviceName !== this.key.serviceName) {
       return Effect.fail(makeZerospinError('service-command-scope-mismatch'));
@@ -860,12 +889,36 @@ export class ServiceChain
     position: IRecordedPosition,
   ) =>
     readRecordedAdmissionEvidence({
-      validate: this.#validateFreshCommand({
-        ...command,
-        origin: 'operation',
-        source,
-        ...position,
-      }),
+      validate:
+        command.serviceName !== this.key.serviceName
+          ? Effect.fail(makeZerospinError('service-command-scope-mismatch'))
+          : this.#releaseWork.admission(command.serviceVersion).pipe(
+              Effect.catchIf(
+                error =>
+                  error.code === 'owner-release-retired' &&
+                  source === serviceCommandProducer.address(this.key),
+                error =>
+                  Effect.gen({ self: this }, function* () {
+                    if (
+                      !(yield* this.#verifyServiceRetirementDrain({
+                        command,
+                        position,
+                      }))
+                    ) {
+                      return yield* Effect.fail(error);
+                    }
+                    yield* this.#releaseWork.drain(command.serviceVersion);
+                  }),
+              ),
+              Effect.andThen(
+                validateReleaseAdmission({
+                  ...command,
+                  origin: 'operation',
+                  source,
+                  ...position,
+                }),
+              ),
+            ),
       readSpec: getEmittingSystemSpec({
         serviceName: command.serviceName,
         serviceVersion: command.serviceVersion,
@@ -910,6 +963,7 @@ export class ServiceChain
           db: this.db,
           binding,
           through: request.through,
+          streamWhere: aggregateSelectionWhere,
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -930,12 +984,13 @@ export class ServiceChain
             prefix: 'Invalid Aggregate selection delivery',
           }),
         );
-        const { binding, registered } = yield* this.#openAggregateSelection({
+        const { registered } = yield* this.#openAggregateSelection({
           source: delivery.source,
           binding: delivery.binding,
           input: delivery.inputs[0]!,
         });
-        yield* this.#releaseWork.admission(binding.serviceVersion);
+        // Selection delivery keeps its immutable binding even if that release
+        // can no longer admit application work.
         return yield* admitAggregateSelectionBatch({
           delivery,
           registered,
@@ -947,7 +1002,7 @@ export class ServiceChain
             getRepo: getServiceVersionChain,
           }),
         );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 
@@ -1262,7 +1317,7 @@ export class ServiceChain
           db: this.db,
           key: this.key,
           submission,
-          admission: this.#releaseWork.admission,
+          admission: this.#releaseWork.drain,
           readSubmission: (serviceVersion, position) =>
             getServiceVersionRepo({
               key: { ...this.key, serviceVersion },

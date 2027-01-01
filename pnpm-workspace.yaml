@@ -23,3 +23,4 @@ allowBuilds:
   workerd: true
 patchedDependencies:
   sql.js@1.14.1: patches/sql.js@1.14.1.patch
+  vitest@5.0.5: patches/vitest@5.0.5.patch

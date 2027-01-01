@@ -20,6 +20,7 @@ import type {
 } from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IServiceSelectionSubscription } from '../makeSelectionFanoutQueue/selectionEnrollment.js';
+import type { ISelectionStop } from '../makeSelectionFanoutQueue/selectionStorage.js';
 import type {
   IResourceBranchCursor,
   IResourceBranchPage,
@@ -84,6 +85,9 @@ export interface IServiceVersionRepo {
   subscribeSelection(
     props: IServiceSelectionSubscription,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  stopSelection(
+    props: ISelectionStop,
+  ): Promise<IRpcEnvelope<boolean, IZerospinErrorJson>>;
   catchupSelection(
     props: IServiceSelectionSubscription,
     callerLifetime?: ReadableStream<Uint8Array>,

@@ -166,6 +166,12 @@ describe('Service selection subscriptions', () => {
         release: { serviceName: 'users', serviceVersion: 1 },
       },
     ]);
+    expect(
+      getReleaseDependencies(profileSpec, {
+        serviceName: 'users',
+        serviceVersion: 1,
+      }),
+    ).toEqual([]);
   });
 
   it('opts in on Service Actor upgrade and preserves the exposed declaration through Aggregate upgrades', () => {

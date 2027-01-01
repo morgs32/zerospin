@@ -5,6 +5,12 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+// oxlint-disable-next-line eslint/no-restricted-imports -- Team's publisher selects the owning membership model.
+import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
+
+import { system as continuitySystem } from './selection-continuity/system.ts';
+import { teamV2 } from './selection-independent/teamV2.ts';
+import { usersV1 } from './selection-independent/usersV1.ts';
 import { exposed as profile } from './selection/exposedProfileV1.ts';
 import { organizationSession } from './selection/organizationSession.ts';
 import { organization } from './selection/organizationV1.ts';
@@ -201,6 +207,68 @@ describe('Actor inputs in the System harness', () => {
           { id: 'pro_jo', username: 'updated' },
         ]);
       }),
+  );
+
+  it.effect('opens the re-added profile subscription from V3 first', () =>
+    Effect.gen(function* () {
+      const { systemApi, flush } = yield* makeSystemHarness({
+        system: continuitySystem,
+      });
+      const { releases } = continuitySystem.aggregates.organization;
+      const users = systemApi.getServiceApi(usersV1);
+      const acme = {
+        aggregateName: 'organization',
+        aggregateId: 'acme',
+      } as const;
+      yield* users.saveProfiles({ organizationId: 'acme', suffix: 'initial' });
+      const readded = {
+        ...acme,
+        aggregateVersion: 3,
+        query: makeQueryDbVersion(releases[3]).findMany(profile),
+      };
+      yield* systemApi.executeAggregateQuery(readded);
+      yield* flush();
+      expect(yield* systemApi.executeAggregateQuery(readded)).toHaveLength(2);
+
+      const original = { ...readded, aggregateVersion: 1 } as const;
+      yield* systemApi.executeAggregateQuery(original);
+      yield* flush();
+      expect(yield* systemApi.executeAggregateQuery(original)).toEqual(
+        yield* systemApi.executeAggregateQuery(readded),
+      );
+      yield* users.saveProfiles({ organizationId: 'acme', suffix: 'later' });
+      yield* flush();
+      expect(yield* systemApi.executeAggregateQuery(original)).toHaveLength(4);
+      expect(yield* systemApi.executeAggregateQuery(readded)).toHaveLength(4);
+    }),
+  );
+
+  it.effect('replays the Team subscription when opening Users V3 first', () =>
+    Effect.gen(function* () {
+      const { systemApi, flush } = yield* makeSystemHarness({
+        system: continuitySystem,
+      });
+      const { releases } = continuitySystem.services.users;
+      const readded = {
+        serviceName: 'users',
+        serviceVersion: 3,
+        query: makeQueryDbVersion(releases[3]).findMany(membershipV1),
+      } as const;
+      expect(yield* systemApi.executeServiceQuery(readded)).toEqual([]);
+      const team = systemApi.getAggregateApi(teamV2, 'acme');
+      yield* team.addMembers({ suffix: 'initial' });
+      yield* flush();
+      expect(yield* systemApi.executeServiceQuery(readded)).toHaveLength(2);
+
+      const original = { ...readded, serviceVersion: 1 } as const;
+      yield* systemApi.executeServiceQuery(original);
+      yield* flush();
+      expect(yield* systemApi.executeServiceQuery(original)).toHaveLength(2);
+      yield* team.addMembers({ suffix: 'later' });
+      yield* flush();
+      expect(yield* systemApi.executeServiceQuery(original)).toHaveLength(4);
+      expect(yield* systemApi.executeServiceQuery(readded)).toHaveLength(4);
+    }),
   );
 
   it.effect(

@@ -348,6 +348,15 @@ const teamHttpReleases = [
   aggregateRelease('user', 1, join(teamHttp, 'system.ts'), 'userV1'),
   serviceRelease('users', 1, join(chatroom, 'usersV1.ts'), 'usersV1'),
 ];
+const directoryReadinessReleases = [
+  ...teamHttpReleases,
+  serviceRelease(
+    'search',
+    1,
+    join(teamHttp, 'directory-recovery/searchV1.ts'),
+    'searchV1',
+  ),
+];
 const profileFixtures = resolve('examples/team-chatroom/tests/selection');
 const profileReleases = [
   aggregateRelease(
@@ -402,12 +411,59 @@ const fixturePlacements: Readonly<
     releases: teamHttpReleases,
     runner: 'system',
   },
+  'invitation-retirement': {
+    releases: teamHttpReleases,
+    runner: 'system',
+  },
   'directory-recovery': {
     releases: [
       ...teamHttpReleases,
       serviceRelease('search', 1, './searchV1.ts', 'searchV1'),
     ],
     runner: { aggregateName: 'team', aggregateVersion: 2 },
+  },
+  'selection-continuity': {
+    releases: [
+      aggregateRelease(
+        'organization',
+        1,
+        '../selection/organizationV1.ts',
+        'organization',
+      ),
+      aggregateRelease(
+        'organization',
+        2,
+        '../selection/rebuiltOrganizationV2.ts',
+        'rebuiltOrganizationV2',
+      ),
+      aggregateRelease(
+        'organization',
+        3,
+        '../selection/rebuiltOrganizationV3.ts',
+        'rebuiltOrganizationV3',
+      ),
+      aggregateRelease(
+        'organization',
+        7,
+        './organizationV7.ts',
+        'organizationV7',
+      ),
+      aggregateRelease(
+        'team',
+        2,
+        '../selection-independent/teamV2.ts',
+        'teamV2',
+      ),
+      serviceRelease(
+        'users',
+        1,
+        '../selection-independent/usersV1.ts',
+        'usersV1',
+      ),
+      serviceRelease('users', 2, './usersV2.ts', 'usersV2'),
+      serviceRelease('users', 3, './usersV3.ts', 'usersV3'),
+    ],
+    runner: 'system',
   },
   'selection-independent-aggregate': {
     releases: independentSelectionReleases,
@@ -418,16 +474,12 @@ const fixturePlacements: Readonly<
     runner: { serviceName: 'users', serviceVersion: 2 },
   },
   'selection-readiness-paired': {
-    releases: [
-      ...teamHttpReleases,
-      serviceRelease(
-        'search',
-        1,
-        join(teamHttp, 'directory-recovery/searchV1.ts'),
-        'searchV1',
-      ),
-    ],
+    releases: directoryReadinessReleases,
     runner: { aggregateName: 'team', aggregateVersion: 2 },
+  },
+  'selection-readiness-enrollment': {
+    releases: directoryReadinessReleases,
+    runner: 'system',
   },
   'selection-hosted-aggregate': {
     releases: [
@@ -435,7 +487,7 @@ const fixturePlacements: Readonly<
         ...aggregateRelease(
           'organization',
           1,
-          '../selection/organizationV1.ts',
+          './organizationV1.ts',
           'organization',
         ),
         retained: true,
@@ -1245,6 +1297,28 @@ async function makeFixturePlacement(
           scriptName: hostedSelectionConsumer.name,
         },
       }),
+      ...(project === 'selection-hosted-aggregate' &&
+        bindNamespaces(
+          {
+            HOSTED_SELECTION_USERS_PUBLISHER:
+              workerOptions.durableObjects.SERVICE_VERSION_REPO,
+          },
+          getOwnerReleaseWorkerName('test-system', {
+            serviceName: 'users',
+            serviceVersion: 1,
+          }),
+        )),
+      ...(hostedServiceSelection &&
+        bindNamespaces(
+          {
+            HOSTED_SELECTION_TEAM_PUBLISHER:
+              workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+          },
+          getOwnerReleaseWorkerName('test-system', {
+            aggregateName: 'team',
+            aggregateVersion: 2,
+          }),
+        )),
       ...(aggregateRestoreOwner === undefined
         ? {}
         : {

@@ -10,6 +10,7 @@ import {
 import { getFailuresCodec } from '../contracts/failures.ts';
 import {
   operationPayloadSchema,
+  projectOperationsJsonSchema,
   projectOperationSpecs,
 } from '../contracts/operationSchema.ts';
 import {
@@ -93,8 +94,8 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
       };
     }),
     ...projectOperationSpecs(contract.operations),
-    operationsJsonSchema: Schema.toJsonSchemaDocument(
-      Schema.toEncoded(contract.operationsSchema),
+    operationsJsonSchema: projectOperationsJsonSchema(
+      contract.operationsSchema,
     ),
   };
 }

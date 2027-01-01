@@ -8,7 +8,7 @@ import {
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { makeZerospinError } from '@zerospin/error';
+import { ZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { isEqual, mapValues, uniqWith } from 'es-toolkit';
 
@@ -16,7 +16,7 @@ import { pendingHostedAttemptPrefix } from '../hostedPlacement.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
-import { isReleaseRetired } from './retiredRelease.js';
+import { isReleaseClosed, isReleaseRetired } from './retiredRelease.js';
 
 export type IExecutableReleaseDependency = IReleaseDependency & {
   readonly status: 'dependency';
@@ -122,17 +122,23 @@ function findSubscriptionCycle(edges: readonly IExecutableReleaseDependency[]) {
   return undefined;
 }
 
+/** These deployment refusals originate in the exact executable dependency graph. */
+export class ExecutableReleaseDependencyError extends ZerospinError<
+  'owner-release-retired' | 'system-spec-invalid'
+> {}
+
 /** Recheck the graph at inspection and at catalog acceptance using exact executable releases. */
 export const checkExecutableReleaseDependencies = Effect.fn(
   'SystemRepo.checkExecutableReleaseDependencies',
-)(function* (
-  spec: ISystemSpec,
-  retained: readonly ISystemSpec[],
-  kv: SyncKvStorage,
-) {
+)(function* (props: {
+  spec: ISystemSpec;
+  retained: readonly ISystemSpec[];
+  kv: SyncKvStorage;
+}) {
+  const { spec, retained, kv } = props;
   const incoming = [...executableReleaseDependencies([spec], kv)];
   for (const dependency of incoming) {
-    if (!isReleaseRetired(kv, dependency.release)) continue;
+    if (!isReleaseClosed(kv, dependency.release)) continue;
     const caller = dependency.caller ? `.${dependency.caller}` : '';
     const member =
       dependency.binding === 'subscription'
@@ -140,7 +146,7 @@ export const checkExecutableReleaseDependencies = Effect.fn(
         : dependency.binding === 'read'
           ? `.${dependency.method}`
           : `.${dependency.contractName}@${dependency.contractVersion}`;
-    return yield* makeZerospinError({
+    return yield* new ExecutableReleaseDependencyError({
       code: 'owner-release-retired',
       message: `${describeRelease(dependency.source)}${caller} requires retired ${describeRelease(dependency.release)}${member} (${dependency.binding}).`,
       extra: dependency,
@@ -154,7 +160,7 @@ export const checkExecutableReleaseDependencies = Effect.fn(
       ({ source, binding }) => `${describeRelease(source)} -[${binding}]->`,
     );
     const closing = cycle.at(-1)!;
-    return yield* makeZerospinError({
+    return yield* new ExecutableReleaseDependencyError({
       code: 'system-spec-invalid',
       message: `Executable release dependency cycle: ${path.join(' ')} ${describeRelease(closing.release)}.`,
       extra: { cycle },

@@ -3,8 +3,8 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { SelectionBindingSchema } from '@zerospin/core/models/selectionBinding';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import {
-  getAggregateSelectionSubscriptions,
-  getServiceSelectionSubscriptions,
+  getAggregateSelectionBindings,
+  getServiceSelectionBindings,
   requireDeclaredSelection,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -14,6 +14,10 @@ import * as Schema from 'effect/Schema';
 import type { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
+import {
+  aggregateSelectionWhere,
+  serviceSelectionWhere,
+} from './selectionBindingColumns.js';
 import {
   enrollSelectionTx,
   readSelectionReadinessBound,
@@ -49,6 +53,7 @@ const ServiceSubscription = Schema.Struct({
 });
 export type IAggregateSelectionSubscription = typeof AggregateSubscription.Type;
 export type IServiceSelectionSubscription = typeof ServiceSubscription.Type;
+
 type ISubscriptionLookup = {
   getSystemSpec: typeof getSystemSpec;
   activate: () => Promise<void>;
@@ -63,13 +68,14 @@ type IEnrollment = {
 function captureReadiness(
   kv: SyncKvStorage | undefined,
   subscription: { initializationId?: string },
+  publisherVersion: number,
 ) {
   const { initializationId } = subscription;
   if (initializationId === undefined) return undefined;
   if (!kv) {
     throw new Error('Selection readiness requires durable publisher storage');
   }
-  return { kv, initializationId };
+  return { kv, initializationId, publisherVersion };
 }
 
 export const catchupSelectionReadiness = Effect.fn('catchupSelectionReadiness')(
@@ -79,14 +85,16 @@ export const catchupSelectionReadiness = Effect.fn('catchupSelectionReadiness')(
       | IAggregateSelectionSubscription
       | IServiceSelectionSubscription;
     binding: typeof SelectionBindingSchema.Type;
+    publisherVersion: number;
   }) {
-    const capture = captureReadiness(props.kv, props.subscription);
+    const { kv, subscription, publisherVersion, binding } = props;
+    const capture = captureReadiness(kv, subscription, publisherVersion);
     if (!capture) return undefined;
-    const bound = readSelectionReadinessBound(props.binding, capture);
+    const bound = readSelectionReadinessBound(binding, capture);
     if (!bound || bound.selectedThrough > bound.materializedThrough) {
       return yield* makeZerospinError('selection-outcome-missing');
     }
-    return bound.selectedThrough;
+    return bound;
   },
 );
 
@@ -100,15 +108,28 @@ export const resolveAggregateSubscription = Effect.fn(
     subscription: IAggregateSelectionSubscription;
   },
 ) {
-  const { key, subscription, getSystemSpec, activate } = props;
-  const { subscriber, binding } = yield* Schema.decodeUnknownEffect(
-    AggregateSubscription,
-  )(subscription, { onExcessProperty: 'error' }).pipe(
+  const subscription = yield* Schema.decodeUnknownEffect(AggregateSubscription)(
+    props.subscription,
+    { onExcessProperty: 'error' },
+  ).pipe(
     mapParseError({
       code: 'selection-binding-invalid',
       prefix: 'Invalid Aggregate selection subscription',
     }),
   );
+  return yield* validateAggregateSubscription({ ...props, subscription });
+});
+
+export const validateAggregateSubscription = Effect.fn(
+  'AggregateVersionRepo.validateSubscription',
+)(function* (
+  props: ISubscriptionLookup & {
+    key: typeof AggregateAddress.Type;
+    subscription: IAggregateSelectionSubscription;
+  },
+) {
+  const { key, subscription, getSystemSpec, activate } = props;
+  const { subscriber, binding } = subscription;
   if (subscriber.systemId !== key.systemId) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }
@@ -120,7 +141,7 @@ export const resolveAggregateSubscription = Effect.fn(
   const declared = yield* requireDeclaredSelection({
     key: address,
     binding,
-    subscriptions: getAggregateSelectionSubscriptions(spec, address),
+    subscriptions: getAggregateSelectionBindings(spec, address),
   });
   yield* Effect.promise(activate);
   return declared;
@@ -145,7 +166,8 @@ export const subscribeAggregateSelection = Effect.fn(
       declared,
       getRelease(),
       readSourceIndex,
-      captureReadiness(kv, lookup.subscription),
+      aggregateSelectionWhere,
+      captureReadiness(kv, lookup.subscription, lookup.key.aggregateVersion),
     ),
   );
 });
@@ -158,15 +180,28 @@ export const resolveServiceSubscription = Effect.fn(
     subscription: IServiceSelectionSubscription;
   },
 ) {
-  const { key, subscription, getSystemSpec, activate } = props;
-  const { subscriber, binding } = yield* Schema.decodeUnknownEffect(
-    ServiceSubscription,
-  )(subscription, { onExcessProperty: 'error' }).pipe(
+  const subscription = yield* Schema.decodeUnknownEffect(ServiceSubscription)(
+    props.subscription,
+    { onExcessProperty: 'error' },
+  ).pipe(
     mapParseError({
       code: 'selection-binding-invalid',
       prefix: 'Invalid Service selection subscription',
     }),
   );
+  return yield* validateServiceSubscription({ ...props, subscription });
+});
+
+export const validateServiceSubscription = Effect.fn(
+  'ServiceVersionRepo.validateSubscription',
+)(function* (
+  props: ISubscriptionLookup & {
+    key: typeof ServiceAddress.Type;
+    subscription: IServiceSelectionSubscription;
+  },
+) {
+  const { key, subscription, getSystemSpec, activate } = props;
+  const { subscriber, binding } = subscription;
   if (subscriber.systemId !== key.systemId) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }
@@ -180,7 +215,7 @@ export const resolveServiceSubscription = Effect.fn(
   const declared = yield* requireDeclaredSelection({
     key: address,
     binding,
-    subscriptions: getServiceSelectionSubscriptions(spec, address),
+    subscriptions: getServiceSelectionBindings(spec, address),
   });
   yield* Effect.promise(activate);
   return declared;
@@ -205,7 +240,8 @@ export const subscribeServiceSelection = Effect.fn(
       declared,
       getRelease(),
       readSourceIndex,
-      captureReadiness(kv, lookup.subscription),
+      serviceSelectionWhere,
+      captureReadiness(kv, lookup.subscription, lookup.key.serviceVersion),
     ),
   );
 });

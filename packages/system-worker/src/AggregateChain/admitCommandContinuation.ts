@@ -23,24 +23,26 @@ type IDelivery = Omit<
   sourceIndex: number;
 };
 
-/** The outbox owns the exact operation even after the parent is compacted. */
-export const readVerifiedCommandDelivery = Effect.fn(
-  'AggregateChain.readVerifiedCommandDelivery',
-)(function* (
-  db: Pick<IDb<typeof aggregateChainDbConfig>, 'select'>,
-  delivery: IDelivery,
-) {
+/** Read the pending operation and verify the original parent before using it as evidence. */
+export const readPendingCommandDelivery = Effect.fn(
+  'AggregateChain.readPendingCommandDelivery',
+)(function* (props: {
+  db: Pick<IDb<typeof aggregateChainDbConfig>, 'select'>;
+  position: { sourceIndex: number; operationIndex: number };
+}) {
+  const { db, position } = props;
+  const { sourceIndex, operationIndex } = position;
   const { commandOperationOutbox, commands, commandProgress } =
     aggregateChainDbConfig.schema;
-  const { sourceIndex, ...expected } = delivery;
-  const position = and(
-    eq(commandOperationOutbox.aggregateIndex, sourceIndex),
-    eq(commandOperationOutbox.operationIndex, delivery.operationIndex),
-  );
   const pending = db
     .select()
     .from(commandOperationOutbox)
-    .where(position)
+    .where(
+      and(
+        eq(commandOperationOutbox.aggregateIndex, sourceIndex),
+        eq(commandOperationOutbox.operationIndex, operationIndex),
+      ),
+    )
     .get();
   if (pending === undefined) return;
 
@@ -65,22 +67,36 @@ export const readVerifiedCommandDelivery = Effect.fn(
       prefix: 'Invalid recorded command delivery',
     }),
   );
-  if (!isEqual(observed, { ...expected, aggregateIndex: sourceIndex })) {
-    return yield* makeZerospinError('command-continuation-unregistered');
-  }
   yield* validateContinuationParent({
     parent,
     parentCommandId: pending.parentCommandId,
     sourceIndex,
     version: pending.aggregateVersion,
-    declaration: delivery.command.continuation?.declaration,
+    declaration: observed.command.continuation?.declaration,
     compactedThroughIndex:
       parent === undefined
         ? (db.select().from(commandProgress).get()?.compactedThroughIndex ?? 0)
         : 0,
     code: 'command-continuation-unregistered',
   });
-  return pending;
+  return { pending, observed };
+});
+
+/** The outbox owns the exact operation even after the parent is compacted. */
+export const readVerifiedCommandDelivery = Effect.fn(
+  'AggregateChain.readVerifiedCommandDelivery',
+)(function* (props: {
+  db: Pick<IDb<typeof aggregateChainDbConfig>, 'select'>;
+  delivery: IDelivery;
+}) {
+  const { db, delivery } = props;
+  const { sourceIndex, ...expected } = delivery;
+  const record = yield* readPendingCommandDelivery({ db, position: delivery });
+  if (!record) return;
+  if (!isEqual(record.observed, { ...expected, aggregateIndex: sourceIndex })) {
+    return yield* makeZerospinError('command-continuation-unregistered');
+  }
+  return record.pending;
 });
 
 const admitCommandContinuationTx = makeTx(
@@ -94,7 +110,7 @@ const admitCommandContinuationTx = makeTx(
   },
 ) {
   const { delivery, continuation, key } = props;
-  const pending = yield* readVerifiedCommandDelivery(tx, delivery);
+  const pending = yield* readVerifiedCommandDelivery({ db: tx, delivery });
   if (pending === undefined) return;
   if (continuation !== null) {
     yield* appendAggregateCommand(tx, {

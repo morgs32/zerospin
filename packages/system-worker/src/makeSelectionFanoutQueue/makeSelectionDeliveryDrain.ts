@@ -1,7 +1,7 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import { makeZerospinError } from '@zerospin/error';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -9,7 +9,7 @@ import * as Exit from 'effect/Exit';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { withCallerLifetime } from '../SystemApi/makeCallerLifetime.js';
 
-import { subscriptionWhere } from './selectionBindingColumns.js';
+import { type ISelectionStreamWhere } from './selectionBindingColumns.js';
 import {
   aggregateSelectionBacklogLimit,
   countPendingSelectionCommits,
@@ -22,10 +22,11 @@ type IResume = (result: Effect.Effect<number, unknown>) => void;
 export function makeSelectionDeliveryDrain(props: {
   db: IDb;
   recoveryRegistry: IRecoveryRegistry;
+  streamWhere: ISelectionStreamWhere;
   due: (limit?: number) => number[];
   deliver: (subscriberId: number) => Effect.Effect<number, unknown>;
 }) {
-  const { db, recoveryRegistry, due, deliver } = props;
+  const { db, recoveryRegistry, streamWhere, due, deliver } = props;
   const waiters = new Map<number, Map<IResume, number>>();
   const capacityWaiters = new Map<
     (result: Effect.Effect<void>) => void,
@@ -113,7 +114,10 @@ export function makeSelectionDeliveryDrain(props: {
 
   // Install the waiter in the same synchronous turn as reading admission progress.
   // Cancelling it only detaches the caller. The Repo owns all delivery work.
-  const wait = (binding: ISelectionBinding, selectedThrough?: number) =>
+  const wait = (
+    binding: ISelectionBinding,
+    bound?: { selectedThrough: number; subscriberId: number },
+  ) =>
     Effect.callback<number, unknown>(resume => {
       const row = db
         .select({
@@ -129,7 +133,11 @@ export function makeSelectionDeliveryDrain(props: {
         )
         .where(
           and(
-            subscriptionWhere(subscriptions, binding),
+            streamWhere(subscriptions, binding),
+            isNull(subscriptions.stopSourceIndex),
+            bound
+              ? eq(subscriptions.subscriberId, bound.subscriberId)
+              : undefined,
             eq(selections.actorName, binding.actorName),
             eq(selections.actorVersion, binding.actorVersion),
             eq(selections.aggregateId, binding.aggregateId),
@@ -141,7 +149,8 @@ export function makeSelectionDeliveryDrain(props: {
         return;
       }
       const { subscriberId, acknowledgedIndex } = row;
-      const through = selectedThrough ?? Math.max(row.enrolledAt, row.tip);
+      const through =
+        bound?.selectedThrough ?? Math.max(row.enrolledAt, row.tip);
       if (
         through < row.enrolledAt ||
         through > Math.max(row.enrolledAt, row.tip)
@@ -184,8 +193,8 @@ export function makeSelectionDeliveryDrain(props: {
     (
       binding: ISelectionBinding,
       callerLifetime?: ReadableStream<Uint8Array>,
-      selectedThrough?: number,
-    ) => withCallerLifetime(wait(binding, selectedThrough), callerLifetime),
+      bound?: { selectedThrough: number; subscriberId: number },
+    ) => withCallerLifetime(wait(binding, bound), callerLifetime),
   );
   return { catchup, drainBacklog };
 }

@@ -13,8 +13,10 @@ import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessD
 import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { sql } from 'drizzle-orm';
+import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Fiber from 'effect/Fiber';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import * as Semaphore from 'effect/Semaphore';
@@ -52,8 +54,11 @@ import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { dualPublisherTeamV3 } from './selection/dualPublisherTeamV3.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { enrollFixtureSelection } from './selection/enrollFixtureSelection.ts';
+import { invitationUsersV3 } from './selection/invitationUsersV3.ts';
+import { invitationUsersV4 } from './selection/invitationUsersV4.ts';
 import { inviteeSession } from './selection/inviteeSession.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
+import { openSelectionStorage } from './selection/openSelectionStorage.ts';
 import { usersV2 } from './selection/usersV2.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -99,67 +104,360 @@ const openTeam = Effect.gen(function* () {
   return db;
 });
 
+const openInheritedSubscription = Effect.gen(function* () {
+  const registered = makeSystemSpec({
+    system: makeSystem({
+      ...system,
+      services: {
+        users: {
+          releases: {
+            1: usersV1,
+            2: usersV2,
+            3: invitationUsersV3,
+            4: invitationUsersV4,
+          },
+        },
+      },
+    }),
+  });
+  const db = yield* openHarnessDb(serviceChainDbConfig);
+  const { commands, selectionAssignments } = serviceChainDbConfig.schema;
+  const { systemId, aggregateName, aggregateVersion, aggregateId } =
+    invitations;
+  const source = {
+    systemId,
+    aggregateName,
+    aggregateVersion,
+    aggregateId,
+  };
+  const props = {
+    db,
+    key: { systemId, serviceName: 'users' },
+    registered,
+    commitWithRecovery: identity,
+  };
+  const input = {
+    _tag: 'Initial',
+    previousEndCommandId: null,
+    sourceIndex: 0,
+    changes: { upserted: [], deleted: [] },
+  } as const;
+  const inherited = { ...invitations, serviceVersion: 2 };
+  return {
+    db,
+    props,
+    source,
+    input,
+    inherited,
+    commands,
+    selectionAssignments,
+  };
+});
+
 describe('Invitation selection during replay', () => {
   it.effect(
-    'refuses fresh deliveries to a release that only inherits the import for replay',
+    'refuses an undeclared Actor without appending a command or assignment',
     () =>
       Effect.gen(function* () {
-        const spec = makeSystemSpec({
-          system: makeSystem({
-            ...system,
-            services: { users: { releases: { 1: usersV1, 2: usersV2 } } },
-          }),
-        });
-        const db = yield* openHarnessDb(serviceChainDbConfig);
-        const systemId = 'chatroom';
-        const source = {
-          systemId,
-          aggregateName: 'team',
-          aggregateVersion: 2,
-          aggregateId: 'red',
-        };
+        const {
+          db,
+          props,
+          source,
+          input,
+          inherited,
+          commands,
+          selectionAssignments,
+        } = yield* openInheritedSubscription;
         const refusal = yield* Effect.exit(
           admitAggregateSelection({
-            db,
-            key: { systemId, serviceName: 'users' },
-            registered: spec,
-            commitWithRecovery: identity,
+            ...props,
             delivery: {
               source,
-              binding: {
-                ...source,
-                actorName: 'invitationPublisher',
-                actorVersion: 1,
-                namespace: 'invitationPublisher',
-                serviceName: 'users',
-                serviceVersion: 2,
-              },
-              input: {
-                _tag: 'Initial',
-                sourceIndex: 0,
-                changes: { upserted: [], deleted: [] },
-              },
+              binding: { ...inherited, actorVersion: 7 },
+              input,
             },
-          }).pipe(
-            Effect.provideService(ServiceVersionChains, {
-              getRepo: () => Effect.die('Unexpected history read'),
-            }),
-          ),
+          }),
         );
         expect(Exit.findErrorOption(refusal)).toMatchObject({
           value: { code: 'selection-binding-mismatch' },
         });
+        expect(db.select().from(commands).all()).toEqual([]);
+        expect(db.select().from(selectionAssignments).all()).toEqual([]);
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: () => Effect.die('Unexpected history read'),
+        }),
+      ),
+  );
+
+  // 1. Admit the original start.
+  // 2. Compare exact and conflicting retries concurrently.
+  it.effect(
+    'recovers the exact original start and refuses mismatched retry bindings',
+    () =>
+      Effect.gen(function* () {
+        const {
+          db,
+          props,
+          source,
+          input,
+          inherited,
+          commands,
+          selectionAssignments,
+        } = yield* openInheritedSubscription;
+
+        // 1 — Record the assignment for the exact evaluator binding.
+        const original = yield* admitAggregateSelection({
+          ...props,
+          delivery: { source, binding: invitations, input },
+        });
+
+        // 2 — Only the exact retry recovers the existing assignment.
+        const [retry, wrongBinding, conflict] = yield* Effect.all(
+          [
+            admitAggregateSelection({
+              ...props,
+              delivery: { source, binding: invitations, input },
+            }),
+            Effect.exit(
+              admitAggregateSelection({
+                ...props,
+                delivery: { source, binding: inherited, input },
+              }),
+            ),
+            Effect.exit(
+              admitAggregateSelection({
+                ...props,
+                delivery: {
+                  source,
+                  binding: invitations,
+                  input: { ...input, sourceIndex: 1 },
+                },
+              }),
+            ),
+          ],
+          { concurrency: 2 },
+        );
+        expect(retry).toEqual(original);
+        expect(Exit.findErrorOption(wrongBinding)).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
+        expect(original).toMatchObject({
+          binding: invitations,
+          sourceIndex: 0,
+          destinationIndex: 1,
+        });
+        expect(Exit.findErrorOption(conflict)).toMatchObject({
+          value: { code: 'selection-initial-conflict' },
+        });
+        expect(db.select().from(commands).all()).toHaveLength(1);
+        expect(db.select().from(selectionAssignments).all()).toMatchObject([
+          {
+            ...invitations,
+            id: original.id,
+            sourceIndex: 0,
+            destinationIndex: 1,
+          },
+        ]);
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: () => Effect.die('Unexpected history read'),
+        }),
+      ),
+  );
+  // 1. Enroll the first interval and hold the committed start reply.
+  // 2. Retire the first evaluator and recover start progress.
+  // 3. Stop the interval and hold the committed end reply.
+  // 4. Open a same-position successor and release the stale replies.
+  // 5. End the successor and reopen the publisher before enrolling again.
+  it.effect(
+    'recovers start and end replies at source 5 before a fresh interval at the same position',
+    () =>
+      Effect.gen(function* () {
+        const { props, source, inherited, db, commands, selectionAssignments } =
+          yield* openInheritedSubscription;
+        const store = yield* openSelectionStorage(
+          makeResourceDbConfig({
+            models,
+            otherTables: aggregateVersionRepoDbConfig.tables,
+          }),
+        );
+        const successor = { ...invitations, serviceVersion: 3 };
+        const readIndex = () => 5;
+        const started = yield* Deferred.make<void>();
+        const ended = yield* Deferred.make<void>();
+        const lateReply = yield* Deferred.make<void>();
+        const firstRuntime = yield* openSelectionAlarms;
+        const firstQueue = makeSelectionFanoutQueue({
+          db: store.db,
+          recoveryRegistry: firstRuntime.recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) =>
+            Effect.gen(function* () {
+              const assigned = yield* admitAggregateSelectionBatch({
+                ...props,
+                delivery: { source, binding, inputs },
+              });
+              if (inputs[0]?._tag === 'Initial') {
+                yield* Deferred.succeed(started, undefined);
+              } else {
+                yield* Deferred.succeed(ended, undefined);
+              }
+              yield* Deferred.await(lateReply);
+              return assigned;
+            }).pipe(
+              Effect.provideService(ServiceVersionChains, {
+                getRepo: () => Effect.die('Unexpected history read'),
+              }),
+            ),
+        });
+
+        // 1 — The old readiness waiter has no publisher acknowledgement yet.
+        yield* enrollFixtureSelection(store.db, invitations, teamV2, readIndex);
+        yield* enrollFixtureSelection(store.db, inherited, teamV2, readIndex);
+        const [original] = firstQueue.due();
+        const staleStart = yield* Effect.forkChild(
+          firstQueue.catchup(invitations, undefined, {
+            subscriberId: original!,
+            selectedThrough: 5,
+          }),
+        );
+        yield* Deferred.await(started);
+        const [start] = db.select().from(selectionAssignments).all();
+        expect(start).toMatchObject({
+          serviceVersion: 1,
+          sourceIndex: 5,
+          destinationIndex: 1,
+        });
+
+        // 2 — The sibling keeps the original stream and the retired binding cannot re-enroll.
         expect(
-          db.select().from(serviceChainDbConfig.schema.commands).all(),
-        ).toEqual([]);
-        expect(
-          db
-            .select()
-            .from(serviceChainDbConfig.schema.selectionAssignments)
-            .all(),
-        ).toEqual([]);
+          yield* firstQueue.stop(
+            { binding: invitations, keepStream: true },
+            readIndex,
+          ),
+        ).toBe(true);
+        const staleEnrolment = yield* Effect.exit(
+          enrollFixtureSelection(store.db, invitations, teamV2, readIndex),
+        );
+        expect(Exit.findErrorOption(staleEnrolment)).toMatchObject({
+          value: { code: 'owner-release-retired' },
+        });
+        const reopened = yield* openSelectionAlarms;
+        const connect = (recoveryRegistry: typeof reopened.recoveryRegistry) =>
+          makeSelectionFanoutQueue({
+            db: store.db,
+            recoveryRegistry,
+            admitAggregateSelection: ({ binding, inputs }) =>
+              admitAggregateSelectionBatch({
+                ...props,
+                delivery: { source, binding, inputs },
+              }).pipe(
+                Effect.provideService(ServiceVersionChains, {
+                  getRepo: () => Effect.die('Unexpected history read'),
+                }),
+              ),
+          });
+        const queue = connect(reopened.recoveryRegistry);
+        yield* reopened.alarms.run();
+        yield* reopened.settled;
+        expect(queue.due()).toEqual([]);
+        expect(db.select().from(commands).all()).toHaveLength(1);
+
+        // 3 — The successor must wait until the publisher acknowledges the end.
+        const stop = { binding: inherited, keepStream: false };
+        expect(yield* firstQueue.stop(stop, readIndex)).toBe(false);
+        const pending = yield* Effect.exit(
+          enrollFixtureSelection(store.db, successor, teamV2, readIndex),
+        );
+        expect(Exit.findErrorOption(pending)).toMatchObject({
+          value: { code: 'selection-enrollment-stop-pending' },
+        });
+        const staleEnd = yield* Effect.forkChild(firstQueue.deliver(original!));
+        yield* Deferred.await(ended);
+        const [, end] = db.select().from(selectionAssignments).all();
+        expect(end).toMatchObject({
+          serviceVersion: 1,
+          sourceIndex: 5,
+          destinationIndex: 2,
+        });
+        expect(end?.id).not.toBe(start?.id);
+        expect(yield* queue.stop(stop, readIndex)).toBe(false);
+        yield* reopened.alarms.run();
+        yield* reopened.settled;
+        expect(yield* queue.stop(stop, readIndex)).toBe(true);
+        expect(db.select().from(commands).all()).toHaveLength(2);
+
+        // 4 — The acknowledged End permits a fresh start at the same source position.
+        yield* enrollFixtureSelection(store.db, successor, teamV2, readIndex);
+        const [next] = queue.due();
+        expect(next).not.toBe(original);
+        const { subscriptions } = selectionDbConfig.schema;
+        expect(store.db.select().from(subscriptions).all()).toMatchObject([
+          { subscriberId: next, previousEndCommandId: end?.id },
+        ]);
+        const staleCatchup = yield* Effect.exit(
+          queue.catchup(invitations, undefined, {
+            subscriberId: original!,
+            selectedThrough: 5,
+          }),
+        );
+        expect(Exit.findErrorOption(staleCatchup)).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
+        yield* queue.deliver(next!);
+        const [, , fresh] = db.select().from(selectionAssignments).all();
+        expect(fresh).toMatchObject({
+          serviceVersion: 3,
+          sourceIndex: 5,
+          destinationIndex: 3,
+        });
+        expect(fresh?.id).not.toBe(end?.id);
+        expect(staleStart.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(lateReply, undefined);
+        for (const stale of [staleStart, staleEnd]) {
+          expect(Exit.findErrorOption(yield* Fiber.await(stale))).toMatchObject(
+            {
+              value: { code: 'selection-acknowledgement-mismatch' },
+            },
+          );
+        }
+        expect(yield* queue.stop(stop, readIndex)).toBe(true);
+        expect(yield* queue.catchup(successor)).toBe(5);
+        expect(db.select().from(commands).all()).toMatchObject([
+          { id: start?.id, commandName: 'startSubscription' },
+          { id: end?.id, commandName: 'endSubscription' },
+          { id: fresh?.id, commandName: 'startSubscription' },
+        ]);
+
+        // 5 — A second replacement keeps the latest end and both original stop acknowledgements.
+        const secondStop = { binding: successor, keepStream: false };
+        expect(yield* queue.stop(secondStop, readIndex)).toBe(false);
+        yield* queue.deliver(next!);
+        const secondEnd = db.select().from(selectionAssignments).all().at(-1);
+        expect(secondEnd).toMatchObject({
+          sourceIndex: 5,
+          destinationIndex: 4,
+        });
+
+        yield* store.reopen;
+        const restarted = connect(
+          (yield* openSelectionAlarms).recoveryRegistry,
+        );
+        const latest = { ...successor, serviceVersion: 4 };
+        yield* enrollFixtureSelection(store.db, latest, teamV2, readIndex);
+        const [latestId] = restarted.due();
+        expect(latestId).toBeGreaterThan(next!);
+        expect(store.db.select().from(subscriptions).all()).toMatchObject([
+          { subscriberId: latestId, previousEndCommandId: secondEnd?.id },
+        ]);
+        expect(yield* restarted.stop(stop, readIndex)).toBe(true);
+        expect(yield* restarted.stop(secondStop, readIndex)).toBe(true);
+        expect(restarted.due()).toEqual([latestId]);
+        expect(yield* restarted.catchup(latest)).toBe(5);
+        expect(db.select().from(selectionAssignments).all()).toHaveLength(5);
       }),
   );
+
   it.effect('captures the inherited branch rows in the pending baseline', () =>
     Effect.gen(function* () {
       const db = yield* openEmpty;
@@ -428,8 +726,11 @@ describe('Search directory replay after repinning Team', () => {
       { orderBy: { id: 'asc' } },
     );
 
+  // 1. Admit sparse updates and replay both pins.
+  // 2. Verify release-local evaluations.
+  // 3. Recover both views from retained evaluations.
   it.effect(
-    'keeps delayed updates, removals and reappearances on Search V1 through replay and recovery',
+    'replays each pin independently through delayed changes, removals and recovery',
     () => {
       const histories = new Map<number, IEvaluatedServiceCommand[]>();
       return Effect.gen(function* () {
@@ -480,6 +781,7 @@ describe('Search directory replay after repinning Team', () => {
         ) => [
           {
             _tag: 'Initial' as const,
+            previousEndCommandId: null,
             sourceIndex,
             changes: { upserted, deleted: [] },
           },
@@ -508,12 +810,13 @@ describe('Search directory replay after repinning Team', () => {
         };
         const chain = { db, key, registered, commitWithRecovery: identity };
 
-        // Both Search releases follow every finalized ServiceChain position.
+        // 1 — Every release follows the same finalized positions.
         const rows: IServiceCommandOccurrence[] = [];
         for (const [owner, inputs, currentOffers] of [
           [earlier, baseline(5, [original, kept, omitted]), []],
+          [earlier, [delayed[0]], []],
           [current, baseline(9, replacement), replacement],
-          [earlier, delayed, replacement],
+          [earlier, [delayed[1]], replacement],
         ] as const) {
           const { source, binding } = owner;
           const assigned = yield* admitAggregateSelectionBatch({
@@ -542,12 +845,12 @@ describe('Search directory replay after repinning Team', () => {
           );
         }
 
-        // Each ServiceVersionChain retains its own evaluation of those inputs.
+        // 2 — Updates from the other pin advance without operations.
         expect(
           rows.map(
             row => row.origin === 'subscription' && row.publisherVersion,
           ),
-        ).toEqual([2, 3, 2, 2]);
+        ).toEqual([2, 2, 3, 2]);
         for (const { key, repo, source } of [earlier, current]) {
           const history = [];
           for (const command of rows) {
@@ -572,6 +875,8 @@ describe('Search directory replay after repinning Team', () => {
           }
           histories.set(key.serviceVersion, history);
         }
+
+        // 3 — Reconstructed views retain the rows selected by their own pins.
         for (const [release, expected] of [
           [earlier, [late, returned]],
           [current, replacement],

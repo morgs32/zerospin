@@ -266,8 +266,11 @@ contract lineage. Historical
 source, intermediate and descendant Contract codecs are included automatically,
 without another authored registry. It rejects conflicting definitions under one
 owner-local version identity. Receiving boundaries validate registry identities,
-model references, release bindings and grants. Historical metadata provides
-coverage; fresh commands still require the addressed release's exact grant.
+model references, release bindings and grants. For each subscription, they also
+check that the private contracts' encoded operation schemas describe the exact
+subscribed models and their allowed create, update and delete operations.
+Historical metadata provides coverage; fresh commands still require the
+addressed release's exact grant.
 
 SystemRepo retains the complete accepted snapshot and owner pins. It compares
 each supplied identity with prior snapshots, including releases omitted from

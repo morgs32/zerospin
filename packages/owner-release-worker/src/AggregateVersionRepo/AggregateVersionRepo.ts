@@ -62,8 +62,12 @@ import {
   catchupSelectionReadiness,
   resolveAggregateSubscription,
   subscribeAggregateSelection,
+  validateAggregateSubscription,
 } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
-import { readSelectionReadinessBound } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
+import {
+  readSelectionReadinessBound,
+  SelectionStopSchema,
+} from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionStorage';
 import {
   getAggregateVersionChain,
   getLocalAggregateActorVersionRepo,
@@ -647,6 +651,7 @@ export class AggregateVersionRepo
             readSelectionReadinessBound(props.binding, {
               kv: this.ctx.storage.kv,
               initializationId,
+              publisherVersion: this.key.aggregateVersion,
             })
             ? this[prepareRepoStartup]()
             : this.activate();
@@ -656,6 +661,45 @@ export class AggregateVersionRepo
         getSystemSpec,
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
       }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async stopSelection(
+    props: Parameters<IAggregateVersionRepo['stopSelection']>[0],
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Schema.decodeUnknownEffect(SelectionStopSchema)(props, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'selection-binding-invalid',
+          prefix: 'Invalid Aggregate selection stop',
+        }),
+        Effect.flatMap(({ binding, keepStream }) => {
+          const { systemId, serviceName, serviceVersion } = binding;
+          return validateAggregateSubscription({
+            subscription: {
+              binding,
+              subscriber: {
+                systemId,
+                serviceName,
+                serviceVersion,
+              },
+            },
+            key: this.key,
+            activate: this[prepareRepoStartup],
+            getSystemSpec,
+          }).pipe(
+            Effect.flatMap(declared =>
+              this.#selectionFanout.stop(
+                { binding: declared, keepStream },
+                tx => readAggregateMaterializationHead(tx).aggregateIndex,
+              ),
+            ),
+          );
+        }),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -675,15 +719,16 @@ export class AggregateVersionRepo
       }).pipe(
         Effect.flatMap(declared =>
           Effect.gen({ self: this }, function* () {
-            const selectedThrough = yield* catchupSelectionReadiness({
+            const bound = yield* catchupSelectionReadiness({
               kv: this.ctx.storage.kv,
               subscription: props,
               binding: declared,
+              publisherVersion: this.key.aggregateVersion,
             });
             return yield* this.#selectionFanout.catchup(
               declared,
               callerLifetime,
-              selectedThrough,
+              bound,
             );
           }),
         ),

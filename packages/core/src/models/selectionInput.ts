@@ -1,4 +1,4 @@
-import { primitives } from '@zerospin/shapes';
+import { makeAbbreviationIdSchema, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { actorDeltaFields, ActorDeltaSchema } from './ActorDeltaSchema.ts';
@@ -110,10 +110,13 @@ export const aggregatePublisherSubscriptionPayloadShapes = {
   },
 };
 
+const CommandIdSchema = makeAbbreviationIdSchema('cmd');
+
 export const SelectionInputSchema = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal('Initial'),
     sourceIndex: SelectionPositionSchema,
+    previousEndCommandId: Schema.NullOr(CommandIdSchema),
     changes: ActorDeltaSchema,
   }),
   Schema.Struct({
@@ -124,5 +127,10 @@ export const SelectionInputSchema = Schema.Union([
   }).check(
     Schema.makeFilter(input => input.sourceIndex > input.previousSourceIndex),
   ),
+  Schema.Struct({
+    _tag: Schema.Literal('End'),
+    sourceIndex: SelectionPositionSchema,
+    startCommandId: CommandIdSchema,
+  }),
 ]);
 export type ISelectionInput = typeof SelectionInputSchema.Type;

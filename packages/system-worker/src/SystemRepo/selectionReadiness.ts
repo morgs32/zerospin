@@ -9,11 +9,15 @@ import * as Schema from 'effect/Schema';
 
 import { getHostedReleases } from '../hostedBundleManifest.js';
 
+import { isReleaseClosed } from './retireRelease/retiredRelease.js';
 import {
   OwnerInitializationSchema,
   PENDING_OWNER_INITIALIZATION,
   type IOwnerInitialization,
 } from './systemRepoDbConfig.js';
+
+export const LOCAL_SELECTION_REGISTRATION_ID =
+  'local-selection-registration-id';
 
 /** Reject ambiguous retained work without changing the serving catalog. */
 export function pendingOwnerInitializationConflict(
@@ -76,7 +80,7 @@ export function recordSelectionReadiness(
   phase: 'pending' | 'ready',
 ) {
   for (const release of getHostedReleases(spec)) {
-    if ('agentName' in release) continue;
+    if ('agentName' in release || isReleaseClosed(kv, release)) continue;
     const { declared } = getDeclaredOwnerRelease(spec, release);
     if (!Object.keys(declared.subscriptions ?? {}).length) continue;
     const key = selectionReadinessKey(release);

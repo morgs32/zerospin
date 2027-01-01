@@ -67,14 +67,17 @@ export const ServiceSelectionAssignmentsSchema = Schema.Struct({
   through: SelectionPositionSchema,
 });
 
-const PublisherDate = Schema.Union([Schema.Date, Schema.DateFromString]);
 const isJsonSchemaObject = Schema.is(Schema.JsonObject);
 
-function publisherField(descriptor: IEncodedShape[string]) {
+function publisherField(descriptor: IEncodedShape[string], field: string) {
   if (descriptor.kind === PrimitiveKind.Date) {
-    // The envelope decodes the two framework timestamps. Authored dates
-    // remain strings after crossing the pending selection's JSON column.
-    return descriptor.nullable ? Schema.NullOr(PublisherDate) : PublisherDate;
+    // ResourceEnvelopeJsonCodec decodes only the framework timestamps to
+    // Date. Keep authored dates in their JSON wire form so a retry compares
+    // equal to the retained command.
+    if (field === 'createdAt' || field === 'updatedAt') return Schema.Date;
+    return descriptor.nullable
+      ? Schema.NullOr(Schema.DateFromString)
+      : Schema.DateFromString;
   }
   if (descriptor.kind === PrimitiveKind.Json) {
     const { schema, definitions } = descriptor.schema;
@@ -124,6 +127,7 @@ export function matchesPublisherSelection(
   ) {
     return false;
   }
+  if (input._tag === 'End') return true;
   const exposed = actor.exposedModels;
   const { upserted, deleted } = input.changes;
   if (!hasDistinctSelectionRows(upserted, deleted)) return false;
@@ -146,6 +150,9 @@ function selectionUpdate<S extends { subscription: string }>(
   scope: S,
   input: ISelectionInput,
 ) {
+  if (input._tag === 'End') {
+    return { commandName: 'endSubscription', payload: scope } as const;
+  }
   return input._tag === 'Initial'
     ? ({
         commandName: 'startSubscription',
@@ -208,10 +215,11 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
       | null;
   }) {
     const { retained, id, binding, input } = props;
-    const code =
-      input._tag === 'Initial'
-        ? 'selection-initial-conflict'
-        : 'selection-delta-conflict';
+    const code = {
+      Initial: 'selection-initial-conflict',
+      Delta: 'selection-delta-conflict',
+      End: 'selection-end-conflict',
+    }[input._tag];
     if (retained?.origin !== 'subscription' || retained.id !== id) {
       return yield* makeZerospinError(code);
     }

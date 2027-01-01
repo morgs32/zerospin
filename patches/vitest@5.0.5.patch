@@ -1,0 +1,45 @@
+diff --git a/dist/chunks/index.1TqnEahn.js b/dist/chunks/index.1TqnEahn.js
+--- a/dist/chunks/index.1TqnEahn.js
++++ b/dist/chunks/index.1TqnEahn.js
+@@ -1130,7 +1130,7 @@
+ 		const result = processResultSource(environment, await fetchModule(environment, url, importer, {
+ 			...options,
+ 			inlineSourceMap: false
+-		}).catch(handleRollupError));
++		}).catch(handleRollupError), this.config.name?.startsWith("workerd/"));
+ 		if ("code" in result) result.moduleType = await this.cachedModuleType(result.file, result.code, moduleGraphModule.transformResult);
+ 		const transformResult = moduleGraphModule.transformResult;
+ 		if (transformResult && moduleGraphModule.id) transformResult.__vitestStaticMocks ??= getStaticMocks(environment, moduleGraphModule.id) ?? null;
+@@ -1191,13 +1191,13 @@
+ let SOURCEMAPPING_URL = "sourceMa";
+ SOURCEMAPPING_URL += "ppingURL";
+ const MODULE_RUNNER_SOURCEMAPPING_SOURCE = "//# sourceMappingSource=vite-generated";
+-function processResultSource(environment, result) {
++function processResultSource(environment, result, workerd) {
+ 	if (!("code" in result)) return result;
+ 	const node = environment.moduleGraph.getModuleById(result.id);
+ 	if (node?.transformResult)
+  // this also overrides node.transformResult.code which is also what the module
+ 	// runner does under the hood by default (we disable source maps inlining)
+-	inlineSourceMap(node.transformResult);
++	inlineSourceMap(node.transformResult, workerd && result.id.includes("/node_modules/effect/"));
+ 	return {
+ 		...result,
+ 		code: node?.transformResult?.code || result.code
+@@ -1208,7 +1208,7 @@
+ // - we don't need //# sourceURL since we are running code in VM
+ //   - important in stack traces and the V8 coverage
+ // - we need to inject an empty line for --inspect-brk
+-function inlineSourceMap(result) {
++function inlineSourceMap(result, omitSourceContent) {
+ 	const map = result.map;
+ 	let code = result.code;
+ 	if (!map || !("version" in map) || code.includes(MODULE_RUNNER_SOURCEMAPPING_SOURCE)) return result;
+@@ -1216,6 +1216,7 @@
+ 	OTHER_SOURCE_MAP_REGEXP.lastIndex = 0;
+ 	if (OTHER_SOURCE_MAP_REGEXP.test(code)) code = code.replace(OTHER_SOURCE_MAP_REGEXP, "");
+ 	const sourceMap = { ...map };
++	if (omitSourceContent) delete sourceMap.sourcesContent;
+ 	// If the first line is not present on source maps, add simple 1:1 mapping ([0,0,0,0], [1,0,0,0])
+ 	// so that debuggers can be set to break on first line
+ 	if (sourceMap.mappings[0] === ";") sourceMap.mappings = `AAAA,CAAA${sourceMap.mappings}`;

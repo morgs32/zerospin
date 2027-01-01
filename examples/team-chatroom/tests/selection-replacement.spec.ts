@@ -3,8 +3,8 @@ import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractRe
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
 import {
+  aggregateSelectionKey,
   resolveModels,
-  visibleModels,
 } from '@zerospin/core/models/selectionModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
@@ -18,6 +18,11 @@ import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessD
 import { makeQueryDbVersion, whereSource } from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
+import {
+  aggregateChainDbConfig,
+  readAdmittedAggregateCommand,
+} from '@zerospin/system-worker/nativeAggregateSystem';
+import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -26,14 +31,12 @@ import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { afterAll, vi } from 'vitest';
 
-/* oxlint-disable eslint/no-restricted-imports -- Exercise both VersionRepos with the Team and Organization branches. */
-import { readPage } from '../../../packages/owner-release-worker/src/AggregateVersionRepo/readPage.ts';
+/* oxlint-disable eslint/no-restricted-imports -- Exercise both VersionRepos through their replay materialization. */
 import { materializeCommandTx as materializeService } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts';
-import { readPage as readServicePage } from '../../../packages/owner-release-worker/src/ServiceVersionRepo/readPage.ts';
+import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx as materializeAggregate } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
-import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
 import { admitAggregateSelectionBatch } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
@@ -161,77 +164,169 @@ describe('Initial selection replacement across source versions', () => {
   );
 
   it.effect(
-    'replaces the successor’s prior profile rows without erasing the predecessor’s selection',
+    'ignores every Users V1 update on the rebuilt Organization, then replaces its profile scope',
     () =>
       Effect.gen(function* () {
         expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
         const original = yield* openOrganization;
-        const successor = yield* openOrganization;
-        for (const release of [organization, organizationV2]) {
-          const key = {
-            systemId: system.name,
-            aggregateName: 'organization',
-            aggregateVersion: release.version,
-            aggregateId: 'acme',
-          };
-          const [binding] = getServiceSelectionSubscriptions(spec, key);
-          assert.isDefined(binding);
-          const previous = release === organization;
-          const row = {
-            ...initialCommand,
+        const openRebuild = openHarnessDb(
+          makeResourceDbConfig({
+            models: organizationModels,
+            subscriptions: organizationV2.subscriptions,
+            otherTables: aggregateVersionRepoDbConfig.tables,
+          }),
+        );
+        const rebuilt = yield* openRebuild;
+        const seeded = yield* openRebuild;
+        const stale = {
+          id: 'pro_stale',
+          username: 'stale',
+          ...timestamp,
+        } as const;
+        seeded
+          .insert(profile.drizzleSchema)
+          .values(yield* profile.table.encodeRow(stale))
+          .run();
+        const key = {
+          systemId: system.name,
+          aggregateName: 'organization',
+          aggregateId: 'acme',
+        };
+        const chain = yield* openHarnessDb(aggregateChainDbConfig);
+        const { commandProgress, commands } = aggregateChainDbConfig.schema;
+        chain
+          .insert(commandProgress)
+          .values({
+            singleton: 1,
             aggregateName: key.aggregateName,
-            aggregateId: key.aggregateId,
-            id: previous ? 'cmd_first' : 'cmd_second',
-            aggregateIndex: release.version,
-            publisherName: binding.serviceName,
-            publisherVersion: binding.serviceVersion,
-            payload: {
-              subscription: binding.actorName,
-              rows: previous ? [aliceProfile] : [],
+            admittedThroughIndex: 0,
+            finalizedThroughIndex: 0,
+            compactedThroughIndex: 0,
+            lastUuidV7: null,
+          })
+          .run();
+        const admissions = [
+          [
+            1,
+            {
+              _tag: 'Initial',
+              previousEndCommandId: null,
+              sourceIndex: 0,
+              changes: { upserted: [aliceProfile], deleted: [] },
             },
-          } as const;
-          const result = yield* materializeAggregate(
-            previous ? original : successor,
-            { ...replay, key, aggregateRelease: release, row },
-          );
-          assert.isDefined(result);
-          expect(result.outcome._tag).toBe('Success');
-          if (previous) {
-            // Seed the successor with prior rows to exercise snapshot replacement.
-            importBranchPage(
-              successor,
-              visibleModels(organizationV2),
-              null,
-              readPage(original, organization, null),
-              aggregateVersionRepoDbConfig.schema.materializationHead
-                .aggregateIndex,
+          ],
+          [
+            1,
+            {
+              _tag: 'Delta',
+              sourceIndex: 1,
+              previousSourceIndex: 0,
+              changes: {
+                upserted: [{ ...aliceProfile, username: 'alice-v1' }],
+                deleted: [],
+              },
+            },
+          ],
+          [
+            2,
+            {
+              _tag: 'Initial',
+              previousEndCommandId: null,
+              sourceIndex: 0,
+              changes: { upserted: [], deleted: [] },
+            },
+          ],
+          [
+            1,
+            {
+              _tag: 'Delta',
+              sourceIndex: 2,
+              previousSourceIndex: 1,
+              changes: {
+                upserted: [{ ...aliceProfile, username: 'alice-late' }],
+                deleted: [],
+              },
+            },
+          ],
+        ] as const;
+        for (const [version, input] of admissions) {
+          const [binding] = getServiceSelectionSubscriptions(spec, {
+            ...key,
+            aggregateVersion: version,
+          });
+          assert.isDefined(binding);
+          const { destinationIndex } = yield* admitServiceSelection({
+            db: chain,
+            key,
+            registered: spec,
+            commitWithRecovery: identity,
+            delivery: {
+              source: {
+                systemId: key.systemId,
+                serviceName: 'users',
+                serviceVersion: version,
+              },
+              binding,
+              input,
+            },
+          });
+          const command = chain
+            .select()
+            .from(commands)
+            .all()
+            .find(record => record.aggregateIndex === destinationIndex);
+          assert.isDefined(command);
+          const row = readAdmittedAggregateCommand(command, key);
+          assert(row.origin === 'subscription');
+          const predecessor = yield* materializeAggregate(original, {
+            ...replay,
+            key: { ...key, aggregateVersion: 1 },
+            aggregateRelease: organization,
+            row,
+          });
+          const successor = yield* materializeAggregate(rebuilt, {
+            ...replay,
+            key: { ...key, aggregateVersion: 2 },
+            aggregateRelease: organizationV2,
+            row,
+          });
+          expect(predecessor?.outcome._tag).toBe('Success');
+          expect(successor?.outcome._tag).toBe('Success');
+          if (row.publisherVersion === 1) {
+            expect(successor?.operations).toEqual([]);
+            expect(rebuilt.select().from(profile.drizzleSchema).all()).toEqual(
+              [],
             );
-            expect(
-              successor.select().from(profile.drizzleSchema).all(),
-            ).toMatchObject([{ id: 'pro_alice' }]);
           } else {
-            // Organization V1 shares the command history but still reads Users V1.
-            const replayed = yield* materializeAggregate(original, {
-              key: { ...key, aggregateVersion: 1 },
-              aggregateRelease: organization,
-              ...replay,
-              row,
-            });
-            expect(replayed?.outcome).toMatchObject({
-              _tag: 'Success',
-              success: null,
-              finalizedAt: row.admittedAt,
-            });
-            expect(replayed?.operations).toEqual([]);
+            expect(predecessor?.operations).toEqual([]);
+            expect(successor?.operations).toEqual([]);
+          }
+          const replacement = yield* materializeAggregate(seeded, {
+            ...replay,
+            key: { ...key, aggregateVersion: 2 },
+            aggregateRelease: organizationV2,
+            row,
+          });
+          if (row.publisherVersion === 2) {
+            expect(replacement?.operations).toMatchObject([
+              { operationName: 'delete' },
+            ]);
+          } else {
+            expect(replacement?.operations).toEqual([]);
             expect(
-              original.select().from(profile.drizzleSchema).all(),
-            ).toMatchObject([{ id: 'pro_alice' }]);
+              seeded.select().from(profile.drizzleSchema).all(),
+            ).toMatchObject(row.aggregateIndex < 3 ? [{ id: stale.id }] : []);
           }
         }
-        expect(successor.select().from(profile.drizzleSchema).all()).toEqual(
-          [],
-        );
-      }).pipe(Effect.provide(runtime)),
+        expect(
+          original.select().from(profile.drizzleSchema).all(),
+        ).toMatchObject([{ id: 'pro_alice', username: 'alice-late' }]);
+        expect(rebuilt.select().from(profile.drizzleSchema).all()).toEqual([]);
+        expect(seeded.select().from(profile.drizzleSchema).all()).toEqual([]);
+      }).pipe(
+        Effect.provideService(AggregateVersionChains, noHistory),
+        Effect.provide(runtime),
+      ),
   );
 
   const noHistory = { getRepo: () => Effect.die('Unexpected history lookup') };
@@ -360,8 +455,8 @@ describe('Initial selection replacement across source versions', () => {
       ),
   );
 
-  // 1. Branch Users with both Team copies from the old pin.
-  // 2. Switch Blue and commit two changes on Red while its baseline waits.
+  // 1. Rebuild Users from both Teams’ retained updates under the new pin.
+  // 2. Apply Blue’s snapshot and commit two changes on Red while its snapshot waits.
   // 3. Abort Red's first apply, retry it and observe each following commit.
   it.effect(
     'replaces one Team’s invitations atomically before applying later changes',
@@ -434,14 +529,39 @@ describe('Initial selection replacement across source versions', () => {
           yield* queue.deliver(subscriber);
           yield* previous.executeCommandOutbox.drain();
         }
+        const emptyRepo = yield* openUsers;
+        const emptyReads = makeContractReadDb({
+          db: emptyRepo,
+          ...resolveModels(pendingUsersV2),
+        });
+        const emptyExecution = selectionExecution({
+          db,
+          key,
+          managedRuntime,
+          repo: emptyRepo,
+          serviceRelease: pendingUsersV2,
+        });
+        for (const index of [1, 2]) {
+          yield* emptyExecution.executeCommandOutbox.drain(index);
+          expect(yield* emptyReads.findMany(teamInvitationV1)).toEqual([]);
+        }
+        expect(emptyExecution.applied).toMatchObject([
+          { serviceIndex: 1, operations: [] },
+          { serviceIndex: 2, operations: [] },
+        ]);
+
         const users = yield* openUsers;
-        importBranchPage(
-          users,
-          visibleModels(pendingUsersV2),
-          null,
-          readServicePage(original, usersV1, null),
-          serviceVersionRepoDbConfig.schema.materializationHead.serviceIndex,
-        );
+        // Seed a stale row in Red's scope so the new snapshot must delete it.
+        users
+          .insert(teamInvitationV1.drizzleSchema)
+          .values(
+            yield* teamInvitationV1.table.encodeRow({
+              ...alice,
+              id: aggregateSelectionKey(teamInvitationV1, 'red', alice.id),
+            }),
+          )
+          .run();
+
         const reads = makeContractReadDb({
           db: users,
           ...resolveModels(pendingUsersV2),
@@ -458,10 +578,6 @@ describe('Initial selection replacement across source versions', () => {
                 .map(row => row.resource),
             })),
           );
-        expect(yield* invitations).toEqual({
-          red: [alice, bob],
-          blue: [alice, bob],
-        });
         const visible: Effect.Success<typeof invitations>[] = [];
         const execution = selectionExecution({
           db,
@@ -473,6 +589,11 @@ describe('Initial selection replacement across source versions', () => {
             Effect.map(rows => void visible.push(rows)),
           ),
         });
+
+        for (const index of [1, 2]) {
+          yield* execution.executeCommandOutbox.drain(index);
+          expect(yield* invitations).toEqual({ red: [alice], blue: [] });
+        }
 
         // 2 — Enrollment freezes Red's pending invitations while Blue switches.
         const red = yield* openPublisher({
@@ -487,7 +608,7 @@ describe('Initial selection replacement across source versions', () => {
         });
         expect(yield* blue.queue.deliver(blue.subscriber)).toBe(0);
         yield* execution.executeCommandOutbox.drain();
-        const mixed = { red: [alice, bob], blue: [bea, bob] };
+        const mixed = { red: [alice], blue: [bea, bob] };
         expect(yield* invitations).toEqual(mixed);
         const ambiguous = yield* Effect.exit(
           reads.findFirst(teamInvitationV1, { where: { id: { eq: blueId } } }),
@@ -564,17 +685,22 @@ describe('Initial selection replacement across source versions', () => {
           yield* execution.executeCommandOutbox.drain(index);
         }
         expect(visible).toEqual([
+          { red: [alice], blue: [] },
+          { red: [alice], blue: [] },
           mixed,
           { ...mixed, red: [bob, cyd] },
           { ...mixed, red: [cyd] },
           { ...mixed, red: [] },
         ]);
         expect(execution.applied).toMatchObject([
+          { sourceIndex: 0, serviceIndex: 1, operations: [] },
+          { sourceIndex: 0, serviceIndex: 2, operations: [] },
           { sourceIndex: 0, serviceIndex: 3 },
           {
             sourceIndex: 0,
             serviceIndex: 4,
             operations: [
+              { operationName: 'create' },
               { operationName: 'create' },
               { operationName: 'delete' },
             ],
@@ -582,6 +708,19 @@ describe('Initial selection replacement across source versions', () => {
           { sourceIndex: 1, serviceIndex: 5 },
           { sourceIndex: 2, serviceIndex: 6 },
         ]);
+        const predecessorRows = yield* makeContractReadDb({
+          db: original,
+          ...resolveModels(usersV1),
+        }).findMany(teamInvitationV1);
+        expect(predecessorRows).toHaveLength(4);
+        expect(predecessorRows).toEqual(
+          expect.arrayContaining([
+            { aggregateId: 'red', resource: alice },
+            { aggregateId: 'red', resource: bob },
+            { aggregateId: 'blue', resource: alice },
+            { aggregateId: 'blue', resource: bob },
+          ]),
+        );
       }).pipe(
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),

@@ -23,14 +23,14 @@ also catches disagreements in payloads, finalization times and operations.
 
 ## Start a release
 
-`branchFrom` and `rebuildFrom` name an earlier registered release of the same owner. A branch needs the same model names and versions. Use a rebuild when those bindings change.
+`branchFrom` and `rebuildFrom` name an earlier registered release of the same owner. A branch requires the same model names and versions and the exact same set of subscription declarations. Each subscription must keep the publisher name and release version, Actor name and version, and exposed model projections. Use a rebuild to add, remove, re-add or repin a subscription, even when both pins expose identical models.
 
 ### Import resources with branchFrom
 
 1. The Chain reserves the current compaction boundary in `pendingBranchFloor`. This keeps later input available while the child imports. Even a branch removed from ordinary delivery retains this reservation until acknowledgement.
 2. The child VersionRepo asks the Chain for predecessor resource pages. If the predecessor stopped receiving ordinary pushes, it can still pull through the required floor. Each page reads current resources, deletions and the materialization head in one transaction. The cursor orders changes by `lastIndex`, model name and resource ID. If a row changes again during import, its newer position lets the child replace the staged copy.
 3. Before returning the final page, the predecessor publishes through its checkpoint. `importBranchPage` saves staged values with the cursor. A command or a foreign key relationship can span pages. The child installs the resources together only when it receives the inclusive checkpoint on the final page. Even an empty page can carry that checkpoint.
-4. The child’s `initializeBranchHistory` verifies the predecessor’s published position and hash before adopting the boundary. Reads through the checkpoint follow the predecessor. The first local Archive starts one position later.
+4. `AggregateVersionChain.initializeBranchHistory` verifies the predecessor’s published position and hash before adopting the boundary. `ServiceVersionChain.initializeBranchHistory` verifies the same facts in Service history before calling `adoptBranchCheckpoint`. Reads through the checkpoint follow the predecessor. A checkpoint at Acme position 79 includes evaluation 79. The first local evaluation and Archive start at 80.
 5. `acknowledgeAggregateBranch` or `acknowledgeServiceBranch` releases the reservation and records the inherited prefix. A lost acknowledgement can be repeated against the same checkpoint. Ordinary replay starts after it. Startup keeps the child from serving a partially imported view.
 
 ### Evaluate inputs with rebuildFrom
@@ -47,7 +47,9 @@ For a Service, `ServiceChain` reserves the initialization prefix when it enrolls
 - **Reconstructing this release.** Validate the predecessor hash and restore the saved model operations at `outcome.finalizedAt`. Republish the identical complete evaluated command. If an operation conflicts with stored rows, `restoreEvaluatedCommandTx` stops without advancing the checkpoint or changing retained history. Missing output for the original release is an error.
 - **First evaluation on a parallel release.** Resolve source provenance and adapt the input to the receiving release. Run the receiving Actor guard, selected shared reads, contract guard, program and write checks at the recorded logical time. Omit outgoing command and external operations before preparation, retaining the model operations’ original indexes. Stricter uniqueness on V2 can produce [`operation-unique-conflict`](/handbook/command-lifecycle#execute-the-oldest-pending-original) for a V1 success. V1 keeps its original `outcome` and the Session receives no second resolution. A valid but unsupported command can produce a [local refusal](/handbook/releases-and-systems#contract-support-refusals). Broken provenance or an unavailable adapter stops progress.
 
-For a [subscription update](/handbook/system-runtime#recovery-and-replay), the Chain records the publisher pin and admission time. Each receiving release applies the update against its own subscription at `admittedAt`. A release with a different pin records a successful evaluation with no writes. If a matching subscription cannot apply the update, the transaction rolls back and replay stops at the previous checkpoint.
+For a [subscription update](/handbook/system-runtime#recovery-and-replay), the Chain retains the private input, verified publisher pin and admission time. Each receiving VersionRepo evaluates the input at `admittedAt` under its own exact declaration. An absent or differently pinned subscription advances with zero operations. A matching subscription applies atomically. If application fails, that VersionRepo stays at the previous checkpoint. On restart a previously evaluated position restores the recorded operations and outcome. First evaluation on another release reads the same admitted input from history. Neither path queries the publisher for a replacement snapshot.
+
+A rebuild can re-add an exact subscription and evaluate its existing history while another executable release keeps it active. After the last consumer stops, replay preserves the interval with no subscribed rows. An end at 60 clears its scope. An authored send at 70 sees no profile from that scope, and a fresh start at 80 supplies the next snapshot. A repinned rebuild skips the old publisher’s updates from the beginning of history.
 
 A receiving release can validate a direct trusted System command against the
 grant and payload codec of the exact predecessor it retains. It evaluates the
@@ -55,11 +57,9 @@ command at the recorded logical time.
 
 For an Actor command, `AggregateVersionRepo` and `ServiceVersionRepo` use the original admitted identity and claims and the original execution-time access decision. Replay reads no live membership. A validated `ActorAccessDenied` remains a denial with zero operations and bypasses adaptation and evaluation. An authorized command uses the receiving Actor’s versions of the recorded facts and can get a new guard result. Each release records its own evaluation at the same position. Later releases still derive authority from the original.
 
-Even identical guards can produce different outcomes when they read different local rows. Suppose Acme V1 and V3 are releases of the same Organization Aggregate and [subscribe to different Users releases](/handbook/system-runtime#change-a-release-pin). A member chooses their first username after both subscriptions are active.
+In the Team Chatroom profile fixture, the Organization starts with an empty profile snapshot at 40. The delta at 41 adds Alice’s profile. At 42, Jo can still read the conversation under the membership guard. Her authorized send looks up her own user ID, finds no local profile and returns `username-required` with zero writes. The composer keeps her draft and asks her to try again after propagation. The delta at 43 supplies her known username. A new authorized send at 44 succeeds after reading the local profile with `db.findFirst`. The message stores Jo’s user ID and body.
 
-1. At `aggregateIndex` 81, Acme V1 applies the member’s profile from Users V1. Acme V3 advances without writing it.
-2. At 82, the member calls `sendMessage` on Acme V1. The guard finds the username, so V1 creates the message. Acme V3 replays the same command at 82, finds no username yet and records `username-required`.
-3. At 83, Acme V3 applies the profile from Users V2. The username is now available for future sends. Both releases keep their own `outcome` for 82.
+Each release sees the profile state available at the command’s position. A release pinned to a different Users release can still record `username-required` at 44. A same-pin rebuild can replay the profile delta at 43 and succeed at 44. Jo’s original result stays attached to the original send.
 
 A private continuation is itself an admitted command. At its own position,
 the receiving release reads the frozen `{ payload, outcome }` and evaluates

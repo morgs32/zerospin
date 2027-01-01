@@ -29,6 +29,7 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import type * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
@@ -77,7 +78,11 @@ import {
   readPendingHostedSpec,
   recoverableOwnerInitialization,
 } from './hostedDeployment/hostedDeployment.js';
-import { initialize, initializeOwners } from './initialize/initialize.js';
+import {
+  initialize,
+  initializeOwners,
+  ownerStartupAttemptKey,
+} from './initialize/initialize.js';
 import {
   hasPendingAgentSubscriptionCleanup,
   retireAgentSubscriptions,
@@ -120,12 +125,23 @@ import {
   hasAcceptedSystemSpec,
   readCurrentSystemSpecHash,
 } from './requireAcceptedSystemSpec.js';
-import { isReleaseRetired } from './retireRelease/retiredRelease.js';
-import { retireRelease } from './retireRelease/retireRelease.js';
+import {
+  isReleaseClosed,
+  isReleaseRetired,
+} from './retireRelease/retiredRelease.js';
+import {
+  recoverReleaseRetirements,
+  retireRelease,
+} from './retireRelease/retireRelease.js';
+import { hasPendingReleaseRetirement } from './retireRelease/selectionRetirement.js';
 import { selectionReadinessKey } from './selectionReadiness.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
-import { systemRepoDbConfig } from './systemRepoDbConfig.js';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  systemRepoDbConfig,
+  type IOwnerInitialization,
+} from './systemRepoDbConfig.js';
 import { systemRepoName } from './systemRepoName.js';
 
 export type {
@@ -427,8 +443,13 @@ export class SystemRepo extends SystemRepoBase {
     );
     this.recoveryRegistry.register(
       'enrollRegisteredSelections',
-      enrollRegisteredSelections(this.ctx.storage.kv),
+      enrollRegisteredSelections({ db: this.db, kv: this.ctx.storage.kv }),
       () => hasPendingSelectionEnrollment(this.ctx.storage.kv),
+    );
+    this.recoveryRegistry.register(
+      'retireSelectionConsumers',
+      recoverReleaseRetirements({ db: this.db, storage: this.ctx.storage }),
+      () => hasPendingReleaseRetirement(this.ctx.storage.kv),
     );
     this.recoveryRegistry.register(
       'initializeOwners',
@@ -448,6 +469,8 @@ export class SystemRepo extends SystemRepoBase {
         if (system && system.hash !== pending.hash) return;
         yield* initializeOwners({
           ...(system && { system }),
+          observed: pending,
+          joinOwnerStartup: this.#joinOwnerStartup,
           recoveryRegistry: this.recoveryRegistry,
           systemId: this.key.systemId,
           db: this.db,
@@ -457,6 +480,43 @@ export class SystemRepo extends SystemRepoBase {
       () => recoverableOwnerInitialization(this.ctx.storage.kv) !== undefined,
     );
   }
+
+  // Owner startup is shared across all entry points. Agent retries keep their
+  // own request generation and cannot extend an in-flight owner attempt.
+  readonly #ownerStartup = new Map<
+    string,
+    Promise<Exit.Exit<IOwnerInitialization, IAnyError | IZerospinErrorJson>>
+  >();
+
+  readonly #joinOwnerStartup = (
+    pending: IOwnerInitialization,
+    startup: Effect.Effect<
+      IOwnerInitialization,
+      IAnyError | IZerospinErrorJson,
+      unknown
+    >,
+  ) =>
+    Effect.gen({ self: this }, function* () {
+      const key = ownerStartupAttemptKey(pending);
+      let work = this.#ownerStartup.get(key);
+      if (!work) {
+        if (
+          !isEqual(
+            this.ctx.storage.kv.get(PENDING_OWNER_INITIALIZATION),
+            pending,
+          )
+        ) {
+          return yield* makeZerospinError('system-spec-not-accepted');
+        }
+        work = runWorkerPromise(Effect.exit(startup)).finally(() =>
+          this.#ownerStartup.delete(key),
+        );
+        this.#ownerStartup.set(key, work);
+        this.ctx.waitUntil(work);
+      }
+      const result = yield* Effect.promise(() => work);
+      return yield* result;
+    });
 
   // An alarm and the deployment RPC can observe the same pending catalog.
   // Join only that attempt so a stalled predecessor never blocks its replacement.
@@ -477,6 +537,7 @@ export class SystemRepo extends SystemRepoBase {
         recoveryRegistry: this.recoveryRegistry,
         ...(system ? { system } : {}),
         attempt,
+        joinOwnerStartup: this.#joinOwnerStartup,
       }),
     ).finally(() => this.#hostedReadiness.delete(key));
     this.#hostedReadiness.set(key, readiness);
@@ -544,6 +605,7 @@ export class SystemRepo extends SystemRepoBase {
         Effect.andThen(
           initialize({
             explicitRetry: expectedVersionId === undefined,
+            joinOwnerStartup: this.#joinOwnerStartup,
             systemId: this.key.systemId,
             db: this.db,
             kv: this.ctx.storage.kv,
@@ -837,8 +899,8 @@ export class SystemRepo extends SystemRepoBase {
         }
         yield* this.#activateReleaseUse({ hosted, registration });
         const { storage } = this.ctx;
-        // Chain grants are also used for initialization itself. Only the
-        // VersionRepo and Actor Repo grants expose application reads.
+        // The VersionRepo and Actor Repo entries also need per-instance
+        // readiness before opening application reads.
         if (
           registration.repoType !== 'AggregateChain' &&
           registration.repoType !== 'ServiceChain' &&
@@ -855,13 +917,42 @@ export class SystemRepo extends SystemRepoBase {
           });
         }
         return yield* storage.transactionSync(() => {
-          if (isReleaseRetired(storage.kv, registration.release)) {
+          if (isReleaseClosed(storage.kv, registration.release)) {
             return Effect.fail(makeZerospinError('owner-release-retired'));
           }
           storage.kv.put(releaseUseKey(registration), registration);
           return Effect.void;
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Retain the Chain's inspection generation for work already proved by its private drain. */
+  async registerChainDrain(input: IReleaseUseRegistration) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const registration = yield* decodeReleaseUseRegistration(input);
+        if (
+          (registration.repoType !== 'AggregateChain' &&
+            registration.repoType !== 'ServiceChain') ||
+          !(yield* resolveReleaseUseOwner({
+            env: this.env,
+            systemId: this.key.systemId,
+            registration,
+          }))
+        ) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        yield* Effect.promise(this.activate);
+        const { storage } = this.ctx;
+        return yield* storage.transactionSync(() => {
+          if (isReleaseRetired(storage.kv, registration.release)) {
+            return Effect.fail(makeZerospinError('owner-release-retired'));
+          }
+          storage.kv.put(releaseUseKey(registration), registration);
+          return Effect.void;
+        });
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -872,8 +963,8 @@ export class SystemRepo extends SystemRepoBase {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
-        // Chains keep using their acknowledged grant until inspectReleaseWork
-        // fences that generation. Only pinned reads end by explicit release.
+        // Chain registrations cover durable work after the caller exits.
+        // Only pinned reads end by explicit release.
         if (
           registration.repoType === 'AggregateChain' ||
           registration.repoType === 'ServiceChain' ||
@@ -915,7 +1006,12 @@ export class SystemRepo extends SystemRepoBase {
       decodeOwnerRelease(input).pipe(
         Effect.tap(Effect.promise(this.activate)),
         Effect.flatMap(release =>
-          retireRelease(this.db, this.ctx.storage, release),
+          retireRelease({
+            db: this.db,
+            storage: this.ctx.storage,
+            release,
+            commitWithRecovery: this.recoveryRegistry.commitWithRecovery,
+          }),
         ),
         makeWorkerRpcEnvelope,
       ),

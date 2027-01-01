@@ -281,6 +281,12 @@ describe('Team invitation subscription', () => {
         release: { aggregateName: 'team', aggregateVersion: 2 },
       },
     ]);
+    expect(
+      getReleaseDependencies(spec, {
+        aggregateName: 'team',
+        aggregateVersion: 2,
+      }),
+    ).toEqual([]);
     const models = spec.services.users?.releases[1]?.models;
     assert(models);
     Reflect.deleteProperty(models, 'membership');

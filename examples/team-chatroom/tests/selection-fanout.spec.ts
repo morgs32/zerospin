@@ -101,6 +101,212 @@ const offer = {
 } as const;
 
 describe('Whole Actor selection delivery', () => {
+  // 1. Close an evaluator that never enrolled.
+  // 2. Retry the old stop with a successor enrolled.
+  it.effect(
+    'closes a never-enrolled evaluator without ending a later interval',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { recoveryRegistry } = yield* openSelectionAlarms;
+        const seen: {
+          serviceVersion: number;
+          inputs: readonly ISelectionInput[];
+        }[] = [];
+        const queue = makeSelectionFanoutQueue({
+          db,
+          recoveryRegistry,
+          admitAggregateSelection: ({ binding, inputs }) => {
+            seen.push({ serviceVersion: binding.serviceVersion, inputs });
+            return Effect.succeed(admittedAssignments({ binding, inputs }));
+          },
+        });
+
+        // 1 — No materialization bound or end delivery is necessary.
+        const stop = { binding: users, keepStream: false };
+        const readSourceIndex = () => {
+          throw new Error('No interval requires a materialization stop');
+        };
+        expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
+        expect(queue.due()).toEqual([]);
+        const delayed = yield* Effect.exit(
+          enrollFixtureSelection(db, users, teamV2),
+        );
+        expect(Exit.findErrorOption(delayed)).toMatchObject({
+          value: { code: 'owner-release-retired' },
+        });
+
+        // 2 — The successor starts normally without an end predecessor.
+        const successor = { ...users, serviceVersion: 2 };
+        yield* enrollFixtureSelection(db, successor, teamV2, () => 5);
+        expect(yield* queue.stop(stop, readSourceIndex)).toBe(true);
+        expect(yield* queue.catchup(successor)).toBe(5);
+        expect(seen).toEqual([
+          {
+            serviceVersion: 2,
+            inputs: [
+              {
+                _tag: 'Initial',
+                sourceIndex: 5,
+                previousEndCommandId: null,
+                changes: { upserted: [], deleted: [] },
+              },
+            ],
+          },
+        ]);
+        expect(queue.due()).toEqual([]);
+      }),
+  );
+
+  // 1. Enroll Search and advance the Team.
+  // 2. Enroll Users ahead of the selected tip.
+  // 3. Freeze the Users stop while the Team advances.
+  // 4. Reopen storage and finish the Users stop.
+  // 5. Deliver the later Search delta.
+  it.effect(
+    'freezes the stop above its baseline while a different destination receives later changes',
+    () =>
+      Effect.gen(function* () {
+        const store = yield* openSelectionStorage(teamDb);
+        const { db } = store;
+        const firstRuntime = yield* openSelectionAlarms;
+        const search = { ...users, serviceName: 'search' };
+        const seen: {
+          serviceName: string;
+          inputs: readonly ISelectionInput[];
+        }[] = [];
+        const connect = (
+          sourceDb: typeof store.db,
+          recoveryRegistry: typeof firstRuntime.recoveryRegistry,
+        ) =>
+          makeSelectionFanoutQueue({
+            db: sourceDb,
+            recoveryRegistry,
+            admitAggregateSelection: ({ binding, inputs }) => {
+              seen.push({ serviceName: binding.serviceName, inputs });
+              return Effect.succeed(
+                inputs.map(({ _tag, sourceIndex }) => ({
+                  binding,
+                  id: `cmd_${binding.serviceName}_${_tag}_${sourceIndex}`,
+                  destinationIndex: sourceIndex + 1,
+                  sourceIndex,
+                })),
+              );
+            },
+          });
+        const queue = connect(db, firstRuntime.recoveryRegistry);
+        for (const userId of ['bob', 'cyd']) {
+          db.insert(teamInvitationV1.drizzleSchema)
+            .values(
+              yield* teamInvitationV1.table.encodeRow({
+                ...offer,
+                id: `inv_${userId}`,
+                targetUserId: userId,
+              }),
+            )
+            .run();
+        }
+        const { materializationHead } = aggregateVersionRepoDbConfig.schema;
+        const readSourceIndex = (
+          tx: Parameters<
+            NonNullable<Parameters<typeof enrollFixtureSelection>[3]>
+          >[0],
+        ) => tx.select().from(materializationHead).get()?.aggregateIndex ?? 0;
+
+        // 1 — Search supplies a live destination through later source changes.
+        yield* enrollFixtureSelection(db, search, teamV2, readSourceIndex);
+        const [searchId] = queue.due();
+        yield* queue.deliver(searchId!);
+        const stop = { binding: users, keepStream: false };
+        for (let aggregateIndex = 1; aggregateIndex <= 10; aggregateIndex++) {
+          const invitee =
+            aggregateIndex === 3 ? 'bob' : aggregateIndex === 9 ? 'cyd' : null;
+          const command =
+            invitee === null
+              ? {
+                  origin: 'direct' as const,
+                  commandName: 'addTeamMember',
+                  payload: { userId: `unrelated_${aggregateIndex}` },
+                }
+              : {
+                  ...inviteeSession(source.aggregateId, invitee),
+                  commandName: 'acceptInvitation',
+                  payload: { invitationId: `inv_${invitee}`, userId: invitee },
+                };
+          const committed = yield* materializeCommandTx(db, {
+            key: source,
+            aggregateRelease: teamV2,
+            mode: 'original',
+            commitWithRecovery: identity,
+            row: {
+              aggregateName: source.aggregateName,
+              aggregateId: source.aggregateId,
+              aggregateVersion: source.aggregateVersion,
+              ...command,
+              id: `cmd_${aggregateIndex}`,
+              aggregateIndex,
+              contractVersion: 1,
+              payload: JSON.stringify(command.payload),
+              outcome: null,
+            },
+          });
+          expect(committed?.outcome._tag).toBe('Success');
+
+          // 2 — The Users baseline advances beyond the latest selection change.
+          if (aggregateIndex === 5) {
+            expect(yield* queue.deliver(searchId!)).toBe(3);
+            yield* enrollFixtureSelection(db, users, teamV2, readSourceIndex);
+            const [usersId] = queue.due();
+            expect(yield* queue.deliver(usersId!)).toBe(5);
+          }
+
+          // 3 — The change at 9 belongs to Search, beyond the Users stop.
+          if (aggregateIndex === 7) {
+            expect(yield* queue.stop(stop, readSourceIndex)).toBe(false);
+          }
+        }
+        expect(firstRuntime.wakeAt()).not.toBeNull();
+
+        // 4 — The persisted stop still ends at 7 after the Team reaches 10.
+        yield* store.reopen;
+        const restarted = connect(
+          store.db,
+          (yield* openSelectionAlarms).recoveryRegistry,
+        );
+        expect(yield* restarted.stop(stop, readSourceIndex)).toBe(false);
+        const [stillLive, usersId] = restarted.due();
+        expect(stillLive).toBe(searchId);
+        yield* restarted.deliver(usersId!);
+        expect(yield* restarted.stop(stop, readSourceIndex)).toBe(true);
+        expect(
+          seen
+            .filter(({ serviceName }) => serviceName === users.serviceName)
+            .flatMap(({ inputs }) => inputs),
+        ).toMatchObject([
+          { _tag: 'Initial', sourceIndex: 5, previousEndCommandId: null },
+          {
+            _tag: 'End',
+            sourceIndex: 7,
+            startCommandId: 'cmd_users_Initial_5',
+          },
+        ]);
+        expect(store.db.select().from(pendingChanges).all()).toMatchObject([
+          { sourceIndex: 9 },
+        ]);
+
+        // 5 — Only Search was owed the change after 7.
+        expect(yield* restarted.deliver(searchId!)).toBe(9);
+        expect(seen.at(-1)).toMatchObject({
+          serviceName: 'search',
+          inputs: [{ _tag: 'Delta', sourceIndex: 9, previousSourceIndex: 3 }],
+        });
+        expect(store.db.select().from(pendingChanges).all()).toEqual([]);
+        expect(restarted.due()).toEqual([]);
+      }).pipe(
+        Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
+      ),
+  );
+
   it.effect(
     'delivers the dormant Team’s entire selection and acknowledges the initial position at zero',
     () =>
@@ -133,6 +339,7 @@ describe('Whole Actor selection delivery', () => {
         expect(received).toMatchObject([
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 0,
             changes: {
               upserted: [offer],
@@ -287,6 +494,7 @@ describe('Whole Actor selection delivery', () => {
           serviceName: 'search',
           input: {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 9,
             changes: {
               upserted: expect.arrayContaining([
@@ -467,10 +675,13 @@ describe('Whole Actor selection delivery', () => {
         ).toEqual([[0], [0], [1, 3]]);
         const observed = batches.flat();
         expect(observed[1]).toEqual(observed[0]);
-        expect(observed[0]?.changes.upserted).toHaveLength(2);
+        const baseline = observed[0];
+        assert(baseline?._tag === 'Initial');
+        expect(baseline.changes.upserted).toHaveLength(2);
         expect(observed.slice(1)).toMatchObject([
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 0,
             changes: {
               upserted: expect.arrayContaining(
@@ -671,11 +882,13 @@ describe('Whole Actor selection delivery', () => {
         expect(searchOffers).toMatchObject([
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 42,
             changes: { upserted: [{ status: 'pending' }] },
           },
           {
             _tag: 'Initial',
+            previousEndCommandId: null,
             sourceIndex: 42,
             changes: { upserted: [{ status: 'pending' }] },
           },
@@ -782,7 +995,7 @@ describe('Whole Actor selection delivery', () => {
     id: 'cmd_initial',
     destinationIndex: 1,
     sourceIndex: 40,
-  };
+  } as const;
   const first = {
     ...baseline,
     sourceIndex: 42,
@@ -860,6 +1073,18 @@ describe('Whole Actor selection delivery', () => {
       mismatch,
     ],
     [
+      'a batch whose first Service position reuses committed progress',
+      40,
+      [{ ...first, destinationIndex: baseline.destinationIndex }, second],
+      mismatch,
+    ],
+    [
+      'a batch whose first command ID reuses the admitted start',
+      40,
+      [{ ...first, id: baseline.id }, second],
+      mismatch,
+    ],
+    [
       'a delta after progress changed in flight',
       40,
       [first, second],
@@ -874,16 +1099,27 @@ describe('Whole Actor selection delivery', () => {
       40,
     ],
   ] as const) {
+    // 1. Seed progress and offer a reply under the selected fault.
+    // 2. Verify the refusal leaves pending changes intact.
     it.effect(
       `refuses ${name} without advancing or deleting pending changes`,
       () =>
         Effect.gen(function* () {
+          // 1 — Some replies race a concurrent cursor change.
           const db = yield* openTeam;
           yield* enrollFixtureSelection(db, users, teamV2);
           db.update(selections).set({ tip: 44 }).run();
           const before = db
             .update(subscriptions)
-            .set({ enrolledAt: 40, acknowledgedIndex })
+            .set({
+              enrolledAt: 40,
+              acknowledgedIndex,
+              destinationIndex:
+                acknowledgedIndex === null ? 0 : baseline.destinationIndex,
+              acknowledgedCommandId:
+                acknowledgedIndex === null ? null : baseline.id,
+              startCommandId: acknowledgedIndex === null ? null : baseline.id,
+            })
             .returning()
             .get()!;
           for (const sourceIndex of [42, 44]) {
@@ -914,6 +1150,8 @@ describe('Whole Actor selection delivery', () => {
               return Effect.succeed(reply);
             },
           });
+
+          // 2 — Any concurrent progress already committed survives the refusal.
           const refused = yield* Effect.exit(
             queue.deliver(before.subscriberId),
           );
@@ -930,6 +1168,10 @@ describe('Whole Actor selection delivery', () => {
         }),
     );
   }
+  // 1. Seed independent predecessor chains.
+  // 2. Refuse a reply attributed to the wrong Organization.
+  // 3. Advance each destination from its own predecessor.
+  // 4. Refuse Acme’s missing predecessor.
   it.effect(
     'isolates the Acme and Beacon queues, accepts a sparse predecessor and refuses a missing one',
     () =>
@@ -963,17 +1205,19 @@ describe('Whole Actor selection delivery', () => {
               })),
             );
             return Effect.succeed(
-              inputs.slice(0, 1).map((input, index) => ({
+              inputs.slice(0, 1).map(input => ({
                 binding: forge
                   ? { ...binding, aggregateId: 'beacon' }
                   : binding,
                 id: 'cmd_profile_' + input.sourceIndex,
-                destinationIndex: index + 1,
+                destinationIndex: input.sourceIndex + 1,
                 sourceIndex: input.sourceIndex,
               })),
             );
           },
         });
+
+        // 1 — Beacon’s baseline may be ahead of its shared predecessor.
         for (const [aggregateId, tip, previousSourceIndex] of [
           ['acme', 42, 40],
           ['beacon', 41, 0],
@@ -1033,6 +1277,8 @@ describe('Whole Actor selection delivery', () => {
         expect(acmeId).toBe(acme.subscriberId);
         const allPending = db.select().from(pendingChanges).all();
         const before = db.select().from(subscriptions).all();
+
+        // 2 — Neither destination’s progress or payload changes.
         const forged = yield* Effect.exit(queue.deliver(acme.subscriberId));
         expect(Exit.findErrorOption(forged)).toMatchObject({
           value: { code: 'selection-acknowledgement-mismatch' },
@@ -1040,6 +1286,7 @@ describe('Whole Actor selection delivery', () => {
         expect(db.select().from(pendingChanges).all()).toEqual(allPending);
         expect(db.select().from(subscriptions).all()).toEqual(before);
 
+        // 3 — Beacon’s delivery cannot release payload still needed by Acme.
         forge = false;
         yield* queue.deliver(beaconId!);
         yield* queue.deliver(beaconId!);
@@ -1067,7 +1314,7 @@ describe('Whole Actor selection delivery', () => {
           { aggregateId: 'beacon', acknowledgedIndex: 41 },
         ]);
 
-        // 45 is missing, so 46 cannot be offered. Beacon remains idle at 41.
+        // 4 — Position 45 is missing, so 46 cannot be offered. Beacon remains idle at 41.
         db.update(selections)
           .set({ tip: 46 })
           .where(eq(selections.selectionId, acme.selectionId))

@@ -21,7 +21,7 @@ type IPinnedReadRegistration = Pick<
 
 interface IActiveReads {
   registration: IReleaseUseRegistration;
-  grant: Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  registered: boolean;
   counts: Map<string, number>;
 }
 
@@ -76,19 +76,23 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       active = {
         registration,
         counts: new Map(),
-        grant: updateReleaseUse('registerReleaseUse', registration),
+        registered: false,
       };
     }
     const use = active;
     use.counts.set(method, (use.counts.get(method) ?? 0) + 1);
-    let refused = false;
     try {
-      const grant = await use.grant;
+      // Overlapping reads share their inspection record, but each read needs
+      // its own admission decision after the catalog fence.
+      const grant = await updateReleaseUse(
+        'registerReleaseUse',
+        use.registration,
+      );
       const { result, telemetry } = grant;
       if (result._tag === 'Failure') {
-        refused = true;
         return onRefusal(result, telemetry);
       }
+      use.registered = true;
       await Effect.runPromise(readRpcEnvelope(grant));
       return await read();
     } finally {
@@ -97,7 +101,7 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       else use.counts.delete(method);
       if (use.counts.size === 0) {
         active = undefined;
-        if (!refused) {
+        if (use.registered) {
           const reply = await updateReleaseUse(
             'releaseReleaseUse',
             use.registration,

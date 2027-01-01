@@ -348,7 +348,10 @@ it('recovers a lost admission reply and routes equal invitation IDs by Team', as
     _tag: 'Failure',
     failure: { code: 'selection-binding-mismatch' },
   });
-  const input = first.inputs[0]!;
+  const input = first.inputs[0];
+  if (input?._tag !== 'Delta') {
+    expect.fail('Missing invitation selection delta');
+  }
   const [invitation] = input.changes.upserted;
   if (!invitation) expect.fail('Missing source invitation');
   for (const { name, patch } of [
@@ -1427,6 +1430,7 @@ it('AggregateVersionRepo.catchupSelection disconnects one caller while Users adm
       inputs: [
         {
           _tag: 'Initial',
+          previousEndCommandId: null,
           sourceIndex: 0,
           changes: { upserted: [], deleted: [] },
         },
@@ -1474,6 +1478,7 @@ it.each([
       inputs: [
         {
           _tag: 'Initial',
+          previousEndCommandId: null,
           sourceIndex: 0,
           changes: { upserted: [], deleted: [] },
         },
@@ -1524,6 +1529,7 @@ it.each(['getServiceSelectionAssignments', 'admitServiceSelection'] as const)(
             inputs: [
               {
                 _tag: 'Initial',
+                previousEndCommandId: null,
                 sourceIndex: 0,
                 changes: { upserted: [], deleted: [] },
               },

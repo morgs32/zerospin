@@ -1,10 +1,12 @@
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { afterEach, assert, expect, it, vi } from 'vitest';
@@ -71,7 +73,7 @@ it('Team → Users: replays the same admitted update on both releases despite a 
 
   // Start both releases at the same empty selection before injecting the fault.
   const { catchup } = await Effect.runPromise(
-    subscribeAggregateSelection(binding),
+    subscribeAggregateSelection({ binding, authorize: () => Effect.void }),
   );
   expect(await Effect.runPromise(catchup)).toBe(0);
   await Effect.runPromise(verify(0, 1));
@@ -228,7 +230,7 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
   const evaluated = (serviceIndex: number) =>
     repo.readEvaluatedCommand({ serviceIndex });
   const { catchup } = await Effect.runPromise(
-    subscribeAggregateSelection(binding),
+    subscribeAggregateSelection({ binding, authorize: () => Effect.void }),
   );
   expect(await Effect.runPromise(catchup)).toBe(0);
   await verify(0);
@@ -256,7 +258,11 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
     ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
     if (suffix === 'first') {
       const first = await Effect.runPromise(
-        subscribeAggregateSelection(binding, initializationId),
+        subscribeAggregateSelection({
+          binding,
+          authorize: () => Effect.void,
+          initializationId,
+        }),
       );
       expect(await Effect.runPromise(first.catchup)).toBe(1);
       expect(await rows(publisher, 'pendingChanges')).toEqual([]);
@@ -278,7 +284,11 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
   await evictDurableObject(local);
   await holdMaterialization(local, index => held.has(index));
   const retry = await Effect.runPromise(
-    subscribeAggregateSelection(binding, initializationId),
+    subscribeAggregateSelection({
+      binding,
+      authorize: () => Effect.void,
+      initializationId,
+    }),
   );
   expect(await Effect.runPromise(retry.catchup)).toBe(1);
   held.delete(2);
@@ -304,3 +314,123 @@ it('Team → Users: a cold consumer replays only the fixed readiness prefix', as
   expect((await repo.catchupCommands()).result._tag).toBe('Success');
   await verify(2);
 }, 20_000);
+
+/*
+ * 1. Register a Team subscriber's catalog and hold the Users release's start.
+ * 2. Refuse Users applications while Team and the private stream advance.
+ * 3. Recover the original bound and confirm the later application is independent.
+ */
+it('fences a non-hosted Service until its fixed subscription bound applies', async () => {
+  const systemId = getInstanceSystemId();
+  const source = {
+    systemId,
+    aggregateName: 'team',
+    aggregateVersion: 2,
+    aggregateId: 'acme',
+  };
+  const key = { systemId, serviceName: 'users', serviceVersion: 2 };
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const local = Effect.runSync(ServiceVersionRepo.getRepo({ key }));
+  const held = new Set([1, 2]);
+  await holdMaterialization(local, index => held.has(index));
+  const spec = makeSystemSpec({ system });
+
+  // 1 — Users@2 must verify the Team start on its own VersionRepo.
+  expect(
+    (
+      await catalog.registerAggregate({
+        aggregateName: source.aggregateName,
+        aggregateId: source.aggregateId,
+      })
+    ).result._tag,
+  ).toBe('Success');
+  expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+    'Success',
+  );
+  const initialize = catalog.initialize().then(
+    reply => ({ reply }),
+    (error: unknown) => ({ error }),
+  );
+  const chain = Effect.runSync(getServiceChain({ key }));
+  await expect
+    .poll(() => rows(chain, 'selectionAssignments'), { timeout: 10_000 })
+    .toMatchObject([
+      { inputTag: 'Initial', sourceIndex: 0, destinationIndex: 1 },
+    ]);
+
+  // 2 — The release pin and fresh command refuse access, but Team can publish a later update.
+  const repo = await Effect.runPromise(getServiceVersionRepo({ key }));
+  const named = await repo.readReleaseApi('memberships', 'all').then(
+    value => ({ value }),
+    (error: unknown) => ({ error }),
+  );
+  expect(named).toMatchObject({ error: { code: 'owner-release-not-ready' } });
+  const command = {
+    serviceName: key.serviceName,
+    serviceVersion: key.serviceVersion,
+    origin: 'direct',
+    commandName: 'saveProfiles',
+    contractVersion: 1,
+    payload: '{"organizationId":"acme","suffix":"premature"}',
+  } as const;
+  expect((await chain.executeDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-not-ready' },
+  });
+  expect(await initialize).toMatchObject({
+    error: { message: expect.stringContaining('materializationHead') },
+  });
+  const publisher = Effect.runSync(AggregateChain.getRepo({ key: source }));
+  expect(
+    (
+      await publisher.executeDirectCommand({
+        command: {
+          aggregateName: source.aggregateName,
+          aggregateVersion: source.aggregateVersion,
+          aggregateId: source.aggregateId,
+          origin: 'direct',
+          commandName: 'addMembers',
+          contractVersion: 1,
+          payload: '{"suffix":"later"}',
+        },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { _tag: 'Success' } });
+  await expect
+    .poll(() => rows(chain, 'selectionAssignments'))
+    .toMatchObject([
+      { inputTag: 'Initial', sourceIndex: 0, destinationIndex: 1 },
+      { inputTag: 'Delta', sourceIndex: 1, destinationIndex: 2 },
+    ]);
+  expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
+
+  // 3 — The admitted suffix is still held when the original start opens the read.
+  held.delete(1);
+  expect((await catalog.initialize()).result).toMatchObject({
+    _tag: 'Success',
+    success: [],
+  });
+  expect(await repo.readReleaseApi('memberships', 'all')).toMatchObject({
+    _tag: 'Success',
+    success: [],
+  });
+  expect(
+    (await repo.readEvaluatedCommand({ serviceIndex: 2 })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-committed-result-missing' },
+  });
+  held.delete(2);
+  expect((await repo.catchupCommands(2)).result._tag).toBe('Success');
+  expect(await repo.readReleaseApi('memberships', 'all')).toMatchObject({
+    _tag: 'Success',
+    success: [
+      { aggregateId: 'acme', resource: { id: 'mem_alicelater' } },
+      { aggregateId: 'acme', resource: { id: 'mem_boblater' } },
+    ],
+  });
+  expect((await chain.executeDirectCommand({ command })).result).toMatchObject({
+    _tag: 'Success',
+    success: { _tag: 'Success' },
+  });
+}, 25_000);

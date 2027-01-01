@@ -27,7 +27,7 @@ export type IAgentCatalogSelection = typeof AgentCatalogSelectionSchema.Type;
 /** Read the current SystemSpec, an exact snapshot, or the newest matching owner or Agent selection. */
 export const getAcceptedSystemSpec = makeFn('SystemRepo.getAcceptedSystemSpec')(
   function* (props: {
-    db: IDb<typeof systemRepoDbConfig>;
+    db: Pick<IDb<typeof systemRepoDbConfig>, 'select'>;
     selection: string | IOwnerRelease | IAgentCatalogSelection | undefined;
   }) {
     const { db, selection } = props;

@@ -48,7 +48,11 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   );
   if (columns.length === 0) {
     if (candidate) {
-      yield* checkExecutableReleaseDependencies(candidate(), [], props.kv);
+      yield* checkExecutableReleaseDependencies({
+        spec: candidate(),
+        retained: [],
+        kv: props.kv,
+      });
     }
     return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
   }
@@ -114,7 +118,11 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     // Reopening the incumbent is not a deployment. Keep its access available
     // even if the new dependency policy refuses a candidate with the same graph.
     if (candidate && (!props.openingCatalog || incoming.hash !== currentHash)) {
-      yield* checkExecutableReleaseDependencies(incoming, retained, props.kv);
+      yield* checkExecutableReleaseDependencies({
+        spec: incoming,
+        retained,
+        kv: props.kv,
+      });
     }
     yield* checkSystemSpecCompatibility(incoming, retained);
     const incumbent = yield* checkAgentSelections(
@@ -145,7 +153,11 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     const incoming = candidate();
     const nameConflict = findAuthoredNameConflict(props.kv, incoming);
     if (nameConflict) return yield* nameConflict;
-    yield* checkExecutableReleaseDependencies(incoming, retained, props.kv);
+    yield* checkExecutableReleaseDependencies({
+      spec: incoming,
+      retained,
+      kv: props.kv,
+    });
   }
   return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
 });
