@@ -181,12 +181,30 @@ it('keeps Users open before first enrollment when its consumers are omitted', as
   ).toMatchObject({ _tag: 'Success' });
   expect(await Effect.runPromise(read)).toMatchObject([{ username: 'Alice' }]);
 
-  for (const release of [branch, organization, users]) {
+  for (const release of [branch, organization]) {
     expect((await catalog.retireRelease(release)).result).toEqual({
       _tag: 'Success',
       success: { status: 'retired', release },
     });
   }
+  expect(
+    await Effect.runPromise(
+      api.executeServiceCommand(publisher, {
+        contractName: 'saveProfile',
+        payload: {
+          userId: 'alice',
+          organizationId: 'acme',
+          username: 'Alicia',
+        },
+      }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  expect(await Effect.runPromise(read)).toMatchObject([{ username: 'Alicia' }]);
+
+  expect((await catalog.retireRelease(users)).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retired', release: users },
+  });
 });
 
 function mixedDependencyCandidates() {

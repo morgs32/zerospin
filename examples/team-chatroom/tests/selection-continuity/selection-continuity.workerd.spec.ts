@@ -632,10 +632,27 @@ it('keeps Team open for the omitted Users V3 that re-adds its exact subscription
     expect.arrayContaining([expect.objectContaining({ userId: 'alice' })]),
   );
 
-  for (const release of [usersV3, team]) {
-    expect((await catalog.retireRelease(release)).result).toEqual({
-      _tag: 'Success',
-      success: { status: 'retired', release },
-    });
-  }
+  expect((await catalog.retireRelease(usersV3)).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retired', release: usersV3 },
+  });
+  expect(
+    await Effect.runPromise(
+      api.executeSystemAggregateCommand(publisher, {
+        aggregateId,
+        contractName: 'addMembers',
+        payload: { suffix: 'later' },
+      }),
+    ),
+  ).toMatchObject({ _tag: 'Success' });
+  expect(await Effect.runPromise(read)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'mem_alicelater', userId: 'alice' }),
+    ]),
+  );
+
+  expect((await catalog.retireRelease(team)).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retired', release: team },
+  });
 });
